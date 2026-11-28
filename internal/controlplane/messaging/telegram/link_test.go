@@ -236,7 +236,7 @@ func TestALinkByPhoneAsksTheNumberTheCodeAndThePassword(t *testing.T) {
 				require.True(t, ok, "%T", b)
 				require.IsType(t, &tg.InputCheckPasswordSRP{}, req.Password)
 
-				// Let the final RPC take longer than the test's old wall-clock budget.
+				// A slow password check must still let the linking finish.
 				time.Sleep(6 * time.Second)
 			}).ThenResult(owner)
 		})
@@ -249,7 +249,9 @@ func TestALinkByPhoneAsksTheNumberTheCodeAndThePassword(t *testing.T) {
 		assert.True(t, l.answer(t, messaging.AskCode, "22222").Again, "a wrong code is asked again")
 		l.answer(t, messaging.AskPassword, "hunter2")
 
-		r := l.end(t)
+		// Each answer follows its Ask event. Wait for completion the same way.
+		// synctest reports a deadlock if the flow stops making progress.
+		r := <-l.done
 		require.NoError(t, r.err)
 		assert.Equal(t, owner, r.authz)
 	})
