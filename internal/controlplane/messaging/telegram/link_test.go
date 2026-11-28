@@ -3,6 +3,7 @@ package telegram
 import (
 	"encoding/hex"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gotd/td/bin"
@@ -215,34 +216,45 @@ func TestALinkByQRAsksThePasswordAgainWhenWrong(t *testing.T) {
 func TestALinkByPhoneAsksTheNumberTheCodeAndThePassword(t *testing.T) {
 	t.Parallel()
 
-	sent := &tg.AuthSentCode{Type: &tg.AuthSentCodeTypeApp{Length: 5}, PhoneCodeHash: "hash"}
-	signIn := func(code string) *tg.AuthSignInRequest {
-		return &tg.AuthSignInRequest{PhoneNumber: "+9996612345", PhoneCodeHash: "hash", PhoneCode: code}
-	}
+	synctest.Test(t, func(t *testing.T) {
+		sent := &tg.AuthSentCode{Type: &tg.AuthSentCodeTypeApp{Length: 5}, PhoneCodeHash: "hash"}
+		signIn := func(code string) *tg.AuthSignInRequest {
+			return &tg.AuthSignInRequest{PhoneNumber: "+9996612345", PhoneCodeHash: "hash", PhoneCode: code}
+		}
 
-	l := startLinking(t, true, func(m *tgmock.Mock) {
-		m.ExpectCall(&tg.AuthSendCodeRequest{PhoneNumber: "84", APIID: testAppID, APIHash: testAppHash}).
-			ThenRPCErr(tgerr.New(400, "PHONE_NUMBER_INVALID"))
-		m.ExpectCall(&tg.AuthSendCodeRequest{PhoneNumber: "+9996612345", APIID: testAppID, APIHash: testAppHash}).
-			ThenResult(sent)
-		m.ExpectCall(signIn("11111")).ThenRPCErr(tgerr.New(400, "PHONE_CODE_INVALID"))
-		m.ExpectCall(signIn("22222")).ThenRPCErr(tgerr.New(401, "SESSION_PASSWORD_NEEDED"))
-		m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-		m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-		checkPassword(t, m).ThenResult(owner)
+		l := startLinking(t, true, func(m *tgmock.Mock) {
+			m.ExpectCall(&tg.AuthSendCodeRequest{PhoneNumber: "84", APIID: testAppID, APIHash: testAppHash}).
+				ThenRPCErr(tgerr.New(400, "PHONE_NUMBER_INVALID"))
+			m.ExpectCall(&tg.AuthSendCodeRequest{PhoneNumber: "+9996612345", APIID: testAppID, APIHash: testAppHash}).
+				ThenResult(sent)
+			m.ExpectCall(signIn("11111")).ThenRPCErr(tgerr.New(400, "PHONE_CODE_INVALID"))
+			m.ExpectCall(signIn("22222")).ThenRPCErr(tgerr.New(401, "SESSION_PASSWORD_NEEDED"))
+			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
+			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
+			m.ExpectFunc(func(b bin.Encoder) {
+				req, ok := b.(*tg.AuthCheckPasswordRequest)
+				require.True(t, ok, "%T", b)
+				require.IsType(t, &tg.InputCheckPasswordSRP{}, req.Password)
+
+				// A slow password check must still let the linking finish.
+				time.Sleep(6 * time.Second)
+			}).ThenResult(owner)
+		})
+
+		assert.False(t, l.answer(t, messaging.AskPhone, "84").Again)
+		assert.True(t, l.answer(t, messaging.AskPhone, "+9996612345").Again, "a number Telegram refused is asked again")
+
+		asked := l.answer(t, messaging.AskCode, "11111")
+		assert.Equal(t, "the Telegram app", asked.Hint, "where the code was sent")
+		assert.True(t, l.answer(t, messaging.AskCode, "22222").Again, "a wrong code is asked again")
+		l.answer(t, messaging.AskPassword, "hunter2")
+
+		// Each answer follows its Ask event. Wait for completion the same way.
+		// synctest reports a deadlock if the flow stops making progress.
+		r := <-l.done
+		require.NoError(t, r.err)
+		assert.Equal(t, owner, r.authz)
 	})
-
-	assert.False(t, l.answer(t, messaging.AskPhone, "84").Again)
-	assert.True(t, l.answer(t, messaging.AskPhone, "+9996612345").Again, "a number Telegram refused is asked again")
-
-	asked := l.answer(t, messaging.AskCode, "11111")
-	assert.Equal(t, "the Telegram app", asked.Hint, "where the code was sent")
-	assert.True(t, l.answer(t, messaging.AskCode, "22222").Again, "a wrong code is asked again")
-	l.answer(t, messaging.AskPassword, "hunter2")
-
-	r := l.end(t)
-	require.NoError(t, r.err)
-	assert.Equal(t, owner, r.authz)
 }
 
 // A number with no Telegram account is not signed up: the linking ends and says so.
