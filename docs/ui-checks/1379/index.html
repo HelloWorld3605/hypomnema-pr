@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat backgrounds · Issue #1379</title>
+<link rel="icon" href="data:,">
+<style>
+/* Tokens: every colour once, with its dark value (references/tokens.md). The charts read them through theme(). */
+:root {
+  color-scheme: light;
+  --page: #f5f6f8; --surface: #ffffff; --soft: #eff1f4; --border: #e3e5ea; --grid: #eceef1; --axis: #c9cdd4;
+  --ink: #16181d; --ink-2: #4b5260; --muted: #646b78; --deemph: #c4c9d1;
+  --accent: #0b6bcb; --good: #1a7f37; --bad: #c62a2f; --warn: #9a6700; --tip: #1f2530;
+  --series-1: #0b6bcb; --series-2: #c76a00; --series-3: #00866b; --series-4: #d1452b; --series-5: #8a5cc7; --series-6: #c2407e;
+  --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0f1115; --surface: #17191e; --soft: #1f2228; --border: #2a2e36; --grid: #23272e; --axis: #3a3f48;
+    --ink: #eceef2; --ink-2: #b4bac5; --muted: #8e96a3; --deemph: #3d434d;
+    --accent: #3a8ae8; --good: #3fb950; --bad: #f47067; --warn: #e3a21a; --tip: #2a3548;
+    --series-1: #3a8ae8; --series-2: #c97a00; --series-3: #109c7c; --series-4: #e0573a; --series-5: #9b78e0; --series-6: #d4568f;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0f1115; --surface: #17191e; --soft: #1f2228; --border: #2a2e36; --grid: #23272e; --axis: #3a3f48;
+  --ink: #eceef2; --ink-2: #b4bac5; --muted: #8e96a3; --deemph: #3d434d;
+  --accent: #3a8ae8; --good: #3fb950; --bad: #f47067; --warn: #e3a21a; --tip: #2a3548;
+  --series-1: #3a8ae8; --series-2: #c97a00; --series-3: #109c7c; --series-4: #e0573a; --series-5: #9b78e0; --series-6: #d4568f;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+.dash { max-width: 1200px; margin: 0 auto; padding: var(--s5) var(--s4) var(--s6); display: grid; gap: var(--s4); }
+@media (min-width: 1800px) { .dash { max-width: 1640px; } }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 24px; }
+h2 { font-size: 18px; }
+h3 { font-size: 14px; }
+.summary { color: var(--ink-2); margin-top: var(--s2); }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s4); }
+section > h2 { margin-bottom: var(--s3); }
+.mode + .mode { margin-top: var(--s5); }
+.screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: var(--s4); align-items: start; margin-top: var(--s2); }
+figure { margin: 0; }
+figcaption { color: var(--ink-2); margin-bottom: var(--s1); }
+img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--s2); }
+@media (max-width: 600px) {
+  .screens { grid-template-columns: 1fr; }
+  figure:last-child { max-width: 18rem; }
+}
+</style>
+</head>
+<body>
+<main class="dash">
+  <header>
+    <h1>Chat backgrounds</h1>
+    <p class="summary">Appearance on General and five backgrounds on the same long chat. Captured in desktop Chromium and on an emulated Pixel 7, with fixture data.</p>
+    <p class="summary">Lowest measured contrast over black and white pixels: 4.57:1 in Light at 1.33% image opacity and 4.50:1 in Dark at 21.62%.</p>
+    <p class="summary">Across all five backgrounds, link contrast measured at least 6.57:1 in Light and 5.49:1 in Dark. Code comments kept the same contrast as None in each theme.</p>
+  </header>
+  <section aria-labelledby="picker">
+    <h2 id="picker">Appearance picker</h2>
+    <div class="mode">
+      <h3>Light</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-picker-light-desktop.webp" alt="Appearance picker in Light mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-picker-light-phone.webp" alt="Appearance picker in Light mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+    <div class="mode">
+      <h3>Dark</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-picker-dark-desktop.webp" alt="Appearance picker in Dark mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-picker-dark-phone.webp" alt="Appearance picker in Dark mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+  </section>
+  <section aria-labelledby="misty-lake">
+    <h2 id="misty-lake">Misty lake</h2>
+    <div class="mode">
+      <h3>Light</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-misty-lake-light-desktop.webp" alt="Misty lake in Light mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-misty-lake-light-phone.webp" alt="Misty lake in Light mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+    <div class="mode">
+      <h3>Dark</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-misty-lake-dark-desktop.webp" alt="Misty lake in Dark mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-misty-lake-dark-phone.webp" alt="Misty lake in Dark mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+  </section>
+  <section aria-labelledby="pine-forest">
+    <h2 id="pine-forest">Pine forest</h2>
+    <div class="mode">
+      <h3>Light</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-pine-forest-light-desktop.webp" alt="Pine forest in Light mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-pine-forest-light-phone.webp" alt="Pine forest in Light mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+    <div class="mode">
+      <h3>Dark</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-pine-forest-dark-desktop.webp" alt="Pine forest in Dark mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-pine-forest-dark-phone.webp" alt="Pine forest in Dark mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+  </section>
+  <section aria-labelledby="sand-dunes">
+    <h2 id="sand-dunes">Sand dunes</h2>
+    <div class="mode">
+      <h3>Light</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-sand-dunes-light-desktop.webp" alt="Sand dunes in Light mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-sand-dunes-light-phone.webp" alt="Sand dunes in Light mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+    <div class="mode">
+      <h3>Dark</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-sand-dunes-dark-desktop.webp" alt="Sand dunes in Dark mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-sand-dunes-dark-phone.webp" alt="Sand dunes in Dark mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+  </section>
+  <section aria-labelledby="quiet-coast">
+    <h2 id="quiet-coast">Quiet coast</h2>
+    <div class="mode">
+      <h3>Light</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-quiet-coast-light-desktop.webp" alt="Quiet coast in Light mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-quiet-coast-light-phone.webp" alt="Quiet coast in Light mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+    <div class="mode">
+      <h3>Dark</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-quiet-coast-dark-desktop.webp" alt="Quiet coast in Dark mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-quiet-coast-dark-phone.webp" alt="Quiet coast in Dark mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+  </section>
+  <section aria-labelledby="moonlit-hills">
+    <h2 id="moonlit-hills">Moonlit hills</h2>
+    <div class="mode">
+      <h3>Light</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-moonlit-hills-light-desktop.webp" alt="Moonlit hills in Light mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-moonlit-hills-light-phone.webp" alt="Moonlit hills in Light mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+    <div class="mode">
+      <h3>Dark</h3>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="chat-background-moonlit-hills-dark-desktop.webp" alt="Moonlit hills in Dark mode on desktop" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="chat-background-moonlit-hills-dark-phone.webp" alt="Moonlit hills in Dark mode on phone" loading="lazy">
+        </figure>
+      </div>
+    </div>
+  </section>
+</main>
+</body>
+</html>

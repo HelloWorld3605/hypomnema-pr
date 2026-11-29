@@ -325,7 +325,7 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 		until = latest
 	}
 
-	s.accountState.rest(token.AccountID, model, until)
+	s.accountState.rest(token.AccountID, model, until, CoolingOverloaded)
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))

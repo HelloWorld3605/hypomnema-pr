@@ -2,6 +2,10 @@
 
 Each adapted file names its source.
 
+- The chat background's opacity limit and CSS palette reading are adapted from OpenClaw's
+  `ui/src/components/session-background-opacity.ts` and `session-background-contrast.ts` at `e0cdb71ce`
+  (MIT, Copyright (c) 2026 OpenClaw Foundation). See [OpenClaw](#openclaw).
+
 - The web client's look, parts of its chat components and the dialog's scrolling panel
   (`src/components/ui/dialog.tsx`, `DialogPanel`) are adapted from t3code (https://github.com/pingdotgg/t3code,
   apps/web), MIT, Copyright (c) 2026 T3 Tools Inc.
@@ -717,3 +721,29 @@ OpenMausBot's license:
   components/common/projects/priority-selector.tsx, components/layout/sidebar/create-new-issue/priority-selector.tsx
   and project-selector.tsx, components/layout/headers/projects/filter.tsx, components/layout/command-palette.tsx),
   MIT, Copyright (c) 2025 lndev-ui | Circle Template; each file keeps the notice.
+
+## OpenClaw
+
+```text
+MIT License
+
+Copyright (c) 2026 OpenClaw Foundation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

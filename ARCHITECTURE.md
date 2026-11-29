@@ -4815,6 +4815,14 @@ capabilities do not exist yet.
     `GoUsageLimitError`) rests that key until the reset Go names (its headers, else "Resets in 2hr 15min"), with no
     cap (an hour when it names none), and the request moves to the next key at once (opencode `QUOTA_TEXT` and
     `QUOTA_CODES`, issue #1305). Any other refusal rests the key as every built-in provider's account rests (above).
+  - Go's limits are an allowance of its paid models alone (issue #1424; opencode `console/go.mdx` "Usage limits"): the
+    key's rest on one is labeled `usage_limit`, a 402 `GoUsageLimitError` too, and a request for a free model passes
+    it (`subscription.WithFreeModel`), so the free models are still served, as a chain's fallback too, and the
+    gateway writes no wait for them that placement would hold work by. A model is free when Go's own list prices it 0
+    in and out (`ServedModel.Free`, `ServedFree`); one it gives no price is not, whatever its name says. A free
+    model's own refusal rests that model of the key in memory, as a Codex model's lack of capacity does (above); a
+    refused key or spent credits still rest the key for every model, and a refusal of the request's content rests
+    nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
   - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
 - `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider
@@ -7924,6 +7932,15 @@ Node (`internal/node`):
     Full (100%). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
     follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
     maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
+    Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
+    landscape was generated for Hypomnema from a text-only prompt with `generate_image` (Codex, gpt-image-2),
+    then encoded as a full WebP and a separate 256 × 144 WebP thumbnail in `web/public/chat-backgrounds`.
+    They ship as Hypomnema artwork without a separate asset license.
+    `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
+    falls back to None, and a failed write restores the saved choice and reports the error. The selected full
+    image loads only in a chat or new chat, behind the scroll area and composer. OpenClaw's contrast calculation
+    limits the image to 0.32 opacity (scaled by 0.65 in light mode) and is rerun on resolved theme changes.
+    Forced colours, more contrast, reduced transparency and broken images leave the plain chat surface.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
