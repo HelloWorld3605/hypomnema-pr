@@ -75,7 +75,7 @@ function NewChat({ initialBot }: { initialBot?: string }) {
         attachments={attachments}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 sm:px-12"
       >
-        <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col items-center justify-center gap-6 py-8">
+        <div className="chat-content-lane flex flex-1 flex-col items-center justify-center gap-6 py-8">
           <h1 className="w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
             What should be built?
           </h1>

@@ -7920,6 +7920,10 @@ Node (`internal/node`):
     colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
     turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
+    Chat width (issue #1378) offers Comfortable (46rem, also the fallback for unknown values), Wide (72rem) and
+    Full (100%). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
+    follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
+    maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and

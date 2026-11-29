@@ -1,9 +1,23 @@
 import { Palette } from "lucide-react"
 
+import { useChatWidth } from "@/components/chat-width-provider"
 import { SettingsSection } from "@/components/settings-page"
 import { useTheme } from "@/components/theme-provider"
 import { Field, FieldLabel, FieldTitle } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+
+const chatWidths = [
+  { value: "comfortable", label: "Comfortable" },
+  { value: "wide", label: "Wide" },
+  { value: "full", label: "Full" },
+] as const
 
 const themes = [
   { value: "system", label: "System" },
@@ -44,6 +58,29 @@ export function AppearanceSection() {
           </FieldLabel>
         ))}
       </RadioGroup>
+      <ChatWidthField />
     </SettingsSection>
+  )
+}
+
+function ChatWidthField() {
+  const { width, setWidth } = useChatWidth()
+
+  return (
+    <Field orientation="horizontal">
+      <FieldLabel htmlFor="chat-width">Chat width</FieldLabel>
+      <Select value={width} items={chatWidths} onValueChange={(value) => value && setWidth(value)}>
+        <SelectTrigger id="chat-width">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {chatWidths.map(({ value, label }) => (
+            <SelectItem key={value} value={value}>
+              {label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
   )
 }

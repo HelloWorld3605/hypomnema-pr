@@ -1567,3 +1567,158 @@ test("a subscription's model is chosen under its subscription", async ({ page })
   ])
   await shot(page, "chat-model-subscription-effort")
 })
+
+const chatWidth = (page: Page) =>
+  page.getByRole("region", { name: "Appearance" }).getByRole("combobox", { name: "Chat width" })
+
+test("Chat width defaults to Comfortable and can be chosen using only the keyboard", async ({
+  page,
+}) => {
+  await fakeServer(page, () => ({ status: 500, body: {} }))
+  await page.goto("/settings/general")
+  const width = chatWidth(page)
+  const html = page.locator("html")
+  await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
+  await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
+
+  await page.evaluate("localStorage.setItem('chat-width', 'unknown')")
+  await page.reload()
+  await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
+  await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
+
+  await page
+    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radio", { checked: true })
+    .focus()
+  await page.keyboard.press("Tab")
+  await expect(width).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("End")
+  await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(width.getByText("Full", { exact: true })).toBeVisible()
+  await expect(html).toHaveCSS("--chat-content-max-width", "100%")
+})
+
+test("Chat width updates the whole chat across tabs and reloads while keeping each pane fitted", async ({
+  page,
+  context,
+}, testInfo) => {
+  const desktop = testInfo.project.name === "desktop"
+  if (desktop) await page.setViewportSize({ width: 1800, height: 1020 })
+
+  const shots = !!process.env.UI_CHECK
+  const fakeChat = (tab: Page) => fakeServer(tab, () => ({ status: 500, body: {} }))
+  await fakeChat(page)
+  const settings = await context.newPage()
+  await fakeChat(settings)
+  await settings.goto("/settings/general")
+
+  const taskTab = await context.newPage()
+  await fakeChat(taskTab)
+  await taskTab.goto(`/chats/${chat.id}?task=tsk_1`)
+  const taskPanel = taskTab.getByRole("dialog")
+
+  const report = [
+    "### Preview build summary",
+    "",
+    "| Check | Result | Preview environment |",
+    "| --- | --- | --- |",
+    "| Web client build | Passed | Linux runner, Chromium |",
+    "| Database migrations | Passed | Fresh database and upgrade from the last release |",
+    "| Content layout | Passed | Desktop split pane and phone viewport |",
+    "",
+    "To reproduce the preview build:",
+    "",
+    "```sh",
+    "pnpm --dir web install --frozen-lockfile",
+    "pnpm --dir web build && pnpm --dir web preview --host 127.0.0.1",
+    "```",
+  ].join("\n")
+  const queue = {
+    id: 1,
+    chat_id: chat.id,
+    text: "Include a short checklist",
+    created_at: chat.created_at,
+  }
+  const drawChat = async () => {
+    await expect.poll(() => streams(page)).toBe(1)
+    await write(
+      page,
+      kept(1, { role: "owner", text: "Summarize the preview build checks." }) +
+        kept(2, { role: "coordinator", text: report }) +
+        `event: queue\ndata: ${JSON.stringify({ items: [queue] })}\n\n`,
+    )
+    await expect(page.getByRole("table")).toBeVisible()
+    await expect(page.getByText(/pnpm --dir web build/)).toBeVisible()
+  }
+
+  await page.goto(`/chats/${chat.id}`)
+  await drawChat()
+  const log = page.getByRole("log")
+  const column = log.locator(".chat-content-lane")
+  const composer = page
+    .locator("form")
+    .filter({ has: page.getByRole("textbox", { name: "Message" }) })
+  const queued = page.getByTestId("queued-strip")
+  const files = page.getByRole("complementary", { name: "Files" })
+  const filesButton = page.getByRole("button", { name: "Files", exact: true })
+
+  const fits = async () => {
+    await expect
+      .poll(() => page.evaluate("document.documentElement.scrollWidth - innerWidth"))
+      .toBe(0)
+    const pane = (await log.boundingBox())!
+    for (const part of [column, composer, queued]) {
+      const box = (await part.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(pane.x - 1)
+      expect(box.x + box.width).toBeLessThanOrEqual(pane.x + pane.width + 1)
+    }
+  }
+  const checkWidth = async (maxWidth: string) => {
+    for (const part of [column, composer, queued])
+      await expect(part).toHaveCSS("max-width", maxWidth)
+    await expect(taskPanel).toHaveCSS("max-width", "736px")
+    await fits()
+  }
+
+  for (const [choice, maxWidth] of [
+    ["Comfortable", "736px"],
+    ["Wide", "1152px"],
+    ["Full", "100%"],
+  ]) {
+    const width = chatWidth(settings)
+    if (choice !== "Comfortable") {
+      await width.click()
+      await settings.getByRole("option", { name: choice }).click()
+    }
+    await expect(width.getByText(choice, { exact: true })).toBeVisible()
+    await checkWidth(maxWidth)
+
+    if (choice !== "Comfortable") {
+      await page.reload()
+      await drawChat()
+      await settings.reload()
+      await expect(width.getByText(choice, { exact: true })).toBeVisible()
+      await checkWidth(maxWidth)
+    }
+
+    if (shots) {
+      await page.bringToFront()
+      await shot(page, `chat-width-${choice.toLowerCase()}-dark`)
+      await page.keyboard.press("d")
+      await expect(page.locator("html")).toHaveClass(/\blight\b/)
+      await shot(page, `chat-width-${choice.toLowerCase()}-light`)
+      await page.keyboard.press("d")
+      await expect(page.locator("html")).toHaveClass(/\bdark\b/)
+    }
+
+    if (desktop) {
+      await filesButton.click()
+      await expect(files).toBeVisible()
+      await fits()
+      await filesButton.click()
+      await expect(files).toBeHidden()
+    }
+  }
+})
