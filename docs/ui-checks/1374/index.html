@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A missing program on a listening source (issue #1374)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 110rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+    @media (max-width: 64rem) { .screens { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Settings → Gateway → Social listening: a source whose program is missing (issue #1374)</h1>
+    <p>Taken by <code>web/tests/listening.spec.ts</code> ("a source whose program is missing says so") against a fake client API, desktop (Desktop Chrome) and phone (Pixel 7), light and dark (<code>UI_CHECK</code>, <code>UI_THEME</code>). YouTube's yt-dlp could not be installed: its card is Broken with the new code <code>need_setup</code>, "A program is missing", why the install failed, and the fix that the control plane installs its pinned release, where it said before "answered something other than its usual answer".</p>
+
+    <section>
+      <h2>YouTube with yt-dlp missing</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-need-setup-card-desktop.png" alt="YouTube's card with yt-dlp missing, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-need-setup-card-phone.png" alt="YouTube's card with yt-dlp missing, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-need-setup-card-desktop.png" alt="YouTube's card with yt-dlp missing, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-need-setup-card-phone.png" alt="YouTube's card with yt-dlp missing, phone, dark">
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
