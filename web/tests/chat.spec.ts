@@ -865,6 +865,45 @@ const pendingApproval = (id: string, to: string) => ({
   created_at: "2026-11-09T10:00:00Z",
 })
 
+// Scenario: issue #1360. pi asks to send a Telegram message as the owner. Before he answers "Approve for this chat",
+// the answer itself says what it lets through: every later send in this chat with the Bot, to anyone.
+test("approving a send for this chat says it covers any recipient", async ({ page }) => {
+  const work = noWork()
+  work.approvals = [
+    {
+      ...pendingApproval("apr_3", "Minh Anh"),
+      integration: "telegram",
+      label: "main",
+      action: "telegram.send",
+      action_name: "Send a message as you",
+      title: "Send a message as you: Minh Anh",
+      payload: [
+        { label: "To", value: "Minh Anh" },
+        { label: "Text", value: "See you at 3." },
+      ],
+    },
+  ]
+  await fakeServer(
+    page,
+    (text) => ({ status: 201, body: message(9, { role: "owner", text }) }),
+    work,
+  )
+  await open(page)
+  await write(page, state(false))
+  await write(page, kept(1, { role: "owner", text: "Tell Minh Anh I'll be there at 3" }))
+
+  const card = page.getByRole("region", {
+    name: "Approval needed: Send a message as you: Minh Anh",
+  })
+  await card.getByRole("button", { name: "More approval options" }).click()
+  const item = page.getByRole("menuitem", { name: "Approve for this chat" })
+  await expect(item).toHaveAccessibleDescription(
+    "Every later “Send a message as you” in this chat with the Bot runs without asking you, to any recipient, with any content.",
+  )
+  await expect(item).toBeInViewport({ ratio: 1 })
+  await shot(page, "approval-for-this-chat")
+})
+
 // Scenario: pi asks twice to send a mail (issue #465). The owner approves the first for the rest of the chat and
 // denies the second in the card above the composer; each answer then stays in the chat as a row that says the
 // answer, what was asked, how far it reaches and when, and the card is gone.

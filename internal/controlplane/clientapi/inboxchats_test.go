@@ -313,7 +313,7 @@ func TestTheMoveOfADropChatsIDIsTheOwnersChoiceAndRunsOnce(t *testing.T) {
 
 	ctx := t.Context()
 	filters, err := json.Marshal(map[string]any{
-		"ownerNames": []string{"Đạt"},
+		"ownerNames": []string{"Alex"},
 		"dropChats": []string{`^Zalo `, `\bOA\b`, `official account`, `quảng cáo`, `newsletter`, `@broadcast$`,
 			`^2002$`, `^9996610001@s\.whatsapp\.net$`, `^9999$`, `spam.*`},
 	})

@@ -156,6 +156,12 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 		}
 	}
 
+	// A new linking of a label ends the one it replaces (the owner left the QR code for his phone number, or started
+	// again), so that a phone accepting the old QR code late keeps nothing: saveDevice logs its account out. One
+	// linking at a time, as mautrix cancels a login process before another (bridgev2/commands/login.go, Cancel);
+	// issue #1360.
+	s.endLinks(d.ID, label)
+
 	// The linking outlives this request, up to the time any sign-in has.
 	linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInTimeout)
 
@@ -212,6 +218,18 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 	s.mu.Unlock()
 
 	return link.signIn(id, signInTimeout), nil
+}
+
+// endLinks ends the linkings of a label still waiting.
+func (s *Service) endLinks(integration, label string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, p := range s.signIns {
+		if p.link != nil && p.def.ID == integration && p.link.label == label {
+			p.link.cancel()
+		}
+	}
 }
 
 // dropExpired forgets the sign-ins older than any can be; s.mu is held.
@@ -518,13 +536,9 @@ func (s *Service) forgetDevice(ctx context.Context, d Definition, conn orchestra
 
 	key := deviceKey(d.ID, conn.Label)
 
-	s.mu.Lock()
-	for _, p := range s.signIns {
-		if p.link != nil && p.def.ID == d.ID && p.link.label == conn.Label {
-			p.link.cancel()
-		}
-	}
+	s.endLinks(d.ID, conn.Label)
 
+	s.mu.Lock()
 	acc, svc := s.held[key], s.devices[d.ID]
 	s.mu.Unlock()
 
@@ -679,6 +693,22 @@ func (s *Service) Members(ctx context.Context, integration, label, chat string) 
 	}
 
 	return lister.Members(ctx, chat)
+}
+
+// KeptChat is a chat kept of a Connection of kind device by its id, listed or not (issue #1360); false when none is
+// kept or the service keeps no chat off its list.
+func (s *Service) KeptChat(ctx context.Context, integration, label, id string) (messaging.Chat, bool, error) {
+	acc, err := s.heldAccount(ctx, integration, label)
+	if err != nil {
+		return messaging.Chat{}, false, err
+	}
+
+	finder, ok := acc.(messaging.ChatFinder)
+	if !ok {
+		return messaging.Chat{}, false, nil
+	}
+
+	return finder.KeptChat(ctx, id)
 }
 
 // Messages lists the messages kept of a Connection of kind device, the latest first (issue #631).
