@@ -84,6 +84,18 @@ export function useResetAccountLimits() {
   }
 }
 
+// useRereadLimits asks the server for an account's limits again, keeping the bars shown meanwhile: the server's
+// reading of the last minute, such as the one it made to put the account back in use (issue #1438).
+export function useRereadLimits() {
+  const queryClient = useQueryClient()
+
+  return (accountId: string) =>
+    queryClient.invalidateQueries({
+      queryKey: getAccountLimitsQueryKey({ path: { account_id: accountId } }),
+      exact: true,
+    })
+}
+
 function freshLimitsKey(accountId: string) {
   return getAccountLimitsQueryKey({ path: { account_id: accountId }, query: { fresh: true } })
 }

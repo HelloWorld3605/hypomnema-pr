@@ -653,6 +653,98 @@ test("an account that only the owner can bring back says what to do", async ({ p
   }
 })
 
+// Scenario: a Codex account rests on its used-up 5 hours, and its quota came back at the vendor, with a reset used on
+// the vendor's site (issue #1438). Its row offers to use it again now; a rest for another reason does not. The server
+// reads the limits again first: while the 5 hours are still used up it says so and the account keeps resting; once
+// the reading shows quota left, the account is in use again.
+test("the owner uses an account again whose quota came back at the vendor", async ({ page }) => {
+  const resets = iso(now + 3 * 3600_000)
+  const rests = (label: string, position: number, code: "usage_limit" | "rate_limit"): Account => ({
+    id: `acc_${label}`,
+    runtime: "codex",
+    label,
+    status: "active",
+    position,
+    email: `${label}@example.com`,
+    plan: "pro",
+    sign_in: "active",
+    cooling_until: resets,
+    cooling_code: code,
+    cooling_reason:
+      code === "usage_limit" ? "The usage limit has been reached" : "Too many requests",
+  })
+  let accounts = [rests("back", 1, "usage_limit"), rests("throttled", 2, "rate_limit")]
+  let used = 100
+  const asked: string[] = []
+
+  await fakeServer(page, accounts)
+  await page.addInitScript(() => localStorage.setItem("theme", "light"))
+  await page.route("**/api/v1/accounts", (route) => route.fulfill({ json: { data: accounts } }))
+  for (const id of ["acc_back", "acc_throttled"]) {
+    await page.route(`**/api/v1/accounts/${id}/limits*`, (route) =>
+      route.fulfill({
+        json: {
+          windows: [
+            { name: "5 hours", used_percent: id === "acc_back" ? used : 20 },
+            { name: "week", used_percent: 0 },
+          ],
+          read_at: iso(Date.now()),
+        },
+      }),
+    )
+  }
+  await page.route("**/api/v1/accounts/*/limits/back", (route) => {
+    asked.push(route.request().url())
+    if (used >= 100) {
+      return route.fulfill({
+        status: 409,
+        json: {
+          code: "conflict",
+          message:
+            "conflict: the account's limits do not show its quota back, so it stays out of use: its 5 hours window is used up",
+        },
+      })
+    }
+
+    accounts = accounts.map(({ cooling_until, cooling_code, cooling_reason, ...rest }) =>
+      rest.id === "acc_back" ? rest : { ...rest, cooling_until, cooling_code, cooling_reason },
+    )
+
+    return route.fulfill({ json: accounts[0] })
+  })
+  await page.goto("/settings/models")
+
+  const codex = card(page, "Codex")
+  const back = codex.getByLabel("Codex account back")
+  const useAgain = back.getByRole("button", { name: "Use back again now" })
+  await expect(useAgain).toBeVisible()
+  await expect(
+    codex.getByLabel("Codex account throttled").getByTestId("use-again"),
+    "a throttle ends by itself",
+  ).toHaveCount(0)
+  expect(await fits(page)).toBe(true)
+  await back.scrollIntoViewIfNeeded()
+  await shot(page, "models-use-again")
+
+  await useAgain.click()
+  await expect(back.getByRole("alert")).toContainText("its 5 hours window is used up")
+  await expect(back).toContainText("Usage limit")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "models-use-again-refused")
+
+  used = 3
+  await useAgain.click()
+  await expect(back.getByTestId("use-again")).toHaveCount(0)
+  await expect(back).not.toContainText("Usage limit")
+  await expect(back.getByRole("meter", { name: "5 hours used by back" })).toHaveAttribute(
+    "aria-valuenow",
+    "3",
+  )
+  await expect(codex.getByLabel("Codex account throttled")).toContainText("Rate limited")
+  expect(asked).toHaveLength(2)
+  await shot(page, "models-use-again-done")
+})
+
 // Scenario: the owner opens Models from Settings. Each subscription shows whether it serves now and its accounts
 // in the order the gateway tries them, each with the one thing wrong with it; the gateway's models show where
 // each is served from, in order, and which an agent may name.
