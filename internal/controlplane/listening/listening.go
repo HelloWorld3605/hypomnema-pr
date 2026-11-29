@@ -626,7 +626,8 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 // request is what a backend is asked for this plan and caller, its query and window aside.
 func (s *Service) request(plan Plan, c Caller) Request {
 	return Request{
-		Topic: plan.topic(), Depth: plan.Depth, Web: c.Web, Fetch: c.Fetch, Pace: s.pacer.Wait, Read: s.pacer.Read, Wait: s.pacer.sleep,
+		Topic: plan.topic(), Depth: plan.Depth, Web: c.Web, Fetch: c.Fetch, Pace: s.pacer.Wait, Read: s.pacer.Read,
+		Wait:    s.pacer.sleep,
 		Now:     s.now,
 		Resting: func(path string) *SourceError { return s.restOf("path:" + path) },
 		Rest:    func(path string, f *SourceError) time.Time { return s.rest("path:"+path, f) },
