@@ -26,7 +26,7 @@ func TestRegeneratingTheVAPIDKeysRemovesEveryDevice(t *testing.T) {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -76,7 +76,7 @@ func TestAFailedRegenerationKeepsTheKeyAndTheDevices(t *testing.T) {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

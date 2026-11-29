@@ -25,7 +25,7 @@ func (c *fakeClock) Now() time.Time { return c.now }
 func newTestService(t *testing.T) (*Service, *sql.DB, *fakeClock) {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
