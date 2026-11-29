@@ -535,40 +535,45 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 	assert.Contains(t, err.Error(), "delivery")
 }
 
-// A page that hydrates slowly is waited for.
+// A page that hydrates slowly is waited for; one that never does is not
+// ready, and nothing is sent.
 //
-// The page pauses for 100 ms of wall time on a read in each of the two waits
-// (the router's, then the navigation's), as a loaded -race runner stops the
-// test past ready (60 ms) before the page is ready (#1435).
+// It runs in a synctest bubble, on its fake clock: on the wall clock a
+// loaded -race runner paused the test past ready (60 ms) before the page was
+// ready (#1435). The page pauses for 100 ms of wall time on a read in each of
+// the two waits (the router's, then the navigation's), which the fake clock
+// does not count.
 func TestSlowHydrationIsWaitedFor(t *testing.T) {
 	t.Parallel()
 
 	pauses := map[int]func(){2: runnerPause(t, 100*time.Millisecond), 4: runnerPause(t, 100*time.Millisecond)}
 
-	m := site()
-	m.readyAfter = 10
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.readyAfter = 10
 
-	var reads int
+		var reads int
 
-	page := &fakePage{answer: func(script string) (any, error) {
-		if script == pageState {
-			reads++
-			if pause, ok := pauses[reads]; ok {
-				pause()
+		page := &fakePage{answer: func(script string) (any, error) {
+			if script == pageState {
+				reads++
+				if pause, ok := pauses[reads]; ok {
+					pause()
+				}
 			}
-		}
 
-		return m.eval(script)
-	}}
+			return m.eval(script)
+		}}
 
-	_, _, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
-	require.NoError(t, err)
+		_, _, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		require.NoError(t, err)
 
-	m = site()
-	m.readyAfter = 1 << 30
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.ErrorIs(t, err, ErrPageNotReady)
-	assert.False(t, sent)
+		m = site()
+		m.readyAfter = 1 << 30
+		_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+		require.ErrorIs(t, err, ErrPageNotReady)
+		assert.False(t, sent)
+	})
 }
 
 // The account's check: 401 needs a sign-in, 403 is refused, a session not
