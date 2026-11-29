@@ -183,7 +183,7 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 // #1413), the frame that tells the client; nil for any other failure.
 func policyRefusalFrame(refusal *http.Response) []byte {
 	body, _ := io.ReadAll(io.LimitReader(refusal.Body, maxErrorBytes))
-	if !refusedForPolicy(providerCodes(body), string(body)) {
+	if !refusedForPolicy(body) {
 		return nil
 	}
 

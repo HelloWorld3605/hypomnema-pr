@@ -55,7 +55,7 @@ func noteStreamRefusal(ctx context.Context, text string) {
 // stream, what that refusal said, with the input counted and no output, the
 // output being the frames of a refusal (issue #1135, #1052's estimate).
 func recordRefusal(ctx context.Context, record *Usage, body []byte, asked int) {
-	if refusedForPolicy(providerCodes(body), string(body)) {
+	if refusedForPolicy(body) {
 		record.Refusal = RefusalPolicy
 	}
 

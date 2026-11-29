@@ -591,6 +591,14 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return err
 		}
 
+		// The gateway's record of a typed refusal outlives the CLI's words for it (review round 1 of PR #1423).
+		class, err := refusedThroughGateway(ctx, q, d, o.Class)
+		if err != nil {
+			return err
+		}
+
+		o.Class = class
+
 		st := DispatchStatus(d.Status)
 
 		if st.settled() {

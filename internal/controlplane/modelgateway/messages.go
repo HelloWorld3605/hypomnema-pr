@@ -523,6 +523,7 @@ func (s *Server) relayFromChat(
 		payload, isData := bytes.CutPrefix(scanner.Bytes(), []byte("data:"))
 		if isData {
 			noteStreamFailure(&failure, payload)
+			notePolicyRefusal(record, payload)
 
 			if !write(stream.Chunk(payload)) {
 				clientGone = true
@@ -719,6 +720,7 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 
 		if payload, isData := bytes.CutPrefix(line, []byte("data:")); isData {
 			noteStreamFailure(&failure, payload)
+			notePolicyRefusal(record, payload)
 
 			switch {
 			case bytes.Contains(payload, []byte(`"message_start"`)), bytes.Contains(payload, []byte(`"message_delta"`)):

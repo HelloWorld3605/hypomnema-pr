@@ -3,11 +3,54 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
+
+// gatewayRefusal is the gateway's record of a request of a Dispatch the provider refused for its safety policy
+// (issue #1413); found is false when it recorded none.
+type gatewayRefusal struct {
+	found   bool
+	account string
+	// text is the usage row's error, the provider's code before its message as the gateway writes it
+	// ("cyber_policy: …").
+	text string
+}
+
+func gatewayRefusalOf(ctx context.Context, q *store.Queries, dispatchID string) (gatewayRefusal, error) {
+	rows, err := q.GatewayRefusalOfDispatch(ctx, dispatchID)
+	if err != nil {
+		return gatewayRefusal{}, fmt.Errorf("reading the refusals of %s: %w", dispatchID, err)
+	}
+
+	if len(rows) == 0 {
+		return gatewayRefusal{}, nil
+	}
+
+	return gatewayRefusal{found: true, account: rows[0].AccountID, text: rows[0].Error}, nil
+}
+
+// refusedThroughGateway settles a worker's failure as a refusal when the gateway recorded one for the Dispatch (review
+// round 1 of PR #1423). The gateway reads the provider's typed code from the parsed answer, but the Codex CLI prints a
+// typed refusal as the provider's message alone (codex-rs/codex-api/src/sse/responses.rs, cyber_policy_error_is_fatal),
+// so the node cannot tell it from the worker's failure. Codex ends the turn on such a refusal and never retries it
+// (codex-rs/protocol/src/error.rs, RetryPolicy::Never), so a Dispatch that failed after one failed for it.
+func refusedThroughGateway(ctx context.Context, q *store.Queries, d store.Dispatch, class FailureClass,
+) (FailureClass, error) {
+	if class != FailureWorkerError {
+		return class, nil
+	}
+
+	r, err := gatewayRefusalOf(ctx, q, d.ID)
+	if err != nil || !r.found {
+		return class, err
+	}
+
+	return FailurePolicyRefusal, nil
+}
 
 // refusalBlocks blocks the Task of a Dispatch the provider refused for its safety policy (issue #1413), the way a
 // Task whose account needs a login is blocked: nothing retries it, the failure is not counted towards the breaker,
@@ -35,37 +78,37 @@ func refusalBlocks(ctx context.Context, q *store.Queries, now int64, d store.Dis
 		e.payload["model"] = d.Model.String
 	}
 
-	account, err := refusedAccount(ctx, q, d, conv)
+	r, err := gatewayRefusalOf(ctx, q, d.ID)
 	if err != nil {
 		return err
+	}
+
+	account := conv.AccountRef
+	if account == profilestore.GatewayAccountRef {
+		account = r.account
 	}
 
 	if account != "" {
 		e.payload["account"] = account
 	}
 
-	if url := policyrefusal.AccessURL(policyrefusal.OfText(message)); url != "" {
+	if url := policyrefusal.AccessURL(refusalKind(r, message)); url != "" {
 		e.payload["access_url"] = url
 	}
 
 	return emit(ctx, q, now, e)
 }
 
-// refusedAccount is the account the refused request went out on: the Conversation's own, or behind the model
-// gateway the one its usage row names; empty when neither is known.
-func refusedAccount(ctx context.Context, q *store.Queries, d store.Dispatch, conv store.Conversation) (string, error) {
-	if conv.AccountRef != profilestore.GatewayAccountRef {
-		return conv.AccountRef, nil
+// refusalKind is which policy refused, for the access page only: the code the gateway's row leads with, else what the
+// worker's words say.
+func refusalKind(r gatewayRefusal, message string) policyrefusal.Kind {
+	if code, _, ok := strings.Cut(r.text, ":"); ok {
+		if k := policyrefusal.OfCode(code); k != policyrefusal.None {
+			return k
+		}
+	} else if k := policyrefusal.OfCode(r.text); k != policyrefusal.None {
+		return k
 	}
 
-	rows, err := q.RefusedGatewayAccount(ctx, d.ID)
-	if err != nil {
-		return "", fmt.Errorf("reading the account that refused %s: %w", d.ID, err)
-	}
-
-	if len(rows) == 0 {
-		return "", nil
-	}
-
-	return rows[0], nil
+	return policyrefusal.OfText(message)
 }

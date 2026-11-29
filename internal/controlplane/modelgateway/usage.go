@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
@@ -150,26 +149,17 @@ func flag(b bool) int64 {
 	return 0
 }
 
-// refusedForPolicy says a provider's failure is a refusal for its safety policy (issue #1413): one of its codes, the
-// code a usage row's error leads with ("cyber_policy: …", streamEventError and codex.Failure.Text), or its words.
-func refusedForPolicy(codes []string, text string) bool {
-	if policyrefusal.OfCodes(codes...) != policyrefusal.None || policyrefusal.OfWords(text) != policyrefusal.None {
-		return true
-	}
-
-	code, _, ok := strings.Cut(text, ":")
-
-	return ok && policyrefusal.OfCode(code) != policyrefusal.None
+// refusedForPolicy says a provider's error body is its refusal for its safety policy (issue #1413), read from the
+// parsed body: one of its codes, else the refusal words of its message.
+func refusedForPolicy(body []byte) bool {
+	return policyrefusal.OfCodes(providerCodes(body)...) != policyrefusal.None ||
+		policyrefusal.OfWords(providerMessage(body)) != policyrefusal.None
 }
 
 // recordUsage stores one request's record.
 func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 	if u.Error == "" {
 		u.Error = defaultError(u.Outcome)
-	}
-
-	if u.Refusal == "" && refusedForPolicy(nil, u.Error) {
-		u.Refusal = RefusalPolicy
 	}
 
 	s.price(ctx, &u)

@@ -9,6 +9,45 @@ import (
 	"context"
 )
 
+const gatewayRefusalOfDispatch = `-- name: GatewayRefusalOfDispatch :many
+SELECT u.account_id, u.error
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.refusal = 'policy_refusal'
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT 1
+`
+
+type GatewayRefusalOfDispatchRow struct {
+	AccountID string
+	Error     string
+}
+
+// The newest request of a Dispatch's keys the gateway recorded as the provider's refusal for its safety policy (issue
+// #1413), read from the provider's typed code or parsed message: its account (empty for an API provider) and its
+// error. None when the gateway recorded no refusal for the Dispatch.
+func (q *Queries) GatewayRefusalOfDispatch(ctx context.Context, dispatchID string) ([]GatewayRefusalOfDispatchRow, error) {
+	rows, err := q.db.QueryContext(ctx, gatewayRefusalOfDispatch, dispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GatewayRefusalOfDispatchRow{}
+	for rows.Next() {
+		var i GatewayRefusalOfDispatchRow
+		if err := rows.Scan(&i.AccountID, &i.Error); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDispatchUsage = `-- name: ListDispatchUsage :many
 SELECT d.id, d.task_id,
        CAST(COALESCE(l.requests, 0) AS INTEGER) AS live_requests,
@@ -206,37 +245,4 @@ type RecordDispatchUsageParams struct {
 func (q *Queries) RecordDispatchUsage(ctx context.Context, arg RecordDispatchUsageParams) error {
 	_, err := q.db.ExecContext(ctx, recordDispatchUsage, arg.Now, arg.DispatchID)
 	return err
-}
-
-const refusedGatewayAccount = `-- name: RefusedGatewayAccount :many
-SELECT u.account_id
-FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
-WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.refusal = 'policy_refusal' AND u.account_id <> ''
-ORDER BY u.created_at DESC, u.id DESC
-LIMIT 1
-`
-
-// The account behind the gateway that served a Dispatch's request the provider refused for its safety policy (issue
-// #1413): the newest of its keys' usage rows that recorded the refusal on an account.
-func (q *Queries) RefusedGatewayAccount(ctx context.Context, dispatchID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, refusedGatewayAccount, dispatchID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var account_id string
-		if err := rows.Scan(&account_id); err != nil {
-			return nil, err
-		}
-		items = append(items, account_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

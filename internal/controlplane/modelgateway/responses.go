@@ -439,6 +439,7 @@ func (s *Server) relayResponses(
 		if payload, isData := bytes.CutPrefix(line, []byte("data:")); isData {
 			noteSearch(payload, searches)
 			noteStreamFailure(&failure, payload)
+			notePolicyRefusal(record, payload)
 			output = output || !codex.Opening(payload) && failure == ""
 			if onFailure != nil && !completed && bytes.Contains(payload, []byte(`"response.failed"`)) {
 				if parsed := codex.ParseResponseFailure(payload, s.svc.clock.Now()); parsed != nil && parsed.UsageLimit() {
