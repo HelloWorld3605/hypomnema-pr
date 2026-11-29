@@ -62,6 +62,8 @@ type openAI struct {
 	// plan is the plan the next id token claims, and account its ChatGPT account (chatGPTAccount when empty).
 	plan    string
 	account string
+	// email is the email the next id token claims (ownerEmail when empty).
+	email string
 	// refreshFailure, when set, is the status and body every refresh gets.
 	refreshFailure struct {
 		status int
@@ -177,7 +179,7 @@ func (o *openAI) token(w http.ResponseWriter, r *http.Request) {
 	o.validRefresh = fmt.Sprintf("refresh-%d", o.issued)
 
 	_, _ = fmt.Fprintf(w, `{"access_token":"access-%d","refresh_token":%q,"id_token":%q,"expires_in":3600}`,
-		o.issued, o.validRefresh, idToken(o.plan, o.account))
+		o.issued, o.validRefresh, idToken(o.plan, o.account, o.email))
 }
 
 func (o *openAI) set(change func(*openAI)) {
@@ -195,13 +197,17 @@ func (o *openAI) refreshCalls() int {
 }
 
 // idToken is an unsigned JWT with the claims the Codex CLI reads.
-func idToken(plan, account string) string {
+func idToken(plan, account, email string) string {
 	if account == "" {
 		account = chatGPTAccount
 	}
 
+	if email == "" {
+		email = ownerEmail
+	}
+
 	claims := fmt.Sprintf(`{"email":%q,"https://api.openai.com/auth":{"chatgpt_account_id":%q,"chatgpt_plan_type":%q}}`,
-		ownerEmail, account, plan)
+		email, account, plan)
 
 	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
 }
