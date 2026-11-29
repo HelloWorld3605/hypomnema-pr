@@ -7475,8 +7475,8 @@ Node (`internal/node`):
   listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
   written, fails the adoption: it is logged (`node.memory_scope_failed`), and the worker is stopped and fails
   (`worker_error`, "the worker could not be moved into hypomnema-workers.slice: …") rather than run outside the
-  ceiling or stay frozen. A later daemon that finds the worker, or its holder, already in the slice thaws its scope
-  first, since a daemon that died during a move may have left it frozen.
+  ceiling or stay frozen. A later daemon reuses the live recorded holder even if it is still outside the slice.
+  If the shim is already in the slice, adoption completes the move into its existing scope before thawing it.
 - The ceiling is the node's allocatable memory as placement computes it (`memory_bytes - reserved_memory_bytes - 1
   GiB`, `Service.WorkerMemoryMax`), as the kubelet makes a node's allocatable the limit of the cgroup of all its pods
   (`pkg/kubelet/cm/node_container_manager_linux.go:69-85`). The control plane sends it as `worker_memory_max` in the

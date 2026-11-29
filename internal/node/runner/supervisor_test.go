@@ -1061,9 +1061,28 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 	require.NoError(t, os.WriteFile(limit.Busctl, []byte(script), 0o700)) //nolint:gosec // a private stand-in
 
 	onSystemd := os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") != ""
+	var holder memlimit.Holder
+	// Without systemd the stand-in makes no scope, and adoption freezes only the Dispatch's own scope, so no real
+	// cgroup is frozen: the shim stays in this test's cgroup. A test that itself runs in a scope of that name would
+	// have it frozen, so it skips (PR #1404 review round 1).
+	self, _ := os.ReadFile("/proc/self/cgroup")
+	if !onSystemd && strings.Contains(string(self), "/hypomnema-worker-dsp_1.scope") {
+		t.Skip("this test runs in the scope it would adopt into")
+	}
 	if onSystemd {
 		limit = memlimit.Probe(t.Context())
 		require.True(t, limit.On(), limit.Reason)
+	} else {
+		// The old daemon recorded the holder and exited before putting it in the scope.
+		var err error
+		holder, err = memlimit.StartHolder(again.sup.dir("dsp_1"))
+		require.NoError(t, err)
+		process, err := os.FindProcess(holder.PID)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = process.Kill()
+			_ = process.Release()
+		})
 	}
 
 	again.sup.Memory = limit
@@ -1097,6 +1116,7 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 		assert.Contains(t, joined, " Slice s hypomnema-workers.slice ")
 		// The worker's processes and the holder that keeps its scope until its end is read.
 		assert.Contains(t, joined, " PIDs au "+strconv.Itoa(len(tree)+1)+" ")
+		assert.Contains(t, joined, " "+strconv.Itoa(holder.PID)+" ", "the recorded holder is reused")
 		for _, p := range tree {
 			assert.Contains(t, joined, " "+strconv.Itoa(p)+" ")
 		}
@@ -1112,6 +1132,8 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 		assert.True(t, strings.HasPrefix(f.Summary, "the worker could not be moved into hypomnema-workers.slice: "),
 			f.Summary)
 		assert.Zero(t, second.stopped, "not a stop the owner asked for")
+		assert.Eventually(t, func() bool { return len(shim.Tree(holder.PID)) == 0 }, time.Second,
+			20*time.Millisecond, "the recorded holder is stopped after the failed move")
 
 		return
 	}
