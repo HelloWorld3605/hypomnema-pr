@@ -12,9 +12,10 @@ import (
 const (
 	// clusterSimilarity is the similarity, with the topic's words taken out, at which an item joins a leader:
 	// last30days-skill-cn's (cluster.build_clusters, cluster.py:47, with dedupe.strip_query_terms). The 0.20 tuned
-	// on our own fixture was measured on six real Vietnamese searches (issue #1382, 2026-11-29): 30 of the 105 items
-	// it joined told another story than their cluster, against none of the 10 joined at 0.40; with the model's
-	// review the clusters came out alike at either.
+	// on our own fixture was measured on six real Vietnamese searches (issue #1382, review round 1 of PR #1398, pairs
+	// labelled by hand): with the model off, 70 of the 174 pairs 0.20 joined told two stories, against none of the 9
+	// joined at 0.40; with the model's review, two runs moved wrong joins 153 to 166 and 107 to 106, as much as two
+	// runs at one threshold differ.
 	clusterSimilarity = 0.40
 	// thinEvidence is the best score under which a cluster's evidence is thin (last30days _cluster_uncertainty: 55).
 	thinEvidence = 55

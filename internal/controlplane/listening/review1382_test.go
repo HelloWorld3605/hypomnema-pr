@@ -154,10 +154,10 @@ func TestNoDailyItemCountIsKept(t *testing.T) {
 	assert.Zero(t, n)
 }
 
-// Issue #1382, B, measured on 15 Vietnamese companies' careers pages (2026-11-29, the pull request's table): the
+// Issue #1382, B, measured on 15 Vietnamese companies' careers pages (the pull request's table): the
 // Vietnamese words added to last30days' were dropped. "tuyen-dung" in a result's address picked a page that gave no
-// role where last30days' words found three, and "tuyen-dung"/"viec-lam" in a link read 26 category, city and paging
-// pages and no role; "giám đốc" and "trưởng phòng" flagged none of the roles read. Following a careers page's role
+// role where last30days' words found one, and "tuyen-dung"/"viec-lam" in a link read 74 category, city, paging and
+// site pages and no role; "giám đốc" and "trưởng phòng" flagged none of the roles read. Following a careers page's role
 // links stays: no role was found without it.
 func TestCareersFollowLast30daysWordsOnly(t *testing.T) {
 	t.Parallel()
@@ -199,9 +199,10 @@ func TestCareersFollowLast30daysWordsOnly(t *testing.T) {
 }
 
 // Issue #1382, A: an item joins a cluster at last30days-skill-cn's 0.40, the topic's words taken out
-// (cluster.py:47, dedupe.event_similarity). Measured on six real Vietnamese searches (2026-11-29): at 0.20, 30 of
-// the 105 items it joined told another story than their cluster; at 0.40 none of the 10 it joined did, and with
-// the model's review the clusters came out alike at either. These pairs are from those searches: an app's store page
+// (cluster.py:47, dedupe.event_similarity). Measured on six real Vietnamese searches, pairs labelled by hand (review round 1
+// of PR #1398): with the model off, 70 of the 174 pairs 0.20 joined told two stories, none of the 9 at 0.40; with
+// the model's review the thresholds differed no more than two runs of one. These pairs are from a real search of
+// the first round, whose data was not kept: an app's store page
 // and a how-to that names the app (0.22, two stories), and two articles on where to stick the toll tag (0.44).
 func TestItemsJoinAClusterAtTheReferencesThreshold(t *testing.T) {
 	t.Parallel()
