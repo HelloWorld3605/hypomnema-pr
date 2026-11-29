@@ -5707,7 +5707,7 @@ type ListeningBackend struct {
 	// OptIn Asked only when a plan pins the source to it.
 	OptIn bool `json:"opt_in"`
 
-	// RestCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+	// RestCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 	RestCode     *ListeningCode `json:"rest_code,omitempty"`
 	RestingUntil *time.Time     `json:"resting_until,omitempty"`
 
@@ -5718,7 +5718,7 @@ type ListeningBackend struct {
 // ListeningBackendState resting: it is skipped until `resting_until`, after `rest_code`.
 type ListeningBackendState string
 
-// ListeningCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+// ListeningCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 type ListeningCode = string
 
 // ListeningCookies defines model for ListeningCookies.
@@ -5741,7 +5741,7 @@ type ListeningFailure struct {
 	At      time.Time `json:"at"`
 	Backend *string   `json:"backend,omitempty"`
 
-	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 	Code   ListeningCode `json:"code"`
 	Detail string        `json:"detail"`
 
@@ -5803,7 +5803,7 @@ type ListeningSource struct {
 	// CheckedAt Its last reading.
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 
-	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 	Code *ListeningCode `json:"code,omitempty"`
 
 	// Group working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
@@ -12740,18 +12740,18 @@ type ClientInterface interface {
 	// Corresponds with GET /integrations/superset/connections/{label}/dashboards/{dashboard}/filters/{filter}/values (the `ListSupersetFilterValues` operationId).
 	ListSupersetFilterValues(ctx context.Context, label ConnectionLabel, dashboard SupersetDashboardID, filter string, params *ListSupersetFilterValuesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutIntegrationClientWithBody Keep the OAuth client an Integration signs in with; only the owner
+	// PutIntegrationClientWithBody Keep the OAuth or Telegram client an Integration signs in with; only the owner
 	//
-	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /integrations/{integration}/client (the `PutIntegrationClient` operationId).
 	PutIntegrationClientWithBody(ctx context.Context, integration IntegrationID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutIntegrationClient Keep the OAuth client an Integration signs in with; only the owner
+	// PutIntegrationClient Keep the OAuth or Telegram client an Integration signs in with; only the owner
 	//
-	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -13747,7 +13747,7 @@ type ClientInterface interface {
 
 	// GetSecretValue Read one secret's value; only the owner
 	//
-	// The one operation that returns a secret's value. A coordinator's token is refused. Each read is recorded with the secret's name and the token, never the value.
+	// The one operation that returns a secret's value. A coordinator's token is refused. Telegram's application credentials are write-only. Each read is recorded with the secret's name and the token, never the value.
 	//
 	// Corresponds with GET /secrets/{name}/value (the `GetSecretValue` operationId).
 	GetSecretValue(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -18604,9 +18604,9 @@ func (c *Client) ListSupersetFilterValues(ctx context.Context, label ConnectionL
 	return c.Client.Do(req)
 }
 
-// PutIntegrationClientWithBody Keep the OAuth client an Integration signs in with; only the owner
+// PutIntegrationClientWithBody Keep the OAuth or Telegram client an Integration signs in with; only the owner
 //
-// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18623,9 +18623,9 @@ func (c *Client) PutIntegrationClientWithBody(ctx context.Context, integration I
 	return c.Client.Do(req)
 }
 
-// PutIntegrationClient Keep the OAuth client an Integration signs in with; only the owner
+// PutIntegrationClient Keep the OAuth or Telegram client an Integration signs in with; only the owner
 //
-// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21021,7 +21021,7 @@ func (c *Client) PutSecret(ctx context.Context, name string, body PutSecretJSONR
 
 // GetSecretValue Read one secret's value; only the owner
 //
-// The one operation that returns a secret's value. A coordinator's token is refused. Each read is recorded with the secret's name and the token, never the value.
+// The one operation that returns a secret's value. A coordinator's token is refused. Telegram's application credentials are write-only. Each read is recorded with the secret's name and the token, never the value.
 //
 // Corresponds with GET /secrets/{name}/value (the `GetSecretValue` operationId).
 func (c *Client) GetSecretValue(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -39310,18 +39310,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /integrations/superset/connections/{label}/dashboards/{dashboard}/filters/{filter}/values (the `ListSupersetFilterValues` operationId).
 	ListSupersetFilterValuesWithResponse(ctx context.Context, label ConnectionLabel, dashboard SupersetDashboardID, filter string, params *ListSupersetFilterValuesParams, reqEditors ...RequestEditorFn) (*ListSupersetFilterValuesResponse, error)
 
-	// PutIntegrationClientWithBodyWithResponse Keep the OAuth client an Integration signs in with; only the owner
+	// PutIntegrationClientWithBodyWithResponse Keep the OAuth or Telegram client an Integration signs in with; only the owner
 	//
-	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /integrations/{integration}/client (the `PutIntegrationClient` operationId).
 	PutIntegrationClientWithBodyWithResponse(ctx context.Context, integration IntegrationID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutIntegrationClientResponse, error)
 
-	// PutIntegrationClientWithResponse Keep the OAuth client an Integration signs in with; only the owner
+	// PutIntegrationClientWithResponse Keep the OAuth or Telegram client an Integration signs in with; only the owner
 	//
-	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+	// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -40449,7 +40449,7 @@ type ClientWithResponsesInterface interface {
 
 	// GetSecretValueWithResponse Read one secret's value; only the owner
 	//
-	// The one operation that returns a secret's value. A coordinator's token is refused. Each read is recorded with the secret's name and the token, never the value.
+	// The one operation that returns a secret's value. A coordinator's token is refused. Telegram's application credentials are write-only. Each read is recorded with the secret's name and the token, never the value.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -59960,9 +59960,9 @@ func (c *ClientWithResponses) ListSupersetFilterValuesWithResponse(ctx context.C
 	return ParseListSupersetFilterValuesResponse(rsp)
 }
 
-// PutIntegrationClientWithBodyWithResponse Keep the OAuth client an Integration signs in with; only the owner
+// PutIntegrationClientWithBodyWithResponse Keep the OAuth or Telegram client an Integration signs in with; only the owner
 //
-// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -59975,9 +59975,9 @@ func (c *ClientWithResponses) PutIntegrationClientWithBodyWithResponse(ctx conte
 	return ParsePutIntegrationClientResponse(rsp)
 }
 
-// PutIntegrationClientWithResponse Keep the OAuth client an Integration signs in with; only the owner
+// PutIntegrationClientWithResponse Keep the OAuth or Telegram client an Integration signs in with; only the owner
 //
-// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+// The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -61945,7 +61945,7 @@ func (c *ClientWithResponses) PutSecretWithResponse(ctx context.Context, name st
 
 // GetSecretValueWithResponse Read one secret's value; only the owner
 //
-// The one operation that returns a secret's value. A coordinator's token is refused. Each read is recorded with the secret's name and the token, never the value.
+// The one operation that returns a secret's value. A coordinator's token is refused. Telegram's application credentials are write-only. Each read is recorded with the secret's name and the token, never the value.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -73948,7 +73948,7 @@ type ServerInterface interface {
 	// ListSupersetFilterValues The values a select filter of a dashboard offers
 	// (GET /integrations/superset/connections/{label}/dashboards/{dashboard}/filters/{filter}/values)
 	ListSupersetFilterValues(w http.ResponseWriter, r *http.Request, label ConnectionLabel, dashboard SupersetDashboardID, filter string, params ListSupersetFilterValuesParams)
-	// PutIntegrationClient Keep the OAuth client an Integration signs in with; only the owner
+	// PutIntegrationClient Keep the OAuth or Telegram client an Integration signs in with; only the owner
 	// (PUT /integrations/{integration}/client)
 	PutIntegrationClient(w http.ResponseWriter, r *http.Request, integration IntegrationID)
 	// DeleteIntegrationConnection Forget a Connection and its tokens; only the owner
@@ -98714,7 +98714,7 @@ type StrictServerInterface interface {
 	// ListSupersetFilterValues The values a select filter of a dashboard offers
 	// (GET /integrations/superset/connections/{label}/dashboards/{dashboard}/filters/{filter}/values)
 	ListSupersetFilterValues(ctx context.Context, request ListSupersetFilterValuesRequestObject) (ListSupersetFilterValuesResponseObject, error)
-	// PutIntegrationClient Keep the OAuth client an Integration signs in with; only the owner
+	// PutIntegrationClient Keep the OAuth or Telegram client an Integration signs in with; only the owner
 	// (PUT /integrations/{integration}/client)
 	PutIntegrationClient(ctx context.Context, request PutIntegrationClientRequestObject) (PutIntegrationClientResponseObject, error)
 	// DeleteIntegrationConnection Forget a Connection and its tokens; only the owner

@@ -70,8 +70,8 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			"`clusters` (items telling one story, tagged single-source or thin-evidence when the evidence is weak; a " +
 			"model-reviewed cluster carries its `audit`, and a failed one cannot back a finding alone), `coverage`, " +
 			"one line per source: ok, partial, no_results (read, nothing found: the only real zero), not_read with " +
-			"its code (need_login, refused, rate_limited, limit_reached, not_found, timeout, broken), the one step " +
-			"that fixes it (`fix`) and each backend tried, or off (the owner switched it off during the search: " +
+			"its code (need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken), the " +
+			"one step that fixes it (`fix`) and each backend tried, or off (the owner switched it off during the search: " +
 			"nothing of it is answered), `limits` (the pool, the model's shortlist and the full reads used) and `pass`, what each model " +
 			"step did and cost: model or fallback (the code's ranking stands, with why) or off; `pass.read` counts " +
 			"the items dropped because their own page dates them outside the window (`outside_window`). The sources " +

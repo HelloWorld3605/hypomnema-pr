@@ -51,7 +51,7 @@ async function serve(
   next: (answer: string) => Ask = () => ask("code"),
 ) {
   let step: Record<string, unknown> = { id: "signin-1", url: "", expires_in_seconds: 900 }
-  const telegram = {
+  let telegram = {
     id: "telegram",
     name: "Telegram",
     kind: "device",
@@ -81,7 +81,20 @@ async function serve(
         return json({ id: "usr_1", name: "admin", kind: "owner" })
       case "GET /integrations":
         return json({ data: [telegram] })
+      case "PUT /integrations/telegram/client": {
+        const credentials = request.postDataJSON() as { client_id: string; client_secret: string }
+        if (credentials.client_id === "11111111") {
+          return json({ code: "invalid_request", message: "Enter a valid Telegram api_id." }, 400)
+        }
+        expect(credentials).toEqual({
+          client_id: "12345678",
+          client_secret: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        })
+        telegram = { ...telegram, unready: undefined }
+        return json(telegram)
+      }
       case "POST /integrations/telegram/sign-ins": {
+        expect(telegram.unready).toBeUndefined()
         const body = request.postDataJSON() as { flow?: string }
         step =
           body.flow === "phone"
@@ -156,15 +169,42 @@ for (const theme of ["light", "dark"] as const) {
       await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
     })
 
-    // Until the owner gave his api_id and api_hash, the card says the api_id is missing and how to give it.
-    test(`Telegram says its api_id is missing (${theme})`, async ({ page, isMobile }) => {
+    test(`the owner sets up Telegram, then scans the QR code (${theme})`, async ({
+      page,
+      isMobile,
+    }) => {
       await serve(page, false)
       const card = await openTelegram(page, isMobile)
       await expect(card).toContainText("Not set up")
-      await expect(card).toContainText("Telegram: the api_id is missing")
-      await expect(card.getByRole("link", { name: "Open the Vault" })).toBeVisible()
       await expect(card.getByRole("button", { name: "Link phone" })).toHaveCount(0)
       await shot(page, `telegram-not-set-up-${theme}`)
+
+      await card.getByRole("button", { name: "Set up" }).click()
+      const dialog = page.getByRole("dialog")
+      await expect(dialog.getByRole("link", { name: "my.telegram.org" })).toBeVisible()
+      await dialog.getByLabel("api_id").fill("11111111")
+      await dialog.getByLabel("api_hash").fill("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+      await shot(page, `telegram-setup-${theme}`)
+      await dialog.getByRole("button", { name: "Save" }).click()
+      await expect(dialog.getByText("Enter a valid Telegram api_id.")).toBeVisible()
+      await dialog.getByLabel("api_id").fill("12345678")
+      await dialog.getByRole("button", { name: "Save" }).click()
+      await expect(dialog.getByAltText("QR code to link Telegram")).toBeVisible()
+      await expect(dialog.getByLabel("api_hash")).toHaveCount(0)
+      await shot(page, `telegram-setup-qr-${theme}`)
+    })
+
+    test(`the owner replaces Telegram credentials (${theme})`, async ({ page, isMobile }) => {
+      await serve(page, true)
+      const card = await openTelegram(page, isMobile)
+      await card.getByRole("button", { name: "Replace credentials" }).click()
+      const dialog = page.getByRole("dialog")
+      await expect(dialog.getByLabel("api_id")).toBeEmpty()
+      await expect(dialog.getByLabel("api_hash")).toBeEmpty()
+      await dialog.getByLabel("api_id").fill("12345678")
+      await dialog.getByLabel("api_hash").fill("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+      await dialog.getByRole("button", { name: "Save" }).click()
+      await expect(dialog.getByAltText("QR code to link Telegram")).toBeVisible()
     })
 
     // Scenario: the QR code first, then the account's two-step password.

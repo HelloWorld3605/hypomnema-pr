@@ -163,7 +163,7 @@ func TestYouTubeAsksForRecentUploadsWhenTheWindowIsThin(t *testing.T) {
 }
 
 // Design row "YouTube": a bot check is a refusal (Agent-Reach channels/youtube.py, PLATFORM_BLOCKED), a 429 a rate
-// limit, and yt-dlp missing from the control plane is broken, never a clean zero.
+// limit, and yt-dlp missing from the control plane is a setup it owes (need_setup, issue #1374), never a clean zero.
 func TestYouTubeFailuresHaveTheirCodes(t *testing.T) {
 	t.Parallel()
 
@@ -180,7 +180,7 @@ func TestYouTubeFailuresHaveTheirCodes(t *testing.T) {
 	a := one(t, keyless(newClock(), listening.Endpoints{YtDlp: missing}), listening.SourceYouTube, "VETC")
 	cov := coverageOf(t, a, listening.SourceYouTube)
 	assert.Equal(t, listening.StateNotRead, cov.State)
-	assert.Equal(t, listening.CodeBroken, cov.Code)
+	assert.Equal(t, listening.CodeNeedSetup, cov.Code)
 	assert.Contains(t, cov.Streams[0].Tried[0].Detail, "yt-dlp")
 }
 

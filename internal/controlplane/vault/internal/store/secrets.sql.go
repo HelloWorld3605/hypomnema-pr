@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const deleteExpiredSecretRefreshLease = `-- name: DeleteExpiredSecretRefreshLease :exec
@@ -125,6 +126,52 @@ func (q *Queries) GetSecretVersion(ctx context.Context, id string) (SecretVersio
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const getSecretsByName = `-- name: GetSecretsByName :many
+SELECT id, name, kind, metadata, current_version_id, created_at, updated_at, login_required_at FROM secrets WHERE name IN (/*SLICE:names*/?)
+`
+
+func (q *Queries) GetSecretsByName(ctx context.Context, names []string) ([]Secret, error) {
+	query := getSecretsByName
+	var queryParams []interface{}
+	if len(names) > 0 {
+		for _, v := range names {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:names*/?", strings.Repeat(",?", len(names))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:names*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Secret{}
+	for rows.Next() {
+		var i Secret
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Kind,
+			&i.Metadata,
+			&i.CurrentVersionID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.LoginRequiredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertSecret = `-- name: InsertSecret :exec

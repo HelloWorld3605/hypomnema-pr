@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
@@ -63,12 +64,24 @@ func (o ownerSecrets) List(ctx context.Context) ([]clientapi.SecretInfo, error) 
 
 // Value opens one secret: its values by key, "value" for a generic secret.
 func (o ownerSecrets) Value(ctx context.Context, name string) (map[string]string, error) {
-	opened, err := o.vault.Open(ctx, name)
+	opened, err := openOwnerSecret(ctx, o.vault, name)
 	if err != nil {
 		return nil, secretError(err)
 	}
 
 	return opened.Payload, nil
+}
+
+// openOwnerSecret is the explicit reveal path shared by the Vault API and the host CLI.
+// Telegram reads these credentials internally, and the owner replaces them from the card (#1380).
+func openOwnerSecret(ctx context.Context, secrets *vault.Service, name string) (vault.Opened, error) {
+	switch name {
+	case telegram.APIIDSecret, telegram.APIHashSecret:
+		return vault.Opened{}, fmt.Errorf("%w: Telegram credentials are write-only. Replace them in Settings › Integrations",
+			orchestration.ErrForbidden)
+	default:
+		return secrets.Open(ctx, name)
+	}
 }
 
 // Put keeps values under a name: a new generic secret, or a new version of a

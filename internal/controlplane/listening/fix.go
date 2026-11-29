@@ -12,7 +12,9 @@ import (
 // step is what the references prescribe for it: a refusal waits out its rest or is tested again by hand (last30days'
 // doctor clears its Reddit skips when asked, doctor.py:2945-2950), a rate limit and a spent quota wait (Agent-Reach
 // "cooldown", runtime/manage.py:236-238), a timeout is no sign of a broken source (quality_nudge.py:445-451), a sign-in
-// wall needs an account (Agent-Reach "needs_login", manage.py:233-235), and anything else is tested again, then
+// wall needs an account (Agent-Reach "needs_login", manage.py:233-235), a missing program is the control plane's to
+// provide (last30days' ytdlp_missing fix, prescriptions.py:278-282; Agent-Reach "needs_setup", manage.py:225), and
+// anything else is tested again, then
 // reported (Agent-Reach docs/troubleshooting.md:18). until is when its rest ends, zero when it does not rest.
 func Fix(source string, code Code, until time.Time) string {
 	name := Label(source)
@@ -40,6 +42,15 @@ func Fix(source string, code Code, until time.Time) string {
 	case CodeNeedLogin:
 		return name + " answers only a signed-in account, and none is set up for it: its other backends serve " +
 			"meanwhile."
+	case CodeNeedSetup:
+		program := "a program it runs"
+		if source == SourceYouTube || source == SourceTikTok {
+			program = "yt-dlp"
+		}
+
+		return name + " needs " + program + ", which is missing on this control plane: the control plane installs " +
+			"its pinned release by itself, and " + name + " comes back once that install succeeds. If it stays " +
+			"missing, its reading says why the install failed; check that this server can download the release."
 	case CodeRefused:
 		if at == "" {
 			at = " after its rest"

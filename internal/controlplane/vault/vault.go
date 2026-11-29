@@ -359,29 +359,44 @@ type TxStep func(ctx context.Context, tx *sql.Tx, now int64) error
 // kind must be the same.
 func (s *Service) PutStep(n NewSecret) TxStep {
 	return func(ctx context.Context, tx *sql.Tx, now int64) error {
-		if s.keyring == nil {
-			return ErrNotConfigured
-		}
+		return s.put(ctx, store.New(tx), n, now)
+	}
+}
 
-		q := store.New(tx)
-
-		_, err := q.GetSecretByName(ctx, n.Name)
-
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			_, err = s.create(ctx, q, n, now)
-		case err != nil:
-			err = fmt.Errorf("reading secret %q: %w", n.Name, err)
-		default:
-			err = s.rotateQ(ctx, q, n.Name, n.Payload, nil, 0, now)
-		}
-
-		if err != nil {
-			return fmt.Errorf("keeping secret %q: %w", n.Name, err)
+// PutAll creates or rotates a group of secrets in one transaction.
+func (s *Service) PutAll(ctx context.Context, secrets ...NewSecret) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		for _, n := range secrets {
+			if err := s.put(ctx, q, n, now); err != nil {
+				return err
+			}
 		}
 
 		return nil
+	})
+}
+
+func (s *Service) put(ctx context.Context, q *store.Queries, n NewSecret, now int64) error {
+	if s.keyring == nil {
+		return ErrNotConfigured
 	}
+
+	_, err := q.GetSecretByName(ctx, n.Name)
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = s.create(ctx, q, n, now)
+	case err != nil:
+		err = fmt.Errorf("reading secret %q: %w", n.Name, err)
+	default:
+		err = s.rotateQ(ctx, q, n.Name, n.Payload, nil, 0, now)
+	}
+
+	if err != nil {
+		return fmt.Errorf("keeping secret %q: %w", n.Name, err)
+	}
+
+	return nil
 }
 
 // Delete removes a secret and every version of it. It is refused while
@@ -481,6 +496,44 @@ func (s *Service) Open(ctx context.Context, name string) (Opened, error) {
 	}
 
 	return s.openVersion(row, current)
+}
+
+// OpenAll opens a group of secrets at versions read in one snapshot.
+func (s *Service) OpenAll(ctx context.Context, names ...string) (map[string]Opened, error) {
+	if s.keyring == nil {
+		return nil, ErrNotConfigured
+	}
+
+	q := store.New(s.db)
+
+	rows, err := q.GetSecretsByName(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("reading the requested secrets: %w", err)
+	}
+
+	out := make(map[string]Opened, len(rows))
+	for _, row := range rows {
+		// Versions are immutable, so a rotation after the snapshot cannot mix old and new values.
+		version, err := secretVersion(ctx, q, row)
+		if err != nil {
+			return nil, err
+		}
+
+		value, err := s.openVersion(row, version)
+		if err != nil {
+			return nil, err
+		}
+
+		out[row.Name] = value
+	}
+
+	for _, name := range names {
+		if _, ok := out[name]; !ok {
+			return nil, notFound(sql.ErrNoRows, name)
+		}
+	}
+
+	return out, nil
 }
 
 // OpenVersion opens the specific immutable secret version a record refers to.
@@ -592,12 +645,18 @@ func currentVersion(ctx context.Context, q *store.Queries, name string) (store.S
 		return store.Secret{}, store.SecretVersion{}, notFound(err, name)
 	}
 
+	current, err := secretVersion(ctx, q, row)
+
+	return row, current, err
+}
+
+func secretVersion(ctx context.Context, q *store.Queries, row store.Secret) (store.SecretVersion, error) {
 	current, err := q.GetSecretVersion(ctx, row.CurrentVersionID)
 	if err != nil {
-		return store.Secret{}, store.SecretVersion{}, fmt.Errorf("reading the version of secret %q: %w", name, err)
+		return store.SecretVersion{}, fmt.Errorf("reading the version of secret %q: %w", row.Name, err)
 	}
 
-	return row, current, nil
+	return current, nil
 }
 
 // knownTime is nil for the zero time: a moment that is not known.

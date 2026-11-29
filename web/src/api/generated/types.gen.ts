@@ -1135,7 +1135,7 @@ export type ListeningCounts = {
 export type ListeningGroup = 'working' | 'unverified' | 'broken' | 'could_be_on';
 
 /**
- * Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+ * Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
  */
 export type ListeningCode = string;
 
@@ -8588,7 +8588,7 @@ export type PutIntegrationClientError = PutIntegrationClientErrors[keyof PutInte
 
 export type PutIntegrationClientResponses = {
   /**
-   * The Integration, with its client's id.
+   * The Integration, with its client id for OAuth.
    */
   200: Integration;
 };

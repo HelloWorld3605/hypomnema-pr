@@ -105,7 +105,8 @@ type Endpoints struct {
 	// Pages is the client a page on a host the web search named is read with (a careers page): the
 	// web fetch's, which dials only public addresses (websearch.PageClient); nil: the sources' client.
 	Pages *http.Client
-	// YtDlp runs yt-dlp; nil: the yt-dlp on the control plane's PATH.
+	// YtDlp runs yt-dlp: the control plane's pinned one (ytdlp.Installer.Run); nil, the yt-dlp on PATH (tests, live
+	// checks).
 	YtDlp Command
 }
 
@@ -166,8 +167,11 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 			Adds: "An app's newest Google Play reviews in Vietnam, each with its rating and date; a subquery names " +
 				"the app.",
 		},
+		// The App Store's live test reads Grab: Apple's feed serves a spelling empty for a while, and on 2026-11-29
+		// (09:43-09:54 UTC, Vietnam's store, the eight spellings asked) VETC's was empty on all eight in 3 of 6 probes
+		// and Shopee's on 7 of 8, while Grab's held 50 reviews on 4 of 8 in every probe (issue #1374).
 		{
-			Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "VETC",
+			Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "Grab",
 			Adds: "An app's newest App Store reviews in Vietnam, each with its rating and date; a subquery names the " +
 				"app.",
 		},

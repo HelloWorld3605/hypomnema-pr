@@ -13,6 +13,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,8 +46,7 @@ const (
 )
 
 // ErrNoAPIID is a Telegram account that cannot connect because the owner's application is not in the vault.
-var ErrNoAPIID = errors.New("telegram: the api_id is missing: make the application at my.telegram.org and keep " +
-	"its api_id and api_hash in the vault as the secrets " + APIIDSecret + " and " + APIHashSecret)
+var ErrNoAPIID = errors.New("telegram: the api_id or api_hash is missing; set up Telegram in Settings › Integrations")
 
 // deviceName is what the owner's list of devices in Telegram shows, as whatsapp's "Hypomnema".
 const deviceName = "Hypomnema"
@@ -55,9 +55,10 @@ const deviceName = "Hypomnema"
 // internal/shared/sqlite serialize their writes, as whatsapp.db's.
 const maxConns = 4
 
-// Secrets opens the vault's secrets; *vault.Service is it.
+// Secrets reads and writes the application credentials together; *vault.Service is it.
 type Secrets interface {
-	Open(ctx context.Context, name string) (vault.Opened, error)
+	OpenAll(ctx context.Context, names ...string) (map[string]vault.Opened, error)
+	PutAll(ctx context.Context, secrets ...vault.NewSecret) error
 }
 
 // Service opens the owner's Telegram accounts.
@@ -107,42 +108,58 @@ func (s *Service) Ready(ctx context.Context) error {
 	return err
 }
 
-// credentials are the owner's api_id and api_hash, from the vault.
+// setClient keeps the owner's Telegram application in the same secrets used by existing installations.
+func (s *Service) setClient(ctx context.Context, id, hash string) error {
+	id, hash = strings.TrimSpace(id), strings.TrimSpace(hash)
+
+	if _, err := parseAPIID(id); err != nil {
+		return err
+	}
+
+	if _, err := hex.DecodeString(hash); len(hash) != 32 || err != nil {
+		return fmt.Errorf("%w: Telegram api_hash must be 32 hexadecimal characters", vault.ErrInvalid)
+	}
+
+	return s.secrets.PutAll(ctx,
+		vault.NewSecret{Name: APIIDSecret, Kind: vault.KindGeneric, Payload: vault.Payload{vault.KeyValue: id}},
+		vault.NewSecret{Name: APIHashSecret, Kind: vault.KindGeneric, Payload: vault.Payload{vault.KeyValue: hash}},
+	)
+}
+
+// credentials are the owner's api_id and api_hash, from one vault snapshot.
 func (s *Service) credentials(ctx context.Context) (int, string, error) {
-	id, err := s.secret(ctx, APIIDSecret)
-	if err != nil {
-		return 0, "", err
+	values, err := s.secrets.OpenAll(ctx, APIIDSecret, APIHashSecret)
+	if errors.Is(err, vault.ErrNotFound) || errors.Is(err, vault.ErrNotConfigured) {
+		return 0, "", ErrNoAPIID
 	}
 
-	hash, err := s.secret(ctx, APIHashSecret)
 	if err != nil {
-		return 0, "", err
+		return 0, "", fmt.Errorf("telegram: opening the application credentials: %w", err)
 	}
 
-	appID, err := strconv.Atoi(id)
-	if err != nil || appID <= 0 {
-		return 0, "", fmt.Errorf("telegram: the vault's %s is not an api_id, a number", APIIDSecret)
+	id := strings.TrimSpace(values[APIIDSecret].Payload[vault.KeyValue])
+	hash := strings.TrimSpace(values[APIHashSecret].Payload[vault.KeyValue])
+
+	if id == "" || hash == "" {
+		return 0, "", ErrNoAPIID
+	}
+
+	appID, err := parseAPIID(id)
+	if err != nil {
+		return 0, "", fmt.Errorf("telegram: %w", err)
 	}
 
 	return appID, hash, nil
 }
 
-func (s *Service) secret(ctx context.Context, name string) (string, error) {
-	opened, err := s.secrets.Open(ctx, name)
-	if errors.Is(err, vault.ErrNotFound) || errors.Is(err, vault.ErrNotConfigured) {
-		return "", ErrNoAPIID
+// Telegram's MTProto schema declares api_id as a signed 32-bit integer (initConnection, auth.sendCode).
+func parseAPIID(id string) (int, error) {
+	n, err := strconv.ParseUint(id, 10, 31)
+	if err != nil || n == 0 {
+		return 0, fmt.Errorf("%w: Telegram api_id must be a positive 32-bit integer", vault.ErrInvalid)
 	}
 
-	if err != nil {
-		return "", fmt.Errorf("telegram: opening the vault's %s: %w", name, err)
-	}
-
-	value := strings.TrimSpace(opened.Payload[vault.KeyValue])
-	if value == "" {
-		return "", ErrNoAPIID
-	}
-
-	return value, nil
+	return int(n), nil
 }
 
 // Open opens the account of that id, the owner's Telegram user id, and connects it in the background. An account

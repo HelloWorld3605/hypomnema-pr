@@ -152,16 +152,25 @@ func (m *mirror) mediaOf(ctx context.Context, account, chat, id string) (mediaRo
 	return r, err
 }
 
-// keptMedia records a message's file kept at path, or why it is not kept, which no download tries again.
-func (m *mirror) keptMedia(ctx context.Context, account, chat, id, path, why, mimeType string) error {
-	_, err := m.db.ExecContext(ctx, `UPDATE zl_messages SET local_path = ?, media_error = ?,
+// keptMedia records the file and clears any earlier failure.
+func (m *mirror) keptMedia(ctx context.Context, job mediaJob, path, mimeType string) error {
+	_, err := m.db.ExecContext(ctx, `UPDATE zl_messages SET local_path = ?, media_error = '',
 		mime_type = CASE WHEN ? <> '' THEN ? ELSE mime_type END
-		WHERE account = ? AND chat_id = ? AND msg_id = ?`, path, why, mimeType, mimeType, account, chat, id)
+		WHERE account = ? AND chat_id = ? AND msg_id = ?`, path, mimeType, mimeType, job.account, job.chat, job.id)
 	if err != nil {
-		return fmt.Errorf("zalo: keeping the file of message %s: %w", id, err)
+		return fmt.Errorf("zalo: keeping the file of message %s: %w", job.id, err)
 	}
 
 	return nil
+}
+
+// failedMedia records why backfill should skip the file, provided the link and kept path are still the ones tried.
+func (m *mirror) failedMedia(ctx context.Context, job mediaJob, row mediaRow, why string) error {
+	_, err := m.db.ExecContext(ctx, `UPDATE zl_messages SET local_path = '', media_error = ?
+		WHERE account = ? AND chat_id = ? AND msg_id = ? AND local_path = ? AND attachment_url = ?`,
+		why, job.account, job.chat, job.id, row.localPath, row.url)
+
+	return err
 }
 
 // pendingMedia are kept messages whose file is not downloaded yet nor given up on, the newest first, older than
