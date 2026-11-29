@@ -2362,51 +2362,6 @@ func (q *Queries) UsageByModel(ctx context.Context, since int64) ([]UsageByModel
 	return items, nil
 }
 
-const usageRefusals = `-- name: UsageRefusals :many
-SELECT CAST((created_at + ?1) / 86400000 AS INTEGER) AS day, account_id,
-       CAST(COUNT(*) AS INTEGER) AS refusals
-FROM gateway_usage
-WHERE created_at >= ?2 AND refusal = 'policy_refusal'
-GROUP BY day, account_id
-ORDER BY day, account_id
-`
-
-type UsageRefusalsParams struct {
-	OffsetMs int64
-	Since    int64
-}
-
-type UsageRefusalsRow struct {
-	Day       int64
-	AccountID string
-	Refusals  int64
-}
-
-// The requests the provider refused for its safety policy since a moment (issue #1413), by the viewer's day and the
-// account that served them, for the owner to see repeats.
-func (q *Queries) UsageRefusals(ctx context.Context, arg UsageRefusalsParams) ([]UsageRefusalsRow, error) {
-	rows, err := q.db.QueryContext(ctx, usageRefusals, arg.OffsetMs, arg.Since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []UsageRefusalsRow{}
-	for rows.Next() {
-		var i UsageRefusalsRow
-		if err := rows.Scan(&i.Day, &i.AccountID, &i.Refusals); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const usageTotals = `-- name: UsageTotals :one
 
 SELECT CAST(COUNT(*) AS INTEGER) AS requests,

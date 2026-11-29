@@ -3631,27 +3631,6 @@ export type GatewayUsage = {
   by_model: Array<GatewayUsageGroup>;
   by_key: Array<GatewayUsageGroup>;
   by_account: Array<GatewayUsageGroup>;
-  /**
-   * The requests the provider refused for its safety policy, by day and account, oldest day first (issue #1413), for the owner to see repeats. Nothing acts on them.
-   */
-  refusals: Array<GatewayRefusalCount>;
-};
-
-export type GatewayRefusalCount = {
-  /**
-   * The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-   */
-  day: string;
-  /**
-   * The subscription account that served the refused requests; empty for an API provider.
-   */
-  account_id: string;
-  account_label?: string;
-  /**
-   * The account's runtime, when it is still there.
-   */
-  runtime?: string;
-  count: number;
 };
 
 export type GatewayRequest = {

@@ -145,8 +145,10 @@ type Item struct {
 	// 0-100 log scale of that source, absent for a source whose counts are not readers' (a web page).
 	Engagement      map[string]float64 `json:"engagement,omitempty"`
 	EngagementScore *int               `json:"engagement_score,omitempty"`
-	// Parent is the native id of the post a comment answers.
-	Parent string `json:"parent,omitempty"`
+	// Parent is the native id of the post a comment answers; IsUploader says whether the post's own author wrote the
+	// comment, absent when either handle is unknown (last30days _normalize_comments, tiktok.py:775-780).
+	Parent     string `json:"parent,omitempty"`
+	IsUploader *bool  `json:"is_uploader,omitempty"`
 	// Signals mark what the item says beyond its text: a careers page's role out of character for its company,
 	// "founding", "leadership", "specialized" or "new-geo" (last30days hiring_signals.py _strategic_candidates).
 	Signals []string `json:"signals,omitempty"`
@@ -187,6 +189,8 @@ type Item struct {
 	outside bool
 	// body is the text as the source gave it, before it was cut, for the full read.
 	body string
+	// parentsURL says its URL is its parent's, a TikTok comment's: the dedupe knows it by its native id only.
+	parentsURL bool
 }
 
 // Answer is what a search found, and what it could not read.
