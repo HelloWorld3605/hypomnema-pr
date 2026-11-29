@@ -476,3 +476,71 @@ func TestARemovedOrMovedEntryIsNeitherRunTwiceNorSkipped(t *testing.T) {
 		assert.Equal(t, deepseekModel, w.dispatchOf(created[0]).Model)
 	})
 }
+
+// Scenario (review round 1 of #1483): a request to a service was approved for a review that waits on DeepSeek with
+// no answer. Whatever the routing does to its entry (removed, moved, of a model no longer offered, an entry added
+// after it, or no entry left for a runtime-pinned Task), the Task is not moved: what its worker did outside the
+// worktree could be done twice (mayHandOff). It stays held on its entry, as before the routing changed.
+func TestAnApprovedRequestKeepsAWaitingTaskWhereItIs(t *testing.T) {
+	t.Parallel()
+	for _, change := range []struct {
+		name  string
+		apply func(w *world)
+	}{
+		{"removed", func(w *world) { w.routeReviews(hy4Entry, codexEntry, claudeEntry) }},
+		{"moved", func(w *world) { w.routeReviews(deepseekEntry, claudeEntry, codexEntry) }},
+		{"an entry added after it", func(w *world) {
+			w.routeReviews(codexEntry, claudeEntry, deepseekEntry, hy4Entry)
+		}},
+		{"its model no longer offered", func(w *world) {
+			removed, err := w.s.Profiles().RemoveProviderModel(w.t.Context(), "opencode-go", "deepseek-v4.1-flash")
+			require.NoError(w.t, err)
+			require.True(w.t, removed)
+		}},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			t.Parallel()
+			w := roleWorld(t)
+			review, deepseek := reviewWaitingOnDeepSeek(t, w)
+			w.approveRequestOf(review.ID, deepseek.ID, review.RunID)
+			held := w.task(review.ID).NotBefore
+			require.NotNil(t, held)
+
+			change.apply(w)
+			for range 4 {
+				w.alive(w.node)
+				assert.Empty(t, w.schedule().Created)
+				w.advance(40 * time.Minute) // past Codex's rest at the end
+			}
+			assert.Equal(t, 1, w.dispatchCount(review.ID))
+			assert.Equal(t, held, w.task(review.ID).NotBefore)
+		})
+	}
+	t.Run("no entry left", func(t *testing.T) {
+		t.Parallel()
+		w := roleWorld(t)
+		task := w.tasks(NewTask{Ref: "explore", Profile: "explorer", Kind: "quick", Runtime: "omp", Spec: "look"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		first := w.dispatchOf(created[0])
+		call := w.begin(first.ID)
+		w.approveRequestOf(task.ID, first.ID, task.RunID)
+		w.gatewayCooling(ompRoute, deepseekModel, t0.Add(time.Hour))
+		w.answered(first.ID, "no_account", 0)
+		require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
+		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+			"    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"+
+				"    - {runtime: omp, provider: opencode-go, model: glm-5.3-flash}\n",
+			"    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n", 1)))
+		w.alive(w.node)
+		assert.Empty(t, w.schedule().Created)
+		assert.NotContains(t, w.task(task.ID).WaitingReason, "no entry", "it keeps its entry")
+		w.advance(2 * time.Hour)
+		w.alive(w.node)
+		created = w.schedule().Created
+		require.Len(t, created, 1, "its own entry, once its reset passed")
+		again := w.dispatchOf(created[0])
+		assert.Equal(t, deepseekModel, again.Model)
+		assert.Equal(t, first.ConversationID, again.ConversationID)
+	})
+}
