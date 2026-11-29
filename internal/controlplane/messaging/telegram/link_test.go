@@ -211,10 +211,14 @@ func TestALinkByQRAsksThePasswordAgainWhenWrong(t *testing.T) {
 		assert.Equal(t, "the cat", asked.Hint)
 		assert.False(t, asked.Again)
 
-		asked = l.answer(t, messaging.AskPassword, "hunter2")
-		assert.True(t, asked.Again, "a wrong password is asked again")
+		// After a password submission, let the linker publish its next event.
+		retry := <-l.steps
+		require.NotNil(t, retry.Ask, "the step asks something")
+		require.Equal(t, messaging.AskPassword, retry.Ask.Field)
+		assert.True(t, retry.Ask.Again, "a wrong password is asked again")
+		require.NoError(t, retry.Ask.Answer(t.Context(), "hunter2"))
 
-		r := l.end(t)
+		r := <-l.done
 		require.NoError(t, r.err)
 		assert.Equal(t, owner, r.authz)
 	})
@@ -240,14 +244,7 @@ func TestALinkByPhoneAsksTheNumberTheCodeAndThePassword(t *testing.T) {
 			m.ExpectCall(signIn("22222")).ThenRPCErr(tgerr.New(401, "SESSION_PASSWORD_NEEDED"))
 			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
 			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-			m.ExpectFunc(func(b bin.Encoder) {
-				req, ok := b.(*tg.AuthCheckPasswordRequest)
-				require.True(t, ok, "%T", b)
-				require.IsType(t, &tg.InputCheckPasswordSRP{}, req.Password)
-
-				// A slow password check must still let the linking finish.
-				time.Sleep(6 * time.Second)
-			}).ThenResult(owner)
+			checkPassword(t, m).ThenResult(owner)
 		})
 
 		assert.False(t, l.answer(t, messaging.AskPhone, "84").Again)
