@@ -666,25 +666,33 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 }
 
 const listActiveCooldowns = `-- name: ListActiveCooldowns :many
-SELECT runtime, account_ref, until, reason, code, revision FROM account_cooldowns WHERE until > ?1
+SELECT runtime, account_ref, until, reason, code FROM account_cooldowns WHERE until > ?1
 `
 
-func (q *Queries) ListActiveCooldowns(ctx context.Context, now int64) ([]AccountCooldown, error) {
+type ListActiveCooldownsRow struct {
+	Runtime    string
+	AccountRef string
+	Until      int64
+	Reason     string
+	Code       string
+}
+
+// Named columns: a Go migration step schedules on a database from before the revision column (issue #1438).
+func (q *Queries) ListActiveCooldowns(ctx context.Context, now int64) ([]ListActiveCooldownsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveCooldowns, now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AccountCooldown{}
+	items := []ListActiveCooldownsRow{}
 	for rows.Next() {
-		var i AccountCooldown
+		var i ListActiveCooldownsRow
 		if err := rows.Scan(
 			&i.Runtime,
 			&i.AccountRef,
 			&i.Until,
 			&i.Reason,
 			&i.Code,
-			&i.Revision,
 		); err != nil {
 			return nil, err
 		}

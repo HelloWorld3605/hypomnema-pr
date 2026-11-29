@@ -212,7 +212,8 @@ WHERE a.runtime = @runtime AND a.status = 'active' AND a.secret_ref IS NULL
                   WHERE c.runtime = a.runtime AND c.account_ref = a.id AND c.until > @after);
 
 -- name: ListActiveCooldowns :many
-SELECT * FROM account_cooldowns WHERE until > @now;
+-- Named columns: a Go migration step schedules on a database from before the revision column (issue #1438).
+SELECT runtime, account_ref, until, reason, code FROM account_cooldowns WHERE until > @now;
 
 -- name: ListSchedulableTaskIDs :many
 -- Ready Tasks of open Runs, oldest Run first, then by position.
