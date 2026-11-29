@@ -143,6 +143,8 @@ func TestABotClosesAProposalWithEvidenceOfDelivery(t *testing.T) {
 		{"by a teammate", byDuc(theirs("team", "fixed"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			ctx := t.Context()
 			w := newWorld(t)
 			w.inbox.WithSent(teamMessages())

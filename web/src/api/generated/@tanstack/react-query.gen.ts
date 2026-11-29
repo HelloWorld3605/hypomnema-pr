@@ -6307,9 +6307,9 @@ export const acceptTodoMutation = (options?: Partial<Options<AcceptTodoData>>): 
 };
 
 /**
- * Close an open or doing to-do as done
+ * Close a to-do as done
  *
- * The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+ * The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
  */
 export const doneTodoMutation = (options?: Partial<Options<DoneTodoData>>): UseMutationOptions<DoneTodoResponse, DoneTodoError, Options<DoneTodoData>> => {
   const mutationOptions: UseMutationOptions<DoneTodoResponse, DoneTodoError, Options<DoneTodoData>> = {

@@ -5939,7 +5939,8 @@ its client API, its CLI and the Bots' tools.
   direct chat's other party, through `messaging.MemberLister` of the held session, `integration.Service.Members`;
   a Lark chat's by `GET /open-apis/im/v1/chats/:id` and `.../members`); what cannot be read is not evidence; the
   closing event's `answered_in` says that chat's name, which the item's activity shows; another service is never
-  matched); a Bot records an open item done by a person (`done_by_kind` `person`), or drops a proposal it added
+  matched); a Bot can record a proposal done by the owner or a person with the same evidence as for an open item
+  (issue #1164, owner, 2026-11-29); a Bot records an item done by a person (`done_by_kind` `person`), or drops a proposal it added
   that a person took, with that person's message as evidence and their words in the reason (issue #1204,
   `personSent`): a `zalo_message`, `whatsapp_message` or `lark_message` naming the item's own account and a chat,
   read before the write at the change's revision through the same `Sent` (`SentMessage.Sender`, the sender's id,
