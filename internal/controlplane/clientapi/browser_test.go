@@ -324,21 +324,21 @@ func TestTheOwnersCopyReachesHisPageAndNotTheLog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "d-dsp_1", <-b.watched)
 
-	const secret = "AIzaSy-made-up-key-1375"
+	const copiedText = "AIzaSy-made-up-key-1375"
 
-	b.updates <- shared.Update{Clipboard: secret}
+	b.updates <- shared.Update{Clipboard: copiedText}
 
 	kind, data, err := conn.Read(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, websocket.MessageText, kind)
-	assert.JSONEq(t, `{"type":"clipboard","text":"`+secret+`"}`, string(data))
+	assert.JSONEq(t, `{"type":"clipboard","text":"`+copiedText+`"}`, string(data))
 
 	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
 	<-b.closed
 
 	require.Eventually(t, func() bool { return strings.Contains(logged.String(), "clientapi.browser_view_closed") },
 		5*time.Second, 10*time.Millisecond)
-	assert.NotContains(t, logged.String(), secret)
+	assert.NotContains(t, logged.String(), copiedText)
 }
 
 // lockedBuffer is a log the server writes while a test reads it.

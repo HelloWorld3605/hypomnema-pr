@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { copyText } from "./copy-text"
 
+// jsdom has neither the Clipboard API nor execCommand: the device's own are stood for.
 const clipboard = (writeText: (text: string) => Promise<void>) =>
-  vi.spyOn(navigator, "clipboard", "get").mockReturnValue({ writeText } as unknown as Clipboard)
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
 
-// jsdom has no execCommand; the device's own is stood for.
 const execCommand = (works: boolean) => {
-  const run = vi.fn(() => works)
+  const run = vi.fn<(command: string) => boolean>(() => works)
   Object.defineProperty(document, "execCommand", { value: run, configurable: true })
 
   return run
@@ -15,11 +15,12 @@ const execCommand = (works: boolean) => {
 
 afterEach(() => {
   Reflect.deleteProperty(document, "execCommand")
+  Reflect.deleteProperty(navigator, "clipboard")
 })
 
 describe("copying what the page copied to this device", () => {
   it("writes it to the device's clipboard", async () => {
-    const writeText = vi.fn(async () => undefined)
+    const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined)
     clipboard(writeText)
     const legacy = execCommand(true)
 

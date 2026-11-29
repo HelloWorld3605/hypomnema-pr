@@ -39,6 +39,9 @@ type copyChrome struct {
 	copied   map[string]string
 	focused  string
 	worlds   map[int]string
+	// board is Chrome's clipboard, which every tab shares; served says DevTools served the reader page.
+	board  string
+	served bool
 }
 
 func newCopyChrome(target string) *copyChrome {
@@ -56,6 +59,24 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 	defer c.state.Unlock()
 
 	switch {
+	case method == "Target.createBrowserContext":
+		return `{"browserContextId":"ctx-1"}`, nil
+	case method == "Target.createTarget":
+		return `{"targetId":"reader"}`, nil
+	case method == "Target.attachToTarget":
+		return `{"sessionId":"reader-1"}`, nil
+	case method == "Page.navigate" && session == "reader-1":
+		return `{}`, []string{`{"method":"Fetch.requestPaused","sessionId":"reader-1","params":{"requestId":"r-1"}}`}
+	case method == "Fetch.fulfillRequest" && session == "reader-1":
+		c.served = true
+	case method == "Runtime.evaluate" && session == "reader-1":
+		if !c.served {
+			return `{"result":{"type":"object"},"exceptionDetails":{"text":"no page"}}`, nil
+		}
+
+		raw, _ := json.Marshal(c.board) //nolint:errchkjson // A string.
+
+		return `{"result":{"type":"string","value":` + string(raw) + `}}`, nil
 	case method == "Target.setAutoAttach" && session == "":
 		return `{}`, []string{`{"method":"Target.attachedToTarget","params":{"sessionId":"page-1","targetInfo":` +
 			`{"type":"page","targetId":"` + c.target + `"},"waitingForDebugger":true}}`}
@@ -130,6 +151,14 @@ func (c *copyChrome) agentCopied(frame, text string) {
 	c.copied[frame] = text
 }
 
+// write is a page's Copy button writing to the clipboard, or anything else that does.
+func (c *copyChrome) write(text string) {
+	c.state.Lock()
+	defer c.state.Unlock()
+
+	c.board = text
+}
+
 // keys are the keys dispatched on the tab's page session, with their parameters.
 func (c *copyChrome) keys() []string {
 	var out []string
@@ -190,11 +219,31 @@ func copyRig(t *testing.T) (rig, *copyChrome, *logs) {
 func quiet(t *testing.T, v *View) {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	quietFor(t, v, 300*time.Millisecond)
+}
+
+// quietFor says that a view has nothing for its page for a while.
+func quietFor(t *testing.T, v *View, wait time.Duration) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
 	defer cancel()
 
 	up, err := v.Next(ctx)
 	require.ErrorIs(t, err, context.DeadlineExceeded, "the page was given %+v", up)
+}
+
+// clickIn is the owner's click in his tab, which goes through its stream.
+func clickIn(t *testing.T, v *View, st *stream) {
+	t.Helper()
+
+	do(t, v, `{"type":"mouse","action":"down","x":70,"y":120,"button":"left","clickCount":1}`)
+	do(t, v, `{"type":"mouse","action":"up","x":70,"y":120,"button":"left","clickCount":1}`)
+
+	if st != nil {
+		assert.Contains(t, <-st.got, `"mousePressed"`)
+		assert.Contains(t, <-st.got, `"mouseReleased"`)
+	}
 }
 
 const (
@@ -298,6 +347,107 @@ func TestAnAgentsCopyAndAnOldCopyAreNeverGiven(t *testing.T) {
 	assert.Len(t, next(t, v).Clipboard, copyTextLimit)
 }
 
+// Scenario: the owner presses a page's own Copy button for a new API key
+// (issue #1375), which writes to Chrome's clipboard with no event to catch.
+// After his click in a tab he controls, what the clipboard changed to is given
+// to his view alone. It is read by a page of the engine's own, at an address no
+// site has, in a browser context of its own: only that origin there may read
+// the clipboard, never a site the browser visits.
+func TestAPagesCopyButtonGivesTheOwnerWhatItCopied(t *testing.T) {
+	r, chrome, _ := copyRig(t)
+
+	st := r.stream(t, sessionName("d-one"))
+	mine := r.watch(t, "d-one")
+	other := r.watch(t, "d-one")
+	<-st.asked
+	<-st.asked
+
+	assert.Equal(t, ControllerAgent, next(t, mine).Controller)
+	assert.Equal(t, ControllerAgent, next(t, other).Controller)
+
+	chrome.write("what was there before")
+
+	do(t, mine, `{"type":"takeControl"}`)
+	assert.Equal(t, ControllerYou, next(t, mine).Controller)
+	assert.Equal(t, ControllerYou, next(t, other).Controller)
+
+	clickIn(t, mine, st)
+	chrome.write("AIzaSy-made-up-key-1375")
+	assert.Equal(t, Update{Clipboard: "AIzaSy-made-up-key-1375"}, next(t, mine))
+	quiet(t, other)
+
+	var grants []string
+
+	for _, line := range chrome.sent() {
+		if strings.Contains(line, "Browser.grantPermissions") {
+			grants = append(grants, line)
+		}
+	}
+
+	require.Len(t, grants, 1)
+	assert.JSONEq(t, `{"permissions":["clipboardReadWrite"],"origin":"`+clipboardOrigin+`","browserContextId":"ctx-1"}`,
+		strings.TrimPrefix(grants[0], "Browser.grantPermissions "), "only the engine's page may read the clipboard")
+	assert.Contains(t, strings.Join(chrome.sent(), "\n"), "reader-1 Fetch.fulfillRequest",
+		"DevTools serves the reader page; nothing reaches the network")
+
+	// A click that copies nothing gives nothing.
+	clickIn(t, mine, st)
+	quietFor(t, mine, copyClickWait+300*time.Millisecond)
+
+	// A change after the click's second is not the click's.
+	chrome.write("later")
+	quiet(t, mine)
+
+	// A text over the limit is cut to it.
+	clickIn(t, mine, st)
+	chrome.write(strings.Repeat("a", copyTextLimit+10))
+	assert.Len(t, next(t, mine).Clipboard, copyTextLimit)
+
+	// Handed back: the owner's click is dropped and nothing is read for it.
+	do(t, mine, `{"type":"releaseControl"}`)
+	assert.Equal(t, ControllerAgent, next(t, mine).Controller)
+	assert.Equal(t, ControllerAgent, next(t, other).Controller)
+	clickIn(t, mine, nil)
+	assert.Equal(t, ControllerAgent, next(t, mine).Controller)
+	chrome.write("the agent's text")
+	quietFor(t, mine, copyClickWait)
+}
+
+// An agent's call that runs at any time during the owner's click, in any tab,
+// makes a change of the clipboard not his: it may be the agent's copy.
+func TestAClipboardChangeIsNotTheOwnersWhileAnAgentActs(t *testing.T) {
+	r, chrome, _ := copyRig(t)
+
+	st := r.stream(t, sessionName("d-one"))
+	v := r.watch(t, "d-one")
+	<-st.asked
+	assert.Equal(t, ControllerAgent, next(t, v).Controller)
+
+	do(t, v, `{"type":"takeControl"}`)
+	assert.Equal(t, ControllerYou, next(t, v).Controller)
+
+	// A call running as he presses.
+	answered := r.slowCall(t, "b-cht_9", "agent_browser_press")
+	clickIn(t, v, st)
+	chrome.write("the agent's copy")
+	quietFor(t, v, copyClickWait+300*time.Millisecond)
+	answer(t, answered)
+	require.NoError(t, os.Remove(filepath.Join(r.bin, "slow")))
+
+	// A call made between his press and its release.
+	do(t, v, `{"type":"mouse","action":"down","x":70,"y":120,"button":"left","clickCount":1}`)
+	_, err := r.Call(t.Context(), "b-cht_9", "agent_browser_press", json.RawMessage(`{"key":"Control+c"}`))
+	require.NoError(t, err)
+	do(t, v, `{"type":"mouse","action":"up","x":70,"y":120,"button":"left","clickCount":1}`)
+	chrome.write("another copy of the agent's")
+	quietFor(t, v, copyClickWait+300*time.Millisecond)
+
+	// With no agent acting, his click's copy is his.
+	clickIn(t, v, nil)
+	chrome.write("his own")
+	assert.Equal(t, "his own", next(t, v).Clipboard)
+}
+
 // What the owner copies may be a secret: it is never written to the log or
 // to a file of the engine's.
 func TestCopiedTextIsNeverLoggedOrKept(t *testing.T) {
@@ -310,17 +460,24 @@ func TestCopiedTextIsNeverLoggedOrKept(t *testing.T) {
 	do(t, v, `{"type":"takeControl"}`)
 	assert.Equal(t, ControllerYou, next(t, v).Controller)
 
-	const secret = "AIzaSy-made-up-key-1375"
+	const copiedText = "AIzaSy-made-up-key-1375"
 
-	chrome.selectText("main", secret)
+	chrome.selectText("main", copiedText)
 	do(t, v, copyKey)
-	assert.Equal(t, secret, next(t, v).Clipboard)
+	assert.Equal(t, copiedText, next(t, v).Clipboard)
+
+	const button = "AIzaSy-made-up-button-key-1375"
+
+	clickIn(t, v, nil)
+	chrome.write(button)
+	assert.Equal(t, button, next(t, v).Clipboard)
 
 	do(t, v, `{"type":"releaseControl"}`)
 	v.Close(t.Context())
 
 	assert.Contains(t, logged.String(), "browser.taken", "the log was kept")
-	assert.NotContains(t, logged.String(), secret)
+	assert.NotContains(t, logged.String(), copiedText)
+	assert.NotContains(t, logged.String(), button)
 
 	require.NoError(t, filepath.WalkDir(r.cfg.Dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -332,7 +489,8 @@ func TestCopiedTextIsNeverLoggedOrKept(t *testing.T) {
 			return err
 		}
 
-		assert.NotContains(t, string(raw), secret, path)
+		assert.NotContains(t, string(raw), copiedText, path)
+		assert.NotContains(t, string(raw), button, path)
 
 		return nil
 	}))
