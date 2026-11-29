@@ -267,7 +267,7 @@ func TestAConnectionsSecretIsShownWithWhatUsesIt(t *testing.T) {
 
 	a := newVaultAPI(t)
 
-	require.NoError(t, a.tokens.Connect(t.Context(), githost.GitHubHost, "work", "ghp_work_token"))
+	require.NoError(t, a.tokens.Connect(t.Context(), githost.GitHubHost, "work", "ghp_work_token", nil))
 
 	const name = "conn-github-com-work"
 

@@ -78,7 +78,7 @@ func (k *keylessWeb) search(ctx context.Context, query string, limit int) (webse
 }
 
 func webOnly() listening.Platform {
-	return listening.Sources(listening.Endpoints{}, http.DefaultClient)[0]
+	return listening.Sources(listening.Endpoints{}, siteClient)[0]
 }
 
 // P1: every keyless provider answering 504 is a timeout, which comes back by itself: the web's code stays timeout

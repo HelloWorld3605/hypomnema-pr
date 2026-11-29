@@ -163,7 +163,8 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 	}
 
 	if ack.Status == nodeproto.AckTransient {
-		time.AfterFunc(retryTransient, func() { d.sendReport(r) })
+		retry := context.WithoutCancel(ctx)
+		time.AfterFunc(retryTransient, func() { d.sendDurable(retry, r) })
 
 		return nil
 	}
@@ -178,7 +179,15 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 		return err
 	}
 
-	return d.db.Done(ctx, r.ReportID)
+	if err := d.db.Done(ctx, r.ReportID); err != nil {
+		return err
+	}
+
+	if r.Kind == nodeproto.ReportStarted {
+		return d.release(ctx, r.DispatchID)
+	}
+
+	return nil
 }
 
 // applied acts on a durable report the control plane committed or rejected.
@@ -371,14 +380,22 @@ func (w *Worker) report(ctx context.Context, kind string, payload any) (string, 
 
 // Started reports the worker's process and its CLI session.
 func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) error {
-	if err := w.d.db.SetProcess(ctx, w.id, processRef); err != nil {
+	h, err := w.d.db.Get(ctx, w.id)
+	if err != nil {
 		return err
 	}
 
-	_, err := w.report(ctx, nodeproto.ReportStarted,
-		nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef})
+	r := nodeproto.Report{
+		ReportID: w.d.newID("rep"), Kind: nodeproto.ReportStarted, DispatchID: w.id, Epoch: h.Epoch,
+		Payload: mustJSON(nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef}),
+	}
+	if err := w.d.db.Start(ctx, processRef, r); err != nil {
+		return err
+	}
 
-	return err
+	w.d.sendReport(r)
+
+	return nil
 }
 
 // Ask asks a question the worker waits for; the Runner learns its id through
@@ -428,7 +445,7 @@ func (w *Worker) end(ctx context.Context, kind string, payload any) error {
 		return err
 	}
 
-	w.d.sendReport(r)
+	w.d.sendDurable(ctx, r)
 
 	return nil
 }

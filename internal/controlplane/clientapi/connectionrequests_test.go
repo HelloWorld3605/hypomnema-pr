@@ -30,7 +30,7 @@ func TestOnlyTheOwnerAnswersAConnectionRequest(t *testing.T) {
 	for _, label := range []string{"work", "team"} {
 		_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 			Integration: "google", Label: label, Secret: "s-" + label,
-		})
+		}, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, "google", label, true)
 		require.NoError(t, err)

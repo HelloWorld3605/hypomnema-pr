@@ -863,7 +863,7 @@ export const deleteIntegrationConnection = <ThrowOnError extends boolean = true>
 /**
  * Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
  *
- * A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+ * A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
  */
 export const patchIntegrationConnection = <ThrowOnError extends boolean = true>(options: Options<PatchIntegrationConnectionData, ThrowOnError>): RequestResult<PatchIntegrationConnectionResponses, PatchIntegrationConnectionErrors, ThrowOnError> => (options.client ?? client).patch<PatchIntegrationConnectionResponses, PatchIntegrationConnectionErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

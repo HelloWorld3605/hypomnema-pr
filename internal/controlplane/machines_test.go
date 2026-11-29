@@ -103,7 +103,7 @@ func TestOwnerMovesAMachineProviderToAnAWSRole(t *testing.T) {
 	_, err = svc.SaveServiceConnection(t.Context(), orchestration.Connection{
 		Integration: "aws", Label: "main-machines", Account: "123456789012", Secret: "integration-aws-main",
 		Address: "arn:aws:iam::123456789012:role/hypomnema/machines",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	out, err := command(t, cfg, "machines", "providers", "key", "aws", "--key", "aws:main-machines")

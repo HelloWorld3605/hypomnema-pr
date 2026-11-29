@@ -79,6 +79,55 @@ func connectionNote(c openapi.IntegrationConnection) string {
 	return note
 }
 
+// chatsChoice reads --chats, the owner's choice of "Use in chats" while connecting (issue #1412): on, off, or nil
+// when he made none, and the control plane decides (a new account of his own starts on, every other off, and one
+// connected again keeps its own).
+func chatsChoice(fs *flag.FlagSet) (*bool, error) {
+	switch str(fs, "chats") {
+	case "":
+		return nil, nil //nolint:nilnil // No choice is an answer, not a failure.
+	case "on":
+		on := true
+
+		return &on, nil
+	case "off":
+		off := false
+
+		return &off, nil
+	default:
+		return nil, errors.New("--chats is on or off")
+	}
+}
+
+// printChats says who may use an account just connected (issue #1412): the Bots with no limit on their
+// Connections, by name, when it is on for chats, or how to turn it on when it is off.
+func printChats(ctx context.Context, e *env, id, label string, on bool) {
+	if !on {
+		e.printf("off for chats; turn it on with `hypomnema integrations chats %s:%s on`\n", id, label)
+
+		return
+	}
+
+	var names []string
+
+	if resp, err := e.api.ListBotsWithResponse(ctx); err == nil && resp.JSON200 != nil {
+		for _, b := range resp.JSON200.Data {
+			if !b.Connections.Limited {
+				names = append(names, b.Name)
+			}
+		}
+	}
+
+	if len(names) == 0 {
+		e.printf("on for chats; a Bot uses it once its list of Connections names it\n")
+
+		return
+	}
+
+	e.printf("on for chats: %s; a Bot with a list of Connections also needs it on that list\n",
+		strings.Join(names, ", "))
+}
+
 // integrationsClientSet sends the OAuth client the owner created at the
 // service, read from the JSON file Google gives for it. The secret is never
 // an argument: arguments show in the shell's history and in the process
@@ -149,7 +198,12 @@ func integrationsClientSet(ctx context.Context, e *env, fs *flag.FlagSet) error 
 func integrationsConnectApp(ctx context.Context, e *env, fs *flag.FlagSet, id string) error {
 	label := str(fs, "label")
 
-	var body openapi.NewAccountConnection
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	body := openapi.NewAccountConnection{Chats: chats}
 
 	if file := str(fs, "app-file"); file != "" {
 		raw, err := e.read(file)
@@ -182,6 +236,7 @@ func integrationsConnectApp(ctx context.Context, e *env, fs *flag.FlagSet, id st
 
 	return e.print(fs, c, func() {
 		e.printf("%s:%s is connected as the app %s (%s)\n", id, c.Label, c.Account, val(c.AppId))
+		printChats(ctx, e, id, c.Label, c.Chats)
 	})
 }
 
@@ -196,7 +251,14 @@ func integrationsSignIn(ctx context.Context, e *env, fs *flag.FlagSet, id string
 		services = strings.Split(given, ",")
 	}
 
-	begun, err := e.api.BeginIntegrationSignInWithResponse(ctx, id, openapi.NewSignIn{Label: label, Services: &services})
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	begun, err := e.api.BeginIntegrationSignInWithResponse(ctx, id, openapi.NewSignIn{
+		Label: label, Services: &services, Chats: chats,
+	})
 	if err != nil {
 		return fmt.Errorf("starting the sign-in of %s:%s: %w", id, label, err)
 	}
@@ -238,6 +300,7 @@ func integrationsSignIn(ctx context.Context, e *env, fs *flag.FlagSet, id string
 
 	return e.print(fs, c, func() {
 		e.printf("%s:%s is connected as %s, with %s\n", id, c.Label, c.Account, strings.Join(c.Services, ","))
+		printChats(ctx, e, id, c.Label, c.Chats)
 	})
 }
 
@@ -251,7 +314,14 @@ func integrationsSignInAsUser(ctx context.Context, e *env, fs *flag.FlagSet, id 
 		return errors.New("--as-user signs in through one of your apps: name it with --app, such as --app work")
 	}
 
-	begun, err := e.api.BeginIntegrationSignInWithResponse(ctx, id, openapi.NewSignIn{Label: label, App: &app})
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	begun, err := e.api.BeginIntegrationSignInWithResponse(ctx, id, openapi.NewSignIn{
+		Label: label, App: &app, Chats: chats,
+	})
 	if err != nil {
 		return fmt.Errorf("starting the sign-in of %s:%s: %w", id, label, err)
 	}
@@ -276,8 +346,9 @@ func integrationsSignInAsUser(ctx context.Context, e *env, fs *flag.FlagSet, id 
 	c := done.JSON200
 
 	return e.print(fs, c, func() {
-		e.printf("%s:%s is connected as you, %s, through the app %s. Agents use it only when you switch it on "+
-			"for chats, and only the main Bot when you ask it yourself\n", id, c.Label, c.Account, val(c.App))
+		e.printf("%s:%s is connected as you, %s, through the app %s. A Bot uses it only when you ask it "+
+			"yourself\n", id, c.Label, c.Account, val(c.App))
+		printChats(ctx, e, id, c.Label, c.Chats)
 	})
 }
 
@@ -300,8 +371,8 @@ func integrationsSignOut(ctx context.Context, e *env, fs *flag.FlagSet, id, labe
 	})
 }
 
-// integrationsChats says whether the coordinator may use an account in chats.
-// No agent uses an account until the owner says so.
+// integrationsChats says whether the coordinator may use an account in chats, after it was first chosen while
+// connecting (issue #1412).
 func integrationsChats(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	id, label, ok := strings.Cut(fs.Arg(0), ":")
 	if !ok || label == "" {

@@ -74,7 +74,7 @@ export function WakeCard({ wake, at }: { wake: ChatWake; at?: string }) {
       <div aria-hidden="true" className="min-w-4 flex-1">
         <Separator />
       </div>
-      <p className="flex max-w-[calc(100%-3rem)] min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1 px-1 py-1">
+      <p className="chat-plain-surface flex max-w-[calc(100%-3rem)] min-w-0 flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-md px-1 py-1">
         <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", tone)} />
         <span className="font-medium">
           {line.before}

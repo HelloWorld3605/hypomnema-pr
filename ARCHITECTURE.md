@@ -653,6 +653,8 @@ sequenceDiagram
     `HYPOMNEMA_BROWSER_LANG`, else the control plane's locale (`C` gives `en-US`); the time zone
     `HYPOMNEMA_BROWSER_TIMEZONE`, else its `TZ`, passed to agent-browser as `TZ`. A sidecar that cannot attach is
     logged as `browser.identity_failed` and tried again at the next check; the browser still browses.
+    Each DevTools frame write has its own transport deadline, so one command's deadline can end its
+    reply wait without closing the shared socket (`cdp.go`, issue #1458).
   - Chrome is started by an agent's first call. A tab unused for 30 minutes is closed, and Chrome once it has had
     no tab for 5 minutes (T3 Code's rules); the sign-ins stay in the profile. Chrome found gone is started again,
     and the tabs it held are not used again. A Chrome left by an earlier control plane is closed at the first call.
@@ -2879,7 +2881,14 @@ flowchart LR
       given Connections when it is created (`runs create --use google:work`, `uses` on a Run); its workers may use
       those and no other. The coordinator may use, in any chat, the Connections the owner switched on for chats
       (`integrations chats google:work on`, "Use in chats" on the account in Settings), and may give a Run only
-      those.
+      those. The switch is chosen while connecting (issue [#1412](https://github.com/kl3inIT/hypomnema/issues/1412)):
+      every connect dialog shows it with the Bots that have no limit on their Connections, by name, and the CLI
+      takes `--chats on|off` on `integrations connect` and prints the result. A choice goes with the connect
+      request (`chats` on `NewSignIn`, `NewAccountConnection`, `NewGitHostToken`); a sign-in or linking that
+      finishes later keeps it with its pending sign-in, and it is saved in the same transaction as the Connection
+      (`SaveServiceConnection`, `SetConnection`). Without one, a new Connection of the owner's own (a device he
+      links, his sign-in through an app: `Connection.User()`) starts on and every other off, and a label connected
+      again keeps its own (`UpsertConnection` does not overwrite `chats`). Disconnecting forgets it.
     - **One way for every agent to call a tool** (`internal/shared/agenttool`, in both binaries). A script named
       after the tool (`gws`) is first on the agent's `PATH`; it runs `hypomnema tool gws` or
       `hypomnema-node tool gws`, the launcher. On every call the launcher asks the control plane's agent API
@@ -2965,7 +2974,11 @@ flowchart LR
       100 s; the Approval keeps who asked (a Dispatch with its Task and Run, or a chat), the action and the request
       decoded for reading: a mail's recipients, subject and text, a file's name and size, a JSON body's values.
       The owner approves once, approves the action for the rest of the Run or the chat, approves it always for
-      the Routine whose run asked (issue #211, under Routines), or rejects. A request of a Routine's run is held
+      the Routine whose run asked (issue #211, under Routines), or rejects. The grant for the rest of the Run or the
+      chat (the Bot's chat in Hypomnema) matches the action alone, never its recipient or content, and the card's
+      "Approve for this chat" says so under its name before he presses it: every later request of the action there
+      runs without asking, to any recipient, with any content (issue #1360; a send as him on WhatsApp, Zalo or
+      Telegram alike). A request of a Routine's run is held
       in place up to 30 minutes instead and then refused. An Approval
       not answered in time stays open (owner, 2026-11-11): the tool is told it waits; a coordinator ends its turn
       and a worker asks the owner and waits. Answering an Approval a chat asked writes one `approval` row in that
@@ -3600,7 +3613,7 @@ flowchart LR
     - **Chats**: ids `user:<id>`, `chat:<id>`, `channel:<id>`. A person is `dm`; a bot or an account Telegram marks
       verified, support, scam or fake is `bot`; a basic group, a megagroup or a forum (one chat) is `group`; a
       broadcast channel or a gigagroup is `broadcast`. A deleted account and a chat left or lost are not listed;
-      their messages stay.
+      their messages stay, and the chat's kind and name too (`messaging.ChatFinder`, `KeptChat`; issue #1360).
     - **What it lacks**: a device's service may say what is missing before it links (`messaging.Readier`); the
       Integration then has `unready` and refuses a link. The Telegram card on the Integrations page shows **Set up**
       until ready and **Replace credentials** thereafter. Saving continues in the device link dialog.
@@ -3617,7 +3630,14 @@ flowchart LR
       sign-in at its next step, as mautrix's `SubmitUserInput` (the smallest shape: inference). A service links by
       phone when it is a `messaging.PhoneLinker`. The link runs a client of its own over a session in memory; once
       authorized, the session is kept under the account's user id (the Connection's vault secret names it) and the
-      account opened. Linking the same account again ends its old session at Telegram first.
+      account opened. Linking the same account again ends its old session at Telegram first. A new link of a label
+      ends one of that label still waiting (the owner left the QR code for his number, or started again), through
+      its context, as mautrix cancels one login process before another (`bridgev2/commands/login.go:82`; issue
+      #1360). Given up before Telegram authorized it, the link stops; given up just after, its new session alone is
+      logged out and nothing kept is touched. A link given up once its account came back keeps no new Connection:
+      an account no Connection uses is logged out, but one a Connection already uses (the same user id linked
+      again, whose session Telegram's link has replaced) is held as that Connection's session, never logged out
+      or forgotten with its chats (review of PR #1419).
     - **Send** (`telegram_send`, the action `telegram.send` of the proxy's catalog, NeedsCare, decided as
       `whatsapp.send` is, "Approve for this chat" included): as mautrix sends, a
       text with `messages.sendMessage`, a file uploaded with gotd's uploader and sent with `messages.sendMedia` (a
@@ -6309,7 +6329,10 @@ its client API, its CLI and the Bots' tools.
     official account's is not. For Zalo and WhatsApp, that means a broadcast list or a chat whose name or id
     matches `inboxstore.BotPatterns` (the check's former `dropChats` defaults); for Telegram, a chat of kind `bot` or
     `broadcast` (a bot, an account Telegram marks verified, support, scam or fake, a channel; issue #1184), by its
-    flags alone (`inboxstore.FlagKind`: no name pattern; a group the owner left is a group by its id). Lark uses
+    flags alone (`inboxstore.FlagKind`: no name pattern). A Telegram chat the owner set and then left is listed
+    with the kind and name its account still keeps (`channel:<id>` is a supergroup or a broadcast channel alike),
+    and only one no account keeps is sorted by its id (issue #1360). The triage check `new-messages.mjs` reads Zalo,
+    WhatsApp, Lark, Gmail and meetings, not Telegram yet; the Inbox tab's list applies Telegram's defaults already. Lark uses
     the chat list's bot mode or a P2P peer type of app or bot. The list recomputes the kind and default on each read,
     then applies the owner's stored choice. The triage check uses the same Lark metadata before reading a chat's
     history. `internal/controlplane/inbox` (`Chats`)
@@ -7104,8 +7127,15 @@ Node (`internal/node`):
 - It records an offer and queues its accept in one transaction, and starts the worker only once the accept is
   acknowledged. It renews each running Dispatch's lease every 30 s and passes stops and answers to its Runner.
 - Durable reports (accept, started, question, answer acknowledged, the final report, reattach) wait in a local SQLite
-  outbox (`internal/node/statedb`) and are resent after every reconnect until acknowledged; heartbeats are not
-  resent.
+  outbox (`internal/node/statedb`) and are resent in order after every reconnect, ahead of new reports, until
+  acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
+  waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
+  process's later reports behind an unsettled one; it is sent once the start is settled.
+- The node records the process reference and queues the start report in one transaction, and marks the row
+  (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
+  again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
+  is already past it, before its first question or its end; a start that cannot be queued stops the worker, which
+  ends `start_failed` with that reason.
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`
@@ -7988,12 +8018,14 @@ Node (`internal/node`):
   - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
     one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
     replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
-    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, as OpenClaw's and MemoryOS's
-    colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
+    Appearance has a Color mode radio group with a note explaining System (issue #1453, after OpenClaw,
+    MemoryOS and Onyx). Each choice has a Lucide icon before its name, Monitor for System, Sun for Light and Moon
+    for Dark (`appearance-section.tsx`): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
     turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
     Chat width (issue #1378) offers Comfortable (46rem, also the fallback for unknown values), Wide (72rem) and
-    Full (100%). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
+    Full (100%). It describes the chat column limit under its label, and only the open list marks Comfortable as
+    the default (issue #1453, after t3code). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
     follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
     maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
     Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
@@ -8002,9 +8034,14 @@ Node (`internal/node`):
     They ship as Hypomnema artwork without a separate asset license.
     `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
     falls back to None, and a failed write restores the saved choice and reports the error. The selected full
-    image loads only in a chat or new chat, behind the scroll area and composer. OpenClaw's contrast calculation
-    limits the image to 0.32 opacity (scaled by 0.65 in light mode) and is rerun on resolved theme changes.
-    Forced colours, more contrast, reduced transparency and broken images leave the plain chat surface.
+    image loads only in a chat or new chat, behind the scroll area and composer. While the loaded image is shown,
+    both secondary text tokens on that surface use OpenClaw's 88% foreground and 12% background mix in sRGB
+    (issue #1450). OpenClaw's contrast calculation reads that palette, limits the image to 0.32 opacity (scaled by
+    0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
+    failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
+    Docked Run strips and the status text on wake-ups and answered approvals retain a plain surface over the image.
+    Dark Markdown code uses Shiki's `github-dark-default` palette for readable comments with or without an
+    image (issue #1466).
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
@@ -8175,7 +8212,8 @@ Node (`internal/node`):
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
     caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad
-    not opened from the Home Screen shows the steps to add it. A chat where something waits offers the same button
+    not opened from the Home Screen shows the steps to add it. The This device card adds a body only for steps,
+    actions or an error (issue #1453). A chat where something waits offers the same button
     once, until it is on or dismissed ("Not now", kept in local storage). Its "How to turn on", on an iPhone or iPad,
     and the test push open `/settings/general#notifications`: the router scrolls that section into view and the page
     scrolls to it again once About you, above it, is read; the service worker keeps the hash in the page a click

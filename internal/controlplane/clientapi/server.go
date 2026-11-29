@@ -251,8 +251,9 @@ func (s *Server) WithGatewayModels(m GatewayModels) *Server {
 // API hands a token over and never gets one back: a secret's value is opened
 // only by the control plane's own wiring (issue #66).
 type HostTokens interface {
-	// Connect keeps a token as a Connection of a git host, replacing the one it had.
-	Connect(ctx context.Context, integration, label, token string) error
+	// Connect keeps a token as a Connection of a git host, replacing the one it had; chats is the owner's choice of
+	// "Use in chats" (issue #1412), nil when he made none.
+	Connect(ctx context.Context, integration, label, token string, chats *bool) error
 	Disconnect(ctx context.Context, integration, label string) error
 	// RemoveHost forgets a declared host and its Connections.
 	RemoveHost(ctx context.Context, host string) error

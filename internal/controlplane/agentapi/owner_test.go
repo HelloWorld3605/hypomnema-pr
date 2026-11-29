@@ -22,7 +22,7 @@ func TestTheOwnerUsesAllConnectedToolsButASendStillWaits(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	for _, label := range []string{"reports", "private"} {
 		_, err = w.svc.SetConnectionChats(ctx, "superset", label, true)

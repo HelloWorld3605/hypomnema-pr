@@ -88,7 +88,7 @@ func TestOwnerExecReadsLarkThroughTheServiceProxy(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "me", Secret: "conn-lark-me", AppID: "cli_example", AppLabel: "app",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	logger := slog.New(slog.DiscardHandler)

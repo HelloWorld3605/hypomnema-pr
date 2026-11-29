@@ -151,7 +151,7 @@ export function DockedRuns({ chatId, work }: { chatId: string; work: DockedWork 
           <button
             type="button"
             aria-label={summary.join(", ")}
-            className="flex w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+            className="chat-plain-surface flex w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
           />
         }
       >
@@ -207,7 +207,7 @@ function DockedRun({
     <li
       id={id}
       aria-label={`Run ${objective}`}
-      className="rounded-md border border-border bg-muted/30"
+      className="chat-plain-surface rounded-md border border-border bg-muted/30"
     >
       <Collapsible open={open} onOpenChange={onOpenChange}>
         {/* The strip is a row that opens, Orca's trigger, kept as its own design rather than a Button

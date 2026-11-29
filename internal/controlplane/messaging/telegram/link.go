@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gotd/td/crypto"
@@ -88,7 +89,29 @@ func (s *Service) runLink(ctx context.Context, appID int, appHash string, byPhon
 
 	var authz *tg.AuthAuthorization
 
-	err := client.Run(ctx, func(ctx context.Context) error {
+	// The linking is given up through ctx, as mautrix cancels a login process through its context before another
+	// starts (bridgev2/commands/login.go:82; issue #1360). Until Telegram authorized the new session a cancel stops the
+	// client; once it did, the client stays up for one decision: given up, the new session alone is logged out and
+	// nothing kept is touched; else the linking is done, and a later cancel no longer undoes it (the Integrations hold
+	// an account a Connection already uses rather than log it out).
+	runCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+
+	var (
+		decided    sync.Mutex
+		authorized bool
+	)
+
+	defer context.AfterFunc(ctx, func() {
+		decided.Lock()
+		defer decided.Unlock()
+
+		if !authorized {
+			stop()
+		}
+	})()
+
+	err := client.Run(runCtx, func(runCtx context.Context) error {
 		l := linker{
 			api: client.API(), appID: appID, appHash: appHash, migrate: client.MigrateTo, loggedIn: loggedIn,
 			steps: steps, answers: make(chan string),
@@ -101,11 +124,29 @@ func (s *Service) runLink(ctx context.Context, appID int, appHash string, byPhon
 			authz, err = l.qr(ctx)
 		}
 
-		return err
+		if err != nil {
+			return err
+		}
+
+		decided.Lock()
+		authorized = true
+		givenUp := ctx.Err()
+		decided.Unlock()
+
+		if givenUp != nil {
+			s.logOutNew(runCtx, client.API())
+
+			return fmt.Errorf("the link was given up: %w", givenUp)
+		}
+
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("telegram: linking: %w", err)
 	}
+
+	// Done: what follows is not undone by a cancel.
+	ctx = context.WithoutCancel(ctx)
 
 	data, err := memory.LoadSession(ctx)
 	if err != nil {
@@ -113,6 +154,17 @@ func (s *Service) runLink(ctx context.Context, appID int, appHash string, byPhon
 	}
 
 	return s.linked(ctx, authz, data)
+}
+
+// logOutNew ends the session a linking given up was authorized with, and only it: the session kept of the account,
+// which its Connection may use, stays.
+func (s *Service) logOutNew(ctx context.Context, api *tg.Client) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	if _, err := api.AuthLogOut(ctx); err != nil {
+		s.log.WarnContext(ctx, "telegram: ending the session of a link given up", slog.String("error", err.Error()))
+	}
 }
 
 // linked keeps a new session under the account's user id and opens the account over it. A session the account had
