@@ -869,7 +869,6 @@ export function TikTokIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
-
 // Instagram's mark, the camera, in the one colour Simple Icons gives it. Simple Icons' instagram.svg.
 export function InstagramIcon(props: SVGProps<SVGSVGElement>) {
   return (
