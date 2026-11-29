@@ -5707,7 +5707,7 @@ type ListeningBackend struct {
 	// OptIn Asked only when a plan pins the source to it.
 	OptIn bool `json:"opt_in"`
 
-	// RestCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+	// RestCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 	RestCode     *ListeningCode `json:"rest_code,omitempty"`
 	RestingUntil *time.Time     `json:"resting_until,omitempty"`
 
@@ -5718,7 +5718,7 @@ type ListeningBackend struct {
 // ListeningBackendState resting: it is skipped until `resting_until`, after `rest_code`.
 type ListeningBackendState string
 
-// ListeningCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+// ListeningCode Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 type ListeningCode = string
 
 // ListeningCookies defines model for ListeningCookies.
@@ -5741,7 +5741,7 @@ type ListeningFailure struct {
 	At      time.Time `json:"at"`
 	Backend *string   `json:"backend,omitempty"`
 
-	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 	Code   ListeningCode `json:"code"`
 	Detail string        `json:"detail"`
 
@@ -5803,7 +5803,7 @@ type ListeningSource struct {
 	// CheckedAt Its last reading.
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 
-	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
+	// Code Why a source or a backend was not read, as listen_search's coverage names it: need_login, need_setup, refused, rate_limited, limit_reached, not_found, timeout, broken or no_results. A plain string, since an enum of these would share names with ErrorCode's in the generated code.
 	Code *ListeningCode `json:"code,omitempty"`
 
 	// Group working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.

@@ -196,7 +196,7 @@ func TestFailuresMapToTheClosedSetOfCodes(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, []listening.Code{
-		"need_login", "refused", "limit_reached", "rate_limited", "not_found", "timeout", "broken", "no_results",
+		"need_login", "need_setup", "refused", "limit_reached", "rate_limited", "not_found", "timeout", "broken", "no_results",
 	}, listening.Codes())
 
 	h := http.Header{}

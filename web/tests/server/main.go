@@ -74,6 +74,7 @@ func run() error {
 		"HYPOMNEMA_PUBLIC_URL":          "https://browser-tests.example",
 		"HYPOMNEMA_BROWSER":             "0",
 		"HYPOMNEMA_FFMPEG":              "0",
+		"HYPOMNEMA_YTDLP":               "0",
 		"HYPOMNEMA_VAULT_KEYS":          key,
 		"HYPOMNEMA_VAULT_ACTIVE_KEY_ID": "browser-tests",
 	}

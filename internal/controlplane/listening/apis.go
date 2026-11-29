@@ -216,9 +216,17 @@ func gitHubBackend(e Endpoints, client *http.Client) Backend {
 			}
 
 			core := strings.Join(kept, " ")
+
+			// A read with no window, the live test's, asks with no `created:`: GitHub refuses a year before 1970
+			// with a 422 (issue #1374), and its search takes a query without one.
+			created := ""
+			if !r.From.IsZero() {
+				created = fmt.Sprintf(" created:%s..%s", r.From.UTC().Format(time.DateOnly),
+					r.To.UTC().Format(time.DateOnly))
+			}
+
 			v := url.Values{
-				"q": {fmt.Sprintf("is:public %s created:%s..%s in:title", core, r.From.UTC().Format(time.DateOnly),
-					r.To.UTC().Format(time.DateOnly))},
+				"q":    {fmt.Sprintf("is:public %s%s in:title", core, created)},
 				"sort": {"reactions"}, "order": {"desc"}, "per_page": {strconv.Itoa(min(r.Limit, githubAnonymous))},
 			}
 
@@ -348,8 +356,14 @@ func arxivBackend(e Endpoints, client *http.Client) Backend {
 		Name: BackendArxiv, Host: host,
 		Search: func(ctx context.Context, r Request) (Result, error) {
 			phrase := strings.Join(strings.Fields(strings.ReplaceAll(r.Query, `"`, " ")), " ")
-			window := fmt.Sprintf(" AND submittedDate:[%s0000 TO %s2359]", r.From.UTC().Format("20060102"),
-				r.To.UTC().Format("20060102"))
+
+			// A read with no window, the live test's, asks with no submittedDate: arXiv answers a 500 to one that
+			// starts in year 1 (issue #1374), and the clause is optional in its search_query.
+			window := ""
+			if !r.From.IsZero() {
+				window = fmt.Sprintf(" AND submittedDate:[%s0000 TO %s2359]", r.From.UTC().Format("20060102"),
+					r.To.UTC().Format("20060102"))
+			}
 
 			ask := func(search string) (atomFeed, error) {
 				v := url.Values{"search_query": {search + window}, "sortBy": {"relevance"},
@@ -522,8 +536,14 @@ func devToBackend(e Endpoints, client *http.Client) Backend {
 		Name: BackendForem, Host: host,
 		Search: func(ctx context.Context, r Request) (Result, error) {
 			q := strings.Join(strings.Fields(strings.ReplaceAll(r.Query, `"`, " ")), " ")
-			days := int(dayStart(r.To).Sub(dayStart(r.From)).Hours()/24) + 1
-			v := url.Values{"q": {q}, "top": {strconv.Itoa(days)}, "per_page": {strconv.Itoa(min(r.Limit, devtoPerPage))}}
+			v := url.Values{"q": {q}, "per_page": {strconv.Itoa(min(r.Limit, devtoPerPage))}}
+
+			// A read with no window, the live test's, asks with no `top`, Forem's newest first: counted from year 1
+			// it was 106752 days (a Duration's limit), which answered the archive's most read articles, none about
+			// the topic (issue #1374).
+			if !r.From.IsZero() {
+				v.Set("top", strconv.Itoa(int(dayStart(r.To).Sub(dayStart(r.From)).Hours()/24)+1))
+			}
 
 			var rows []struct {
 				ID          int64  `json:"id"`

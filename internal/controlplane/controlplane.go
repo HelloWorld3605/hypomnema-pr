@@ -173,6 +173,9 @@ type Config struct {
 	// FFmpegOff installs no ffmpeg at start, from HYPOMNEMA_FFMPEG=0: for tests and a control plane that makes no
 	// videos, as BrowserOff is for the browser. It is installed otherwise (issue #818, row 9).
 	FFmpegOff bool
+	// YtDlpOff installs no yt-dlp, from HYPOMNEMA_YTDLP=0: for tests, as FFmpegOff. It is installed otherwise, for
+	// YouTube's and TikTok's listening reads (issue #1374).
+	YtDlpOff bool
 	// ListeningReviewModel is the gateway chat model social listening's semantic pass scores its shortlist and
 	// reviews its clusters with, from HYPOMNEMA_LISTENING_REVIEW_MODEL; ListeningReadModel the one it reads the final
 	// items in full with, from HYPOMNEMA_LISTENING_READ_MODEL (issue #1306). `off` keeps that step deterministic;
@@ -216,6 +219,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		BrowserTimeZone:  browser.TimeZone(env.String(envPrefix+"_BROWSER_TIMEZONE", ""), getenv),
 		PprofAddr:        env.String(envPrefix+"_PPROF_ADDR", ""),
 		FFmpegOff:        env.String(envPrefix+"_FFMPEG", "1") == "0",
+		YtDlpOff:         env.String(envPrefix+"_YTDLP", "1") == "0",
 
 		ListeningReviewModel: env.String(envPrefix+"_LISTENING_REVIEW_MODEL", ""),
 		ListeningReadModel:   env.String(envPrefix+"_LISTENING_READ_MODEL", ""),
@@ -665,11 +669,15 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	// Facebook, Instagram and Threads through the Muse pool (issue #1292), then X, LinkedIn and TikTok as the owner's
 	// signed-in accounts (issues #1291 and #1294), and Zhihu, Weibo, Douyin and Xiaohongshu the same way (issue #1362),
-	// their cookies in the vault, LinkedIn, TikTok and the Chinese sites read in the shared browser, TikTok's fallback
-	// with the yt-dlp on the control plane's PATH, as YouTube's.
-	listenPlatforms := listening.Sources(listening.Endpoints{Pages: websearch.PageClient(searchRules)}, http.DefaultClient)
+	// their cookies in the vault, LinkedIn, TikTok and the Chinese sites read in the shared browser. YouTube and
+	// TikTok's fallback run the control plane's own pinned yt-dlp and Deno, installed beside the database in the
+	// background as ffmpeg is, never one a server happens to have on its PATH (issue #1374).
+	ytDlp := listeningYtDlp(ctx, cfg, logger)
+	listenPlatforms := listening.Sources(listening.Endpoints{Pages: websearch.PageClient(searchRules), YtDlp: ytDlp},
+		http.DefaultClient)
 	listenPlatforms = append(listenPlatforms, listening.MuseSources(listeningMuse(musePool), http.DefaultClient)...)
-	listenPlatforms = append(listenPlatforms, listening.SignedSources(listening.Endpoints{}, http.DefaultClient)...)
+	listenPlatforms = append(listenPlatforms, listening.SignedSources(listening.Endpoints{YtDlp: ytDlp},
+		http.DefaultClient)...)
 	listenPlatforms = append(listenPlatforms, listening.SignedChineseSources(listening.Endpoints{}, http.DefaultClient)...)
 	listenBrowser, listenSecrets := listeningAccounts(cfg, secrets, shared)
 

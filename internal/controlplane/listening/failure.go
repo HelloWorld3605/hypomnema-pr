@@ -21,6 +21,9 @@ type Code string
 const (
 	// CodeNeedLogin: the source answers only a signed-in account (Agent-Reach NEED_LOGIN, last30days auth-failed).
 	CodeNeedLogin Code = "need_login"
+	// CodeNeedSetup: a program the source runs is missing on the control plane, which must provide it, as yt-dlp
+	// (Agent-Reach NEED_SETUP, runtime/result.py:22; last30days' ytdlp_missing, prescriptions.py:278-282; issue #1374).
+	CodeNeedSetup Code = "need_setup"
 	// CodeRefused: the source refused this network or account, a 403, a challenge or a block page (Agent-Reach
 	// PLATFORM_BLOCKED, linkedin ACCOUNT_RESTRICTED, last30days reddit_health "blocked").
 	CodeRefused Code = "refused"
@@ -44,7 +47,7 @@ const (
 // searches failed differently (last30days FAILURE_SPECIFICITY, lib/health.py:51-59).
 func Codes() []Code {
 	return []Code{
-		CodeNeedLogin, CodeRefused, CodeLimitReached, CodeRateLimited, CodeNotFound, CodeTimeout, CodeBroken,
+		CodeNeedLogin, CodeNeedSetup, CodeRefused, CodeLimitReached, CodeRateLimited, CodeNotFound, CodeTimeout, CodeBroken,
 		CodeNoResults,
 	}
 }

@@ -111,7 +111,8 @@ type Endpoints struct {
 	// Pages is the client a page on a host the web search named is read with (a careers page, a forum thread): the
 	// web fetch's, which dials only public addresses (websearch.PageClient); nil: the sources' client.
 	Pages *http.Client
-	// YtDlp runs yt-dlp; nil: the yt-dlp on the control plane's PATH.
+	// YtDlp runs yt-dlp: the control plane's pinned one (ytdlp.Installer.Run); nil, the yt-dlp on PATH (tests, live
+	// checks).
 	YtDlp Command
 }
 
@@ -163,7 +164,10 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 		},
 		{Name: SourceYouTube, Backends: []Backend{youtubeBackend(e.YtDlp)}, LiveQuery: "VETC"},
 		{Name: SourceGooglePlay, Backends: []Backend{playBackend(e, client)}, LiveQuery: "VETC"},
-		{Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "VETC"},
+		// The App Store's live test reads Grab: Apple's feed serves a spelling empty for a while, and on 2026-11-29
+		// (09:43-09:54 UTC, Vietnam's store, the eight spellings asked) VETC's was empty on all eight in 3 of 6 probes
+		// and Shopee's on 7 of 8, while Grab's held 50 reviews on 4 of 8 in every probe (issue #1374).
+		{Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "Grab"},
 		{Name: SourceHackerNews, Backends: []Backend{hackerNewsBackend(e, client)}, LiveQuery: "Vietnam"},
 		{Name: SourceGitHub, Backends: []Backend{gitHubBackend(e, client)}, LiveQuery: "Vietnamese"},
 		{Name: SourceArxiv, Backends: []Backend{arxivBackend(e, client)}, LiveQuery: "Vietnamese"},

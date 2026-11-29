@@ -3,6 +3,8 @@ package listening
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -248,16 +250,126 @@ func playReviews(body []byte) ([]playReview, string, error) {
 }
 
 // The App Store feed's spellings of its first page: Apple's CDN serves one empty while another has the reviews
-// (obsei sources/appstore.py FIRST_PAGE); later pages have one spelling (NEXT_PAGE). Only the JSON form is read, as
-// marketingskills reads it (reverse-engineer-marketing/scripts/teardown.mjs:1428): obsei asks XML first, then JSON
-// (appstore.py:130), for the same entries; JSON holds every field an item takes, and one form keeps one parser.
+// (obsei sources/appstore.py FIRST_PAGE); later pages have one spelling (NEXT_PAGE). Each spelling is asked as XML,
+// then JSON, as obsei asks it (appstore.py:126-140): the two forms of one spelling are not the same answer either
+// (2026-11-29 09:51-09:53 UTC, Vietnam's store: Shopee's `id=959841449/xml` held 50 reviews three times while its
+// four JSON spellings held none; issue #1374).
 var (
 	appStoreFirst = []string{
 		"page=1/id=%s/sortby=mostrecent", "id=%s/sortby=mostrecent", "id=%s/sortBy=mostRecent", "id=%s",
 	}
-	appStoreNext = "page=%d/id=%s/sortby=mostrecent"
-	appStoreID   = regexp.MustCompile(`^\d+$`)
+	appStoreNext  = "page=%d/id=%s/sortby=mostrecent"
+	appStoreForms = []string{"xml", "json"}
+	appStoreID    = regexp.MustCompile(`^\d+$`)
 )
+
+// errNoSpelling is a spelling Apple answers 400 or 404: no feed there, so the next is asked (obsei appstore._get and
+// _page, appstore.py:119-140).
+var errNoSpelling = errors.New("no feed at this spelling")
+
+// appStoreFeed reads one spelling of the feed in one form, XML or JSON, and gives its entries.
+func appStoreFeed(ctx context.Context, client *http.Client, r Request, host, address, form string) (
+	[]appStoreEntry, error,
+) {
+	status := 0
+	c := call{
+		host: host, gap: appStoreGap, path: host + "/rss/customerreviews", address: address,
+		failure: func(s int, h http.Header, now time.Time) *SourceError {
+			status = s
+
+			// A spelling with no feed is not a failure of the feed: it rests nothing, so the next spelling is asked
+			// (obsei appstore._get: 400 and 404 are None).
+			if s == http.StatusBadRequest || s == http.StatusNotFound {
+				return Fail(CodeNotFound, "HTTP %d for this spelling", s)
+			}
+
+			return HTTPFailure(s, h, now)
+		},
+	}
+
+	if form == "json" {
+		var feed struct {
+			Feed struct {
+				Entry json.RawMessage `json:"entry"`
+			} `json:"feed"`
+		}
+
+		err := callJSON(ctx, client, r, c, &feed)
+		if err != nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
+			return nil, errNoSpelling
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		return appStoreEntries(feed.Feed.Entry), nil
+	}
+
+	a, err := c.do(ctx, client, r)
+	if err != nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
+		return nil, errNoSpelling
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	entries, err := appStoreXML(a.body)
+	if err != nil {
+		return nil, Fail(CodeBroken, "the answer is not the App Store's reviews feed: %s", err.Error())
+	}
+
+	return entries, nil
+}
+
+// appStoreXML are the entries of the feed's Atom form, read as obsei reads them (appstore._from_xml,
+// appstore.py:68-84): the id, the rating, the date, the text content (not the HTML one), the title, the author's name
+// and the link.
+func appStoreXML(body []byte) ([]appStoreEntry, error) {
+	var feed struct {
+		Entries []struct {
+			ID       string `xml:"id"`
+			Title    string `xml:"title"`
+			Rating   string `xml:"http://itunes.apple.com/rss rating"`
+			Updated  string `xml:"updated"`
+			Contents []struct {
+				Type string `xml:"type,attr"`
+				Text string `xml:",chardata"`
+			} `xml:"content"`
+			Author struct {
+				Name string `xml:"name"`
+			} `xml:"author"`
+			Link struct {
+				Href string `xml:"href,attr"`
+			} `xml:"link"`
+		} `xml:"entry"`
+	}
+
+	if err := xml.Unmarshal(body, &feed); err != nil {
+		return nil, err
+	}
+
+	entries := make([]appStoreEntry, 0, len(feed.Entries))
+
+	for _, x := range feed.Entries {
+		var en appStoreEntry
+
+		en.ID.Label, en.Title.Label = strings.TrimSpace(x.ID), strings.TrimSpace(x.Title)
+		en.Rating.Label, en.Updated.Label = strings.TrimSpace(x.Rating), strings.TrimSpace(x.Updated)
+		en.Author.Name.Label, en.Link.Attributes.Href = strings.TrimSpace(x.Author.Name), x.Link.Href
+
+		for _, c := range x.Contents {
+			if c.Type == "text" {
+				en.Content.Label = strings.TrimSpace(c.Text)
+			}
+		}
+
+		entries = append(entries, en)
+	}
+
+	return entries, nil
+}
 
 type label struct {
 	Label string `json:"label"`
@@ -334,42 +446,22 @@ func appStoreBackend(e Endpoints, client *http.Client) Backend {
 
 				var entries []appStoreEntry
 
+			spelling:
 				for _, spelled := range spellings {
-					var feed struct {
-						Feed struct {
-							Entry json.RawMessage `json:"entry"`
-						} `json:"feed"`
-					}
+					for _, form := range appStoreForms {
+						got, err := appStoreFeed(ctx, client, r, host,
+							fmt.Sprintf("%s/%s/rss/customerreviews/%s/%s", e.ITunesURL, storeCountry, spelled, form), form)
+						if errors.Is(err, errNoSpelling) {
+							continue
+						}
 
-					// A spelling Apple answers 400 or 404 is passed for the next (obsei appstore._get and _page,
-					// appstore.py:119-140).
-					status := 0
-					address := fmt.Sprintf("%s/%s/rss/customerreviews/%s/json", e.ITunesURL, storeCountry, spelled)
-					err := callJSON(ctx, client, r, call{
-						host: host, gap: appStoreGap, path: host + "/rss/customerreviews", address: address,
-						failure: func(s int, h http.Header, now time.Time) *SourceError {
-							status = s
+						if err != nil {
+							return Result{}, err
+						}
 
-							// A spelling with no feed is not a failure of the feed: it rests nothing, so the next
-							// spelling is asked (obsei appstore._get: 400 and 404 are None).
-							if s == http.StatusBadRequest || s == http.StatusNotFound {
-								return Fail(CodeNotFound, "HTTP %d for this spelling", s)
-							}
-
-							return HTTPFailure(s, h, now)
-						},
-					}, &feed)
-					if err != nil && (status == http.StatusBadRequest || status == http.StatusNotFound) {
-						continue
-					}
-
-					if err != nil {
-						return Result{}, err
-					}
-
-					entries = appStoreEntries(feed.Feed.Entry)
-					if len(entries) > 0 {
-						break
+						if entries = got; len(entries) > 0 {
+							break spelling
+						}
 					}
 				}
 

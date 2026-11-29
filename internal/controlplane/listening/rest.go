@@ -6,13 +6,14 @@ import "time"
 // is not retried for 6 hours (last30days reddit_health.py SKIP_TTL_SECONDS); a rate limit waits what the source
 // said, else an hour (Agent-Reach RATE_LIMIT_SECONDS, runtime/dispatch.py:30); a spent daily quota until 00:00 UTC
 // (the web search's daily rest, websearch/rest.go); a timeout a minute and a broken answer two (Agent-Reach
-// BACKEND_PAUSE_SECONDS, dispatch.py:29). A sign-in wall, a missing page and a clean zero do not rest: Agent-Reach
+// BACKEND_PAUSE_SECONDS, dispatch.py:29), as a missing program does (NEED_SETUP's minute there). A sign-in wall, a missing page and a clean zero do not rest: Agent-Reach
 // does not pause them either.
 const (
 	RefusedRest     = 6 * time.Hour
 	RateLimitedRest = time.Hour
 	TimeoutRest     = time.Minute
 	BrokenRest      = 2 * time.Minute
+	NeedSetupRest   = time.Minute
 )
 
 // restFor is until when a failure rests its backend; zero: it does not.
@@ -42,6 +43,8 @@ func restFor(f *SourceError, now time.Time) time.Time {
 		return now.Add(TimeoutRest)
 	case CodeBroken:
 		return now.Add(BrokenRest)
+	case CodeNeedSetup:
+		return now.Add(NeedSetupRest)
 	default:
 		return time.Time{}
 	}

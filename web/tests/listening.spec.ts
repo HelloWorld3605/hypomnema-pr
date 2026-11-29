@@ -144,9 +144,25 @@ async function fakeServer(
     hold?: Promise<void>
     holdTest?: Promise<void>
     failLoad?: boolean
+    missingYtDlp?: boolean
   } = {},
 ) {
   const world = start()
+  if (options.missingYtDlp) {
+    const youtube = world.sources.find((s) => s.name === "youtube")!
+    const failure = {
+      code: "need_setup",
+      detail:
+        "yt-dlp is missing on the control plane: the control plane has not installed its pinned yt-dlp 2026.11.23 and deno 2.9.8: fetching yt-dlp 2026.11.23: status 503",
+      backend: "yt_dlp",
+      at: iso(now - hour),
+      fix: "Youtube needs yt-dlp, which is missing on this control plane: the control plane installs its pinned release by itself, and Youtube comes back once that install succeeds. If it stays missing, its reading says why the install failed; check that this server can download the release.",
+    }
+    Object.assign(youtube, { group: "broken", code: "need_setup", checked_at: iso(now - hour) })
+    youtube.last_error = failure
+    youtube.backends = [{ name: "yt_dlp", opt_in: false, state: "ready", last_error: failure }]
+    count(world)
+  }
   const calls: string[] = []
 
   await page.addInitScript({ content: "localStorage.setItem('hypomnema.token', 'secret')" })
@@ -428,4 +444,20 @@ test("a recovered source keeps its last error, and the table shows an off source
     "/settings/muse",
   )
   await expect(page.getByRole("row", { name: "The web" })).toContainText("Timed out")
+})
+
+// Scenario: yt-dlp could not be installed (issue #1374): YouTube is broken, and its card says a program is missing,
+// why, and that the control plane installs it, not that YouTube's answer changed.
+test("a source whose program is missing says so", async ({ page }) => {
+  await fakeServer(page, { missingYtDlp: true })
+  await page.goto("/settings/social-listening")
+
+  const youtube = card(page, "YouTube")
+  await expect(youtube).toContainText("Broken")
+  const last = youtube.getByRole("note", { name: "Last error" })
+  await expect(last).toContainText("A program is missing")
+  await expect(last).toContainText("the control plane installs its pinned release by itself")
+  await expect(last).not.toContainText("usual answer")
+  expect(await fits(page)).toBe(true)
+  await shotOf(youtube, "listening-need-setup-card")
 })
