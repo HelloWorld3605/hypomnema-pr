@@ -5490,7 +5490,10 @@ writes no prose (last30days SKILL.md LAW 7).
   the description; on Instagram only the quoted caption inside its title or description, never its counts, account
   or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
   date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
-  else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does.
+  else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
+  Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
+  embedded story whose `post_id` is the link's numeric id, never another story's; with no such story, stories that
+  disagree, or a pfbid link, it stays undated and unverified (the owner, 2026-11-29, on measured evidence).
   Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
   read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
   that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a

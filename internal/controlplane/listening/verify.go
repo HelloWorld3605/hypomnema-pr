@@ -1,6 +1,7 @@
 package listening
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -93,6 +94,8 @@ type page struct {
 	// scripts and styles, as radar reads innerText.
 	label string
 	text  string
+	// raw is the page as read, for a Facebook story's creation_time (facebookStoryTime).
+	raw []byte
 }
 
 // The words of a page that stops the reads of its site, in its title and visible text (radar detect_safety_stop,
@@ -249,6 +252,10 @@ func (mr *museReader) check(ctx context.Context, r Request, lane *museLane, p mu
 		dated, by = pg.date(), "page"
 	}
 
+	if dated == nil && pg.label == "" && mr.site.source == SourceFacebook {
+		dated = facebookStoryTime(pg.raw, p.ref.id, r.now())
+	}
+
 	switch {
 	case dated == nil && pg.label == "":
 		return fail("its date cannot be read from the link or the page")
@@ -277,6 +284,47 @@ func (mr *museReader) check(ctx context.Context, r Request, lane *museLane, p mu
 	it.Check = fmt.Sprintf("verified: the caption holds the quote; dated %s by its %s", dated.Format(time.DateOnly), by)
 
 	return it, true, observed
+}
+
+// facebookStoryTime is a Facebook post's time from its page's embedded data: the creation_time of the story whose
+// post_id is the link's numeric id, the two beside each other in one object, never another story's; nil when the
+// id is not numeric (a pfbid), no such story is there, its stories give different times, or the time is not
+// plausible (before 2004, or more than two days ahead). It is read only when the page shows no time label, which a
+// reader who is not signed in never gets from Facebook (issue #1383: 3 of 3 public Page posts had none, and each had
+// its story's creation_time; the rendered page showed that same date 2 of 2 times). No reference matches a post's
+// story so: yt-dlp reads publish_time, then creation_time, of a video object (facebook.py:699), which supports the
+// field, not this match; it is kept on that measured evidence (the owner, 2026-11-29, on PR #1397).
+func facebookStoryTime(raw []byte, id string, now time.Time) *time.Time {
+	if id == "" || strings.Trim(id, "0123456789") != "" {
+		return nil
+	}
+
+	quoted := regexp.QuoteMeta(id)
+	pattern := regexp.MustCompile(`"post_id":"` + quoted + `","creation_time":(\d+)\b|"creation_time":(\d+),"post_id":"` +
+		quoted + `"`)
+
+	var found string
+
+	for _, m := range pattern.FindAllSubmatch(raw, -1) {
+		at := string(m[1]) + string(m[2])
+		if found != "" && at != found {
+			return nil
+		}
+
+		found = at
+	}
+
+	secs, err := strconv.ParseInt(found, 10, 64)
+	if err != nil {
+		return nil
+	}
+
+	at := time.Unix(secs, 0).UTC()
+	if at.Year() < 2004 || at.After(now.Add(48*time.Hour)) {
+		return nil
+	}
+
+	return &at
 }
 
 // date is the page's date: its time label when the label is one (radar's published_at,
@@ -412,8 +460,14 @@ func (mr *museReader) open(ctx context.Context, r Request, address string, left 
 		return page{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	pg := readPostPage(io.LimitReader(resp.Body, maxBody))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return page{}, fmt.Errorf("%s", AsFailure(err).Detail)
+	}
+
+	pg := readPostPage(bytes.NewReader(raw))
 	pg.final = resp.Request.URL
+	pg.raw = raw
 
 	return pg, nil
 }
