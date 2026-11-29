@@ -226,7 +226,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 	// A Task held on a later entry of its chain goes back to an earlier one that is free again (issue #1424).
 	var spec *DispatchSpec
-	if held || p.roleCoolingUntil(r) != 0 {
+	if r.chainIndex > 0 && (held || p.roleCoolingUntil(r) != 0) {
 		var back resolved
 		spec, back, err = placeEarlierEntry(ctx, q, p, task, r, host, recentExpiries)
 		if err != nil {
