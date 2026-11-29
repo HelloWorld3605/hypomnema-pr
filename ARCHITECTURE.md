@@ -4823,6 +4823,14 @@ capabilities do not exist yet.
     `GoUsageLimitError`) rests that key until the reset Go names (its headers, else "Resets in 2hr 15min"), with no
     cap (an hour when it names none), and the request moves to the next key at once (opencode `QUOTA_TEXT` and
     `QUOTA_CODES`, issue #1305). Any other refusal rests the key as every built-in provider's account rests (above).
+  - Go's limits are an allowance of its paid models alone (issue #1424; opencode `console/go.mdx` "Usage limits"): the
+    key's rest on one is labeled `usage_limit`, a 402 `GoUsageLimitError` too, and a request for a free model passes
+    it (`subscription.WithFreeModel`), so the free models are still served, as a chain's fallback too, and the
+    gateway writes no wait for them that placement would hold work by. A model is free when Go's own list prices it 0
+    in and out (`ServedModel.Free`, `ServedFree`); one it gives no price is not, whatever its name says. A free
+    model's own refusal rests that model of the key in memory, as a Codex model's lack of capacity does (above); a
+    refused key or spent credits still rest the key for every model, and a refusal of the request's content rests
+    nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
   - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
 - `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider

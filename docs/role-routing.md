@@ -10,8 +10,14 @@ While trying omp, Sonnet leads the `quick` implementer and explorer chains. For 
 five explicitly pinned omp/DeepSeek Tasks with these roles before moving it to the head. If the provider no longer
 offers a model, or no worker advertises the runtime, leave that entry unavailable and report the reason. The
 model catalog, not the mapping, says which models a provider can serve.
-The current OpenCode Go adapter cools accounts across all its models, so both of its entries wait when the
-shared account pool cools.
+When an OpenCode Go key uses up its allowance, only its paid models wait: Go's free models are still served, so a
+free Go model in a chain stays usable (issue #1424). A refused key still makes every Go entry wait.
+
+The reviewer's chain must name at least two vendors and none of unknown vendor (`profilestore.ModelVendor`, by the
+model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `glm-`, Tencent `hy3`, `hy4`, `hy4-...`).
+`opencode-go/hy4-flash-free` is the reviewer's last entry, so a used-up Codex and DeepSeek do not block a review
+(owner, 2026-11-30, issue #1437). In the first trial round (#1425) Hy4 found none of the 8 known blockers, so it
+runs only when the entries before it cannot; if it is not free or not served any more, the entry stays unavailable.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
