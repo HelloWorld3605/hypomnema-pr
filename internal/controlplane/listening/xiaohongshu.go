@@ -83,22 +83,15 @@ func xiaohongshuBlocked(path string) *SourceError {
 }
 
 // xiaohongshuReadiness reads the page at once: where it stands, whether its state is this keyword's search, ready,
-// empty or failed (searchReadinessJS, search_ready.go:142-160), whether its state says someone is signed in
-// (below), and the feeds' ids (feedIDsJS, search.go:207-212).
-//
-// Signed in is any of the references' signs: the state's loggedIn flag, or its userInfo naming a user who is no guest
-// (last30days-skill-cn crawler_bridge.py:524-533), or the signed-in user's link in the page's side bar, the element
-// xiaohongshu-mcp looks for (login.go:20-36). A flag of false says no one is signed in. Inferred, under #781's rule:
-// neither reference combines the two, and neither says which wins when they disagree; any positive sign is taken,
-// and a verification keeps the cookies only beside one.
+// empty or failed (searchReadinessJS, search_ready.go:142-160), its signs of a signed-in account (xiaohongshuState
+// signedIn), and the feeds' ids (feedIDsJS, search.go:207-212).
 const xiaohongshuReadiness = `((keyword) => {
   const path = location.pathname, host = location.hostname;
   const unwrap = v => v?.value !== undefined ? v.value : (v?._value !== undefined ? v._value : v);
   const s = window.__INITIAL_STATE__;
-  const flag = unwrap(s?.user?.loggedIn), info = unwrap(s?.user?.userInfo);
-  const signedIn = flag === true || !!(info && (info.user_id || info.userId) && !info.guest) ||
-    !!document.querySelector('.main-container .user .link-wrapper .channel');
-  const out = { path, host, logged_in: signedIn ? 1 : (flag === false ? 0 : -1) };
+  const flag = unwrap(s?.user?.loggedIn);
+  const out = { path, host, flag: typeof flag === 'boolean' ? flag : null,
+    user_link: !!document.querySelector('.main-container .user .link-wrapper .channel') };
   const search = s?.search;
   const current = unwrap(search?.searchContext)?.keyword;
   const urlKeyword = new URL(location.href).searchParams.get('keyword');
@@ -115,12 +108,28 @@ const xiaohongshuReadiness = `((keyword) => {
 type xiaohongshuState struct {
 	Path     string `json:"path"`
 	Host     string `json:"host"`
-	LoggedIn int    `json:"logged_in"`
+	Flag     *bool  `json:"flag"`
+	UserLink bool   `json:"user_link"`
 	Ours     bool   `json:"ours"`
 	Ready    bool   `json:"ready"`
 	Empty    bool   `json:"empty"`
 	Failed   bool   `json:"failed"`
 	IDs      string `json:"ids"`
+}
+
+// signedIn is 1 when the page shows the signed-in user's link in its side bar, the one sign xiaohongshu-mcp takes
+// (login.go:20-36); 0 when it does not and its state's loggedIn flag is false; -1 when it cannot tell. The flag alone
+// is no sign-in (issue #1383): on 2026-11-29 a signed-out page, read with a new profile, had no such link, loggedIn
+// false and a guest's userInfo, so the link alone never counts a signed-out session as signed in.
+func (st xiaohongshuState) signedIn() int {
+	switch {
+	case st.UserLink:
+		return 1
+	case st.Flag != nil && !*st.Flag:
+		return 0
+	default:
+		return -1
+	}
 }
 
 // xiaohongshuFeedsScript reads the feeds from the page's state (search.go:178-189).
@@ -353,7 +362,7 @@ func xiaohongshuPageRead(ctx context.Context, r Request, page Page) (Result, err
 
 		// A verification keeps the cookies only when the page says an account is signed in, as xiaohongshu-mcp checks
 		// for the signed-in user before it reads (login.go:20-36): a visitor has a web_session too.
-		if r.Session.Verifying() && st.LoggedIn != 1 {
+		if r.Session.Verifying() && st.signedIn() != 1 {
 			return Fail(CodeNeedLogin, "Xiaohongshu's page does not say the account is signed in")
 		}
 
@@ -445,7 +454,7 @@ func xiaohongshuLanding(st xiaohongshuState) *SourceError {
 	switch {
 	case st.Host != "" && !xiaohongshuSite.Owns(st.Host) && st.Host != "about:blank":
 		return Fail(CodeNeedLogin, "Xiaohongshu sent the search to %s, as it sends a visitor", st.Host)
-	case st.LoggedIn == 0:
+	case st.signedIn() == 0:
 		return Fail(CodeNeedLogin, "Xiaohongshu's page says no account is signed in: its web_session is a visitor's")
 	}
 

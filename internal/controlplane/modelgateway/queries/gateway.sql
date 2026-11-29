@@ -232,16 +232,6 @@ SELECT CAST((created_at - @origin) / @bucket_ms AS INTEGER) AS bucket,
 FROM gateway_usage WHERE created_at >= @origin
 GROUP BY bucket ORDER BY bucket;
 
--- name: UsageRefusals :many
--- The requests the provider refused for its safety policy since a moment (issue #1413), by the viewer's day and the
--- account that served them, for the owner to see repeats.
-SELECT CAST((created_at + @offset_ms) / 86400000 AS INTEGER) AS day, account_id,
-       CAST(COUNT(*) AS INTEGER) AS refusals
-FROM gateway_usage
-WHERE created_at >= @since AND refusal = 'policy_refusal'
-GROUP BY day, account_id
-ORDER BY day, account_id;
-
 -- name: UsageByModel :many
 SELECT model AS name,
        CAST(COUNT(*) AS INTEGER) AS requests,

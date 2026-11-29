@@ -984,15 +984,9 @@ func (s *Supervisor) watchScope(ctx context.Context, w *Worker) {
 }
 
 // adoptScope moves a worker an earlier daemon started into its scope, with a holder that keeps the scope until the
-// worker's end is read (memlimit.Holder): its shim may not count kills for memory itself. A worker whose holder is
-// already in a scope of the slice was moved by an earlier daemon of this release. A holder whose move failed is
-// stopped, so none is left in the daemon's cgroup.
+// worker's end is read (memlimit.Holder): its shim may not count kills for memory itself. The recorded holder, if
+// still alive, is included in the move so adoption can resume after a daemon dies.
 func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string, error) {
-	// A daemon that died while it adopted the worker may have left its scope frozen: it is thawed first.
-	if held := memlimit.HeldScope(w.dir); held != "" {
-		return held, memlimit.Thaw(held)
-	}
-
 	holder, err := memlimit.StartHolder(w.dir)
 	if err != nil {
 		s.Logger.WarnContext(ctx, "could not start the holder of an adopted worker's scope",

@@ -13,20 +13,21 @@ import (
 
 // Review round 3 of PR #1325: each test is a reviewer's probe.
 
-// wrongThenAt is a Muse that gives a list of another platform twice, then answers last on its third call, the clock at
-// the questions' end (six minutes less museCheckTime's 25 s).
+// wrongThenAt is a Muse that gives a list of another platform, then answers last on its continuation, the clock at
+// the questions' end (six minutes less museCheckTime's 2 min 15 s: nine of radar's 10 s gaps, a 30 s cooldown and a
+// page's 15 s).
 func wrongThenAt(c *clock, last muse.Result) *fakeMuse {
 	wrong := answeredWith(block(1, "https://vnexpress.net/vetc-1.html", "VnExpress", "VnExpress", "2026-11-08",
 		"caption", "VETC", "none"))
 
 	return &fakeMuse{answer: func(n int, _ muse.Question) (muse.Result, error) {
-		if n < 2 {
+		if n < 1 {
 			c.Advance(90 * time.Second)
 
 			return wrong, nil
 		}
 
-		c.Advance(start.Add(6*time.Minute - 25*time.Second).Sub(c.Now()))
+		c.Advance(start.Add(6*time.Minute - 135*time.Second).Sub(c.Now()))
 
 		return last, nil
 	}}
@@ -45,7 +46,7 @@ func TestReviewThreeTimeRunningOutBeforeAContinuationIsSentIsATimeout(t *testing
 		listening.Caller{})
 	require.NoError(t, err)
 
-	require.Len(t, m.questions(), 3)
+	require.Len(t, m.questions(), 2)
 
 	cov := coverageOf(t, got, listening.SourceThreads)
 	assert.Equal(t, listening.CodeTimeout, cov.Code)
@@ -69,7 +70,8 @@ func TestReviewThreeAContinuationCutByTheDeadlineKeepsTheRejection(t *testing.T)
 	assert.Contains(t, cov.Streams[0].Tried[0].Detail, "none with a link to a Threads post")
 }
 
-// P2: an account asked with all three extra calls, Muse still working each time, was asked: the detail says so.
+// P2: an account asked with its one extra call (grok_x asks a handle once, attempts=1, lib/grok_x.py:1368), Muse
+// still working, was asked: the detail says so.
 func TestReviewThreeTheExtraDetailSaysWhatWasAsked(t *testing.T) {
 	t.Parallel()
 
@@ -89,9 +91,9 @@ func TestReviewThreeTheExtraDetailSaysWhatWasAsked(t *testing.T) {
 	got, err := museService(c, m, p).Search(t.Context(), plan([]string{listening.SourceThreads}, "VETC"),
 		listening.Caller{})
 	require.NoError(t, err)
-	require.Len(t, m.questions(), 4)
+	require.Len(t, m.questions(), 2)
 
 	detail := coverageOf(t, got, listening.SourceThreads).Streams[0].Tried[0].Detail
 	assert.NotContains(t, detail, "more from @a.one not asked")
-	assert.Contains(t, detail, "more from @a.one: asked 3 times")
+	assert.Contains(t, detail, "more from @a.one: timeout: Muse gave no usable list in 1 answer")
 }

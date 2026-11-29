@@ -535,21 +535,46 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 	assert.Contains(t, err.Error(), "delivery")
 }
 
-// A page that hydrates slowly is waited for.
+// A page that hydrates slowly is waited for; one that never does is not
+// ready, and nothing is sent.
+//
+// It runs in a synctest bubble, on its fake clock: on the wall clock a
+// loaded -race runner paused the test past ready (60 ms) before the page was
+// ready (#1435). The page pauses for 100 ms of wall time on its 2nd and 4th
+// reads, which fall in the two waits (the router's, then the navigation's):
+// on the wall clock both waits run out and the test fails, as the
+// reproduction (de8d8317) showed. The fake clock does not count the pauses.
 func TestSlowHydrationIsWaitedFor(t *testing.T) {
 	t.Parallel()
 
-	m := site()
-	m.readyAfter = 10
+	pauses := map[int]func(){2: runnerPause(t, 100*time.Millisecond), 4: runnerPause(t, 100*time.Millisecond)}
 
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.readyAfter = 10
 
-	m = site()
-	m.readyAfter = 1 << 30
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.ErrorIs(t, err, ErrPageNotReady)
-	assert.False(t, sent)
+		var reads int
+
+		page := &fakePage{answer: func(script string) (any, error) {
+			if script == pageState {
+				reads++
+				if pause, ok := pauses[reads]; ok {
+					pause()
+				}
+			}
+
+			return m.eval(script)
+		}}
+
+		_, _, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		require.NoError(t, err)
+
+		m = site()
+		m.readyAfter = 1 << 30
+		_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+		require.ErrorIs(t, err, ErrPageNotReady)
+		assert.False(t, sent)
+	})
 }
 
 // The account's check: 401 needs a sign-in, 403 is refused, a session not

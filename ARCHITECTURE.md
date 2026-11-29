@@ -1667,7 +1667,15 @@ sequenceDiagram
   - One Run opens by itself when, opened, it takes at most 30 % of the window with the cards that wait; with
     several Runs, or without the room, every strip starts closed (after t3code's `ThreadDetailsCard.tsx`, which
     shows less when it has less room). That is decided once for a Run; then the strip stays as the owner left it.
-  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left.
+  - With two Runs or more, one row heads their list and folds it in place (issue #1408, after Orca's phone worker
+    dock `MobileNativeChatWorkerDock.tsx`): "9 Runs · 1 needs you", the Runs' count, then how many need the owner
+    and how many failed, and only when none does either and some but not all run, how many run; its icon is the
+    first Run's state. The list starts closed on phones and desktops and only the owner opens it: new Runs or a Run
+    that starts to need him change the counts. In the list, Runs that need the owner or failed come first, the
+    others in their order (Orca's `worker-dock.ts`, without its sort by time). A single Run is its strip, with no
+    row. Questions, Approvals and Connection requests stay outside the list.
+  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left; it opens
+    the folded list too, and brings the strip into view.
 - Bots (`orchestration/bots.go`, issue #169, after OpenMausBot's bot records and OpenClaw's `agents.entries`): a
   Bot is a row with an id, a name, a model (provider, name, effort, checked as a profile's is, for pi), instructions
   and a memory. It is apart from the workers' profiles (owner, 2026-11-11).
@@ -2036,9 +2044,9 @@ sequenceDiagram
     and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
     opens one to read, edit or remove it, and writes a new one.
-  - Not built (step 2 is issue #805, a search over a Bot's past chats): entries tagged by repository (OpenClaw;
-    not needed now, owner, 2026-11-13), recall before a turn, a cleaning job, capture from chats, embeddings, an
-    undo journal.
+  - Not built: entries tagged by repository (OpenClaw; not needed now, owner, 2026-11-13), recall of notes before
+    a turn (past chats are recalled, issue #805), a cleaning job, capture from chats (the main Bot's triage learns
+    the owner's context, issue #1119), embeddings, an undo journal.
   - **pi's own token** (issue #260, after OpenMausBot's broker token per process, `docs/bot-box.md`): when the
     supervisor starts pi for a chat it makes a token of kind `bot` (`hyp_bot_v1_…`), bound to the chat and its
     Bot, under the coordinator token named by `HYPOMNEMA_COORDINATOR_TOKEN` (`pi-coordinator` when unset, as the
@@ -2109,7 +2117,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issue #169 says these need reading first), a
+  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -4905,12 +4913,11 @@ capabilities do not exist yet.
   given as `cooling_code` by `GET /gateway/usage/requests`.
   A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
-  `refusal = policy_refusal` beside its account (issue #1413), and the daily ledger counts them
-  (`policy_refusals`); the Usage report gives them by day and account (`refusals`), shown on the Usage page as
-  "Safety refusals". Nothing acts on the count. Such a refusal rests no Codex account, whole or for the model, and
-  moves to no other account, target or Bot fallback whatever its status; one inside a Codex stream with no status
-  reads as a 400, and on the chat route one after some output reaches the client as an error frame with its code
-  and message.
+  `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
+  The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
+  client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
@@ -5320,8 +5327,9 @@ writes no prose (last30days SKILL.md LAW 7).
   (`signin.Site.Header`) and is never logged or answered. Each account reads one call at a time at its site, 10 s
   apart and 30 s more after every five (`Pacer.Read`). X: its web client's `SearchTimeline` GraphQL (bird's, MIT,
   `third_party/bird`) as the account, the window as `since:`/`until:`, the Top tab, pages of 20 up to three, each
-  post dated by its snowflake id (one whose id dates nothing is dropped), the bearer and query ids read from X's own
-  bundles without cookies, kept a day and read again on a 404 or a validation error; 401 or "Could not authenticate
+  post dated by its snowflake id (one whose id dates nothing is dropped), bird's built-in public bearer and query ids,
+  the ids read from X's own bundles without cookies only after a 404 or a validation error on every one, then kept a
+  day (#1383: x.com's signed-out pages no longer link the bundles the bearer used to be read from); 401 or "Could not authenticate
   you" `need_login`, 403 `refused`, 429 rests `graphql` until `x-rate-limit-reset`, a sign-in's check included (`Session.stop` keeps the
   registry's rest for a site with no longer stop). LinkedIn: its Posts search page
   (`/search/results/content/`, the window as `datePosted` when a day, week or month holds it) in the account's own
@@ -5332,8 +5340,9 @@ writes no prose (last30days SKILL.md LAW 7).
   `refused`; login, authwall `need_login`), and zero posts a clean zero only beside LinkedIn's empty state. API, only
   the owner's: `POST /gateway/listening/sources/{source}/consent`, `POST …/sign-in`, `POST …/sign-in/check`
   `{label?}`, `PUT …/account` `{cookies, label?}`, `DELETE …/account`. The Social listening card shows the consent
-  card, then Sign in (the owner's tab shown in the dialog) or Paste cookies, then the account's state with Sign in
-  again and Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
+  card, then Sign in (the owner's tab shown in the dialog, the session checked once each time he presses "I've signed
+  in", as Agent-Reach waits for the user to say so) or Paste cookies, then the account's state with Sign in again and
+  Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
   `web_session`; `Signed.VisitorCookie`), the sign-in memo keys on the login cookie only, so the site's other cookies
   changing send no new search; for the others it keys on the whole jar.
 - Chinese signed-in sources (issue #1362; `listening/chinasigned.go`, `zhihu.go`, `weibo.go`, `douyin.go`,
@@ -5347,8 +5356,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `/aweme/v1/web/search/item` XHR bodies read, 验证 in the page `refused`) and `xiaohongshu` (`xiaohongshu_page`, as
   xiaohongshu-mcp, Apache-2.0, `third_party/xiaohongshu-mcp`: the search page's state read until ready, the window as
   the 发布时间 filter chosen by hovering and clicking in its panel, notes only, undated; `/website-login/captcha`,
-  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page that says no one is signed in
-  `need_login`). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
+  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page whose state says no one is signed in
+  `need_login`; a sign-in is kept only beside the signed-in user's link in the side bar, xiaohongshu-mcp's sign). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
   apart and 45 s more after every five, the others 10 s and 30 s; a 429 stops a site for 24 hours. Every request a
   read makes the site answer (a page's search, each scroll, the filter's search, each fetch m.weibo.cn's page asks)
   takes its account's turn and counts as a read, reads the stop again inside it, and keeps what it met before the
@@ -5365,8 +5374,9 @@ writes no prose (last30days SKILL.md LAW 7).
   client (`window.byted_acrawler`) loads, and each request is a `fetch` from it with TikTok-Api's session parameters
   and no `msToken`, `X-Bogus` or `X-Gnarly`, which TikTok's client adds itself (TikTok-Api's open pull request
   #1310). One page of `/api/search/item/full/` a subquery, then, outside a sign-in's check, `/api/comment/list/` of
-  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's left out, each
-  comment's address the video's with `?comment_id=`. One request at a time, 12 s apart and 30 s more after every five
+  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's
+  kept and marked `is_uploader` (last30days), each comment's address its video's, told apart in the dedupe by its own
+  id. One request at a time, 12 s apart and 30 s more after every five
   (trend-opportunity-radar's TikTok pace). An empty body `refused` (TikTok taking the session for a bot), 401 or a
   landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), kept as
   `web_api`'s rest before TikTok's turn ends and read inside the turn by every later read and by a sign-in's check,
@@ -5524,31 +5534,37 @@ writes no prose (last30days SKILL.md LAW 7).
   `shares`, only posts it opened, and exactly `NO POSTS FOUND` when none (a clean zero). Only a usable list (a post
   of the platform with its quote) or exactly that answer ends a question: a draft, Muse still working ("I'll send the
   list once the check returns"), a block with no link or quote, a draft that names `NO POSTS FOUND`, "NO POSTS
-  FOUND." with a period, or a list none of whose posts is of the platform, is continued in the same thread at once,
-  then a minute after each further one, until a usable list comes (owner, 2026-11-28); when the time runs out first,
-  the stream is `timeout` with why the last answer was not taken, never a zero. Each block's link is the
+  FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
+  minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
+  (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
   address it writes, else the answer's next link to a post of the platform, unwrapped from `l.meta.ai/?u=`; a block
   with no such link is left out and counted. A post is known by the platform's id: a Facebook reel, Page post, group
   post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
-- Every post's link is opened as a reader who is not signed in, one page a second a site, even one whose id dates it
-  outside the window. It counts only when the page is that post (its `og:url`, else where it landed; a sign-in page
-  or a gone post fails), the quote is the caption's and is found in one caption field (`og:description`, the
-  description; on Instagram only the quoted caption inside its title or description, never its counts, account
-  or date), never stitched from several (compared in NFKC, lowercased,
-  spaces and edge punctuation folded), Muse gave a date in the form asked, and the date read from the link (an
-  Instagram or Threads shortcode's id) or the page's first `<time datetime>`, never Muse's, lies in the window and
-  within a day of Muse's (a day that does not exist, such as 2026-11-31, is no date). A quote Muse read from a comment or an image's text is not on such a page, so it is not
-  checkable and stays unverified. A post that passes is an item, dated by its link or page with high confidence,
-  its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
+- Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
+  after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
+  checkpoint, read in the page's title and visible text, stops the search's reads of that site: its later links are
+  `not checked`. A post counts only when the page is that post (its `og:url`, else where it landed; a sign-in page by
+  its path, or a gone post, fails), the quote is the caption's and is found in one caption field (`og:description`,
+  the description; on Instagram only the quoted caption inside its title or description, never its counts, account
+  or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
+  date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
+  else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
+  Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
+  embedded story whose `post_id` is the link's numeric id, never another story's; with no such story, stories that
+  disagree, or a pfbid link, it stays undated and unverified (the owner, 2026-11-29, on measured evidence).
+  Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
+  read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
+  that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
   count (the coverage counts it as `unverified`). Counts are Muse's as it saw them, a missing one left out, never 0,
   and not scored; an Instagram page's own counts replace them. The group or account of a post is the one observed:
   in its link, or in an Instagram page's description (`… comments - <name> on …`).
 - After every stream's first pass (`Result.Then`, run in the sources' and subqueries' order before coverage is
   settled), Muse is asked once more, in the thread of the stream that saw it most, for more posts of each of the
   three groups or accounts the whole search saw most, while its stream has room: three Muse calls in all for the
-  extra questions of a search, their continuations included, however many streams run. One deadline, six minutes from the search's start
+  extra questions of a search, however many streams run, one that gives no list not stopping the next. One deadline, six minutes from the search's start
   (`muse.MaxDeadline`, within the tools server's seven), covers the questions and the link checks: a question ends
-  25 s before it (ten links at a second each and one page's 15 s), none starts, nor is a continuation waited for, with less than 30 s to that end, no
+  2 min 15 s before it (ten links at radar's pace and one page's 15 s), none starts, nor is a continuation waited for,
+  with less than 30 s to that end, no
   page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
   is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
   spent quota `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
@@ -5874,7 +5890,8 @@ gateway chat model writes its summary, decisions and actions.
   speaker, Bot or repository), and Notes model, picked with the single-model picker the Bots use
   (`features/agents/model-picker.tsx`). Settings' "Back to app"
   returns to the last page outside Settings, kept for the tab (`web/src/lib/back-from-settings.ts`), else home.
-- Not built: the Bot's meeting tools and memory (issue #722), pausing or muting a live recording, bookmarks,
+- Not built: asking a Bot from a meeting's page, a Bot tool for actions across meetings or marking one done, and
+  notes copied to memory (issue #722; Bots read meetings with `meeting_list` and `meeting_get`), bookmarks,
   recording from the CLI or a desktop app, editing a line's whole text (only a word is replaced), removing a found word from the list, sharing a meeting.
 
 Inbox (`orchestration/inboxstore`, migrations 00143, 00148, 00153, 00164, 00165, 00166, 00167 and
@@ -5990,7 +6007,8 @@ its client API, its CLI and the Bots' tools.
   direct chat's other party, through `messaging.MemberLister` of the held session, `integration.Service.Members`;
   a Lark chat's by `GET /open-apis/im/v1/chats/:id` and `.../members`); what cannot be read is not evidence; the
   closing event's `answered_in` says that chat's name, which the item's activity shows; another service is never
-  matched); a Bot records an open item done by a person (`done_by_kind` `person`), or drops a proposal it added
+  matched); a Bot can record a proposal done by the owner or a person with the same evidence as for an open item
+  (issue #1164, owner, 2026-11-29); a Bot records an item done by a person (`done_by_kind` `person`), or drops a proposal it added
   that a person took, with that person's message as evidence and their words in the reason (issue #1204,
   `personSent`): a `zalo_message`, `whatsapp_message` or `lark_message` naming the item's own account and a chat,
   read before the write at the change's revision through the same `Sent` (`SentMessage.Sender`, the sender's id,
@@ -7475,8 +7493,8 @@ Node (`internal/node`):
   listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
   written, fails the adoption: it is logged (`node.memory_scope_failed`), and the worker is stopped and fails
   (`worker_error`, "the worker could not be moved into hypomnema-workers.slice: …") rather than run outside the
-  ceiling or stay frozen. A later daemon that finds the worker, or its holder, already in the slice thaws its scope
-  first, since a daemon that died during a move may have left it frozen.
+  ceiling or stay frozen. A later daemon reuses the live recorded holder even if it is still outside the slice.
+  If the shim is already in the slice, adoption completes the move into its existing scope before thawing it.
 - The ceiling is the node's allocatable memory as placement computes it (`memory_bytes - reserved_memory_bytes - 1
   GiB`, `Service.WorkerMemoryMax`), as the kubelet makes a node's allocatable the limit of the cgroup of all its pods
   (`pkg/kubelet/cm/node_container_manager_linux.go:69-85`). The control plane sends it as `worker_memory_max` in the
