@@ -1667,7 +1667,15 @@ sequenceDiagram
   - One Run opens by itself when, opened, it takes at most 30 % of the window with the cards that wait; with
     several Runs, or without the room, every strip starts closed (after t3code's `ThreadDetailsCard.tsx`, which
     shows less when it has less room). That is decided once for a Run; then the strip stays as the owner left it.
-  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left.
+  - With two Runs or more, one row heads their list and folds it in place (issue #1408, after Orca's phone worker
+    dock `MobileNativeChatWorkerDock.tsx`): "9 Runs · 1 needs you", the Runs' count, then how many need the owner
+    and how many failed, and only when none does either and some but not all run, how many run; its icon is the
+    first Run's state. The list starts closed on phones and desktops and only the owner opens it: new Runs or a Run
+    that starts to need him change the counts. In the list, Runs that need the owner or failed come first, the
+    others in their order (Orca's `worker-dock.ts`, without its sort by time). A single Run is its strip, with no
+    row. Questions, Approvals and Connection requests stay outside the list.
+  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left; it opens
+    the folded list too, and brings the strip into view.
 - Bots (`orchestration/bots.go`, issue #169, after OpenMausBot's bot records and OpenClaw's `agents.entries`): a
   Bot is a row with an id, a name, a model (provider, name, effort, checked as a profile's is, for pi), instructions
   and a memory. It is apart from the workers' profiles (owner, 2026-11-11).
@@ -2036,9 +2044,9 @@ sequenceDiagram
     and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
     opens one to read, edit or remove it, and writes a new one.
-  - Not built (step 2 is issue #805, a search over a Bot's past chats): entries tagged by repository (OpenClaw;
-    not needed now, owner, 2026-11-13), recall before a turn, a cleaning job, capture from chats, embeddings, an
-    undo journal.
+  - Not built: entries tagged by repository (OpenClaw; not needed now, owner, 2026-11-13), recall of notes before
+    a turn (past chats are recalled, issue #805), a cleaning job, capture from chats (the main Bot's triage learns
+    the owner's context, issue #1119), embeddings, an undo journal.
   - **pi's own token** (issue #260, after OpenMausBot's broker token per process, `docs/bot-box.md`): when the
     supervisor starts pi for a chat it makes a token of kind `bot` (`hyp_bot_v1_…`), bound to the chat and its
     Bot, under the coordinator token named by `HYPOMNEMA_COORDINATOR_TOKEN` (`pi-coordinator` when unset, as the
@@ -2109,7 +2117,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issue #169 says these need reading first), a
+  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -4896,12 +4904,11 @@ capabilities do not exist yet.
   given as `cooling_code` by `GET /gateway/usage/requests`.
   A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
-  `refusal = policy_refusal` beside its account (issue #1413), and the daily ledger counts them
-  (`policy_refusals`); the Usage report gives them by day and account (`refusals`), shown on the Usage page as
-  "Safety refusals". Nothing acts on the count. Such a refusal rests no Codex account, whole or for the model, and
-  moves to no other account, target or Bot fallback whatever its status; one inside a Codex stream with no status
-  reads as a 400, and on the chat route one after some output reaches the client as an error frame with its code
-  and message.
+  `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
+  The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
+  client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
@@ -5874,7 +5881,8 @@ gateway chat model writes its summary, decisions and actions.
   speaker, Bot or repository), and Notes model, picked with the single-model picker the Bots use
   (`features/agents/model-picker.tsx`). Settings' "Back to app"
   returns to the last page outside Settings, kept for the tab (`web/src/lib/back-from-settings.ts`), else home.
-- Not built: the Bot's meeting tools and memory (issue #722), pausing or muting a live recording, bookmarks,
+- Not built: asking a Bot from a meeting's page, a Bot tool for actions across meetings or marking one done, and
+  notes copied to memory (issue #722; Bots read meetings with `meeting_list` and `meeting_get`), bookmarks,
   recording from the CLI or a desktop app, editing a line's whole text (only a word is replaced), removing a found word from the list, sharing a meeting.
 
 Inbox (`orchestration/inboxstore`, migrations 00143, 00148, 00153, 00164, 00165, 00166, 00167 and
@@ -5990,7 +5998,8 @@ its client API, its CLI and the Bots' tools.
   direct chat's other party, through `messaging.MemberLister` of the held session, `integration.Service.Members`;
   a Lark chat's by `GET /open-apis/im/v1/chats/:id` and `.../members`); what cannot be read is not evidence; the
   closing event's `answered_in` says that chat's name, which the item's activity shows; another service is never
-  matched); a Bot records an open item done by a person (`done_by_kind` `person`), or drops a proposal it added
+  matched); a Bot can record a proposal done by the owner or a person with the same evidence as for an open item
+  (issue #1164, owner, 2026-11-29); a Bot records an item done by a person (`done_by_kind` `person`), or drops a proposal it added
   that a person took, with that person's message as evidence and their words in the reason (issue #1204,
   `personSent`): a `zalo_message`, `whatsapp_message` or `lark_message` naming the item's own account and a chat,
   read before the write at the change's revision through the same `Sent` (`SentMessage.Sender`, the sender's id,

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docked Runs folded under one row · Issue #1408</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; font: 14px/1.45 system-ui, sans-serif; }
+body { margin: 0 auto; padding: 24px 16px; max-width: 1400px; }
+h1 { font-size: 20px; } h2 { font-size: 16px; margin-top: 32px; }
+.row { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+figure { margin: 0; } figcaption { color: GrayText; margin-bottom: 4px; }
+img { border: 1px solid #8884; border-radius: 8px; display: block; }
+img.desktop { width: 560px; max-width: 100%; } img.phone { width: 240px; }
+</style>
+</head>
+<body>
+<h1>Docked Runs folded under one row (issue #1408)</h1>
+<p>Taken by <code>web/tests/chat.spec.ts</code>, "docked Runs folded under one row" and "Finish asks and finishes the docked Run", with <code>UI_CHECK</code> and <code>UI_THEME</code>, against a fake client API with made-up data.</p>
+<h2>9 Runs, one needs you: the list closed</h2>
+<div class="row">
+<figure><figcaption>desktop, light</figcaption><a href="chat-dock-fold-closed-light-desktop.png"><img class="desktop" src="chat-dock-fold-closed-light-desktop.png" alt="9 Runs, one needs you: the list closed, desktop, light" loading="lazy"></a></figure>
+<figure><figcaption>phone, light</figcaption><a href="chat-dock-fold-closed-light-phone.png"><img class="phone" src="chat-dock-fold-closed-light-phone.png" alt="9 Runs, one needs you: the list closed, phone, light" loading="lazy"></a></figure>
+<figure><figcaption>desktop, dark</figcaption><a href="chat-dock-fold-closed-dark-desktop.png"><img class="desktop" src="chat-dock-fold-closed-dark-desktop.png" alt="9 Runs, one needs you: the list closed, desktop, dark" loading="lazy"></a></figure>
+<figure><figcaption>phone, dark</figcaption><a href="chat-dock-fold-closed-dark-phone.png"><img class="phone" src="chat-dock-fold-closed-dark-phone.png" alt="9 Runs, one needs you: the list closed, phone, dark" loading="lazy"></a></figure>
+</div>
+<h2>9 Runs, one needs you: the list open, the Run that needs you first</h2>
+<div class="row">
+<figure><figcaption>desktop, light</figcaption><a href="chat-dock-fold-open-light-desktop.png"><img class="desktop" src="chat-dock-fold-open-light-desktop.png" alt="9 Runs, one needs you: the list open, the Run that needs you first, desktop, light" loading="lazy"></a></figure>
+<figure><figcaption>phone, light</figcaption><a href="chat-dock-fold-open-light-phone.png"><img class="phone" src="chat-dock-fold-open-light-phone.png" alt="9 Runs, one needs you: the list open, the Run that needs you first, phone, light" loading="lazy"></a></figure>
+<figure><figcaption>desktop, dark</figcaption><a href="chat-dock-fold-open-dark-desktop.png"><img class="desktop" src="chat-dock-fold-open-dark-desktop.png" alt="9 Runs, one needs you: the list open, the Run that needs you first, desktop, dark" loading="lazy"></a></figure>
+<figure><figcaption>phone, dark</figcaption><a href="chat-dock-fold-open-dark-phone.png"><img class="phone" src="chat-dock-fold-open-dark-phone.png" alt="9 Runs, one needs you: the list open, the Run that needs you first, phone, dark" loading="lazy"></a></figure>
+</div>
+<h2>The closed list over a chat background (Misty lake)</h2>
+<div class="row">
+<figure><figcaption>desktop, light</figcaption><a href="chat-dock-fold-closed-background-light-desktop.png"><img class="desktop" src="chat-dock-fold-closed-background-light-desktop.png" alt="The closed list over a chat background (Misty lake), desktop, light" loading="lazy"></a></figure>
+<figure><figcaption>phone, light</figcaption><a href="chat-dock-fold-closed-background-light-phone.png"><img class="phone" src="chat-dock-fold-closed-background-light-phone.png" alt="The closed list over a chat background (Misty lake), phone, light" loading="lazy"></a></figure>
+<figure><figcaption>desktop, dark</figcaption><a href="chat-dock-fold-closed-background-dark-desktop.png"><img class="desktop" src="chat-dock-fold-closed-background-dark-desktop.png" alt="The closed list over a chat background (Misty lake), desktop, dark" loading="lazy"></a></figure>
+<figure><figcaption>phone, dark</figcaption><a href="chat-dock-fold-closed-background-dark-phone.png"><img class="phone" src="chat-dock-fold-closed-background-dark-phone.png" alt="The closed list over a chat background (Misty lake), phone, dark" loading="lazy"></a></figure>
+</div>
+<h2>The open list over a chat background (Misty lake)</h2>
+<div class="row">
+<figure><figcaption>desktop, light</figcaption><a href="chat-dock-fold-open-background-light-desktop.png"><img class="desktop" src="chat-dock-fold-open-background-light-desktop.png" alt="The open list over a chat background (Misty lake), desktop, light" loading="lazy"></a></figure>
+<figure><figcaption>phone, light</figcaption><a href="chat-dock-fold-open-background-light-phone.png"><img class="phone" src="chat-dock-fold-open-background-light-phone.png" alt="The open list over a chat background (Misty lake), phone, light" loading="lazy"></a></figure>
+<figure><figcaption>desktop, dark</figcaption><a href="chat-dock-fold-open-background-dark-desktop.png"><img class="desktop" src="chat-dock-fold-open-background-dark-desktop.png" alt="The open list over a chat background (Misty lake), desktop, dark" loading="lazy"></a></figure>
+<figure><figcaption>phone, dark</figcaption><a href="chat-dock-fold-open-background-dark-phone.png"><img class="phone" src="chat-dock-fold-open-background-dark-phone.png" alt="The open list over a chat background (Misty lake), phone, dark" loading="lazy"></a></figure>
+</div>
+<h2>A question, an Approval and a Connection request beside the closed list</h2>
+<div class="row">
+<figure><figcaption>desktop, light</figcaption><a href="chat-dock-fold-question-light-desktop.png"><img class="desktop" src="chat-dock-fold-question-light-desktop.png" alt="A question, an Approval and a Connection request beside the closed list, desktop, light" loading="lazy"></a></figure>
+<figure><figcaption>phone, light</figcaption><a href="chat-dock-fold-question-light-phone.png"><img class="phone" src="chat-dock-fold-question-light-phone.png" alt="A question, an Approval and a Connection request beside the closed list, phone, light" loading="lazy"></a></figure>
+<figure><figcaption>desktop, dark</figcaption><a href="chat-dock-fold-question-dark-desktop.png"><img class="desktop" src="chat-dock-fold-question-dark-desktop.png" alt="A question, an Approval and a Connection request beside the closed list, desktop, dark" loading="lazy"></a></figure>
+<figure><figcaption>phone, dark</figcaption><a href="chat-dock-fold-question-dark-phone.png"><img class="phone" src="chat-dock-fold-question-dark-phone.png" alt="A question, an Approval and a Connection request beside the closed list, phone, dark" loading="lazy"></a></figure>
+</div>
+<h2>A single Run: its strip, no row</h2>
+<div class="row">
+<figure><figcaption>desktop, light</figcaption><a href="chat-dock-single-light-desktop.png"><img class="desktop" src="chat-dock-single-light-desktop.png" alt="A single Run: its strip, no row, desktop, light" loading="lazy"></a></figure>
+<figure><figcaption>phone, light</figcaption><a href="chat-dock-single-light-phone.png"><img class="phone" src="chat-dock-single-light-phone.png" alt="A single Run: its strip, no row, phone, light" loading="lazy"></a></figure>
+<figure><figcaption>desktop, dark</figcaption><a href="chat-dock-single-dark-desktop.png"><img class="desktop" src="chat-dock-single-dark-desktop.png" alt="A single Run: its strip, no row, desktop, dark" loading="lazy"></a></figure>
+<figure><figcaption>phone, dark</figcaption><a href="chat-dock-single-dark-phone.png"><img class="phone" src="chat-dock-single-dark-phone.png" alt="A single Run: its strip, no row, phone, dark" loading="lazy"></a></figure>
+</div>
+</body>
+</html>
