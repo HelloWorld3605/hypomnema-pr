@@ -187,6 +187,9 @@ type Item struct {
 	// rerank is the model's relevance, 0-100, when Provenance is llm; outside says it is dated outside the window.
 	rerank  float64
 	outside bool
+	// scorePending: a Reddit post's score was withheld, archived under 36 hours old (sources.go pendingScore), so its
+	// engagement is unknown, not zero (last30days reddit_refs.score_pending).
+	scorePending bool
 	// body is the text as the source gave it, before it was cut, for the full read.
 	body string
 	// parentsURL says its URL is its parent's, a TikTok comment's: the dedupe knows it by its native id only.
@@ -261,7 +264,6 @@ type Service struct {
 	// scores and readings are the model's judgments, kept for a later search of the same items.
 	scores   *memo[scored]
 	readings *memo[reading]
-	plans    *memo[clusterPlan]
 
 	mu sync.Mutex
 	// resting is each backend's rest, by "<platform>/<backend>", and each path's, by "path:<path>".
@@ -300,7 +302,7 @@ func New(cfg Config) *Service {
 	return &Service{
 		platforms: cfg.Platforms, now: cfg.Now, pacer: NewPacer(cfg.Now, cfg.Sleep), logger: cfg.Logger,
 		db: cfg.DB, tell: cfg.Tell, reviewModel: cfg.ReviewModel, readModel: cfg.ReadModel,
-		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now), plans: newMemo[clusterPlan](cfg.Now),
+		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now),
 		resting: map[string]*SourceError{}, pathOwner: map[string]string{}, health: map[string]*Health{},
 		keys: map[string]int{},
 		acc: accounts{
@@ -627,7 +629,8 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 // request is what a backend is asked for this plan and caller, its query and window aside.
 func (s *Service) request(plan Plan, c Caller) Request {
 	return Request{
-		Topic: plan.topic(), Web: c.Web, Fetch: c.Fetch, Pace: s.pacer.Wait, Read: s.pacer.Read, Wait: s.pacer.sleep,
+		Topic: plan.topic(), Depth: plan.Depth, Web: c.Web, Fetch: c.Fetch, Pace: s.pacer.Wait, Read: s.pacer.Read,
+		Wait:    s.pacer.sleep,
 		Now:     s.now,
 		Resting: func(path string) *SourceError { return s.restOf("path:" + path) },
 		Rest:    func(path string, f *SourceError) time.Time { return s.rest("path:"+path, f) },

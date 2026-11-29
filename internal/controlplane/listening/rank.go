@@ -188,11 +188,18 @@ func finalScore(it Item) float64 {
 	known := 0.60*rerank + 0.20*rrf + 0.10*float64(it.freshness) + 0.05*q*100
 
 	eng := 0.0
-	if it.EngagementScore != nil {
+
+	switch {
+	case it.Source == SourceReddit && it.scorePending:
+		// A thread whose only score is a fresh archive snapshot has unknown engagement, not zero: it takes the
+		// weighted average of the four signals above, whose weights sum to 0.95 (last30days _final_score,
+		// lib/rerank.py:1247-1252).
+		eng = known / 0.95
+	case it.EngagementScore != nil:
 		eng = float64(*it.EngagementScore)
 	}
 
-	base := known + 0.15*eng
+	base := known + 0.15*math.Min(eng, 100)
 	if it.Provenance == ProvenanceLLM && it.rerank < rerankCliff {
 		base *= cliffMultiple
 	}

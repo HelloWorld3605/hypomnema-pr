@@ -1677,7 +1677,7 @@ export const setImageOrder = <ThrowOnError extends boolean = true>(options: Opti
 });
 
 /**
- * The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+ * The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
  *
  * Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
  */

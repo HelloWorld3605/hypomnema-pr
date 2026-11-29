@@ -1175,10 +1175,6 @@ export type ListeningSource = {
    */
   checked_at?: string;
   last_success_at?: string;
-  /**
-   * Items real searches read in the last 7 UTC days, before duplicates are removed.
-   */
-  items_this_week: number;
   last_error?: ListeningFailure;
   /**
    * Its backends, in the order a search tries them.

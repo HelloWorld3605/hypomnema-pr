@@ -2873,8 +2873,8 @@ paths:
     get:
       operationId: GetListening
       summary: >-
-        The social listening sources, each with its group, switch, backends in order, last success, items this week
-        and last error with its fix; only the owner
+        The social listening sources, each with its group, switch, backends in order, last success and last error
+        with its fix; only the owner
       description: >-
         Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed),
         unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on
@@ -7849,7 +7849,7 @@ components:
         would share names with ErrorCode's in the generated code.
     ListeningSource:
       type: object
-      required: [name, label, adds, "on", group, regressed, items_this_week, backends]
+      required: [name, label, adds, "on", group, regressed, backends]
       properties:
         name: { type: string, description: "The source's name, as a plan names it." }
         label: { type: string }
@@ -7867,9 +7867,6 @@ components:
           description: It passed on an earlier day and fails today.
         checked_at: { type: string, format: date-time, description: Its last reading. }
         last_success_at: { type: string, format: date-time }
-        items_this_week:
-          type: integer
-          description: Items real searches read in the last 7 UTC days, before duplicates are removed.
         last_error: { $ref: "#/components/schemas/ListeningFailure" }
         backends:
           type: array

@@ -5470,7 +5470,7 @@ writes no prose (last30days SKILL.md LAW 7).
     on its terms: its robots.txt allows only `/`, and its user agreement limits automated collection and commercial
     reuse without written leave (review of PR #1321). Both are asked as a whole desktop browser (Chinese `Accept-Language`, the site's page as `Referer`): Toutiao's
     `so.toutiao.com/search` information channel, the JSON cards its page embeds (title, source, publish time, reads,
-    comments, likes), up to 3 pages, a page shell asked again up to 3 times 0.8 s × try apart, its verify page
+    comments, likes), 1, 2 or 3 pages by the plan's depth (quick, standard, deep), a page shell asked again up to 3 times 0.8 s × try apart, its verify page
     `refused` (by the address's path or host, never a keyword), then the hot board's entries naming the topic
     (undated), read even when the search failed, that failure kept beside them; Bilibili as a visitor (`buvid3`/`buvid4` from
     `finger/spi`), the WBI-signed video search (keys from `nav`, kept 6 hours) with the window as
@@ -5480,8 +5480,10 @@ writes no prose (last30days SKILL.md LAW 7).
     results makes the read partial. Neither has an engagement score (no reference gives one an absolute scale).
   - `careers` (`careers_page`, `careers.go`, `signals.go`): the web search `<company> careers jobs`, its first careers
     address read, its roles from the schema.org JobPosting of the page or of the role pages it links on its own site;
-    an item's `signals` mark a role out of character (`founding`, `leadership`, `specialized`, `new-geo`; a place is
-    its city folded, so "Hà Nội", "Ha Noi" and "Hanoi" are one). A role page not read makes the read partial.
+    a careers address and a role link are known by last30days' English words only; a role is kept whatever its
+    date (an open role is current, last30days `normalize.py:142-148`); an item's `signals` mark a role out of
+    character (`founding`, `leadership`, `specialized`, `new-geo`, with last30days' English terms; a place is its city
+    folded, so "Hà Nội", "Ha Noi" and "Hanoi" are one). A role page not read makes the read partial.
   - The Vietnamese forums (Voz, Tinhte, Otofun) are no sources of their own: their threads come through `web`, and
     the social-listening skill and the tool's text ask for a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or
     `site:otofun.net.vn` when forum opinion matters (issue #1373; they were sources with a thread reader from #1289
@@ -5538,7 +5540,7 @@ writes no prose (last30days SKILL.md LAW 7).
 - Items: id (a hash of source and native id), source, `seen_in`, backend, native id, address, title, author,
   `quote_from` and `check` for a post Muse found,
   container (subreddit, site), date with its confidence (`high` for the source's own date in the window, `low`
-  without one; an item dated outside the window, compared by day, is dropped), text (400 characters), engagement and its 0-100 score
+  without one; an item dated outside the window, compared by day, is dropped, a careers role excepted), text (400 characters), engagement and its 0-100 score
   on the source's log scale (Reddit's only; a web page has none), parent, the subqueries that found it, fetch time,
   score and cluster. Duplicates are folded: (source, native id), then the normalized address across sources (a
   Reddit thread by its id), then text within a source at Jaccard 0.7. Ranking: each stream ordered by relevance,
@@ -5547,10 +5549,15 @@ writes no prose (last30days SKILL.md LAW 7).
   whichever step scored it), at most 3 items an author; the best of the depth's pool are answered and the rest counted
   (`omitted`). An address keeps its encoded path and query, so two queries stay two. Each item says what scored it,
   `provenance` `llm` (with the model's `reason`) or `fallback`.
-- Clusters: greedy, an item joining the first cluster whose leader is alike at 0.20 or more, comparing words and
-  character 3-grams in NFKC with the topic's words taken out; up to 3 representatives by MMR; tagged `single-source`,
-  or `thin-evidence` when the best score is under 55. The threshold and the lexical comparison were chosen by a
-  test on Vietnamese posts (`listening/cluster_test.go`).
+- Clusters: greedy, an item joining the first cluster whose leader is alike at 0.40 or more (last30days-skill-cn's
+  threshold, measured on six real Vietnamese searches in issue #1382), comparing words and character 3-grams in NFKC
+  with the topic's phrase and words taken out; a Chinese, Japanese or Korean run is cut into character bigrams and
+  Chinese function words are stopwords (last30days `cjk.py`); up to 3 representatives by MMR; tagged
+  `thin-evidence` when a reviewed cluster failed its audit (whatever its sources), else `single-source`, else
+  `thin-evidence` when the best score is under 55.
+  Relevance is last30days' `token_overlap_relevance`: coverage, informative-word coverage, precision and phrase bonus,
+  a match on generic words only kept under 0.1. A Reddit post Arctic Shift archived under 36 hours ago has unknown
+  engagement, scored as the average of the final score's other signals.
 - Muse as a source (issue #1292): Facebook (groups and Pages), Instagram and Threads are read by asking the Muse
   pool above, as `listen_search` (its agent in `muse.db`), when its tools are on; a control plane without Muse says
   `broken`. The question is a fixed template: public posts of the platform in the window, the search as a JSON
@@ -5608,12 +5615,12 @@ writes no prose (last30days SKILL.md LAW 7).
   with its reason (OpinionLens filters its sentiment rows so; last30days keeps the valid scores). (2) A second call
   reviews the code's clusters as a plan (radar's clustering contract): merge, split, every item assigned once with
   `fit` core, supporting or counter and a reason; a plan naming an unknown item, one twice, leaving one out, or with
-  a bad fit, reason or title (one holding a number none of its items says, numbers compared whole: `1,5` is not a 1 and a 5) is refused whole and the code's clusters
+  a bad fit, reason or title (empty, too long, Markdown or a URL) is refused whole and the code's clusters
   stand. Each reviewed cluster carries its `audit` (3 members, 2 authors, 1 direct source, 2 core; an item is
-  `direct` when read from the source's own record or in full, not a search card); a failed one is capped at 54, so
-  thin evidence, keeping `uncapped_score`; the audit is made again after the full read, a title checked again on the
+  `direct` when read from the source's own record or in full, not a search card); a failed one has its evidence
+  confidence capped, so it is tagged thin evidence, while its rank keeps its score (radar `scoring-contract.md:32`); the audit is made again after the full read, a title checked again on the
   members left (one that lost its number gives way to the best member's title), and none passing is reported as
-  "nothing solid". The same set given the same way reuses its kept plan, checked again. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
+  "nothing solid". The cluster review is asked each search; no plan is kept. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
   a Reddit thread as the source gave it (one only a search showed, from Arctic Shift's `/api/posts/ids`, with its
   own title and date; when that fails the thread was not read and stays a search card, never direct and with no quote checked on
   its snippet) with its 10 top comments by score from Arctic Shift's keyless `/api/comments/tree`, each cut at 20,000
@@ -5634,10 +5641,10 @@ writes no prose (last30days SKILL.md LAW 7).
   models (obsei) and Claude models (Claude Opus 5.5 refuses any sampling parameter, Anthropic's migration guide). On no model, a failed call or an answer that is not what was asked, the code's ranking and
   clusters stand. The answer's `pass` says, per step (`rerank`, `clusters`, `read`), `model`, `fallback` with its
   reason or `off`, the model, calls, items from the cache, tokens (absent when a call did not count them) and
-  seconds. Scores, readings and cluster plans are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
+  seconds. Scores and readings are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
   its text, the question, the prompt's version and the model; a reading by everything the model was given for the item
   (title and fields with the text read, read again each search), so a changed page or title is read again, and a
-  failed ask falls back for the items asked only, the kept readings of the others standing; a plan by the whole payload. A judgment the model did not validly
+  failed ask falls back for the items asked only, the kept readings of the others standing. A judgment the model did not validly
   give is not kept, so the next search asks for it again.
   `go test ./internal/controlplane/listening -run LiveSemantic` with `HYPOMNEMA_LISTENING_MODEL_URL` and
   `HYPOMNEMA_LISTENING_MODEL_KEY` measures it on the Vietnamese fixtures.
@@ -5658,7 +5665,7 @@ writes no prose (last30days SKILL.md LAW 7).
   has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
   equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
   shows its backends in the order a search tries them, each ready or resting until when and its last answer, moved
-  up or down; its last success, its items this week (real searches, before duplicates are removed), its last error
+  up or down; its last success (no count of a week's items since issue #1382), its last error
   with its fix (kept after it works again, marked as before), "Regressed" when the reading right before the latest
   passed and the latest fails, whatever the time between (Agent-Reach `regressed()`), a link to the Settings page of
   its accounts for a source that has one, and its switch. An off source keeps its last values. A broken card wears postiz's "!" and
@@ -5671,8 +5678,8 @@ writes no prose (last30days SKILL.md LAW 7).
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
   answered as coverage `off` with none of its items, and no reading of it is kept.
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
-  success and last error (`listening_sources`), each backend's last answer (`listening_backends`), and per UTC day
-  the items real searches read (`listening_readings`, 7 days). API, only the owner's: `GET /gateway/listening`,
+  success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
+  counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
   (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn; a source whose
