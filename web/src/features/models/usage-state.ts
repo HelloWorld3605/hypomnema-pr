@@ -83,35 +83,6 @@ export function bars(usage: GatewayUsage): Bar[] {
   }))
 }
 
-export type RefusalRow = {
-  key: string
-  day: string
-  account: string
-  runtime?: string
-  count: number
-}
-
-// refusalRows are the requests the provider refused for its safety policy, by day and account, the newest day first
-// (issue #1413): the owner looks for repeats, which the provider may act on. The ledger's days are UTC days.
-export function refusalRows(usage: GatewayUsage): RefusalRow[] {
-  const format = new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    timeZone: usage.ledger ? "UTC" : undefined,
-  })
-
-  return [...(usage.refusals ?? [])]
-    .sort((a, b) => b.day.localeCompare(a.day) || a.account_id.localeCompare(b.account_id))
-    .map((r) => ({
-      key: `${r.day}:${r.account_id}`,
-      day: format.format(new Date(r.day)),
-      account: r.account_label || (r.account_id ? "A removed account" : "An API provider"),
-      runtime: r.runtime,
-      count: r.count,
-    }))
-}
-
 // money says micro-dollars as dollars: $1,234, $12.34, $0.0123, as 9router's ~Cost and Coder's spend.
 export function money(micros: number): string {
   const dollars = micros / 1_000_000

@@ -4896,12 +4896,11 @@ capabilities do not exist yet.
   given as `cooling_code` by `GET /gateway/usage/requests`.
   A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
-  `refusal = policy_refusal` beside its account (issue #1413), and the daily ledger counts them
-  (`policy_refusals`); the Usage report gives them by day and account (`refusals`), shown on the Usage page as
-  "Safety refusals". Nothing acts on the count. Such a refusal rests no Codex account, whole or for the model, and
-  moves to no other account, target or Bot fallback whatever its status; one inside a Codex stream with no status
-  reads as a 400, and on the chat route one after some output reaches the client as an error frame with its code
-  and message.
+  `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
+  The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
+  client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
