@@ -62,7 +62,7 @@ func TestTheLiveTestAsksGitHubArxivAndDEVWithNoDate(t *testing.T) {
 
 	c := newClock()
 	s := kept(t, c, nil, listening.Sources(listening.Endpoints{GitHubURL: ghURL, ArxivURL: axURL, DevToURL: dvURL},
-		http.DefaultClient)...)
+		siteClient)...)
 
 	for _, source := range []string{listening.SourceGitHub, listening.SourceArxiv, listening.SourceDevTo} {
 		require.NoError(t, s.Test(t.Context(), source, nil, true))
@@ -112,7 +112,7 @@ func TestAMissingYtDlpSaysTheControlPlaneMustProvideIt(t *testing.T) {
 	}
 
 	s := listening.New(listening.Config{Platforms: listening.Sources(listening.Endpoints{YtDlp: missing},
-		http.DefaultClient), Now: newClock().Now, Sleep: noSleep})
+		siteClient), Now: newClock().Now, Sleep: noSleep})
 
 	a := one(t, s, listening.SourceYouTube, "VETC")
 	cov := coverageOf(t, a, listening.SourceYouTube)

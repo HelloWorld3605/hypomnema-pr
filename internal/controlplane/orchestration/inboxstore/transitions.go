@@ -30,6 +30,7 @@ var transitions = map[move][]string{
 	// opens one only through WaitOn, when a message shows the owner waits on a person for it (issue #1142; owner,
 	// 2026-11-25): Accept is the owner's alone.
 	{Proposed, Open}:      {Owner, Bot},
+	{Proposed, Done}:      {Bot}, // With the same delivery evidence as for an open item (owner, 2026-11-29).
 	{Proposed, Dropped}:   {Owner, Bot},
 	{Proposed, Duplicate}: {Owner},
 	// The Bot assigned starts (Chatwoot's assignee_agent_bot_id, Hermes kanban's running).
@@ -534,10 +535,10 @@ type Closing struct {
 	Evidence []Link
 }
 
-// Done closes an open or doing to-do as done. The owner closes any; closing a doing item fences its attempt. A Bot
-// closes the item of its own attempt, done by itself, with evidence; records for the owner what he did, done by
-// him, with his message as evidence; or records an open item a person did, done by them, with their message as
-// evidence and its words in the reason (issue #1204).
+// Done closes an open or doing to-do as done. Closing a doing item fences its attempt. A Bot closes the item of
+// its own attempt with evidence of its work, or records what the owner did with his message as evidence. It can
+// also record what a person did on an open item with their message and its words in the reason (issue #1204).
+// A Bot records what the owner or a person did on a proposed item with the same evidence (issue #1164).
 func (s *Store) Done(ctx context.Context, c Change, cl Closing) (Todo, error) {
 	cl.DoneBy.Name = strings.TrimSpace(cl.DoneBy.Name)
 
@@ -632,9 +633,9 @@ func (s *Store) Done(ctx context.Context, c Change, cl Closing) (Todo, error) {
 				}
 			}
 
-			// A person's work is recorded on an open item only: a doing one is a Bot's attempt, closed by that Bot.
-			if forPerson && cur.State != Open {
-				return nil, fmt.Errorf("%w: a Bot records as a person's only an open to-do, not a %s one",
+			// A doing item is a Bot's attempt. A person can deliver the work of an open item or a proposal.
+			if forPerson && cur.State != Open && cur.State != Proposed {
+				return nil, fmt.Errorf("%w: a Bot records a person's work on an open or proposed to-do, got %s",
 					storeerr.ErrConflict, cur.State)
 			}
 

@@ -18,7 +18,7 @@ func TestABotsDashboardScopeIsChecked(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.SaveServiceConnection(ctx, Connection{Integration: "superset", Label: "prod", Secret: "s-prod"})
+	_, err := w.s.SaveServiceConnection(ctx, Connection{Integration: "superset", Label: "prod", Secret: "s-prod"}, nil)
 	require.NoError(t, err)
 
 	plain, err := w.s.PutBot(ctx, Bot{Name: "plain"})

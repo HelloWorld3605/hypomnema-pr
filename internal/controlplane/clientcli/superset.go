@@ -117,7 +117,12 @@ func integrationsConnectAccount(ctx context.Context, e *env, fs *flag.FlagSet, i
 
 	password = strings.TrimRight(password, "\r\n")
 
-	body := openapi.NewAccountConnection{Address: &address, Username: &user, Password: &password}
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	body := openapi.NewAccountConnection{Address: &address, Username: &user, Password: &password, Chats: chats}
 	if proxy := str(fs, "proxy"); proxy != "" {
 		body.Proxy = &proxy
 	}
@@ -149,6 +154,7 @@ func integrationsConnectAccount(ctx context.Context, e *env, fs *flag.FlagSet, i
 		}
 
 		e.printf("%s:%s is connected as %s at %s%s%s\n", id, c.Label, c.Account, val(c.Address), through, version)
+		printChats(ctx, e, id, c.Label, c.Chats)
 	})
 }
 

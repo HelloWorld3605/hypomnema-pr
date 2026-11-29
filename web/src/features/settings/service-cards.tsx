@@ -116,6 +116,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 
 import { AgentActions } from "./agent-actions"
+import { UseInChatsField } from "./use-in-chats-field"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
@@ -660,6 +661,12 @@ const appSchema = z.object({
   appSecret: z.string().trim().min(1, "The app's App Secret."),
 })
 
+// keptChats is the "Use in chats" a label already has, which connecting it again keeps unless the owner moves the
+// switch (issue #1412); undefined for a new label, which starts as its kind does.
+function keptChats(service: Integration, label: string): boolean | undefined {
+  return service.connections.find((c) => c.label === label.trim())?.chats
+}
+
 // ConnectAppDialog adds an app of a service that is one (Lark): each account is an app of its own (issue #311,
 // as each of OpenClaw's Feishu accounts has its own appId and appSecret). There is nothing to sign in to: the owner
 // names the account and gives the app's App ID and App Secret, with the fields the Channels page's setup dialog
@@ -678,12 +685,18 @@ function ConnectAppDialog({
   const formId = useId()
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
+  // The owner's choice of "Use in chats"; undefined until he moves the switch, and then nothing is sent.
+  const [chats, setChats] = useState<boolean>()
 
   const connect = useMutation({
     mutationFn: (value: z.infer<typeof appSchema>) =>
       putIntegrationConnection({
         path: { integration: service.id, label: value.label },
-        body: { app_id: value.appId.trim(), app_secret: value.appSecret.trim() },
+        body: {
+          app_id: value.appId.trim(),
+          app_secret: value.appSecret.trim(),
+          ...(chats !== undefined && { chats }),
+        },
       }),
   })
 
@@ -710,6 +723,7 @@ function ConnectAppDialog({
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      setChats(undefined)
       form.reset()
       connect.reset()
     }
@@ -757,6 +771,15 @@ function ConnectAppDialog({
               <form.Field name="appSecret">
                 {(field) => <TextField field={field} label="App Secret" secret />}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={chats ?? keptChats(service, label) ?? false}
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>
@@ -805,6 +828,7 @@ function ConnectAccountDialog({
   const formId = useId()
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
+  const [chats, setChats] = useState<boolean>()
 
   const connect = useMutation({
     mutationFn: (value: z.infer<typeof accountSchema>) =>
@@ -814,6 +838,7 @@ function ConnectAccountDialog({
           address: value.address.trim(),
           username: value.username.trim(),
           password: value.password,
+          ...(chats !== undefined && { chats }),
         },
       }),
   })
@@ -842,6 +867,7 @@ function ConnectAccountDialog({
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      setChats(undefined)
       form.reset()
       connect.reset()
     }
@@ -905,6 +931,15 @@ function ConnectAccountDialog({
               <form.Field name="password">
                 {(field) => <TextField field={field} label="Password" secret />}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={chats ?? keptChats(service, label) ?? false}
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>
@@ -985,6 +1020,7 @@ function ConnectRoleDialog({
   const formId = useId()
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
+  const [chats, setChats] = useState<boolean>()
   const keys = [...new Set(service.connections.map((c) => c.key).filter(Boolean))]
 
   const connect = useMutation({
@@ -998,6 +1034,7 @@ function ConnectRoleDialog({
             access_key_id: value.accessKeyId.trim(),
             secret_access_key: value.secretAccessKey.trim(),
           }),
+          ...(chats !== undefined && { chats }),
         },
       }),
   })
@@ -1027,6 +1064,7 @@ function ConnectRoleDialog({
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      setChats(undefined)
       form.reset()
       connect.reset()
     }
@@ -1104,6 +1142,15 @@ function ConnectRoleDialog({
               <form.Field name="secretAccessKey">
                 {(field) => <TextField field={field} label="Secret access key" secret />}
               </form.Field>
+              <form.Subscribe selector={(state) => state.values.label}>
+                {(label) => (
+                  <UseInChatsField
+                    id={`${formId}-chats`}
+                    on={chats ?? keptChats(service, label) ?? false}
+                    onChange={setChats}
+                  />
+                )}
+              </form.Subscribe>
             </FieldGroup>
             <ErrorAlert error={connect.error} />
           </form>
@@ -1165,14 +1212,20 @@ function LinkDeviceDialog({
   const sending = useRef("")
   // Each linking the owner starts; closing the dialog moves it on, so a late answer of a closed one is dropped.
   const attempt = useRef(0)
+  // The owner's choice of "Use in chats" (issue #1412), sent with the linking's start and kept with it until the
+  // phone scanned the code; undefined until he moves the switch, and then nothing is sent.
+  const [chats, setChats] = useState<boolean>()
 
   const begin = useMutation({
     mutationFn: async (value: z.infer<typeof linkSchema> & { flow: LinkFlow }) =>
       (
         await beginIntegrationSignIn({
           path: { integration: service.id },
-          body:
-            value.flow === "phone" ? { label: value.label, flow: "phone" } : { label: value.label },
+          body: {
+            label: value.label,
+            ...(value.flow === "phone" && { flow: "phone" as const }),
+            ...(chats !== undefined && { chats }),
+          },
         })
       ).data,
   })
@@ -1276,6 +1329,7 @@ function LinkDeviceDialog({
     setSetupMode(next ? setup : undefined)
     if (!next) {
       attempt.current++
+      setChats(undefined)
       setStarted(null)
       flow.current = "qr"
       setTyped("")
@@ -1303,9 +1357,30 @@ function LinkDeviceDialog({
   const waiting = started !== null && complete.isPending
   const byPhone = phoneLinks.has(service.id)
 
+  // A label it already has keeps its own; a new one starts on, as the owner's own account (issue #1412).
+  const chatsField = (label: string) => (
+    <UseInChatsField
+      id={`${formId}-chats`}
+      own
+      on={chats ?? keptChats(service, label) ?? true}
+      onChange={setChats}
+    />
+  )
+
   let content: ReactElement
   if (setupMode) {
-    content = <TelegramSetup replacing={setupMode === "replace"} save={saveCredentials} />
+    // Saving the credentials links the only label at once, so its switch is asked here.
+    content = (
+      <TelegramSetup
+        replacing={setupMode === "replace"}
+        save={saveCredentials}
+        chats={
+          service.connections.length <= 1
+            ? chatsField(service.connections[0]?.label ?? "main")
+            : undefined
+        }
+      />
+    )
   } else {
     content = (
       <>
@@ -1334,18 +1409,23 @@ function LinkDeviceDialog({
               void form.handleSubmit()
             }}
           >
-            {!started && !connection && (
+            {!started && (
               <FieldGroup>
-                <form.Field name="label">
-                  {(field) => (
-                    <TextField
-                      field={field}
-                      label="Name"
-                      placeholder="main"
-                      description="What you call this account here, such as main."
-                    />
-                  )}
-                </form.Field>
+                {!connection && (
+                  <form.Field name="label">
+                    {(field) => (
+                      <TextField
+                        field={field}
+                        label="Name"
+                        placeholder="main"
+                        description="What you call this account here, such as main."
+                      />
+                    )}
+                  </form.Field>
+                )}
+                <form.Subscribe selector={(state) => state.values.label}>
+                  {(label) => chatsField(label)}
+                </form.Subscribe>
               </FieldGroup>
             )}
             {started && waiting && !ask && (code || image) && (
@@ -1486,9 +1566,12 @@ const telegramClientSchema = z.object({
 function TelegramSetup({
   replacing,
   save,
+  chats,
 }: {
   replacing: boolean
   save: (id: string, hash: string) => Promise<void>
+  // chats is the "Use in chats" switch of the account the save links at once; none when it links nothing.
+  chats?: ReactElement
 }) {
   const formId = useId()
   const [error, setError] = useState<unknown>(null)
@@ -1541,6 +1624,7 @@ function TelegramSetup({
             <form.Field name="api_hash">
               {(field) => <TextField field={field} label="api_hash" secret />}
             </form.Field>
+            {chats}
           </FieldGroup>
           <ErrorAlert error={error} />
         </form>
@@ -1666,6 +1750,7 @@ function UserSignInDialog({
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
   const [started, setStarted] = useState<SignIn | null>(null)
+  const [chats, setChats] = useState<boolean>()
   const apps = service.connections.filter((c) => !c.app)
 
   const begin = useMutation({
@@ -1673,7 +1758,7 @@ function UserSignInDialog({
       (
         await beginIntegrationSignIn({
           path: { integration: service.id },
-          body: { label: value.label, app: value.app },
+          body: { label: value.label, app: value.app, ...(chats !== undefined && { chats }) },
         })
       ).data,
   })
@@ -1715,6 +1800,7 @@ function UserSignInDialog({
     setOpen(next)
     if (!next) {
       setStarted(null)
+      setChats(undefined)
       form.reset()
       begin.reset()
       complete.reset()
@@ -1806,6 +1892,16 @@ function UserSignInDialog({
                     </Field>
                   )}
                 </form.Field>
+                <form.Subscribe selector={(state) => state.values.label}>
+                  {(label) => (
+                    <UseInChatsField
+                      id={`${formId}-chats`}
+                      own
+                      on={chats ?? keptChats(service, label) ?? true}
+                      onChange={setChats}
+                    />
+                  )}
+                </form.Subscribe>
               </FieldGroup>
             )}
             {started && (
@@ -1871,8 +1967,8 @@ function UserSignInDialog({
   )
 }
 
-// ChatsSwitch is the owner's say on whether the coordinator may use an account: off until he turns it on. On, pi
-// may use it in any chat and give it to the Runs it creates (issue #103). No agent uses an account by default.
+// ChatsSwitch is the owner's say on whether the coordinator may use an account, first chosen while connecting it
+// (UseInChatsField, issue #1412). On, pi may use it in any chat and give it to the Runs it creates (issue #103).
 // proxySchema is a proxy as the control plane takes it (connproxy.Parse): SOCKS5 or HTTP, a host and a port, no
 // user or path; empty sends the requests direct.
 const proxySchema = z.object({
@@ -2100,6 +2196,7 @@ function SignInDialog({
   const refresh = useRefreshServices()
   const [open, setOpen] = useState(false)
   const [started, setStarted] = useState<SignIn | null>(null)
+  const [chats, setChats] = useState<boolean>()
 
   const granted = (id: string): Mode => {
     if (!connection) return "write"
@@ -2118,6 +2215,7 @@ function SignInDialog({
             services: service.services
               .filter((id) => value.access[id] !== "none")
               .map((id) => (value.access[id] === "read" ? `${id}:read` : id)),
+            ...(chats !== undefined && { chats }),
           },
         })
       ).data,
@@ -2169,6 +2267,7 @@ function SignInDialog({
     setOpen(next)
     if (!next) {
       setStarted(null)
+      setChats(undefined)
       start.reset()
       finish.reset()
       begin.reset()
@@ -2260,6 +2359,15 @@ function SignInDialog({
                     )}
                   </start.Field>
                 </FieldSet>
+                <start.Subscribe selector={(state) => state.values.label}>
+                  {(label) => (
+                    <UseInChatsField
+                      id={`${formId}-chats`}
+                      on={chats ?? keptChats(service, label) ?? false}
+                      onChange={setChats}
+                    />
+                  )}
+                </start.Subscribe>
               </FieldGroup>
             )}
             {started && (

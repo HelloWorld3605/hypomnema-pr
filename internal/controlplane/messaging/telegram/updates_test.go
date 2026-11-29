@@ -20,10 +20,10 @@ func TestEveryChatIsKeptAsItsUpdatesArrive(t *testing.T) {
 
 	a := testAccount(t)
 	ctx := t.Context()
-	trung, laura := user(7, "Trung"), user(8, "Laura")
-	group := channel(9, "VMAP AI")
+	trung, laura := user(7, "Mai"), user(8, "Lan")
+	group := channel(9, "Platform Team")
 
-	dm := message(&tg.PeerUser{UserID: 7}, 1, "did the FAQ sync land?")
+	dm := message(&tg.PeerUser{UserID: 7}, 1, "did the docs sync land?")
 
 	inGroup := message(&tg.PeerChannel{ChannelID: 9}, 50, "standup at ten")
 	inGroup.SetFromID(&tg.PeerUser{UserID: 8})
@@ -51,15 +51,15 @@ func TestEveryChatIsKeptAsItsUpdatesArrive(t *testing.T) {
 
 	require.Len(t, byID, 2, "the group's member is not a chat")
 	assert.Equal(t, kindDirect, byID["user:7"].Kind)
-	assert.Equal(t, "Trung", byID["user:7"].Name)
+	assert.Equal(t, "Mai", byID["user:7"].Name)
 	assert.Equal(t, kindGroup, byID["channel:9"].Kind)
-	assert.Equal(t, "VMAP AI", byID["channel:9"].Name)
+	assert.Equal(t, "Platform Team", byID["channel:9"].Name)
 
 	msgs, err := a.Messages(ctx, messaging.Query{Chat: "channel:9"})
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "user:8", msgs[0].Sender)
-	assert.Equal(t, "Laura", msgs[0].SenderName)
+	assert.Equal(t, "Lan", msgs[0].SenderName)
 
 	msgs, err = a.Messages(ctx, messaging.Query{Chat: "user:7"})
 	require.NoError(t, err)
@@ -88,7 +88,7 @@ func TestUpdatesKeepEachChatsKindAndWhetherItIsListed(t *testing.T) {
 	bot.Bot = true
 	news := channel(6, "News")
 	news.Megagroup, news.Broadcast = false, true
-	group := channel(9, "VMAP AI")
+	group := channel(9, "Platform Team")
 
 	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
 		Updates: []tg.UpdateClass{
@@ -100,7 +100,7 @@ func TestUpdatesKeepEachChatsKindAndWhetherItIsListed(t *testing.T) {
 		Chats: []tg.ChatClass{news, group},
 	}))
 
-	left := channel(9, "VMAP AI")
+	left := channel(9, "Platform Team")
 	left.Left = true
 	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
 		Updates: []tg.UpdateClass{&tg.UpdateChannel{ChannelID: 9}},
@@ -135,8 +135,8 @@ func TestEditsAndDeletionsReachTheKeptMessages(t *testing.T) {
 			&tg.UpdateNewMessage{Message: message(dm, 2, "second")},
 			&tg.UpdateNewChannelMessage{Message: message(ch, 1, "in the channel")},
 		},
-		Users: []tg.UserClass{user(7, "Trung")},
-		Chats: []tg.ChatClass{channel(9, "VMAP AI")},
+		Users: []tg.UserClass{user(7, "Mai")},
+		Chats: []tg.ChatClass{channel(9, "Platform Team")},
 	}))
 
 	edited := message(dm, 1, "final")
@@ -264,7 +264,7 @@ func TestAChannelsGapIsFilledFromItsHistory(t *testing.T) {
 	gap := updates.ChannelGap{
 		ChannelID: 9, AccessHash: 9000, LocalPts: 10, RemotePts: 300, TopMessage: 260,
 		Messages: []tg.MessageClass{message(peer, 260, "x"), message(peer, 259, "x"), message(peer, 258, "x")},
-		Chats:    []tg.ChatClass{channel(9, "VMAP AI")},
+		Chats:    []tg.ChatClass{channel(9, "Platform Team")},
 	}
 	require.NoError(t, a.keepGap(ctx, gap))
 	require.NoError(t, a.fillGap(ctx, server, 10, gap))
@@ -320,7 +320,7 @@ func TestATooLongGapCatchesUpEveryDialog(t *testing.T) {
 	}
 
 	page := func(peers []tg.PeerClass, tops []int) *tg.MessagesDialogsSlice {
-		res := &tg.MessagesDialogsSlice{Count: 101, Users: []tg.UserClass{user(7, "Trung")},
+		res := &tg.MessagesDialogsSlice{Count: 101, Users: []tg.UserClass{user(7, "Mai")},
 			Chats: []tg.ChatClass{&tg.Chat{ID: 8, Title: "Team"}, channel(9, "Busy")}}
 		for i, p := range peers {
 			res.Dialogs = append(res.Dialogs, &tg.Dialog{Peer: p, TopMessage: tops[i]})
@@ -330,7 +330,7 @@ func TestATooLongGapCatchesUpEveryDialog(t *testing.T) {
 		return res
 	}
 
-	// A full first page: the busy channel, 98 quiet basic groups, and Trung last, where the next page starts.
+	// A full first page: the busy channel, 98 quiet basic groups, and Mai last, where the next page starts.
 	first := []tg.PeerClass{busy}
 	tops := []int{1000}
 
@@ -374,7 +374,7 @@ func TestTheFirstListingKeepsEveryChatWithoutItsHistory(t *testing.T) {
 	server.dialogs = []tg.MessagesDialogsClass{&tg.MessagesDialogs{
 		Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: trung, TopMessage: 20}},
 		Messages: []tg.MessageClass{message(trung, 20, "latest")},
-		Users:    []tg.UserClass{user(7, "Trung")},
+		Users:    []tg.UserClass{user(7, "Mai")},
 	}}
 
 	require.NoError(t, a.store.restartDialogs(t.Context(), a.key, true))
@@ -395,7 +395,7 @@ func TestBackfillFetchesOlderMessagesByPages(t *testing.T) {
 	server := newFakeTelegram()
 	server.add(peer, ids(1, 400)...)
 
-	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Trung")}, nil)))
+	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Mai")}, nil)))
 	_, err := a.keep(ctx, tg.Entities{}, mustConvert(t, message(peer, 400, "latest")))
 	require.NoError(t, err)
 

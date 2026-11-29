@@ -851,8 +851,9 @@ func (q *Queries) TouchAgentSession(ctx context.Context, arg TouchAgentSessionPa
 
 const upsertConnection = `-- name: UpsertConnection :exec
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+    chats, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+    ?11)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
@@ -870,9 +871,12 @@ type UpsertConnectionParams struct {
 	Version     sql.NullString
 	AppID       sql.NullString
 	AppLabel    sql.NullString
+	Chats       int64
 	Now         int64
 }
 
+// @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
+// choice while connecting again is set beside, with SetConnectionChats.
 func (q *Queries) UpsertConnection(ctx context.Context, arg UpsertConnectionParams) error {
 	_, err := q.db.ExecContext(ctx, upsertConnection,
 		arg.Integration,
@@ -884,6 +888,7 @@ func (q *Queries) UpsertConnection(ctx context.Context, arg UpsertConnectionPara
 		arg.Version,
 		arg.AppID,
 		arg.AppLabel,
+		arg.Chats,
 		arg.Now,
 	)
 	return err

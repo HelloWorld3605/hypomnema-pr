@@ -30,7 +30,7 @@ func newRequestWorld(t *testing.T) requestWorld {
 		{Integration: "whatsapp", Label: "me", Secret: "s-me"},
 		{Integration: "lark", Label: "me", Secret: "s-lark-me", AppLabel: "app"},
 	} {
-		_, err := w.s.SaveServiceConnection(ctx, c)
+		_, err := w.s.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 
 		if c.Label != "off" {

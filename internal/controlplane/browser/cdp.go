@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -18,6 +19,9 @@ import (
 
 // maxCDPMessage bounds one message from Chrome; the engine asks for nothing large.
 const maxCDPMessage = 16 << 20
+
+// cdpWriteTimeout bounds a stalled frame write, as coder/websocket does for control frames.
+const cdpWriteTimeout = 5 * time.Second
 
 // errCDPClosed reports a connection that ended before its answer came.
 var errCDPClosed = errors.New("the DevTools connection closed")
@@ -140,8 +144,16 @@ func (c *cdpConn) start(
 
 	out, err := json.Marshal(cdpMessage{ID: id, Method: method, Params: raw, SessionID: session})
 	if err == nil {
+		err = ctx.Err()
+	}
+
+	if err == nil {
+		// Canceling a WebSocket write closes the socket. Once a frame starts,
+		// its write belongs to the connection; the caller's deadline bounds its answer.
+		writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), cdpWriteTimeout)
 		// Under the lock, so that commands go out in the order they were numbered.
-		err = c.ws.Write(ctx, websocket.MessageText, out)
+		err = c.ws.Write(writing, websocket.MessageText, out)
+		cancel()
 	}
 
 	if err != nil {

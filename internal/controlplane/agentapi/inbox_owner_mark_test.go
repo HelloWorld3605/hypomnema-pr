@@ -30,7 +30,7 @@ func newMarkWorld(t *testing.T) markWorld {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "main", Account: "+84369230426", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "main", true)
 	require.NoError(t, err)
@@ -258,7 +258,7 @@ func TestReviewOwnerMarkTheOwnersPromptIsHisTurn(t *testing.T) {
 			AppLabel: "work",
 		},
 	} {
-		_, err := w.svc.SaveServiceConnection(ctx, c)
+		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, "lark", c.Label, true)
 		require.NoError(t, err)

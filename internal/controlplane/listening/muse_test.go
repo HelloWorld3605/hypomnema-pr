@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -144,7 +145,27 @@ func (p *postPages) post(address, ogURL, description string) {
 
 	p.html[u.Host+u.Path] = `<html><head><meta property="og:url" content="` + ogURL + `" />` +
 		`<meta property="og:title" content="On Threads" /><meta property="og:description" content="` +
-		description + `" /></head><body></body></html>`
+		description + `" /></head><body>` + threadsTime(address) + `</body></html>`
+}
+
+// threadsTime is a Threads post page's time element: its datetime the post's, which on 2026-11-29 equalled its
+// shortcode's date to the second on six public posts (issue #1383); empty for another platform's page.
+func threadsTime(address string) string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+	m := regexp.MustCompile(`threads\.com/@[^/]+/post/([A-Za-z0-9_-]+)`).FindStringSubmatch(address)
+	if m == nil {
+		return ""
+	}
+
+	var id uint64
+	for _, ch := range m[1] {
+		id = id*64 + uint64(strings.IndexRune(alphabet, ch)) //nolint:gosec // The test's codes are of the alphabet.
+	}
+
+	at := time.UnixMilli(int64(id>>23) + 1314220021721).UTC()
+
+	return `<time datetime="` + at.Format("2006-01-02T15:04:05.000Z") + `">` + at.Format("Jan 2, 2006") + `</time>`
 }
 
 func (p *postPages) set(address, body string) {
@@ -173,7 +194,7 @@ func (p *postPages) client() *http.Client {
 		r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
 		r.Host = target.Host
 
-		resp, err := http.DefaultTransport.RoundTrip(r)
+		resp, err := siteTransport.RoundTrip(r)
 		if resp != nil {
 			resp.Request = asked
 		}
@@ -278,8 +299,8 @@ func TestMuseBlocksBecomePostsWithTheirUnwrappedLinks(t *testing.T) {
 }
 
 // Design row "Interrupted answer": when Muse stops mid-work ("I'll send the list once the check returns"), the
-// question is continued in the same thread; while it says it is still working, it is continued again a minute
-// later, until the list comes (owner, 2026-11-28).
+// question is continued once in the same thread (#1292; grok_x's two attempts, lib/grok_x.py:1177), a minute after
+// its answer: on the probes of 2026-11-28 a continuation asked at once found the check still running (issue #1383).
 func TestMuseStoppingMidWorkIsContinuedInTheSameThread(t *testing.T) {
 	t.Parallel()
 
@@ -291,7 +312,6 @@ func TestMuseStoppingMidWorkIsContinuedInTheSameThread(t *testing.T) {
 	answers := []muse.Result{
 		answeredWith("I've started checking Threads, opening each candidate. I'll send the verified list once that " +
 			"check returns."),
-		answeredWith("I can't give the verified list yet: the Threads check is still running."),
 		answeredWith(block(1, a, "@coccoc.official", "@coccoc.official", "2026-11-08", "caption",
 			"Vào web đọc truyện mà quên mở bằng Cốc Cốc 🤡", "75")),
 	}
@@ -308,12 +328,11 @@ func TestMuseStoppingMidWorkIsContinuedInTheSameThread(t *testing.T) {
 	require.NoError(t, err)
 
 	asked := m.questions()
-	require.GreaterOrEqual(t, len(asked), 3)
+	require.GreaterOrEqual(t, len(asked), 2)
 	assert.Empty(t, asked[0].Thread)
 	assert.Equal(t, museThread, asked[1].Thread)
-	assert.Equal(t, museThread, asked[2].Thread)
 	assert.Contains(t, asked[1].Prompt, "Continue")
-	assert.Equal(t, start.Add(time.Minute), c.Now(), "the second continuation waited a minute")
+	assert.Equal(t, start.Add(time.Minute), c.Now(), "the continuation waited a minute")
 	require.Len(t, got.Items, 1)
 	assert.Equal(t, a, got.Items[0].URL)
 }
@@ -337,8 +356,9 @@ func TestMuseFindingNoPostIsACleanZero(t *testing.T) {
 }
 
 // Design row "Verification": each link is opened; the page must be the post, hold the quote, and the date is read
-// from the link (a shortcode's id) and must agree with Muse's and lie in the window. An item that fails stays in
-// the answer's unverified list, with why, and is never an item, a cluster or a count of the coverage.
+// from the page (a Threads post's time element) and must lie in the window; Muse's date is not compared with it
+// (issue #1383). An item that fails stays in the answer's unverified list, with why, and is never an item, a cluster
+// or a count of the coverage.
 func TestMuseItemsAreCheckedByOpeningTheirLinks(t *testing.T) {
 	t.Parallel()
 
@@ -374,21 +394,27 @@ func TestMuseItemsAreCheckedByOpeningTheirLinks(t *testing.T) {
 		listening.Caller{})
 	require.NoError(t, err)
 
-	require.Len(t, got.Items, 1)
-	assert.Equal(t, good, got.Items[0].URL)
-	assert.True(t, strings.HasPrefix(got.Items[0].Check, "verified"), got.Items[0].Check)
-	assert.Equal(t, "high", got.Items[0].DateConfidence)
-	assert.Equal(t, "2026-11-04", got.Items[0].PublishedAt.Format(time.DateOnly), "dated by its link")
+	require.Len(t, got.Items, 2)
+
+	byURL := map[string]listening.Item{}
+	for _, it := range got.Items {
+		byURL[it.URL] = it
+	}
+
+	assert.True(t, strings.HasPrefix(byURL[good].Check, "verified"), byURL[good].Check)
+	assert.Equal(t, "high", byURL[good].DateConfidence)
+	assert.Equal(t, "2026-11-04", byURL[good].PublishedAt.Format(time.DateOnly), "dated by its page")
+	assert.Equal(t, "2026-11-02", byURL[misdated].PublishedAt.Format(time.DateOnly),
+		"Muse's 2026-11-12 is not compared with the page's date")
 
 	why := map[string]string{}
 	for _, it := range got.Unverified {
 		why[it.URL] = it.Check
 	}
 
-	require.Len(t, why, 5, "%+v", got.Unverified)
+	require.Len(t, why, 4, "%+v", got.Unverified)
 	assert.Contains(t, why[image], "not checkable: Muse read the quote from the text in an image", "review round 1, P1 1")
 	assert.Contains(t, why[old], "outside the window")
-	assert.Contains(t, why[misdated], "Muse dated it 2026-11-12")
 	assert.Contains(t, why[login], "sign-in")
 	assert.Contains(t, why[gone], "HTTP 404")
 
@@ -399,11 +425,13 @@ func TestMuseItemsAreCheckedByOpeningTheirLinks(t *testing.T) {
 	}
 
 	cov := coverageOf(t, got, listening.SourceThreads)
-	assert.Equal(t, 1, cov.Items)
-	assert.Equal(t, 5, cov.Unverified)
+	assert.Equal(t, 2, cov.Items)
+	assert.Equal(t, 4, cov.Unverified)
 
 	for _, cl := range got.Clusters {
-		assert.Len(t, cl.Items, 1, "only the verified item is clustered")
+		for _, id := range cl.Items {
+			assert.NotContains(t, []string{image, old, login, gone}, id, "only verified items are clustered")
+		}
 	}
 }
 
@@ -610,7 +638,7 @@ func TestMuseOutcomesHaveTheirCodes(t *testing.T) {
 func TestNoMuseIsBroken(t *testing.T) {
 	t.Parallel()
 
-	s := listening.New(listening.Config{Platforms: listening.MuseSources(nil, http.DefaultClient), Now: newClock().Now})
+	s := listening.New(listening.Config{Platforms: listening.MuseSources(nil, siteClient), Now: newClock().Now})
 
 	got, err := s.Search(t.Context(), plan([]string{listening.SourceFacebook}, "VETC"), listening.Caller{})
 	require.NoError(t, err)

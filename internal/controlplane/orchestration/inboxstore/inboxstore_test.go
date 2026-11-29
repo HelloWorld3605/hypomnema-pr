@@ -70,7 +70,7 @@ func newWorld(t *testing.T) *world {
 		{Integration: "google", Label: "work"},
 	} {
 		c.Secret = "conn-" + c.Integration + "-" + c.Label
-		_, err := s.SaveServiceConnection(t.Context(), c)
+		_, err := s.SaveServiceConnection(t.Context(), c, nil)
 		require.NoError(t, err)
 	}
 
@@ -1296,7 +1296,7 @@ func TestWhatsAppSourceRequiresAConnectionLabel(t *testing.T) {
 	w := newWorld(t)
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "main", Account: "+84369230426", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	n := inboxstore.NewTodo{
@@ -1335,7 +1335,7 @@ func TestAZaloSourceNamesItsAccount(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "zalo", Label: "other", Secret: "fixture",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	for _, account := range []string{"main", "other"} {

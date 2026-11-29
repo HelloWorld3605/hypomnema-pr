@@ -25,7 +25,7 @@ import (
 // and a verbatim quote. Muse is a model that searches for itself, and "its output can be confidently wrong"
 // (last30days lib/grok_x.py:31-36, of Grok's X search), so every post it gives is checked by opening its link
 // (verify.go): the page must be that post and hold the quote, and its date, read from the link's id or the page,
-// must lie in the window and agree with Muse's. A post that fails stays in the answer's unverified list, a lead and
+// must lie in the window. A post that fails stays in the answer's unverified list, a lead and
 // never evidence (last30days grok_x._validate_items, lib/grok_x.py:400-440, drops it; the issue keeps it, marked).
 //
 // Muse answers one question at a time for the whole control plane (the pool's turn, muse/pool.go), each in about a
@@ -60,12 +60,17 @@ const (
 	// more posts of one group or account, however many streams it has: last30days takes the three handles a run's first results name most (entity_extract.extract_entities, max_handles=3, pipeline.py:6786-6789) and
 	// searches each for the topic (grok_x.search_handles with and_topic, lib/grok_x.py:1328-1378).
 	museDepth = 3
-	// museContinueGap is the wait before asking again in a thread Muse said it is still working in: its check runs
-	// on its own for minutes (owner, 2026-11-28; the second probe's list came about two minutes after the question).
+	// museAttempts is how many times a search's first question is asked, the question and one continuation in its
+	// thread: grok_x tries a query twice (attempts=2, lib/grok_x.py:1177 and 1206-1240), and #1292 continues an
+	// interrupted answer once. An extra question is asked once, as grok_x asks each handle (attempts=1, :1368).
+	museAttempts = 2
+	// museContinueGap is the wait before the continuation: Muse runs its check on its own for minutes, and on the
+	// probes of 2026-11-28 a continuation asked at once got "the check is still running" while the list came about
+	// two minutes after the question (PR #1325, Verification). No reference waits: grok_x asks again at once.
 	museContinueGap = time.Minute
 	// museCheckTime is what a question leaves of the search's Muse time for its links to be opened: one answer's
-	// links at the pace of one page a second, and one page's timeout (musePosts × verifyGap + callTimeout).
-	museCheckTime = musePosts*verifyGap + callTimeout
+	// links at radar's pace, a gap before each but the first and a cooldown after every five, and one page's timeout.
+	museCheckTime = (musePosts-1)*verifyGap + (musePosts-1)/verifyEvery*verifyCooldown + callTimeout
 	// museNoPosts is what the template asks Muse to answer when it found nothing: a clean zero.
 	museNoPosts = "NO POSTS FOUND"
 	// museAgent names the asker in muse.db.
@@ -87,7 +92,8 @@ type museSite struct {
 	where string
 	// post is a link's post identity on the platform; false when the link is no post of it.
 	post func(raw string) (postRef, bool)
-	// dated says the post's id holds its date (an Instagram shortcode).
+	// dated says the post's id holds its date: an Instagram shortcode (last30days shortform_oss.py:129-160). A
+	// Threads post's is dated by its page (verify.go shortcodeDate).
 	dated bool
 }
 
@@ -102,7 +108,7 @@ var museSites = []museSite{
 	{source: SourceInstagram, name: "Instagram", host: "instagram.com", where: "the account it was posted from",
 		post: instagramPost, dated: true},
 	{source: SourceThreads, name: "Threads", host: "threads.com", where: "the account it was posted from",
-		post: threadsPost, dated: true},
+		post: threadsPost},
 }
 
 // MuseSources are Facebook, Instagram and Threads, each read through Muse; client opens the links Muse gives. A nil
@@ -149,7 +155,9 @@ type museLane struct {
 
 	mu sync.Mutex
 	// extra counts the Muse calls of the extra questions, continuations included: at most museDepth a search.
-	extra   int
+	extra int
+	// stops are the sites whose reads a page stopped, with what it was (verify.go blocked).
+	stops   map[string]string
 	seq     map[string]int
 	streams []*museStream
 	plan    map[*museStream][]string
@@ -169,6 +177,27 @@ func laneOf(r Request) *museLane {
 	}
 
 	return lane
+}
+
+// stop keeps that a page of host stopped the search's reads of it; stopped says what it was, empty when none did.
+func (l *museLane) stop(host, why string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.stops == nil {
+		l.stops = map[string]string{}
+	}
+
+	if l.stops[host] == "" {
+		l.stops[host] = why
+	}
+}
+
+func (l *museLane) stopped(host string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.stops[host]
 }
 
 // left is the time left for anything Muse's streams do; askLeft, for a question, which must leave museCheckTime for
@@ -290,7 +319,8 @@ func (mr *museReader) search(ctx context.Context, r Request) (Result, error) {
 		counts: map[string]int{},
 	}
 
-	got, err := mr.list(ctx, r, lane, mr.site.prompt(r.Query, r.From, r.To, min(musePosts, r.Limit)), "", nil)
+	got, err := mr.list(ctx, r, lane, mr.site.prompt(r.Query, r.From, r.To, min(musePosts, r.Limit)), "", nil,
+		museAttempts)
 	if err != nil {
 		return Result{}, err
 	}
@@ -313,20 +343,20 @@ type museList struct {
 	thread  string
 	account string
 	asks    int
+	// spent: every attempt was asked and none gave a usable list.
+	spent bool
 }
 
-// list asks Muse prompt, in thread when given, and continues in the same thread until the answer is a usable list, a
-// post of the platform with its quote, or exactly NO POSTS FOUND: the probes of 2026-11-27 and 2026-11-28 stopped
-// mid-work ("I'll send the verified list once that check returns"), and the list came on a later ask (owner,
-// 2026-11-28: ask again until it comes, within the search's time). A draft (a block with no link or no quote, an answer
-// that only names NO POSTS FOUND, or "NO POSTS FOUND." with anything around it) and a list none of whose posts is of
-// the platform are both asked again; when the time runs out first, the failure says why the last answer was not taken,
-// as grok_x returns its rejection's reason once its retries are spent (lib/grok_x.py:400-440, 1223-1234). The first
-// continuation is asked at once, as the first probe's was; each later one waits museContinueGap after the last, and
-// none is waited for past the questions' end. take, when given, is asked before every call and refuses once the
-// search's extra questions are spent (museLane.takeExtra).
+// list asks Muse prompt, in thread when given, at most attempts times, continuing in the same thread until the
+// answer is a usable list, a post of the platform with its quote, or exactly NO POSTS FOUND: the probes of 2026-11-27
+// and 2026-11-28 stopped mid-work ("I'll send the verified list once that check returns"). A draft (a block with no
+// link or no quote, an answer that only names NO POSTS FOUND, or "NO POSTS FOUND." with anything around it) and a list
+// none of whose posts is of the platform are both asked again, as grok_x retries a rejected answer within its
+// attempts and returns the rejection's reason once they are spent (lib/grok_x.py:400-440, 1206-1240). A continuation
+// waits museContinueGap after the last answer, and none is waited for past the questions' end. take, when given, is
+// asked before every call and refuses once the search's extra questions are spent (museLane.takeExtra).
 func (mr *museReader) list(ctx context.Context, r Request, lane *museLane, prompt, thread string,
-	take func() bool,
+	take func() bool, attempts int,
 ) (museList, error) {
 	var (
 		out     museList
@@ -345,11 +375,11 @@ func (mr *museReader) list(ctx context.Context, r Request, lane *museLane, promp
 		return Fail(CodeTimeout, "%s", detail)
 	}
 
-	for conts := 0; ; conts++ {
+	for try := 1; try <= attempts; try++ {
 		askEnd := lane.end.Add(-museCheckTime)
 
 		ready := r.now()
-		if conts > 1 {
+		if try > 1 {
 			ready = lastEnd.Add(museContinueGap)
 		}
 
@@ -361,31 +391,13 @@ func (mr *museReader) list(ctx context.Context, r Request, lane *museLane, promp
 			return out, errExtraSpent
 		}
 
-		done := func() {}
-
-		if conts > 0 && r.Pace != nil {
-			// The first continuation of a thread is not paced: nothing was asked under its key yet.
-			pctx, cancel := context.WithTimeout(ctx, lane.askLeft(r.now()))
-			d, err := r.Pace(pctx, "muse-continue:"+out.thread, museContinueGap)
-
-			cancel()
-
-			if err != nil {
-				return out, ranOut()
-			}
-
-			done = d
-
-			if lane.askLeft(r.now()) < museMinAsk {
-				done()
-
+		if wait := ready.Sub(r.now()); wait > 0 {
+			if err := r.wait(ctx, wait); err != nil {
 				return out, ranOut()
 			}
 		}
 
 		res, err := mr.ask(ctx, r, lane, prompt, out.thread)
-
-		done()
 
 		lastEnd = r.now()
 
@@ -408,10 +420,13 @@ func (mr *museReader) list(ctx context.Context, r Request, lane *museLane, promp
 
 		out.posts, out.none = parseMuse(res.Answer, res.Links, mr.site)
 
+		code := CodeTimeout
+
 		switch listKind(out.posts) {
 		case listUsable:
 			return out, nil
 		case listRejected:
+			code = CodeBroken
 			why = fmt.Sprintf("its last answer listed %d posts, none with a link to a %s post", len(out.posts),
 				mr.site.name)
 		default:
@@ -428,8 +443,22 @@ func (mr *museReader) list(ctx context.Context, r Request, lane *museLane, promp
 			return out, Fail(CodeBroken, "Muse gave no list and no thread to ask again in")
 		}
 
+		if try == attempts {
+			answers := "1 answer"
+			if out.asks != 1 {
+				answers = fmt.Sprintf("%d answers", out.asks)
+			}
+
+			out.spent = true
+
+			return out, Fail(code, "Muse gave no usable list in %s (thread %s): %s", answers,
+				muse.ThreadURL(out.thread), why)
+		}
+
 		prompt = museContinue
 	}
+
+	return out, ranOut()
 }
 
 // errExtraSpent: the search's extra questions are all asked.
@@ -602,7 +631,7 @@ func (st *museStream) more(ctx context.Context) Result {
 		limit := min(musePosts, st.req.Limit-len(st.verified))
 
 		got, err := mr.list(ctx, st.req, st.lane, mr.site.depthPrompt(where, st.req.From, st.req.To, limit), st.thread,
-			st.lane.takeExtra)
+			st.lane.takeExtra, 1)
 		st.asks += got.asks
 
 		switch {
@@ -614,6 +643,12 @@ func (st *museStream) more(ctx context.Context) Result {
 				where, museDepth))
 		case err != nil:
 			notes = append(notes, "more from "+where+": "+AsFailure(err).Error())
+		}
+
+		// The next group or account is still asked after one that gave no list, as grok_x goes on to the next handle
+		// and stops only at the deadline or a revoked session (search_handles, lib/grok_x.py:1351-1375).
+		if err != nil && got.spent {
+			continue
 		}
 
 		if err != nil {
@@ -661,8 +696,16 @@ func (st *museStream) detail(none bool) string {
 		out += fmt.Sprintf("; %d without a link to a %s post, left out", st.unlinked, st.reader.site.name)
 	}
 
+	host := hostOf(st.reader.site.home())
+	if why := st.lane.stopped(host); why != "" {
+		out += fmt.Sprintf("; a page of %s was %s, and its later links were not opened", host, why)
+	}
+
 	return out
 }
+
+// home is the address the platform's posts are given as (facebookPost, instagramPost, threadsPost).
+func (s museSite) home() string { return "https://www." + s.host + "/" }
 
 func orDash(s string) string {
 	if s == "" {

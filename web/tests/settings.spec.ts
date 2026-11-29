@@ -710,7 +710,7 @@ test("the owner reads and edits what every agent knows about him", async ({ page
 const html = (page: Page) => page.locator("html")
 const dark = /(^|\s)dark(\s|$)/
 const light = /(^|\s)light(\s|$)/
-const themes = (page: Page) => page.getByRole("radiogroup", { name: "Theme" })
+const themes = (page: Page) => page.getByRole("radiogroup", { name: "Color mode" })
 const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
   themes(page).getByRole("radio", { name })
 
@@ -720,6 +720,10 @@ test("Appearance starts on Dark and keeps Light or Dark after a reload", async (
   await fakeServer(page)
   await page.goto("/settings/general")
 
+  await expect(page.getByText("Color mode", { exact: true })).toBeVisible()
+  await expect(themes(page)).toHaveAccessibleDescription(
+    "System follows your device's light or dark mode.",
+  )
   const radios = themes(page).getByRole("radio")
   await expect(radios).toHaveCount(3)
   for (const [i, name] of ["System", "Light", "Dark"].entries())
@@ -795,6 +799,66 @@ test("Appearance follows the D key and another tab", async ({ page }) => {
   await themeChoice(other, "Dark").click()
   await expect(themeChoice(page, "Dark")).toBeChecked()
   await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: on a 320px screen each theme choice shows its icon and name, nothing is cut off or overlaps, and the page
+// does not scroll sideways (issue #1452).
+test("Appearance choices with icons fit at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  const radios = themes(page).getByRole("radio")
+  for (const [i, name] of ["System", "Light", "Dark"].entries())
+    await expect(radios.nth(i)).toHaveAccessibleName(name)
+  const boxes = await themes(page)
+    .locator("label")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect()
+        const t = el.querySelector("[data-slot=field-label]")!.getBoundingClientRect()
+        return {
+          l: r.left,
+          r: r.right,
+          tl: t.left,
+          tr: t.right,
+          icons: el.querySelectorAll("svg[aria-hidden=true]").length,
+          over: el.scrollWidth > el.clientWidth,
+        }
+      }),
+    )
+  for (const [i, b] of boxes.entries()) {
+    expect(b.icons).toBeGreaterThanOrEqual(1)
+    expect(b.over).toBe(false)
+    expect(b.tl).toBeGreaterThanOrEqual(b.l)
+    expect(b.tr).toBeLessThanOrEqual(b.r)
+    if (i > 0) expect(b.l).toBeGreaterThanOrEqual(boxes[i - 1]!.r - 0.5)
+  }
+  expect(await fits(page)).toBe(true)
+  const appearance = page.getByRole("region", { name: "Appearance" })
+  const width = appearance.getByRole("combobox", { name: "Chat width" })
+  await width.scrollIntoViewIfNeeded()
+  await expect(width).toBeInViewport({ ratio: 1 })
+  const subtitle = appearance.getByText(
+    "Set how wide messages and the composer can grow on large screens.",
+  )
+  await expect(subtitle).toBeVisible()
+  const descriptionBounds = (await subtitle.boundingBox())!
+  const controlBounds = (await width.boundingBox())!
+  expect(descriptionBounds.y + descriptionBounds.height).toBeLessThanOrEqual(controlBounds.y)
+  expect(
+    await appearance.evaluate((section) =>
+      [section, section.closest(".overflow-y-auto")].every(
+        (el) => !el || el.scrollWidth <= el.clientWidth,
+      ),
+    ),
+  ).toBe(true)
+  await width.click()
+  await expect(page.getByRole("option", { name: "Comfortable (default)" })).toBeInViewport({
+    ratio: 1,
+  })
+  await page.keyboard.press("Escape")
+  await top(appearance)
+  await shot(page, "general-appearance-320")
 })
 
 // Scenario: the owner chooses the theme with the keyboard alone: Tab reaches the chosen one, the arrows choose

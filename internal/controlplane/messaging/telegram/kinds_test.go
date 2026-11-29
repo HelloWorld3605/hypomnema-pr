@@ -18,7 +18,7 @@ func TestAPersonsKindFollowsTheAccountFlags(t *testing.T) {
 		kind   string
 		listed bool
 	}{
-		"a person":                 {tg.User{ID: 1, FirstName: "Trung"}, kindDirect, true},
+		"a person":                 {tg.User{ID: 1, FirstName: "Mai"}, kindDirect, true},
 		"a bot":                    {tg.User{ID: 2, Bot: true}, kindBot, true},
 		"a verified account":       {tg.User{ID: 3, Verified: true}, kindBot, true},
 		"Telegram's notifications": {tg.User{ID: 777000, Support: true}, kindBot, true},

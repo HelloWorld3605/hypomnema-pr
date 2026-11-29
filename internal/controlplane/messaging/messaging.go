@@ -235,6 +235,14 @@ type MemberLister interface {
 	Members(ctx context.Context, chat string) (Members, error)
 }
 
+// ChatFinder is an account that tells what a chat it keeps is, listed or not (Telegram, issue #1360): a chat the
+// account left is off Chats' list but keeps its kind and name, so that the owner's choice of it still shows what it
+// was, as mautrix keeps a portal's info after the account left it.
+type ChatFinder interface {
+	// KeptChat is the chat kept by its id; false when none is.
+	KeptChat(ctx context.Context, id string) (Chat, bool, error)
+}
+
 // Members are the people in a chat, each by every id the service knows him by, as Messages gives a sender's
 // (WhatsApp: his number's JID and his LID when known); Name is the chat's, Direct says it is a direct chat.
 type Members struct {

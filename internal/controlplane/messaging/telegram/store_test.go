@@ -26,7 +26,7 @@ func TestTheMirrorKeepsAMessageOnceWithItsEditAndDeletion(t *testing.T) {
 
 	a := testAccount(t)
 	ctx := t.Context()
-	dm := chatInfo{id: "user:7", kind: kindDirect, name: "Trung", listed: true}
+	dm := chatInfo{id: "user:7", kind: kindDirect, name: "Mai", listed: true}
 
 	added, err := a.store.keepMessage(ctx, a.key, keptText(1, "hello"), dm)
 	require.NoError(t, err)
@@ -46,7 +46,7 @@ func TestTheMirrorKeepsAMessageOnceWithItsEditAndDeletion(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "hello there", msgs[0].Text)
 	assert.True(t, msgs[0].Edited)
-	assert.Equal(t, "Trung", msgs[0].ChatName)
+	assert.Equal(t, "Mai", msgs[0].ChatName)
 
 	require.NoError(t, a.store.revoke(ctx, a.key, "", []int{1}))
 
@@ -101,20 +101,20 @@ func TestTheMirrorListsChatsAndSearchesMessages(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	keep(chatInfo{id: "user:7", kind: kindDirect, name: "Trung", listed: true}, 1, "Trung", "the FAQ tool sync")
-	keep(chatInfo{id: "channel:9", kind: kindGroup, name: "VMAP AI", listed: true}, 2, "Laura", "standup at ten")
-	keep(chatInfo{id: "chat:8", kind: kindGroup, name: "Old team", listed: true}, 3, "Huy", "bye")
+	keep(chatInfo{id: "user:7", kind: kindDirect, name: "Mai", listed: true}, 1, "Mai", "the docs sync")
+	keep(chatInfo{id: "channel:9", kind: kindGroup, name: "Platform Team", listed: true}, 2, "Lan", "standup at ten")
+	keep(chatInfo{id: "chat:8", kind: kindGroup, name: "Old team", listed: true}, 3, "Bao", "bye")
 	require.NoError(t, a.store.keepChat(ctx, a.key, chatInfo{id: "chat:8", kind: kindGroup, name: "Old team"}))
 
 	chats, err := a.Chats(ctx, 0)
 	require.NoError(t, err)
 	require.Len(t, chats, 2, "the chat the account left is not listed")
 	assert.Equal(t, "channel:9", chats[0].ID)
-	assert.Equal(t, "VMAP AI", chats[0].Name)
+	assert.Equal(t, "Platform Team", chats[0].Name)
 	assert.Equal(t, kindGroup, chats[0].Kind)
 	assert.Equal(t, time.Unix(1_700_000_002, 0).UTC(), chats[0].LastMessageAt)
 
-	for search, want := range map[string]string{"faq": "user:7", "Laura": "channel:9", "VMAP": "channel:9"} {
+	for search, want := range map[string]string{"docs": "user:7", "Lan": "channel:9", "Platform": "channel:9"} {
 		msgs, err := a.Messages(ctx, messaging.Query{Search: search})
 		require.NoError(t, err)
 		require.Len(t, msgs, 1, search)
@@ -127,6 +127,33 @@ func TestTheMirrorListsChatsAndSearchesMessages(t *testing.T) {
 	assert.Equal(t, "standup at ten", msgs[0].Text)
 }
 
+// Issue #1360: a broadcast channel the account left is off the list, but still kept as what it was, for the owner's
+// choice of it; a chat never kept is not found.
+func TestAChatTheAccountLeftIsStillKeptWithItsKind(t *testing.T) {
+	t.Parallel()
+
+	a := testAccount(t)
+	ctx := t.Context()
+
+	news := chatInfo{id: "channel:9", kind: kindBroadcast, name: "Weekly Notes", listed: true}
+	require.NoError(t, a.store.keepChat(ctx, a.key, news))
+	require.NoError(t, a.store.unlist(ctx, a.key, news.id))
+
+	chats, err := a.Chats(ctx, 0)
+	require.NoError(t, err)
+	assert.Empty(t, chats)
+
+	got, ok, err := a.KeptChat(ctx, "channel:9")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, messaging.Chat{ID: "channel:9", Kind: kindBroadcast, Name: "Weekly Notes",
+		LastMessageAt: time.Unix(0, 0).UTC()}, got)
+
+	_, ok, err = a.KeptChat(ctx, "channel:10")
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
 // A min entity, Telegram's partial copy of a person or a channel, never replaces the name kept with its own.
 func TestAMinEntityKeepsTheKnownName(t *testing.T) {
 	t.Parallel()
@@ -134,14 +161,14 @@ func TestAMinEntityKeepsTheKnownName(t *testing.T) {
 	a := testAccount(t)
 	ctx := t.Context()
 
-	require.NoError(t, a.store.keepChat(ctx, a.key, chatInfo{id: "user:7", kind: kindDirect, name: "Trung", listed: true}))
+	require.NoError(t, a.store.keepChat(ctx, a.key, chatInfo{id: "user:7", kind: kindDirect, name: "Mai", listed: true}))
 	require.NoError(t, a.store.refreshChat(ctx, a.key,
 		chatInfo{id: "user:7", kind: kindDirect, name: "T.", listed: true, min: true}))
 
 	chats, err := a.Chats(ctx, 0)
 	require.NoError(t, err)
 	require.Len(t, chats, 1)
-	assert.Equal(t, "Trung", chats[0].Name)
+	assert.Equal(t, "Mai", chats[0].Name)
 }
 
 // gotd's session is kept in telegram.db and read again after the control plane restarts; an account never linked

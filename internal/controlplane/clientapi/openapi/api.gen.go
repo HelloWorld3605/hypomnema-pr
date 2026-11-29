@@ -342,6 +342,7 @@ const (
 	BlockedReasonDispatchUnknown  BlockedReason = "dispatch_unknown"
 	BlockedReasonGate             BlockedReason = "gate"
 	BlockedReasonNeedsAuth        BlockedReason = "needs_auth"
+	BlockedReasonPolicyRefusal    BlockedReason = "policy_refusal"
 )
 
 // Valid indicates whether the value is a known member of the BlockedReason enum.
@@ -354,6 +355,8 @@ func (e BlockedReason) Valid() bool {
 	case BlockedReasonGate:
 		return true
 	case BlockedReasonNeedsAuth:
+		return true
+	case BlockedReasonPolicyRefusal:
 		return true
 	default:
 		return false
@@ -1020,6 +1023,21 @@ func (e GatewayRequestOutcome) Valid() bool {
 	case Truncated:
 		return true
 	case UpstreamError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayRequestRefusal.
+const (
+	GatewayRequestRefusalPolicyRefusal GatewayRequestRefusal = "policy_refusal"
+)
+
+// Valid indicates whether the value is a known member of the GatewayRequestRefusal enum.
+func (e GatewayRequestRefusal) Valid() bool {
+	switch e {
+	case GatewayRequestRefusalPolicyRefusal:
 		return true
 	default:
 		return false
@@ -3869,7 +3887,7 @@ type AudioVoices struct {
 	Voices []AudioVoiceInfo  `json:"voices"`
 }
 
-// BlockedReason defines model for BlockedReason.
+// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
 type BlockedReason string
 
 // Bot defines model for Bot.
@@ -5040,6 +5058,9 @@ type GatewayRequest struct {
 	Provider        string `json:"provider"`
 	ReasoningTokens int64  `json:"reasoning_tokens"`
 
+	// Refusal The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+	Refusal *GatewayRequestRefusal `json:"refusal,omitempty"`
+
 	// Status The provider's HTTP status, or 429 for a gateway account refusal; 0 when no status was recorded.
 	Status int  `json:"status"`
 	Stream bool `json:"stream"`
@@ -5057,6 +5078,9 @@ type GatewayRequest struct {
 
 // GatewayRequestOutcome defines model for GatewayRequest.Outcome.
 type GatewayRequestOutcome string
+
+// GatewayRequestRefusal The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+type GatewayRequestRefusal string
 
 // GatewayRequestList defines model for GatewayRequestList.
 type GatewayRequestList struct {
@@ -5573,7 +5597,7 @@ type IntegrationConnection struct {
 	// Cannot The actions the account cannot do at the service, as last read, in the order they are listed. A request for one is refused before it is sent. Empty when it can do all, or nothing was read.
 	Cannot []ConnectionCannot `json:"cannot"`
 
-	// Chats Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+	// Chats Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
 	Chats     bool      `json:"chats"`
 	CreatedAt time.Time `json:"created_at"`
 
@@ -6420,6 +6444,9 @@ type NewAccountConnection struct {
 	AppId     *string `json:"app_id,omitempty"`
 	AppSecret *string `json:"app_secret,omitempty"`
 
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
+
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.
 	DialAddress *string `json:"dial_address,omitempty"`
 
@@ -6538,6 +6565,9 @@ type NewGitHost struct {
 
 // NewGitHostToken defines model for NewGitHostToken.
 type NewGitHostToken struct {
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
+
 	// Token An access token of the host that can push branches and open pull requests.
 	Token *string `json:"token,omitempty"`
 }
@@ -6648,6 +6678,9 @@ type NewSecretValue struct {
 type NewSignIn struct {
 	// App For an app Integration: the label of the app Connection the owner signs in as himself through, by device code.
 	App *string `json:"app,omitempty"`
+
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
 
 	// Flow For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
 	Flow  *NewSignInFlow `json:"flow,omitempty"`
@@ -8190,6 +8223,7 @@ type TakeStep struct {
 
 // Task defines model for Task.
 type Task struct {
+	// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
 	BlockedReason     *BlockedReason `json:"blocked_reason,omitempty"`
 	CancelRequestedAt *time.Time     `json:"cancel_requested_at,omitempty"`
 
@@ -8239,6 +8273,7 @@ type TaskBoard struct {
 
 // TaskDetail defines model for TaskDetail.
 type TaskDetail struct {
+	// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
 	BlockedReason     *BlockedReason `json:"blocked_reason,omitempty"`
 	CancelRequestedAt *time.Time     `json:"cancel_requested_at,omitempty"`
 
@@ -10994,6 +11029,13 @@ type ClientInterface interface {
 	// Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 	GetAccountLimits(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	//
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	//
+	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+	EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RedeemAccountLimitResetWithBody Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	//
 	// A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -12612,18 +12654,18 @@ type ClientInterface interface {
 	// Corresponds with POST /inbox/{todo_id}/comments (the `CommentTodo` operationId).
 	CommentTodo(ctx context.Context, todoId TodoID, body CommentTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DoneTodoWithBody Close an open or doing to-do as done
+	// DoneTodoWithBody Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /inbox/{todo_id}/done (the `DoneTodo` operationId).
 	DoneTodoWithBody(ctx context.Context, todoId TodoID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12857,7 +12899,7 @@ type ClientInterface interface {
 
 	// PatchIntegrationConnectionWithBody Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12866,7 +12908,7 @@ type ClientInterface interface {
 
 	// PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -14077,6 +14119,8 @@ type ClientInterface interface {
 
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	//
+	// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
+	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 	ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -14491,6 +14535,23 @@ func (c *Client) EnableAccount(ctx context.Context, accountId AccountID, reqEdit
 // Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 func (c *Client) GetAccountLimits(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAccountLimitsRequest(c.Server, accountId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+//
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+//
+// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+func (c *Client) EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndAccountUsageLimitRequest(c.Server, accountId)
 	if err != nil {
 		return nil, err
 	}
@@ -18259,9 +18320,9 @@ func (c *Client) CommentTodo(ctx context.Context, todoId TodoID, body CommentTod
 	return c.Client.Do(req)
 }
 
-// DoneTodoWithBody Close an open or doing to-do as done
+// DoneTodoWithBody Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18278,9 +18339,9 @@ func (c *Client) DoneTodoWithBody(ctx context.Context, todoId TodoID, contentTyp
 	return c.Client.Do(req)
 }
 
-// DoneTodo Close an open or doing to-do as done
+// DoneTodo Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -18814,7 +18875,7 @@ func (c *Client) DeleteIntegrationConnection(ctx context.Context, integration In
 
 // PatchIntegrationConnectionWithBody Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18833,7 +18894,7 @@ func (c *Client) PatchIntegrationConnectionWithBody(ctx context.Context, integra
 
 // PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21754,6 +21815,8 @@ func (c *Client) FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpT
 
 // ReopenTask Give a failed Task, or one waiting for a login, a new start
 //
+// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
+//
 // Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 func (c *Client) ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReopenTaskRequest(c.Server, taskId)
@@ -22558,6 +22621,40 @@ func NewGetAccountLimitsRequest(server string, accountId AccountID, params *GetA
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEndAccountUsageLimitRequest constructs an http.Request for the EndAccountUsageLimit method
+func NewEndAccountUsageLimitRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s/limits/back", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -37639,6 +37736,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 	GetAccountLimitsWithResponse(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*GetAccountLimitsResponse, error)
 
+	// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	//
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+	EndAccountUsageLimitWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*EndAccountUsageLimitResponse, error)
+
 	// RedeemAccountLimitResetWithBodyWithResponse Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	//
 	// A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -39423,18 +39529,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /inbox/{todo_id}/comments (the `CommentTodo` operationId).
 	CommentTodoWithResponse(ctx context.Context, todoId TodoID, body CommentTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*CommentTodoResponse, error)
 
-	// DoneTodoWithBodyWithResponse Close an open or doing to-do as done
+	// DoneTodoWithBodyWithResponse Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /inbox/{todo_id}/done (the `DoneTodo` operationId).
 	DoneTodoWithBodyWithResponse(ctx context.Context, todoId TodoID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoneTodoResponse, error)
 
-	// DoneTodoWithResponse Close an open or doing to-do as done
+	// DoneTodoWithResponse Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39686,7 +39792,7 @@ type ClientWithResponsesInterface interface {
 
 	// PatchIntegrationConnectionWithBodyWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39695,7 +39801,7 @@ type ClientWithResponsesInterface interface {
 
 	// PatchIntegrationConnectionWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -41082,6 +41188,8 @@ type ClientWithResponsesInterface interface {
 
 	// ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
 	//
+	// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
@@ -41724,6 +41832,54 @@ func (r GetAccountLimitsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetAccountLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EndAccountUsageLimitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Account
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EndAccountUsageLimitResponse) GetJSON200() *Account {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r EndAccountUsageLimitResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r EndAccountUsageLimitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EndAccountUsageLimitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndAccountUsageLimitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndAccountUsageLimitResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -57038,6 +57194,21 @@ func (c *ClientWithResponses) GetAccountLimitsWithResponse(ctx context.Context, 
 	return ParseGetAccountLimitsResponse(rsp)
 }
 
+// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
+//
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+func (c *ClientWithResponses) EndAccountUsageLimitWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*EndAccountUsageLimitResponse, error) {
+	rsp, err := c.EndAccountUsageLimit(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndAccountUsageLimitResponse(rsp)
+}
+
 // RedeemAccountLimitResetWithBodyWithResponse Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 //
 // A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -60106,9 +60277,9 @@ func (c *ClientWithResponses) CommentTodoWithResponse(ctx context.Context, todoI
 	return ParseCommentTodoResponse(rsp)
 }
 
-// DoneTodoWithBodyWithResponse Close an open or doing to-do as done
+// DoneTodoWithBodyWithResponse Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60121,9 +60292,9 @@ func (c *ClientWithResponses) DoneTodoWithBodyWithResponse(ctx context.Context, 
 	return ParseDoneTodoResponse(rsp)
 }
 
-// DoneTodoWithResponse Close an open or doing to-do as done
+// DoneTodoWithResponse Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60555,7 +60726,7 @@ func (c *ClientWithResponses) DeleteIntegrationConnectionWithResponse(ctx contex
 
 // PatchIntegrationConnectionWithBodyWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60570,7 +60741,7 @@ func (c *ClientWithResponses) PatchIntegrationConnectionWithBodyWithResponse(ctx
 
 // PatchIntegrationConnectionWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -62983,6 +63154,8 @@ func (c *ClientWithResponses) FollowUpTaskWithResponse(ctx context.Context, task
 
 // ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
 //
+// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
@@ -63637,6 +63810,39 @@ func ParseGetAccountLimitsResponse(rsp *http.Response) (*GetAccountLimitsRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest AccountLimits
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEndAccountUsageLimitResponse parses an HTTP response from a EndAccountUsageLimitWithResponse call
+func ParseEndAccountUsageLimitResponse(rsp *http.Response) (*EndAccountUsageLimitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndAccountUsageLimitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Account
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -74142,6 +74348,9 @@ type ServerInterface interface {
 	// GetAccountLimits How much of an account's limits is used, and when each starts again; only the owner
 	// (GET /accounts/{account_id}/limits)
 	GetAccountLimits(w http.ResponseWriter, r *http.Request, accountId AccountID, params GetAccountLimitsParams)
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	// (POST /accounts/{account_id}/limits/back)
+	EndAccountUsageLimit(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// RedeemAccountLimitReset Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	// (POST /accounts/{account_id}/limits/reset)
 	RedeemAccountLimitReset(w http.ResponseWriter, r *http.Request, accountId AccountID)
@@ -74589,7 +74798,7 @@ type ServerInterface interface {
 	// CommentTodo Comment in a to-do's thread; the owner, or a Bot on its own items
 	// (POST /inbox/{todo_id}/comments)
 	CommentTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	// (POST /inbox/{todo_id}/done)
 	DoneTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
 	// DropTodo Close a proposed, open or doing to-do as dropped, with its reason
@@ -75306,6 +75515,32 @@ func (siw *ServerInterfaceWrapper) GetAccountLimits(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAccountLimits(w, r, accountId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndAccountUsageLimit operation middleware
+func (siw *ServerInterfaceWrapper) EndAccountUsageLimit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndAccountUsageLimit(w, r, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -85696,6 +85931,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/disable", wrapper.DisableAccount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/accounts/{account_id}/limits", wrapper.GetAccountLimits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys", wrapper.ListGatewayKeys)
@@ -86240,6 +86476,45 @@ type GetAccountLimitsdefaultJSONResponse struct {
 }
 
 func (response GetAccountLimitsdefaultJSONResponse) VisitGetAccountLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndAccountUsageLimitRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type EndAccountUsageLimitResponseObject interface {
+	VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error
+}
+
+type EndAccountUsageLimit200JSONResponse Account
+
+func (response EndAccountUsageLimit200JSONResponse) VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndAccountUsageLimitdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response EndAccountUsageLimitdefaultJSONResponse) VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -99101,6 +99376,9 @@ type StrictServerInterface interface {
 	// GetAccountLimits How much of an account's limits is used, and when each starts again; only the owner
 	// (GET /accounts/{account_id}/limits)
 	GetAccountLimits(ctx context.Context, request GetAccountLimitsRequestObject) (GetAccountLimitsResponseObject, error)
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	// (POST /accounts/{account_id}/limits/back)
+	EndAccountUsageLimit(ctx context.Context, request EndAccountUsageLimitRequestObject) (EndAccountUsageLimitResponseObject, error)
 	// RedeemAccountLimitReset Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	// (POST /accounts/{account_id}/limits/reset)
 	RedeemAccountLimitReset(ctx context.Context, request RedeemAccountLimitResetRequestObject) (RedeemAccountLimitResetResponseObject, error)
@@ -99548,7 +99826,7 @@ type StrictServerInterface interface {
 	// CommentTodo Comment in a to-do's thread; the owner, or a Bot on its own items
 	// (POST /inbox/{todo_id}/comments)
 	CommentTodo(ctx context.Context, request CommentTodoRequestObject) (CommentTodoResponseObject, error)
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	// (POST /inbox/{todo_id}/done)
 	DoneTodo(ctx context.Context, request DoneTodoRequestObject) (DoneTodoResponseObject, error)
 	// DropTodo Close a proposed, open or doing to-do as dropped, with its reason
@@ -100350,6 +100628,32 @@ func (sh *strictHandler) GetAccountLimits(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAccountLimitsResponseObject); ok {
 		if err := validResponse.VisitGetAccountLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndAccountUsageLimit operation middleware
+func (sh *strictHandler) EndAccountUsageLimit(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request EndAccountUsageLimitRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndAccountUsageLimit(ctx, request.(EndAccountUsageLimitRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndAccountUsageLimit")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndAccountUsageLimitResponseObject); ok {
+		if err := validResponse.VisitEndAccountUsageLimitResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
