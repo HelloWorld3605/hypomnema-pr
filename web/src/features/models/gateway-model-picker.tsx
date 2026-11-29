@@ -29,7 +29,8 @@ function matches(model: PickModel | undefined, title: string, query: string) {
 // logo, and a search that lists the others grouped by the provider that serves them first, as LiteLLM's key form
 // picks its models in a chip multiselect (create_key_button.tsx) and new-api's drawer its models
 // (api-keys-mutate-drawer.tsx); the groups and logos are those of 9router's picker (ModelSelectModal.js). The chips
-// and the list are the shadcn combobox's (components/ui/combobox.tsx).
+// and the list are the shadcn combobox's (components/ui/combobox.tsx). A hidden model is left out as 9router's picker
+// leaves out a disabled one (src/shared/utils/selectableModels.js:357-365).
 export function GatewayModelPicker({
   groups,
   chosen,
@@ -44,12 +45,15 @@ export function GatewayModelPicker({
   const anchor = useComboboxAnchor()
   const models = new Map(groups.flatMap((g) => g.models.map((m) => [m.id, m] as const)))
   const titles = new Map(groups.flatMap((g) => g.models.map((m) => [m.id, g.title] as const)))
-  const items = groups.map((g) => ({
-    value: g.title,
-    kind: g.kind,
-    items: g.models.map((m) => m.id),
-  }))
-  const total = models.size
+  // A model the owner hid (issue #1401) is not offered, unless the key has it already.
+  const items = groups
+    .map((g) => ({
+      value: g.title,
+      kind: g.kind,
+      items: g.models.filter((m) => !m.hidden || chosen.includes(m.id)).map((m) => m.id),
+    }))
+    .filter((g) => g.items.length > 0)
+  const total = items.reduce((n, g) => n + g.items.length, 0)
 
   return (
     <div className="flex flex-col gap-1.5">

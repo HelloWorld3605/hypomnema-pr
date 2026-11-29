@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { GatewayModel } from "@/api/generated/types.gen"
 
-import { EditGatewayModel } from "./gateway-models"
+import { EditGatewayModel } from "./provider-models"
 import { formOf, settingsOf, shortTokens, tokensHint } from "./gateway-models-state"
 
 afterEach(() => vi.restoreAllMocks())
@@ -14,6 +14,7 @@ afterEach(() => vi.restoreAllMocks())
 const sol = (): GatewayModel => ({
   name: "gpt-6.1-sol",
   targets: [{ provider: "codex-subscription", upstream_model: "gpt-6.1-sol" }],
+  hidden: false,
   updated_at: new Date().toISOString(),
   attributes: {
     context_window: { value: 272000, source: "set", models_dev: 1050000 },

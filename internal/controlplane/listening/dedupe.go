@@ -118,6 +118,12 @@ func merge(kept, later Item) Item {
 
 	kept.Direct = kept.Direct || later.Direct
 
+	// A Reddit thread's engagement is pending only while every Reddit copy of it is (last30days
+	// rerank._engagement_pending, lib/rerank.py:1228-1232).
+	if kept.Source == SourceReddit && later.Source == SourceReddit {
+		kept.scorePending = kept.scorePending && later.scorePending
+	}
+
 	if len(later.body) > len(kept.body) {
 		kept.body = later.body
 	}

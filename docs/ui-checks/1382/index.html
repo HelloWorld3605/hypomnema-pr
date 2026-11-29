@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Social listening without "items this week" (issue #1382)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 110rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+    @media (max-width: 64rem) { .screens { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Settings → Gateway → Social listening without "items this week" (issue #1382)</h1>
+    <p>Taken by <code>web/tests/listening.spec.ts</code> against a fake client API with made-up data, desktop (Desktop Chrome) and phone (Pixel 7), light and dark (<code>UI_CHECK</code>, <code>UI_THEME</code>). No reference counts a week's items and no decision used the count, so a card no longer says "N items this week" and the table has no "This week" column; nothing else changed.</p>
+
+    <section>
+      <h2>The page's cards: a card's facts are its last read and its last success, with no week's count</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-grid-desktop.png" alt="The page's cards: a card's facts are its last read and its last success, with no week's count, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-grid-phone.png" alt="The page's cards: a card's facts are its last read and its last success, with no week's count, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-grid-desktop.png" alt="The page's cards: a card's facts are its last read and its last success, with no week's count, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-grid-phone.png" alt="The page's cards: a card's facts are its last read and its last success, with no week's count, phone, dark">
+        </figure>
+      </div>
+    </section>
+    <section>
+      <h2>The table: no "This week" column</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-table-desktop.png" alt="The table: no "This week" column, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-table-phone.png" alt="The table: no "This week" column, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-table-desktop.png" alt="The table: no "This week" column, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-table-phone.png" alt="The table: no "This week" column, phone, dark">
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

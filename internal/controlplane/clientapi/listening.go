@@ -11,9 +11,8 @@ import (
 )
 
 // The Social listening page of Settings → Gateway (issue #1290): each source with its group, its switch, its
-// backends in order with their rests, its last success, its items this week and its last error with the one step
-// that fixes it (internal/controlplane/listening, health.go), as the Web search page lists its providers
-// (web_search.go). Only the owner sees and changes it, as the Muse page.
+// backends in order with their rests, its last success and its last error with the one step that fixes it
+// (internal/controlplane/listening, health.go), as the Web search page lists its providers (web_search.go). Only the owner sees and changes it, as the Muse page.
 
 // ListeningSettings is social listening's sources and what the owner sets of them.
 type ListeningSettings interface {
@@ -264,7 +263,7 @@ func (s *Server) listeningSources(ctx context.Context) (openapi.Listening, error
 	for _, st := range states {
 		src := openapi.ListeningSource{
 			Name: st.Name, Label: st.Label, Adds: st.Adds, On: st.On, Group: openapi.ListeningGroup(st.Group),
-			Regressed: st.Regressed, ItemsThisWeek: st.ItemsThisWeek, CheckedAt: timePtr(st.CheckedAt),
+			Regressed: st.Regressed, CheckedAt: timePtr(st.CheckedAt),
 			LastSuccessAt: timePtr(st.LastSuccess), LastError: toListeningFailure(st.LastError),
 			Backends: make([]openapi.ListeningBackend, 0, len(st.Backends)),
 		}

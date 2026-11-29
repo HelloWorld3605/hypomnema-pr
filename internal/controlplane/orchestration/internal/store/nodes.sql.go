@@ -57,7 +57,7 @@ func (q *Queries) ClaimAccountVerificationRetry(ctx context.Context, arg ClaimAc
 
 const clearAccountVerification = `-- name: ClearAccountVerification :execrows
 UPDATE accounts
-SET updated_at = ?1, verify_url = NULL, verify_message = NULL, verify_asked_at = NULL, verify_failures = 0,
+SET updated_at = ?1, freed_at = ?1, verify_url = NULL, verify_message = NULL, verify_asked_at = NULL, verify_failures = 0,
     verify_retry_at = NULL
 WHERE id = ?2 AND verify_login_version <= ?3 AND verify_asked_at IS NOT NULL
 `
@@ -68,13 +68,32 @@ type ClearAccountVerificationParams struct {
 	Version int64
 }
 
-// A call under the account succeeded: Google no longer asks.
+// A call under the account succeeded: Google no longer asks, and the rest it caused ends (freed_at, issue #1424).
 func (q *Queries) ClearAccountVerification(ctx context.Context, arg ClearAccountVerificationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, clearAccountVerification, arg.Now, arg.ID, arg.Version)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const conversationAnswered = `-- name: ConversationAnswered :one
+SELECT EXISTS (
+    SELECT 1 FROM dispatches d
+    WHERE d.conversation_id = ?1
+      AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+                   WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+           OR EXISTS (SELECT 1 FROM dispatch_usage du
+                      WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0)))
+`
+
+// Whether a model answered any request of a Conversation's Dispatches: a gateway request it did not refuse itself
+// (no_account), or tokens kept once the request rows were purged (issue #1424).
+func (q *Queries) ConversationAnswered(ctx context.Context, conversationID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, conversationAnswered, conversationID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const countAccountsFreeAfter = `-- name: CountAccountsFreeAfter :one
@@ -276,7 +295,7 @@ func (q *Queries) DeleteNode(ctx context.Context, arg DeleteNodeParams) (int64, 
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version FROM accounts WHERE id = ?1
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts WHERE id = ?1
 `
 
 func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
@@ -304,12 +323,16 @@ func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
 		&i.VerifyFailures,
 		&i.VerifyRetryAt,
 		&i.VerifyLoginVersion,
+		&i.FreedAt,
+		&i.OffCode,
+		&i.OffReason,
+		&i.OffAt,
 	)
 	return i, err
 }
 
 const getAccountByExternalID = `-- name: GetAccountByExternalID :one
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version FROM accounts
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts
 WHERE runtime = ?1 AND external_id = ?2 AND lower(coalesce(email, '')) = lower(?3)
 `
 
@@ -344,6 +367,10 @@ func (q *Queries) GetAccountByExternalID(ctx context.Context, arg GetAccountByEx
 		&i.VerifyFailures,
 		&i.VerifyRetryAt,
 		&i.VerifyLoginVersion,
+		&i.FreedAt,
+		&i.OffCode,
+		&i.OffReason,
+		&i.OffAt,
 	)
 	return i, err
 }
@@ -455,9 +482,9 @@ func (q *Queries) GetNodeToken(ctx context.Context, id string) (NodeToken, error
 }
 
 const insertAccount = `-- name: InsertAccount :exec
-INSERT INTO accounts (id, runtime, label, status, position, created_at, updated_at)
+INSERT INTO accounts (id, runtime, label, status, position, created_at, updated_at, freed_at)
 VALUES (?1, ?2, ?3, 'active',
-        (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = ?2), ?4, ?4)
+        (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = ?2), ?4, ?4, ?4)
 `
 
 type InsertAccountParams struct {
@@ -479,10 +506,10 @@ func (q *Queries) InsertAccount(ctx context.Context, arg InsertAccountParams) er
 
 const insertLoginAccount = `-- name: InsertLoginAccount :exec
 INSERT INTO accounts (id, runtime, label, status, position, external_id, email, plan, project, secret_ref,
-                      created_at, updated_at)
+                      created_at, updated_at, freed_at)
 VALUES (?1, ?2, ?3, 'active',
         (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = ?2),
-        ?4, ?5, ?6, ?7, ?8, ?9, ?9)
+        ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)
 `
 
 type InsertLoginAccountParams struct {
@@ -558,10 +585,10 @@ func (q *Queries) InsertNodeToken(ctx context.Context, arg InsertNodeTokenParams
 }
 
 const insertTokenAccount = `-- name: InsertTokenAccount :exec
-INSERT INTO accounts (id, runtime, label, status, position, secret_ref, created_at, updated_at)
+INSERT INTO accounts (id, runtime, label, status, position, secret_ref, created_at, updated_at, freed_at)
 VALUES (?1, ?2, ?3, 'active',
         (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = ?2),
-        ?4, ?5, ?5)
+        ?4, ?5, ?5, ?5)
 `
 
 type InsertTokenAccountParams struct {
@@ -617,7 +644,7 @@ func (q *Queries) ListAccountLabelsBySecretRef(ctx context.Context, secretRef sq
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version FROM accounts ORDER BY runtime, position, id
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts ORDER BY runtime, position, id
 `
 
 func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
@@ -651,7 +678,54 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 			&i.VerifyFailures,
 			&i.VerifyRetryAt,
 			&i.VerifyLoginVersion,
+			&i.FreedAt,
+			&i.OffCode,
+			&i.OffReason,
+			&i.OffAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountsOff = `-- name: ListAccountsOff :many
+SELECT id, label, off_at FROM accounts
+WHERE runtime = ?1 AND off_code IS NOT NULL
+  AND (id = ?2 OR (CAST(?3 AS TEXT) <> '' AND external_id = CAST(?3 AS TEXT)))
+ORDER BY position, id
+`
+
+type ListAccountsOffParams struct {
+	Runtime    string
+	ID         string
+	ExternalID string
+}
+
+type ListAccountsOffRow struct {
+	ID    string
+	Label string
+	OffAt sql.NullInt64
+}
+
+// The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
+func (q *Queries) ListAccountsOff(ctx context.Context, arg ListAccountsOffParams) ([]ListAccountsOffRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAccountsOff, arg.Runtime, arg.ID, arg.ExternalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountsOffRow{}
+	for rows.Next() {
+		var i ListAccountsOffRow
+		if err := rows.Scan(&i.ID, &i.Label, &i.OffAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -694,6 +768,43 @@ func (q *Queries) ListActiveCooldowns(ctx context.Context, now int64) ([]ListAct
 			&i.Reason,
 			&i.Code,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAnsweredGatewayModels = `-- name: ListAnsweredGatewayModels :many
+SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
+FROM dispatches d JOIN gateway_keys k ON k.dispatch_id = d.id JOIN gateway_usage u ON u.key_id = k.id
+WHERE d.created_at >= ?1 AND u.outcome = 'ok' AND d.model IS NOT NULL
+GROUP BY d.model
+`
+
+type ListAnsweredGatewayModelsRow struct {
+	Model      sql.NullString
+	AnsweredAt int64
+}
+
+// When a model last answered a request of a gateway Dispatch made since @since: a stale wait it answered after is
+// over for every Task (issue #1424).
+func (q *Queries) ListAnsweredGatewayModels(ctx context.Context, since int64) ([]ListAnsweredGatewayModelsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAnsweredGatewayModels, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAnsweredGatewayModelsRow{}
+	for rows.Next() {
+		var i ListAnsweredGatewayModelsRow
+		if err := rows.Scan(&i.Model, &i.AnsweredAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -826,11 +937,15 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 const listSchedulableTaskIDs = `-- name: ListSchedulableTaskIDs :many
 SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
 WHERE t.status = 'ready' AND r.status = 'open' AND t.cancel_requested_at IS NULL
-  AND (t.not_before IS NULL OR t.not_before <= CAST(?1 AS INTEGER))
+  AND (t.not_before IS NULL OR t.not_before <= CAST(?1 AS INTEGER)
+       OR (SELECT d.failure_class FROM dispatches d WHERE d.task_id = t.id
+           ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1) = 'rate_limited')
 ORDER BY r.created_at, r.id, t.position
 `
 
-// Ready Tasks of open Runs, oldest Run first, then by position.
+// Ready Tasks of open Runs, oldest Run first, then by position. A Task whose not_before a rate limit set (its last
+// Dispatch failed rate_limited) is listed while it waits: an account freed since, or an earlier entry of its chain,
+// may end the wait (issue #1424; scheduler.heldByNotBefore). A back-off after another failure is not.
 func (q *Queries) ListSchedulableTaskIDs(ctx context.Context, now int64) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listSchedulableTaskIDs, now)
 	if err != nil {
@@ -852,6 +967,70 @@ func (q *Queries) ListSchedulableTaskIDs(ctx context.Context, now int64) ([]stri
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUnansweredGatewayDispatches = `-- name: ListUnansweredGatewayDispatches :many
+SELECT d.model, CAST(max(d.created_at) AS INTEGER) AS created_at
+FROM dispatches d JOIN conversations c ON c.id = d.conversation_id
+WHERE d.status IN (/*SLICE:statuses*/?) AND c.account_ref = 'gateway' AND d.model IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id WHERE k.dispatch_id = d.id)
+GROUP BY d.model
+`
+
+type ListUnansweredGatewayDispatchesRow struct {
+	Model     sql.NullString
+	CreatedAt int64
+}
+
+// The models of the gateway's unsettled Dispatches that no request of has been answered yet, with when the latest
+// of them was made: a Task let past a stale wait asks alone (issue #1424).
+func (q *Queries) ListUnansweredGatewayDispatches(ctx context.Context, statuses []string) ([]ListUnansweredGatewayDispatchesRow, error) {
+	query := listUnansweredGatewayDispatches
+	var queryParams []interface{}
+	if len(statuses) > 0 {
+		for _, v := range statuses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:statuses*/?", strings.Repeat(",?", len(statuses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:statuses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnansweredGatewayDispatchesRow{}
+	for rows.Next() {
+		var i ListUnansweredGatewayDispatchesRow
+		if err := rows.Scan(&i.Model, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markAccountFreed = `-- name: MarkAccountFreed :exec
+UPDATE accounts SET freed_at = ?1 WHERE id = ?2
+`
+
+type MarkAccountFreedParams struct {
+	Now sql.NullInt64
+	ID  string
+}
+
+// The account may serve again from now: its rest ended early (issue #1438), which makes the waits stored before it
+// stale (freed_at, issue #1424).
+func (q *Queries) MarkAccountFreed(ctx context.Context, arg MarkAccountFreedParams) error {
+	_, err := q.db.ExecContext(ctx, markAccountFreed, arg.Now, arg.ID)
+	return err
 }
 
 const markNodeUnavailable = `-- name: MarkNodeUnavailable :exec
@@ -1045,7 +1224,8 @@ func (q *Queries) SetAccountIdentity(ctx context.Context, arg SetAccountIdentity
 }
 
 const setAccountLogin = `-- name: SetAccountLogin :execrows
-UPDATE accounts SET updated_at = ?1, email = ?2, plan = ?3, project = ?4 WHERE id = ?5
+UPDATE accounts SET updated_at = ?1, freed_at = ?1, email = ?2, plan = ?3, project = ?4
+WHERE id = ?5
 `
 
 type SetAccountLoginParams struct {
@@ -1056,6 +1236,7 @@ type SetAccountLoginParams struct {
 	ID      string
 }
 
+// A sign-in again: the account may serve again from now (freed_at, issue #1424).
 func (q *Queries) SetAccountLogin(ctx context.Context, arg SetAccountLoginParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setAccountLogin,
 		arg.Now,
@@ -1118,7 +1299,13 @@ func (q *Queries) SetAccountRefresh(ctx context.Context, arg SetAccountRefreshPa
 }
 
 const setAccountStatus = `-- name: SetAccountStatus :execrows
-UPDATE accounts SET updated_at = ?1, status = ?2 WHERE id = ?3
+UPDATE accounts
+SET updated_at = ?1, status = ?2,
+    freed_at = CASE WHEN ?2 = 'active' AND status <> 'active' THEN ?1 ELSE freed_at END,
+    off_code = CASE WHEN ?2 = 'active' THEN NULL ELSE off_code END,
+    off_reason = CASE WHEN ?2 = 'active' THEN NULL ELSE off_reason END,
+    off_at = CASE WHEN ?2 = 'active' THEN NULL ELSE off_at END
+WHERE id = ?3
 `
 
 type SetAccountStatusParams struct {
@@ -1127,6 +1314,8 @@ type SetAccountStatusParams struct {
 	ID     string
 }
 
+// The owner's switch. Turning an account on also ends what took it off for a cause only he ends (off_code, issue
+// #1414); turning it off keeps that. An account enabled again may serve again from now (freed_at, issue #1424).
 func (q *Queries) SetAccountStatus(ctx context.Context, arg SetAccountStatusParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setAccountStatus, arg.Now, arg.Status, arg.ID)
 	if err != nil {
@@ -1382,6 +1571,56 @@ func (q *Queries) SetVerificationLogin(ctx context.Context, arg SetVerificationL
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const takeWorkspaceOff = `-- name: TakeWorkspaceOff :many
+UPDATE accounts
+SET updated_at = ?1, status = 'disabled', off_code = ?2, off_reason = ?3, off_at = ?1
+WHERE runtime = ?4 AND off_code IS NULL
+  AND (id = ?5 OR (CAST(?6 AS TEXT) <> '' AND external_id = CAST(?6 AS TEXT)))
+RETURNING id
+`
+
+type TakeWorkspaceOffParams struct {
+	Now        int64
+	OffCode    sql.NullString
+	OffReason  sql.NullString
+	Runtime    string
+	ID         string
+	ExternalID string
+}
+
+// ChatGPT deactivated a workspace (issue #1414): every account of the runtime with the vendor's id, not already taken
+// off for a cause, is taken out of use with why, in one write, as sub2api stops every account of one
+// chatgpt_account_id at once (openai_team_linked_error.go). Those it took off are returned.
+func (q *Queries) TakeWorkspaceOff(ctx context.Context, arg TakeWorkspaceOffParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, takeWorkspaceOff,
+		arg.Now,
+		arg.OffCode,
+		arg.OffReason,
+		arg.Runtime,
+		arg.ID,
+		arg.ExternalID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const touchNode = `-- name: TouchNode :exec

@@ -27,7 +27,7 @@ import (
 func registered(t *testing.T, path string, gh *githubapptest.GitHub) *githubapp.App {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

@@ -63,6 +63,7 @@ func TestTheCoordinatorSkillHoldsEachReviewRuleOnce(t *testing.T) {
 		"Never restate it as a general property for the reviewer to hunt",
 		"a `make migration-fix` rename of the change's migrations or wording needs only a review of that diff",
 		"Do not restate the reviewer's rules in the spec",
+		"a new review Task of that head is refused. Send the review Task itself a follow-up instead",
 	} {
 		assert.Equal(t, 1, strings.Count(all, once), once)
 	}
@@ -75,6 +76,7 @@ func TestTheCoordinatorSkillHoldsEachReviewRuleOnce(t *testing.T) {
 		`"Size the review to the change. Round 1 …"`:                       "pstack's single verifier for a rebase",
 		`"The control plane posts the commit status ` + "`review`" + ` …"`: "agent-approval-check",
 		`"Do not restate the reviewer's rules in …"`:                       "references/handoffs.md:130-140",
+		`"When the author's answer leaves the pull request's head at …"`:   "queries/review_verdicts.sql",
 	} {
 		row := sourceRow(string(raw), rule)
 		assert.Contains(t, row, from, rule)

@@ -59,16 +59,6 @@ VALUES (@source, @backend, CAST(@now AS INTEGER), @code, @detail, CAST(@now AS I
 ON CONFLICT (source, backend) DO UPDATE SET last_error_at = excluded.last_error_at, last_code = excluded.last_code,
     last_detail = excluded.last_detail, updated_at = excluded.updated_at;
 
--- name: AddListeningItems :exec
-INSERT INTO listening_readings (source, day, items) VALUES (@source, @day, @items)
-ON CONFLICT (source, day) DO UPDATE SET items = items + excluded.items;
-
--- name: PruneListeningReadings :exec
-DELETE FROM listening_readings WHERE day < @before;
-
--- name: ListListeningReadings :many
-SELECT * FROM listening_readings WHERE day >= @since ORDER BY source, day DESC;
-
 -- A source's consent card agreed to (issue #1291): kept once, the first time, and the source switched on.
 -- name: ConsentListeningSource :exec
 INSERT INTO listening_sources (source, off, consented_at, updated_at) VALUES (@source, 0, CAST(@now AS INTEGER),

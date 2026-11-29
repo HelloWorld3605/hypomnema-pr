@@ -19,6 +19,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // A device whatsmeow no longer keeps, because WhatsApp logged it out while the control plane was stopped, opens
@@ -272,7 +273,7 @@ func TestAMirrorOfTheFirstVersionIsUpgraded(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "whatsapp.db")
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), schema)
 	require.NoError(t, err)
@@ -425,7 +426,7 @@ func TestAFileGivenUpBeforeIsAskedOfThePhone(t *testing.T) {
 
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "whatsapp.db")
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, schema+upgrades[0]+`
 		CREATE TABLE wa_version (version INTEGER NOT NULL); INSERT INTO wa_version VALUES (1);

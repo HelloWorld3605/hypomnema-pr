@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -183,11 +184,14 @@ func TestMigrationRemovesClaudesShortNames(t *testing.T) {
 	_, err = p.DownTo(ctx, 69)
 	require.NoError(t, err)
 
-	claude, err = s.Profiles().GetProvider(ctx, "claude-subscription")
-	require.NoError(t, err)
-	assert.Subset(t, claude.Models, []string{"opus", "sonnet", "haiku", "fable"})
-	assert.Contains(t, claude.Source,
-		"models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, opus, sonnet, haiku]\n")
+	// Read by hand: the store reads tables later migrations make (hidden_models, issue #1401).
+	var names, source string
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT group_concat(name) FROM models WHERE provider = 'claude-subscription'`).Scan(&names))
+	assert.Subset(t, strings.Split(names, ","), []string{"opus", "sonnet", "haiku", "fable"})
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT source FROM providers WHERE name = 'claude-subscription'`).Scan(&source))
+	assert.Contains(t, source, "models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, opus, sonnet, haiku]\n")
 }
 
 // Scenario (review of PR #1000, round 3): a version from before migration 00123, whose YAML still writes the old

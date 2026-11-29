@@ -653,6 +653,8 @@ sequenceDiagram
     `HYPOMNEMA_BROWSER_LANG`, else the control plane's locale (`C` gives `en-US`); the time zone
     `HYPOMNEMA_BROWSER_TIMEZONE`, else its `TZ`, passed to agent-browser as `TZ`. A sidecar that cannot attach is
     logged as `browser.identity_failed` and tried again at the next check; the browser still browses.
+    Each DevTools frame write has its own transport deadline, so one command's deadline can end its
+    reply wait without closing the shared socket (`cdp.go`, issue #1458).
   - Chrome is started by an agent's first call. A tab unused for 30 minutes is closed, and Chrome once it has had
     no tab for 5 minutes (T3 Code's rules); the sign-ins stay in the profile. Chrome found gone is started again,
     and the tabs it held are not used again. A Chrome left by an earlier control plane is closed at the first call.
@@ -2570,8 +2572,13 @@ flowchart LR
   at the head commit, a trigger that documented use with the default configuration reaches, and a break of the
   spec's intent, the rest listed as follow-ups; from a second round, only what the diff since the reviewed head
   adds may newly block; it runs the checks that touch the diff, answers CodeRabbit's Critical and Major findings,
-  and starts its summary with `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`,
-  `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
+  passes a pull request only when its body's Verification section says what was run and seen and is enough for
+  the diff (a fix's test red on the base and green with it, or why no cheap test reaches the bug and the closest
+  check; a UI change's desktop and phone screenshots), else
+  reports a blocking P1 `evidence missing` (issue #1280; workers are asked for the section in
+  `internal/node/runner/prompt.go`, and `.github/pull_request_template.md` has it), and starts its summary with
+  `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`, never enough for a change of
+  behavior, `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
   checks, then an `Execution` list; `blocked` when it could not run what the verdict needs (`review_stall` shows it as `unknown`). The coordinator's `review`
   reference links to it and keeps only what the coordinator does; its sources are in `docs/role-routing.md`. No
   migration seeds it: a reviewer gets it when the owner applies the file.
@@ -4631,11 +4638,26 @@ capabilities do not exist yet.
     (at most 2 hours), never a shorter `Retry-After`, since nothing changes until the owner signs in again or pays
     (issue #1335; OpenClaw's billing off-time; the same for an image model's rest and an Antigravity model's wait on
     a spent credits balance), and the Models page's account card
-    says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or "Add credits"; 2 minutes after
-    another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
+    says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or, only when a code or the words say
+    credits or a balance are spent, "Add credits" (else "Payment or workspace problem"; a Codex billing code is kept
+    before its words, issue #1414); 2 minutes after another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
     Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
     wait, or the `Retry-After` it names, never the window's reset that every answer carries.
+  - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
+    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
+    not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
+    call takes every Codex account with that `external_id` out of use in one write (`orchestration.TakeWorkspaceOff`:
+    status `disabled`, `accounts.off_code`, `off_reason` (code and short message, secrets removed) and `off_at`),
+    as sub2api stops every account of one `chatgpt_account_id`. Accounts of other workspaces do not change. Only the
+    owner's enable turns one on, clearing those columns; no timer, limits read, sign-in refresh, new sign-in or limit
+    reset does, the limits of such an account are not read (its last reading is given, `unavailable:
+    workspace_deactivated`), a limit reset is refused (409), and `POST /accounts/{id}/workspace-check` ("Check
+    again") makes one limits call and shows its answer, turning nothing on. The owner gets one open Inbox item of
+    the new source kind `account` (`inboxstore.TellAccount`, keyed by the workspace and the first `off_at` still
+    off, so failures at the same time make one) naming the accounts and the gateway keys that used them in the last
+    7 days. The Models page shows the workspace's accounts as one group, "Workspace deactivated by OpenAI", with no
+    "Add credits" or reset button, their old limits marked with when they were read.
   - Why an account rests is one closed set for every adapter (issue #1305, `modelgateway/cooling_code.go`):
     `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
     spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the
@@ -4910,6 +4932,15 @@ capabilities do not exist yet.
   reset and shows the model and reset time as the wait reason. A Codex `response.failed` usage limit also cools
   the account and records the same fact if no account is free, before the unchanged event reaches the client.
   Without a gateway fact, the Task uses the existing rate-limit cooldown before retrying the same entry.
+  A stored wait (that fact, the Dispatch's `resets_at`, and the Task's `not_before` a rate limit set; not a back-off
+  after another failure) holds a Task only while no account of the model's runtime became able to serve after it
+  was found (issue #1424): `accounts.freed_at` is set when an account is added, signed in again, enabled, or its
+  verification rest ends or the owner ends its used-up limit early (`EndUsageCooldown`, issue #1438), and placement (`placement.freedSince`) ignores a wait found before it when that account
+  is active, kept on the control plane, not resting and not waiting to be verified. One Task of the model goes at a
+  time while a Dispatch made since has no answer in `gateway_usage`; a model's answer lets the rest go, and the
+  gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free
+  entry, in the same worktree, when its open Conversation got no answer but the gateway's own `no_account`, it has
+  no approved service request, and the owner gave it no runtime or model.
 - Each request served is one row of `gateway_usage`: the key, the model, the target of the last attempt, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
@@ -5455,7 +5486,7 @@ writes no prose (last30days SKILL.md LAW 7).
     on its terms: its robots.txt allows only `/`, and its user agreement limits automated collection and commercial
     reuse without written leave (review of PR #1321). Both are asked as a whole desktop browser (Chinese `Accept-Language`, the site's page as `Referer`): Toutiao's
     `so.toutiao.com/search` information channel, the JSON cards its page embeds (title, source, publish time, reads,
-    comments, likes), up to 3 pages, a page shell asked again up to 3 times 0.8 s × try apart, its verify page
+    comments, likes), 1, 2 or 3 pages by the plan's depth (quick, standard, deep), a page shell asked again up to 3 times 0.8 s × try apart, its verify page
     `refused` (by the address's path or host, never a keyword), then the hot board's entries naming the topic
     (undated), read even when the search failed, that failure kept beside them; Bilibili as a visitor (`buvid3`/`buvid4` from
     `finger/spi`), the WBI-signed video search (keys from `nav`, kept 6 hours) with the window as
@@ -5465,8 +5496,10 @@ writes no prose (last30days SKILL.md LAW 7).
     results makes the read partial. Neither has an engagement score (no reference gives one an absolute scale).
   - `careers` (`careers_page`, `careers.go`, `signals.go`): the web search `<company> careers jobs`, its first careers
     address read, its roles from the schema.org JobPosting of the page or of the role pages it links on its own site;
-    an item's `signals` mark a role out of character (`founding`, `leadership`, `specialized`, `new-geo`; a place is
-    its city folded, so "Hà Nội", "Ha Noi" and "Hanoi" are one). A role page not read makes the read partial.
+    a careers address and a role link are known by last30days' English words only; a role is kept whatever its
+    date (an open role is current, last30days `normalize.py:142-148`); an item's `signals` mark a role out of
+    character (`founding`, `leadership`, `specialized`, `new-geo`, with last30days' English terms; a place is its city
+    folded, so "Hà Nội", "Ha Noi" and "Hanoi" are one). A role page not read makes the read partial.
   - The Vietnamese forums (Voz, Tinhte, Otofun) are no sources of their own: their threads come through `web`, and
     the social-listening skill and the tool's text ask for a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or
     `site:otofun.net.vn` when forum opinion matters (issue #1373; they were sources with a thread reader from #1289
@@ -5523,7 +5556,7 @@ writes no prose (last30days SKILL.md LAW 7).
 - Items: id (a hash of source and native id), source, `seen_in`, backend, native id, address, title, author,
   `quote_from` and `check` for a post Muse found,
   container (subreddit, site), date with its confidence (`high` for the source's own date in the window, `low`
-  without one; an item dated outside the window, compared by day, is dropped), text (400 characters), engagement and its 0-100 score
+  without one; an item dated outside the window, compared by day, is dropped, a careers role excepted), text (400 characters), engagement and its 0-100 score
   on the source's log scale (Reddit's only; a web page has none), parent, the subqueries that found it, fetch time,
   score and cluster. Duplicates are folded: (source, native id), then the normalized address across sources (a
   Reddit thread by its id), then text within a source at Jaccard 0.7. Ranking: each stream ordered by relevance,
@@ -5532,10 +5565,15 @@ writes no prose (last30days SKILL.md LAW 7).
   whichever step scored it), at most 3 items an author; the best of the depth's pool are answered and the rest counted
   (`omitted`). An address keeps its encoded path and query, so two queries stay two. Each item says what scored it,
   `provenance` `llm` (with the model's `reason`) or `fallback`.
-- Clusters: greedy, an item joining the first cluster whose leader is alike at 0.20 or more, comparing words and
-  character 3-grams in NFKC with the topic's words taken out; up to 3 representatives by MMR; tagged `single-source`,
-  or `thin-evidence` when the best score is under 55. The threshold and the lexical comparison were chosen by a
-  test on Vietnamese posts (`listening/cluster_test.go`).
+- Clusters: greedy, an item joining the first cluster whose leader is alike at 0.40 or more (last30days-skill-cn's
+  threshold, measured on six real Vietnamese searches in issue #1382), comparing words and character 3-grams in NFKC
+  with the topic's phrase and words taken out; a Chinese, Japanese or Korean run is cut into character bigrams and
+  Chinese function words are stopwords (last30days `cjk.py`); up to 3 representatives by MMR; tagged
+  `thin-evidence` when a reviewed cluster failed its audit (whatever its sources), else `single-source`, else
+  `thin-evidence` when the best score is under 55.
+  Relevance is last30days' `token_overlap_relevance`: coverage, informative-word coverage, precision and phrase bonus,
+  a match on generic words only kept under 0.1. A Reddit post Arctic Shift archived under 36 hours ago has unknown
+  engagement, scored as the average of the final score's other signals.
 - Muse as a source (issue #1292): Facebook (groups and Pages), Instagram and Threads are read by asking the Muse
   pool above, as `listen_search` (its agent in `muse.db`), when its tools are on; a control plane without Muse says
   `broken`. The question is a fixed template: public posts of the platform in the window, the search as a JSON
@@ -5593,12 +5631,12 @@ writes no prose (last30days SKILL.md LAW 7).
   with its reason (OpinionLens filters its sentiment rows so; last30days keeps the valid scores). (2) A second call
   reviews the code's clusters as a plan (radar's clustering contract): merge, split, every item assigned once with
   `fit` core, supporting or counter and a reason; a plan naming an unknown item, one twice, leaving one out, or with
-  a bad fit, reason or title (one holding a number none of its items says, numbers compared whole: `1,5` is not a 1 and a 5) is refused whole and the code's clusters
+  a bad fit, reason or title (empty, too long, Markdown or a URL) is refused whole and the code's clusters
   stand. Each reviewed cluster carries its `audit` (3 members, 2 authors, 1 direct source, 2 core; an item is
-  `direct` when read from the source's own record or in full, not a search card); a failed one is capped at 54, so
-  thin evidence, keeping `uncapped_score`; the audit is made again after the full read, a title checked again on the
+  `direct` when read from the source's own record or in full, not a search card); a failed one has its evidence
+  confidence capped, so it is tagged thin evidence, while its rank keeps its score (radar `scoring-contract.md:32`); the audit is made again after the full read, a title checked again on the
   members left (one that lost its number gives way to the best member's title), and none passing is reported as
-  "nothing solid". The same set given the same way reuses its kept plan, checked again. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
+  "nothing solid". The cluster review is asked each search; no plan is kept. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
   a Reddit thread as the source gave it (one only a search showed, from Arctic Shift's `/api/posts/ids`, with its
   own title and date; when that fails the thread was not read and stays a search card, never direct and with no quote checked on
   its snippet) with its 10 top comments by score from Arctic Shift's keyless `/api/comments/tree`, each cut at 20,000
@@ -5619,10 +5657,10 @@ writes no prose (last30days SKILL.md LAW 7).
   models (obsei) and Claude models (Claude Opus 5.5 refuses any sampling parameter, Anthropic's migration guide). On no model, a failed call or an answer that is not what was asked, the code's ranking and
   clusters stand. The answer's `pass` says, per step (`rerank`, `clusters`, `read`), `model`, `fallback` with its
   reason or `off`, the model, calls, items from the cache, tokens (absent when a call did not count them) and
-  seconds. Scores, readings and cluster plans are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
+  seconds. Scores and readings are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
   its text, the question, the prompt's version and the model; a reading by everything the model was given for the item
   (title and fields with the text read, read again each search), so a changed page or title is read again, and a
-  failed ask falls back for the items asked only, the kept readings of the others standing; a plan by the whole payload. A judgment the model did not validly
+  failed ask falls back for the items asked only, the kept readings of the others standing. A judgment the model did not validly
   give is not kept, so the next search asks for it again.
   `go test ./internal/controlplane/listening -run LiveSemantic` with `HYPOMNEMA_LISTENING_MODEL_URL` and
   `HYPOMNEMA_LISTENING_MODEL_KEY` measures it on the Vietnamese fixtures.
@@ -5643,7 +5681,7 @@ writes no prose (last30days SKILL.md LAW 7).
   has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
   equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
   shows its backends in the order a search tries them, each ready or resting until when and its last answer, moved
-  up or down; its last success, its items this week (real searches, before duplicates are removed), its last error
+  up or down; its last success (no count of a week's items since issue #1382), its last error
   with its fix (kept after it works again, marked as before), "Regressed" when the reading right before the latest
   passed and the latest fails, whatever the time between (Agent-Reach `regressed()`), a link to the Settings page of
   its accounts for a source that has one, and its switch. An off source keeps its last values. A broken card wears postiz's "!" and
@@ -5656,8 +5694,8 @@ writes no prose (last30days SKILL.md LAW 7).
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
   answered as coverage `off` with none of its items, and no reading of it is kept.
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
-  success and last error (`listening_sources`), each backend's last answer (`listening_backends`), and per UTC day
-  the items real searches read (`listening_readings`, 7 days). API, only the owner's: `GET /gateway/listening`,
+  success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
+  counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
   (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn; a source whose
@@ -8015,7 +8053,12 @@ Node (`internal/node`):
   - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
     one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
     replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
-    Appearance has a Color mode radio group with a note explaining System (issue #1453, after OpenClaw,
+    Appearance holds its three settings in one card, Color mode, Chat width and Chat background (issue #1457, after
+    Onyx's Appearance card). Color mode and Chat width are rows with the control on the right of the text, and under
+    it when the card is narrower than 28rem, as on a phone; Chat background has its title above the images.
+    Appearance has a Color mode radio group, drawn as a compact segmented group whose radio circles are hidden and
+    whose chosen choice is raised with an outline (after OpenClaw's `SettingsSegmented`), each choice at least 44px
+    high on a phone, with a note explaining System (issue #1453, after OpenClaw,
     MemoryOS and Onyx). Each choice has a Lucide icon before its name, Monitor for System, Sun for Light and Moon
     for Dark (`appearance-section.tsx`): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
@@ -8061,19 +8104,42 @@ Node (`internal/node`):
   - `/settings/models` (under Gateway, [issue #199](https://github.com/kl3inIT/hypomnema/issues/199), step 1;
     [research](docs/research/2026-11-12-model-gateway-pages.md)) shows where models come from
     (`web/src/features/models/`).
-    - A subscription (a provider of kind `claude_subscription`, `codex_subscription` or
-      `antigravity_subscription`) is a card with the accounts of its runtime as rows, in the order the gateway tries
-      them, after 9router's provider page, OpenClaw's model providers and Orca's accounts pane. A row shows the
-      account's label, e-mail and plan, whether it was signed in on the control plane or on a machine, and the one
-      thing wrong with it: off, needing a sign-in, or resting until a time.
-    - A switch takes an account out of use and puts it back; the card's switch does so for all its accounts at
-      once, as 9router's card toggle. An account signed in on the control plane can be removed, after a
-      confirmation. Signing in, the order, the limits and the routes are not changed here yet.
-    - A provider reached with a key shows its address and where its key is kept.
-    - The gateway's models (issue #367) are rows under "Gateway models": each with where it is served from, its
-      context window, largest output, inputs, reasoning with its effort levels and its price, a value the model
-      sets marked "set". "Edit" opens a dialog that sets them (`PUT /gateway/models/{model}/attributes`); an empty
-      field shows models.dev's value and takes it.
+    - Each provider, a subscription (Claude, Codex, Antigravity, OpenCode Go, OpenCode Zen) under "Subscriptions"
+      or one reached with a key under "API providers", is one row, closed by default (issue #1401, after OpenClaw's
+      `ProviderRow`). Closed, it shows its mark, its name, its one account's label or how many accounts it has (a
+      key provider: where its key is kept), how many models, with how many of them are hidden, and one status
+      (Serving, Resting, Off, No account, Needs sign-in, Needs verification). A row starts open when an account in
+      use needs the owner to fix its credential (a sign-in refused or missing, Google's verification, a key
+      refused); a rest that ends by itself does not open it, a click always wins, and a row opened for a fix stays
+      open once fixed until the owner closes it. Its detail is mounted only while open, so a closed row reads no
+      limits.
+    - Open, a subscription's row shows its accounts first, in the order the gateway tries them (after 9router's
+      provider page, OpenClaw's model providers and Orca's accounts pane): each with its label, e-mail and plan,
+      whether it was signed in on the control plane or on a machine, and the one thing wrong with it: off, needing
+      a sign-in, or resting until a time. A switch takes an account out of use and puts it back; the row's own
+      switch does so for all its accounts at once, as 9router's card toggle. An account signed in on the control
+      plane can be removed, after a confirmation. A key provider's row shows its address and where its key is kept.
+    - Then come its models, each listed once on the page: first those made in the gateway's table whose first
+      target is this provider (marked "custom", with their whole route, as 9router lists custom models first),
+      then the vendor's in its order, the hidden ones last, dimmed, under "Hidden from the pickers" (t3code's
+      `ProviderModelsSection`). Each shows the name a client calls it and what the gateway tells a client of it
+      (issue #367): its context window, largest output, inputs, reasoning with its effort levels and its price, a
+      value the model sets marked "set". A table model has "Edit", a dialog that sets them
+      (`PUT /gateway/models/{model}/attributes`, an empty field takes models.dev's value), and no hide; a vendor's
+      model has a switch that hides it from the pickers and shows it again. More than eight models get a filter.
+      The section "Gateway models" listed the subscriptions' models a second time until issue #1401.
+    - Hiding a model (issue #1401): `PUT /providers/{name}/hidden-models/{model}` hides one of a provider's models
+      and `DELETE` shows it again, the owner's only; each answers the provider. The names are kept per provider in
+      `hidden_models`, apart from the provider's YAML and its `models` rows, as 9router's disabled models are, so
+      reading the vendor's list again (`AddProviderModels`, `SetProviderModels`) or applying the provider's YAML
+      does not bring a model back; deleting the provider removes them. `GET /providers` gives each provider's
+      `hidden_models`, and `GET /models` and `GET /gateway/models` mark each model `hidden` without leaving it out,
+      since profile, Bot and key checks and pi's `models.json` read the whole list. The gateway's `GET /v1/models`
+      (`ModelsFor`, also the Codex catalog and Connect a tool's files) leaves a hidden model out; a name made in the
+      gateway's table is never hidden. Routing reads none of this: a request that names a hidden model is served,
+      so the keys, Bots and profiles that use it keep working. The web pickers (a profile's and a Bot's model and
+      fallbacks, the chat's model, meetings' notes model, a gateway key's models) leave a hidden model out unless it
+      is the one already chosen.
     - The client API behind it: `GET /accounts` gives each account's e-mail, plan and the state of its sign-in
       (`sign_in`: `active`, `login_required`, `no_tokens`; absent for an account signed in on a node);
       `POST /accounts/{id}/enable` and `/disable` and `DELETE /accounts/{id}` are the owner's;
@@ -8095,7 +8161,7 @@ Node (`internal/node`):
       a confirmation; `POST /accounts/{id}/limits/reset` `{request_id, grant_id}` is the owner's and
       answers the limits after it, 409 when the vendor refuses. The request's id is the page's, one a dialog,
       so a retry uses no second reset.
-    - Signing in and the order (step 2 of the issue): "Add account" on a subscription's card and "Sign in again"
+    - Signing in and the order (step 2 of the issue): "Add account" in a subscription's open row and "Sign in again"
       on an account open a dialog with the two sign-ins `accounts login` has, after 9router's dialog on a remote
       host and CLIProxyAPI's management API. `POST /account-sign-ins` begins one at the vendor and answers with a
       link, and either `paste` (the owner pastes the address the browser ends on) or a `user_code` to enter at

@@ -454,6 +454,8 @@ export function nextAfter(keys: readonly string[], key: string): string | undefi
 // The sources the filter offers (issue #1093, section 5): where a to-do came from, as the owner names it. A mail
 // and a meeting have their own source kinds (issue #1105); an item a Routine's run found before them is named by its
 // reference. Telegram is a source of the chats the secretary reads (issue #1184) and of an item's (issue #1410).
+// An item about the owner's subscription accounts, such as a deactivated workspace, is the control plane's own (issue
+// #1414).
 export type Source =
   | "zalo"
   | "whatsapp"
@@ -462,6 +464,7 @@ export type Source =
   | "gmail"
   | "meeting"
   | "github"
+  | "account"
   | "chat"
   | "hand"
   | "routine"
@@ -474,6 +477,7 @@ export const sourceNames: Record<Source, string> = {
   gmail: "Gmail",
   meeting: "Meeting",
   github: "GitHub",
+  account: "Accounts",
   chat: "Chat",
   hand: "Added by you",
   routine: "Routine",
@@ -501,6 +505,7 @@ const sourceOfKind: Record<TodoSourceKind, Source> = {
   gmail: "gmail",
   meeting: "meeting",
   github: "github",
+  account: "account",
 }
 
 export function sourceOf(row: Row): Source {

@@ -120,9 +120,9 @@ WHERE d.status IN (sqlc.slice(statuses))
 GROUP BY 1;
 
 -- name: InsertAccount :exec
-INSERT INTO accounts (id, runtime, label, status, position, created_at, updated_at)
+INSERT INTO accounts (id, runtime, label, status, position, created_at, updated_at, freed_at)
 VALUES (@id, @runtime, @label, 'active',
-        (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = @runtime), @now, @now);
+        (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = @runtime), @now, @now, @now);
 
 -- name: GetAccount :one
 SELECT * FROM accounts WHERE id = @id;
@@ -136,16 +136,18 @@ WHERE runtime = @runtime AND external_id = @external_id AND lower(coalesce(email
 
 -- name: InsertLoginAccount :exec
 INSERT INTO accounts (id, runtime, label, status, position, external_id, email, plan, project, secret_ref,
-                      created_at, updated_at)
+                      created_at, updated_at, freed_at)
 VALUES (@id, @runtime, @label, 'active',
         (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = @runtime),
-        @external_id, @email, @plan, @project, @secret_ref, @now, @now);
+        @external_id, @email, @plan, @project, @secret_ref, @now, @now, @now);
 
 -- name: SetAccountIdentity :execrows
 UPDATE accounts SET updated_at = @now, email = @email, plan = @plan WHERE id = @id;
 
 -- name: SetAccountLogin :execrows
-UPDATE accounts SET updated_at = @now, email = @email, plan = @plan, project = @project WHERE id = @id;
+-- A sign-in again: the account may serve again from now (freed_at, issue #1424).
+UPDATE accounts SET updated_at = @now, freed_at = @now, email = @email, plan = @plan, project = @project
+WHERE id = @id;
 
 -- name: SetVerificationLogin :execrows
 UPDATE accounts
@@ -166,9 +168,9 @@ SET updated_at = @now, verify_url = @verify_url, verify_message = @verify_messag
 WHERE id = @id AND verify_login_version <= @version;
 
 -- name: ClearAccountVerification :execrows
--- A call under the account succeeded: Google no longer asks.
+-- A call under the account succeeded: Google no longer asks, and the rest it caused ends (freed_at, issue #1424).
 UPDATE accounts
-SET updated_at = @now, verify_url = NULL, verify_message = NULL, verify_asked_at = NULL, verify_failures = 0,
+SET updated_at = @now, freed_at = @now, verify_url = NULL, verify_message = NULL, verify_asked_at = NULL, verify_failures = 0,
     verify_retry_at = NULL
 WHERE id = @id AND verify_login_version <= @version AND verify_asked_at IS NOT NULL;
 
@@ -192,17 +194,42 @@ DELETE FROM accounts WHERE id = @id AND secret_ref IS NOT NULL;
 SELECT runtime, label FROM accounts WHERE secret_ref = @secret_ref ORDER BY runtime, label;
 
 -- name: SetAccountStatus :execrows
-UPDATE accounts SET updated_at = @now, status = @status WHERE id = @id;
+-- The owner's switch. Turning an account on also ends what took it off for a cause only he ends (off_code, issue
+-- #1414); turning it off keeps that. An account enabled again may serve again from now (freed_at, issue #1424).
+UPDATE accounts
+SET updated_at = @now, status = @status,
+    freed_at = CASE WHEN @status = 'active' AND status <> 'active' THEN @now ELSE freed_at END,
+    off_code = CASE WHEN @status = 'active' THEN NULL ELSE off_code END,
+    off_reason = CASE WHEN @status = 'active' THEN NULL ELSE off_reason END,
+    off_at = CASE WHEN @status = 'active' THEN NULL ELSE off_at END
+WHERE id = @id;
+
+-- name: TakeWorkspaceOff :many
+-- ChatGPT deactivated a workspace (issue #1414): every account of the runtime with the vendor's id, not already taken
+-- off for a cause, is taken out of use with why, in one write, as sub2api stops every account of one
+-- chatgpt_account_id at once (openai_team_linked_error.go). Those it took off are returned.
+UPDATE accounts
+SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @off_reason, off_at = @now
+WHERE runtime = @runtime AND off_code IS NULL
+  AND (id = @id OR (CAST(@external_id AS TEXT) <> '' AND external_id = CAST(@external_id AS TEXT)))
+RETURNING id;
+
+-- name: ListAccountsOff :many
+-- The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
+SELECT id, label, off_at FROM accounts
+WHERE runtime = @runtime AND off_code IS NOT NULL
+  AND (id = @id OR (CAST(@external_id AS TEXT) <> '' AND external_id = CAST(@external_id AS TEXT)))
+ORDER BY position, id;
 
 -- name: SetAccountPosition :execrows
 UPDATE accounts SET updated_at = @now, position = @position WHERE id = @id;
 
 -- name: InsertTokenAccount :exec
 -- An account whose pasted token the control plane keeps for the gateway (issues #150, #381).
-INSERT INTO accounts (id, runtime, label, status, position, secret_ref, created_at, updated_at)
+INSERT INTO accounts (id, runtime, label, status, position, secret_ref, created_at, updated_at, freed_at)
 VALUES (@id, @runtime, @label, 'active',
         (SELECT coalesce(max(position), 0) + 1 FROM accounts WHERE runtime = @runtime),
-        @secret_ref, @now, @now);
+        @secret_ref, @now, @now, @now);
 
 -- name: CountAccountsFreeAfter :one
 -- Active accounts of a runtime that a worker can run under, with no cooldown lasting past @after.
@@ -216,10 +243,14 @@ WHERE a.runtime = @runtime AND a.status = 'active' AND a.secret_ref IS NULL
 SELECT runtime, account_ref, until, reason, code FROM account_cooldowns WHERE until > @now;
 
 -- name: ListSchedulableTaskIDs :many
--- Ready Tasks of open Runs, oldest Run first, then by position.
+-- Ready Tasks of open Runs, oldest Run first, then by position. A Task whose not_before a rate limit set (its last
+-- Dispatch failed rate_limited) is listed while it waits: an account freed since, or an earlier entry of its chain,
+-- may end the wait (issue #1424; scheduler.heldByNotBefore). A back-off after another failure is not.
 SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
 WHERE t.status = 'ready' AND r.status = 'open' AND t.cancel_requested_at IS NULL
-  AND (t.not_before IS NULL OR t.not_before <= CAST(@now AS INTEGER))
+  AND (t.not_before IS NULL OR t.not_before <= CAST(@now AS INTEGER)
+       OR (SELECT d.failure_class FROM dispatches d WHERE d.task_id = t.id
+           ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1) = 'rate_limited')
 ORDER BY r.created_at, r.id, t.position;
 
 -- name: CountTaskEscalationsSince :one
@@ -229,3 +260,36 @@ WHERE task_id = @task_id AND kind = 'escalation' AND json_extract(payload, '$.ki
 
 -- name: RenameNode :execrows
 UPDATE nodes SET updated_at = @now, name = @name WHERE id = @id AND status <> 'deleted';
+
+-- name: ListUnansweredGatewayDispatches :many
+-- The models of the gateway's unsettled Dispatches that no request of has been answered yet, with when the latest
+-- of them was made: a Task let past a stale wait asks alone (issue #1424).
+SELECT d.model, CAST(max(d.created_at) AS INTEGER) AS created_at
+FROM dispatches d JOIN conversations c ON c.id = d.conversation_id
+WHERE d.status IN (sqlc.slice(statuses)) AND c.account_ref = 'gateway' AND d.model IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id WHERE k.dispatch_id = d.id)
+GROUP BY d.model;
+
+-- name: ConversationAnswered :one
+-- Whether a model answered any request of a Conversation's Dispatches: a gateway request it did not refuse itself
+-- (no_account), or tokens kept once the request rows were purged (issue #1424).
+SELECT EXISTS (
+    SELECT 1 FROM dispatches d
+    WHERE d.conversation_id = @conversation_id
+      AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+                   WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+           OR EXISTS (SELECT 1 FROM dispatch_usage du
+                      WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0)));
+
+-- name: ListAnsweredGatewayModels :many
+-- When a model last answered a request of a gateway Dispatch made since @since: a stale wait it answered after is
+-- over for every Task (issue #1424).
+SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
+FROM dispatches d JOIN gateway_keys k ON k.dispatch_id = d.id JOIN gateway_usage u ON u.key_id = k.id
+WHERE d.created_at >= @since AND u.outcome = 'ok' AND d.model IS NOT NULL
+GROUP BY d.model;
+
+-- name: MarkAccountFreed :exec
+-- The account may serve again from now: its rest ended early (issue #1438), which makes the waits stored before it
+-- stale (freed_at, issue #1424).
+UPDATE accounts SET freed_at = @now WHERE id = @id;

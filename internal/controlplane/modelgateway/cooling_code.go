@@ -35,6 +35,11 @@ const (
 	CoolingOverloaded CoolingCode = "overloaded"
 	// CoolingUnknown is a failure that says none of the above.
 	CoolingUnknown CoolingCode = "unknown"
+	// CoolingWorkspaceDeactivated is ChatGPT's refusal of an account whose workspace was deactivated (issue #1414):
+	// no rest, the workspace's accounts are taken out of use until the owner turns them on again (sub2api,
+	// backend/internal/service/ratelimit_service.go:557-563). It is never a cooldown's code, so it is not among
+	// CoolingCodes.
+	CoolingWorkspaceDeactivated CoolingCode = "workspace_deactivated"
 )
 
 // CoolingCodes are every code, for the stores and the API that keep them.
@@ -70,7 +75,10 @@ var (
 		// Google's quota used up (omp rate-limit.ts:210-211, isUsageLimitOutcome :277).
 		"quota_exhausted": true,
 	}
-	authCodes = map[string]bool{
+	// workspaceCodes is ChatGPT's code for a deactivated workspace (openai/codex#19756), read by sub2api apart from
+	// other 402s (ratelimit_service.go:557-563; issue #1414).
+	workspaceCodes = map[string]bool{"deactivated_workspace": true}
+	authCodes      = map[string]bool{
 		"authentication_error": true, "permission_error": true, "permission_denied": true, "api_key_invalid": true,
 	}
 	serverCodes = map[string]bool{
@@ -186,6 +194,9 @@ func classifyFailure(status int, codes []string, text string) CoolingCode {
 		// A refusal for the provider's safety policy reads unknown whatever its status, by its words alone too, so it
 		// moves on to no other account, target or Bot fallback (issue #1413).
 		return CoolingUnknown
+	case has(workspaceCodes):
+		// A deactivated workspace, by its exact code alone, before the 402 that carries it (issue #1414, row 2).
+		return CoolingWorkspaceDeactivated
 	case status == http.StatusPaymentRequired:
 		return CoolingBilling
 	// The provider's structured code.

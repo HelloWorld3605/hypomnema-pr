@@ -225,7 +225,9 @@ type resolved struct {
 	chain        []profilestore.RoleEntry
 	chainIndex   int
 	gatewayUntil int64
-	gatewayRoute string
+	// gatewayObserved is when the rate-limited Dispatch whose reset gatewayUntil is settled (issue #1424).
+	gatewayObserved int64
+	gatewayRoute    string
 }
 
 func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, error) {
@@ -256,7 +258,7 @@ func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, 
 		r, err := resolveRoleEntry(ctx, q, version, task, chain, int(last.ChainEntry.Int64)-1)
 		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
 		if FailureClass(last.FailureClass.String) == FailureRateLimited {
-			r.gatewayUntil = last.ResetsAt.Int64
+			r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
 		}
 		return r, err
 	case v.Runtime == profilestore.RoleRuntime && last.ProfileVersionID.Valid:

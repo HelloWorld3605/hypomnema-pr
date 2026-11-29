@@ -51,7 +51,6 @@ function tiktok(): ListeningSource {
     on: false,
     group: "could_be_on",
     regressed: false,
-    items_this_week: 0,
     signed: { consent: tiktokConsent, sign_in_url: "https://www.tiktok.com/login" },
     backends: [
       { name: "web_api", opt_in: false, state: "ready" },
@@ -69,7 +68,6 @@ function start(): Listening {
     on: false,
     group: "could_be_on",
     regressed: false,
-    items_this_week: 0,
     signed: { consent: xConsent, sign_in_url: "https://x.com/i/flow/login" },
     backends: [
       { name: "graphql", opt_in: false, state: "ready" },
@@ -85,7 +83,6 @@ function start(): Listening {
     regressed: false,
     checked_at: iso(now - hour),
     last_success_at: iso(now - hour),
-    items_this_week: 9,
     signed: {
       consent: linkedInConsent,
       consented_at: iso(now - 48 * hour),
@@ -338,7 +335,6 @@ test("an account that must sign in again wears the ! and can be signed out", asy
   x.group = "working"
   x.checked_at = iso(now - hour)
   x.last_success_at = iso(now - hour)
-  x.items_this_week = 6
   x.signed!.consented_at = iso(now - hour)
   x.signed!.account = {
     label: "secondary",
@@ -420,7 +416,6 @@ test("the Chinese sources' cards name their backends and Xiaohongshu's risks", a
       regressed: false,
       checked_at: iso(now - hour),
       last_success_at: iso(now - hour),
-      items_this_week: 14,
       signed: {
         consent: zhihuConsent,
         consented_at: iso(now - 24 * hour),
@@ -446,7 +441,6 @@ test("the Chinese sources' cards name their backends and Xiaohongshu's risks", a
       on: false,
       group: "could_be_on",
       regressed: false,
-      items_this_week: 0,
       signed: { consent: xiaohongshuConsent, sign_in_url: "https://www.xiaohongshu.com/explore" },
       backends: [
         { name: "xiaohongshu_page", opt_in: false, state: "ready" },

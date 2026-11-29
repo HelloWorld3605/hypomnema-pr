@@ -56,15 +56,15 @@ const (
 const (
 	// Fresh is how long a reading counts: Agent-Reach CHECK_FRESH_SECONDS (runtime/manage.py:27).
 	Fresh = 24 * time.Hour
-	// TestEvery is how often the sources are looked at for one not read in the last day: the hour doctor keeps a
-	// run's report fresh for (DEFAULT_REPORT_CACHE_TTL_SECONDS, doctor.py:1341).
+	// TestEvery is how often the sources are looked at for one not read in the last day. No reference schedules a
+	// live test: Agent-Reach checks a channel when asked and trusts a check for a day (runtime/manage.py:27, 101), and
+	// last30days' doctor runs when asked. Kept on evidence, no reference (owner, 2026-11-29): on 2026-11-29 it found
+	// six sources failing after a release, every one a real failure (issue #1374, PR #1386). The hour has no source
+	// and keeps its value.
 	TestEvery = time.Hour
 	// testQuery and testLimit are the live test's search: Agent-Reach's for Reddit (channels/reddit.py:50).
 	testQuery = "python"
 	testLimit = 2
-	// readingDays are how many UTC days of items are kept: the week "items this week" counts (inference: no
-	// reference counts a week; harken keeps running totals, store.py:102-121).
-	readingDays = 7
 )
 
 // The result of a reading, as kept.
@@ -90,9 +90,7 @@ type SourceState struct {
 	// CheckedAt is its last reading; LastSuccess its last that passed.
 	CheckedAt   time.Time
 	LastSuccess time.Time
-	// ItemsThisWeek are the items real searches read in the last 7 UTC days, before duplicates are removed.
-	ItemsThisWeek int
-	LastError     *Failure
+	LastError   *Failure
 	// Code is why the last reading did not pass; empty when it passed or there is none.
 	Code     Code
 	Backends []BackendState
@@ -147,7 +145,7 @@ type sourceRead struct {
 	items   int
 	// tried are its backends' answers, those asked.
 	tried []Attempt
-	// test: a live test, whose clean zero is a failure and whose items are not counted.
+	// test: a live test, whose clean zero is a failure.
 	test bool
 	// off: the owner switched the source off while it was read; it is not kept.
 	off bool
@@ -225,8 +223,6 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 	var flagged bool
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		day := time.UnixMilli(now).UTC().Format(time.DateOnly)
-
 		for _, a := range r.tried {
 			if a.Skipped || a.Backend == "" {
 				continue
@@ -253,19 +249,6 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 			}); err != nil {
 				return err
 			}
-		}
-
-		if !r.test {
-			if err := q.AddListeningItems(ctx, store.AddListeningItemsParams{
-				Source: r.source, Day: day, Items: int64(r.items),
-			}); err != nil {
-				return err
-			}
-		}
-
-		if err := q.PruneListeningReadings(ctx, time.UnixMilli(now).UTC().AddDate(0, 0, 1-readingDays).
-			Format(time.DateOnly)); err != nil {
-			return err
 		}
 
 		if err := q.RecordListeningRead(ctx, store.RecordListeningReadParams{
@@ -368,12 +351,6 @@ func (s *Service) States(ctx context.Context) ([]SourceState, error) {
 			}
 		}
 
-		for _, d := range kept.readings[p.Name] {
-			if d.Day >= now.AddDate(0, 0, 1-readingDays).Format(time.DateOnly) {
-				st.ItemsThisWeek += int(d.Items)
-			}
-		}
-
 		st.CheckedAt = at(src.LastReadAt)
 		st.Group, st.Code, st.Regressed = groupOf(st.On, src, now)
 
@@ -443,14 +420,12 @@ func (s *Service) untilOf(p Platform, backend string) time.Time {
 type keptState struct {
 	sources  map[string]store.ListeningSource
 	backends map[string]store.ListeningBackend
-	readings map[string][]store.ListeningReading
 	err      error
 }
 
 func (s *Service) kept(ctx context.Context, now time.Time) keptState {
 	out := keptState{
 		sources: map[string]store.ListeningSource{}, backends: map[string]store.ListeningBackend{},
-		readings: map[string][]store.ListeningReading{},
 	}
 	if s.db == nil {
 		return out
@@ -478,17 +453,6 @@ func (s *Service) kept(ctx context.Context, now time.Time) keptState {
 
 	for _, r := range backends {
 		out.backends[r.Source+"/"+r.Backend] = r
-	}
-
-	readings, err := q.ListListeningReadings(ctx, now.AddDate(0, 0, 1-readingDays).Format(time.DateOnly))
-	if err != nil {
-		out.err = fmt.Errorf("reading the listening readings: %w", err)
-
-		return out
-	}
-
-	for _, r := range readings {
-		out.readings[r.Source] = append(out.readings[r.Source], r)
 	}
 
 	return out

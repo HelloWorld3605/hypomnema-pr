@@ -24,7 +24,7 @@ func TestOwnerSetsUpTheGateway(t *testing.T) {
 
 	cfg := vaultConfig(t, sqlitetest.Migrated(t, orchestration.Migrate), "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(t.Context(), cfg.Database)
+	db, err := sqlitetest.Open(t.Context(), cfg.Database)
 	require.NoError(t, err)
 
 	_, err = orchestration.New(db, platform.SystemClock{}, platform.NewID).Profiles().ApplyProvider(t.Context(), "",
@@ -141,7 +141,7 @@ func TestOwnerSetsAntigravityRewrites(t *testing.T) {
 func TestTheGatewayIsGivenAProvidersVersionFloor(t *testing.T) {
 	t.Parallel()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

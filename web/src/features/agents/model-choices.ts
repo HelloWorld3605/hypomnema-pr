@@ -11,12 +11,16 @@ export type Choice = { key: string; id: string; name: string; provider: string; 
 export type Group = { value: string; kind: string; items: Choice[] }
 
 // choices lists the default first, then a model that is chosen but no longer offered, then every provider's
-// models under the provider's name.
-export function choices(models: Model[], model: string, defaultLabel: string): Group[] {
+// models under the provider's name. A model the owner hid (issue #1401) is left out, as t3code leaves its hidden
+// models out of its options (apps/web/src/modelSelection.ts:130-136), unless it is the one chosen: a Bot or a profile
+// that uses it still shows it as its model, not as one that is gone. That is this field's own: t3code keeps a
+// chosen model its provider no longer reports (appendUnavailableDynamicModelSelection, :82-90) but not a hidden one.
+export function choices(all: Model[], model: string, defaultLabel: string): Group[] {
   const top: Choice[] = [{ key: "", id: "", name: defaultLabel, provider: "" }]
-  const known = model === "" || models.some((m) => modelKey(m.provider, m.name) === model)
+  const known = model === "" || all.some((m) => modelKey(m.provider, m.name) === model)
   if (!known) top.push({ key: model, id: model, name: modelName(model), provider: "", gone: true })
 
+  const models = all.filter((m) => !m.hidden || modelKey(m.provider, m.name) === model)
   const providers = [...new Set(models.map((m) => m.provider))].sort()
 
   return [

@@ -133,6 +133,10 @@ its branch does not hold another Task's unmerged changes. So:
   Task id, such as `## Report of task <task_id>`. Do not shorten or reword it.
 - For a bug fix, ask for a test that fails without the fix, committed before the fix, so a disputed finding is
   settled by running that test at either commit.
+- Ask for the pull request's Verification section and name what it must show: the scenario to exercise and the
+  commands whose results it gives, not a planned check; for a bug fix, its test failing on the base and passing
+  with the fix, or why no cheap test reaches the bug and the closest check; for a UI change, desktop and phone
+  screenshots of each changed screen and state, taken by its scenario in `web/tests`.
 - For a Task about a flaky test or a Task that asks for repeated test runs, load the `recovery` reference and
   copy its [test repeat rules](references/recovery.md#flaky-tests-and-repeat-runs) into the worker's spec.
 

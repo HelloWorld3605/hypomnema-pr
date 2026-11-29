@@ -21,6 +21,21 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AccountOffCode.
+const (
+	AccountOffCodeWorkspaceDeactivated AccountOffCode = "workspace_deactivated"
+)
+
+// Valid indicates whether the value is a known member of the AccountOffCode enum.
+func (e AccountOffCode) Valid() bool {
+	switch e {
+	case AccountOffCodeWorkspaceDeactivated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AccountSignIn.
 const (
 	AccountSignInActive        AccountSignIn = "active"
@@ -62,12 +77,13 @@ func (e AccountStatus) Valid() bool {
 
 // Defines values for AccountLimitsUnavailable.
 const (
-	AccountLimitsUnavailableFailed       AccountLimitsUnavailable = "failed"
-	AccountLimitsUnavailableNotGiven     AccountLimitsUnavailable = "not_given"
-	AccountLimitsUnavailableRefused      AccountLimitsUnavailable = "refused"
-	AccountLimitsUnavailableResting      AccountLimitsUnavailable = "resting"
-	AccountLimitsUnavailableSignIn       AccountLimitsUnavailable = "sign_in"
-	AccountLimitsUnavailableVerification AccountLimitsUnavailable = "verification"
+	AccountLimitsUnavailableFailed               AccountLimitsUnavailable = "failed"
+	AccountLimitsUnavailableNotGiven             AccountLimitsUnavailable = "not_given"
+	AccountLimitsUnavailableRefused              AccountLimitsUnavailable = "refused"
+	AccountLimitsUnavailableResting              AccountLimitsUnavailable = "resting"
+	AccountLimitsUnavailableSignIn               AccountLimitsUnavailable = "sign_in"
+	AccountLimitsUnavailableVerification         AccountLimitsUnavailable = "verification"
+	AccountLimitsUnavailableWorkspaceDeactivated AccountLimitsUnavailable = "workspace_deactivated"
 )
 
 // Valid indicates whether the value is a known member of the AccountLimitsUnavailable enum.
@@ -84,6 +100,8 @@ func (e AccountLimitsUnavailable) Valid() bool {
 	case AccountLimitsUnavailableSignIn:
 		return true
 	case AccountLimitsUnavailableVerification:
+		return true
+	case AccountLimitsUnavailableWorkspaceDeactivated:
 		return true
 	default:
 		return false
@@ -2555,6 +2573,7 @@ func (e TodoLinkKind) Valid() bool {
 
 // Defines values for TodoSourceKind.
 const (
+	TodoSourceKindAccount  TodoSourceKind = "account"
 	TodoSourceKindChat     TodoSourceKind = "chat"
 	TodoSourceKindGithub   TodoSourceKind = "github"
 	TodoSourceKindGmail    TodoSourceKind = "gmail"
@@ -2570,6 +2589,8 @@ const (
 // Valid indicates whether the value is a known member of the TodoSourceKind enum.
 func (e TodoSourceKind) Valid() bool {
 	switch e {
+	case TodoSourceKindAccount:
+		return true
 	case TodoSourceKindChat:
 		return true
 	case TodoSourceKindGithub:
@@ -3347,9 +3368,18 @@ type Account struct {
 	Email         *string    `json:"email,omitempty"`
 	Id            string     `json:"id"`
 	Label         string     `json:"label"`
-	Plan          *string    `json:"plan,omitempty"`
-	Position      int        `json:"position"`
-	Runtime       string     `json:"runtime"`
+
+	// OffAt When it was taken out of use, with off_code.
+	OffAt *time.Time `json:"off_at,omitempty"`
+
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+	OffCode *AccountOffCode `json:"off_code,omitempty"`
+
+	// OffReason The provider's code and short message for it, without secrets, with off_code.
+	OffReason *string `json:"off_reason,omitempty"`
+	Plan      *string `json:"plan,omitempty"`
+	Position  int     `json:"position"`
+	Runtime   string  `json:"runtime"`
 
 	// SignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
 	SignIn *AccountSignIn `json:"sign_in,omitempty"`
@@ -3360,7 +3390,13 @@ type Account struct {
 
 	// Verification Google wants the account verified (issue #822): it answered a call under it with 403 VALIDATION_REQUIRED. The gateway passes the account over until next_try_at, then tries it again; a call that works, or signing in again, clears this.
 	Verification *AccountVerification `json:"verification,omitempty"`
+
+	// Workspace The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
+	Workspace *string `json:"workspace,omitempty"`
 }
+
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
 type AccountSignIn string
@@ -3431,7 +3467,7 @@ type AccountLimits struct {
 	// RetryAt When the vendor is asked again, when unavailable is resting.
 	RetryAt *time.Time `json:"retry_at,omitempty"`
 
-	// Unavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+	// Unavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
 	Unavailable *AccountLimitsUnavailable `json:"unavailable,omitempty"`
 
 	// VerificationUrl Where the owner verifies the account, when unavailable is verification and Google gave a link.
@@ -3439,7 +3475,7 @@ type AccountLimits struct {
 	Windows         []AccountLimitWindow `json:"windows"`
 }
 
-// AccountLimitsUnavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+// AccountLimitsUnavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
 type AccountLimitsUnavailable string
 
 // AccountList defines model for AccountList.
@@ -4878,6 +4914,9 @@ type GatewayModel struct {
 	// Attributes What a client needs to know of the model, each value with where it came from: set in the model's YAML, from models.dev for the model of its first target, or unknown.
 	Attributes GatewayModelAttributes `json:"attributes"`
 
+	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+	Hidden bool `json:"hidden"`
+
 	// Name What a client calls the model.
 	Name string `json:"name"`
 
@@ -5898,10 +5937,7 @@ type ListeningSource struct {
 	Code *ListeningCode `json:"code,omitempty"`
 
 	// Group working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
-	Group ListeningGroup `json:"group"`
-
-	// ItemsThisWeek Items real searches read in the last 7 UTC days, before duplicates are removed.
-	ItemsThisWeek int               `json:"items_this_week"`
+	Group         ListeningGroup    `json:"group"`
 	Label         string            `json:"label"`
 	LastError     *ListeningFailure `json:"last_error,omitempty"`
 	LastSuccessAt *time.Time        `json:"last_success_at,omitempty"`
@@ -6374,6 +6410,8 @@ type MessagingMessageList struct {
 
 // Model defines model for Model.
 type Model struct {
+	// Hidden The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+	Hidden   bool   `json:"hidden"`
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
@@ -6784,7 +6822,7 @@ type NewTodoSource struct {
 	// Id The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 	Kind  *TodoSourceKind `json:"kind,omitempty"`
 	Quote *string         `json:"quote,omitempty"`
 
@@ -7128,13 +7166,16 @@ type ProfileOwnUnavailableReason string
 // Provider defines model for Provider.
 type Provider struct {
 	// ApiKeyRef Where the API key is kept, by name; never the key.
-	ApiKeyRef *string      `json:"api_key_ref,omitempty"`
-	BaseUrl   *string      `json:"base_url,omitempty"`
-	Kind      ProviderKind `json:"kind"`
-	Models    []string     `json:"models"`
-	Name      string       `json:"name"`
-	Source    string       `json:"source"`
-	UpdatedAt time.Time    `json:"updated_at"`
+	ApiKeyRef *string `json:"api_key_ref,omitempty"`
+	BaseUrl   *string `json:"base_url,omitempty"`
+
+	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+	HiddenModels []string     `json:"hidden_models"`
+	Kind         ProviderKind `json:"kind"`
+	Models       []string     `json:"models"`
+	Name         string       `json:"name"`
+	Source       string       `json:"source"`
+	UpdatedAt    time.Time    `json:"updated_at"`
 }
 
 // ProviderKind defines model for Provider.Kind.
@@ -8622,7 +8663,7 @@ type TodoSource struct {
 	// Id The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 	Kind TodoSourceKind `json:"kind"`
 
 	// Quote The words it came from.
@@ -8632,7 +8673,7 @@ type TodoSource struct {
 	Ref *TodoLink `json:"ref,omitempty"`
 }
 
-// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 type TodoSourceKind string
 
 // TodoState proposed waits for the owner; open is to be done; doing, a Bot is on it; review, the Bot's action waits for an Approval; done, dropped and duplicate are closed.
@@ -11077,6 +11118,13 @@ type ClientInterface interface {
 	// Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 	MoveAccount(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	//
+	// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+	//
+	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+	CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
 	// Corresponds with GET /approvals (the `ListApprovals` operationId).
@@ -12113,7 +12161,7 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValue(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -13591,6 +13639,18 @@ type ClientInterface interface {
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	//
+	// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+	ShowProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	//
+	// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+	//
+	// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+	HideProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	//
 	// Corresponds with GET /pull-requests/ci (the `WaitPullRequestCI` operationId).
@@ -14633,6 +14693,23 @@ func (c *Client) MoveAccountWithBody(ctx context.Context, accountId AccountID, c
 // Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 func (c *Client) MoveAccount(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewMoveAccountRequest(c.Server, accountId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+//
+// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+//
+// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+func (c *Client) CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckAccountWorkspaceRequest(c.Server, accountId)
 	if err != nil {
 		return nil, err
 	}
@@ -17079,7 +17156,7 @@ func (c *Client) GetGatewayKeyValue(ctx context.Context, keyId string, reqEditor
 	return c.Client.Do(req)
 }
 
-// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -20497,6 +20574,38 @@ func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProvide
 	return c.Client.Do(req)
 }
 
+// ShowProviderModel Show a hidden model of a provider again; only the owner
+//
+// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+func (c *Client) ShowProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewShowProviderModelRequest(c.Server, name, model)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+//
+// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+//
+// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+func (c *Client) HideProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHideProviderModelRequest(c.Server, name, model)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 //
 // Corresponds with GET /pull-requests/ci (the `WaitPullRequestCI` operationId).
@@ -22761,6 +22870,40 @@ func NewMoveAccountRequestWithBody(server string, accountId AccountID, contentTy
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCheckAccountWorkspaceRequest constructs an http.Request for the CheckAccountWorkspace method
+func NewCheckAccountWorkspaceRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s/workspace-check", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -33996,6 +34139,88 @@ func NewApplyProviderRequestWithBody(server string, name Name, contentType strin
 	return req, nil
 }
 
+// NewShowProviderModelRequest constructs an http.Request for the ShowProviderModel method
+func NewShowProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/hidden-models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewHideProviderModelRequest constructs an http.Request for the HideProviderModel method
+func NewHideProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/hidden-models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewWaitPullRequestCIRequest constructs an http.Request for the WaitPullRequestCI method
 func NewWaitPullRequestCIRequest(server string, params *WaitPullRequestCIParams) (*http.Request, error) {
 	var err error
@@ -37786,6 +38011,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 	MoveAccountWithResponse(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*MoveAccountResponse, error)
 
+	// CheckAccountWorkspaceWithResponse Read the limits of an account of a deactivated workspace once, now; only the owner
+	//
+	// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+	CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error)
+
 	// ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -38944,7 +39178,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValueWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*GetGatewayKeyValueResponse, error)
 
-	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -40564,6 +40798,22 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProviderWithResponse(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyProviderResponse, error)
 
+	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+	ShowProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*ShowProviderModelResponse, error)
+
+	// HideProviderModelWithResponse Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	//
+	// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+	HideProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*HideProviderModelResponse, error)
+
 	// WaitPullRequestCIWithResponse Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -41985,6 +42235,54 @@ func (r MoveAccountResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r MoveAccountResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckAccountWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccountLimits
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckAccountWorkspaceResponse) GetJSON200() *AccountLimits {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckAccountWorkspaceResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckAccountWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckAccountWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckAccountWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckAccountWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -53096,6 +53394,102 @@ func (r ApplyProviderResponse) ContentType() string {
 	return ""
 }
 
+type ShowProviderModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ShowProviderModelResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ShowProviderModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ShowProviderModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ShowProviderModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ShowProviderModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ShowProviderModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type HideProviderModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r HideProviderModelResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r HideProviderModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r HideProviderModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r HideProviderModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r HideProviderModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r HideProviderModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type WaitPullRequestCIResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -57274,6 +57668,21 @@ func (c *ClientWithResponses) MoveAccountWithResponse(ctx context.Context, accou
 	return ParseMoveAccountResponse(rsp)
 }
 
+// CheckAccountWorkspaceWithResponse Read the limits of an account of a deactivated workspace once, now; only the owner
+//
+// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+func (c *ClientWithResponses) CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error) {
+	rsp, err := c.CheckAccountWorkspace(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckAccountWorkspaceResponse(rsp)
+}
+
 // ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 //
 // Returns a wrapper object for the known response body format(s).
@@ -59272,7 +59681,7 @@ func (c *ClientWithResponses) GetGatewayKeyValueWithResponse(ctx context.Context
 	return ParseGetGatewayKeyValueResponse(rsp)
 }
 
-// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -62056,6 +62465,34 @@ func (c *ClientWithResponses) ApplyProviderWithResponse(ctx context.Context, nam
 	return ParseApplyProviderResponse(rsp)
 }
 
+// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+func (c *ClientWithResponses) ShowProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*ShowProviderModelResponse, error) {
+	rsp, err := c.ShowProviderModel(ctx, name, model, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseShowProviderModelResponse(rsp)
+}
+
+// HideProviderModelWithResponse Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+//
+// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+func (c *ClientWithResponses) HideProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*HideProviderModelResponse, error) {
+	rsp, err := c.HideProviderModel(ctx, name, model, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHideProviderModelResponse(rsp)
+}
+
 // WaitPullRequestCIWithResponse Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 //
 // Returns a wrapper object for the known response body format(s).
@@ -63918,6 +64355,39 @@ func ParseMoveAccountResponse(rsp *http.Response) (*MoveAccountResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Account
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckAccountWorkspaceResponse parses an HTTP response from a CheckAccountWorkspaceWithResponse call
+func ParseCheckAccountWorkspaceResponse(rsp *http.Response) (*CheckAccountWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckAccountWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccountLimits
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -71611,6 +72081,72 @@ func ParseApplyProviderResponse(rsp *http.Response) (*ApplyProviderResponse, err
 	return response, nil
 }
 
+// ParseShowProviderModelResponse parses an HTTP response from a ShowProviderModelWithResponse call
+func ParseShowProviderModelResponse(rsp *http.Response) (*ShowProviderModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ShowProviderModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseHideProviderModelResponse parses an HTTP response from a HideProviderModelWithResponse call
+func ParseHideProviderModelResponse(rsp *http.Response) (*HideProviderModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &HideProviderModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseWaitPullRequestCIResponse parses an HTTP response from a WaitPullRequestCIWithResponse call
 func ParseWaitPullRequestCIResponse(rsp *http.Response) (*WaitPullRequestCIResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -74366,6 +74902,9 @@ type ServerInterface interface {
 	// MoveAccount Move an account one place up or down among the accounts of its runtime; only the owner
 	// (POST /accounts/{account_id}/move)
 	MoveAccount(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	// (POST /accounts/{account_id}/workspace-check)
+	CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -74669,7 +75208,7 @@ type ServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(w http.ResponseWriter, r *http.Request)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -75068,6 +75607,12 @@ type ServerInterface interface {
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(w http.ResponseWriter, r *http.Request, name Name)
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	// (DELETE /providers/{name}/hidden-models/{model})
+	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	// (PUT /providers/{name}/hidden-models/{model})
+	HideProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(w http.ResponseWriter, r *http.Request, params WaitPullRequestCIParams)
@@ -75602,6 +76147,32 @@ func (siw *ServerInterfaceWrapper) MoveAccount(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MoveAccount(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckAccountWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) CheckAccountWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckAccountWorkspace(w, r, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -83141,6 +83712,76 @@ func (siw *ServerInterfaceWrapper) ApplyProvider(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ShowProviderModel operation middleware
+func (siw *ServerInterfaceWrapper) ShowProviderModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "model" -------------
+	var model string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "model", r.PathValue("model"), &model, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ShowProviderModel(w, r, name, model)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// HideProviderModel operation middleware
+func (siw *ServerInterfaceWrapper) HideProviderModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "model" -------------
+	var model string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "model", r.PathValue("model"), &model, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.HideProviderModel(w, r, name, model)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WaitPullRequestCI operation middleware
 func (siw *ServerInterfaceWrapper) WaitPullRequestCI(w http.ResponseWriter, r *http.Request) {
 
@@ -85939,6 +86580,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/enable", wrapper.EnableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/disable", wrapper.DisableAccount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/accounts/{account_id}/limits", wrapper.GetAccountLimits)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/workspace-check", wrapper.CheckAccountWorkspace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
@@ -86065,6 +86707,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers", wrapper.ListProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tools", wrapper.ListTools)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/browser", wrapper.GetBrowser)
@@ -86604,6 +87248,45 @@ type MoveAccountdefaultJSONResponse struct {
 }
 
 func (response MoveAccountdefaultJSONResponse) VisitMoveAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckAccountWorkspaceRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type CheckAccountWorkspaceResponseObject interface {
+	VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type CheckAccountWorkspace200JSONResponse AccountLimits
+
+func (response CheckAccountWorkspace200JSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckAccountWorkspacedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CheckAccountWorkspacedefaultJSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -95973,6 +96656,86 @@ func (response ApplyProviderdefaultJSONResponse) VisitApplyProviderResponse(w ht
 	return err
 }
 
+type ShowProviderModelRequestObject struct {
+	Name  Name   `json:"name"`
+	Model string `json:"model"`
+}
+
+type ShowProviderModelResponseObject interface {
+	VisitShowProviderModelResponse(w http.ResponseWriter) error
+}
+
+type ShowProviderModel200JSONResponse Provider
+
+func (response ShowProviderModel200JSONResponse) VisitShowProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShowProviderModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ShowProviderModeldefaultJSONResponse) VisitShowProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HideProviderModelRequestObject struct {
+	Name  Name   `json:"name"`
+	Model string `json:"model"`
+}
+
+type HideProviderModelResponseObject interface {
+	VisitHideProviderModelResponse(w http.ResponseWriter) error
+}
+
+type HideProviderModel200JSONResponse Provider
+
+func (response HideProviderModel200JSONResponse) VisitHideProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HideProviderModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response HideProviderModeldefaultJSONResponse) VisitHideProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type WaitPullRequestCIRequestObject struct {
 	Params WaitPullRequestCIParams
 }
@@ -99394,6 +100157,9 @@ type StrictServerInterface interface {
 	// MoveAccount Move an account one place up or down among the accounts of its runtime; only the owner
 	// (POST /accounts/{account_id}/move)
 	MoveAccount(ctx context.Context, request MoveAccountRequestObject) (MoveAccountResponseObject, error)
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	// (POST /accounts/{account_id}/workspace-check)
+	CheckAccountWorkspace(ctx context.Context, request CheckAccountWorkspaceRequestObject) (CheckAccountWorkspaceResponseObject, error)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -99697,7 +100463,7 @@ type StrictServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(ctx context.Context, request GetListeningRequestObject) (GetListeningResponseObject, error)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -100096,6 +100862,12 @@ type StrictServerInterface interface {
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(ctx context.Context, request ApplyProviderRequestObject) (ApplyProviderResponseObject, error)
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	// (DELETE /providers/{name}/hidden-models/{model})
+	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	// (PUT /providers/{name}/hidden-models/{model})
+	HideProviderModel(ctx context.Context, request HideProviderModelRequestObject) (HideProviderModelResponseObject, error)
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(ctx context.Context, request WaitPullRequestCIRequestObject) (WaitPullRequestCIResponseObject, error)
@@ -100729,6 +101501,32 @@ func (sh *strictHandler) MoveAccount(w http.ResponseWriter, r *http.Request, acc
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(MoveAccountResponseObject); ok {
 		if err := validResponse.VisitMoveAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckAccountWorkspace operation middleware
+func (sh *strictHandler) CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request CheckAccountWorkspaceRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckAccountWorkspace(ctx, request.(CheckAccountWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckAccountWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckAccountWorkspaceResponseObject); ok {
+		if err := validResponse.VisitCheckAccountWorkspaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -107496,6 +108294,60 @@ func (sh *strictHandler) ApplyProvider(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyProviderResponseObject); ok {
 		if err := validResponse.VisitApplyProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ShowProviderModel operation middleware
+func (sh *strictHandler) ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string) {
+	var request ShowProviderModelRequestObject
+
+	request.Name = name
+	request.Model = model
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ShowProviderModel(ctx, request.(ShowProviderModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ShowProviderModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ShowProviderModelResponseObject); ok {
+		if err := validResponse.VisitShowProviderModelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// HideProviderModel operation middleware
+func (sh *strictHandler) HideProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string) {
+	var request HideProviderModelRequestObject
+
+	request.Name = name
+	request.Model = model
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.HideProviderModel(ctx, request.(HideProviderModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "HideProviderModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(HideProviderModelResponseObject); ok {
+		if err := validResponse.VisitHideProviderModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
