@@ -2555,7 +2555,8 @@ flowchart LR
   spec's intent, the rest listed as follow-ups; from a second round, only what the diff since the reviewed head
   adds may newly block; it runs the checks that touch the diff, answers CodeRabbit's Critical and Major findings,
   passes a pull request only when its body's Verification section says what was run and seen and is enough for
-  the diff (a fix's test red on the base and green with it, a UI change's desktop and phone screenshots), else
+  the diff (a fix's test red on the base and green with it, or why no cheap test reaches the bug and the closest
+  check; a UI change's desktop and phone screenshots), else
   reports a blocking P1 `evidence missing` (issue #1280; workers are asked for the section in
   `internal/node/runner/prompt.go`, and `.github/pull_request_template.md` has it), and starts its summary with
   `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`, never enough for a change of
