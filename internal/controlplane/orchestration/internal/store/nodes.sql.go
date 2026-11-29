@@ -965,6 +965,22 @@ func (q *Queries) ListUnansweredGatewayDispatches(ctx context.Context, statuses 
 	return items, nil
 }
 
+const markAccountFreed = `-- name: MarkAccountFreed :exec
+UPDATE accounts SET freed_at = ?1 WHERE id = ?2
+`
+
+type MarkAccountFreedParams struct {
+	Now sql.NullInt64
+	ID  string
+}
+
+// The account may serve again from now: its rest ended early (issue #1438), which makes the waits stored before it
+// stale (freed_at, issue #1424).
+func (q *Queries) MarkAccountFreed(ctx context.Context, arg MarkAccountFreedParams) error {
+	_, err := q.db.ExecContext(ctx, markAccountFreed, arg.Now, arg.ID)
+	return err
+}
+
 const markNodeUnavailable = `-- name: MarkNodeUnavailable :exec
 UPDATE nodes SET updated_at = ?1, unavailable_at = ?1 WHERE id = ?2 AND unavailable_at IS NULL
 `

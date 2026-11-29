@@ -4886,7 +4886,7 @@ capabilities do not exist yet.
   A stored wait (that fact, the Dispatch's `resets_at`, and the Task's `not_before` a rate limit set; not a back-off
   after another failure) holds a Task only while no account of the model's runtime became able to serve after it
   was found (issue #1424): `accounts.freed_at` is set when an account is added, signed in again, enabled, or its
-  verification rest ends, and placement (`placement.freedSince`) ignores a wait found before it when that account
+  verification rest ends or the owner ends its used-up limit early (`EndUsageCooldown`, issue #1438), and placement (`placement.freedSince`) ignores a wait found before it when that account
   is active, kept on the control plane, not resting and not waiting to be verified. One Task of the model goes at a
   time while a Dispatch made since has no answer in `gateway_usage`; a model's answer lets the rest go, and the
   gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free

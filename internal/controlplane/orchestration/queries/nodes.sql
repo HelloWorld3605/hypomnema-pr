@@ -267,3 +267,8 @@ SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
 FROM dispatches d JOIN gateway_keys k ON k.dispatch_id = d.id JOIN gateway_usage u ON u.key_id = k.id
 WHERE d.created_at >= @since AND u.outcome = 'ok' AND d.model IS NOT NULL
 GROUP BY d.model;
+
+-- name: MarkAccountFreed :exec
+-- The account may serve again from now: its rest ended early (issue #1438), which makes the waits stored before it
+-- stale (freed_at, issue #1424).
+UPDATE accounts SET freed_at = @now WHERE id = @id;
