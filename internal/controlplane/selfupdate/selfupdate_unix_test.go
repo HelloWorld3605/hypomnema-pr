@@ -83,7 +83,10 @@ func installed(t *testing.T) selfupdate.Options {
 	me, err := user.Current()
 	require.NoError(t, err)
 
-	home := t.TempDir()
+	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "bin"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "data"), 0o700))
 	write(t, filepath.Join(home, "bin", "hypomnema"), "the old control plane")

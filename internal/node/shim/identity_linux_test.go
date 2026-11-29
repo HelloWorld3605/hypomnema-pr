@@ -35,8 +35,7 @@ func startIdentityFixture(t *testing.T, argv ...string) (*os.Root, *exec.Cmd) {
 
 func startIdentitySpec(t *testing.T, spec Spec) (*os.Root, *exec.Cmd) {
 	t.Helper()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	dir := shimTestDir(t)
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, root.Close()) })

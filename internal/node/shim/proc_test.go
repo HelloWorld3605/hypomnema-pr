@@ -78,13 +78,20 @@ func testWorker(mode string) int {
 	}
 }
 
+func shimTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(dir)) })
+	realDir, err := filepath.EvalSymlinks(dir) // a shim runs only in a real directory
+	require.NoError(t, err)
+
+	return realDir
+}
+
 func startTestShim(t *testing.T, mode string) (string, int, int) {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "hyp-shim-") //nolint:usetesting // Unix socket paths are limited to about 100 bytes.
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	dir, err = filepath.EvalSymlinks(dir) // a shim runs only in a real directory
-	require.NoError(t, err)
+	dir := shimTestDir(t)
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	require.NoError(t, WriteSpec(dir, Spec{Argv: []string{exe, "shim-test-worker", mode}, Dir: dir, Env: os.Environ()}))
@@ -124,8 +131,7 @@ func TestStopKillsDetachedDescendant(t *testing.T) {
 
 func TestAnAbsentShimIsNotReportedAsSignaled(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	dir := shimTestDir(t)
 	require.NoError(t, Stop(t.Context(), dir, "shim missing"))
 	exit, found, err := ReadExit(dir)
 	require.NoError(t, err)
@@ -146,8 +152,7 @@ func TestStopDoesNotTrustAReusedPID(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = other.Wait(); close(done) }()
 	t.Cleanup(func() { _ = other.Process.Kill(); <-done })
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
+	dir := shimTestDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, PIDFile), []byte(strconv.Itoa(other.Process.Pid)), 0o600))
 	require.NoError(t, Stop(t.Context(), dir, "stale dispatch"))
 	select {
