@@ -196,3 +196,47 @@ func TestTheOtherFailureClassesBehaveAsBefore(t *testing.T) {
 		assert.NotContains(t, wakeText(e), "safety")
 	}
 }
+
+// Scenario (issue #1413): the migration that adds the refusal goes down and up again with every Task and Dispatch
+// kept. Going down, a refused Dispatch reads as the worker's failure and its Task as blocked for a login, which is
+// blocked too and never retried; the tables that reference them keep their rows.
+func TestThePolicyRefusalMigrationGoesDownAndUpKeepingTheRows(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	tasks := w.tasks(NewTask{Ref: "a", Spec: "a"}, NewTask{Ref: "b", Spec: "b"})
+	refused := w.refuse(tasks[0].ID)
+	w.succeed(tasks[1].ID, "done")
+
+	count := func(query string) int {
+		var n int
+		require.NoError(t, w.db.QueryRowContext(ctx, query).Scan(&n))
+
+		return n
+	}
+	before := [3]int{
+		count("SELECT count(*) FROM tasks"), count("SELECT count(*) FROM dispatches"),
+		count("SELECT count(*) FROM conversations"),
+	}
+
+	p, err := provider(w.db)
+	require.NoError(t, err)
+	_, err = p.DownTo(ctx, migrationBefore(t, "_policy_refusal.sql"))
+	require.NoError(t, err)
+
+	assert.Equal(t, "blocked:needs_auth", w.statuses()["a"])
+	assert.Equal(t, FailureWorkerError, w.dispatchOf(refused.ID).FailureClass)
+
+	require.NoError(t, Migrate(ctx, w.db))
+	after := [3]int{
+		count("SELECT count(*) FROM tasks"), count("SELECT count(*) FROM dispatches"),
+		count("SELECT count(*) FROM conversations"),
+	}
+	assert.Equal(t, before, after)
+	assert.Equal(t, "succeeded:", w.statuses()["b"])
+	assert.Zero(t, count("SELECT count(*) FROM pragma_foreign_key_check"))
+
+	w.refuse(w.tasks(NewTask{Ref: "c", Spec: "c"})[0].ID)
+	assert.Equal(t, "blocked:policy_refusal", w.statuses()["c"])
+}
