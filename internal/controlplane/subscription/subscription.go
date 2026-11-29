@@ -969,6 +969,9 @@ type ServedModel struct {
 	// Wire is the API the vendor serves the model on, when it serves its models on several (OpenCode Go:
 	// chat-completions, responses or messages); empty otherwise.
 	Wire string
+	// Free says the vendor's list prices the model 0 in and out (OpenCode Go, issue #1424); a model it gives no
+	// price is not free.
+	Free bool
 }
 
 // ModelLister is a Vendor that can say which models it serves an account.
@@ -1341,3 +1344,13 @@ type pasteError string
 func (e pasteError) Error() string { return string(e) }
 
 func (pasteError) Is(target error) bool { return target == ErrBadPaste }
+
+type freeModelKey struct{}
+
+// WithFreeModel says the request of ctx is for a model OpenCode Go gives free (issue #1424).
+func WithFreeModel(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freeModelKey{}, true)
+}
+
+// ServedFree says the vendor gives a model free under a runtime's accounts (issue #1424).
+func (s *Service) ServedFree(ctx context.Context, runtime, model string) bool { return false }

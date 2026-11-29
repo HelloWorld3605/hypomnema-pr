@@ -58,7 +58,7 @@ type accounts struct {
 	answers map[string]string
 }
 
-func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
+func (a *accounts) Token(ctx context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -78,7 +78,7 @@ func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelg
 			continue
 		}
 
-		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling {
+		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling && !a.paidOnly(ctx, id) {
 			if free.Until.IsZero() || until.Before(free.Until) {
 				free = modelgateway.Rest{Until: until, Code: a.codes[id], Reason: a.reasons[id]}
 			}
@@ -127,7 +127,7 @@ func (a *accounts) TokenAfterRefusal(
 }
 
 func (a *accounts) FirstFree(
-	_ context.Context, _ string, modelReset func(string) modelgateway.Rest,
+	ctx context.Context, _ string, modelReset func(string) modelgateway.Rest,
 ) (modelgateway.Rest, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -138,6 +138,9 @@ func (a *accounts) FirstFree(
 	var first modelgateway.Rest
 	for _, id := range ids {
 		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id], Reason: a.reasons[id]}
+		if a.paidOnly(ctx, id) {
+			rest = modelgateway.Rest{}
+		}
 		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
 			rest = modelReset(id)
 		}
@@ -149,6 +152,12 @@ func (a *accounts) FirstFree(
 		}
 	}
 	return first, nil
+}
+
+// paidOnly says an account's rest does not hold the request of ctx: one for a model Go gives free, while the
+// account rests on a used-up Go allowance, as subscription.Service reads it (issue #1424). The caller holds a.mu.
+func (a *accounts) paidOnly(ctx context.Context, id string) bool {
+	return modelgateway.FreeModel(ctx) && a.codes[id] == modelgateway.CoolingUsageLimit
 }
 
 func (a *accounts) MarkTokenRefused(context.Context, modelgateway.AccountToken) error { return nil }

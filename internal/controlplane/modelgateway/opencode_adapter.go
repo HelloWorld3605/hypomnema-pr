@@ -493,3 +493,21 @@ func withModel(raw []byte, model string, extra map[string]json.RawMessage) ([]by
 
 	return body, nil
 }
+
+// freeModelKey carries the free model a request is for (withFreeModel).
+type freeModelKey struct{}
+
+// withFreeModel says the request of ctx is for a model OpenCode Go gives free (issue #1424): Go's 5-hour, weekly
+// and monthly limits are an allowance of its paid models alone (opencode console/go.mdx "Usage limits": "If you reach
+// a limit, you can use a free model"), so a key resting on one (code usage_limit) still serves it.
+func withFreeModel(ctx context.Context, model string) context.Context {
+	return context.WithValue(ctx, freeModelKey{}, model)
+}
+
+// FreeModel reports whether the request of ctx is for a model OpenCode Go gives free (withFreeModel): a key's rest
+// on a used-up Go allowance (code usage_limit) does not hold it back.
+func FreeModel(ctx context.Context) bool {
+	_, ok := ctx.Value(freeModelKey{}).(string)
+
+	return ok
+}
