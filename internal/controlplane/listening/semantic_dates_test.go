@@ -395,7 +395,7 @@ func TestAnswersAreCheckedAgainstTheirSchemaAndCodeOwnsTheNumbers(t *testing.T) 
 	a, err = withModel(newClock(), "", listening.ModelOff, forum("forum", items...)).
 		Search(t.Context(), p, listening.Caller{Model: titled.Model})
 	require.NoError(t, err)
-	// A plan is no longer refused for its title's number (issue #1382: in 19 real plans the check never fired); the
+	// A plan is no longer refused for its title's number (issue #1382: in 18 real plans the check never fired); the
 	// check on the numbers of claims, above, stays.
 	assert.Equal(t, listening.StepModel, a.Pass.Clusters.State, a.Pass.Clusters.Reason)
 }

@@ -20,7 +20,7 @@ import (
 // Following the role links is no reference's: last30days follows a careers page's links only to find its board
 // (_board_page, jobs.py:1943-1983) and reads a role page's JobPosting for a role a board already listed
 // (jsonld_role_text, jobs.py:3109). No reference; kept on evidence (owner, 2026-11-29): on 15 Vietnamese companies'
-// careers pages and 12 of their own pages none carried a JobPosting, and every role found (8) came from a role page
+// careers pages and 11 of their own pages none carried a JobPosting, and every role found (8) came from a role page
 // it linked (issue #1382's pull request). The hosted
 // boards' APIs (Greenhouse, Lever, Workday…), the job sitemaps and the guessed domains are left out: none of the
 // owner's companies (VETC, Cốc Cốc) uses one, checked 2026-11-28, so they wait for one that does.
@@ -40,7 +40,7 @@ var (
 	}
 	// roleLink marks a link to a role's page. last30days' words (jobs._JOBS_LINK_WORDS, jobs.py:1935) find a link to
 	// a jobs board, not to a role, and "career" is its careers page's word (jobs.py:2063). The Vietnamese
-	// "tuyen-dung"/"viec-lam" once added were dropped on evidence (issue #1382): on 12 companies' own careers pages
+	// "tuyen-dung"/"viec-lam" once added were dropped on evidence (issue #1382): on 11 companies' own careers pages
 	// they led to 26 category, city and paging pages and no role.
 	roleLink = regexp.MustCompile(`(?i)job|position|opening|vacanc|role|career`)
 	href     = regexp.MustCompile(`(?i)<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)["']`)

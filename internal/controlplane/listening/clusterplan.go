@@ -17,7 +17,7 @@ import (
 // splits one that joins two stories, and assigns every item once with its fit and a reason. The code then checks the
 // plan: a plan that names an unknown item, names one twice, leaves one out, or gives a fit or reason that is not
 // valid is refused whole, and the code's clusters stand (audit_clusters.py:43-57, 99-101). A plan is not refused for
-// a title holding a number none of its items says: no reference refuses a plan so, and in 19 real plans of six
+// a title holding a number none of its items says: no reference refuses a plan so, and in 18 real plans of six
 // Vietnamese searches the check never fired (issue #1382, 2026-11-29), so it was removed. A cluster of the plan passes its audit with three members or more, two authors
 // or more, one direct source or more and two core members or more (audit_clusters.py:58-74; owner, 2026-11-28; its
 // task-transition and subject-bridge checks need fields these items do not have). One that fails has its evidence
