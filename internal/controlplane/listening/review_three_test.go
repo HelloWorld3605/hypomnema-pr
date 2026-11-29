@@ -29,7 +29,7 @@ func hostsTo(servers map[string]string) *http.Client {
 		out := r.Clone(r.Context())
 		out.URL.Scheme, out.URL.Host, out.Host = to.Scheme, to.Host, ""
 
-		return http.DefaultTransport.RoundTrip(out)
+		return siteTransport.RoundTrip(out)
 	})}
 }
 

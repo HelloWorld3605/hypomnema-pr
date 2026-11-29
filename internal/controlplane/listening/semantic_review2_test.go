@@ -70,7 +70,7 @@ func TestAReadingIsKeptByEveryFieldTheModelWasGiven(t *testing.T) {
 	b.items[0].URL = b.items[0].NativeID
 	platform := listening.Platform{
 		Name: listening.SourceWeb, Backends: []listening.Backend{b.spec("fake", "web")},
-		Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read,
+		Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read,
 	}
 	web := pages{b.items[0].URL: {Content: "VETC nạp tiền chậm. VETC hoàn tiền chậm."}}
 
@@ -109,7 +109,7 @@ func TestAnEmptyAnswerLeavesTheKeptReadings(t *testing.T) {
 	b := &backend{items: []listening.Item{first}}
 	platform := listening.Platform{
 		Name: listening.SourceWeb, Backends: []listening.Backend{b.spec("fake", "web")},
-		Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read,
+		Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read,
 	}
 
 	empty := false
@@ -164,7 +164,7 @@ func TestAThreadReadLateIsCheckedAgainstItsOwnTitle(t *testing.T) {
 		}
 	})
 
-	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, http.DefaultClient)[1]
+	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC hoàn 99 triệu", "", 1)
 
 	m := &fakeModel{answer: steps(nil, nil, func(call modelCall) (string, error) {

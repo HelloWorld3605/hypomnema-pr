@@ -173,7 +173,7 @@ func (p *postPages) client() *http.Client {
 		r.URL.Scheme, r.URL.Host = target.Scheme, target.Host
 		r.Host = target.Host
 
-		resp, err := http.DefaultTransport.RoundTrip(r)
+		resp, err := siteTransport.RoundTrip(r)
 		if resp != nil {
 			resp.Request = asked
 		}
@@ -610,7 +610,7 @@ func TestMuseOutcomesHaveTheirCodes(t *testing.T) {
 func TestNoMuseIsBroken(t *testing.T) {
 	t.Parallel()
 
-	s := listening.New(listening.Config{Platforms: listening.MuseSources(nil, http.DefaultClient), Now: newClock().Now})
+	s := listening.New(listening.Config{Platforms: listening.MuseSources(nil, siteClient), Now: newClock().Now})
 
 	got, err := s.Search(t.Context(), plan([]string{listening.SourceFacebook}, "VETC"), listening.Caller{})
 	require.NoError(t, err)

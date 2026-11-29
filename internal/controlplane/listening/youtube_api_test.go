@@ -556,7 +556,7 @@ func TestReview1385KeyReplacedBetweenCheckAndRest(t *testing.T) {
 		return start
 	}
 	s = listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{}, http.DefaultClient), Now: now, Sleep: noSleep, Secrets: v,
+		Platforms: listening.Sources(listening.Endpoints{}, siteClient), Now: now, Sleep: noSleep, Secrets: v,
 	})
 
 	id := listening.SourceYouTube + "/" + listening.BackendYouTubeAPI

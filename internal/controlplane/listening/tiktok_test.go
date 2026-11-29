@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os/exec"
 	"regexp"
@@ -212,7 +211,7 @@ func newTikTokRig(t *testing.T) *tiktokRig {
 	}
 
 	rig.svc = listening.New(listening.Config{
-		Platforms: listening.SignedSources(listening.Endpoints{YtDlp: rig.yt.run}, http.DefaultClient),
+		Platforms: listening.SignedSources(listening.Endpoints{YtDlp: rig.yt.run}, siteClient),
 		Now:       rig.clock.Now, Sleep: func(ctx context.Context, d time.Duration) error {
 			if rig.sleep != nil {
 				return rig.sleep(ctx, d)
