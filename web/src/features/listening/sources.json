@@ -1,0 +1,146 @@
+[
+  {
+    "name": "web",
+    "label": "The web",
+    "adds": "Forum threads, news, reviews and blog posts the web search's keyless providers find, each with its link, snippet and date when the page gives one.",
+    "backends": ["web_search"]
+  },
+  {
+    "name": "reddit",
+    "label": "Reddit",
+    "adds": "Reddit threads with their subreddit, author, date, score and number of comments.",
+    "backends": ["reddit_json", "web_arctic"]
+  },
+  {
+    "name": "youtube",
+    "label": "YouTube",
+    "adds": "YouTube videos with their views, likes and comments, what each video says from its captions, and the top comments of the most watched.",
+    "backends": ["yt_dlp"]
+  },
+  {
+    "name": "google_play",
+    "label": "Google Play",
+    "adds": "An app's newest Google Play reviews in Vietnam, each with its rating and date; a subquery names the app.",
+    "backends": ["play_reviews"]
+  },
+  {
+    "name": "app_store",
+    "label": "App Store",
+    "adds": "An app's newest App Store reviews in Vietnam, each with its rating and date; a subquery names the app.",
+    "backends": ["rss_reviews"]
+  },
+  {
+    "name": "hackernews",
+    "label": "Hacker News",
+    "adds": "Hacker News stories and comments with their points and number of comments.",
+    "backends": ["algolia"]
+  },
+  {
+    "name": "github",
+    "label": "GitHub",
+    "adds": "GitHub issues and pull requests that name the topic, with their reactions and comments.",
+    "backends": ["issues_search"]
+  },
+  {
+    "name": "arxiv",
+    "label": "arXiv",
+    "adds": "arXiv papers about the topic, with their authors and abstracts.",
+    "backends": ["arxiv_api"]
+  },
+  {
+    "name": "techmeme",
+    "label": "Techmeme",
+    "adds": "Tech news headlines Techmeme picked, each with its site and date.",
+    "backends": ["techmeme_search"]
+  },
+  {
+    "name": "devto",
+    "label": "DEV",
+    "adds": "Developers' articles on DEV about the topic, with their reactions and comments.",
+    "backends": ["forem_api"]
+  },
+  {
+    "name": "bluesky",
+    "label": "Bluesky",
+    "adds": "Bluesky posts with their author, date, likes, reposts and replies.",
+    "backends": ["appview"]
+  },
+  {
+    "name": "toutiao",
+    "label": "Toutiao",
+    "adds": "Toutiao's Chinese news and posts with their reads, comments and likes, and its hot board's entries on the topic; off unless a plan pins it.",
+    "backends": ["so_search"]
+  },
+  {
+    "name": "bilibili",
+    "label": "Bilibili",
+    "adds": "Bilibili videos with their views, likes, comments and danmaku counts.",
+    "backends": ["visitor_search"]
+  },
+  {
+    "name": "careers",
+    "label": "Careers pages",
+    "adds": "The roles on a company's own careers page, each marked when it is out of character for the company; a subquery names the company.",
+    "backends": ["careers_page"]
+  },
+  {
+    "name": "facebook",
+    "label": "Facebook",
+    "adds": "Facebook posts your Muse names, each with the group or Page it was posted in, kept only when its own page bears out its quote.",
+    "backends": ["muse"]
+  },
+  {
+    "name": "instagram",
+    "label": "Instagram",
+    "adds": "Instagram posts your Muse names, each with the account it was posted from, kept only when its own page bears out its quote.",
+    "backends": ["muse"]
+  },
+  {
+    "name": "threads",
+    "label": "Threads",
+    "adds": "Threads posts your Muse names, each with the account it was posted from, kept only when its own page bears out its quote.",
+    "backends": ["muse"]
+  },
+  {
+    "name": "x",
+    "label": "X",
+    "adds": "Posts on X with their author, date and likes, reposts and replies, searched as your account; without one, X's posts the web search finds.",
+    "backends": ["graphql", "site_search"]
+  },
+  {
+    "name": "linkedin",
+    "label": "LinkedIn",
+    "adds": "LinkedIn posts from its Posts search, read as your account; without one, LinkedIn posts the web search finds.",
+    "backends": ["rendered_page", "site_search"]
+  },
+  {
+    "name": "tiktok",
+    "label": "TikTok",
+    "adds": "TikTok videos with their author, date, views, likes, comments and shares, and the top comments of the most watched, searched as your account; without one, the TikTok videos the web search finds, read with yt-dlp.",
+    "backends": ["web_api", "yt_dlp", "site_search"]
+  },
+  {
+    "name": "zhihu",
+    "label": "Zhihu",
+    "adds": "Zhihu's questions, answers and articles with their votes and comments, searched as your account; without one, Zhihu's pages the web search finds.",
+    "backends": ["zhihu_api", "zhihu_page", "site_search"]
+  },
+  {
+    "name": "weibo",
+    "label": "Weibo",
+    "adds": "Weibo posts with their author, date, reposts, comments and likes, searched as your account; without one, Weibo posts the web search finds.",
+    "backends": ["weibo_api", "weibo_page", "site_search"]
+  },
+  {
+    "name": "douyin",
+    "label": "Douyin",
+    "adds": "Douyin videos with their author, date, views, likes, comments and shares, from its search page read as your account; without one, Douyin videos the web search finds.",
+    "backends": ["douyin_page", "site_search"]
+  },
+  {
+    "name": "xiaohongshu",
+    "label": "Xiaohongshu",
+    "adds": "Xiaohongshu notes with their author, likes, collects and comments, from its search page read as your account; without one, notes the web search finds.",
+    "backends": ["xiaohongshu_page", "site_search"]
+  }
+]
