@@ -97,6 +97,14 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 			return `{"result":{"type":"object"},"exceptionDetails":{"text":"no page"}}`, nil
 		}
 
+		if len(c.board) > copyTextLimit {
+			// A text over the limit is read slowly: under -race on a busy runner, 1 MiB took 1.2 s to encode,
+			// send and decode, more than the click's second (issue #1428).
+			c.state.Unlock()
+			time.Sleep(copyClickWait + 200*time.Millisecond)
+			c.state.Lock()
+		}
+
 		raw, _ := json.Marshal(c.board) //nolint:errchkjson // A string.
 
 		return `{"result":{"type":"string","value":` + string(raw) + `}}`, nil
