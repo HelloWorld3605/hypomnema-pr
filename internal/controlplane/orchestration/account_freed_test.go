@@ -2,11 +2,14 @@ package orchestration
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // Issue #1424, problem 1: a wait stored for a model (the gateway's gateway_model_cooling, a rate-limited Dispatch's
@@ -218,7 +221,8 @@ func TestAnAccountThatCannotServeLeavesTheWait(t *testing.T) {
 // it (its list lacks the model, or it needs signing in, which only the gateway sees). One Task goes to ask; the
 // others wait while it has no answer, and wait on when the gateway writes its 429 again. With a second account
 // that serves, the one Task's answer lets the others go. At most one Dispatch of the model is out with no answer
-// (litellm's half-open breaker admits one probe, rust/crates/circuit-breaker/src/breaker.rs:72-124).
+// (litellm's half-open breaker admits one probe: litellm/rust/crates/circuit-breaker/src/breaker.rs:72-124 at
+// 5e1ad1b).
 func TestAddedAccountsLetOneTaskAskAtATime(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
@@ -277,6 +281,12 @@ func TestAddedAccountsLetOneTaskAskAtATime(t *testing.T) {
 // its reset: the review is held on DeepSeek's entry by its not_before.
 func reviewHeldOnTheLastEntry(t *testing.T, w *world, codexUntil, goUntil time.Time) (Task, Dispatch, NodeCall) {
 	t.Helper()
+	// The reviewer chain as it was live (v0.9.148): DeepSeek last. Main's default has gained entries since (Hy4 flash
+	// Free, #1437), which would hand DeepSeek's 429 off rather than hold the review by its not_before.
+	const hy4 = "    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}\n"
+	require.Contains(t, profilestore.DefaultRoleRouting, hy4)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(),
+		strings.Replace(profilestore.DefaultRoleRouting, hy4, "", 1)))
 	author := w.tasks(NewTask{Ref: "author", Runtime: "claude", Model: "claude-subscription/claude-opus-5-5",
 		Spec: "work"})[0]
 	created := w.schedule().Created
@@ -407,4 +417,65 @@ func TestTheFreedAtMigrationChangesNoWait(t *testing.T) {
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `SELECT freed_at FROM accounts`)
 	require.Error(t, err)
+}
+
+// Scenario: the 6 live reviews waiting for gpt-6.2-sol after the upgrade. The Codex account added before it is active
+// and rests not, but the migration gave it no freed time: the reviews keep their stored time, and run at it. Signed in
+// again before then, the same account ends their wait at once.
+func TestReviewsWaitingForCodexKeepTheirTimeWhenTheAccountHasNoFreedTime(t *testing.T) {
+	t.Parallel()
+	for _, signIn := range []bool{false, true} {
+		t.Run(fmt.Sprint("signed in again: ", signIn), func(t *testing.T) {
+			t.Parallel()
+			w := roleWorld(t)
+			reset := t0.Add(2 * time.Hour)
+			author := w.tasks(NewTask{Ref: "author", Runtime: "claude", Model: "claude-subscription/claude-opus-5-5",
+				Spec: "work"})[0]
+			created := w.schedule().Created
+			require.Len(t, created, 1)
+			require.NoError(t, w.finish(w.begin(created[0]), success("done")))
+			w.codexWaits(reset)
+			// Every later entry rests too, so the reviews wait for Codex.
+			for _, fact := range [][2]string{
+				{"/v1/chat/completions", "opencode-go/deepseek-v4.1-flash"},
+				{"/v1/chat/completions", "opencode-go/hy4-flash-free"},
+			} {
+				_, err := w.db.ExecContext(t.Context(), `INSERT INTO gateway_model_cooling
+					(route, model, observed_at, resets_at) VALUES (?, ?, ?, ?)`, fact[0], fact[1],
+					w.clock.Now().UnixMilli(), t0.Add(15*time.Hour).UnixMilli())
+				require.NoError(t, err)
+			}
+			var reviews []Task
+			for i := range 6 {
+				reviews = append(reviews, w.tasks(NewTask{Ref: fmt.Sprint("review", i), Profile: "reviewer",
+					ReviewOf: author.ID, Spec: "review"})[0])
+			}
+			w.advance(time.Minute)
+			// The account added before the upgrade, as the migration leaves it: active, no rest, no freed time.
+			_, err := w.db.ExecContext(t.Context(), `INSERT INTO accounts (id, runtime, label, status, position,
+				external_id, secret_ref, created_at, updated_at) VALUES ('acc_5egac4', 'codex', 'added', 'active', 9,
+				'added', 'vault:added', ?1, ?1)`, w.clock.Now().UnixMilli())
+			require.NoError(t, err)
+			w.advance(time.Minute)
+			w.alive(w.node)
+			require.Empty(t, w.schedule().Created)
+			for _, review := range reviews {
+				assert.Equal(t, gatewayCoolingReason(codexModel, reset.UnixMilli()), w.task(review.ID).WaitingReason)
+			}
+
+			if signIn {
+				require.Equal(t, "acc_5egac4", w.signIn("codex", "added"))
+				w.alive(w.node)
+				assert.Len(t, w.schedule().Created, 1, "one asks first")
+				return
+			}
+			for w.clock.Now().Before(reset) {
+				w.alive(w.node)
+				require.Empty(t, w.schedule().Created)
+				w.advance(20 * time.Minute)
+			}
+			w.alive(w.node)
+			assert.Len(t, w.schedule().Created, len(reviews))
+		})
+	}
 }

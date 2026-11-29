@@ -73,8 +73,8 @@ type storedWait struct{ until, observed int64 }
 // A stale wait lets one Task through at a time: while a Dispatch of the model made after the wait was found has no
 // answer yet, the others keep waiting, so that accounts added do not start every waiting Task at once against a
 // gateway that may still refuse (litellm's breaker admits one probe while half-open and closes on its success,
-// rust/crates/circuit-breaker/src/breaker.rs:72-124). Its answer ends it: a model's answer lets every Task go, the
-// gateway's 429 writes the wait again with a later time found.
+// litellm/rust/crates/circuit-breaker/src/breaker.rs:72-124 at 5e1ad1b). Its answer ends it: a model's answer lets
+// every Task go, the gateway's 429 writes the wait again with a later time found.
 func (p *placement) gatewayCoolingUntil(r resolved) int64 {
 	if !r.gateway {
 		return 0
