@@ -62,27 +62,7 @@ func (s *Server) GetGatewayUsage(ctx context.Context, req openapi.GetGatewayUsag
 		out.Buckets = append(out.Buckets, openapi.GatewayUsageBucket{Start: b.Start, Counts: toUsageCounts(b.UsageCounts)})
 	}
 
-	out.Refusals = toRefusals(report.Refusals, accounts)
-
 	return out, nil
-}
-
-// toRefusals are the safety refusals by day and account (issue #1413), an account named by its label.
-func toRefusals(refusals []modelgateway.UsageRefusal, accounts map[string]accountName) []openapi.GatewayRefusalCount {
-	out := make([]openapi.GatewayRefusalCount, 0, len(refusals))
-
-	for _, r := range refusals {
-		item := openapi.GatewayRefusalCount{Day: r.Day, AccountId: r.AccountID, Count: r.Count}
-
-		if a, ok := accounts[r.AccountID]; ok {
-			label, runtime := a.label, a.runtime
-			item.AccountLabel, item.Runtime = &label, &runtime
-		}
-
-		out = append(out, item)
-	}
-
-	return out
 }
 
 // ListGatewayRequests answers a page of a period's requests.

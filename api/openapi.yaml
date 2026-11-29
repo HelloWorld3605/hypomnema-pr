@@ -10389,7 +10389,7 @@ components:
     GatewayUsage:
       type: object
       required: [since, until, bucket_seconds, totals, buckets, by_model, by_key, by_account, by_provider,
-        speed_by_account, ledger, refusals]
+        speed_by_account, ledger]
       properties:
         ledger:
           type: boolean
@@ -10420,28 +10420,6 @@ components:
         by_account:
           type: array
           items: { $ref: "#/components/schemas/GatewayUsageGroup" }
-        refusals:
-          type: array
-          description: >-
-            The requests the provider refused for its safety policy, by day and account, oldest day first (issue
-            #1413), for the owner to see repeats. Nothing acts on them.
-          items: { $ref: "#/components/schemas/GatewayRefusalCount" }
-    GatewayRefusalCount:
-      type: object
-      required: [day, account_id, count]
-      properties:
-        day:
-          type: string
-          format: date-time
-          description: The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-        account_id:
-          type: string
-          description: The subscription account that served the refused requests; empty for an API provider.
-        account_label: { type: string }
-        runtime:
-          type: string
-          description: The account's runtime, when it is still there.
-        count: { type: integer, format: int64 }
     GatewayRequest:
       type: object
       required: [id, created_at, key_id, key_name, model, provider, upstream_model, stream, attempts, outcome, status,

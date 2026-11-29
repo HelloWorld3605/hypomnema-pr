@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,43 +216,6 @@ func lastUsages(t *testing.T, g chatGateway) []modelgateway.Usage {
 	return rows
 }
 
-// Scenario (issue #1413): the owner opens the Usage page after two refusals on one account and one answer. The page
-// counts the refusals by account and by day, from the request rows for a short period and from the daily ledger for a
-// long one, so the owner can see them repeat; nothing else follows from the count.
-func TestTheUsagePageCountsRefusalsByAccountAndDay(t *testing.T) {
-	t.Parallel()
-
-	var calls atomic.Int32
-
-	g, _, _, _, key := refusalGateway(t, func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) <= 2 {
-			plain(http.StatusBadRequest, `{"error":`+cyberError+`}`)(w, r)
-
-			return
-		}
-
-		stream(helloEvents...)(w, r)
-	})
-
-	for range 3 {
-		ask(t, g, key, "responses")
-	}
-
-	for _, period := range []string{"24h", "7d", "90d"} {
-		report, err := g.svc.Usage(t.Context(), period, 0)
-		require.NoError(t, err)
-
-		require.Len(t, report.Refusals, 1, period)
-		assert.Equal(t, "acc_1", report.Refusals[0].AccountID, period)
-		assert.Equal(t, int64(2), report.Refusals[0].Count, period)
-
-		now := time.Now().UTC()
-		assert.Equal(t, time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC),
-			report.Refusals[0].Day.UTC(), period)
-		assert.Equal(t, int64(3), report.Totals.Requests, period)
-	}
-}
-
 // Scenario (review round 1 of PR #1423): the backend refuses with only a code, no message, which Codex accepts
 // (codex-rs/codex-api/src/sse/responses.rs, cyber_policy_error_uses_fallback_for_empty_message), inside the stream
 // before any output and after some. The usage row and the day's count record the refusal from the parsed event,
@@ -287,10 +249,14 @@ func TestARefusalWithOnlyACodeIsCounted(t *testing.T) {
 				assert.Equal(t, modelgateway.RefusalPolicy, usage.Refusal, usage.Error)
 				assert.Equal(t, "acc_1", usage.AccountID)
 
-				report, err := g.svc.Usage(t.Context(), "90d", 0)
+				day := usage.CreatedAt.UTC().Truncate(24 * time.Hour).UnixMilli()
+
+				var count int64
+				err := g.db.QueryRowContext(t.Context(), `
+					SELECT SUM(policy_refusals) FROM gateway_usage_daily WHERE day = ? AND account_id = ?
+				`, day, usage.AccountID).Scan(&count)
 				require.NoError(t, err)
-				require.Len(t, report.Refusals, 1, "the daily ledger counts it")
-				assert.Equal(t, int64(1), report.Refusals[0].Count)
+				assert.Equal(t, int64(1), count, "the daily ledger counts it")
 			})
 		}
 	}

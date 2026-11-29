@@ -5005,20 +5005,6 @@ type GatewayPerformance struct {
 	TtftP95Ms       *int64   `json:"ttft_p95_ms,omitempty"`
 }
 
-// GatewayRefusalCount defines model for GatewayRefusalCount.
-type GatewayRefusalCount struct {
-	// AccountId The subscription account that served the refused requests; empty for an API provider.
-	AccountId    string  `json:"account_id"`
-	AccountLabel *string `json:"account_label,omitempty"`
-	Count        int64   `json:"count"`
-
-	// Day The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-	Day time.Time `json:"day"`
-
-	// Runtime The account's runtime, when it is still there.
-	Runtime *string `json:"runtime,omitempty"`
-}
-
 // GatewayRequest defines model for GatewayRequest.
 type GatewayRequest struct {
 	// AccountId The subscription account of the last attempt; absent for an API provider.
@@ -5146,14 +5132,11 @@ type GatewayUsage struct {
 	ByProvider    []GatewayPerformance `json:"by_provider"`
 
 	// Ledger Read from the daily ledger (90d, 12m): UTC days, the owner's keys counted together as the key "owner", and no percentiles.
-	Ledger bool `json:"ledger"`
-
-	// Refusals The requests the provider refused for its safety policy, by day and account, oldest day first (issue #1413), for the owner to see repeats. Nothing acts on them.
-	Refusals       []GatewayRefusalCount `json:"refusals"`
-	Since          time.Time             `json:"since"`
-	SpeedByAccount []GatewayPerformance  `json:"speed_by_account"`
-	Totals         GatewayUsageCounts    `json:"totals"`
-	Until          time.Time             `json:"until"`
+	Ledger         bool                 `json:"ledger"`
+	Since          time.Time            `json:"since"`
+	SpeedByAccount []GatewayPerformance `json:"speed_by_account"`
+	Totals         GatewayUsageCounts   `json:"totals"`
+	Until          time.Time            `json:"until"`
 }
 
 // GatewayUsageBucket defines model for GatewayUsageBucket.
