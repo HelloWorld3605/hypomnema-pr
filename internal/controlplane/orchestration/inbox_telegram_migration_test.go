@@ -43,6 +43,7 @@ func TestMigrationMakesTelegramASourceOfItems(t *testing.T) {
 		"tdo_gmail":   `'gmail', 'th_1', 'work', '{"kind":"mail","ref":"m_1"}'`,
 		"tdo_meeting": `'meeting', 'mtg_1', '', NULL`,
 		"tdo_github":  `'github', 'example/repo#1', '', '{"kind":"url","ref":"https://github.com/example/repo/pull/1"}'`,
+		"tdo_account": `'account', 'codex:ws_example', '', NULL`,
 	}
 	exec(`INSERT INTO departments (id, name, position, created_at) VALUES ('dep_a', 'Events', 0, 1)`,
 		`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
@@ -143,4 +144,49 @@ func ids(t *testing.T, db *sql.DB, query string) []string {
 	require.NoError(t, rows.Err())
 
 	return out
+}
+
+// Review of PR #1482, round 1: a database holding an item of every source kind the migrations before it made, an
+// account item of a deactivated workspace (issue #1414) included, goes through this migration's Up, Down and Up again
+// with every row and event kept: the rebuilt tables keep every kind of main besides Telegram's.
+func TestMigrationTelegramKeepsTheAccountItemsUpDownUp(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	own := migrationVersion(t, "_inbox_telegram_source.sql")
+	before := versionBefore(t, own)
+	db, p := databaseAt(t, before)
+
+	for _, stmt := range []string{
+		`INSERT INTO todos (id, title, state, source_kind, source_id, created_by_kind, created_by, created_at,
+			updated_at) VALUES ('tdo_ws', 'A ChatGPT workspace was deactivated', 'open', 'account',
+			'codex:ws_example', 'system', 'accounts', 1, 1)`,
+		`INSERT INTO todo_events (todo_id, at, revision, actor_kind, actor, kind, before, after)
+		 VALUES ('tdo_ws', 1, 1, 'system', 'accounts', 'created', '{}', '{}')`,
+		`INSERT INTO todos (id, title, state, source_kind, created_by_kind, created_at, updated_at)
+		 VALUES ('tdo_mine', 'Call the bank', 'open', 'owner', 'owner', 1, 1)`,
+	} {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	kept := func(step string) {
+		t.Helper()
+
+		assert.Equal(t, []string{"tdo_mine|owner", "tdo_ws|account"},
+			ids(t, db, `SELECT id || '|' || source_kind FROM todos ORDER BY id`), step)
+		assert.Equal(t, []string{"tdo_ws"}, ids(t, db, `SELECT todo_id FROM todo_events`), step)
+	}
+
+	_, err := p.UpTo(ctx, own)
+	require.NoError(t, err, "Up")
+	kept("after Up")
+
+	_, err = p.DownTo(ctx, before)
+	require.NoError(t, err, "Down")
+	kept("after Down")
+
+	_, err = p.UpTo(ctx, own)
+	require.NoError(t, err, "Up again")
+	kept("after Up again")
 }
