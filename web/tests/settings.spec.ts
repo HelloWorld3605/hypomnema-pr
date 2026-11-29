@@ -815,12 +815,9 @@ test("Appearance choices with icons fit at 320px", async ({ page }) => {
     .evaluateAll((els) =>
       els.map((el) => {
         const r = el.getBoundingClientRect()
-        const t = el.querySelector("[data-slot=field-label]")!.getBoundingClientRect()
         return {
           l: r.left,
           r: r.right,
-          tl: t.left,
-          tr: t.right,
           icons: el.querySelectorAll("svg[aria-hidden=true]").length,
           over: el.scrollWidth > el.clientWidth,
         }
@@ -829,8 +826,6 @@ test("Appearance choices with icons fit at 320px", async ({ page }) => {
   for (const [i, b] of boxes.entries()) {
     expect(b.icons).toBeGreaterThanOrEqual(1)
     expect(b.over).toBe(false)
-    expect(b.tl).toBeGreaterThanOrEqual(b.l)
-    expect(b.tr).toBeLessThanOrEqual(b.r)
     if (i > 0) expect(b.l).toBeGreaterThanOrEqual(boxes[i - 1]!.r - 0.5)
   }
   expect(await fits(page)).toBe(true)
@@ -861,8 +856,76 @@ test("Appearance choices with icons fit at 320px", async ({ page }) => {
   await shot(page, "general-appearance-320")
 })
 
+// Scenario: Appearance's three settings are in one card, Color mode, Chat width and Chat background in that order
+// (issue #1457). On a desktop the controls of Color mode and Chat width are on the right of their text; at 390px and
+// 320px they are under it, Color mode's three choices on one row (issue #1470), each at least 44px high, nothing cut
+// off or overlapping and the page not scrolling sideways.
+test("Appearance's settings are in one card", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  const appearance = page.getByRole("main").getByRole("region", { name: "Appearance" })
+  const box = appearance.locator("[data-slot=card]")
+  await expect(box).toHaveCount(1)
+  await expect(box.locator("[data-slot=field-label], label[for=chat-width]")).toContainText([
+    "Color mode",
+    "Chat width",
+    "Chat background",
+  ])
+  const rows = [
+    {
+      text: box.getByText("System follows your device's light or dark mode."),
+      control: themes(page),
+    },
+    {
+      text: box.getByText("Set how wide messages and the composer can grow on large screens."),
+      control: box.getByRole("combobox", { name: "Chat width" }),
+    },
+  ]
+
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const { text, control } of rows) {
+      await control.scrollIntoViewIfNeeded()
+      const t = (await text.boundingBox())!
+      const c = (await control.boundingBox())!
+      if (width > 600) {
+        expect(c.x, `${width}px: control right of its text`).toBeGreaterThanOrEqual(t.x + t.width)
+        expect(c.y, `${width}px: control beside its text`).toBeLessThan(t.y + t.height)
+      } else {
+        expect(c.y, `${width}px: control under its text`).toBeGreaterThanOrEqual(t.y + t.height)
+      }
+      const card = (await box.boundingBox())!
+      expect(c.x).toBeGreaterThanOrEqual(card.x)
+      expect(c.x + c.width).toBeLessThanOrEqual(card.x + card.width)
+    }
+    const choices = await themes(page)
+      .locator("label")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect()
+          return {
+            top: r.top,
+            left: r.left,
+            right: r.right,
+            height: r.height,
+            over: el.scrollWidth > el.clientWidth,
+          }
+        }),
+      )
+    expect(choices).toHaveLength(3)
+    for (const [i, b] of choices.entries()) {
+      expect(b.top, `${width}px: the choices on one row`).toBeCloseTo(choices[0]!.top, 0)
+      expect(b.over).toBe(false)
+      if (width <= 600) expect(b.height).toBeGreaterThanOrEqual(44)
+      if (i > 0) expect(b.left).toBeGreaterThanOrEqual(choices[i - 1]!.right - 0.5)
+    }
+    expect(await fits(page)).toBe(true)
+  }
+})
+
 // Scenario: the owner chooses the theme with the keyboard alone: Tab reaches the chosen one, the arrows choose
-// another (issue #1377).
+// another (issue #1377). The focus shows on the choice, and the chosen one is marked by more than its colour, a
+// raised outline the others lack (issue #1457).
 test("Appearance is chosen with the keyboard", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings/general")
@@ -880,6 +943,34 @@ test("Appearance is chosen with the keyboard", async ({ page }) => {
   await expect(html(page)).toHaveClass(light)
   await page.keyboard.press("ArrowLeft")
   await expect(themeChoice(page, "System")).toBeChecked()
+
+  // One tab stop: Tab leaves the group rather than going to the next choice.
+  await page.keyboard.press("Tab")
+  await expect(themes(page).getByRole("radio").and(page.locator(":focus"))).toHaveCount(0)
+  await page.keyboard.press("Shift+Tab")
+  await expect(themeChoice(page, "System")).toBeFocused()
+
+  const looks = await themes(page)
+    .locator("label")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const s = el.ownerDocument.defaultView!.getComputedStyle(el)
+        return { shadow: s.boxShadow, outline: s.outlineStyle, border: s.borderTopWidth }
+      }),
+    )
+  const marked = (l: (typeof looks)[number]) =>
+    l.shadow !== "none" || l.outline !== "none" || l.border !== "0px"
+  // System is focused and chosen: its focus ring shows. Light and Dark are neither, and carry no outline.
+  expect(marked(looks[0]!)).toBe(true)
+  expect(marked(looks[1]!)).toBe(false)
+  expect(marked(looks[2]!)).toBe(false)
+  // Chosen without focus: the outline stays.
+  await page.getByRole("heading", { name: "General", level: 1 }).click()
+  const chosen = await themes(page)
+    .locator("label")
+    .first()
+    .evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).boxShadow)
+  expect(chosen).not.toBe("none")
 })
 
 // top shows a part of the page at the top of the screen, for a picture of it.

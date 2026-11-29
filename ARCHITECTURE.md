@@ -8030,7 +8030,12 @@ Node (`internal/node`):
   - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
     one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
     replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
-    Appearance has a Color mode radio group with a note explaining System (issue #1453, after OpenClaw,
+    Appearance holds its three settings in one card, Color mode, Chat width and Chat background (issue #1457, after
+    Onyx's Appearance card). Color mode and Chat width are rows with the control on the right of the text, and under
+    it when the card is narrower than 28rem, as on a phone; Chat background has its title above the images.
+    Appearance has a Color mode radio group, drawn as a compact segmented group whose radio circles are hidden and
+    whose chosen choice is raised with an outline (after OpenClaw's `SettingsSegmented`), each choice at least 44px
+    high on a phone, with a note explaining System (issue #1453, after OpenClaw,
     MemoryOS and Onyx). Each choice has a Lucide icon before its name, Monitor for System, Sun for Light and Moon
     for Dark (`appearance-section.tsx`): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
