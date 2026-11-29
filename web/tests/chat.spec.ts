@@ -1752,6 +1752,9 @@ async function backgroundServer(page: Page, id = "none") {
 
   return {
     images,
+    choose: (next: string) => {
+      id = next
+    },
     refuse: () => {
       refuse = true
     },
@@ -1956,7 +1959,6 @@ test("chat background leaves each theme choice alone and covers a long chat", as
   page,
   context,
 }) => {
-  if (process.env.UI_CHECK) test.setTimeout(120_000)
   await backgroundServer(page)
   const theme = page.getByRole("radiogroup", { name: "Theme" })
   const picker = backgroundPicker(page)
@@ -1977,32 +1979,9 @@ test("chat background leaves each theme choice alone and covers a long chat", as
     await expect(picker.getByRole("radio", { name: label, exact: true })).toBeChecked()
   }
 
-  async function drawLongChat() {
-    await expect.poll(() => streams(page)).toBe(1)
-    await write(
-      page,
-      Array.from({ length: 20 }, (_, i) =>
-        kept(i + 1, { role: "owner", text: `Preview build check ${i + 1}` }),
-      ).join("") +
-        kept(21, fullCalls[0]!) +
-        kept(22, {
-          role: "coordinator",
-          text:
-            "The preview uses a local API and a production web build. " +
-            "Every check uses the same settings as the release job, so it can be reproduced before publishing.\n\n" +
-            "The report records the result of each step and shows the command used to build the preview. " +
-            "A repeat run starts from the same inputs, which makes it easier to tell whether a change affected the result.\n\n" +
-            "| Check | Result |\n| --- | --- |\n| Build | Passed |\n\n```sh\npnpm build\n```",
-        }),
-    )
-    await expect(page.getByRole("table")).toBeInViewport()
-    await expect(page.getByText("pnpm build", { exact: true })).toBeInViewport()
-    await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
-  }
-
   await page.goto(`/chats/${chat.id}`)
   await expect(backgroundImage(page)).toBeVisible()
-  await drawLongChat()
+  await drawLongChat(page)
   const before = await backgroundImage(page).boundingBox()
   await page.getByText("Preview build check 1", { exact: true }).scrollIntoViewIfNeeded()
   expect(await backgroundImage(page).boundingBox()).toEqual(before)
@@ -2027,34 +2006,172 @@ test("chat background leaves each theme choice alone and covers a long chat", as
     await page.setViewportSize(viewport)
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} })
   }
+})
 
-  if (!process.env.UI_CHECK) return
-  for (const mode of ["Light", "Dark"]) {
-    await page.goto("/settings/general")
-    await theme.getByRole("radio", { name: mode, exact: true }).click()
-    await expect(picker).toHaveAttribute("aria-busy", "false")
-    const appearance = page.getByRole("region", { name: "Appearance" })
-    await appearance.screenshot({
-      path: `${process.env.UI_CHECK}/chat-background-picker-${mode.toLowerCase()}-${test.info().project.name}.png`,
-    })
+const codeBlock = '[data-streamdown="code-block"]'
+const commentToken = (page: Page) =>
+  page
+    .locator(`${codeBlock} code span[style*="--sdm-c"]`)
+    .getByText("// Build a preview", { exact: true })
 
-    for (const [id, label] of backgrounds) {
-      await page.goto("/settings/general")
-      const choice = picker.getByRole("radio", { name: label, exact: true })
-      await expect(choice).toBeEnabled()
-      if (!(await choice.isChecked())) {
-        const saved = page.waitForResponse(
-          (response) =>
-            response.url().endsWith("/me/chat-background") && response.request().method() === "PUT",
-        )
-        await choice.click()
-        await saved
+async function drawLongChat(page: Page) {
+  await expect.poll(() => streams(page)).toBe(1)
+  await write(
+    page,
+    Array.from({ length: 20 }, (_, i) =>
+      kept(i + 1, { role: "owner", text: `Preview build check ${i + 1}` }),
+    ).join("") +
+      kept(21, fullCalls[0]!) +
+      kept(22, {
+        role: "coordinator",
+        text:
+          "The preview uses a local API and a production web build. " +
+          "Every check uses the same settings as the release job, so it can be reproduced before publishing.\n\n" +
+          "The report records the result of each step and shows the [build guide](https://example.com/build). " +
+          "A repeat run starts from the same inputs, which makes it easier to tell whether a change affected the result.\n\n" +
+          "| Check | Result |\n| --- | --- |\n| Build | Passed |\n\n```js\n// Build a preview\nconst mode = 'preview'\n```",
+      }),
+  )
+  await expect(page.getByRole("table")).toBeInViewport()
+  await expect(commentToken(page)).toBeInViewport()
+  await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
+}
+
+// Sample the actual backdrop under each text run. Chromium paints the same frame
+// with the glyphs hidden, including the photo, translucent surfaces and code tint.
+async function renderedChatContrast(page: Page) {
+  await page.evaluate("document.fonts.ready")
+  await page.getByText("build guide", { exact: true }).scrollIntoViewIfNeeded()
+  const samples = await page.evaluate<{ kind: string; color: number[]; rect: number[] }[]>(`(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    const samples = [];
+    const targets = [
+      ["link", '[data-streamdown="link"]', "build guide"],
+      ["code comment", 'code span[style*="--sdm-c"]', "// Build a preview"],
+      ["code text", 'code span[style*="--sdm-c"]', null],
+      ["muted", '[aria-label="took 40ms"]', "40ms"],
+      ["bubble", '[role="log"] div', "Preview build check 20"],
+    ];
+    for (const [kind, selector, text] of targets) {
+      for (const element of document.querySelectorAll(selector)) {
+        const node = element.firstChild;
+        if (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+        if (text !== null && node.textContent.trim() !== text) continue;
+        if (kind === "code text" && node.textContent.startsWith("//")) continue;
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = getComputedStyle(element).color;
+        context.fillRect(0, 0, 1, 1);
+        const color = [...context.getImageData(0, 0, 1, 1).data];
+        for (const box of range.getClientRects()) {
+          samples.push({ kind, color, rect: [box.left, box.top, box.right, box.bottom] });
+        }
+        element.setAttribute("data-contrast-sample", "");
       }
-      await page.goto(`/chats/${chat.id}`)
-      await expect(backgroundImage(page)).toHaveAttribute("src", `/chat-backgrounds/${id}.webp`)
-      await expect(backgroundImage(page)).toHaveCSS("visibility", "visible")
-      await drawLongChat()
-      await shot(page, `chat-background-${id}-${mode.toLowerCase()}`)
     }
-  }
+    return samples;
+  })()`)
+  const backdrop = await page.screenshot({
+    scale: "css",
+    style:
+      "[data-contrast-sample] { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; }",
+  })
+  return page.evaluate<Record<string, number>>(`(async () => {
+    const image = new Image();
+    image.src = "data:image/png;base64,${backdrop.toString("base64")}";
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+
+    function luminance(rgb) {
+      return rgb.reduce((sum, value, i) => {
+        const x = value / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] *
+          (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    }
+    const minimum = {};
+    for (const { kind, color, rect } of ${JSON.stringify(samples)}) {
+      const [left, top, right, bottom] = rect;
+      const x = Math.ceil(left), y = Math.ceil(top);
+      const width = Math.floor(right) - x, height = Math.floor(bottom) - y;
+      if (x < 0 || y < 0 || width < 1 || height < 1 || right > image.width || bottom > image.height) {
+        throw new Error(kind + " text outside screenshot: " + rect.join(", "));
+      }
+      const { data } = context.getImageData(x, y, width, height);
+      const alpha = color[3] / 255;
+      for (let i = 0; i < data.length; i += 4) {
+        const bg = [data[i], data[i + 1], data[i + 2]];
+        const fg = bg.map((v, c) => v * (1 - alpha) + color[c] * alpha);
+        const a = luminance(fg) + 0.05, b = luminance(bg) + 0.05;
+        minimum[kind] = Math.min(minimum[kind] ?? Infinity, Math.max(a, b) / Math.min(a, b));
+      }
+    }
+    return minimum;
+  })()`)
+}
+
+for (const mode of ["light", "dark"] as const) {
+  test(`chat background preserves rendered text contrast in ${mode}`, async ({ page }) => {
+    test.setTimeout(60_000)
+    const server = await backgroundServer(page)
+    await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
+    const results: Record<string, Record<string, number>> = {}
+    for (const id of ["none", ...backgrounds.map(([id]) => id)]) {
+      server.choose(id)
+      await page.goto(`/chats/${chat.id}`)
+      if (id !== "none") {
+        await expect(backgroundImage(page)).toHaveAttribute("src", `/chat-backgrounds/${id}.webp`)
+        await expect(backgroundImage(page)).toBeVisible()
+      }
+      await drawLongChat(page)
+      results[id] = await renderedChatContrast(page)
+      if (id !== "none") await shot(page, `chat-background-${id}-${mode}`)
+    }
+    const baseline = results.none!
+    const classes = ["link", "code comment", "code text", "muted", "bubble"]
+    for (const [id, contrast] of Object.entries(results)) {
+      expect(Object.keys(contrast).sort()).toEqual([...classes].sort())
+      for (const kind of classes) {
+        const minimum = kind === "link" ? 4.5 : Math.min(4.5, baseline[kind]!)
+        expect
+          .soft(contrast[kind]!, `${id} ${kind} (None: ${baseline[kind]})`)
+          .toBeGreaterThanOrEqual(minimum - 0.000001)
+      }
+    }
+    if (process.env.UI_CHECK) {
+      console.log(
+        "Rendered contrast",
+        JSON.stringify({ mode, device: test.info().project.name, results }),
+      )
+      await page.goto("/settings/general")
+      await expect(backgroundPicker(page)).toHaveAttribute("aria-busy", "false")
+      await page.getByRole("region", { name: "Appearance" }).screenshot({
+        path: `${process.env.UI_CHECK}/chat-background-picker-${mode}-${test.info().project.name}.png`,
+      })
+    }
+  })
+}
+
+test("chat background keeps code blocks opaque", async ({ page }) => {
+  await backgroundServer(page, "quiet-coast")
+  await page.addInitScript(() => localStorage.setItem("theme", "dark"))
+  await page.goto(`/chats/${chat.id}`)
+  await expect(backgroundImage(page)).toBeVisible()
+  await drawLongChat(page)
+  const opacity = await page.evaluate<number>(`(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    context.fillStyle = getComputedStyle(document.querySelector(${JSON.stringify(codeBlock)})).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3] / 255;
+  })()`)
+  expect(opacity).toBe(1)
 })
