@@ -168,7 +168,7 @@ func TestAVozThreadIsNeverReadInFull(t *testing.T) {
 	assert.Contains(t, a.Pass.Read.Detail, "reference use")
 }
 
-// A removed source's stored switch, backends and readings are left out of the page, and break nothing.
+// A removed source's stored switch and backends are left out of the page, and break nothing.
 func TestARemovedSourcesRowsBreakNothing(t *testing.T) {
 	t.Parallel()
 
@@ -177,7 +177,6 @@ func TestARemovedSourcesRowsBreakNothing(t *testing.T) {
 		`INSERT INTO listening_sources (source, off, last_result, last_error_at, last_error_code, updated_at)
 		 VALUES ('voz', 1, 'failed', 1, 'refused', 1)`,
 		`INSERT INTO listening_backends (source, backend, position, updated_at) VALUES ('voz', 'web_thread', 1, 1)`,
-		`INSERT INTO listening_readings (source, day, items) VALUES ('voz', '2026-11-28', 4)`,
 	} {
 		_, err := db.ExecContext(t.Context(), q)
 		require.NoError(t, err)

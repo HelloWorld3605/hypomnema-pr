@@ -16,15 +16,17 @@ import (
 // as the code clustered it and answers a cluster plan: it merges two clusters that tell one story in other words,
 // splits one that joins two stories, and assigns every item once with its fit and a reason. The code then checks the
 // plan: a plan that names an unknown item, names one twice, leaves one out, or gives a fit or reason that is not
-// valid, or a title holding a number none of its items says, is refused whole, and the code's clusters stand
-// (audit_clusters.py:43-57, 99-101). A cluster of the plan passes its audit with three members or more, two authors
+// valid is refused whole, and the code's clusters stand (audit_clusters.py:43-57, 99-101). A plan is not refused for
+// a title holding a number none of its items says: no reference refuses a plan so, and run as it was on the 24
+// plans of six real Vietnamese searches (issue #1382, review round 1 of PR #1398) it flagged none of their 57 titles
+// with a number, so it was removed. A cluster of the plan passes its audit with three members or more, two authors
 // or more, one direct source or more and two core members or more (audit_clusters.py:58-74; owner, 2026-11-28; its
-// task-transition and subject-bridge checks need fields these items do not have); one that fails has its score capped
-// at 54, under thin evidence's 55, and keeps its uncapped score (references/scoring-contract.md:32). The audit is
-// made again after the full read, which can make an item direct and drop one dated outside the window.
-
-// clusterPrompt is the version of the cluster review's prompt: a kept plan is kept for its version only.
-const clusterPrompt = "clusters-1"
+// task-transition and subject-bridge checks need fields these items do not have). One that fails has its evidence
+// confidence capped at 54, under thin evidence's 55, so it is tagged thin-evidence, while its rank keeps its score:
+// radar caps "topic evidence confidence", not observed heat, and keeps the cap's reason (references/
+// clustering-contract.md:29, scoring-contract.md:32); here the reason is the audit's Failed list. A failed cluster
+// cannot back a finding (clustering-contract.md:33; the listen_search tool's text). The audit is made again after the
+// full read, which can make an item direct and drop one dated outside the window.
 
 // The fits a member has (audit_clusters.py VALID_FITS).
 const (
@@ -44,8 +46,6 @@ type Audit struct {
 	Authors int `json:"authors"`
 	Direct  int `json:"direct"`
 	Core    int `json:"core"`
-	// UncappedScore is the cluster's score before a failed audit capped it.
-	UncappedScore *float64 `json:"uncapped_score,omitempty"`
 }
 
 // The audit's thresholds and cap.
@@ -57,7 +57,6 @@ const (
 	auditAuthors = 2
 	auditDirect  = 1
 	auditCore    = 2
-	auditCap     = 54
 	// maxClusterTitle is the longest title (audit_clusters.py:45).
 	maxClusterTitle = 120
 )
@@ -114,36 +113,28 @@ func (s *Service) reviewClusters(ctx context.Context, topic string, items []Item
 
 		user := fenced("Items", candidateBlock(items, true))
 
-		// The same set, given the same way, is not reviewed twice: the plan is kept by the hash of what the model
-		// was given (OpinionLens keys a judgment on the text it sends, report_sentiment.py:250-262), and checked again.
-		key := cacheKey("clusters", clusterPrompt, model, topic, user)
+		// The review is asked each time: no reference keeps a judgment of a whole set (OpinionLens keys a judgment
+		// of one text on that text, report_sentiment.py:250-262, as the scores and readings here are kept), and a
+		// cache of whole sets hit 0 of 6 real searches repeated half an hour apart (issue #1382, review round 1 of PR
+		// #1398), so it was removed.
+		body, err := chatRequest(model, clusterSystem(topic), user)
+		if err != nil {
+			return err
+		}
 
-		plan, kept := s.plans.get(key)
-		if !kept {
-			body, err := chatRequest(model, clusterSystem(topic), user)
-			if err != nil {
-				return err
-			}
+		text, err := ask(ctx, c.Model, body, reviewDeadline, reviewAttempts, t)
+		if err != nil {
+			return err
+		}
 
-			text, err := ask(ctx, c.Model, body, reviewDeadline, reviewAttempts, t)
-			if err != nil {
-				return err
-			}
-
-			if err := jsonObject(text, &plan); err != nil {
-				return err
-			}
+		var plan clusterPlan
+		if err := jsonObject(text, &plan); err != nil {
+			return err
 		}
 
 		reviewed, err := applyPlan(plan, items, topic)
 		if err != nil {
 			return fmt.Errorf("the model's cluster plan was refused, so the code's clusters stand: %w", err)
-		}
-
-		if kept {
-			st.Cached = len(items)
-		} else {
-			s.plans.put(key, plan)
 		}
 
 		st.Detail = fmt.Sprintf("%d clusters reviewed from %d", len(reviewed), len(lexical))
@@ -228,12 +219,6 @@ func applyPlan(plan clusterPlan, items []Item, topic string) ([]Cluster, error) 
 		return nil, fmt.Errorf("it leaves out %d items: %s", len(left), strings.Join(left[:min(len(left), 10)], ", "))
 	}
 
-	for _, g := range groups {
-		if n := foreignNumber(g.title, g.members, items); n != "" {
-			return nil, fmt.Errorf("the title %q has the number %s, which none of its items says", clip(g.title, 60), n)
-		}
-	}
-
 	for i := range items {
 		items[i].Fit, items[i].FitReason = fits[i].fit, fits[i].reason
 	}
@@ -255,8 +240,8 @@ type group struct {
 	codeTitle bool
 }
 
-// finishClusters makes the groups clusters: a reviewed one with its title and its audit, a failed audit capping its
-// score; the code's with its best item's title. They are ordered best first, numbered in that order, and each item
+// finishClusters makes the groups clusters: a reviewed one with its title and its audit, a failed audit making its
+// evidence thin; the code's with its best item's title. They are ordered best first, numbered in that order, and each item
 // marked with its cluster.
 func finishClusters(groups []group, items []Item, topic string) []Cluster {
 	alike := alikeIn(items, topic)
@@ -277,11 +262,6 @@ func finishClusters(groups []group, items []Item, topic string) []Cluster {
 
 		if g.reviewed {
 			cl.Audit = audit(g.members, items)
-
-			if cl.Audit.Status == AuditFailed && cl.Score > auditCap {
-				cl.Audit.UncappedScore = new(cl.Score)
-				cl.Score = auditCap
-			}
 		}
 
 		cl.tag()

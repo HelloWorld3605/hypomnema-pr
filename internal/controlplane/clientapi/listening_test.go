@@ -222,7 +222,6 @@ func TestTheOwnerSeesAndChangesTheListeningSources(t *testing.T) {
 			Code: "refused", Detail: "HTTP 403", Backend: ptr("reddit_json"), At: now, Fix: fix,
 		},
 	}, reddit.Backends[0])
-	assert.Equal(t, 1, listed.JSON200.Sources[0].ItemsThisWeek)
 
 	order, err := owner.SetListeningOrderWithResponse(ctx, "reddit",
 		openapi.ListeningOrder{Backends: []string{"web_arctic", "reddit_json"}})

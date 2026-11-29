@@ -141,8 +141,12 @@ type Provider struct {
 	BaseURL   string
 	APIKeyRef string
 	Models    []string
-	Source    string
-	UpdatedAt time.Time
+	// HiddenModels are the names the owner hid from the lists offered to clients and pickers (issue #1401), kept
+	// apart from Models so that reading the vendor's list again does not bring them back. A request that names one
+	// is still served.
+	HiddenModels []string
+	Source       string
+	UpdatedAt    time.Time
 }
 
 // Model is one model a provider offers.
@@ -150,6 +154,8 @@ type Model struct {
 	Provider string
 	Name     string
 	Kind     string
+	// Hidden says the owner hid it from the lists offered to clients and pickers (issue #1401).
+	Hidden bool
 }
 
 type providerSource struct {
@@ -573,12 +579,60 @@ func (s *Store) GetProvider(ctx context.Context, name string) (Provider, error) 
 		return Provider{}, storeutil.NotFound(err, "provider", name)
 	}
 
-	models, err := s.ListModels(ctx)
+	models, hidden, err := s.models(ctx)
 	if err != nil {
 		return Provider{}, err
 	}
 
-	return providerFromRow(row, models), nil
+	return providerFromRow(row, models, hidden), nil
+}
+
+// HideModel hides one of a provider's models from the lists offered to clients and pickers (issue #1401), as
+// 9router's disableModels adds an id to a provider's disabled list (src/lib/db/repos/disabledModelsRepo.js). Nothing
+// else changes: the model stays listed, and a key, a Bot or a profile that names it is still served. Hiding a hidden
+// model changes nothing. An unknown provider is ErrNotFound.
+func (s *Store) HideModel(ctx context.Context, provider, model string) (Provider, error) {
+	if strings.TrimSpace(model) == "" {
+		return Provider{}, fmt.Errorf("%w: a model to hide is named", storeerr.ErrInvalid)
+	}
+
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if _, err := q.GetProvider(ctx, provider); err != nil {
+			return storeutil.NotFound(err, "provider", provider)
+		}
+
+		if err := q.HideModel(ctx, store.HideModelParams{Provider: provider, Model: model}); err != nil {
+			return fmt.Errorf("hiding model %s of %s: %w", model, provider, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Provider{}, err
+	}
+
+	return s.GetProvider(ctx, provider)
+}
+
+// ShowModel shows a hidden model again, as 9router's enableModels takes an id off the disabled list. Showing a model
+// that is not hidden changes nothing.
+func (s *Store) ShowModel(ctx context.Context, provider, model string) (Provider, error) {
+	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if _, err := q.GetProvider(ctx, provider); err != nil {
+			return storeutil.NotFound(err, "provider", provider)
+		}
+
+		if err := q.ShowModel(ctx, store.ShowModelParams{Provider: provider, Model: model}); err != nil {
+			return fmt.Errorf("showing model %s of %s: %w", model, provider, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Provider{}, err
+	}
+
+	return s.GetProvider(ctx, provider)
 }
 
 // ProvidersUsingKeyRef names the providers whose api_key_ref is ref, so the
@@ -604,23 +658,23 @@ func (s *Store) ListProviders(ctx context.Context) ([]Provider, error) {
 		return nil, fmt.Errorf("listing providers: %w", err)
 	}
 
-	models, err := s.ListModels(ctx)
+	models, hidden, err := s.models(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	out := make([]Provider, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, providerFromRow(r, models))
+		out = append(out, providerFromRow(r, models, hidden))
 	}
 
 	return out, nil
 }
 
-func providerFromRow(r store.Provider, models []Model) Provider {
+func providerFromRow(r store.Provider, models []Model, hidden []store.HiddenModel) Provider {
 	p := Provider{
 		Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl.String, APIKeyRef: r.ApiKeyRef.String, Source: r.Source,
-		UpdatedAt: storeutil.Millis(r.UpdatedAt), Models: []string{},
+		UpdatedAt: storeutil.Millis(r.UpdatedAt), Models: []string{}, HiddenModels: []string{},
 	}
 
 	for _, m := range models {
@@ -629,20 +683,44 @@ func providerFromRow(r store.Provider, models []Model) Provider {
 		}
 	}
 
+	for _, h := range hidden {
+		if h.Provider == r.Name {
+			p.HiddenModels = append(p.HiddenModels, h.Model)
+		}
+	}
+
 	return p
 }
 
-// ListModels returns every model with its provider and the provider's kind.
+// ListModels returns every model with its provider and the provider's kind, a hidden one marked (issue #1401) and
+// not left out: a check of what a profile or a Bot names reads the whole list.
 func (s *Store) ListModels(ctx context.Context) ([]Model, error) {
-	rows, err := s.read().ListModels(ctx)
+	models, _, err := s.models(ctx)
+
+	return models, err
+}
+
+// models are every model, each marked hidden or not, and the hidden names of every provider.
+func (s *Store) models(ctx context.Context) ([]Model, []store.HiddenModel, error) {
+	q := s.read()
+
+	rows, err := q.ListModels(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("listing models: %w", err)
+		return nil, nil, fmt.Errorf("listing models: %w", err)
+	}
+
+	hidden, err := q.ListHiddenModels(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing hidden models: %w", err)
 	}
 
 	out := make([]Model, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, Model{Provider: r.Provider, Name: r.Name, Kind: r.Kind})
+		out = append(out, Model{
+			Provider: r.Provider, Name: r.Name, Kind: r.Kind,
+			Hidden: slices.Contains(hidden, store.HiddenModel{Provider: r.Provider, Model: r.Name}),
+		})
 	}
 
-	return out, nil
+	return out, hidden, nil
 }

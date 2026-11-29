@@ -4869,6 +4869,9 @@ type GatewayModel struct {
 	// Attributes What a client needs to know of the model, each value with where it came from: set in the model's YAML, from models.dev for the model of its first target, or unknown.
 	Attributes GatewayModelAttributes `json:"attributes"`
 
+	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+	Hidden bool `json:"hidden"`
+
 	// Name What a client calls the model.
 	Name string `json:"name"`
 
@@ -5889,10 +5892,7 @@ type ListeningSource struct {
 	Code *ListeningCode `json:"code,omitempty"`
 
 	// Group working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
-	Group ListeningGroup `json:"group"`
-
-	// ItemsThisWeek Items real searches read in the last 7 UTC days, before duplicates are removed.
-	ItemsThisWeek int               `json:"items_this_week"`
+	Group         ListeningGroup    `json:"group"`
 	Label         string            `json:"label"`
 	LastError     *ListeningFailure `json:"last_error,omitempty"`
 	LastSuccessAt *time.Time        `json:"last_success_at,omitempty"`
@@ -6365,6 +6365,8 @@ type MessagingMessageList struct {
 
 // Model defines model for Model.
 type Model struct {
+	// Hidden The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+	Hidden   bool   `json:"hidden"`
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
@@ -7119,13 +7121,16 @@ type ProfileOwnUnavailableReason string
 // Provider defines model for Provider.
 type Provider struct {
 	// ApiKeyRef Where the API key is kept, by name; never the key.
-	ApiKeyRef *string      `json:"api_key_ref,omitempty"`
-	BaseUrl   *string      `json:"base_url,omitempty"`
-	Kind      ProviderKind `json:"kind"`
-	Models    []string     `json:"models"`
-	Name      string       `json:"name"`
-	Source    string       `json:"source"`
-	UpdatedAt time.Time    `json:"updated_at"`
+	ApiKeyRef *string `json:"api_key_ref,omitempty"`
+	BaseUrl   *string `json:"base_url,omitempty"`
+
+	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+	HiddenModels []string     `json:"hidden_models"`
+	Kind         ProviderKind `json:"kind"`
+	Models       []string     `json:"models"`
+	Name         string       `json:"name"`
+	Source       string       `json:"source"`
+	UpdatedAt    time.Time    `json:"updated_at"`
 }
 
 // ProviderKind defines model for Provider.Kind.
@@ -12104,7 +12109,7 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValue(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -13581,6 +13586,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	//
+	// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+	ShowProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	//
+	// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+	//
+	// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+	HideProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	//
@@ -17070,7 +17087,7 @@ func (c *Client) GetGatewayKeyValue(ctx context.Context, keyId string, reqEditor
 	return c.Client.Do(req)
 }
 
-// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -20478,6 +20495,38 @@ func (c *Client) ApplyProviderWithBody(ctx context.Context, name Name, contentTy
 // Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApplyProviderRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ShowProviderModel Show a hidden model of a provider again; only the owner
+//
+// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+func (c *Client) ShowProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewShowProviderModelRequest(c.Server, name, model)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+//
+// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+//
+// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+func (c *Client) HideProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHideProviderModelRequest(c.Server, name, model)
 	if err != nil {
 		return nil, err
 	}
@@ -33987,6 +34036,88 @@ func NewApplyProviderRequestWithBody(server string, name Name, contentType strin
 	return req, nil
 }
 
+// NewShowProviderModelRequest constructs an http.Request for the ShowProviderModel method
+func NewShowProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/hidden-models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewHideProviderModelRequest constructs an http.Request for the HideProviderModel method
+func NewHideProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/hidden-models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewWaitPullRequestCIRequest constructs an http.Request for the WaitPullRequestCI method
 func NewWaitPullRequestCIRequest(server string, params *WaitPullRequestCIParams) (*http.Request, error) {
 	var err error
@@ -38935,7 +39066,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValueWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*GetGatewayKeyValueResponse, error)
 
-	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -40554,6 +40685,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProviderWithResponse(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyProviderResponse, error)
+
+	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+	ShowProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*ShowProviderModelResponse, error)
+
+	// HideProviderModelWithResponse Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	//
+	// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+	HideProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*HideProviderModelResponse, error)
 
 	// WaitPullRequestCIWithResponse Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	//
@@ -53087,6 +53234,102 @@ func (r ApplyProviderResponse) ContentType() string {
 	return ""
 }
 
+type ShowProviderModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ShowProviderModelResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ShowProviderModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ShowProviderModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ShowProviderModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ShowProviderModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ShowProviderModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type HideProviderModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r HideProviderModelResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r HideProviderModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r HideProviderModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r HideProviderModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r HideProviderModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r HideProviderModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type WaitPullRequestCIResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -59263,7 +59506,7 @@ func (c *ClientWithResponses) GetGatewayKeyValueWithResponse(ctx context.Context
 	return ParseGetGatewayKeyValueResponse(rsp)
 }
 
-// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -62045,6 +62288,34 @@ func (c *ClientWithResponses) ApplyProviderWithResponse(ctx context.Context, nam
 		return nil, err
 	}
 	return ParseApplyProviderResponse(rsp)
+}
+
+// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+func (c *ClientWithResponses) ShowProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*ShowProviderModelResponse, error) {
+	rsp, err := c.ShowProviderModel(ctx, name, model, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseShowProviderModelResponse(rsp)
+}
+
+// HideProviderModelWithResponse Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+//
+// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+func (c *ClientWithResponses) HideProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*HideProviderModelResponse, error) {
+	rsp, err := c.HideProviderModel(ctx, name, model, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHideProviderModelResponse(rsp)
 }
 
 // WaitPullRequestCIWithResponse Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
@@ -71602,6 +71873,72 @@ func ParseApplyProviderResponse(rsp *http.Response) (*ApplyProviderResponse, err
 	return response, nil
 }
 
+// ParseShowProviderModelResponse parses an HTTP response from a ShowProviderModelWithResponse call
+func ParseShowProviderModelResponse(rsp *http.Response) (*ShowProviderModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ShowProviderModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseHideProviderModelResponse parses an HTTP response from a HideProviderModelWithResponse call
+func ParseHideProviderModelResponse(rsp *http.Response) (*HideProviderModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &HideProviderModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseWaitPullRequestCIResponse parses an HTTP response from a WaitPullRequestCIWithResponse call
 func ParseWaitPullRequestCIResponse(rsp *http.Response) (*WaitPullRequestCIResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -74660,7 +74997,7 @@ type ServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(w http.ResponseWriter, r *http.Request)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -75059,6 +75396,12 @@ type ServerInterface interface {
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(w http.ResponseWriter, r *http.Request, name Name)
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	// (DELETE /providers/{name}/hidden-models/{model})
+	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	// (PUT /providers/{name}/hidden-models/{model})
+	HideProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(w http.ResponseWriter, r *http.Request, params WaitPullRequestCIParams)
@@ -83132,6 +83475,76 @@ func (siw *ServerInterfaceWrapper) ApplyProvider(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ShowProviderModel operation middleware
+func (siw *ServerInterfaceWrapper) ShowProviderModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "model" -------------
+	var model string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "model", r.PathValue("model"), &model, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ShowProviderModel(w, r, name, model)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// HideProviderModel operation middleware
+func (siw *ServerInterfaceWrapper) HideProviderModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "model" -------------
+	var model string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "model", r.PathValue("model"), &model, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.HideProviderModel(w, r, name, model)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WaitPullRequestCI operation middleware
 func (siw *ServerInterfaceWrapper) WaitPullRequestCI(w http.ResponseWriter, r *http.Request) {
 
@@ -86056,6 +86469,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers", wrapper.ListProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tools", wrapper.ListTools)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/browser", wrapper.GetBrowser)
@@ -95964,6 +96379,86 @@ func (response ApplyProviderdefaultJSONResponse) VisitApplyProviderResponse(w ht
 	return err
 }
 
+type ShowProviderModelRequestObject struct {
+	Name  Name   `json:"name"`
+	Model string `json:"model"`
+}
+
+type ShowProviderModelResponseObject interface {
+	VisitShowProviderModelResponse(w http.ResponseWriter) error
+}
+
+type ShowProviderModel200JSONResponse Provider
+
+func (response ShowProviderModel200JSONResponse) VisitShowProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShowProviderModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ShowProviderModeldefaultJSONResponse) VisitShowProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HideProviderModelRequestObject struct {
+	Name  Name   `json:"name"`
+	Model string `json:"model"`
+}
+
+type HideProviderModelResponseObject interface {
+	VisitHideProviderModelResponse(w http.ResponseWriter) error
+}
+
+type HideProviderModel200JSONResponse Provider
+
+func (response HideProviderModel200JSONResponse) VisitHideProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HideProviderModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response HideProviderModeldefaultJSONResponse) VisitHideProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type WaitPullRequestCIRequestObject struct {
 	Params WaitPullRequestCIParams
 }
@@ -99688,7 +100183,7 @@ type StrictServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(ctx context.Context, request GetListeningRequestObject) (GetListeningResponseObject, error)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -100087,6 +100582,12 @@ type StrictServerInterface interface {
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(ctx context.Context, request ApplyProviderRequestObject) (ApplyProviderResponseObject, error)
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	// (DELETE /providers/{name}/hidden-models/{model})
+	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	// (PUT /providers/{name}/hidden-models/{model})
+	HideProviderModel(ctx context.Context, request HideProviderModelRequestObject) (HideProviderModelResponseObject, error)
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(ctx context.Context, request WaitPullRequestCIRequestObject) (WaitPullRequestCIResponseObject, error)
@@ -107487,6 +107988,60 @@ func (sh *strictHandler) ApplyProvider(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyProviderResponseObject); ok {
 		if err := validResponse.VisitApplyProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ShowProviderModel operation middleware
+func (sh *strictHandler) ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string) {
+	var request ShowProviderModelRequestObject
+
+	request.Name = name
+	request.Model = model
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ShowProviderModel(ctx, request.(ShowProviderModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ShowProviderModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ShowProviderModelResponseObject); ok {
+		if err := validResponse.VisitShowProviderModelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// HideProviderModel operation middleware
+func (sh *strictHandler) HideProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string) {
+	var request HideProviderModelRequestObject
+
+	request.Name = name
+	request.Model = model
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.HideProviderModel(ctx, request.(HideProviderModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "HideProviderModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(HideProviderModelResponseObject); ok {
+		if err := validResponse.VisitHideProviderModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

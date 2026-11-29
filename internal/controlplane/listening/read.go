@@ -23,8 +23,9 @@ import (
 // the verbatim quotes and the claims the report will cite. gpt-researcher kept full pages after cutting them to about
 // 1k tokens cost answer quality (#2057), and last30days fetches what it reads in full for the final shortlist only,
 // after ranking (#542). A quote counts only when it is in what was read, character for character once spaces and
-// Unicode forms are evened out: an item found by a model is checked against its page before it counts (research
-// note §2, last30days grok_x _validate_items), and an answer may cite only what was given (obsei ask.py:151-152,
+// Unicode forms are evened out (owner, 2026-11-28 and 2026-11-29; no reference compares a quote with its page:
+// last30days grok_x._validate_items, lib/grok_x.py:400-440, checks a model-found post's id date, handle and id
+// sequence, not its text), and an answer may cite only what was given (obsei ask.py:151-152,
 // jev-social validateResearchReport). A claim is kept only beside a checked quote, and only when every number in it
 // is one the post itself has: code owns the numbers, the model the words (OpinionLens
 // report_pipeline/narrator.py:9-11).
@@ -460,7 +461,8 @@ func (s *Service) askReadings(ctx context.Context, topic string, asked []int, bl
 
 // The forms a date is written in: day/month/year, as Vietnamese pages write it, year-month-day, the Vietnamese
 // "(ngày) D tháng M (năm) Y" with the month in digits or in words ("tháng mười một"), and the English month's name
-// before or after the day ("November 22, 2019", "Nov. 22, 2019", "22 November 2019"). Every number is read whole:
+// before or after the day ("November 22, 2019", "Nov. 22, 2019", "22 November 2019"). No reference reads the
+// Vietnamese forms; without them a Vietnamese page's date is not read and the item keeps a wrong one. Every number is read whole:
 // what precedes and follows a date is not a digit, so "20190" is no 2019 (wholeDates checks it on the match's
 // indexes without taking the character in, Go's RE2 having no lookaround, so two dates may share a separator).
 var (

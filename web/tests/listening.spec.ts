@@ -39,7 +39,6 @@ function start(): Listening {
     regressed: false,
     checked_at: iso(now - 2 * hour),
     last_success_at: iso(now - 2 * hour),
-    items_this_week: 184,
     // It failed yesterday and works again: the card still shows that last error (issue #1290's card row).
     last_error: {
       code: "timeout",
@@ -62,7 +61,6 @@ function start(): Listening {
     regressed: true,
     checked_at: iso(now - hour),
     last_success_at: iso(now - 26 * hour),
-    items_this_week: 37,
     last_error: {
       code: "broken",
       detail: "arctic-shift not read: HTTP 502",
@@ -109,7 +107,6 @@ function start(): Listening {
     regressed: false,
     checked_at: iso(now - 30 * hour),
     last_success_at: iso(now - 30 * hour),
-    items_this_week: 12,
     // The Data API first, without the owner's key yet (issue #1293), then yt-dlp.
     backends: [
       {
@@ -137,7 +134,6 @@ function start(): Listening {
     // Read before the owner switched it off: the table still says when.
     checked_at: iso(now - 72 * hour),
     last_success_at: iso(now - 72 * hour),
-    items_this_week: 5,
     backends: [{ name: "muse_ask", opt_in: false, state: "ready" }],
   }
 
@@ -161,7 +157,7 @@ function registered(): Listening {
   ) as { name: string; label: string; adds: string; backends: string[] }[]
   const world: Listening = {
     counts: { working: 0, unverified: 0, broken: 0, could_be_on: 0 },
-    sources: listed.map((s, i) => ({
+    sources: listed.map((s) => ({
       name: s.name,
       label: s.label,
       adds: s.adds,
@@ -170,7 +166,6 @@ function registered(): Listening {
       regressed: false,
       checked_at: iso(now - hour),
       last_success_at: iso(now - hour),
-      items_this_week: 3 * i + 4,
       backends: s.backends.map((b) => ({
         name: b,
         opt_in: false,
@@ -331,7 +326,8 @@ test("the owner sees each source in one of four counted groups", async ({ page }
   await expect(counts.getByRole("button", { name: /Could be on/ })).toContainText("1")
 
   await expect(card(page, "The web")).toContainText("Working")
-  await expect(card(page, "The web")).toContainText("184 items this week")
+  // No reference counts a week, and no decision used the count (issue #1382).
+  await expect(card(page, "The web")).not.toContainText("items this week")
 
   const reddit = card(page, "Reddit")
   await expect(reddit).toContainText("Broken")
@@ -537,7 +533,7 @@ test("a recovered source keeps its last error, and the table shows an off source
   const muse = page.getByRole("row", { name: "Muse" })
   await expect(muse).toContainText("Could be on")
   await expect(muse).toContainText("Read")
-  await expect(muse).toContainText("5")
+  await expect(page.getByRole("columnheader", { name: "This week" })).toHaveCount(0)
   await expect(muse.getByRole("link", { name: "Its accounts" })).toHaveAttribute(
     "href",
     "/settings/muse",

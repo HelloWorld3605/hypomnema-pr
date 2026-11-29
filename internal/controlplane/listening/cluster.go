@@ -10,10 +10,13 @@ import (
 // for both score and difference (MMR); it is tagged single-source when one source holds it all, thin-evidence when its
 // best score is weak (lib/cluster.py:337-346).
 const (
-	// clusterSimilarity is the similarity, with the topic's words taken out, at which an item joins a leader. It is
-	// where the Vietnamese test of cluster_test.go put it: last30days' 0.48 (0.42 for breaking news) joined none of
-	// thirteen same-story pairs of short Vietnamese posts, 0.20 joined twelve and no pair of different stories.
-	clusterSimilarity = 0.20
+	// clusterSimilarity is the similarity, with the topic's words taken out, at which an item joins a leader:
+	// last30days-skill-cn's (cluster.build_clusters, cluster.py:47, with dedupe.strip_query_terms). The 0.20 tuned
+	// on our own fixture was measured on six real Vietnamese searches (issue #1382, review round 1 of PR #1398, pairs
+	// labeled by hand): with the model off, 70 of the 174 pairs 0.20 joined told two stories, against none of the 9
+	// joined at 0.40; with the model's review, two runs moved wrong joins 153 to 166 and 107 to 106, as much as two
+	// runs at one threshold differ.
+	clusterSimilarity = 0.40
 	// thinEvidence is the best score under which a cluster's evidence is thin (last30days _cluster_uncertainty: 55).
 	thinEvidence = 55
 	// representatives a cluster shows, and MMR's weight of score against difference (last30days
@@ -123,9 +126,13 @@ func makeCluster(id string, group []int, items []Item, alike func(i, j int) floa
 	return c
 }
 
-// tag sets the cluster's uncertainty from its sources and score.
+// tag sets the cluster's uncertainty from its audit, its sources and its score, in last30days' order
+// (_cluster_uncertainty, cluster.py:338-346) after the audit: a failed audit caps the cluster's evidence confidence
+// under thinEvidence (radar scoring-contract.md:32, clusterplan.go), whatever its sources, so it comes first.
 func (c *Cluster) tag() {
 	switch {
+	case c.Audit != nil && c.Audit.Status == AuditFailed:
+		c.Uncertainty = ThinEvidence
 	case len(c.Sources) == 1:
 		c.Uncertainty = SingleSource
 	case c.Score < thinEvidence:

@@ -646,6 +646,11 @@ type GithubDelivery struct {
 	ReceivedAt int64
 }
 
+type HiddenModel struct {
+	Provider string
+	Model    string
+}
+
 type InboxChatRead struct {
 	Integration string
 	Label       string
@@ -687,12 +692,6 @@ type ListeningBackend struct {
 	LastCode    string
 	LastDetail  string
 	UpdatedAt   int64
-}
-
-type ListeningReading struct {
-	Source string
-	Day    string
-	Items  int64
 }
 
 type ListeningSource struct {

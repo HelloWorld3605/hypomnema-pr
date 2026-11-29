@@ -21,6 +21,15 @@ INSERT INTO models (provider, name) VALUES (@provider, @name);
 SELECT m.provider, m.name, p.kind FROM models m JOIN providers p ON p.name = m.provider
 ORDER BY m.provider, m.name;
 
+-- name: HideModel :exec
+INSERT INTO hidden_models (provider, model) VALUES (@provider, @model) ON CONFLICT DO NOTHING;
+
+-- name: ShowModel :exec
+DELETE FROM hidden_models WHERE provider = @provider AND model = @model;
+
+-- name: ListHiddenModels :many
+SELECT provider, model FROM hidden_models ORDER BY provider, model;
+
 -- name: ModelsNamed :many
 SELECT m.provider, m.name, p.kind FROM models m JOIN providers p ON p.name = m.provider
 WHERE m.name = @name ORDER BY m.provider;

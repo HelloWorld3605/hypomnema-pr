@@ -3,6 +3,7 @@ package listening
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"math"
 	"net/url"
 	"regexp"
@@ -15,9 +16,12 @@ import (
 
 // Text as this package compares it. Vietnamese is written with combining marks that a page may send composed or
 // decomposed, so text is put in NFKC and case-folded first, as obsei normalizes a record's text
-// (core/record.py:22-23, llm/embed.py:41). A word is a run of letters, marks and digits: Go's \w, like last30days'
-// ASCII-only tokenizers, would cut "đăng" into pieces. No reference handles Vietnamese (research note §3); the test
-// in cluster_test.go is what chose the comparison.
+// (core/record.py:22-23, llm/embed.py:41). A word is a run of letters, marks and digits. Go's regexp \w is ASCII-only
+// and would cut "đăng" into pieces; Python's \w, which last30days uses, is Unicode but has no combining mark, so it
+// cuts decomposed Vietnamese the same way. No reference handles Vietnamese: without this, Vietnamese words are wrong.
+// A Chinese, Japanese or Korean run has no spaces between its words, so it is cut into character bigrams, as
+// last30days does when jieba is absent (cjk.py:10-19, 74-107); jieba is optional there and has no Go port in this
+// repository.
 
 const (
 	// maxTextRunes cuts an item's text: last30days keeps a Reddit post's first 400 characters as its snippet
@@ -25,12 +29,79 @@ const (
 	maxTextRunes = 400
 )
 
-// stopwords are last30days' (lib/dedupe.py:9-35), English only: no reference has a Vietnamese list, and the
-// Vietnamese test needed none.
-var stopwords = map[string]bool{
-	"the": true, "a": true, "an": true, "to": true, "for": true, "how": true, "is": true, "in": true, "of": true,
-	"on": true, "and": true, "with": true, "from": true, "by": true, "at": true, "this": true, "that": true,
-	"it": true, "what": true, "are": true, "do": true, "can": true,
+// chineseStopwords are last30days' Chinese function words (cjk.CHINESE_STOPWORDS, cjk.py:37-47).
+var chineseStopwords = strings.Fields("的 了 和 是 在 我 有 也 就 不 人 都 一 一个 上 很 到 说 要 去 你 会 着 没有 看 好 自己 " +
+	"这 那 这个 那个 什么 怎么 为什么 以及 或者 但是 因为 所以 如果 可以 这样 那样 他们 我们 你们 它 她 他 吗 呢 吧 啊 哦 嗯 与 " +
+	"及 等 被 把 让 给 向 还 再 又 从 对 为 以 之 其 中")
+
+// stopwords are last30days' for duplicates and clusters (dedupe.STOPWORDS, lib/dedupe.py:9-34): English, and its
+// Chinese function words. No reference has a Vietnamese list.
+var stopwords = set(append(strings.Fields("the a an to for how is in of on and with from by at this that it what are "+
+	"do can"), chineseStopwords...))
+
+// relevanceStopwords are last30days' for relevance (relevance.STOPWORDS, lib/relevance.py:15-28): English, Hebrew
+// and Chinese function words.
+var relevanceStopwords = set(append(strings.Fields("the a an to for how is in of on and with from by at this that "+
+	"it my your i me we you what are do can its be or not no so if but about all just get has have was will "+
+	"את של על עם אל כי לא הוא היא הם הן אנו אנחנו זה זו זאת כל יש אין כבר רק גם כן אם או אבל כך מה מי איך למה כמה "+
+	"היה הייתה היו יהיה יהיו ה ב ל מ כ ו ש"), chineseStopwords...))
+
+// synonyms widen a query's words both ways (last30days relevance.SYNONYMS, lib/relevance.py:44-61).
+var synonyms = map[string][]string{
+	"hip": {"rap", "hiphop"}, "hop": {"rap", "hiphop"}, "rap": {"hip", "hop", "hiphop"},
+	"hiphop": {"rap", "hip", "hop"}, "js": {"javascript"}, "javascript": {"js"}, "ts": {"typescript"},
+	"typescript": {"ts"}, "ai": {"artificial", "intelligence"}, "ml": {"machine", "learning"},
+	"react": {"reactjs"}, "reactjs": {"react"}, "svelte": {"sveltejs"}, "sveltejs": {"svelte"}, "vue": {"vuejs"},
+	"vuejs": {"vue"},
+}
+
+// isCJK says a rune is a CJK ideograph, kana or hangul (last30days cjk._CJK_CHARS, cjk.py:30).
+func isCJK(r rune) bool {
+	return r >= 0x3400 && r <= 0x4DBF || r >= 0x4E00 && r <= 0x9FFF || r >= 0xF900 && r <= 0xFAFF ||
+		r >= 0x3040 && r <= 0x30FF || r >= 0xAC00 && r <= 0xD7AF
+}
+
+func hasCJK(s string) bool {
+	return strings.IndexFunc(s, isCJK) >= 0
+}
+
+// segment is the normalized text's tokens, in order: a CJK run's character bigrams (a run of one character, itself),
+// any other run whole (last30days cjk.segment and _cjk_tokens without jieba, cjk.py:74-107).
+func segment(normalized string) []string {
+	var out []string
+
+	for w := range strings.FieldsSeq(normalized) {
+		if !hasCJK(w) {
+			out = append(out, w)
+
+			continue
+		}
+
+		r := []rune(w)
+		for i := 0; i < len(r); {
+			j := i
+			cjk := isCJK(r[i])
+
+			for j < len(r) && isCJK(r[j]) == cjk {
+				j++
+			}
+
+			run := r[i:j]
+
+			switch {
+			case !cjk || len(run) == 1:
+				out = append(out, string(run))
+			default:
+				for k := 0; k+2 <= len(run); k++ {
+					out = append(out, string(run[k:k+2]))
+				}
+			}
+
+			i = j
+		}
+	}
+
+	return out
 }
 
 // normalize is text in NFKC, case-folded, with every run that is not a word made one space.
@@ -60,12 +131,12 @@ func normalize(text string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// words are the normalized text's words of two letters or more that are not stopwords (last30days
-// dedupe._tokenize: len > 1, not a stopword).
+// words are the normalized text's tokens of two letters or more that are not stopwords (last30days
+// dedupe._tokenize: segmented, len > 1, not a stopword).
 func words(normalized string) []string {
 	var out []string
 
-	for w := range strings.FieldsSeq(normalized) {
+	for _, w := range segment(normalized) {
 		if len([]rune(w)) > 1 && !stopwords[w] {
 			out = append(out, w)
 		}
@@ -149,19 +220,23 @@ func Similarity(a, b, topic string) float64 {
 	return prepare(a).similarity(prepare(b))
 }
 
-// withoutTopic is the normalized text without the topic's phrase and words.
+// withoutTopic is the normalized text without the topic's phrase, written with or without its spaces, and its tokens
+// (last30days-cn dedupe.strip_query_terms, lib/dedupe.py:137-154).
 func withoutTopic(text, topic string) string {
 	text, topic = normalize(text), normalize(topic)
 	if topic == "" {
 		return text
 	}
 
-	text = strings.ReplaceAll(" "+text+" ", " "+topic+" ", " ")
-	drop := set(strings.Fields(topic))
+	for _, phrase := range []string{topic, strings.ReplaceAll(topic, " ", "")} {
+		text = strings.ReplaceAll(text, phrase, " ")
+	}
+
+	drop := set(segment(topic))
 
 	var kept []string
 
-	for w := range strings.FieldsSeq(text) {
+	for _, w := range segment(text) {
 		if !drop[w] {
 			kept = append(kept, w)
 		}
@@ -170,22 +245,57 @@ func withoutTopic(text, topic string) string {
 	return strings.Join(kept, " ")
 }
 
+// relevanceFloor is the relevance under which an item is off-topic; a match on generic words alone stays under it
+// (last30days RELEVANCE_FLOOR and GENERIC_ONLY_CAP, lib/relevance.py:35-39).
+const (
+	relevanceFloor = 0.1
+	genericOnlyCap = relevanceFloor - 0.01
+)
+
+// relevanceTokens are the normalized text's tokens for relevance, widened by their synonyms (last30days
+// relevance.tokenize, lib/relevance.py:93-108).
+func relevanceTokens(normalized string) map[string]bool {
+	out := map[string]bool{}
+
+	for _, w := range segment(normalized) {
+		if len([]rune(w)) < 2 || relevanceStopwords[w] {
+			continue
+		}
+
+		out[w] = true
+
+		for _, s := range synonyms[w] {
+			out[s] = true
+		}
+	}
+
+	return out
+}
+
 // relevance is how much of a query a text holds, from 0 to 1: last30days token_overlap_relevance
-// (lib/relevance.py:137-218), its coverage, precision and phrase bonus. Its informative-token term counts every
-// word here, there being no stopword list for Vietnamese.
+// (lib/relevance.py:137-220), its coverage, informative-word coverage, precision and phrase bonus, a match on
+// generic words alone capped under the relevance floor, rounded to two places as it is.
 func relevance(query, text string) float64 {
 	nq, nt := normalize(query), normalize(text)
-	q, t := set(words(nq)), set(words(nt))
+	q, t := relevanceTokens(nq), relevanceTokens(nt)
 
 	if len(q) == 0 {
 		return 0.5
 	}
 
-	overlap := 0
+	overlap, informative, informativeOverlap := 0, 0, 0
 
 	for w := range q {
 		if t[w] {
 			overlap++
+		}
+
+		if !lowSignalQuery[w] {
+			informative++
+
+			if t[w] {
+				informativeOverlap++
+			}
 		}
 	}
 
@@ -193,19 +303,37 @@ func relevance(query, text string) float64 {
 		return 0
 	}
 
+	// A query of generic words only counts them all as informative (PreparedQuery, lib/relevance.py:128-129).
+	if informative == 0 {
+		informative, informativeOverlap = len(q), overlap
+	}
+
 	coverage := float64(overlap) / float64(len(q))
 	precision := float64(overlap) / float64(max(1, min(len(t), len(q)+4)))
+	base := 0.55*math.Pow(coverage, 1.35) + 0.25*float64(informativeOverlap)/float64(informative) + 0.20*precision
+
+	if informativeOverlap == 0 {
+		return round2(min(genericOnlyCap, base))
+	}
 
 	bonus := 0.0
-	if nq != "" && strings.Contains(" "+nt+" ", " "+nq+" ") {
+
+	contained := strings.Contains(nt, nq)
+	if !contained && hasCJK(nq) {
+		contained = strings.Contains(strings.ReplaceAll(nt, " ", ""), strings.ReplaceAll(nq, " ", ""))
+	}
+
+	if contained {
 		bonus = 0.16
 		if strings.Contains(nq, " ") {
 			bonus = 0.12
 		}
 	}
 
-	return min(1, 0.55*math.Pow(coverage, 1.35)+0.25*coverage+0.20*precision+bonus)
+	return round2(min(1, base+bonus))
 }
+
+func round2(x float64) float64 { return math.Round(x*100) / 100 }
 
 // NormalizeURL is an address as duplicates share it: scheme and host lowercased, "www.", "old." and "m." left off,
 // the fragment and utm_* parameters dropped, the other parameters sorted, the path's last "/" dropped (last30days
@@ -341,13 +469,22 @@ func clip(text string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// lowSignal are words that name no entity: last30days LOW_SIGNAL_QUERY_TOKENS and its grounding's "still" and
-// "work" (lib/relevance.py:78-90, lib/rerank.py:220).
-var lowSignal = set(strings.Fields("advice animation animations best chance chances code compare comparison " +
-	"differences explain guide guides how latest news odds opinion opinions prediction predictions probability " +
-	"probabilities prompt prompting prompts rate review reviews thoughts tip tips tutorial tutorials update updates " +
-	"use using versus vs worth 30 current days describing especially evidence exist follow hands last matter most " +
-	"new people real recent relevant running up world still work"))
+// lowSignalQuery are words that carry no relevance on their own (last30days LOW_SIGNAL_QUERY_TOKENS,
+// lib/relevance.py:78-90); lowSignal adds its grounding's "still" and "work" (lib/rerank.py:220), words that name no
+// entity.
+var (
+	lowSignalQuery = set(strings.Fields("advice animation animations best chance chances code compare comparison " +
+		"differences explain guide guides how latest news odds opinion opinions prediction predictions probability " +
+		"probabilities prompt prompting prompts rate review reviews thoughts tip tips tutorial tutorials update " +
+		"updates use using versus vs worth 30 current days describing especially evidence exist follow hands last " +
+		"matter most new people real recent relevant running up world"))
+	lowSignal = func() map[string]bool {
+		out := maps.Clone(lowSignalQuery)
+		out["still"], out["work"] = true, true
+
+		return out
+	}()
+)
 
 // namesTopic says a text names the topic: last30days names_topic and _entity_grounded (reddit_discover.py:394-402,
 // rerank.py:924-971). The topic's first word, when it is longer than three letters and names something, must be in
