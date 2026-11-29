@@ -4916,6 +4916,15 @@ capabilities do not exist yet.
   reset and shows the model and reset time as the wait reason. A Codex `response.failed` usage limit also cools
   the account and records the same fact if no account is free, before the unchanged event reaches the client.
   Without a gateway fact, the Task uses the existing rate-limit cooldown before retrying the same entry.
+  A stored wait (that fact, the Dispatch's `resets_at`, and the Task's `not_before` a rate limit set; not a back-off
+  after another failure) holds a Task only while no account of the model's runtime became able to serve after it
+  was found (issue #1424): `accounts.freed_at` is set when an account is added, signed in again, enabled, or its
+  verification rest ends or the owner ends its used-up limit early (`EndUsageCooldown`, issue #1438), and placement (`placement.freedSince`) ignores a wait found before it when that account
+  is active, kept on the control plane, not resting and not waiting to be verified. One Task of the model goes at a
+  time while a Dispatch made since has no answer in `gateway_usage`; a model's answer lets the rest go, and the
+  gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free
+  entry, in the same worktree, when its open Conversation got no answer but the gateway's own `no_account`, it has
+  no approved service request, and the owner gave it no runtime or model.
 - Each request served is one row of `gateway_usage`: the key, the model, the target of the last attempt, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
