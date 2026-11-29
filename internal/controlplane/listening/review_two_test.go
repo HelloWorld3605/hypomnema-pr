@@ -2,20 +2,16 @@ package listening_test
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
 // Review round 2 of PR #1321: each finding's probe, failing before its fix.
@@ -64,75 +60,6 @@ func TestReviewTwoBilibiliVoucherThenOnlyOldVideosIsRefused(t *testing.T) {
 	cov := coverageOf(t, a, listening.SourceBilibili)
 	assert.Equal(t, listening.StateNotRead, cov.State)
 	assert.Equal(t, listening.CodeRefused, cov.Code)
-}
-
-// P1-3: a forum whose robots.txt answers 429 with Retry-After rests: its threads are not read, the read is partial,
-// and the next search sends nothing to the forum.
-func TestReviewTwoARobotsRateLimitRestsTheForum(t *testing.T) {
-	t.Parallel()
-
-	forum, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/robots.txt" {
-			w.Header().Set("Retry-After", "7200")
-			w.WriteHeader(http.StatusTooManyRequests)
-
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/html")
-		_, _ = io.WriteString(w, `<meta property="og:title" content="thread">`)
-	})
-
-	web := func(context.Context, string, int) (websearch.Answer, error) {
-		return websearch.Answer{Provider: "duckduckgo", Results: []websearch.Result{
-			{Title: "VETC", URL: base + "/threads/vetc.1971431/", Snippet: "VETC trừ tiền"},
-		}}, nil
-	}
-
-	s := keyless(newClock(), listening.Endpoints{ForumURLs: map[string]string{listening.SourceOtofun: base}})
-	p := plan([]string{listening.SourceOtofun}, "VETC")
-
-	for range 2 {
-		a, err := s.Search(t.Context(), p, listening.Caller{Web: web})
-		require.NoError(t, err)
-
-		cov := coverageOf(t, a, listening.SourceOtofun)
-		assert.Equal(t, listening.StatePartial, cov.State)
-		assert.Equal(t, listening.CodeRateLimited, cov.Code)
-	}
-
-	assert.Equal(t, 1, requestsTo(forum, "/robots.txt"))
-	assert.Zero(t, requestsTo(forum, "/threads/"))
-}
-
-// P1-3: a Retry-After given as an HTTP date is kept to that date (RFC 9110 §10.2.3), not read as an hour.
-func TestReviewTwoRetryAfterAsADateIsKept(t *testing.T) {
-	t.Parallel()
-
-	c := newClock()
-	forum, base, web := otofunWith(t, "User-agent: *\nAllow: /\n", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", start.Add(2*time.Hour).UTC().Format(http.TimeFormat))
-		w.WriteHeader(http.StatusTooManyRequests)
-	})
-
-	s := listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{ForumURLs: map[string]string{listening.SourceOtofun: base}},
-			http.DefaultClient),
-		Now: c.Now, Sleep: noSleep,
-	})
-	p := plan([]string{listening.SourceOtofun}, "VETC")
-
-	a, err := s.Search(t.Context(), p, listening.Caller{Web: web})
-	require.NoError(t, err)
-
-	tried := coverageOf(t, a, listening.SourceOtofun).Streams[0].Tried[0]
-	assert.Equal(t, start.Add(2*time.Hour).UTC().Format(time.RFC3339), tried.Until)
-
-	c.Advance(90 * time.Minute)
-
-	_, err = s.Search(t.Context(), p, listening.Caller{Web: web})
-	require.NoError(t, err)
-	assert.Equal(t, 1, requestsTo(forum, "/threads/"), "still resting 90 minutes on")
 }
 
 // P1-4: YouTube's recent-uploads search rate limited stops the search's other reads and rests the backend: no

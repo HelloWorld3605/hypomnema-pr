@@ -41,7 +41,8 @@ self.addEventListener("push", (event) => {
         tag: notification.tag,
         icon: "/icon-192x192.png",
         badge: "/favicon-32x32.png",
-        data: { url: target.pathname + target.search },
+        // The hash opens a part of the page in view, as the test push opens General at Notifications (#1377).
+        data: { url: target.pathname + target.search + target.hash },
         navigate: target.href,
       })
     }),
@@ -49,7 +50,11 @@ self.addEventListener("push", (event) => {
 })
 
 // A click focuses a window already on the page, else takes an open window of the app there, else opens one, as all
-// four references do (Coder's serviceWorker.ts:141-158, OpenClaw's sw.js:654-725).
+// four references do (Coder's serviceWorker.ts:141-158, OpenClaw's sw.js:654-725). A window on the page is brought
+// forward as it is, as Coder's is, so a chat keeps what is open in it (?task=) and what is typed there. A push for a
+// part of a page, as the test push for General's #notifications (issue #1377), asks that window to show the part
+// itself, so it is not loaded again and an edit in it stays; a window that does not answer is taken to the address,
+// as OpenClaw takes the tab it reuses.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close()
 
@@ -58,7 +63,19 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       const same = windows.find((w) => new URL(w.url).pathname === target.pathname)
-      if (same) return same.focus()
+      if (same && !target.hash) return same.focus()
+      if (same) {
+        const focused = same.focus().catch(() => same)
+
+        return show(same, target).then((shown) =>
+          shown
+            ? focused
+            : same
+                .navigate(target.href)
+                .then((w) => (w ?? same).focus())
+                .catch(() => clients.openWindow(target.href)),
+        )
+      }
 
       const open = windows.find((w) => new URL(w.url).origin === target.origin)
       if (open) {
@@ -72,6 +89,23 @@ self.addEventListener("notificationclick", (event) => {
     }),
   )
 })
+
+// show asks a window to show the part of its page a push is for, and says whether it answered: the page answers at
+// once through the port it is given (web/src/features/notifications/push.ts), as OpenClaw's worker answers its pages
+// through theirs (sw.js:52). A page that has not answered within a second is taken as one that cannot.
+function show(client, target) {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel()
+    const late = setTimeout(() => resolve(false), 1000)
+    port1.onmessage = () => {
+      clearTimeout(late)
+      resolve(true)
+    }
+    client.postMessage({ type: "show", url: target.pathname + target.search + target.hash }, [
+      port2,
+    ])
+  })
+}
 
 // The push service changed the subscription's keys (after an iOS reinstall, for one): the new one is kept, so pushes
 // are encrypted to the keys the browser holds, as Coder's pushsubscriptionchange handler does.

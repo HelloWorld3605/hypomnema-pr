@@ -48,6 +48,7 @@ import {
   shownSources,
   signedStep,
 } from "./listening-state"
+import { sourceMark } from "./source-marks"
 
 type Layout = "grid" | "table"
 
@@ -239,6 +240,23 @@ function useTest(source: ListeningSource) {
   )
 }
 
+// SourceMarkIcon is a source's mark (source-marks.ts), a neutral one in the muted text colour; a source the client does
+// not know shows its initial, as every card did before issue #1373.
+function SourceMarkIcon({ source, className }: { source: ListeningSource; className?: string }) {
+  const mark = sourceMark(source.name)
+  if (!mark) {
+    return (
+      <span aria-hidden="true" className="text-xs font-semibold">
+        {source.label.slice(0, 1)}
+      </span>
+    )
+  }
+
+  const Icon = mark.icon
+
+  return <Icon className={cn(className, !mark.brand && "text-muted-foreground")} />
+}
+
 // SourceCard is a source, after the Machines page's card: a head with its state, its name and its switch, then its
 // facts, its last error with its fix, and its backends.
 function SourceCard({ source }: { source: ListeningSource }) {
@@ -262,7 +280,7 @@ function SourceCard({ source }: { source: ListeningSource }) {
     >
       <header className="flex items-center gap-2.5 border-b border-border/60 bg-muted/30 py-1.5 ps-4 pe-2">
         <span className="relative flex size-7 shrink-0 items-center justify-center rounded-md border bg-background text-xs font-semibold">
-          {source.label.slice(0, 1)}
+          <SourceMarkIcon source={source} className="size-4" />
           {broken && (
             <span
               aria-label="Needs you"
@@ -519,6 +537,7 @@ function SourceRow({ source }: { source: ListeningSource }) {
             !
           </span>
         )}
+        <SourceMarkIcon source={source} className="me-1.5 inline-block size-4 align-text-bottom" />
         {source.label}
         {source.page && (
           <Link

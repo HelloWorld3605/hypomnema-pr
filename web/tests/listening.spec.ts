@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { expect, test, type Locator, type Page } from "@playwright/test"
 
 import type { Listening, ListeningSource } from "../src/api/generated/types.gen.js"
@@ -151,6 +153,37 @@ function count(world: Listening) {
   world.counts = counts
 }
 
+// registered is every source the control plane registers, with its name, what it adds and its backends, as its Go
+// test keeps them (sources.json, issue #1373), each working.
+function registered(): Listening {
+  const listed = JSON.parse(
+    readFileSync(new URL("../src/features/listening/sources.json", import.meta.url), "utf8"),
+  ) as { name: string; label: string; adds: string; backends: string[] }[]
+  const world: Listening = {
+    counts: { working: 0, unverified: 0, broken: 0, could_be_on: 0 },
+    sources: listed.map((s, i) => ({
+      name: s.name,
+      label: s.label,
+      adds: s.adds,
+      on: true,
+      group: "working",
+      regressed: false,
+      checked_at: iso(now - hour),
+      last_success_at: iso(now - hour),
+      items_this_week: 3 * i + 4,
+      backends: s.backends.map((b) => ({
+        name: b,
+        opt_in: false,
+        state: "ready",
+        last_ok_at: iso(now - hour),
+      })),
+    })),
+  }
+  count(world)
+
+  return world
+}
+
 async function fakeServer(
   page: Page,
   options: {
@@ -159,9 +192,10 @@ async function fakeServer(
     holdTest?: Promise<void>
     failLoad?: boolean
     missingYtDlp?: boolean
+    every?: boolean
   } = {},
 ) {
-  const world = start()
+  const world = options.every ? registered() : start()
   if (options.missingYtDlp) {
     const youtube = world.sources.find((s) => s.name === "youtube")!
     const failure = {
@@ -170,7 +204,7 @@ async function fakeServer(
         "yt-dlp is missing on the control plane: the control plane has not installed its pinned yt-dlp 2026.11.23 and deno 2.9.8: fetching yt-dlp 2026.11.23: status 503",
       backend: "yt_dlp",
       at: iso(now - hour),
-      fix: "Youtube needs yt-dlp, which is missing on this control plane: the control plane installs its pinned release by itself, and Youtube comes back once that install succeeds. If it stays missing, its reading says why the install failed; check that this server can download the release.",
+      fix: "YouTube needs yt-dlp, which is missing on this control plane: the control plane installs its pinned release by itself, and YouTube comes back once that install succeeds. If it stays missing, its reading says why the install failed; check that this server can download the release.",
     }
     Object.assign(youtube, { group: "broken", code: "need_setup", checked_at: iso(now - hour) })
     youtube.last_error = failure
@@ -324,6 +358,41 @@ test("the owner sees each source in one of four counted groups", async ({ page }
   await shot(page, "listening-grid")
   // The broken card alone, not the page again (review round 1: it was the grid's picture twice on a desktop).
   await shotOf(reddit, "listening-broken-card")
+})
+
+// Scenario: every source the control plane registers shows its mark, its own name and what it adds, and each
+// backend its name (issue #1373); the forums are no sources of their own. The pictures are of the whole page.
+test("every source shows its mark and its name", async ({ page }) => {
+  const { world } = await fakeServer(page, { every: true })
+  await page.goto("/settings/social-listening")
+  await expect(card(page, "The web")).toBeVisible()
+
+  for (const source of world.sources) {
+    const c = card(page, source.label)
+    await expect(c.locator("header svg").first()).toBeVisible()
+    await expect(c).toContainText(source.adds)
+  }
+
+  await expect(card(page, "YouTube")).toBeVisible()
+  await expect(card(page, "Hacker News")).toBeVisible()
+  await expect(card(page, "Google Play").getByRole("listitem")).toHaveAccessibleName(
+    "Google Play's public reviews, keyless",
+  )
+  await expect(page.getByRole("article", { name: /Voz|Tinhte|Otofun/ })).toHaveCount(0)
+  expect(await fits(page)).toBe(true)
+
+  const dir = process.env.UI_CHECK
+  if (dir) {
+    const size = page.viewportSize()!
+    const device = size.width < 600 ? "phone" : "desktop"
+    // The page scrolls inside its frame: the window is made as tall as the page for the picture.
+    const tall = await page.evaluate(
+      "Math.max(...[...document.querySelectorAll('*')].map((e) => e.scrollHeight))",
+    )
+    await page.setViewportSize({ width: size.width, height: Number(tall) + 40 })
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: `${dir}/listening-every-source-${device}.png`, fullPage: true })
+  }
 })
 
 // Scenario: a press anywhere on the broken card tests Reddit again (postiz: click to reconnect); it works again.

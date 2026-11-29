@@ -2022,7 +2022,8 @@ sequenceDiagram
     or `--owner` beside `--bot`; `hypomnema memory ls|cat|put|rm` the notes. Removing a Bot
     with its chats removes its notes; a Bot with notes is not removed plainly.
   - On the web (`web/src/features/memory/`): an agent's page has Memory beside Configuration and Versions, and
-    Settings has "About you" beside Notifications under Preferences, as OpenClaw's Profile (issue #1296).
+    Settings, General has "About you" as its first section, above Appearance and Notifications, as OpenClaw's
+    Profile (issue #1296, #1377).
     These pages and a Bot's memory use one editor (`memory-editor.tsx`) that follows the server while untouched
     and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
@@ -5395,25 +5396,23 @@ writes no prose (last30days SKILL.md LAW 7).
     address read, its roles from the schema.org JobPosting of the page or of the role pages it links on its own site;
     an item's `signals` mark a role out of character (`founding`, `leadership`, `specialized`, `new-geo`; a place is
     its city folded, so "Hà Nội", "Ha Noi" and "Hanoi" are one). A role page not read makes the read partial.
-  - `voz`, `tinhte`, `otofun` (`web_thread`, `forums.go`, `robots.go`): the web search `site:<forum> <query>`, its
-    thread links, each read (title, first post, date, author) only where the forum's robots.txt, the group naming
-    `hypomnema` else `*`, allows the path and its Content-Signal allows an AI's input and not only reference use; else
-    the search's excerpt and link. voz.vn says `use=reference`, so it is excerpts only. robots.txt is kept 24 hours; a
-    4xx is no rules, a 5xx or no answer disallows all (RFC 9309), checked again at every redirect; a robots.txt 429
-    rests the forum's pages like a thread's, so neither is asked until its `Retry-After`. The robots.txt itself is
-    read one redirect at a time, each hop resting on its own host (Otofun's old host sends it to the new one). A thread that could not be
-    read keeps its excerpt and makes the read partial.
-  - A page a search named (a careers page, a role, a thread, a robots.txt) is read through the web fetch's client
+  - The Vietnamese forums (Voz, Tinhte, Otofun) are no sources of their own: their threads come through `web`, and
+    the social-listening skill and the tool's text ask for a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or
+    `site:otofun.net.vn` when forum opinion matters (issue #1373; they were sources with a thread reader from #1289
+    until then). A web item on voz.vn (or a subdomain) is never read in full: the full read refuses it before any fetch
+    (`referenceOnly`, `readWebPage`), and it keeps the search's excerpt and link, as voz.vn's robots.txt says
+    `use=reference` (owner, 2026-11-29). Migration `listening_drop_forums` dropped their stored rows.
+  - A page a search named (a careers page, a role) is read through the web fetch's client
     (`websearch.PageClient`: public addresses only, each redirect followed by hand), as `hypomnema/1 (+…)`. A refusal
     or a rate limit rests that host's pages (`Retry-After` kept), so the next search sends nothing there.
-- A backend that read in part (`Result.Failed`: a page, an order, a thread or YouTube's recent-uploads search not
+- A backend that read in part (`Result.Failed`: a page, an order or YouTube's recent-uploads search not
   read) keeps that failure's code on its stream beside the items: the source is `partial` and its health
   `unverified`. With no item left, the failure is the stream's, never a clean zero, and rests the backend as any
   failure does. YouTube's recent-uploads search
   refused or rate limited stops that search's captions and comments and rests the backend; so does a bot check
   or a 429 met while listing or reading the videos, even after yt-dlp printed some (they are kept).
 - Ranking per source: engagement weights and references, YouTube on its view scale, a comment scored on its votes
-  alone, and each source's quality from last30days' `signals.py`; arXiv, Techmeme, careers, forums and the app stores
+  alone, and each source's quality from last30days' `signals.py`; arXiv, Techmeme, careers and the app stores
   have no engagement score.
 - Health (`health.go`, `Service.Health`): per source `working` after a search read it (in full or empty),
   `unverified` before any or after one read in part, `not_working` after one that could not read it, with the last
@@ -5557,11 +5556,15 @@ writes no prose (last30days SKILL.md LAW 7).
   ./internal/controlplane/listening -run Live` with `HYPOMNEMA_LISTENING_LIVE=1` reads the real sources, and runs the
   Social listening page's live test of every source.
 - Settings → Gateway → Social listening (issue #1290; `listening/settings.go`, `health.go`, `fix.go`,
-  `clientapi/listening.go`, `web/src/features/listening/`), after Muse in the Gateway group: one card a source, as a
-  Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
+  `clientapi/listening.go`, `web/src/features/listening/`), after Muse in the Gateway group: one card a source, each
+  led by its mark (`web/src/features/listening/source-marks.ts`: Simple Icons' marks in `brand-icons.tsx`, a lucide
+  icon for the web, careers pages, brands with no mark there, and Facebook, whose guidelines forbid its name beside
+  its logo) and its name (`listening.Label`, also in failure messages), as a Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
   last30days doctor's: `working` (its last reading in the last 24 hours passed: a search read it, items or a clean
   zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours), `broken` (its last
-  reading failed), `could_be_on` (switched off, never counted as broken; its card says what it would add). A card
+  reading failed), `could_be_on` (switched off, never counted as broken; its card says what it would add). Every source
+  has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
+  equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
   shows its backends in the order a search tries them, each ready or resting until when and its last answer, moved
   up or down; its last success, its items this week (real searches, before duplicates are removed), its last error
   with its fix (kept after it works again, marked as before), "Regressed" when the reading right before the latest
@@ -7905,10 +7908,18 @@ Node (`internal/node`):
 - Settings (issue #44): one "Settings" entry at the sidebar's foot leads to `/settings`, where the sidebar's body
   gives way to the settings sections under headings, with a way back (the headings are t3code's, the swap is
   Omnigent's; [research](docs/research/2026-11-10-menus-and-settings.md)). A section is listed once it has a page;
-  on a phone `/settings` lists the sections and each page leads back to it ("‹ Settings", issue #604). The groups
-  are Preferences, Gateway, Agents, Connections and, last, Workers: the Agents and the Machines, moved out of the main
-  sidebar (issue #857, as OpenClaw's Settings holds its agents and devices with the system's plumbing last). The
-  meetings' settings are not a group: they open from a gear on the Meetings page (issue #1121).
+  on a phone `/settings` lists the sections and each page leads back to it ("‹ Settings", issue #604). General comes
+  first, with no heading (issue #1377, as OpenClaw's first entry); the groups after it are Gateway, Agents,
+  Connections and, last, Workers: the Agents and the Machines, moved out of the main sidebar (issue #857, as
+  OpenClaw's Settings holds its agents and devices with the system's plumbing last). The meetings' settings are not a
+  group: they open from a gear on the Meetings page (issue #1121).
+  - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
+    one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
+    replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
+    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, as OpenClaw's and MemoryOS's
+    colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
+    `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
+    turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
@@ -8073,12 +8084,17 @@ Node (`internal/node`):
     worker registered at the root from `main.tsx`, shows a push the browser hands it (Safari shows a Declarative
     Web Push message itself, so there a push for the chat in view still shows), skips one for the chat the owner has
     focused (only a chat: the test push, which opens Settings, shows there), opens the push's page on a click
-    (focusing a window on it, else taking an open one, else opening one) and sends the old endpoint with the
+    (focusing a window already on that page as it is, else taking an open one there, else opening one; for a part of
+    a page, as `#notifications`, the window on that page is asked to go there itself, without loading again, and is
+    taken to the address only when it does not answer) and sends the old endpoint with the
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
-    caches nothing. Settings, Preferences, Notifications turns them on for this browser (permission is
+    caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad
     not opened from the Home Screen shows the steps to add it. A chat where something waits offers the same button
-    once, until it is on or dismissed ("Not now", kept in local storage).
+    once, until it is on or dismissed ("Not now", kept in local storage). Its "How to turn on", on an iPhone or iPad,
+    and the test push open `/settings/general#notifications`: the router scrolls that section into view and the page
+    scrolls to it again once About you, above it, is read; the service worker keeps the hash in the page a click
+    opens (issue #1377).
   - The build runs the React Compiler (`babel-plugin-react-compiler` through `@rolldown/plugin-babel`,
     `web/vite.config.ts`); the unit tests do not, the scenarios in `web/tests` run the built client.
   - What a query read stays fresh for 30 seconds (`web/src/main.tsx`, issue #510; Omnara's and MemoryOS's

@@ -132,6 +132,16 @@ async function fakeServer(page: Page) {
     switch (path) {
       case "/me":
         return json({ id: "usr_1", name: "admin", kind: "owner" })
+      // About you, above Notifications on General (issue #1377), answers late and long, so the page grows above
+      // Notifications after it opened.
+      case "/owner-memory":
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        return json({
+          memory: Array.from({ length: 11 }, (_, i) => `Standing rule ${i + 1}.`).join("\n"),
+          memory_limit: 1375,
+        })
+      case "/push/subscriptions":
+        return json({ public_key: "BKey", data: [] })
       case "/chats":
         return json({ data: chats })
       case "/bots":
@@ -227,4 +237,28 @@ test("a chat where something waits offers notifications once", async ({ page }) 
   await page.reload()
   await expect(card(page)).toBeVisible()
   await expect(offer).toHaveCount(0)
+})
+
+test.describe("on an iPhone in Safari", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1",
+  })
+
+  // Scenario: Safari on an iPhone gives no push outside the Home Screen, so the chat's offer leads to the steps
+  // instead: "How to turn on" opens General with Notifications in view (issue #1377).
+  test("How to turn on opens General at Notifications", async ({ page }) => {
+    await page.addInitScript(stubPush)
+    await fakeServer(page)
+    await page.goto("/chats/cht_hr")
+
+    const offer = page.getByRole("complementary", { name: "Turn on notifications" })
+    await offer.getByRole("link", { name: "How to turn on" }).click()
+
+    await expect(page).toHaveURL(/\/settings\/general#notifications$/)
+    await expect(page.getByRole("list", { name: "Add Hypomnema to the Home Screen" })).toBeVisible()
+    await expect(
+      page.getByRole("list", { name: "Add Hypomnema to the Home Screen" }),
+    ).toBeInViewport({ ratio: 1 })
+  })
 })

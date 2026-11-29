@@ -86,17 +86,23 @@ func Fix(source string, code Code, until time.Time) string {
 	}
 }
 
-// Label is a source's name as a person reads it.
+// labels are the sources' names as a person reads them, each brand's own spelling, as last30days names its sources
+// for a reader in one map (render.py:239-265, SOURCE_LABELS); the owner listed YouTube, Google Play, App Store,
+// Hacker News, GitHub, arXiv and DEV (issue #1373).
+var labels = map[string]string{
+	SourceWeb: "The web", SourceReddit: "Reddit", SourceYouTube: "YouTube", SourceGooglePlay: "Google Play",
+	SourceAppStore: "App Store", SourceHackerNews: "Hacker News", SourceGitHub: "GitHub", SourceArxiv: "arXiv",
+	SourceTechmeme: "Techmeme", SourceDevTo: "DEV", SourceBluesky: "Bluesky", SourceToutiao: "Toutiao",
+	SourceBilibili: "Bilibili", SourceCareers: "Careers pages", SourceFacebook: "Facebook",
+	SourceInstagram: "Instagram", SourceThreads: "Threads", SourceX: "X", SourceLinkedIn: "LinkedIn",
+	SourceTikTok: "TikTok", SourceZhihu: "Zhihu", SourceWeibo: "Weibo", SourceDouyin: "Douyin",
+	SourceXiaohongshu: "Xiaohongshu",
+}
+
+// Label is a source's name as a person reads it; an id it does not know is capitalised (last30days render.py:5311).
 func Label(source string) string {
-	switch source {
-	case SourceWeb:
-		return "The web"
-	case SourceReddit:
-		return "Reddit"
-	case SourceLinkedIn:
-		return "LinkedIn"
-	case SourceTikTok:
-		return "TikTok"
+	if l, ok := labels[source]; ok {
+		return l
 	}
 
 	if source == "" {

@@ -86,7 +86,12 @@ func startLinking(t *testing.T, byPhone bool, expect func(m *tgmock.Mock)) *link
 		answers: make(chan string),
 	}
 
+	// After the test context is canceled, join the linker before tgmock checks its expectations.
+	t.Cleanup(func() { <-l.done })
+
 	go func() {
+		defer close(l.done)
+
 		run := lk.qr
 		if byPhone {
 			run = lk.phone
@@ -154,8 +159,10 @@ func checkPassword(t *testing.T, m *tgmock.Mock) *tgmock.RequestBuilder {
 	return m.ExpectFunc(func(b bin.Encoder) {
 		req, ok := b.(*tg.AuthCheckPasswordRequest)
 		require.True(t, ok, "%T", b)
-		_, ok = req.Password.(*tg.InputCheckPasswordSRP)
-		require.True(t, ok)
+		require.IsType(t, &tg.InputCheckPasswordSRP{}, req.Password)
+
+		// Model a password check that takes longer than the old five-second wait.
+		time.Sleep(6 * time.Second)
 	})
 }
 
@@ -185,30 +192,36 @@ func TestALinkByQRShowsTheCodeUntilThePhoneAcceptsIt(t *testing.T) {
 func TestALinkByQRAsksThePasswordAgainWhenWrong(t *testing.T) {
 	t.Parallel()
 
-	l := startLinking(t, false, func(m *tgmock.Mock) {
-		m.ExpectCall(exportQR).ThenResult(qrToken())
-		m.ExpectCall(exportQR).ThenRPCErr(tgerr.New(401, "SESSION_PASSWORD_NEEDED"))
-		m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-		m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-		checkPassword(t, m).ThenRPCErr(tgerr.New(400, "PASSWORD_HASH_INVALID"))
-		m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-		m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-		checkPassword(t, m).ThenResult(owner)
+	synctest.Test(t, func(t *testing.T) {
+		l := startLinking(t, false, func(m *tgmock.Mock) {
+			m.ExpectCall(exportQR).ThenResult(qrToken())
+			m.ExpectCall(exportQR).ThenRPCErr(tgerr.New(401, "SESSION_PASSWORD_NEEDED"))
+			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
+			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
+			checkPassword(t, m).ThenRPCErr(tgerr.New(400, "PASSWORD_HASH_INVALID"))
+			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
+			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
+			checkPassword(t, m).ThenResult(owner)
+		})
+
+		require.NotEmpty(t, l.next(t).Code)
+		l.loggedIn <- struct{}{}
+
+		asked := l.answer(t, messaging.AskPassword, "wrong")
+		assert.Equal(t, "the cat", asked.Hint)
+		assert.False(t, asked.Again)
+
+		// After a password submission, let the linker publish its next event.
+		retry := <-l.steps
+		require.NotNil(t, retry.Ask, "the step asks something")
+		require.Equal(t, messaging.AskPassword, retry.Ask.Field)
+		assert.True(t, retry.Ask.Again, "a wrong password is asked again")
+		require.NoError(t, retry.Ask.Answer(t.Context(), "hunter2"))
+
+		r := <-l.done
+		require.NoError(t, r.err)
+		assert.Equal(t, owner, r.authz)
 	})
-
-	require.NotEmpty(t, l.next(t).Code)
-	l.loggedIn <- struct{}{}
-
-	asked := l.answer(t, messaging.AskPassword, "wrong")
-	assert.Equal(t, "the cat", asked.Hint)
-	assert.False(t, asked.Again)
-
-	asked = l.answer(t, messaging.AskPassword, "hunter2")
-	assert.True(t, asked.Again, "a wrong password is asked again")
-
-	r := l.end(t)
-	require.NoError(t, r.err)
-	assert.Equal(t, owner, r.authz)
 }
 
 // Scenario: the QR code cannot be scanned, so the owner links by his phone number: the linking asks the number, then
@@ -231,14 +244,7 @@ func TestALinkByPhoneAsksTheNumberTheCodeAndThePassword(t *testing.T) {
 			m.ExpectCall(signIn("22222")).ThenRPCErr(tgerr.New(401, "SESSION_PASSWORD_NEEDED"))
 			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
 			m.ExpectCall(&tg.AccountGetPasswordRequest{}).ThenResult(testPassword(t))
-			m.ExpectFunc(func(b bin.Encoder) {
-				req, ok := b.(*tg.AuthCheckPasswordRequest)
-				require.True(t, ok, "%T", b)
-				require.IsType(t, &tg.InputCheckPasswordSRP{}, req.Password)
-
-				// A slow password check must still let the linking finish.
-				time.Sleep(6 * time.Second)
-			}).ThenResult(owner)
+			checkPassword(t, m).ThenResult(owner)
 		})
 
 		assert.False(t, l.answer(t, messaging.AskPhone, "84").Again)

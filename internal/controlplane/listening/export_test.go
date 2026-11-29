@@ -13,3 +13,10 @@ var (
 	KeyGeneration = (*Service).keyGeneration
 	RestOf        = (*Service).restOf
 )
+
+// Named says the source has a name of its own in Label, not its id capitalised.
+func Named(source string) bool {
+	_, ok := labels[source]
+
+	return ok
+}

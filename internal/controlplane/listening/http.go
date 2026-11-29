@@ -22,7 +22,7 @@ const (
 	// OmniRoute's MAX_SEARCH_REDIRECTS).
 	maxRedirects = 5
 	// pageUserAgent names this control plane to a site it reads a page of, in the form harken's sources send
-	// (harken sources/base.py USER_AGENT, "harken/0.1 (+url)"), so a site's robots.txt can name it (robots.go).
+	// (harken sources/base.py USER_AGENT, "harken/0.1 (+url)"), so a site's robots.txt can name it.
 	pageUserAgent = "hypomnema/1 (+https://github.com/kl3inIT/hypomnema)"
 )
 
@@ -54,8 +54,8 @@ type call struct {
 	failureBody func(status int, header http.Header, body []byte, now time.Time) *SourceError
 	// follow follows redirects by hand, each hop dialed through the client's address check (websearch.PageClient).
 	follow bool
-	// redirect gives a redirect back to the caller (answer.location) for it to check the next hop first, as a
-	// page whose robots.txt is read at every hop (readPage).
+	// redirect gives a redirect back to the caller (answer.location) for it to ask the next hop in that host's
+	// turn, as readPage does.
 	redirect bool
 	// siteRests: only a refusal, a rate limit, a spent quota or a sign-in wall rests the path, not one page's own
 	// failure (a page's 500 or timeout is that page's), as the core stops a host only for those (stopsHost).

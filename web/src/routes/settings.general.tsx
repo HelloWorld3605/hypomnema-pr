@@ -1,13 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router"
 
-import { AboutYouScreen } from "@/features/memory/about-you-screen"
 import { SettingsSidebar } from "@/components/settings-page"
+import { GeneralScreen } from "@/features/settings/general-screen"
 
-export const Route = createFileRoute("/settings/about-you")({
+export const Route = createFileRoute("/settings/general")({
   component: () => (
     <>
       <SettingsSidebar />
-      <AboutYouScreen />
+      <GeneralScreen />
     </>
   ),
 })
