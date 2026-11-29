@@ -232,7 +232,7 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 				continue
 			}
 
-			ok := a.Result == resultOK || a.Result == string(CodeNoResults) && !r.test
+			ok := a.Result == resultOK && a.failure == nil || a.Result == string(CodeNoResults) && !r.test
 			if ok {
 				if err := q.RecordListeningBackendOK(ctx, store.RecordListeningBackendOKParams{
 					Source: r.source, Backend: a.Backend, Now: now,
@@ -243,8 +243,13 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 				continue
 			}
 
+			code := a.Result
+			if a.failure != nil {
+				code = string(a.failure.Code)
+			}
+
 			if err := q.RecordListeningBackendError(ctx, store.RecordListeningBackendErrorParams{
-				Source: r.source, Backend: a.Backend, Code: a.Result, Detail: a.Detail, Now: now,
+				Source: r.source, Backend: a.Backend, Code: code, Detail: a.Detail, Now: now,
 			}); err != nil {
 				return err
 			}

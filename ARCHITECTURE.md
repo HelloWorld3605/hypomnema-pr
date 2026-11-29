@@ -5335,7 +5335,9 @@ writes no prose (last30days SKILL.md LAW 7).
     the vault's generic secret `youtube-data-api`, opened at each call and sent in the `X-goog-api-key` header,
     never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
     checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
-    metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing. One `search.list` a stream (videos, by relevance, 8,
+    metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing
+    (the key checked under the lock the rest is written under). A failed `videos.list` is the backend's own failure:
+    its snippets are served, the read is partial, and its line on the page shows the error, not a success. One `search.list` a stream (videos, by relevance, 8,
     the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
     `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
     the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
@@ -5597,8 +5599,8 @@ writes no prose (last30days SKILL.md LAW 7).
   search. The Bot writes the report with coverage, support and counter-evidence, confidence, dated quotes,
   risks and next focus, then reviews it once. It gives the Muse sources one or two subqueries a call and keeps
   `unverified` posts out of the evidence (issue #1292).
-- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the signed-in
-  sources, the hosted job boards' APIs, and saved topics (issues #1291 to #1295).
+- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the hosted job
+  boards' APIs, and saved topics (issues #1291 to #1295).
   `site:facebook.com` web search as Facebook's second backend is not built either; nor is opening a post as a
   signed-in reader: a public Facebook group's page answered a sign-in page to one who is not (2026-11-28), so
   its posts are likely to stay unverified (inferred).

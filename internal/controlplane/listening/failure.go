@@ -80,6 +80,9 @@ type SourceError struct {
 	// restBackend: a part not read beside items (Result.Failed) rests the backend as a failure does, the site having
 	// refused or asked to slow down (YouTube's recent-uploads search).
 	restBackend bool
+	// own: a part not read beside items is the backend's own call failing (YouTube's videos.list), so its attempt
+	// is kept as the backend's failure, not its success, its items still served (review round 2 of PR #1385).
+	own bool
 }
 
 func (f *SourceError) Error() string {

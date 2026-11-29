@@ -95,7 +95,7 @@ func youtubeAPIBackend(e Endpoints, client *http.Client) Backend {
 				f := AsFailure(err)
 				blocked = stopsHost(f.Code)
 				failed = &SourceError{Code: f.Code, Detail: "the videos' statistics: " + f.Detail, Until: f.Until,
-					restBackend: blocked}
+					restBackend: blocked, own: true}
 			}
 
 			items := make([]Item, 0, len(videos))
@@ -370,7 +370,7 @@ var errNoComments = Fail(CodeNotFound, "the video has no comments to read")
 // read 2026-11-29): quotaExceeded is a spent daily quota, limit_reached until the next midnight Pacific Time;
 // rateLimitExceeded and a 429 a rate limit; a key that is not valid, expired or not allowed this API a refusal of
 // the key, which only a new key fixes; the rest as its status (HTTPFailure). cause, when it gives a failure, is the
-// method's own reading of a reason. Google's message is kept with the key cut out of it, should it ever name it.
+// method's own reading of a reason. Google's reason and message are kept with the key cut out, should they name it.
 func youtubeAPIFailure(status int, header http.Header, body []byte, now time.Time, key string,
 	cause func(reason string) *SourceError,
 ) *SourceError {
@@ -411,9 +411,6 @@ func youtubeAPIFailure(status int, header http.Header, body []byte, now time.Tim
 	}
 
 	message := oneLine(e.Error.Message)
-	if key != "" {
-		message = strings.ReplaceAll(message, key, "…")
-	}
 
 	detail := "HTTP " + strconv.Itoa(status)
 	if reason != "" {
@@ -422,6 +419,11 @@ func youtubeAPIFailure(status int, header http.Header, body []byte, now time.Tim
 
 	if message != "" {
 		detail += ": " + message
+	}
+
+	// The key is cut out of everything Google answered, its reason as its message (review round 2 of PR #1385).
+	if key != "" {
+		detail = strings.ReplaceAll(detail, key, "…")
 	}
 
 	has := func(names ...string) bool {

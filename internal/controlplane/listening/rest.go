@@ -56,7 +56,15 @@ func restFor(f *SourceError, now time.Time) time.Time {
 // never shortened (StopListeningSource, accounts.go stop; review round 2 of PR #1363; radar
 // collection-pacing-contract.md:12, "waiting longer is not permission to retry").
 func (s *Service) rest(id string, f *SourceError) time.Time {
-	until := restFor(f, s.now())
+	return s.restIf(id, f, nil)
+}
+
+// restIf is rest when may, read under the same lock as the rest is written, says it may still be kept; nil: always.
+// The clock is read before the lock is taken.
+func (s *Service) restIf(id string, f *SourceError, may func() bool) time.Time {
+	now := s.now()
+
+	until := restFor(f, now)
 	if until.IsZero() {
 		return until
 	}
@@ -64,7 +72,11 @@ func (s *Service) rest(id string, f *SourceError) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if r, ok := s.resting[id]; ok && s.now().Before(r.Until) && waits(r.Code) && (!waits(f.Code) ||
+	if may != nil && !may() {
+		return time.Time{}
+	}
+
+	if r, ok := s.resting[id]; ok && now.Before(r.Until) && waits(r.Code) && (!waits(f.Code) ||
 		!until.After(r.Until)) {
 		return r.Until
 	}

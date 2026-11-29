@@ -163,6 +163,9 @@ type Attempt struct {
 	Skipped bool `json:"skipped,omitempty"`
 	// transient: one of its providers failed in a way that comes back by itself (SourceError.transient).
 	transient bool
+	// failure is the backend's own failure beside the items it served (SourceError.own): kept as its error, not its
+	// success (record).
+	failure *SourceError
 }
 
 const resultOK = "ok"
@@ -360,6 +363,10 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			// Read in part: the stream keeps the failure's code, so its source is partial.
 			st.report.Code = f.Code
 			attempt.Detail = joinDetail(res.Detail, "part not read: "+f.Error())
+
+			if f.own {
+				attempt.failure = f
+			}
 
 			until := f.Until
 			if f.restBackend {

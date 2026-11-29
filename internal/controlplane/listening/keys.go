@@ -111,10 +111,8 @@ func (s *Service) keyGeneration(id string) int {
 // or a refusal answered to the old key is not the new key's (review round 1 of PR #1385). Inference (finding-level):
 // no reference keys a rest by the key; the web search rests each key apart ("A key that is rate limited, refused or
 // out of credits rests on its own", web-search-screen.tsx), which this matches.
+// The key is checked under the lock the rest is written under, so a key saved in between never inherits the old key's
+// rest (review round 2 of PR #1385).
 func (s *Service) restKeyed(id string, key int, f *SourceError) time.Time {
-	if s.keyGeneration(id) != key {
-		return time.Time{}
-	}
-
-	return s.rest(id, f)
+	return s.restIf(id, f, func() bool { return s.keys[id] == key })
 }
