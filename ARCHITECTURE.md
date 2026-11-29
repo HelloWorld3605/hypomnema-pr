@@ -4822,7 +4822,7 @@ capabilities do not exist yet.
     in and out (`ServedModel.Free`, `ServedFree`); one it gives no price is not, whatever its name says. A free
     model's own refusal rests that model of the key in memory, as a Codex model's lack of capacity does (above); a
     refused key or spent credits still rest the key for every model, and a refusal of the request's content rests
-    nothing. Migration `free_go_models_wait_no_more` forgot once every Go model's wait written before.
+    nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
   - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
 - `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider
