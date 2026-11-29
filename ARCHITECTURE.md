@@ -7924,6 +7924,14 @@ Node (`internal/node`):
     Full (100%). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
     follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
     maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
+    Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
+    landscape was generated for Hypomnema from a text-only prompt with `generate_image` (Codex, gpt-image-2),
+    then encoded as a full WebP and a separate 256 × 144 WebP thumbnail in `web/public/chat-backgrounds`.
+    `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
+    falls back to None, and a failed write restores the saved choice and reports the error. The selected full
+    image loads only in a chat or new chat, behind the scroll area and composer. OpenClaw's contrast calculation
+    limits the image to 0.32 opacity (scaled by 0.65 in light mode) and is rerun on resolved theme changes.
+    Forced colours, more contrast, reduced transparency and broken images leave the plain chat surface.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and

@@ -18,6 +18,7 @@ import { SoloPane } from "@/features/workbench/solo-pane"
 
 import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
+import { ChatBackground } from "./chat-background"
 import { ChatModelControls } from "./chat-model-picker"
 import { useDraftChoice } from "./chat-model-state"
 import { newChatId } from "./chat-id"
@@ -71,48 +72,51 @@ function NewChat({ initialBot }: { initialBot?: string }) {
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader />
-      <AttachDrop
-        attachments={attachments}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 sm:px-12"
-      >
-        <div className="chat-content-lane flex flex-1 flex-col items-center justify-center gap-6 py-8">
-          <h1 className="w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
-            What should be built?
-          </h1>
-          {choice && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              Chat with
-              <Select value={bot} onValueChange={(value) => value && setPicked(value)}>
-                <SelectTrigger aria-label="Bot" size="sm">
-                  <SelectValue>
-                    {(value: string) => <AvatarName name={botName(value)} />}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {bots.map((b) => (
-                    <SelectItem key={b.id} value={b.id}>
-                      <AvatarName name={b.name} />
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          )}
-          <Composer
-            onSend={start.send}
-            ready={start.ready}
-            onStop={() => {}}
-            working={false}
-            botName={botName(bot)}
-            attachments={attachments}
-            draft={{ key: newChatDraft, chat: chatId, bot }}
-            controls={<ChatModelControls bot={bot} choice={model} onChange={setModel} />}
-          />
-          <p className="max-w-(--chat-content-max-width) text-center text-sm text-muted-foreground">
-            pi plans the work, gives it to workers on your machines, and reports back here.
-          </p>
-        </div>
-      </AttachDrop>
+      <div className="chat-background-surface relative isolate flex min-h-0 flex-1 flex-col bg-background">
+        <ChatBackground />
+        <AttachDrop
+          attachments={attachments}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 sm:px-12"
+        >
+          <div className="chat-content-lane flex flex-1 flex-col items-center justify-center gap-6 py-8">
+            <h1 className="w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl">
+              What should be built?
+            </h1>
+            {choice && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                Chat with
+                <Select value={bot} onValueChange={(value) => value && setPicked(value)}>
+                  <SelectTrigger aria-label="Bot" size="sm">
+                    <SelectValue>
+                      {(value: string) => <AvatarName name={botName(value)} />}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bots.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        <AvatarName name={b.name} />
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <Composer
+              onSend={start.send}
+              ready={start.ready}
+              onStop={() => {}}
+              working={false}
+              botName={botName(bot)}
+              attachments={attachments}
+              draft={{ key: newChatDraft, chat: chatId, bot }}
+              controls={<ChatModelControls bot={bot} choice={model} onChange={setModel} />}
+            />
+            <p className="max-w-(--chat-content-max-width) text-center text-sm text-muted-foreground">
+              pi plans the work, gives it to workers on your machines, and reports back here.
+            </p>
+          </div>
+        </AttachDrop>
+      </div>
     </main>
   )
 }

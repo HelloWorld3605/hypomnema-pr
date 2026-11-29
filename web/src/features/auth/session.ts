@@ -10,10 +10,12 @@ export type SessionState = "checking" | "signed-in" | "signed-out"
 
 const listeners = new Set<() => void>()
 let state: SessionState = "checking"
+let version = 0
 
 function set(next: SessionState) {
   if (state === next) return
 
+  if (next === "signed-in") version += 1
   state = next
   for (const notify of listeners) notify()
 }
@@ -30,6 +32,11 @@ export function useSession(): SessionState {
     () => state,
     () => "checking" as const,
   )
+}
+
+// Account preferences cached in this page belong to one sign-in, even after another user signs in here.
+export function useSessionVersion() {
+  return useSyncExternalStore(subscribe, () => version)
 }
 
 // A request the server refuses for want of a session ends the one this page thought it had: it ran out, or a new
