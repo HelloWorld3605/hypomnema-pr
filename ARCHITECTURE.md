@@ -7975,9 +7975,11 @@ Node (`internal/node`):
     They ship as Hypomnema artwork without a separate asset license.
     `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
     falls back to None, and a failed write restores the saved choice and reports the error. The selected full
-    image loads only in a chat or new chat, behind the scroll area and composer. OpenClaw's contrast calculation
-    limits the image to 0.32 opacity (scaled by 0.65 in light mode) and is rerun on resolved theme changes.
-    Forced colours, more contrast, reduced transparency and broken images leave the plain chat surface.
+    image loads only in a chat or new chat, behind the scroll area and composer. While the loaded image is shown,
+    both secondary text tokens on that surface use OpenClaw's 88% foreground and 12% background mix in sRGB
+    (issue #1450). OpenClaw's contrast calculation reads that palette, limits the image to 0.32 opacity (scaled by
+    0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
+    failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
