@@ -15,6 +15,12 @@ free Go model in a chain stays usable (issue #1424). A refused key still makes e
 A Task held on a later entry goes back to an earlier entry once that one is free, unless a model of its later
 entry already answered it (issue #1424): the gateway refusing it before any model answered is not work done.
 
+The reviewer's chain must name at least two vendors and none of unknown vendor (`profilestore.ModelVendor`, by the
+model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `glm-`, Tencent `hy3`, `hy4`, `hy4-...`).
+`opencode-go/hy4-flash-free` is the reviewer's last entry, so a used-up Codex and DeepSeek do not block a review
+(owner, 2026-11-30, issue #1437). In the first trial round (#1425) Hy4 found none of the 8 known blockers, so it
+runs only when the entries before it cannot; if it is not free or not served any more, the entry stays unavailable.
+
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
 Use `--since` for a different period. Costs use the existing Dispatch usage ledger (#856), at API prices; entries

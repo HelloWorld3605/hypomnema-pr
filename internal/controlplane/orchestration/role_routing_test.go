@@ -23,7 +23,8 @@ func roleWorld(t *testing.T) *world {
 	w.gatewayAccount(OpenCodeGoRuntime)
 	_, err := w.s.Profiles().AddProviderModels(ctx, "codex-subscription", []string{"gpt-6.2-sol"})
 	require.NoError(t, err)
-	_, err = w.s.Profiles().AddProviderModels(ctx, "opencode-go", []string{"deepseek-v4.1-flash", "glm-5.3-flash"})
+	_, err = w.s.Profiles().AddProviderModels(ctx, "opencode-go", []string{"deepseek-v4.1-flash", "glm-5.3-flash",
+		"hy4-flash-free", "hungerg-free"})
 	require.NoError(t, err)
 	for _, role := range profilestore.Roles {
 		_, _, err := w.s.Profiles().ApplyProfile(ctx, role, "name: "+role+"\ndescription: role\n")
@@ -196,4 +197,57 @@ func TestRoleRoutingWaitsForPinsAndReportsMissingModels(t *testing.T) {
 	missing := w.tasks(NewTask{Ref: "missing", Kind: "narrow", Spec: "do not substitute"})[0]
 	assert.Empty(t, w.schedule().Created)
 	assert.Contains(t, w.task(missing.ID).WaitingReason, "missing-model")
+}
+
+// Scenario (issue #1437): Tencent's Hy models are a known vendor, so Hy4 flash Free can end the reviewer's chain,
+// and a chain with a model of unknown vendor is still refused.
+func TestReviewerChainAcceptsHy4AndStillRefusesAnUnknownVendor(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	source, err := w.s.Profiles().RoleRouting(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, source, "model: hy4-flash-free")
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, source))
+	unknown := strings.ReplaceAll(source, "hy4-flash-free", "hungerg-free")
+	require.ErrorIs(t, w.s.Profiles().ApplyRoleRouting(ctx, unknown), ErrInvalid)
+}
+
+func TestModelVendorKnowsTencentsHyModels(t *testing.T) {
+	t.Parallel()
+	for _, model := range []string{
+		"hy3", "hy4", "hy4-preview", "hy4-flash-free", "opencode-go/hy4-flash-free", "tencent/hy4-flash",
+	} {
+		assert.Equal(t, "tencent", profilestore.ModelVendor("omp", model), model)
+	}
+	for _, model := range []string{"hypernova-1", "hungerg-free", "hy", "hy40", ""} {
+		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
+	}
+}
+
+func TestReviewFallsToHy4WhenTheOtherVendorsCannotRun(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	author := w.tasks(NewTask{Ref: "author", Kind: "narrow", Spec: "code"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.NoError(t, w.finish(w.begin(created[0]), success("code")))
+	w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow", ReviewOf: author.ID, Spec: "review"})
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	require.Equal(t, "claude", first.Runtime, "the author ran on Codex, so its vendor is skipped")
+	w.gatewayCooling("/v1/messages", first.Model, t0.Add(time.Hour))
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureRateLimited}))
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	require.Equal(t, "opencode-go/deepseek-v4.1-flash", second.Model)
+	require.NoError(t, w.finish(w.begin(second.ID), Outcome{Class: FailureRateLimited}))
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	last := w.dispatchOf(created[0])
+	assert.Equal(t, "opencode-go/hy4-flash-free", last.Model)
+	require.NotNil(t, last.ChainEntry)
+	assert.Equal(t, 3, *last.ChainEntry, "counted in the chain without the author's vendor")
 }
