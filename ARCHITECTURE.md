@@ -4637,6 +4637,24 @@ capabilities do not exist yet.
     `websearch.AccountRefused`), and so does one whose own search was refused: Antigravity's search answer carries
     the code it read from Google's ErrorInfo reason (`cooling_code` in its error body: credits spent is `billing`,
     `QUOTA_EXHAUSTED` `usage_limit`), any other the shared classifier's.
+  - A cooldown only grows (`UpsertCooldown` keeps the later `until` and raises `account_cooldowns.revision`) or
+    expires, with one exception (issue [#1438](https://github.com/kl3inIT/hypomnema/issues/1438)): a `usage_limit`
+    cooldown ends early when the account's quota came back. After a limit reset the vendor accepted
+    (`subscription.Service.UseReset`), the reading made after it ends the cooldown read before the reset when it is
+    made now, has windows and every window is below 100 % (OmniRoute `resetCreditCooldownRelease.ts`,
+    `everyQuotaWindowReplenished`); a failed, earlier, empty or still used-up reading ends nothing. For a quota that
+    came back another way (a reset used on the vendor's site), the owner's `POST /accounts/{id}/limits/back`
+    (`EndAccountUsageLimit`, the card's "Use again now", shown only during a `usage_limit` rest of an account whose
+    vendor says its limits) reads the limits again with the same checks, uses no reset, and answers 409 with why
+    when they fail. An ordinary reading, the card's refresh included, never ends a cooldown. The end is
+    `orchestration.EndUsageCooldown`: in one transaction it deletes the cooldown only if its until, code, reason and
+    revision are still the ones read (OmniRoute `clearConnectionErrorIfUnchanged`), so a 429 met meanwhile, even
+    with the same until, code and reason, keeps it; then it ends the waits that cooldown caused for models the
+    account serves: `gateway_model_cooling` rows (any route) whose `resets_at` is exactly the cooldown's `until`, the
+    gateway having written the first moment an account of the model's targets is free, and, for a ready Task whose
+    last gateway Dispatch ended `rate_limited` at that time on such a model, the Dispatch's `resets_at` and the
+    Task's `not_before`. A wait at another time, another provider's model, a retry's back-off, a running fallback
+    and the gateway's in-memory rests of one model on an account stay.
   - A request for an Antigravity or Codex model (chat on `/chat/completions`, `/responses` and `/messages`, and
     Antigravity's images) goes only to the accounts whose own list (read as the gateway's models are) has it, as
     CLIProxyAPI routes a model only to the auths that registered it (`sdk/cliproxy/auth/conductor_selection.go`

@@ -96,6 +96,35 @@ func (q *Queries) ActiveDispatchOfTask(ctx context.Context, taskID string) (Disp
 	return i, err
 }
 
+const clearDispatchReset = `-- name: ClearDispatchReset :exec
+UPDATE dispatches SET resets_at = NULL WHERE id = ?1 AND resets_at = ?2
+`
+
+type ClearDispatchResetParams struct {
+	ID       string
+	ResetsAt sql.NullInt64
+}
+
+func (q *Queries) ClearDispatchReset(ctx context.Context, arg ClearDispatchResetParams) error {
+	_, err := q.db.ExecContext(ctx, clearDispatchReset, arg.ID, arg.ResetsAt)
+	return err
+}
+
+const clearTaskNotBefore = `-- name: ClearTaskNotBefore :exec
+UPDATE tasks SET not_before = NULL, updated_at = ?1 WHERE id = ?2 AND not_before = ?3
+`
+
+type ClearTaskNotBeforeParams struct {
+	Now       int64
+	ID        string
+	NotBefore sql.NullInt64
+}
+
+func (q *Queries) ClearTaskNotBefore(ctx context.Context, arg ClearTaskNotBeforeParams) error {
+	_, err := q.db.ExecContext(ctx, clearTaskNotBefore, arg.Now, arg.ID, arg.NotBefore)
+	return err
+}
+
 const closeConversation = `-- name: CloseConversation :execrows
 UPDATE conversations SET status = 'closed', close_reason = ?1, updated_at = ?2
 WHERE id = ?3 AND status = 'open'
@@ -180,6 +209,37 @@ func (q *Queries) CountRecentNodeExpiries(ctx context.Context, arg CountRecentNo
 	return count, err
 }
 
+const deleteCooldownIfUnchanged = `-- name: DeleteCooldownIfUnchanged :execrows
+DELETE FROM account_cooldowns
+WHERE runtime = ?1 AND account_ref = ?2 AND until = ?3 AND code = ?4 AND reason = ?5
+  AND revision = ?6
+`
+
+type DeleteCooldownIfUnchangedParams struct {
+	Runtime    string
+	AccountRef string
+	Until      int64
+	Code       string
+	Reason     string
+	Revision   int64
+}
+
+// An account's cooldown ends only when it is still the one read (issue #1438).
+func (q *Queries) DeleteCooldownIfUnchanged(ctx context.Context, arg DeleteCooldownIfUnchangedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteCooldownIfUnchanged,
+		arg.Runtime,
+		arg.AccountRef,
+		arg.Until,
+		arg.Code,
+		arg.Reason,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteExpiredCooldowns = `-- name: DeleteExpiredCooldowns :execrows
 DELETE FROM account_cooldowns WHERE until <= ?1
 `
@@ -223,6 +283,30 @@ func (q *Queries) GetConversation(ctx context.Context, id string) (Conversation,
 		&i.CloseReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getCooldown = `-- name: GetCooldown :one
+SELECT runtime, account_ref, until, reason, code, revision FROM account_cooldowns WHERE runtime = ?1 AND account_ref = ?2 AND until > ?3
+`
+
+type GetCooldownParams struct {
+	Runtime    string
+	AccountRef string
+	Now        int64
+}
+
+func (q *Queries) GetCooldown(ctx context.Context, arg GetCooldownParams) (AccountCooldown, error) {
+	row := q.db.QueryRowContext(ctx, getCooldown, arg.Runtime, arg.AccountRef, arg.Now)
+	var i AccountCooldown
+	err := row.Scan(
+		&i.Runtime,
+		&i.AccountRef,
+		&i.Until,
+		&i.Reason,
+		&i.Code,
+		&i.Revision,
 	)
 	return i, err
 }
@@ -562,6 +646,59 @@ func (q *Queries) ListEffects(ctx context.Context, dispatchID string) ([]Dispatc
 			&i.Payload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGatewayTasksWaitingUntil = `-- name: ListGatewayTasksWaitingUntil :many
+SELECT t.id AS task_id, t.not_before, d.id AS dispatch_id, d.model
+FROM tasks t
+JOIN dispatches d ON d.id = (SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+                             ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1)
+JOIN conversations c ON c.id = d.conversation_id
+WHERE t.status = 'ready' AND c.account_ref = ?1 AND d.failure_class = 'rate_limited'
+  AND d.resets_at = ?2
+ORDER BY t.id
+`
+
+type ListGatewayTasksWaitingUntilParams struct {
+	AccountRef string
+	ResetsAt   sql.NullInt64
+}
+
+type ListGatewayTasksWaitingUntilRow struct {
+	TaskID     string
+	NotBefore  sql.NullInt64
+	DispatchID string
+	Model      sql.NullString
+}
+
+// Ready Tasks whose last Dispatch ran through the gateway and ended on a rate limit that resets at @resets_at: the
+// wait placement holds them by (resolve's gatewayUntil, afterSettle's not_before).
+func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGatewayTasksWaitingUntilParams) ([]ListGatewayTasksWaitingUntilRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayTasksWaitingUntil, arg.AccountRef, arg.ResetsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGatewayTasksWaitingUntilRow{}
+	for rows.Next() {
+		var i ListGatewayTasksWaitingUntilRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.NotBefore,
+			&i.DispatchID,
+			&i.Model,
 		); err != nil {
 			return nil, err
 		}
@@ -1341,7 +1478,8 @@ const upsertCooldown = `-- name: UpsertCooldown :exec
 INSERT INTO account_cooldowns (runtime, account_ref, until, code, reason)
 VALUES (?1, ?2, ?3, ?4, ?5)
 ON CONFLICT (runtime, account_ref) DO UPDATE
-SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason
+SET until = max(account_cooldowns.until, excluded.until), code = excluded.code, reason = excluded.reason,
+    revision = account_cooldowns.revision + 1
 `
 
 type UpsertCooldownParams struct {

@@ -11037,6 +11037,13 @@ type ClientInterface interface {
 	// Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 	GetAccountLimits(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	//
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	//
+	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+	EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RedeemAccountLimitResetWithBody Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	//
 	// A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -14536,6 +14543,23 @@ func (c *Client) EnableAccount(ctx context.Context, accountId AccountID, reqEdit
 // Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 func (c *Client) GetAccountLimits(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAccountLimitsRequest(c.Server, accountId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+//
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+//
+// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+func (c *Client) EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndAccountUsageLimitRequest(c.Server, accountId)
 	if err != nil {
 		return nil, err
 	}
@@ -22605,6 +22629,40 @@ func NewGetAccountLimitsRequest(server string, accountId AccountID, params *GetA
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEndAccountUsageLimitRequest constructs an http.Request for the EndAccountUsageLimit method
+func NewEndAccountUsageLimitRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s/limits/back", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -37686,6 +37744,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 	GetAccountLimitsWithResponse(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*GetAccountLimitsResponse, error)
 
+	// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	//
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+	EndAccountUsageLimitWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*EndAccountUsageLimitResponse, error)
+
 	// RedeemAccountLimitResetWithBodyWithResponse Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	//
 	// A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -41773,6 +41840,54 @@ func (r GetAccountLimitsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetAccountLimitsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EndAccountUsageLimitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Account
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EndAccountUsageLimitResponse) GetJSON200() *Account {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r EndAccountUsageLimitResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r EndAccountUsageLimitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EndAccountUsageLimitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndAccountUsageLimitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndAccountUsageLimitResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -57087,6 +57202,21 @@ func (c *ClientWithResponses) GetAccountLimitsWithResponse(ctx context.Context, 
 	return ParseGetAccountLimitsResponse(rsp)
 }
 
+// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
+//
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+func (c *ClientWithResponses) EndAccountUsageLimitWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*EndAccountUsageLimitResponse, error) {
+	rsp, err := c.EndAccountUsageLimit(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndAccountUsageLimitResponse(rsp)
+}
+
 // RedeemAccountLimitResetWithBodyWithResponse Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 //
 // A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -63688,6 +63818,39 @@ func ParseGetAccountLimitsResponse(rsp *http.Response) (*GetAccountLimitsRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest AccountLimits
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEndAccountUsageLimitResponse parses an HTTP response from a EndAccountUsageLimitWithResponse call
+func ParseEndAccountUsageLimitResponse(rsp *http.Response) (*EndAccountUsageLimitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndAccountUsageLimitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Account
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -74193,6 +74356,9 @@ type ServerInterface interface {
 	// GetAccountLimits How much of an account's limits is used, and when each starts again; only the owner
 	// (GET /accounts/{account_id}/limits)
 	GetAccountLimits(w http.ResponseWriter, r *http.Request, accountId AccountID, params GetAccountLimitsParams)
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	// (POST /accounts/{account_id}/limits/back)
+	EndAccountUsageLimit(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// RedeemAccountLimitReset Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	// (POST /accounts/{account_id}/limits/reset)
 	RedeemAccountLimitReset(w http.ResponseWriter, r *http.Request, accountId AccountID)
@@ -75357,6 +75523,32 @@ func (siw *ServerInterfaceWrapper) GetAccountLimits(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAccountLimits(w, r, accountId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EndAccountUsageLimit operation middleware
+func (siw *ServerInterfaceWrapper) EndAccountUsageLimit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndAccountUsageLimit(w, r, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -85747,6 +85939,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/disable", wrapper.DisableAccount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/accounts/{account_id}/limits", wrapper.GetAccountLimits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys", wrapper.ListGatewayKeys)
@@ -86291,6 +86484,45 @@ type GetAccountLimitsdefaultJSONResponse struct {
 }
 
 func (response GetAccountLimitsdefaultJSONResponse) VisitGetAccountLimitsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndAccountUsageLimitRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type EndAccountUsageLimitResponseObject interface {
+	VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error
+}
+
+type EndAccountUsageLimit200JSONResponse Account
+
+func (response EndAccountUsageLimit200JSONResponse) VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndAccountUsageLimitdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response EndAccountUsageLimitdefaultJSONResponse) VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -99152,6 +99384,9 @@ type StrictServerInterface interface {
 	// GetAccountLimits How much of an account's limits is used, and when each starts again; only the owner
 	// (GET /accounts/{account_id}/limits)
 	GetAccountLimits(ctx context.Context, request GetAccountLimitsRequestObject) (GetAccountLimitsResponseObject, error)
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	// (POST /accounts/{account_id}/limits/back)
+	EndAccountUsageLimit(ctx context.Context, request EndAccountUsageLimitRequestObject) (EndAccountUsageLimitResponseObject, error)
 	// RedeemAccountLimitReset Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	// (POST /accounts/{account_id}/limits/reset)
 	RedeemAccountLimitReset(ctx context.Context, request RedeemAccountLimitResetRequestObject) (RedeemAccountLimitResetResponseObject, error)
@@ -100401,6 +100636,32 @@ func (sh *strictHandler) GetAccountLimits(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAccountLimitsResponseObject); ok {
 		if err := validResponse.VisitGetAccountLimitsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndAccountUsageLimit operation middleware
+func (sh *strictHandler) EndAccountUsageLimit(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request EndAccountUsageLimitRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndAccountUsageLimit(ctx, request.(EndAccountUsageLimitRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndAccountUsageLimit")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndAccountUsageLimitResponseObject); ok {
+		if err := validResponse.VisitEndAccountUsageLimitResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
