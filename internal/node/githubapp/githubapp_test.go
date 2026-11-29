@@ -103,7 +103,7 @@ func worker(t *testing.T, apiURL, script string) []string {
 	t.Helper()
 
 	fake := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(fake, "gh"), []byte(script), 0o700)) //nolint:gosec // G306: runs
+	require.NoError(t, githubapp.WriteExecutable(filepath.Join(fake, "gh"), script))
 
 	src, err := worktree.SourceOf("github.com", "github", "kl3inIT/hypomnema", "")
 	require.NoError(t, err)
@@ -259,7 +259,7 @@ func TestTheScriptsRunAtOnceWhileTheNodeForks(t *testing.T) {
 				case <-done:
 					return
 				default:
-					_ = exec.Command(tru).Run() //nolint:gosec,noctx // G204: the test's own command
+					_ = exec.Command(tru).Run() //nolint:noctx // stopped by done, between runs
 				}
 			}
 		}()
@@ -279,7 +279,8 @@ func TestTheScriptsRunAtOnceWhileTheNodeForks(t *testing.T) {
 		require.NoError(t, err)
 
 		for _, name := range []string{"gh", "hypomnema"} {
-			out, err := exec.Command(filepath.Join(dir, "github-bin", name)).CombinedOutput() //nolint:gosec,noctx // G204: Prepare's script
+			script := filepath.Join(dir, "github-bin", name)
+			out, err := exec.CommandContext(t.Context(), script).CombinedOutput() //nolint:gosec // G204: Prepare's script
 			require.NoError(t, err, string(out))
 		}
 	}
