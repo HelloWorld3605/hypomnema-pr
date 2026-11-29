@@ -611,7 +611,7 @@ function TodoBody({
 // or mail's name its message has ("Zalo · Laura Nguyen"); nothing for one written by hand, in a chat or by a
 // Routine.
 function fromOf(todo: Todo, kind: Source, origin: Origin) {
-  if (!["zalo", "whatsapp", "lark", "gmail", "meeting"].includes(kind)) return undefined
+  if (!["zalo", "whatsapp", "telegram", "lark", "gmail", "meeting"].includes(kind)) return undefined
   const who = origin.fromMe
     ? "you"
     : origin.sender || origin.speaker || origin.meeting || origin.chat || todo.source.ref?.label

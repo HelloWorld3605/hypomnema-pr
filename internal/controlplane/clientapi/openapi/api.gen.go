@@ -2506,6 +2506,8 @@ const (
 	TodoLinkKindMeetingLine     TodoLinkKind = "meeting_line"
 	TodoLinkKindPullRequest     TodoLinkKind = "pull_request"
 	TodoLinkKindRun             TodoLinkKind = "run"
+	TodoLinkKindTelegramMessage TodoLinkKind = "telegram_message"
+	TodoLinkKindTelegramSent    TodoLinkKind = "telegram_sent"
 	TodoLinkKindUrl             TodoLinkKind = "url"
 	TodoLinkKindWhatsappMessage TodoLinkKind = "whatsapp_message"
 	TodoLinkKindWhatsappSent    TodoLinkKind = "whatsapp_sent"
@@ -2532,6 +2534,10 @@ func (e TodoLinkKind) Valid() bool {
 		return true
 	case TodoLinkKindRun:
 		return true
+	case TodoLinkKindTelegramMessage:
+		return true
+	case TodoLinkKindTelegramSent:
+		return true
 	case TodoLinkKindUrl:
 		return true
 	case TodoLinkKindWhatsappMessage:
@@ -2556,6 +2562,7 @@ const (
 	TodoSourceKindMeeting  TodoSourceKind = "meeting"
 	TodoSourceKindOwner    TodoSourceKind = "owner"
 	TodoSourceKindRoutine  TodoSourceKind = "routine"
+	TodoSourceKindTelegram TodoSourceKind = "telegram"
 	TodoSourceKindWhatsapp TodoSourceKind = "whatsapp"
 	TodoSourceKindZalo     TodoSourceKind = "zalo"
 )
@@ -2576,6 +2583,8 @@ func (e TodoSourceKind) Valid() bool {
 	case TodoSourceKindOwner:
 		return true
 	case TodoSourceKindRoutine:
+		return true
+	case TodoSourceKindTelegram:
 		return true
 	case TodoSourceKindWhatsapp:
 		return true
@@ -5532,7 +5541,7 @@ type InboxChatSource struct {
 	Account string           `json:"account"`
 	Counts  *InboxChatCounts `json:"counts,omitempty"`
 
-	// Integration zalo, whatsapp or lark.
+	// Integration zalo, whatsapp, telegram or lark.
 	Integration string `json:"integration"`
 	Label       string `json:"label"`
 
@@ -6755,7 +6764,7 @@ type NewTodo struct {
 	// ProjectId The project it is in, a department by its id; left out for none.
 	ProjectId *string `json:"project_id,omitempty"`
 
-	// Source Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+	// Source Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
 	Source *NewTodoSource `json:"source,omitempty"`
 	State  *NewTodoState  `json:"state,omitempty"`
 	Title  string         `json:"title"`
@@ -6767,15 +6776,15 @@ type NewTodo struct {
 // NewTodoState defines model for NewTodo.State.
 type NewTodoState string
 
-// NewTodoSource Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+// NewTodoSource Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
 type NewTodoSource struct {
-	// Account The owner's account the chat or thread is in; required for zalo, whatsapp and gmail.
+	// Account The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
 	Account *string `json:"account,omitempty"`
 
-	// Id The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only.
+	// Id The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
 	Kind  *TodoSourceKind `json:"kind,omitempty"`
 	Quote *string         `json:"quote,omitempty"`
 
@@ -8543,13 +8552,13 @@ type TodoHand struct {
 
 // TodoLink A typed reference, to where an item came from or to what shows it is done.
 type TodoLink struct {
-	// Account The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, lark_message).
+	// Account The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message, lark_message).
 	Account *string `json:"account,omitempty"`
 
 	// Chat The chat the message is in, its id at the service; with account only.
 	Chat *string `json:"chat,omitempty"`
 
-	// Kind zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+	// Kind zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
 	Kind  TodoLinkKind `json:"kind"`
 	Label *string      `json:"label,omitempty"`
 
@@ -8557,7 +8566,7 @@ type TodoLink struct {
 	Ref string `json:"ref"`
 }
 
-// TodoLinkKind zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+// TodoLinkKind zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
 type TodoLinkKind string
 
 // TodoList defines model for TodoList.
@@ -8607,13 +8616,13 @@ type TodoSnooze struct {
 
 // TodoSource defines model for TodoSource.
 type TodoSource struct {
-	// Account The owner's account the chat or thread is in; zalo, whatsapp and gmail, and lark when given.
+	// Account The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
 	Account *string `json:"account,omitempty"`
 
-	// Id The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
+	// Id The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
 	Kind TodoSourceKind `json:"kind"`
 
 	// Quote The words it came from.
@@ -8623,7 +8632,7 @@ type TodoSource struct {
 	Ref *TodoLink `json:"ref,omitempty"`
 }
 
-// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
 type TodoSourceKind string
 
 // TodoState proposed waits for the owner; open is to be done; doing, a Bot is on it; review, the Bot's action waits for an Approval; done, dropped and duplicate are closed.
@@ -12512,7 +12521,7 @@ type ClientInterface interface {
 
 	// ListInboxChatSources The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 	//
-	// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 	//
 	// Corresponds with GET /inbox/chat-sources (the `ListInboxChatSources` operationId).
 	ListInboxChatSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12756,7 +12765,7 @@ type ClientInterface interface {
 
 	// SendTodoDraftWithBody Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12765,7 +12774,7 @@ type ClientInterface interface {
 
 	// SendTodoDraft Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -17998,7 +18007,7 @@ func (c *Client) CreateTodo(ctx context.Context, params *CreateTodoParams, body 
 
 // ListInboxChatSources The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 //
-// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 //
 // Corresponds with GET /inbox/chat-sources (the `ListInboxChatSources` operationId).
 func (c *Client) ListInboxChatSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18542,7 +18551,7 @@ func (c *Client) ReopenTodo(ctx context.Context, todoId TodoID, body ReopenTodoJ
 
 // SendTodoDraftWithBody Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18561,7 +18570,7 @@ func (c *Client) SendTodoDraftWithBody(ctx context.Context, todoId TodoID, conte
 
 // SendTodoDraft Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39379,7 +39388,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListInboxChatSourcesWithResponse The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 	//
-	// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -39631,7 +39640,7 @@ type ClientWithResponsesInterface interface {
 
 	// SendTodoDraftWithBodyWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39640,7 +39649,7 @@ type ClientWithResponsesInterface interface {
 
 	// SendTodoDraftWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60019,7 +60028,7 @@ func (c *ClientWithResponses) CreateTodoWithResponse(ctx context.Context, params
 
 // ListInboxChatSourcesWithResponse The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 //
-// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -60451,7 +60460,7 @@ func (c *ClientWithResponses) ReopenTodoWithResponse(ctx context.Context, todoId
 
 // SendTodoDraftWithBodyWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60466,7 +60475,7 @@ func (c *ClientWithResponses) SendTodoDraftWithBodyWithResponse(ctx context.Cont
 
 // SendTodoDraftWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

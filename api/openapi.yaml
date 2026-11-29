@@ -5945,7 +5945,7 @@ paths:
       operationId: ListInboxChatSources
       summary: The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
       description: >-
-        Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read,
+        Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read,
         skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a
         chat he never set takes, the same for every source.
       responses:
@@ -6302,7 +6302,7 @@ paths:
       summary: Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
       description: >-
         The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source,
-        a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and
+        a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and
         the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as
         the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
       requestBody:
@@ -12875,14 +12875,15 @@ components:
     TodoLinkKind:
       type: string
       description: >-
-        zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account,
-        named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message,
-        zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot
+        zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his
+        own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a
+        lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's
+        message, the evidence a Bot
         gives that they did the item. comment is the owner's comment on the item itself, by the revision it made:
         the evidence a Bot gives that he did it.
       enum:
         [url, chat_message, mail, run, pull_request, meeting_line, lark_message, zalo_message, whatsapp_message,
-         zalo_sent, whatsapp_sent, lark_sent, comment]
+         telegram_message, zalo_sent, whatsapp_sent, telegram_sent, lark_sent, comment]
     TodoLink:
       type: object
       required: [kind, ref]
@@ -12901,8 +12902,9 @@ components:
           type: string
           maxLength: 200
           description: >-
-            The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, lark_sent), or a
-            person's message given as evidence (zalo_message, whatsapp_message, lark_message).
+            The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent,
+            lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message,
+            lark_message).
         chat:
           type: string
           maxLength: 200
@@ -12911,13 +12913,14 @@ components:
     TodoSourceKind:
       type: string
       description: >-
-        owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo
-        and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his
+        owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo,
+        whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his
         Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or
         pull request by someone who may write to its repository, only the control plane makes one.
-      enum: [owner, chat, routine, lark, zalo, whatsapp, gmail, meeting, github]
+      enum: [owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, meeting, github]
       x-enum-varnames: [TodoSourceKindOwner, TodoSourceKindChat, TodoSourceKindRoutine, TodoSourceKindLark,
-        TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindGmail, TodoSourceKindMeeting, TodoSourceKindGithub]
+        TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindTelegram, TodoSourceKindGmail,
+        TodoSourceKindMeeting, TodoSourceKindGithub]
     TodoSource:
       type: object
       required: [kind]
@@ -12925,10 +12928,10 @@ components:
         kind: { $ref: "#/components/schemas/TodoSourceKind" }
         id:
           type: string
-          description: "The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number."
+          description: "The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number."
         account:
           type: string
-          description: The owner's account the chat or thread is in; zalo, whatsapp and gmail, and lark when given.
+          description: The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
         quote: { type: string, description: The words it came from. }
         ref: { $ref: "#/components/schemas/TodoLink" }
     TodoWhyOpen:
@@ -13095,7 +13098,7 @@ components:
       type: object
       required: [integration, label, account]
       properties:
-        integration: { type: string, description: "zalo, whatsapp or lark." }
+        integration: { type: string, description: "zalo, whatsapp, telegram or lark." }
         label: { type: string }
         account: { type: string, description: "The account as the owner knows it: a number, a name." }
         counts: { $ref: "#/components/schemas/InboxChatCounts" }
@@ -13235,7 +13238,7 @@ components:
     NewTodoSource:
       type: object
       description: >-
-        Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there,
+        Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there,
         gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's
         and a chat's come from the token.
       properties:
@@ -13243,11 +13246,11 @@ components:
         id:
           type: string
           maxLength: 200
-          description: "The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only."
+          description: "The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only."
         account:
           type: string
           maxLength: 200
-          description: The owner's account the chat or thread is in; required for zalo, whatsapp and gmail.
+          description: The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
         quote: { type: string, maxLength: 2000 }
         ref: { $ref: "#/components/schemas/TodoLink" }
     NewTodo:

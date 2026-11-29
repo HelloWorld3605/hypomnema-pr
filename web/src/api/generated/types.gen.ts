@@ -5919,9 +5919,9 @@ export type TodoDue = {
 };
 
 /**
- * zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+ * zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
  */
-export type TodoLinkKind = 'url' | 'chat_message' | 'mail' | 'run' | 'pull_request' | 'meeting_line' | 'lark_message' | 'zalo_message' | 'whatsapp_message' | 'zalo_sent' | 'whatsapp_sent' | 'lark_sent' | 'comment';
+export type TodoLinkKind = 'url' | 'chat_message' | 'mail' | 'run' | 'pull_request' | 'meeting_line' | 'lark_message' | 'zalo_message' | 'whatsapp_message' | 'telegram_message' | 'zalo_sent' | 'whatsapp_sent' | 'telegram_sent' | 'lark_sent' | 'comment';
 
 /**
  * A typed reference, to where an item came from or to what shows it is done.
@@ -5934,7 +5934,7 @@ export type TodoLink = {
   ref: string;
   label?: string;
   /**
-   * The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, lark_message).
+   * The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message, lark_message).
    */
   account?: string;
   /**
@@ -5944,18 +5944,18 @@ export type TodoLink = {
 };
 
 /**
- * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+ * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
  */
-export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'gmail' | 'meeting' | 'github';
+export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github';
 
 export type TodoSource = {
   kind: TodoSourceKind;
   /**
-   * The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
+   * The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
    */
   id?: string;
   /**
-   * The owner's account the chat or thread is in; zalo, whatsapp and gmail, and lark when given.
+   * The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
    */
   account?: string;
   /**
@@ -6145,7 +6145,7 @@ export type InboxChatDefaults = {
 
 export type InboxChatSource = {
   /**
-   * zalo, whatsapp or lark.
+   * zalo, whatsapp, telegram or lark.
    */
   integration: string;
   label: string;
@@ -6291,16 +6291,16 @@ export type InboxNeedsYou = {
 };
 
 /**
- * Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+ * Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
  */
 export type NewTodoSource = {
   kind?: TodoSourceKind;
   /**
-   * The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only.
+   * The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
    */
   id?: string;
   /**
-   * The owner's account the chat or thread is in; required for zalo, whatsapp and gmail.
+   * The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
    */
   account?: string;
   quote?: string;

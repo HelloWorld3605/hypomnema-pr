@@ -1261,7 +1261,8 @@ var commands = []command{
 			fs.String("state", "", "only these states, separated by commas: proposed, open, doing, review, done, "+
 				"dropped, duplicate")
 			fs.String("who", "", "only those of me, unknown, bot:<bot id> or a person's name")
-			fs.String("source", "", "only those from owner, chat, routine, lark or zalo")
+			fs.String("source", "", "only those from owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, "+
+				"meeting or github")
 			fs.String("project", "", "only those of this project, by its name or id; none for those without one")
 			fs.String("due-from", "", "only those due from this time (YYYY-MM-DD[ HH:MM], this machine's zone)")
 			fs.String("due-to", "", "only those due before this time")

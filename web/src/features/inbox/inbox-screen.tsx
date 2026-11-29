@@ -71,7 +71,7 @@ function editable(target: EventTarget | null) {
   )
 }
 
-// chatOf is the kept chat's name a row's Zalo or WhatsApp source is in, for the search.
+// chatOf is the kept chat's name a row's Zalo, WhatsApp or Telegram source is in, for the search.
 function chatOf(row: Row, chats: KeptChats) {
   if (row.kind !== "todo" || !row.todo.source.id) return undefined
 

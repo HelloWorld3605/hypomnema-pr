@@ -22,8 +22,9 @@ import (
 )
 
 // Sender sends the owner's reply from the Inbox (issue #1111) to the item's own chat or thread, through his own
-// account, and gives the message sent as the evidence that closes the item: a Zalo or WhatsApp chat through the
-// Connection the item names (the messaging account's Send, as zalo_send and whatsapp_send send), a Lark chat with his
+// account, and gives the message sent as the evidence that closes the item: a Zalo, WhatsApp or Telegram (issue
+// #1410) chat through the Connection the item names (the messaging account's Send, as zalo_send, whatsapp_send and
+// telegram_send send), a Lark chat with his
 // own Lark sign-in (lark:me when the item names none) by Lark's send-message API, and a reply in the item's Gmail
 // thread by the Gmail API, threaded as inbox-zero's replyToEmail threads one (apps/web/utils/gmail/mail.ts: to the
 // Reply-To or From of the mail answered, "Re:" its subject, In-Reply-To and References its Message-ID, and the
@@ -34,8 +35,9 @@ import (
 // WhatsApp) or Lark's list of the chat's members. A Zalo tag goes to zca-js at its place in the text; a WhatsApp
 // one is written "@" and his number with his id in the message's mentions (issue #852); a Lark one is written
 // <at user_id="ou_…">Name</at> in the text message (Lark's "Sent message content", text). A name nobody, or two
-// people, go by stays text, and so does every name when the members cannot be read. The reply quotes the item's own
-// message where it is known: Zalo's quote and WhatsApp's context of a kept message, Lark's reply to it (POST
+// people, go by stays text, and so does every name when the members cannot be read. A Telegram draft tags nobody yet
+// (issue #1184 left mentions out): its names stay text. The reply quotes the item's own message where it is known:
+// Zalo's quote, WhatsApp's context and Telegram's reply_to of a kept message, Lark's reply to it (POST
 // /open-apis/im/v1/messages/:message_id/reply).
 type Sender struct {
 	send func(ctx context.Context, integration, label string, out messaging.Outgoing) (messaging.Message, error)
@@ -65,7 +67,7 @@ func (s Sender) SendAsOwner(ctx context.Context, t inboxstore.Todo, text string)
 	src := t.Source
 
 	switch src.Kind {
-	case inboxstore.FromZalo, inboxstore.FromWhatsApp:
+	case inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromTelegram:
 		replyTo, err := s.keptReply(ctx, t)
 		if err != nil {
 			return inboxstore.Link{}, err
@@ -73,13 +75,12 @@ func (s Sender) SendAsOwner(ctx context.Context, t inboxstore.Todo, text string)
 
 		out := messaging.Outgoing{Chat: src.ID, Text: text, ReplyTo: replyTo}
 
-		tags := s.tags(ctx, src.Kind, src.Account, src.ID, text)
-		if src.Kind == inboxstore.FromZalo {
-			out.Tags = tags
-		} else {
-			out.Text, out.Mentions = writeTags(text, tags, func(tag messaging.Tag) string {
-				return "@" + messaging.MentionUser(tag.ID)
-			})
+		switch src.Kind {
+		case inboxstore.FromZalo:
+			out.Tags = s.tags(ctx, src.Kind, src.Account, src.ID, text)
+		case inboxstore.FromWhatsApp:
+			out.Text, out.Mentions = writeTags(text, s.tags(ctx, src.Kind, src.Account, src.ID, text),
+				func(tag messaging.Tag) string { return "@" + messaging.MentionUser(tag.ID) })
 		}
 
 		msg, err := s.send(ctx, src.Kind, src.Account, out)
@@ -87,12 +88,8 @@ func (s Sender) SendAsOwner(ctx context.Context, t inboxstore.Todo, text string)
 			return inboxstore.Link{}, err
 		}
 
-		kind := inboxstore.LinkZaloSent
-		if src.Kind == inboxstore.FromWhatsApp {
-			kind = inboxstore.LinkWhatsAppSent
-		}
-
-		return inboxstore.Link{Kind: kind, Ref: msg.ID, Account: src.Account, Chat: src.ID, Label: sentLabel}, nil
+		return inboxstore.Link{Kind: ownersSent[src.Kind], Ref: msg.ID, Account: src.Account, Chat: src.ID,
+			Label: sentLabel}, nil
 	case inboxstore.FromLark:
 		return s.lark(ctx, t, text)
 	case inboxstore.FromGmail:
@@ -106,10 +103,16 @@ func (s Sender) SendAsOwner(ctx context.Context, t inboxstore.Todo, text string)
 // sentLabel names the evidence of a reply sent from the Inbox.
 const sentLabel = "Sent from the Inbox"
 
+// ownersSent is the kind of Link that names the owner's own message at each messaging service the server keeps.
+var ownersSent = map[string]string{
+	inboxstore.FromZalo: inboxstore.LinkZaloSent, inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppSent,
+	inboxstore.FromTelegram: inboxstore.LinkTelegramSent,
+}
+
 // itemMessage is the kind of Link that names an item's own message at each messaging service.
 var itemMessage = map[string]string{
 	inboxstore.FromZalo: inboxstore.LinkZaloMessage, inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppMessage,
-	inboxstore.FromLark: inboxstore.LinkLarkMessage,
+	inboxstore.FromTelegram: inboxstore.LinkTelegramMessage, inboxstore.FromLark: inboxstore.LinkLarkMessage,
 }
 
 // replyRef is the id of the item's own message, which the reply quotes; empty when it names none.
@@ -121,7 +124,7 @@ func replyRef(t inboxstore.Todo) string {
 	return t.Source.Ref.Ref
 }
 
-// keptReply is the item's own Zalo or WhatsApp message when the server keeps it, to be quoted: one it does not keep
+// keptReply is the item's own Zalo, WhatsApp or Telegram message when the server keeps it, to be quoted: one it does not keep
 // cannot be quoted, and the reply goes without, as the Hermes Zalo plugin sends a reply whose quote it lacks
 // (adapter.py, send: body["quote"] only when its payload is known).
 func (s Sender) keptReply(ctx context.Context, t inboxstore.Todo) (string, error) {

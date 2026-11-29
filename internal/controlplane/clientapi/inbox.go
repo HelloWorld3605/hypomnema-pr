@@ -149,8 +149,8 @@ func (s *Server) CreateTodo(ctx context.Context, req openapi.CreateTodoRequestOb
 }
 
 // newSource is where an item the caller adds comes from: the token says the kind and its chat or run; a Bot in a
-// Routine's run may name what of the owner's it read instead (inboxstore.FoundKinds: a chat at Lark, Zalo or
-// WhatsApp, a Gmail thread, a meeting). A kind the token does not add from is refused, and so is
+// Routine's run may name what of the owner's it read instead (inboxstore.FoundKinds: a chat at Lark, Zalo,
+// WhatsApp or Telegram, a Gmail thread, a meeting). A kind the token does not add from is refused, and so is
 // an id the token gives itself.
 func (c inboxCaller) newSource(b openapi.NewTodoSource) (inboxstore.Source, error) {
 	src := inboxstore.Source{Kind: c.source, Quote: val(b.Quote), Account: val(b.Account), Ref: linkIn(b.Ref)}

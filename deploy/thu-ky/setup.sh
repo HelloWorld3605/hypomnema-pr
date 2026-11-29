@@ -6,8 +6,8 @@
 #
 #   deploy/thu-ky/setup.sh [--bot <name or id>] [--brief-chat <chat id>]
 #
-# --bot           the Bot whose Routines these are (default the main Bot). It needs the inbox, meetings, zalo and
-#                 whatsapp tools and the owner's accounts it reads as Connections (README.md, step 1).
+# --bot           the Bot whose Routines these are (default the main Bot). It needs the inbox, meetings, zalo,
+#                 whatsapp and telegram tools and the owner's accounts it reads as Connections (README.md, step 1).
 # --brief-chat    the Hypomnema chat of the owner's Lark chat with that Bot, where the brief is told and where he
 #                 answers it; without it the brief Routine is left for later (README.md, step 3).
 set -eu
