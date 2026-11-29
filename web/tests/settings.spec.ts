@@ -710,7 +710,7 @@ test("the owner reads and edits what every agent knows about him", async ({ page
 const html = (page: Page) => page.locator("html")
 const dark = /(^|\s)dark(\s|$)/
 const light = /(^|\s)light(\s|$)/
-const themes = (page: Page) => page.getByRole("radiogroup", { name: "Theme" })
+const themes = (page: Page) => page.getByRole("radiogroup", { name: "Color mode" })
 const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
   themes(page).getByRole("radio", { name })
 
@@ -720,6 +720,10 @@ test("Appearance starts on Dark and keeps Light or Dark after a reload", async (
   await fakeServer(page)
   await page.goto("/settings/general")
 
+  await expect(page.getByText("Color mode", { exact: true })).toBeVisible()
+  await expect(themes(page)).toHaveAccessibleDescription(
+    "System follows your device's light or dark mode.",
+  )
   const radios = themes(page).getByRole("radio")
   await expect(radios).toHaveCount(3)
   for (const [i, name] of ["System", "Light", "Dark"].entries())
