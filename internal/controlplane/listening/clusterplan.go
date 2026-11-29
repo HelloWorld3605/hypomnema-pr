@@ -116,7 +116,9 @@ func (s *Service) reviewClusters(ctx context.Context, topic string, items []Item
 		user := fenced("Items", candidateBlock(items, true))
 
 		// The same set, given the same way, is not reviewed twice: the plan is kept by the hash of what the model
-		// was given (OpinionLens keys a judgment on the text it sends, report_sentiment.py:250-262), and checked again.
+		// was given, and checked again. OpinionLens keys a judgment of one text on that text (report_sentiment.py:
+		// 250-262); no reference keeps a judgment of a whole set. No reference; kept on evidence (owner, 2026-11-29):
+		// six real searches run twice about 15 minutes apart gave the same set once in six (issue #1382).
 		key := cacheKey("clusters", clusterPrompt, model, topic, user)
 
 		plan, kept := s.plans.get(key)
