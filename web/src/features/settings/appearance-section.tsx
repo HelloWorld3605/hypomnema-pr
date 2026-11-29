@@ -1,4 +1,4 @@
-import { Palette } from "lucide-react"
+import { Monitor, Moon, Palette, Sun } from "lucide-react"
 
 import { useChatWidth } from "@/components/chat-width-provider"
 import { SettingsSection } from "@/components/settings-page"
@@ -22,9 +22,9 @@ const chatWidths = [
 ] as const
 
 const themes = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
 ] as const
 
 type Theme = (typeof themes)[number]["value"]
@@ -53,9 +53,13 @@ export function AppearanceSection() {
       >
         {themes.map((t) => (
           <FieldLabel key={t.value} htmlFor={`theme-${t.value}`}>
-            <Field orientation="horizontal">
+            {/* flex-wrap: at 320px the radio, icon and name do not fit one line in a third of the row, so the name goes under the radio. */}
+            <Field orientation="horizontal" style={{ flexWrap: "wrap" }}>
               <RadioGroupItem id={`theme-${t.value}`} value={t.value} />
-              <FieldTitle>{t.label}</FieldTitle>
+              <FieldTitle>
+                <t.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                {t.label}
+              </FieldTitle>
             </Field>
           </FieldLabel>
         ))}

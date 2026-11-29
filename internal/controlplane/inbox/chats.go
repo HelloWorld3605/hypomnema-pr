@@ -24,15 +24,19 @@ import (
 // Chats lists a Connection's chats with the owner's choices.
 type Chats struct {
 	kept      func(ctx context.Context, integration, label string, limit int) ([]messaging.Chat, error)
+	keptChat  func(ctx context.Context, integration, label, id string) (messaging.Chat, bool, error)
 	reads     func(ctx context.Context, integration, label string) ([]inboxstore.ChatRead, error)
 	larkToken func(ctx context.Context, label string) (string, error)
 	larkURL   string
 	client    *http.Client
 }
 
-// NewChats lists chats with c's Chats, ChatReads, LarkToken, LarkURL and Client.
+// NewChats lists chats with c's Chats, KeptChat, ChatReads, LarkToken, LarkURL and Client.
 func NewChats(c Config) Chats {
-	return Chats{kept: c.Chats, reads: c.ChatReads, larkToken: c.LarkToken, larkURL: c.LarkURL, client: c.Client}
+	return Chats{
+		kept: c.Chats, keptChat: c.KeptChat, reads: c.ChatReads, larkToken: c.LarkToken, larkURL: c.LarkURL,
+		client: c.Client,
+	}
 }
 
 // Chat is one chat of a Connection as the secretary sees it.
@@ -54,8 +58,8 @@ type Chat struct {
 const larkChatPages = 100
 
 // List lists every chat of the Connection, the latest first as its service gives them, each with whether the
-// secretary reads it. A chat the owner set that the list no longer has (a Lark chat he left) comes last, named by
-// its id.
+// secretary reads it. A chat the owner set that the list no longer has (a chat he left) comes last: a Telegram one as
+// its account still keeps it, its kind and name (issue #1360), else named by its id.
 func (c Chats) List(ctx context.Context, integration, label string) ([]Chat, error) {
 	var (
 		out []Chat
@@ -88,12 +92,12 @@ func (c Chats) List(ctx context.Context, integration, label string) ([]Chat, err
 	for _, r := range set {
 		i, ok := at[r.Chat]
 		if !ok {
-			kind := inboxstore.ChatKind("", "", r.Chat)
-			if integration == "telegram" {
-				kind = inboxstore.TelegramIDKind(r.Chat)
+			left, err := c.leftChat(ctx, integration, label, r.Chat)
+			if err != nil {
+				return nil, err
 			}
 
-			out = append(out, Chat{ID: r.Chat, Name: r.Chat, Kind: kind})
+			out = append(out, left)
 			i = len(out) - 1
 		}
 
@@ -101,6 +105,33 @@ func (c Chats) List(ctx context.Context, integration, label string) ([]Chat, err
 	}
 
 	return out, nil
+}
+
+// leftChat is a chat the owner set that the list no longer has. A Telegram account keeps one it left with its kind,
+// which its id cannot tell: channel:<id> is a supergroup or a broadcast channel alike (issue #1360). One kept by no
+// account is sorted by its id.
+func (c Chats) leftChat(ctx context.Context, integration, label, id string) (Chat, error) {
+	if integration != "telegram" {
+		return Chat{ID: id, Name: id, Kind: inboxstore.ChatKind("", "", id)}, nil
+	}
+
+	if c.keptChat != nil {
+		kept, ok, err := c.keptChat(ctx, integration, label, id)
+		if err != nil {
+			return Chat{}, err
+		}
+
+		if ok {
+			name := kept.Name
+			if name == "" {
+				name = id
+			}
+
+			return Chat{ID: id, Name: name, Kind: inboxstore.FlagKind(kept.Kind), LastMessageAt: kept.LastMessageAt}, nil
+		}
+	}
+
+	return Chat{ID: id, Name: id, Kind: inboxstore.TelegramIDKind(id)}, nil
 }
 
 func (c Chats) keptChats(ctx context.Context, integration, label string) ([]Chat, error) {

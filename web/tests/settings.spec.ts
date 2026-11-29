@@ -797,6 +797,43 @@ test("Appearance follows the D key and another tab", async ({ page }) => {
   await expect(html(page)).toHaveClass(dark)
 })
 
+// Scenario: on a 320px screen each theme choice shows its icon and name, nothing is cut off or overlaps, and the page
+// does not scroll sideways (issue #1452).
+test("Appearance choices with icons fit at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  const radios = themes(page).getByRole("radio")
+  for (const [i, name] of ["System", "Light", "Dark"].entries())
+    await expect(radios.nth(i)).toHaveAccessibleName(name)
+  const boxes = await themes(page)
+    .locator("label")
+    .evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect()
+        const t = el.querySelector("[data-slot=field-label]")!.getBoundingClientRect()
+        return {
+          l: r.left,
+          r: r.right,
+          tl: t.left,
+          tr: t.right,
+          icons: el.querySelectorAll("svg[aria-hidden=true]").length,
+          over: el.scrollWidth > el.clientWidth,
+        }
+      }),
+    )
+  for (const [i, b] of boxes.entries()) {
+    expect(b.icons).toBeGreaterThanOrEqual(1)
+    expect(b.over).toBe(false)
+    expect(b.tl).toBeGreaterThanOrEqual(b.l)
+    expect(b.tr).toBeLessThanOrEqual(b.r)
+    if (i > 0) expect(b.l).toBeGreaterThanOrEqual(boxes[i - 1]!.r - 0.5)
+  }
+  expect(await fits(page)).toBe(true)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-320")
+})
+
 // Scenario: the owner chooses the theme with the keyboard alone: Tab reaches the chosen one, the arrows choose
 // another (issue #1377).
 test("Appearance is chosen with the keyboard", async ({ page }) => {

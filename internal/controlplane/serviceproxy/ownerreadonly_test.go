@@ -130,7 +130,7 @@ func TestAnApprovalAnsweredAfterTheBotWasMadeToReadOnlyDoesNotWrite(t *testing.T
 	ctx := t.Context()
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
-		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
+		Integration: "whatsapp", Label: "me", Account: "+999 66 1 0001", Secret: "conn-whatsapp-me",
 	})
 	require.NoError(t, err)
 

@@ -30,7 +30,7 @@ var keptChats = map[string][]messaging.Chat{
 		{ID: "4004", Kind: "dm", Name: "Shop ABC OA"},
 	},
 	"whatsapp:me": {
-		{ID: "8490000001@s.whatsapp.net", Kind: "dm", Name: "Kai"},
+		{ID: "9996610001@s.whatsapp.net", Kind: "dm", Name: "Kai"},
 		{ID: "120363000000000001@g.us", Kind: "group", Name: "Family"},
 		{ID: "status@broadcast", Kind: "broadcast", Name: ""},
 	},
@@ -46,6 +46,13 @@ var keptChats = map[string][]messaging.Chat{
 		{ID: "user:777000", Kind: "bot", Name: "Telegram"},
 		{ID: "channel:7002", Kind: "broadcast", Name: "Tech News"},
 	},
+}
+
+// leftChats are chats the Telegram account still keeps, off its list: a supergroup and a broadcast channel the
+// owner left, both channel:<id> (issue #1360).
+var leftChats = map[string]messaging.Chat{
+	"telegram:main/channel:7998": {ID: "channel:7998", Kind: "broadcast", Name: "Old Announcements"},
+	"telegram:main/channel:7997": {ID: "channel:7997", Kind: "group", Name: "Old Project"},
 }
 
 // larkChatsAnswer is Lark's list of the owner's chats (GET /open-apis/im/v1/chats), on two pages.
@@ -103,7 +110,7 @@ func newSecretaryChatsWorldWith(t *testing.T, files botFolder, closed *atomic.Bo
 
 	for _, c := range []orchestration.Connection{
 		{Integration: "zalo", Label: "main", Account: "Alex Demo", Secret: "test-zalo"},
-		{Integration: "whatsapp", Label: "me", Account: "+84 90 000 0000", Secret: "test-whatsapp"},
+		{Integration: "whatsapp", Label: "me", Account: "+999 66 1 0000", Secret: "test-whatsapp"},
 		{Integration: "telegram", Label: "main", Account: "+999 66 1 2345", Secret: "test-telegram"},
 		{Integration: "lark", Label: "me", Secret: "test-lark", AppLabel: "work"},
 		{Integration: "lark", Label: "helper", Secret: "test-lark-helper"},
@@ -123,6 +130,11 @@ func newSecretaryChatsWorldWith(t *testing.T, files botFolder, closed *atomic.Bo
 			}
 
 			return keptChats[integration+":"+label], nil
+		},
+		KeptChat: func(_ context.Context, integration, label, id string) (messaging.Chat, bool, error) {
+			c, ok := leftChats[integration+":"+label+"/"+id]
+
+			return c, ok, nil
 		},
 		ChatReads: w.svc.Inbox().ChatReads,
 		LarkToken: func(_ context.Context, label string) (string, error) { return "lark-" + label + "-token", nil },
@@ -196,7 +208,7 @@ func TestTheSecretaryReadsDirectChatsAndGroupsAndSkipsBotsOnEverySource(t *testi
 		"3003": "bot skipped by default", "4004": "bot skipped by default",
 	}, readsByID(w.chatsOf(t, "zalo:main", openapi.ListInboxChatsParams{})))
 	assert.Equal(t, map[string]string{
-		"8490000001@s.whatsapp.net": "direct read by default", "120363000000000001@g.us": "group read by default",
+		"9996610001@s.whatsapp.net": "direct read by default", "120363000000000001@g.us": "group read by default",
 		"status@broadcast": "bot skipped by default",
 	}, readsByID(w.chatsOf(t, "whatsapp:me", openapi.ListInboxChatsParams{})))
 	assert.Equal(t, map[string]string{
@@ -301,9 +313,9 @@ func TestTheMoveOfADropChatsIDIsTheOwnersChoiceAndRunsOnce(t *testing.T) {
 
 	ctx := t.Context()
 	filters, err := json.Marshal(map[string]any{
-		"ownerNames": []string{"Đạt"},
+		"ownerNames": []string{"Alex"},
 		"dropChats": []string{`^Zalo `, `\bOA\b`, `official account`, `quảng cáo`, `newsletter`, `@broadcast$`,
-			`^2002$`, `^8490000001@s\.whatsapp\.net$`, `^9999$`, `spam.*`},
+			`^2002$`, `^9996610001@s\.whatsapp\.net$`, `^9999$`, `spam.*`},
 	})
 	require.NoError(t, err)
 
@@ -317,7 +329,7 @@ func TestTheMoveOfADropChatsIDIsTheOwnersChoiceAndRunsOnce(t *testing.T) {
 	assert.Equal(t, openapi.InboxChatMoved{
 		Moved: []openapi.InboxChatRef{
 			{Integration: "zalo", Label: "main", Chat: "2002"},
-			{Integration: "whatsapp", Label: "me", Chat: "8490000001@s.whatsapp.net"},
+			{Integration: "whatsapp", Label: "me", Chat: "9996610001@s.whatsapp.net"},
 		},
 		Kept: []openapi.InboxChatRef{}, Unknown: []string{"9999"}, Left: []string{"spam.*"},
 		Defaults: []string{`^Zalo `, `\bOA\b`, `official account`, `quảng cáo`, `newsletter`, `@broadcast$`},
@@ -382,18 +394,32 @@ func TestTheMoveFailsWhileAnAccountCannotBeListed(t *testing.T) {
 	assert.Equal(t, []openapi.InboxChatRef{{Integration: "zalo", Label: "main", Chat: "2002"}}, moved.JSON200.Moved)
 }
 
-// Review of #1333: a Telegram group the owner set and then left (no longer in the kept list) still says it is a
-// group, by its id, not a direct chat.
-func TestATelegramGroupTheOwnerLeftKeepsItsKind(t *testing.T) {
+// Review of #1333, issue #1360: a Telegram chat the owner set and then left is no longer listed, but the account
+// still keeps what it was: a broadcast channel he left says bot, a supergroup group, each by its kept name, though
+// both ids are channel:<id>. One the account never kept is sorted by its id alone: a group, not a direct chat.
+func TestATelegramChatTheOwnerLeftKeepsItsKind(t *testing.T) {
 	t.Parallel()
 
 	w := newSecretaryChatsWorld(t, botFolder{})
 
-	set, err := w.owner.SetInboxChatWithResponse(t.Context(), "telegram", "main", "channel:7999",
-		openapi.InboxChatChoice{Reads: false})
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, set.StatusCode(), string(set.Body))
+	for _, id := range []string{"channel:7999", "channel:7998", "channel:7997"} {
+		set, err := w.owner.SetInboxChatWithResponse(t.Context(), "telegram", "main", id,
+			openapi.InboxChatChoice{Reads: false})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, set.StatusCode(), string(set.Body))
+	}
 
-	got := readsByID(w.chatsOf(t, "telegram:main", openapi.ListInboxChatsParams{}))
-	assert.Equal(t, "group skipped by owner", got["channel:7999"])
+	list := w.chatsOf(t, "telegram:main", openapi.ListInboxChatsParams{})
+	got := readsByID(list)
+	assert.Equal(t, "group skipped by owner", got["channel:7999"], "never kept: by its id")
+	assert.Equal(t, "bot skipped by owner", got["channel:7998"], "a broadcast channel he left")
+	assert.Equal(t, "group skipped by owner", got["channel:7997"], "a supergroup he left")
+
+	names := map[string]string{}
+	for _, c := range list.Data {
+		names[c.Id] = c.Name
+	}
+
+	assert.Equal(t, "Old Announcements", names["channel:7998"])
+	assert.Equal(t, "channel:7999", names["channel:7999"])
 }
