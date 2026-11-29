@@ -37,6 +37,9 @@ const (
 	BlockedDispatchUnknown  BlockedReason = "dispatch_unknown"
 	// BlockedNeedsAuth: the worker's account needs a login; never retried automatically.
 	BlockedNeedsAuth BlockedReason = "needs_auth"
+	// BlockedPolicyRefusal: the provider refused the worker's request for its safety policy (issue #1413). Never
+	// retried automatically, and only the owner reopens it.
+	BlockedPolicyRefusal BlockedReason = "policy_refusal"
 )
 
 // Run is one objective from the owner.

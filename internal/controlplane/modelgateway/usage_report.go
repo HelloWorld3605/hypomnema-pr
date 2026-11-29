@@ -55,6 +55,10 @@ func noteStreamRefusal(ctx context.Context, text string) {
 // stream, what that refusal said, with the input counted and no output, the
 // output being the frames of a refusal (issue #1135, #1052's estimate).
 func recordRefusal(ctx context.Context, record *Usage, body []byte, asked int) {
+	if refusedForPolicy(body) {
+		record.Refusal = RefusalPolicy
+	}
+
 	s, ok := ctx.Value(servedKey{}).(*served)
 	if !ok || s.refusal == "" {
 		record.Error = errorText(body)
@@ -168,6 +172,17 @@ type UsageReport struct {
 	// Ledger says the period was read from the daily ledger, which outlives
 	// the request rows: its days are UTC days, and it has no percentiles.
 	Ledger bool
+	// Refusals count the requests the provider refused for its safety policy, by day and account, oldest day
+	// first (issue #1413), so the owner sees repeats; nothing acts on them.
+	Refusals []UsageRefusal
+}
+
+// UsageRefusal is how many requests the provider refused for its safety policy on one day, on one account (empty
+// for an API provider).
+type UsageRefusal struct {
+	Day       time.Time
+	AccountID string
+	Count     int64
 }
 
 // UsagePeriod is a period the page offers: how long, the size of a bar, and
@@ -271,6 +286,20 @@ func (s *Service) Usage(ctx context.Context, period string, offset time.Duration
 
 	if report.ByProvider, report.SpeedByAccount, err = s.performance(ctx, q, origin); err != nil {
 		return UsageReport{}, err
+	}
+
+	refusals, err := q.UsageRefusals(ctx, store.UsageRefusalsParams{
+		OffsetMs: offset.Milliseconds(), Since: origin.UnixMilli(),
+	})
+	if err != nil {
+		return UsageReport{}, fmt.Errorf("reading the refusals: %w", err)
+	}
+
+	report.Refusals = make([]UsageRefusal, 0, len(refusals))
+	for _, r := range refusals {
+		report.Refusals = append(report.Refusals, UsageRefusal{
+			Day: time.UnixMilli(r.Day*dayMs - offset.Milliseconds()).UTC(), AccountID: r.AccountID, Count: r.Refusals,
+		})
 	}
 
 	return report, nil

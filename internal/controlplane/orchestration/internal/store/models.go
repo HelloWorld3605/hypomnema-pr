@@ -584,6 +584,7 @@ type GatewayUsage struct {
 	VideoID            string
 	VideoRev           int64
 	CoolingCode        string
+	Refusal            string
 }
 
 type GatewayUsageDaily struct {
@@ -618,6 +619,7 @@ type GatewayUsageDaily struct {
 	MeasuredPromptTokens  int64
 	MeasuredCachedTokens  int64
 	NoAccount             int64
+	PolicyRefusals        int64
 }
 
 type GitHost struct {

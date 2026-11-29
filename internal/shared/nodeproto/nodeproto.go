@@ -961,7 +961,7 @@ type Usage struct {
 }
 
 // Finished is the payload of a finished report. Class is empty for success,
-// else a failure class (start_failed, needs_auth, rate_limited, worker_error).
+// else a failure class (start_failed, needs_auth, rate_limited, worker_error, policy_refusal).
 type Finished struct {
 	Class    string     `json:"class,omitempty"`
 	ResetsAt *time.Time `json:"resets_at,omitempty"`

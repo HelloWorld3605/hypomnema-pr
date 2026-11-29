@@ -182,6 +182,8 @@ export const cancelTask = <ThrowOnError extends boolean = true>(options: Options
 
 /**
  * Give a failed Task, or one waiting for a login, a new start
+ *
+ * A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
  */
 export const reopenTask = <ThrowOnError extends boolean = true>(options: Options<ReopenTaskData, ThrowOnError>): RequestResult<ReopenTaskResponses, ReopenTaskErrors, ThrowOnError> => (options.client ?? client).post<ReopenTaskResponses, ReopenTaskErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],
