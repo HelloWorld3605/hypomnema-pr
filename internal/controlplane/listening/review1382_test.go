@@ -153,3 +153,47 @@ func TestNoDailyItemCountIsKept(t *testing.T) {
 		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'listening_readings'`).Scan(&n))
 	assert.Zero(t, n)
 }
+
+// Issue #1382, B, measured on 15 Vietnamese companies' careers pages (2026-11-29, the pull request's table): the
+// Vietnamese words added to last30days' were dropped. "tuyen-dung" in a result's address picked a page that gave no
+// role where last30days' words found three, and "tuyen-dung"/"viec-lam" in a link read 26 category, city and paging
+// pages and no role; "giám đốc" and "trưởng phòng" flagged none of the roles read. Following a careers page's role
+// links stays: no role was found without it.
+func TestCareersFollowLast30daysWordsOnly(t *testing.T) {
+	t.Parallel()
+
+	site, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+		switch r.URL.Path {
+		case "/careers":
+			_, _ = io.WriteString(w, `<a href="/tuyen-dung/kho-van">Kho vận</a><a href="/viec-lam-ha-noi">Hà Nội</a>`+
+				`<a href="/jobs/director">Director</a>`)
+		case "/jobs/director":
+			_, _ = io.WriteString(w, jobPage("Giám đốc Kinh doanh", "Hà Nội", "2026-11-20", "Dẫn dắt đội kinh doanh"))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	web := func(_ context.Context, query string, _ int) (websearch.Answer, error) {
+		return websearch.Answer{Provider: "duckduckgo", Results: []websearch.Result{
+			{Title: "Tuyển dụng", URL: base + "/tuyen-dung"},
+			{Title: "Careers", URL: base + "/careers"},
+		}}, nil
+	}
+
+	a, err := keyless(newClock(), listening.Endpoints{}).Search(t.Context(),
+		plan([]string{listening.SourceCareers}, "VETC"), listening.Caller{Web: web})
+	require.NoError(t, err)
+
+	for _, r := range site.Requests() {
+		assert.NotEqual(t, "/tuyen-dung", r.URL.Path, "a result whose address has only Vietnamese words is not the page")
+		assert.NotContains(t, r.URL.Path, "/tuyen-dung/", "a link with only Vietnamese words is not followed")
+		assert.NotEqual(t, "/viec-lam-ha-noi", r.URL.Path)
+	}
+
+	require.Len(t, a.Items, 1)
+	assert.Equal(t, "Giám đốc Kinh doanh", a.Items[0].Title)
+	assert.Empty(t, a.Items[0].Signals, "last30days' leadership terms are English")
+}
