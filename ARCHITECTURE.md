@@ -5437,9 +5437,7 @@ writes no prose (last30days SKILL.md LAW 7).
   description; on Instagram only the quoted caption inside its title or description, never its counts, account
   or date), never stitched from several (compared in NFKC, lowercased,
   spaces and edge punctuation folded), Muse gave a date in the form asked, and the date read from the link (an
-  Instagram or Threads shortcode's id) or the page's first `<time datetime>`, else, for Facebook, whose post page
-  has none for a reader who is not signed in, the `creation_time` of the story whose `post_id` is the post's in the
-  data the page embeds (issue #1374), never Muse's, lies in the window and
+  Instagram or Threads shortcode's id) or the page's first `<time datetime>`, never Muse's, lies in the window and
   within a day of Muse's (a day that does not exist, such as 2026-11-31, is no date). A quote Muse read from a comment or an image's text is not on such a page, so it is not
   checkable and stays unverified. A post that passes is an item, dated by its link or page with high confidence,
   its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a

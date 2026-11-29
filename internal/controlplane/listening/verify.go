@@ -79,26 +79,6 @@ type page struct {
 	title       string
 	time        string
 	password    bool
-	// stories are the creation times of the Facebook stories the page's data holds, by post id (facebookStory).
-	stories map[string]int64
-}
-
-// facebookStory is a Facebook story's post id and creation time in the data a post's page embeds for a reader who is
-// not signed in, `"post_id":"<id>","creation_time":<unix>` (a public Page post of VETC, 2026-11-29; issue #1374): that
-// page has no <time> element. yt-dlp reads a Facebook post's date from the same data, its `creation_time`
-// (extractor/facebook.py:699).
-var facebookStory = regexp.MustCompile(`"post_id":"(\d+)","creation_time":(\d+)`)
-
-// storyDate is the creation date of the page's story whose post id is the post's own; nil when the page holds none.
-func (pg page) storyDate(id string) *time.Time {
-	at, ok := pg.stories[id]
-	if !ok || at <= 0 {
-		return nil
-	}
-
-	t := time.Unix(at, 0).UTC()
-
-	return &t
 }
 
 // unavailable are the words of a page that is no longer there (trend-opportunity-radar is_unavailable_surface,
@@ -198,10 +178,6 @@ func (mr *museReader) check(ctx context.Context, r Request, lane *museLane, p mu
 	dated, by := linkDate, "link"
 	if dated == nil {
 		dated, by = parseDate(pg.time), "page"
-	}
-
-	if dated == nil && mr.site.source == SourceFacebook {
-		dated = pg.storyDate(p.ref.id)
 	}
 
 	switch {
@@ -355,8 +331,7 @@ func (mr *museReader) open(ctx context.Context, r Request, address string, left 
 
 // readPostPage reads a page's meta tags, its title, its first time element and whether it asks for a password: the
 // fields radar reads of a detail (og:url, og:title, og:description or the description, the first time's datetime,
-// password inputs: run_facebook_opencli_capture.py:59, run_instagram_opencli_capture.py:23); and the Facebook stories
-// its data dates, the first time of each post id.
+// password inputs: run_facebook_opencli_capture.py:59, run_instagram_opencli_capture.py:23).
 func readPostPage(body io.Reader) page {
 	var (
 		pg      page
@@ -370,19 +345,8 @@ func readPostPage(body io.Reader) page {
 		case html.ErrorToken:
 			return pg
 		case html.TextToken:
-			text := z.Text()
 			if inTitle && pg.title == "" {
-				pg.title = strings.TrimSpace(string(text))
-			}
-
-			for _, m := range facebookStory.FindAllSubmatch(text, -1) {
-				if pg.stories == nil {
-					pg.stories = map[string]int64{}
-				}
-
-				if _, seen := pg.stories[string(m[1])]; !seen {
-					pg.stories[string(m[1])], _ = strconv.ParseInt(string(m[2]), 10, 64)
-				}
+				pg.title = strings.TrimSpace(string(z.Text()))
 			}
 		case html.EndTagToken:
 			inTitle = false

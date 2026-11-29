@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/muse"
 )
 
 // Issue #1374: the sources the live test of v0.9.147 marked broken, each failure as it was replayed on 2026-11-29.
@@ -123,49 +122,6 @@ func TestAMissingYtDlpSaysTheControlPlaneMustProvideIt(t *testing.T) {
 	assert.Contains(t, cov.Fix, "yt-dlp")
 	assert.Contains(t, cov.Fix, "the control plane installs")
 	assert.NotContains(t, cov.Fix, "usual answer")
-}
-
-// A Facebook post's page, to a reader who is not signed in, has no <time> element: its date is in the story data the
-// page embeds, `"post_id":"<id>","creation_time":<unix>` (replayed on 2026-11-29 with a public Page post of VETC;
-// yt-dlp reads a Facebook post's `creation_time` from the same data, extractor/facebook.py:699). Before, every
-// Facebook post whose quote and identity checked stayed unverified: "its date cannot be read from the link or the
-// page". The date is the story's whose post_id is the post's own: another story's date dates nothing.
-func TestAFacebookPostIsDatedByItsOwnStoryInThePage(t *testing.T) {
-	t.Parallel()
-
-	c := newClock()
-	p := newPages(t)
-	own := "https://www.facebook.com/vetc.vn/posts/122101731687085368/"
-	other := "https://www.facebook.com/vetc.vn/posts/122101731687085999/"
-	at := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC).Unix()
-
-	page := func(id, storyID string) string {
-		return `<html><head><meta property="og:url" content="https://www.facebook.com/vetc.vn/posts/` + id + `/">` +
-			`<meta property="og:description" content="VETC thông báo bảo trì hệ thống"></head><body>` +
-			`<script type="application/json" data-sjs>{"node_v2":{"__typename":"Story","post_id":"` + storyID +
-			`","creation_time":` + fmt.Sprint(at) + `,"cix_screen":null}}</script></body></html>`
-	}
-
-	p.set(own, page("122101731687085368", "122101731687085368"))
-	p.set(other, page("122101731687085999", "122101731687085000"))
-
-	m := &fakeMuse{answer: func(int, muse.Question) (muse.Result, error) {
-		return answeredWith(block(1, own, "VETC", "VETC.vn", "2026-11-10", "caption", "VETC thông báo bảo trì", "none") +
-			block(2, other, "VETC", "VETC.vn", "2026-11-10", "caption", "VETC thông báo bảo trì", "none")), nil
-	}}
-
-	got, err := museService(c, m, p).Search(t.Context(), plan([]string{listening.SourceFacebook}, "VETC"),
-		listening.Caller{})
-	require.NoError(t, err)
-
-	require.Len(t, got.Items, 1, "%+v", got.Unverified)
-	assert.Equal(t, own, got.Items[0].URL)
-	assert.Equal(t, "2026-11-10", got.Items[0].PublishedAt.Format(time.DateOnly))
-	assert.Equal(t, "verified: the caption holds the quote; dated 2026-11-10 by its page", got.Items[0].Check)
-
-	require.Len(t, got.Unverified, 1)
-	assert.Equal(t, other, got.Unverified[0].URL)
-	assert.Contains(t, got.Unverified[0].Check, "its date cannot be read from the link or the page")
 }
 
 // Apple's CDN answers the two forms of one spelling apart: on 2026-11-29 (09:51-09:53 UTC, Vietnam's store) Shopee's
