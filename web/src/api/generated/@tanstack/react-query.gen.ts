@@ -6258,7 +6258,7 @@ export const listInboxChatSourcesQueryKey = (options?: Options<ListInboxChatSour
 /**
  * The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
  *
- * Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+ * Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
  */
 export const listInboxChatSourcesOptions = (options?: Options<ListInboxChatSourcesData>) => queryOptions<ListInboxChatSourcesResponse, ListInboxChatSourcesError, ListInboxChatSourcesResponse, ReturnType<typeof listInboxChatSourcesQueryKey>>({
   queryFn: async ({ queryKey, signal }) => {
@@ -6589,7 +6589,7 @@ export const commentTodoMutation = (options?: Partial<Options<CommentTodoData>>)
 /**
  * Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
  *
- * The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+ * The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
  */
 export const sendTodoDraftMutation = (options?: Partial<Options<SendTodoDraftData>>): UseMutationOptions<SendTodoDraftResponse, SendTodoDraftError, Options<SendTodoDraftData>> => {
   const mutationOptions: UseMutationOptions<SendTodoDraftResponse, SendTodoDraftError, Options<SendTodoDraftData>> = {

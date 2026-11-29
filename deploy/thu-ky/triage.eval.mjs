@@ -60,6 +60,9 @@ describe("the triage prompt's replay cases (issues #1182, #1206)", {
       const world = worldOf(c);
       const { text, wake, lines } = await checkLines(c, world);
       assert.ok(wake, `the case's messages wake the Bot:\n${text}`);
+      for (const word of c.expect.unseen ?? []) {
+        assert.ok(!text.includes(word), `the check skips ${word} before any model:\n${text}`);
+      }
       const { calls, models, items } = await runTriage({ claude, model, lines, world, prompt });
       const byId = new Map(items.map((i) => [i.id, i]));
       const said = `${lines.join("\n")}\nmodels: ${models.join(", ")}\n${JSON.stringify(calls.filter((x) =>

@@ -21,8 +21,8 @@ triage). Nothing here is built into the server; the server code it relies on is 
 
 1. Check that the main Bot reads the accounts the triage needs, and has the tools for it: `hypomnema bots show
    <the main Bot>` names its Connections and tools; `hypomnema integrations list` names the accounts (such as
-   `lark:me`, `zalo:main`, `whatsapp:<label>`, `google:<label>`). It needs the `inbox`, `meetings`, `zalo` and
-   `whatsapp` tools; `bots set <the main Bot> --connections …` adds an account.
+   `lark:me`, `zalo:main`, `whatsapp:<label>`, `telegram:<label>`, `google:<label>`). It needs the `inbox`,
+   `meetings`, `zalo`, `whatsapp` and `telegram` tools; `bots set <the main Bot> --connections …` adds an account.
 2. Run `deploy/thu-ky/setup.sh`. It moves the chat ids of the Bot's `dropChats` into the owner's choices (below),
    then sets the `triage` Routine of the main Bot, read only (`--bot <name or id>` for another Bot).
 3. The brief is told in the owner's Lark chat with the main Bot, through its Lark Channel. Find that chat with
@@ -33,7 +33,8 @@ opens Chats the secretary reads, a tab per account with a search, kind and state
 (`hypomnema inbox chats [<integration>:<label>]` and `hypomnema inbox chats set <integration>:<label> <chat id>
 on|off` from the terminal). A chat he never set takes its kind's default, the same for every source: direct chats
 and groups are read, a bot's or an official account's (by its name or id: Zalo's own accounts, `OA`, official
-accounts, ads, newsletters, WhatsApp broadcasts) is not. A chat switched off is still synced and kept, and a Bot
+accounts, ads, newsletters, WhatsApp broadcasts; by Telegram's own kinds, never a name: a bot, an account Telegram
+marks verified, support, scam or fake, and a channel) is not. A chat switched off is still synced and kept, and a Bot
 reads it when he asks; only the check skips it, before any model. The check reads the choices with `inbox_chats`
 once a run, so the Bot needs the `inbox` tools. When they cannot be read, or the run has no `inbox_chats`, it reads
 none of his chats that run and says so: their marks are kept and read next time, and mail and meetings still are. What
@@ -45,7 +46,7 @@ there. `setup.sh` moves them once, before it sets the new check: each exact id (
 accounts has becomes his choice, switched off (`hypomnema inbox chats move [--bot <name or id>]`, which prints what it
 moved, the ids no account has and the patterns that are not one chat's id). Run again, it changes nothing, and a
 chat he switched on since stays on. It fails, and `setup.sh` stops before it sets the check, until every such id is
-stored: while one of his accounts cannot be listed (a Zalo or WhatsApp session not open), and for an id none of his
+stored: while one of his accounts cannot be listed (a Zalo, WhatsApp or Telegram session not open), and for an id none of his
 accounts has, which he takes out of `dropChats` or switches off on the screen once it is listed. Once the control plane has `inbox_chats`, the check no longer reads
 `dropChats`; the field may be removed from `filters.json`.
 
@@ -57,7 +58,9 @@ number on WhatsApp). Switch them off on that screen.
 The other filters of the check (no-reply senders, how many Lark chats) can be changed without a release: write the
 fields to change into `thu-ky/filters.json` in the Bot's folder (the names are those of `defaults` in
 `new-messages.mjs`). Its state, when each source was last read, is `thu-ky/new-messages.json` there; removing it
-makes the next check look back one hour.
+makes the next check look back one hour. A source the check reads for the first time, such as an account given to
+the Bot later (Telegram, issue #1410), looks back one hour too (`firstLookBackMinutes`), so that its older messages
+make no items.
 
 Each run gets a batch the Bot finishes (issue #1101): the check names at most `perRun` conversations (15), and keeps
 the rest as `carry` in its state. Direct chats and conversations that tag the owner (Lark) or name him come first,
@@ -65,6 +68,14 @@ then groups, then chats with only his own new messages, then mail, then meetings
 when nothing is new, so a backlog such as a first look of a week goes through in turns of 15 minutes. For a group
 message that names him to count as a direct ask, write his names into `ownerNames` of `filters.json` (regular
 expressions, such as `["Đạt", "anh Dat"]`); by default none is looked for.
+
+Telegram is read as WhatsApp is (issue #1410), through `telegram_messages`, with the same marks, gaps and caps
+(`scanMessages`), his own messages counted apart; a forum is one chat. A Telegram chat's kind is the one
+`telegram_chats` gives, from Telegram's own flags: its bots and channels are skipped by default, and a chat named like
+a newsletter stays a group. An item read there has the source `telegram`, keyed by account and chat, with a
+`telegram_message`; the owner's own message (`telegram_sent`) or a person's (`telegram_message`) of that chat closes
+it, as WhatsApp's do. Telegram's account lists no members, so a message in another of its chats is no evidence. Its
+Send replies to the item's message, and tags nobody yet.
 
 Lark lists only a thread's first message among its group's messages; the replies are the thread's (issue #1199). The
 check reads the threads with replies since the last check, found by the threads of the new messages and by Lark's
@@ -76,7 +87,8 @@ thread omt_… (id oc_…)`. A search Lark refuses is named as a line the check 
 Every change to `triage.md` runs the replay cases first, and ships only when all pass. A case is one world and what
 the triage must leave in it:
 
-- the world: `chat` and its `messages` (Zalo or WhatsApp, as the server keeps them), or `chats` with each message's
+- the world: `chat` and its `messages` (Zalo, WhatsApp or Telegram, as the server keeps them, a chat with its `kind`:
+  `dm`, `group`, or Telegram's `bot` and `broadcast`), or `chats` with each message's
   `Chat`; `lark` (`chats`, `messages` of each chat, `threads` each `{ chat, list }`, `users`, as Lark's API gives
   them); `meetings` (as `meeting_get` gives one); `runs`, the Runs of an item's attempt, each `{ id, pulls }`;
   `departments`, the owner's, each `{ name, chats }` with the chats he put in it (`{ kind, account, id }`, as the
@@ -87,7 +99,8 @@ the triage must leave in it:
   (by `why_open`, `state`, `due`, `text`, a regular expression); `done`, items it closes (`done_by` `me`, `person`
   or `bot`, and the `evidence`); `dropped`; `open`, items left open; `final`, an item as it ends (`why_open`, `state`,
   `due`, `due_text`, `project`, a department's name or "" for none); `count`, how many open items end so; `comments`,
-  an item it comments on; `unmoved`, items not moved to someone.
+  an item it comments on; `unmoved`, items not moved to someone; `unseen`, words the check's lines must not hold (a
+  chat it skips before any model).
 
 The world keeps the server's rules a case depends on, with its words: a Bot closes as its own only work it did on the item, a
 Run of the world's `runs` or its pull request (the owner's answer or his comment on the item closes it, for him); only an ask it

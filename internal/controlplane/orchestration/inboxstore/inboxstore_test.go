@@ -65,6 +65,7 @@ func newWorld(t *testing.T) *world {
 	for _, c := range []orchestration.Connection{
 		{Integration: "zalo", Label: "main"},
 		{Integration: "whatsapp", Label: "main"},
+		{Integration: "telegram", Label: "main"},
 		{Integration: "lark", Label: "me"},
 		{Integration: "lark", Label: "work"},
 		{Integration: "google", Label: "work"},
@@ -1350,6 +1351,10 @@ func TestAZaloSourceNamesItsAccount(t *testing.T) {
 		"zalo without its account": {Kind: inboxstore.FromZalo, ID: "g_789", Ref: ref},
 		"whatsapp without its account": {Kind: inboxstore.FromWhatsApp, ID: "84901@s.whatsapp.net",
 			Ref: &inboxstore.Link{Kind: inboxstore.LinkWhatsAppMessage, Ref: "3EB0"}},
+		"telegram without its account": {Kind: inboxstore.FromTelegram, ID: "user:5550001",
+			Ref: &inboxstore.Link{Kind: inboxstore.LinkTelegramMessage, Ref: "42"}},
+		"telegram with a whatsapp message": {Kind: inboxstore.FromTelegram, ID: "user:5550001", Account: "main",
+			Ref: &inboxstore.Link{Kind: inboxstore.LinkWhatsAppMessage, Ref: "42"}},
 		"a routine with an account": {Kind: inboxstore.FromRoutine, ID: "rrn_1", Account: "84901234567"},
 	} {
 		_, err := w.inbox.Create(ctx, bot(w.kai), inboxstore.NewTodo{Title: "Answer Linh", State: inboxstore.Proposed,
@@ -1545,7 +1550,8 @@ func (w *world) replyTo(t *testing.T, service string) inboxstore.Todo {
 	t.Helper()
 
 	kind := map[string]string{inboxstore.FromZalo: inboxstore.LinkZaloMessage,
-		inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppMessage}[service]
+		inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppMessage,
+		inboxstore.FromTelegram: inboxstore.LinkTelegramMessage}[service]
 
 	td, err := w.inbox.Create(t.Context(), bot(w.kai), inboxstore.NewTodo{
 		Title: "Reply to Lan", State: inboxstore.Open, WhyOpen: inboxstore.AskedDirectly, Assignee: me,
@@ -1557,21 +1563,21 @@ func (w *world) replyTo(t *testing.T, service string) inboxstore.Todo {
 	return td
 }
 
-// Scenario: issue #1004, section 4. A reply owed in a Zalo or WhatsApp chat closes when kai records for the owner
+// Scenario: issue #1004, section 4, and Telegram's (issue #1410). A reply owed in a Zalo, WhatsApp or Telegram chat closes when kai records for the owner
 // the message he sent in that chat after the item was made, with that message as its evidence; the message of
 // someone else, one in another chat or of another account, one older than the item, or one the server does not
 // keep is refused and writes nothing. Without a way to read what he sent, nothing is closed so.
 func TestTheOwnersSentMessageClosesTheReply(t *testing.T) {
 	t.Parallel()
 
-	for _, service := range []string{inboxstore.FromZalo, inboxstore.FromWhatsApp} {
+	for _, service := range []string{inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromTelegram} {
 		t.Run(service, func(t *testing.T) {
 			t.Parallel()
 
 			ctx := t.Context()
 			w := newWorld(t)
 			sentKind := map[string]string{inboxstore.FromZalo: inboxstore.LinkZaloSent,
-				inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppSent}[service]
+				inboxstore.FromWhatsApp: inboxstore.LinkWhatsAppSent, inboxstore.FromTelegram: inboxstore.LinkTelegramSent}[service]
 			sent := func(account, chat, id string) []inboxstore.Link {
 				return []inboxstore.Link{{Kind: sentKind, Ref: id, Account: account, Chat: chat}}
 			}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A Telegram item in the Inbox, issue #1410</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 96rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 3rem; }
+    .screens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>A Telegram item in the Inbox, issue #1410</h1>
+    <p>Chromium at 1280px and the Pixel 7, from web/tests/inbox.spec.ts ("a Telegram item names its chat and sends its draft there") against a fake API. Every name, chat id and message is made up.</p>
+    <section>
+      <h2>The list: a reply owed in Telegram, named by its kept chat</h2>
+      <div class="screens">
+        <figure><figcaption>Desktop · Light</figcaption><a href="light/inbox-telegram-list-desktop.png"><img loading="lazy" src="light/inbox-telegram-list-desktop.png" alt="The list: a reply owed in Telegram, named by its kept chat, desktop, light"></a></figure>
+        <figure><figcaption>Phone · Light</figcaption><a href="light/inbox-telegram-list-phone.png"><img loading="lazy" src="light/inbox-telegram-list-phone.png" alt="The list: a reply owed in Telegram, named by its kept chat, phone, light"></a></figure>
+        <figure><figcaption>Desktop · Dark</figcaption><a href="dark/inbox-telegram-list-desktop.png"><img loading="lazy" src="dark/inbox-telegram-list-desktop.png" alt="The list: a reply owed in Telegram, named by its kept chat, desktop, dark"></a></figure>
+        <figure><figcaption>Phone · Dark</figcaption><a href="dark/inbox-telegram-list-phone.png"><img loading="lazy" src="dark/inbox-telegram-list-phone.png" alt="The list: a reply owed in Telegram, named by its kept chat, phone, dark"></a></figure>
+      </div>
+    </section>
+    <section>
+      <h2>The item: what Mira said, the draft and Send</h2>
+      <div class="screens">
+        <figure><figcaption>Desktop · Light</figcaption><a href="light/inbox-telegram-item-desktop.png"><img loading="lazy" src="light/inbox-telegram-item-desktop.png" alt="The item: what Mira said, the draft and Send, desktop, light"></a></figure>
+        <figure><figcaption>Phone · Light</figcaption><a href="light/inbox-telegram-item-phone.png"><img loading="lazy" src="light/inbox-telegram-item-phone.png" alt="The item: what Mira said, the draft and Send, phone, light"></a></figure>
+        <figure><figcaption>Desktop · Dark</figcaption><a href="dark/inbox-telegram-item-desktop.png"><img loading="lazy" src="dark/inbox-telegram-item-desktop.png" alt="The item: what Mira said, the draft and Send, desktop, dark"></a></figure>
+        <figure><figcaption>Phone · Dark</figcaption><a href="dark/inbox-telegram-item-phone.png"><img loading="lazy" src="dark/inbox-telegram-item-phone.png" alt="The item: what Mira said, the draft and Send, phone, dark"></a></figure>
+      </div>
+    </section>
+    <section>
+      <h2>Send asks to send to Mira on Telegram (main)</h2>
+      <div class="screens">
+        <figure><figcaption>Desktop · Light</figcaption><a href="light/inbox-telegram-send-desktop.png"><img loading="lazy" src="light/inbox-telegram-send-desktop.png" alt="Send asks to send to Mira on Telegram (main), desktop, light"></a></figure>
+        <figure><figcaption>Phone · Light</figcaption><a href="light/inbox-telegram-send-phone.png"><img loading="lazy" src="light/inbox-telegram-send-phone.png" alt="Send asks to send to Mira on Telegram (main), phone, light"></a></figure>
+        <figure><figcaption>Desktop · Dark</figcaption><a href="dark/inbox-telegram-send-desktop.png"><img loading="lazy" src="dark/inbox-telegram-send-desktop.png" alt="Send asks to send to Mira on Telegram (main), desktop, dark"></a></figure>
+        <figure><figcaption>Phone · Dark</figcaption><a href="dark/inbox-telegram-send-phone.png"><img loading="lazy" src="dark/inbox-telegram-send-phone.png" alt="Send asks to send to Mira on Telegram (main), phone, dark"></a></figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

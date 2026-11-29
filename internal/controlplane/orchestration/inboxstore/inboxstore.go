@@ -121,6 +121,9 @@ const (
 	// FromWhatsApp: a chat of the owner's own WhatsApp (issue #1004), named by its account and chat as Zalo's is
 	// (messaging/whatsapp/store.go, wa_messages); Ref a LinkWhatsAppMessage.
 	FromWhatsApp = "whatsapp"
+	// FromTelegram: a chat of the owner's own Telegram (issue #1410), named by its account and chat as WhatsApp's is
+	// (messaging/telegram/store.go, tg_messages; a forum is one chat); Ref a LinkTelegramMessage.
+	FromTelegram = "telegram"
 	// FromGmail: a thread of the owner's own Gmail (issue #1105): Account his Google Connection, ID the thread's id
 	// and Ref the mail, a LinkMail with the message's id, as inbox-zero and Zero Mail key a mail by thread and
 	// message.
@@ -132,26 +135,28 @@ const (
 
 // sourceMessage is the kind of Link a source a Bot reads at a service names its message by, which it must give.
 var sourceMessage = map[string]string{
-	FromLark: LinkLarkMessage, FromZalo: LinkZaloMessage, FromWhatsApp: LinkWhatsAppMessage, FromGmail: LinkMail,
+	FromLark: LinkLarkMessage, FromZalo: LinkZaloMessage, FromWhatsApp: LinkWhatsAppMessage,
+	FromTelegram: LinkTelegramMessage, FromGmail: LinkMail,
 }
 
-// FoundKinds are the sources a Bot names for what it read (issue #1105): a chat of the owner's Lark, Zalo or
-// WhatsApp, a thread of his Gmail, or a meeting he recorded. The others come from who adds the item: the owner's
-// hand, a Bot's chat or a Routine's run.
-var FoundKinds = []string{FromLark, FromZalo, FromWhatsApp, FromGmail, FromMeeting}
+// FoundKinds are the sources a Bot names for what it read (issue #1105): a chat of the owner's Lark, Zalo,
+// WhatsApp or Telegram, a thread of his Gmail, or a meeting he recorded. The others come from who adds the item: the
+// owner's hand, a Bot's chat or a Routine's run.
+var FoundKinds = []string{FromLark, FromZalo, FromWhatsApp, FromTelegram, FromGmail, FromMeeting}
 
 // Found says whether a source is one a Bot names for what it read.
 func Found(kind string) bool { return slices.Contains(FoundKinds, kind) }
 
-// namesAccount says whether a source names the owner's Connection it was read through: required for Zalo, WhatsApp
-// and Gmail, whose items are keyed or linked by account; optional for Lark.
+// namesAccount says whether a source names the owner's Connection it was read through: required for Zalo, WhatsApp,
+// Telegram and Gmail, whose items are keyed or linked by account; optional for Lark.
 func namesAccount(kind string) bool { return Found(kind) && kind != FromMeeting }
 
 // Source is where a to-do came from, with the words it came from and a typed reference to them.
 type Source struct {
 	Kind string
 	ID   string
-	// Account is the owner's Connection (its label) the chat or thread is in: set for FromZalo and FromWhatsApp,
+	// Account is the owner's Connection (its label) the chat or thread is in: set for FromZalo, FromWhatsApp and
+	// FromTelegram,
 	// whose stores key a message by account, chat and id, and for FromGmail, whose thread opens in that account;
 	// optional for FromLark; empty for any other.
 	Account string
@@ -195,6 +200,9 @@ const (
 	LinkLarkMessage     = "lark_message"
 	LinkZaloMessage     = "zalo_message"
 	LinkWhatsAppMessage = "whatsapp_message"
+	// LinkTelegramMessage is a message at Telegram (issue #1410), as LinkWhatsAppMessage is at WhatsApp; Ref its id
+	// in its chat.
+	LinkTelegramMessage = "telegram_message"
 	// LinkZaloSent, LinkWhatsAppSent and LinkLarkSent are a message the owner sent himself in a chat of his own
 	// account there (issue #1004): Account the Connection, Chat the chat and Ref the message's id. It is the
 	// evidence a Bot gives when it records for the owner that he answered (Done), checked against what the server
@@ -202,6 +210,8 @@ const (
 	// account where the person who asked is a member (issue #1163).
 	LinkZaloSent     = "zalo_sent"
 	LinkWhatsAppSent = "whatsapp_sent"
+	// LinkTelegramSent is the owner's own message in a chat of his Telegram (issue #1410), as LinkWhatsAppSent.
+	LinkTelegramSent = "telegram_sent"
 	LinkLarkSent     = "lark_sent"
 	// LinkComment is the owner's comment on the item itself, by the revision of the item it made (its history, the
 	// wake-up it gave the Bot; issue #1206): the evidence a Bot gives that he did it, as his message is.
@@ -210,21 +220,25 @@ const (
 
 var linkKinds = []string{
 	LinkURL, LinkChatMessage, LinkMail, LinkRun, LinkPullRequest, LinkMeetingLine, LinkLarkMessage, LinkZaloMessage,
-	LinkWhatsAppMessage, LinkZaloSent, LinkWhatsAppSent, LinkLarkSent, LinkComment,
+	LinkWhatsAppMessage, LinkTelegramMessage, LinkZaloSent, LinkWhatsAppSent, LinkTelegramSent, LinkLarkSent,
+	LinkComment,
 }
 
 // sentService is the source kind, the messaging service, of a Link to a message the owner sent.
-var sentService = map[string]string{LinkZaloSent: FromZalo, LinkWhatsAppSent: FromWhatsApp, LinkLarkSent: FromLark}
+var sentService = map[string]string{
+	LinkZaloSent: FromZalo, LinkWhatsAppSent: FromWhatsApp, LinkTelegramSent: FromTelegram, LinkLarkSent: FromLark,
+}
 
 // messageService is the source kind, the messaging service, of a Link to a message of a chat there, which in
 // evidence is a person's message when it names its account and chat (issue #1204).
 var messageService = map[string]string{
-	LinkZaloMessage: FromZalo, LinkWhatsAppMessage: FromWhatsApp, LinkLarkMessage: FromLark,
+	LinkZaloMessage: FromZalo, LinkWhatsAppMessage: FromWhatsApp, LinkTelegramMessage: FromTelegram,
+	LinkLarkMessage: FromLark,
 }
 
 // Link is a typed reference: evidence that a to-do is done, or where it came from. Account and Chat are set for a
-// message the owner sent (LinkZaloSent, LinkWhatsAppSent, LinkLarkSent), and in evidence for a person's message
-// (LinkZaloMessage, LinkWhatsAppMessage, LinkLarkMessage; issue #1204) only.
+// message the owner sent (LinkZaloSent, LinkWhatsAppSent, LinkTelegramSent, LinkLarkSent), and in evidence for a
+// person's message (LinkZaloMessage, LinkWhatsAppMessage, LinkTelegramMessage, LinkLarkMessage; issue #1204) only.
 type Link struct {
 	Kind    string `json:"kind"`
 	Ref     string `json:"ref"`
@@ -254,7 +268,7 @@ type ChatMembers struct {
 }
 
 // Sent reads a message of a chat of the owner's own account at a messaging service (FromZalo, FromWhatsApp,
-// FromLark) by its Connection's label, the chat and the message's id: storeerr.ErrNotFound when there is none.
+// FromTelegram, FromLark) by its Connection's label, the chat and the message's id: storeerr.ErrNotFound when there is none.
 type Sent interface {
 	SentMessage(ctx context.Context, service, account, chat, id string) (SentMessage, error)
 	// Asker is who asked by message id of a chat (issue #1163): its sender when someone else sent it, else, in a
@@ -811,7 +825,8 @@ func checkSource(src Source) error {
 	case len(src.Account) > MaxID:
 		return fmt.Errorf("%w: an account is at most %d characters", storeerr.ErrInvalid, MaxID)
 	case !namesAccount(src.Kind) && src.Account != "":
-		return fmt.Errorf("%w: only a to-do from Lark, Zalo, WhatsApp or Gmail names an account", storeerr.ErrInvalid)
+		return fmt.Errorf("%w: only a to-do from Lark, Zalo, WhatsApp, Telegram or Gmail names an account",
+			storeerr.ErrInvalid)
 	case utf8.RuneCountInString(src.Quote) > MaxQuote:
 		return fmt.Errorf("%w: a quote is at most %d characters", storeerr.ErrInvalid, MaxQuote)
 	case sourceMessage[src.Kind] != "" && (src.Ref == nil || src.Ref.Kind != sourceMessage[src.Kind]):

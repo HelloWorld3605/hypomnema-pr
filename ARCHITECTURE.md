@@ -3671,7 +3671,8 @@ flowchart LR
     - **Tools**: the WhatsApp row of `agentapi/messaging_tools.go` for Telegram (`telegram_chats`,
       `telegram_messages`, `telegram_media`, `telegram_history`, `telegram_send`; family `telegram`), on the
       owner's turn, for a Bot given the Connection. Its chats' kinds include `bot`; `telegram_history` asks
-      Telegram's servers. Its send takes no `todo`: Telegram is no source of the Inbox's items yet.
+      Telegram's servers. Its send takes a `todo`, as WhatsApp's does: a chat of the owner's Telegram is a source of
+      the Inbox's items (issue #1410, below).
     - **State**: from gotd's `AuthLostKindOf`: banned is `banned`; revoked, unregistered, expired, an invalid key or a
       deleted account is `logged_out`; `AUTH_KEY_DUPLICATED` is `replaced`, and these end the session. A frozen
       account is shown as `banned` with its end date and appeal link while it keeps reading. Any other end is
@@ -5967,13 +5968,14 @@ its client API, its CLI and the Bots' tools.
   midnight, never shown as a time); `assignee_kind` `me`,
   `person` (a name ≤ 100), `bot` (an existing Bot's id) or `unknown`; `state` `proposed`, `open`, `doing`, `review`,
   `done`, `dropped`, `duplicate`; `snoozed_until` (proposed or open only); the source (`owner`, `chat` with its chat,
-  `routine` with its run, `lark`, `zalo` or `whatsapp` with the chat's id at the service and its message as a
-  `lark_message`, `zalo_message` or `whatsapp_message` reference, `gmail` with the thread's id and its mail as a
+  `routine` with its run, `lark`, `zalo`, `whatsapp` or `telegram` (issue #1410, migration `inbox_telegram_source`,
+  which rebuilds `todos` and `todo_chat_departments` with every row, index and event kept) with the chat's id at the
+  service and its message as a `lark_message`, `zalo_message`, `whatsapp_message` or `telegram_message` reference, `gmail` with the thread's id and its mail as a
   `mail` reference (the Gmail message's id), `meeting` with the meeting's id and, when the action has one, its line
   as a `meeting_line` reference `<meeting>/<line>` (issue #1105), `github` with an issue's or pull request's
   `owner/name#number` in lower case and its first call as a `url` reference, made only by a call of the GitHub App
   (issue #1232, migration `inbox_github_calls`, which rebuilds `todos` with every column, index and event kept); for
-  `zalo`, `whatsapp` and `gmail` the owner's
+  `zalo`, `whatsapp`, `telegram` and `gmail` the owner's
   account (its Connection's label) the chat or thread is in (`source_account`, optional for `lark`, never for a
   meeting), as their stores key a message by account, chat and id and a thread opens in its account; a quote ≤ 2,000
   and a typed reference; a named account is checked against the integration's Connection labels on create, source
@@ -5986,9 +5988,10 @@ its client API, its CLI and the Bots' tools.
   `ApprovalApproved` or `ApprovalEnded`; the close
   (`done_by_kind`/`done_by` apart from `recorded_by_kind`/`recorded_by`, `closed_how`, `close_reason`, `evidence`
   a JSON array of at most 20 `{kind, ref, label}` of kinds `url`, `chat_message` (ref the message's seq), `mail`,
-  `run`, `pull_request`, `meeting_line`, `lark_message`, `zalo_message`, `whatsapp_message`, and `zalo_sent`,
-  `whatsapp_sent`, `lark_sent`, a message the owner sent himself, which also name `account` and `chat`, as a
-  `lark_message`, `zalo_message` or `whatsapp_message` given as a person's message does (issue #1204), and
+  `run`, `pull_request`, `meeting_line`, `lark_message`, `zalo_message`, `whatsapp_message`, `telegram_message`,
+  and `zalo_sent`, `whatsapp_sent`, `telegram_sent`, `lark_sent`, a message the owner sent himself, which also name
+  `account` and `chat`, as a `lark_message`, `zalo_message`, `whatsapp_message` or `telegram_message` given as a
+  person's message does (issue #1204), and
   `comment`, the owner's comment on the item itself by the revision it made (issue #1206);
   `closed_at`); `duplicate_of`; `chat_id`, the item's own chat with the Bot it was given to (migration 00165, issue
   #1111; cleared in `deleteChatTx` when that chat is deleted); `passed_by`, the Bot that gave the item to the Bot it
@@ -6004,10 +6007,11 @@ its client API, its CLI and the Bots' tools.
   and a Bot set them as the item's other fields (a Bot on the items it added or was given), each change an `edited`
   event; an item without a project that is added for, given or passed to a Bot in a department takes that
   department in the same write (`botsDepartment`); an item read in one of the owner's chats (Lark, Zalo, WhatsApp,
-  Gmail) without a project, added or updated by a Bot that names none (moved to Waiting on others too), takes,
+  Telegram, Gmail) without a project, added or updated by a Bot that names none (moved to Waiting on others too), takes,
   first, the department the owner last
   moved an item of that chat to
-  (`todo_chat_departments`, by source kind, account label and chat id, migration `inbox_chat_departments`; the
+  (`todo_chat_departments`, by source kind, account label and chat id, migration `inbox_chat_departments`, Telegram's
+  kind added by `inbox_telegram_source`; the
   owner's `Edit` of an item's project records it, taking it out of any forgets it, a Bot's teaches nothing; issue
   #1206, as Linear's Asks map a Slack channel to a team); a create's idempotency key,
   unique, with its request's hash. Checks
@@ -6017,7 +6021,8 @@ its client API, its CLI and the Bots' tools.
   `assignee_kind` with `assignee` and, when it changed, `passed_by`, so a hand-over from Bot to Bot reads as one.
 - Transitions (`inboxstore/transitions.go`, the `transitions` table lists every move and who may make it): the
   owner adds open items by hand, a Bot in a chat with the owner, and a Bot in a Routine's run or from what it read
-  of the owner's (`inboxstore.FoundKinds`: his Lark, Zalo or WhatsApp chat, his Gmail thread, his meeting; in any
+  of the owner's (`inboxstore.FoundKinds`: his Lark, Zalo, WhatsApp or Telegram chat, his Gmail thread, his meeting;
+  in any
   of its chats or runs, issue #1105) adds proposed ones, which stay proposed until the owner accepts, drops or marks
   them duplicate;
   by the owner's triage of 2026-11-20 (issue #966) that Bot adds an open item instead only when it gives `why_open`
@@ -6054,10 +6059,10 @@ its client API, its CLI and the Bots' tools.
   as evidence (his `comment` on the item, an event `commented` of his at that revision, which the wake-up of his
   comment names; a `chat_message` that exists, is the owner's, role `owner` with no sender, and is in the item's source
   chat, its attempt chat, or the chat the Bot acts in, which the caller takes from the Bot's session; or, to close
-  it done, a `zalo_sent`, `whatsapp_sent` or `lark_sent` in the item's own source chat and account (an item without
+  it done, a `zalo_sent`, `whatsapp_sent`, `telegram_sent` or `lark_sent` in the item's own source chat and account (an item without
   its account, which `lark` allows, is never closed so), which the store
   reads before the write through `Store.WithSent` and accepts only when it exists, he sent it himself and it is
-  later than the item: `inbox.Sent` (`controlplane/inbox/sent.go`) reads a Zalo or WhatsApp one from the server's store of that
+  later than the item: `inbox.Sent` (`controlplane/inbox/sent.go`) reads a Zalo, WhatsApp or Telegram one from the server's store of that
   account (`messaging.Query.ID`) and a Lark one from Lark's API with his own sign-in, `GET
   /open-apis/im/v1/messages/:id` and `GET /open-apis/authen/v1/user_info`, since the server keeps none of his Lark
   messages); or one in another chat of that account where the person who asked is a member when it is read (issue
@@ -6216,7 +6221,7 @@ its client API, its CLI and the Bots' tools.
   writes by hand; a Bot token bound to a chat acts as its Bot, from that chat, which is also the chat its owner's
   message is looked up in; a Bot token of a Routine's run (a script's token, or the pi of a prompt run's chat while
   that run is live, `orchestration.RoutineRunOf`) acts as the Routine's Bot, from the run, or from what of the
-  owner's the body names (a Lark, Zalo or WhatsApp chat, a Gmail thread, a meeting); such a Bot proposes by default
+  owner's the body names (a Lark, Zalo, WhatsApp or Telegram chat, a Gmail thread, a meeting); such a Bot proposes by default
   and opens with `why_open`. A Bot starts an item in its chat,
   or in the Routine's run. A coordinator token only reads: the writes have the policy `scopeActor`
   (`clientapi/policy.go`). The store's errors map as elsewhere: invalid 400, forbidden 403, not found 404, a stale
@@ -6224,17 +6229,17 @@ its client API, its CLI and the Bots' tools.
   /inbox/{todo_id}/hand` (`HandTodo`, the owner only; `bot`, the main Bot when absent, and `prompt`), `POST
   /inbox/{todo_id}/comments` (`CommentTodo`, the owner or a Bot, `scopeActor`), and `POST /inbox/{todo_id}/send`
   (`SendTodoDraft`, the owner only, policy `scopeOwner` and a check of the principal: a Bot's token never sends as
-  him): at the revision read, one send at a time per item, it sends the text given to the item's own Zalo, WhatsApp
-  or Lark chat or Gmail thread, never a chat the request names, and closes the item done by him, by hand, with the
+  him): at the revision read, one send at a time per item, it sends the text given to the item's own Zalo, WhatsApp,
+  Telegram or Lark chat or Gmail thread, never a chat the request names, and closes the item done by him, by hand, with the
   message sent as evidence (a proposal is accepted first; an item in review stays as it is), answering `{sent,
   todo}`. A closed item, another revision (409) or a source with no chat of his (400) sends nothing. The control
-  plane's `inbox.Sender` (`controlplane/inbox/send.go`) sends through his own accounts: a Zalo or WhatsApp chat of the
-  Connection the item names (`integration.Service.Send`), a Lark chat with his Lark sign-in (`lark:me` when the item
+  plane's `inbox.Sender` (`controlplane/inbox/send.go`) sends through his own accounts: a Zalo, WhatsApp or Telegram chat of
+  the Connection the item names (`integration.Service.Send`), a Lark chat with his Lark sign-in (`lark:me` when the item
   names none; `POST /open-apis/im/v1/messages?receive_id_type=chat_id`), and a reply in the Gmail thread to the
   Reply-To or From of the item's mail, "Re:" its subject, `In-Reply-To` and `References` its Message-ID (inbox-zero's
-  `replyToEmail`), header values kept on one line; the evidence is a `zalo_sent`, `whatsapp_sent`, `lark_sent` or
-  `mail` link. Issue #1200: the reply answers the item's own message (its `message` link): Zalo's quote and
-  WhatsApp's `ContextInfo` of the message when the server keeps it (else it goes unquoted, as the Hermes Zalo
+  `replyToEmail`), header values kept on one line; the evidence is a `zalo_sent`, `whatsapp_sent`, `telegram_sent`,
+  `lark_sent` or `mail` link. Issue #1200: the reply answers the item's own message (its `message` link): Zalo's quote and
+  WhatsApp's `ContextInfo` and Telegram's `reply_to` of the message when the server keeps it (else it goes unquoted, as the Hermes Zalo
   plugin sends a reply whose quote it lacks), Lark's `POST /open-apis/im/v1/messages/:message_id/reply`. In a group
   (not a direct chat), a draft that writes `@` and a member's name tags him (`messaging.FindTags`, from zaloclaw's
   `parseOutboundMentions` and the Hermes Zalo plugin's `_build_outbound_mentions`): the longest name first, in any
@@ -6243,7 +6248,8 @@ its client API, its CLI and the Bots' tools.
   by his number and his LID is one, `messaging.Members.People`, tagged by the id he wrote last by) or Lark's list of
   the chat's members. A name nobody or two people go by stays text, and so does every name when the members cannot
   be read. Zalo sends the tag in `Outgoing.Tags`; WhatsApp writes `@` and the number with the id in
-  `Outgoing.Mentions` (issue #852); Lark writes `<at user_id="ou_…">Name</at>` in the text message. `Todo.chat_id` is the item's chat, and `Todo.passed_by` the Bot it was passed through (issue #1118).
+  `Outgoing.Mentions` (issue #852); Lark writes `<at user_id="ou_…">Name</at>` in the text message; a Telegram draft
+  tags nobody yet, its names stay text (issue #1410; #1184 left mentions out). `Todo.chat_id` is the item's chat, and `Todo.passed_by` the Bot it was passed through (issue #1118).
   Issue #1157: `Todo.priority`, `priority_reason` and `project_id`, a department's id (issue #1188), given in
   `POST /inbox` and `PATCH /inbox/{id}` (an empty `project_id` takes the item out); `GET /inbox?project=<id>|none`.
   The projects are read from `GET /departments`; the Inbox has no list of its own.
@@ -6332,9 +6338,9 @@ its client API, its CLI and the Bots' tools.
   (`hypomnema routines set`, `--bot` for another Bot; it makes no Bot), not seeded by a migration. Their prompts
   carry the secretary's rules. `triage` reads only, every 15 minutes, behind its check `new-messages.mjs`, so its
   runs send nothing; `brief`, at 08:00 and 17:00 Hanoi time, is told in his Lark chat with the Bot. A check past its cap keeps the rest of a span by what it read, never by a position: the second it
-  stopped in and the messages of it counted (Zalo, WhatsApp), the mails read (Gmail), the chats read and the one it
+  stopped in and the messages of it counted (Zalo, WhatsApp, Telegram), the mails read (Gmail), the chats read and the one it
   stopped in (Lark, whose cap is checked at each page); issue #1071. The check counts the owner's own new messages
-  (Zalo, WhatsApp, Lark, his sent Gmail) apart from others' and wakes the Bot on them too, so that his short yes to a
+  (Zalo, WhatsApp, Telegram, Lark, his sent Gmail) apart from others' and wakes the Bot on them too, so that his short yes to a
   request for work is read; `triage.md` reads a reply against the ask it answers, an accepted or promised job being
   an open `promised` item (issue #1182). It keeps one item per ask, from the ask to the work to done (issue #1206,
   the owner's choice of 2026-11-27): each ask has a status again at each message (To answer, To deliver, Waiting,
@@ -6343,7 +6349,7 @@ its client API, its CLI and the Bots' tools.
   are the `asked_directly` items due today. A run gets at most 15 conversations (`perRun`), direct chats and those that
   tag or name the owner first, then groups, chats with only his own new messages, mail and meetings; the rest is
   carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). A conversation of
-  Zalo or WhatsApp is named `<integration>:<label>`, the label the reads' answers give when the Bot has one account
+  Zalo, WhatsApp or Telegram is named `<integration>:<label>`, the label the reads' answers give when the Bot has one account
   and its tools' schemas name none (issue #1124). After the batch, `triage` gives a priority with its reason and a
   project to each open or proposed item of its own that has none (those added before #1157; the store lets a Bot
   edit only the items it added or was given, so the owner's own stay his to set), and writes an item's notes as
@@ -6357,7 +6363,8 @@ its client API, its CLI and the Bots' tools.
   `HYPOMNEMA_TEST_CLAUDE` names it; `triage.eval.mjs` runs the cases of `triage-cases.json` so, only with
   `THU_KY_EVAL=1` (issue #1182). The MCP server serves the server's own tools and the Bot's Tools block from
   `triage-tools.json`, which `agentapi`'s `TestTheTriageEvalHasTheBotsTools` writes with `-update` and checks, over
-  `triage-fake.mjs`, a world of Zalo, WhatsApp, Lark (`account_read`), meetings and an Inbox the calls change, with
+  `triage-fake.mjs`, a world of Zalo, WhatsApp, Telegram, Lark (`account_read`), meetings and an Inbox the calls
+  change, with
   the store's rules of who closes what; a case checks the Inbox the run left (issue #1206). The repository's cases
   are made up; the real ones stay in the main Bot's folder on zm (`thu-ky/triage-cases.real.json`, `THU_KY_CASES`). The Routine's
   `--timeout` bounds only the check; the Bot's turn has `PromptTimeout`, 60 minutes.
@@ -6372,7 +6379,8 @@ its client API, its CLI and the Bots' tools.
     flags alone (`inboxstore.FlagKind`: no name pattern). A Telegram chat the owner set and then left is listed
     with the kind and name its account still keeps (`channel:<id>` is a supergroup or a broadcast channel alike),
     and only one no account keeps is sorted by its id (issue #1360). The triage check `new-messages.mjs` reads Zalo,
-    WhatsApp, Lark, Gmail and meetings, not Telegram yet; the Inbox tab's list applies Telegram's defaults already. Lark uses
+    WhatsApp, Telegram (issue #1410: its kinds from `telegram_chats`, read before any message is counted, never a
+    name; one its list lacks by its id), Lark, Gmail and meetings. Lark uses
     the chat list's bot mode or a P2P peer type of app or bot. The list recomputes the kind and default on each read,
     then applies the owner's stored choice. The triage check uses the same Lark metadata before reading a chat's
     history. `internal/controlplane/inbox` (`Chats`)

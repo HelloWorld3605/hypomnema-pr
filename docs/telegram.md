@@ -42,7 +42,9 @@ sends in bulk, sends only what he approved, and never marks a chat as read.
      unchanged for Telegram.
    Which Telegram chats the secretary reads is on the Inbox's chats page (gear icon), tab Telegram: direct chats and
    groups on, bots, accounts Telegram marks verified, support, scam or fake, and channels off by default, by
-   Telegram's own flags only (a group's name never makes it a bot).
+   Telegram's own flags only (a group's name never makes it a bot). The secretary's triage reads the chats that are on and
+   turns a message waiting for your answer into an Inbox item from Telegram; your own reply in that chat, or **Send**
+   on the item's draft (a reply to the message it came from), closes it. Its triage runs read only and never send.
 
 To stop, press **Disconnect** on the Integrations page. It ends the session at Telegram and forgets what was kept.
 

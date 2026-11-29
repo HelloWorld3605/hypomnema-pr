@@ -33,9 +33,12 @@ func (f *fakeSender) SendAsOwner(_ context.Context, t inboxstore.Todo, text stri
 
 	f.sent = append(f.sent, sentReply{source: t.Source, text: text})
 
-	return inboxstore.Link{
-		Kind: inboxstore.LinkWhatsAppSent, Ref: "3EB0SENT", Account: t.Source.Account, Chat: t.Source.ID,
-	}, nil
+	kind := inboxstore.LinkWhatsAppSent
+	if t.Source.Kind == inboxstore.FromTelegram {
+		kind = inboxstore.LinkTelegramSent
+	}
+
+	return inboxstore.Link{Kind: kind, Ref: "3EB0SENT", Account: t.Source.Account, Chat: t.Source.ID}, nil
 }
 
 func (f *fakeSender) replies() []sentReply {
@@ -125,6 +128,51 @@ func TestTheOwnerSendsADraftToTheItemsOwnChatAndItCloses(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, none.StatusCode(), "an item from no chat has nowhere to send")
 	assert.Len(t, sender.replies(), 1)
+}
+
+// Scenario: issue #1410. The Routine's Bot adds an item it read in the owner's Telegram, by the client API as from
+// his WhatsApp; the owner presses Send and the draft goes to the item's own Telegram chat, the item closing with the
+// telegram_sent the send gave.
+func TestTheOwnerSendsADraftToATelegramChat(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newInboxWorld(t)
+	sender := &fakeSender{}
+	w.srv.WithInboxSender(sender)
+
+	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "telegram", Label: "me", Secret: "conn-telegram-me",
+	}, nil)
+	require.NoError(t, err)
+
+	why := openapi.TodoWhyOpenAskedDirectly
+	add, err := w.routineBot.CreateTodoWithResponse(ctx, &openapi.CreateTodoParams{}, openapi.NewTodo{
+		Title: "Send Mira the venue list", Draft: ptr("Here is the venue list."), WhyOpen: &why,
+		Source: &openapi.NewTodoSource{
+			Kind: ptr(openapi.TodoSourceKindTelegram), Id: ptr("user:5550001"), Account: ptr("me"),
+			Quote: ptr("Can you send me the venue list?"),
+			Ref:   &openapi.TodoLink{Kind: openapi.TodoLinkKindTelegramMessage, Ref: "42"},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, add.StatusCode(), string(add.Body))
+
+	td := *add.JSON201
+	assert.Equal(t, openapi.TodoSourceKindTelegram, td.Source.Kind)
+
+	resp, err := w.owner.SendTodoDraftWithResponse(ctx, td.Id, openapi.TodoSend{Revision: td.Revision,
+		Text: "Here is the venue list."})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
+
+	require.Len(t, sender.replies(), 1)
+	assert.Equal(t, inboxstore.FromTelegram, sender.replies()[0].source.Kind)
+	assert.Equal(t, "user:5550001", sender.replies()[0].source.ID)
+	assert.Equal(t, openapi.TodoStateDone, resp.JSON200.Todo.State)
+	assert.Equal(t, []openapi.TodoLink{{
+		Kind: openapi.TodoLinkKindTelegramSent, Ref: "3EB0SENT", Account: ptr("me"), Chat: ptr("user:5550001"),
+	}}, resp.JSON200.Todo.Evidence)
 }
 
 // An item whose Connection was removed cannot send through another account of the same service.

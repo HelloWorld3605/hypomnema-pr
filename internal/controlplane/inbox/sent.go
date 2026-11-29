@@ -17,12 +17,14 @@ import (
 )
 
 // Sent reads a message the owner sent in a chat of his own account, which a Bot gives as evidence that he
-// answered an Inbox item (issue #1004), or a person's message there, evidence that they did it (issue #1204): a Zalo
-// or WhatsApp message from what the server keeps of that account (its messaging store, by the Connection's label,
+// answered an Inbox item (issue #1004), or a person's message there, evidence that they did it (issue #1204): a Zalo,
+// WhatsApp or Telegram (issue #1410) message from what the server keeps of that account (its messaging store, by the Connection's label,
 // the chat and the id); a Lark message from Lark's API with the owner's own sign-in, since the server keeps none of his Lark messages (checked on zm on 2026-11-20: no table holds them;
 // channel_messages keeps only the ids of the events a Lark app's bot took). It reads too who asked and who is in a
 // chat now, for his answer in another chat where the asker is (issue #1163): from the service, through the session
-// the server holds of a Zalo or WhatsApp account, and from Lark's API.
+// the server holds of a Zalo or WhatsApp account, and from Lark's API. A Telegram account lists no members
+// (messaging/telegram has no MemberLister): who is in one of its chats is not read, and so the owner's answer or a
+// person's message in another Telegram chat is no evidence yet (issue #1410).
 type Sent struct {
 	messages func(ctx context.Context, integration, label string, q messaging.Query) ([]messaging.Message, error)
 	members  func(ctx context.Context, integration, label, chat string) (messaging.Members, error)
@@ -38,7 +40,7 @@ type Sent struct {
 func (s Sent) SentMessage(ctx context.Context, service, account, chat, id string,
 ) (inboxstore.SentMessage, error) {
 	switch service {
-	case inboxstore.FromZalo, inboxstore.FromWhatsApp:
+	case inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromTelegram:
 		m, err := s.kept(ctx, service, account, chat, id)
 		if err != nil {
 			return inboxstore.SentMessage{}, err
@@ -86,7 +88,7 @@ func (s Sent) Asker(ctx context.Context, service, account, chat, id string) ([]s
 	)
 
 	switch service {
-	case inboxstore.FromZalo, inboxstore.FromWhatsApp:
+	case inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromTelegram:
 		m, err := s.kept(ctx, service, account, chat, id)
 		if err != nil {
 			return nil, err
@@ -197,7 +199,7 @@ func (s Sent) chatMembers(ctx context.Context, service, account, chat string) (c
 	return chatMembers{}, fmt.Errorf("%w: %s lists no members", storeerr.ErrInvalid, service)
 }
 
-// kept is one message of a chat that the server keeps of a Zalo or WhatsApp account.
+// kept is one message of a chat that the server keeps of a Zalo, WhatsApp or Telegram account.
 func (s Sent) kept(ctx context.Context, service, account, chat, id string) (messaging.Message, error) {
 	msgs, err := s.messages(ctx, service, account, messaging.Query{Chat: chat, ID: id, Limit: 1})
 	if err != nil {

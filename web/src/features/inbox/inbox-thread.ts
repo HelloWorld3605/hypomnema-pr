@@ -80,17 +80,20 @@ export function waitingOf(after: unknown): Waiting | undefined {
 }
 
 // WaitingPlace is where the message that shows whom an item waits on is read, by the item's own source: a kept
-// Zalo or WhatsApp message, by its chat and id, whose sender and time the server gives; a meeting's line, opened in
+// Zalo, WhatsApp or Telegram message, by its chat and id, whose sender and time the server gives; a meeting's line, opened in
 // the meeting; the item's Gmail thread; or, for a Lark chat, whose messages the server does not keep, the name alone.
 export type WaitingPlace =
-  | { kind: "message"; integration: "zalo" | "whatsapp"; chat: string; id: string }
+  | { kind: "message"; integration: "zalo" | "whatsapp" | "telegram"; chat: string; id: string }
   | { kind: "meeting"; meeting: string; line?: number }
   | { kind: "mail" }
   | { kind: "name" }
 
 export function waitingPlace(source: Todo["source"], waiting: Waiting): WaitingPlace {
   const ref = waiting.ref
-  if ((source.kind === "zalo" || source.kind === "whatsapp") && source.id) {
+  if (
+    (source.kind === "zalo" || source.kind === "whatsapp" || source.kind === "telegram") &&
+    source.id
+  ) {
     return ref?.kind === `${source.kind}_message`
       ? { kind: "message", integration: source.kind, chat: source.id, id: ref.ref }
       : { kind: "name" }
@@ -452,7 +455,7 @@ function editLine(
 }
 
 // The sources a reply is sent to: a chat or thread of the owner's own account, as the server sends it.
-const sendable = new Set<Todo["source"]["kind"]>(["zalo", "whatsapp", "lark", "gmail"])
+const sendable = new Set<Todo["source"]["kind"]>(["zalo", "whatsapp", "telegram", "lark", "gmail"])
 
 // canSend says whether the owner may send a reply from the item: it came from his own chat or thread, and is not
 // closed.
