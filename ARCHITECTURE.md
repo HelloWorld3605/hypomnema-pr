@@ -653,6 +653,8 @@ sequenceDiagram
     `HYPOMNEMA_BROWSER_LANG`, else the control plane's locale (`C` gives `en-US`); the time zone
     `HYPOMNEMA_BROWSER_TIMEZONE`, else its `TZ`, passed to agent-browser as `TZ`. A sidecar that cannot attach is
     logged as `browser.identity_failed` and tried again at the next check; the browser still browses.
+    Each DevTools frame write has its own transport deadline, so one command's deadline can end its
+    reply wait without closing the shared socket (`cdp.go`, issue #1458).
   - Chrome is started by an agent's first call. A tab unused for 30 minutes is closed, and Chrome once it has had
     no tab for 5 minutes (T3 Code's rules); the sign-ins stay in the profile. Chrome found gone is started again,
     and the tabs it held are not used again. A Chrome left by an earlier control plane is closed at the first call.
