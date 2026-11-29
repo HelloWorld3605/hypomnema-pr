@@ -1769,6 +1769,38 @@ async function backgroundServer(page: Page, id = "none") {
 const backgroundPicker = (page: Page) => page.getByRole("radiogroup", { name: "Chat background" })
 const backgroundImage = (page: Page) => page.locator("img[data-chat-background]")
 
+function readChatSecondaryPalette(page: Page) {
+  return page.locator(".chat-background-surface").evaluate((surface) => {
+    const view = surface.ownerDocument.defaultView!
+    const palette = view.getComputedStyle(surface)
+    const root = view.getComputedStyle(surface.ownerDocument.documentElement)
+    const mixed = `color-mix(in srgb, ${palette.getPropertyValue("--foreground")} 88%, ${palette.backgroundColor})`
+    const tokens = ["--muted-foreground", "--secondary-label"]
+    const probe = surface.ownerDocument.createElement("span")
+    probe.hidden = true
+    probe.style.setProperty("forced-color-adjust", "none")
+    surface.append(probe)
+    function resolve(color: string) {
+      probe.style.color = color
+      return view.getComputedStyle(probe).color
+    }
+    try {
+      return {
+        actual: tokens.map((token) => resolve(`var(${token})`)),
+        plain: tokens.map((token) => resolve(root.getPropertyValue(token))),
+        mixed: tokens.map(() => resolve(mixed)),
+      }
+    } finally {
+      probe.remove()
+    }
+  })
+}
+
+async function expectChatSecondaryPalette(page: Page, expected: "plain" | "mixed") {
+  const palette = await readChatSecondaryPalette(page)
+  expect(palette.actual).toEqual(palette[expected])
+}
+
 test("chat background follows the account, is keyboard selectable, and rolls back on failure", async ({
   page,
 }) => {
@@ -1779,6 +1811,7 @@ test("chat background follows the account, is keyboard selectable, and rolls bac
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible()
   await expect(backgroundImage(page)).toHaveCount(0)
   expect([...server.images]).toEqual([])
+  await expectChatSecondaryPalette(page, "plain")
 
   await page.goto("/settings/general")
   const picker = backgroundPicker(page)
@@ -1841,14 +1874,25 @@ test("the chat stays plain with unknown or unreadable preferences, and with a br
   await expect(backgroundImage(page)).toHaveCount(0)
   expect([...server.images]).toEqual([])
 
-  await page.route("**/chat-backgrounds/misty-lake.webp", (route) => route.abort())
+  let failImage!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    failImage = resolve
+  })
+  await page.route("**/chat-backgrounds/misty-lake.webp", async (route) => {
+    await blocked
+    await route.abort()
+  })
   await page.goto("/settings/general")
   const lake = backgroundPicker(page).getByRole("radio", { name: "Misty lake" })
   await lake.click()
   await expect(backgroundPicker(page)).toHaveAttribute("aria-busy", "false")
-  await page.goto("/")
-  await expect.poll(() => [...server.images]).toEqual(["/chat-backgrounds/misty-lake.webp"])
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await expect(backgroundImage(page)).toHaveCount(1)
+  await expect(backgroundImage(page)).toBeHidden()
+  await expectChatSecondaryPalette(page, "plain")
+  failImage()
   await expect(backgroundImage(page)).toHaveCount(0)
+  await expectChatSecondaryPalette(page, "plain")
   await page.goto("/settings/general")
   await expect(lake).toBeChecked()
   server.cannotRead()
@@ -1886,7 +1930,7 @@ function measureChatBackground(page: Page) {
     host.append(probe);
     const minima = [
       "text-foreground", "text-foreground/90", "text-foreground/80",
-      "text-muted-foreground", "text-secondary-label", "text-info-foreground",
+      "text-muted-foreground", "text-secondary-label", "text-link",
     ].flatMap((className) => {
       probe.className = className;
       const [red, green, blue, alpha] = rgba(getComputedStyle(probe).color);
@@ -1932,16 +1976,23 @@ test("chat background respects display preferences and follows changes to System
   const image = backgroundImage(page)
   await expect(image).toBeVisible()
   const dark = await measureChatBackground(page)
+  const darkPalette = await readChatSecondaryPalette(page)
+  await shot(page, "new-chat-dark")
   await page.emulateMedia({ colorScheme: "light" })
   await expect.poll(async () => (await measureChatBackground(page)).opacity).not.toBe(dark.opacity)
   const light = await measureChatBackground(page)
+  const lightPalette = await readChatSecondaryPalette(page)
+  await shot(page, "new-chat-light")
+  if (process.env.UI_CHECK) console.log("New chat", { dark, light, darkPalette, lightPalette })
+
+  expect.soft(darkPalette.actual).toEqual(darkPalette.mixed)
+  expect.soft(lightPalette.actual).toEqual(lightPalette.mixed)
+  expect.soft(light.opacity).toBeGreaterThan(0.1)
+  expect.soft(dark.opacity).toBeGreaterThanOrEqual(0.216172)
   for (const measured of [dark, light]) {
-    expect(measured.opacity).toBeGreaterThan(0)
     expect(measured.opacity).toBeLessThanOrEqual(0.32)
     expect(measured.minimum).toBeGreaterThanOrEqual(4.5)
   }
-  test.info().annotations.push({ type: "contrast", description: JSON.stringify({ dark, light }) })
-  if (process.env.UI_CHECK) console.log("Chat contrast", { dark, light })
 
   const cdp = await context.newCDPSession(page)
   for (const [name, value] of [
@@ -1952,6 +2003,7 @@ test("chat background respects display preferences and follows changes to System
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name, value }] })
     await expect.poll(() => page.evaluate(`matchMedia("(${name}: ${value})").matches`)).toBe(true)
     await expect(image).toBeHidden()
+    await expectChatSecondaryPalette(page, "plain")
     await cdp.send("Emulation.setEmulatedMedia", { features: [] })
     await expect(image).toBeVisible()
   }
@@ -2020,11 +2072,23 @@ async function drawLongChat(page: Page) {
   await expect.poll(() => streams(page)).toBe(1)
   await write(
     page,
-    Array.from({ length: 20 }, (_, i) =>
+    Array.from({ length: 19 }, (_, i) =>
       kept(i + 1, { role: "owner", text: `Preview build check ${i + 1}` }),
     ).join("") +
-      kept(21, fullCalls[0]!) +
-      kept(22, {
+      kept(20, {
+        role: "system",
+        kind: "artifact",
+        artifact: {
+          id: "art_preview",
+          title: "Preview report",
+          type: "file",
+          revision: 1,
+          updated_at: chat.created_at,
+        },
+      }) +
+      kept(21, { role: "owner", text: "Preview build check 20" }) +
+      kept(22, fullCalls[0]!) +
+      kept(23, {
         role: "coordinator",
         text:
           "The preview uses a local API and a production web build. " +
@@ -2041,34 +2105,28 @@ async function drawLongChat(page: Page) {
 
 // Sample the actual backdrop under each text run. Chromium paints the same frame
 // with the glyphs hidden, including the photo, translucent surfaces and code tint.
-async function renderedChatContrast(page: Page) {
+async function renderedChatContrast(page: Page, targets: string) {
   await page.evaluate("document.fonts.ready")
-  await page.getByText("build guide", { exact: true }).scrollIntoViewIfNeeded()
   const samples = await page.evaluate<{ kind: string; color: number[]; rect: number[] }[]>(`(() => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d");
     const samples = [];
-    const targets = [
-      ["link", '[data-streamdown="link"]', "build guide"],
-      ["code comment", 'code span[style*="--sdm-c"]', "// Build a preview"],
-      ["code text", 'code span[style*="--sdm-c"]', null],
-      ["muted", '[aria-label="took 40ms"]', "40ms"],
-      ["bubble", '[role="log"] div', "Preview build check 20"],
-    ];
+    const targets = ${targets};
     for (const [kind, selector, text] of targets) {
       for (const element of document.querySelectorAll(selector)) {
+        const placeholder = kind === "composer";
         const node = element.firstChild;
-        if (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+        if (!placeholder && (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim())) continue;
         if (text !== null && node.textContent.trim() !== text) continue;
         if (kind === "code text" && node.textContent.startsWith("//")) continue;
         const range = document.createRange();
         range.selectNodeContents(element);
         context.clearRect(0, 0, 1, 1);
-        context.fillStyle = getComputedStyle(element).color;
+        context.fillStyle = getComputedStyle(element, placeholder ? "::placeholder" : null).color;
         context.fillRect(0, 0, 1, 1);
         const color = [...context.getImageData(0, 0, 1, 1).data];
-        for (const box of range.getClientRects()) {
+        for (const box of placeholder ? [element.getBoundingClientRect()] : range.getClientRects()) {
           samples.push({ kind, color, rect: [box.left, box.top, box.right, box.bottom] });
         }
         element.setAttribute("data-contrast-sample", "");
@@ -2079,9 +2137,11 @@ async function renderedChatContrast(page: Page) {
   const backdrop = await page.screenshot({
     scale: "css",
     style:
-      "[data-contrast-sample] { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; }",
+      "[data-contrast-sample], [data-contrast-sample]::placeholder { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; }",
   })
-  return page.evaluate<Record<string, number>>(`(async () => {
+  await page.evaluate(`document.querySelectorAll("[data-contrast-sample]").forEach((element) =>
+    element.removeAttribute("data-contrast-sample"))`)
+  const contrast = await page.evaluate<Record<string, number>>(`(async () => {
     const image = new Image();
     image.src = "data:image/png;base64,${backdrop.toString("base64")}";
     await image.decode();
@@ -2117,7 +2177,22 @@ async function renderedChatContrast(page: Page) {
     }
     return minimum;
   })()`)
+  return { contrast, colors: Object.fromEntries(samples.map(({ kind, color }) => [kind, color])) }
 }
+
+const transcriptContrastTargets = JSON.stringify([
+  ["link", '[data-streamdown="link"]', "build guide"],
+  ["code comment", 'code span[style*="--sdm-c"]', "// Build a preview"],
+  ["code text", 'code span[style*="--sdm-c"]', null],
+  ["muted", '[aria-label="took 40ms"]', "40ms"],
+  ["bubble", '[role="log"] div', "Preview build check 20"],
+])
+
+const secondaryContrastTargets = JSON.stringify([
+  ["bubble time", "[data-contrast-bubble] time", null],
+  ["card details", 'button[aria-label="Open Preview report"] span.text-muted-foreground', null],
+  ["composer", 'textarea[aria-label="Message"]', null],
+])
 
 for (const mode of ["light", "dark"] as const) {
   test(`chat background preserves rendered text contrast in ${mode}`, async ({ page }) => {
@@ -2125,6 +2200,7 @@ for (const mode of ["light", "dark"] as const) {
     const server = await backgroundServer(page)
     await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
     const results: Record<string, Record<string, number>> = {}
+    const secondary: Record<string, Awaited<ReturnType<typeof renderedChatContrast>>> = {}
     for (const id of ["none", ...backgrounds.map(([id]) => id)]) {
       server.choose(id)
       await page.goto(`/chats/${chat.id}`)
@@ -2133,8 +2209,41 @@ for (const mode of ["light", "dark"] as const) {
         await expect(backgroundImage(page)).toBeVisible()
       }
       await drawLongChat(page)
-      results[id] = await renderedChatContrast(page)
+      await page.getByText("build guide", { exact: true }).scrollIntoViewIfNeeded()
+      results[id] = (await renderedChatContrast(page, transcriptContrastTargets)).contrast
       if (id !== "none") await shot(page, `chat-background-${id}-${mode}`)
+      if (id === "none" || id === "misty-lake") {
+        const message = page.getByText("Preview build check 20", { exact: true })
+        await message.evaluate((element) => element.scrollIntoView({ block: "center" }))
+        const bubble = message.locator("..")
+        if (test.info().project.name === "desktop") await bubble.hover()
+        await bubble.evaluate((element) => element.setAttribute("data-contrast-bubble", ""))
+        await expect(page.getByRole("button", { name: "Open Preview report" })).toBeInViewport()
+        secondary[id] = await renderedChatContrast(page, secondaryContrastTargets)
+        await page.mouse.move(0, 0)
+      }
+    }
+    // The open chat owns a different surface from the new-chat screen.
+    const palette = await readChatSecondaryPalette(page)
+    if (process.env.UI_CHECK)
+      console.log(
+        "Secondary contrast",
+        JSON.stringify({
+          mode,
+          device: test.info().project.name,
+          secondary,
+          openChat: await measureChatBackground(page),
+          palette,
+        }),
+      )
+    expect.soft(palette.actual).toEqual(palette.mixed)
+    expect(Object.keys(secondary.none!.contrast).sort()).toEqual([
+      "bubble time",
+      "card details",
+      "composer",
+    ])
+    for (const [kind, contrast] of Object.entries(secondary.none!.contrast)) {
+      expect.soft(secondary["misty-lake"]!.contrast[kind]!, kind).toBeGreaterThanOrEqual(contrast)
     }
     const baseline = results.none!
     const classes = ["link", "code comment", "code text", "muted", "bubble"]
