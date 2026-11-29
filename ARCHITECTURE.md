@@ -2460,6 +2460,19 @@ flowchart LR
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
   keep their entry; cooling accounts can trigger a handoff to a later entry on the same node and worktree.
+  A Task whose open Conversation no model answered (`keepsItsModel`, the test of issue #1424), and for which no
+  service request was approved (`handoffWithoutApprovedWrites`; such a Task keeps its entry), takes the routing as
+  it is now each time it is placed (issue #1446; `resolveChained`): its entry is found in the current chain by its
+  runtime, provider and model, not by its stored `chain_entry`; when the chain has it no more, or its model is no
+  longer offered, it starts from the chain's first entry, in a new Conversation in the same worktree; with no
+  entry left for it, it waits with that reason. A Task held by a rate limit's `not_before` goes down to an entry
+  the current chain has after its own. A Task a model answered keeps its model and Conversation; when that model's
+  limit is used up and it may be handed off, the next entry comes from the current chain, after its own (the whole
+  chain when its model was removed), skipping every model that answered the Task
+  (`ListAnsweredModelsOfTask`). A Task moved to an entry its last Dispatch's chain did not have asks that model
+  one at a time while a gateway Dispatch of it has no answer (`asksAlone`). Each Dispatch records the chain and
+  entry it ran with; pins, the author's vendor, approved service requests and safety refusals hold as before, and a
+  profile's fallbacks (issue #1336) are read from its current version the same way.
   All entries share their role's profile version and memory. See [role routing](docs/role-routing.md) for the
   mapping, owner commands, metrics and migration path for existing profiles and Bots.
 - Legacy profiles (the domain store `orchestration/profilestore` keeps profiles, their versions, the role routing and
@@ -2673,7 +2686,7 @@ flowchart LR
   `rate_limited` and the Task may be handed off, it is not held until the reset, and the next pass gives it a new
   Conversation under the next entry of its chain that can run on the Conversation's node, in the same worktree;
   the old Conversation closes as superseded and no session of the first CLI is resumed. It may be handed off when
-  it names no runtime or model, it runs down a chain with an entry after its own, and no request to a service was
+  it names no runtime or model, its chain as it is now has an entry after its own, and no request to a service was
   approved for it (a write the policy allows without asking leaves no record and is not seen). The Dispatch has
   `handoff`; its offer's spec is the Task's spec, then that another worker began it, the end of the previous
   Dispatch's transcript without reasoning (at most 40 items, 400 characters a line, 12,000 in all) inside

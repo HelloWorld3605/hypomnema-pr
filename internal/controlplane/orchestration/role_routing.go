@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -100,7 +101,159 @@ func resolveRoleEntry(ctx context.Context, q *store.Queries, version store.Profi
 		nullString(entry.Provider), nullString(entry.Model), nullString(effort)
 	r, err := resolveVersion(ctx, q, store.Task{}, version)
 	r.chain, r.chainIndex = chain, index
+	r.routing, r.routingAt = chain, index
 	return r, err
+}
+
+// currentChain is the chain a Task that ran down one takes now (issue #1446): its role's routing as it is now, without
+// its author's vendor and within what the owner pinned (chosenRoleChain), or its profile's current fallbacks. version
+// is the profile version its last Dispatch ran; the one returned is what the chain's entries run with: that version
+// for a role, whose routing is apart from its versions, and the profile's current one for a profile's chain, which
+// is part of the version. 9router reads the combo for each request (src/sse/handlers/chat.js:110, 5ae63d2); OpenClaw
+// builds a run's candidates from the config it is given (src/agents/model-fallback-runner.ts, e0cdb71ce).
+func currentChain(ctx context.Context, q *store.Queries, task store.Task, version store.ProfileVersion,
+) ([]profilestore.RoleEntry, store.ProfileVersion, error) {
+	if roleRouted(version, task) {
+		chain, err := chosenRoleChain(ctx, q, task)
+		return chain, version, err
+	}
+	v, err := q.CurrentProfileVersion(ctx, task.Profile)
+	if err != nil {
+		return nil, version, notFound(err, "profile", task.Profile)
+	}
+	return profileChain(v, task), v, nil
+}
+
+// entryIndex is where an entry is in a chain, found by what it is, not by a stored place, as omp finds the current
+// model by its name in the chain it builds now (retry-fallback-chains.ts findRetryFallbackCandidates, c1d4e56d48);
+// -1 when the chain has it no more.
+func entryIndex(chain []profilestore.RoleEntry, entry profilestore.RoleEntry) int {
+	return slices.Index(chain, entry)
+}
+
+// keepsItsModel reports whether a Task stays on the model of its last Dispatch whatever the routing says now (issue
+// #1446): its open Conversation was worked on by a model, the test going back up a chain uses (ConversationAnswered,
+// #1424), or is under an account on a node, which the gateway does not see. open says whether it has one.
+func keepsItsModel(ctx context.Context, q *store.Queries, taskID string) (keep, open bool, err error) {
+	conv, open, err := openConversation(ctx, q, taskID)
+	if err != nil || !open {
+		return false, open, err
+	}
+	if conv.AccountRef != profilestore.GatewayAccountRef {
+		return true, true, nil
+	}
+	answered, err := q.ConversationAnswered(ctx, conv.ID)
+	if err != nil {
+		return false, true, fmt.Errorf("reading whether conversation %s was answered: %w", conv.ID, err)
+	}
+	return answered, true, nil
+}
+
+// answeredModels is the runtime and model of each Dispatch of the Task a model answered: a hand-off gives the Task to
+// none of them again, as omp moves to each fallback model once.
+func answeredModels(ctx context.Context, q *store.Queries, taskID string) (map[[2]string]bool, error) {
+	rows, err := q.ListAnsweredModelsOfTask(ctx, taskID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the models that answered task %s: %w", taskID, err)
+	}
+	out := make(map[[2]string]bool, len(rows))
+	for _, row := range rows {
+		out[[2]string{row.Runtime, row.Model}] = true
+	}
+	return out, nil
+}
+
+// resolveChained is what a Task whose last Dispatch ran down a chain runs with next (issue #1446). One that keeps its
+// model (keepsItsModel) runs its last entry again, and records the chain it is in now, or its stored chain when the
+// routing has its model no more; its hand-off takes the routing as it is now. One that waits with no answer is placed
+// as the routing is now, from its entry found by what it is; from the chain's first entry when it is not there or its
+// model is no longer offered, as omp's findRetryFallbackCandidates returns the whole chain when the model is not in
+// it. A Task with no entry left waits with the reason, as a new Task does; a profile with no fallbacks now runs its
+// model, as a new Task of it does.
+func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last store.Dispatch) (resolved, error) {
+	stored, err := dispatchRoleChain(last)
+	if err != nil {
+		return resolved{}, err
+	}
+	version, err := q.GetProfileVersion(ctx, last.ProfileVersionID.String)
+	if err != nil {
+		return resolved{}, notFound(err, "profile version", last.ProfileVersionID.String)
+	}
+	index := int(last.ChainEntry.Int64) - 1
+	keep, open, err := keepsItsModel(ctx, q, task.ID)
+	if err != nil {
+		return resolved{}, err
+	}
+	if !keep {
+		// A Task for which a request to a service was approved is not moved by the routing either: what its worker
+		// did outside the worktree could be done twice, the rule a hand-off keeps (mayHandOff, issue #187). It keeps
+		// its entry, as before the routing changed, on every path: removed, moved, no longer offered, none left.
+		may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
+		if err != nil {
+			return resolved{}, err
+		}
+		keep = !may
+	}
+	current, currentVersion, err := currentChain(ctx, q, task, version)
+	switch {
+	case err != nil && !keep:
+		return resolved{}, err
+	case err != nil:
+		// A Task that keeps its model keeps the chain it had when the routing cannot be read, as Hermes keeps its last
+		// good fallback chain when reading its config fails (gateway/run_config_loaders.py _refresh_fallback_model,
+		// e93b3da9a8).
+		current = stored
+	}
+	at := entryIndex(current, stored[index])
+	rateLimited := FailureClass(last.FailureClass.String) == FailureRateLimited
+
+	if keep {
+		r, err := resolveRoleEntry(ctx, q, version, task, stored, index)
+		if err != nil {
+			return r, err
+		}
+		if at >= 0 {
+			r.chain, r.chainIndex = current, at
+		}
+		r.routing, r.routingAt, r.stored = current, at, stored
+		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
+		if rateLimited {
+			r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
+		}
+		return r, nil
+	}
+
+	var r resolved
+	switch {
+	case len(current) == 0 && roleRouted(version, task):
+		return resolved{}, fmt.Errorf("%w: no entry for %s/%s matches the Task", profilestore.ErrRoleEntry,
+			task.Profile, task.Kind)
+	case len(current) == 0:
+		r, err = resolveNew(ctx, q, task, currentVersion)
+	default:
+		r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, max(at, 0))
+		if errors.Is(err, profilestore.ErrRoleEntry) && at > 0 {
+			at = -1
+			r, err = resolveRoleEntry(ctx, q, currentVersion, task, current, 0)
+		}
+	}
+	if err != nil {
+		return r, err
+	}
+	r.stored = stored
+	r.fresh = len(r.chain) > 0 && entryIndex(stored, r.chain[r.chainIndex]) < 0
+	r.moved = at < 0 || r.runtime != stored[index].Runtime || r.model != last.Model.String
+	if r.moved {
+		r.handoff = open && last.Handoff == 1
+		return r, nil
+	}
+	if r.chainIndex > 0 {
+		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
+	}
+	if rateLimited {
+		r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
+	}
+	return r, nil
 }
 
 func dispatchRoleChain(last store.Dispatch) ([]profilestore.RoleEntry, error) {

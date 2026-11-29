@@ -818,6 +818,46 @@ func (q *Queries) ListAnsweredGatewayModels(ctx context.Context, since int64) ([
 	return items, nil
 }
 
+const listAnsweredModelsOfTask = `-- name: ListAnsweredModelsOfTask :many
+SELECT DISTINCT c.runtime, CAST(d.model AS TEXT) AS model
+FROM dispatches d JOIN conversations c ON c.id = d.conversation_id
+WHERE d.task_id = ?1 AND d.model IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+               WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+       OR EXISTS (SELECT 1 FROM dispatch_usage du
+                  WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0))
+`
+
+type ListAnsweredModelsOfTaskRow struct {
+	Runtime string
+	Model   string
+}
+
+// The runtimes and models that answered a Task's Dispatches, by ConversationAnswered's test: a hand-off never gives
+// the Task to one of them again (issue #1446).
+func (q *Queries) ListAnsweredModelsOfTask(ctx context.Context, taskID string) ([]ListAnsweredModelsOfTaskRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAnsweredModelsOfTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAnsweredModelsOfTaskRow{}
+	for rows.Next() {
+		var i ListAnsweredModelsOfTaskRow
+		if err := rows.Scan(&i.Runtime, &i.Model); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNodeTokens = `-- name: ListNodeTokens :many
 SELECT id, node_id, name, token_hash, created_at, last_used_at, revoked_at, revoke_reason FROM node_tokens WHERE node_id = ?1 ORDER BY created_at, id
 `

@@ -281,6 +281,17 @@ SELECT EXISTS (
            OR EXISTS (SELECT 1 FROM dispatch_usage du
                       WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0)));
 
+-- name: ListAnsweredModelsOfTask :many
+-- The runtimes and models that answered a Task's Dispatches, by ConversationAnswered's test: a hand-off never gives
+-- the Task to one of them again (issue #1446).
+SELECT DISTINCT c.runtime, CAST(d.model AS TEXT) AS model
+FROM dispatches d JOIN conversations c ON c.id = d.conversation_id
+WHERE d.task_id = @task_id AND d.model IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+               WHERE k.dispatch_id = d.id AND u.outcome <> 'no_account')
+       OR EXISTS (SELECT 1 FROM dispatch_usage du
+                  WHERE du.dispatch_id = d.id AND du.prompt_tokens + du.completion_tokens > 0));
+
 -- name: ListAnsweredGatewayModels :many
 -- When a model last answered a request of a gateway Dispatch made since @since: a stale wait it answered after is
 -- over for every Task (issue #1424).

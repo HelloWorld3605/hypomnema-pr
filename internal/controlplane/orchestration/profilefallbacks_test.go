@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,4 +245,38 @@ func TestAProfileWithFallbacksStaysAWriterOnEveryModel(t *testing.T) {
 	fallback := offer(created[0])
 	assert.Equal(t, "claude-subscription/claude-sonnet-5-5", fallback.Model)
 	assert.False(t, fallback.RoleRouted, "its fallback")
+}
+
+// Scenario (issue #1446): a profile's chain is read as it is now, as a role's is. A Task met the limit on the
+// profile's own model with no answer and waits while every fallback cools too; a fallback added to the profile
+// then takes it, and the Dispatch records the new chain and the version it comes from.
+func TestAWaitingTaskTakesAFallbackAddedToItsProfile(t *testing.T) {
+	t.Parallel()
+
+	w := fallbackWorld(t)
+	task := w.tasks(NewTask{Ref: "a", Profile: "writer", Spec: "a"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	resets := w.clock.Now().Add(time.Hour)
+	w.gatewayCooling("/v1/messages", first.Model, resets)
+	w.gatewayCooling("/v1/messages", "claude-subscription/claude-sonnet-5-5", resets)
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureRateLimited, ResetsAt: &resets}))
+	w.advance(time.Minute)
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created)
+
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "writer", strings.Replace(writerSource,
+		"fallbacks: [claude-subscription/claude-sonnet-5-5]",
+		"fallbacks: [claude-subscription/claude-sonnet-5-5, claude-subscription/claude-haiku-5-5]", 1))
+	require.NoError(t, err)
+	w.alive(w.node)
+	created = w.schedule().Created
+	require.Len(t, created, 1, "wait: %s", w.task(task.ID).WaitingReason)
+	next := w.dispatchOf(created[0])
+	assert.Equal(t, "claude-subscription/claude-haiku-5-5", next.Model)
+	require.NotNil(t, next.ChainEntry)
+	assert.Equal(t, 3, *next.ChainEntry)
+	assert.Equal(t, []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}, w.chainModels(next.ID))
+	assert.NotEqual(t, first.ProfileVersionID, next.ProfileVersionID, "the profile's current version")
 }
