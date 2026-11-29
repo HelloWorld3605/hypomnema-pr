@@ -20,8 +20,15 @@ if (!root) {
   throw new Error("the #root element is missing")
 }
 
-// The service worker shows Web Push notifications (issue #1047); it handles no fetch and caches nothing.
-registerServiceWorker()
+// The service worker shows Web Push notifications (issue #1047); it handles no fetch and caches nothing. A click on one
+// for a part of the page open here, as General's #notifications, goes there in this page and scrolls it into view,
+// even when the address is already that one (issue #1377).
+registerServiceWorker((url) => {
+  void router.navigate({ href: url }).then(() => {
+    const part = new URL(url, window.location.href).hash.slice(1)
+    if (part) document.getElementById(part)?.scrollIntoView({ block: "start" })
+  })
+})
 
 createRoot(root).render(
   <StrictMode>
