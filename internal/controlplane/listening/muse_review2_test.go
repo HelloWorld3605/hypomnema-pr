@@ -42,8 +42,8 @@ func TestReviewTwoInstagramMetadataIsNoCaption(t *testing.T) {
 	assert.Contains(t, got.Unverified[0].Check, "does not hold the quote")
 }
 
-// P1 2: a list none of whose posts is of the platform never ends the question: Muse is asked again within the
-// search's time until a usable list or exactly NO POSTS FOUND comes, and "NO POSTS FOUND." is not that.
+// P1 2: a list none of whose posts is of the platform never ends the question: Muse is asked again, within its two
+// attempts (issue #1383), for a usable list or exactly NO POSTS FOUND, and "NO POSTS FOUND." is not that.
 func TestReviewTwoWrongListsAndANearEmptyAnswerAreAskedAgain(t *testing.T) {
 	t.Parallel()
 
@@ -54,7 +54,7 @@ func TestReviewTwoWrongListsAndANearEmptyAnswerAreAskedAgain(t *testing.T) {
 		"VETC", "none")
 
 	for name, before := range map[string][]string{
-		"two wrong-platform lists":     {wrong, wrong},
+		"a wrong-platform list":        {wrong},
 		"NO POSTS FOUND with a period": {"NO POSTS FOUND."},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -107,8 +107,9 @@ func TestReviewTwoWrongListsUntilTheTimeEndsAreNotAZero(t *testing.T) {
 	assert.Contains(t, cov.Streams[0].Tried[0].Detail, "none with a link to a Threads post")
 }
 
-// P1 3: every Muse call of the extra questions, continuations included, counts toward the three of a search
-// (last30days grok_x.py:1353-1368: each handle is asked with attempts=1).
+// P1 3: every Muse call of the extra questions counts toward the three of a search, and an extra question is not
+// continued (last30days grok_x.py:1353-1368: each handle is asked with attempts=1). The first answer's posts are quotes
+// of comments, unverified, so that the stream has room for more.
 func TestReviewTwoContinuationsOfExtraQuestionsCountTowardTheThree(t *testing.T) {
 	t.Parallel()
 
@@ -121,7 +122,7 @@ func TestReviewTwoContinuationsOfExtraQuestionsCountTowardTheThree(t *testing.T)
 		code := []string{codeNov4, codeNov8, codeNov2}[i]
 		u := threadsURL(h, code)
 		p.post(u, u, "VETC "+code)
-		first += block(i+1, u, "@"+h, "@"+h, "", "caption", "VETC "+code, "none")
+		first += block(i+1, u, "@"+h, "@"+h, "", "comment", "VETC "+code, "none")
 	}
 
 	m := &fakeMuse{answer: func(n int, _ muse.Question) (muse.Result, error) {
@@ -146,7 +147,8 @@ func TestReviewTwoContinuationsOfExtraQuestionsCountTowardTheThree(t *testing.T)
 	assert.Equal(t, 3, extra)
 }
 
-// P2: the wait before a continuation ends with the search's Muse time, as the wait to open a page does.
+// P2: a continuation that would wait past the questions' end is not asked: the search's Muse time bounds it, as it
+// bounds the wait to open a page.
 func TestReviewTwoTheContinuationWaitEndsWithTheMuseTime(t *testing.T) {
 	t.Parallel()
 
@@ -160,12 +162,13 @@ func TestReviewTwoTheContinuationWaitEndsWithTheMuseTime(t *testing.T) {
 		listening.Caller{})
 	require.NoError(t, err)
 
-	assert.Len(t, m.questions(), 2, "the second continuation would wait past the questions' end")
+	assert.Len(t, m.questions(), 1, "the continuation would wait past the questions' end")
 	assert.LessOrEqual(t, c.Now().Sub(start), 6*time.Minute)
 	assert.Equal(t, listening.CodeTimeout, coverageOf(t, got, listening.SourceThreads).Code)
 }
 
-// P2: a date that does not exist, 2026-11-31, is no date, not 2026-12-01.
+// P2: a date that does not exist, 2026-11-31, is no date, not 2026-12-01: the lead Muse gave, which its page did not
+// bear out, keeps no date.
 func TestReviewTwoAnImpossibleDateIsNoDate(t *testing.T) {
 	t.Parallel()
 
@@ -175,7 +178,7 @@ func TestReviewTwoAnImpossibleDateIsNoDate(t *testing.T) {
 	p := newPages(t)
 	u := "https://www.facebook.com/groups/tasco.vmap/posts/1234567890123/"
 	p.set(u, `<html><head><meta property="og:url" content="`+u+`"><meta property="og:description" `+
-		`content="Bản đồ 3D của VMAP đẹp quá"></head><body><time datetime="2026-12-01T09:00:00Z">1 Dec</time>`+
+		`content="Một bài khác"></head><body><time datetime="2026-12-01T09:00:00Z">1 Dec</time>`+
 		`</body></html>`)
 
 	m := &fakeMuse{answer: func(n int, _ muse.Question) (muse.Result, error) {
@@ -192,5 +195,5 @@ func TestReviewTwoAnImpossibleDateIsNoDate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got.Items)
 	require.Len(t, got.Unverified, 1)
-	assert.Contains(t, got.Unverified[0].Check, "Muse gave no date")
+	assert.Nil(t, got.Unverified[0].PublishedAt, "2026-11-31 is not read as 2026-12-01")
 }

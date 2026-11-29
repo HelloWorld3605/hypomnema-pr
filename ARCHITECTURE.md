@@ -5311,8 +5311,9 @@ writes no prose (last30days SKILL.md LAW 7).
   (`signin.Site.Header`) and is never logged or answered. Each account reads one call at a time at its site, 10 s
   apart and 30 s more after every five (`Pacer.Read`). X: its web client's `SearchTimeline` GraphQL (bird's, MIT,
   `third_party/bird`) as the account, the window as `since:`/`until:`, the Top tab, pages of 20 up to three, each
-  post dated by its snowflake id (one whose id dates nothing is dropped), the bearer and query ids read from X's own
-  bundles without cookies, kept a day and read again on a 404 or a validation error; 401 or "Could not authenticate
+  post dated by its snowflake id (one whose id dates nothing is dropped), bird's built-in public bearer and query ids,
+  the ids read from X's own bundles without cookies only after a 404 or a validation error on every one, then kept a
+  day (#1383: x.com's signed-out pages no longer link the bundles the bearer used to be read from); 401 or "Could not authenticate
   you" `need_login`, 403 `refused`, 429 rests `graphql` until `x-rate-limit-reset`, a sign-in's check included (`Session.stop` keeps the
   registry's rest for a site with no longer stop). LinkedIn: its Posts search page
   (`/search/results/content/`, the window as `datePosted` when a day, week or month holds it) in the account's own
@@ -5323,8 +5324,9 @@ writes no prose (last30days SKILL.md LAW 7).
   `refused`; login, authwall `need_login`), and zero posts a clean zero only beside LinkedIn's empty state. API, only
   the owner's: `POST /gateway/listening/sources/{source}/consent`, `POST …/sign-in`, `POST …/sign-in/check`
   `{label?}`, `PUT …/account` `{cookies, label?}`, `DELETE …/account`. The Social listening card shows the consent
-  card, then Sign in (the owner's tab shown in the dialog) or Paste cookies, then the account's state with Sign in
-  again and Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
+  card, then Sign in (the owner's tab shown in the dialog, the session checked once each time he presses "I've signed
+  in", as Agent-Reach waits for the user to say so) or Paste cookies, then the account's state with Sign in again and
+  Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
   `web_session`; `Signed.VisitorCookie`), the sign-in memo keys on the login cookie only, so the site's other cookies
   changing send no new search; for the others it keys on the whole jar.
 - Chinese signed-in sources (issue #1362; `listening/chinasigned.go`, `zhihu.go`, `weibo.go`, `douyin.go`,
@@ -5338,8 +5340,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `/aweme/v1/web/search/item` XHR bodies read, 验证 in the page `refused`) and `xiaohongshu` (`xiaohongshu_page`, as
   xiaohongshu-mcp, Apache-2.0, `third_party/xiaohongshu-mcp`: the search page's state read until ready, the window as
   the 发布时间 filter chosen by hovering and clicking in its panel, notes only, undated; `/website-login/captcha`,
-  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page that says no one is signed in
-  `need_login`). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
+  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page whose state says no one is signed in
+  `need_login`; a sign-in is kept only beside the signed-in user's link in the side bar, xiaohongshu-mcp's sign). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
   apart and 45 s more after every five, the others 10 s and 30 s; a 429 stops a site for 24 hours. Every request a
   read makes the site answer (a page's search, each scroll, the filter's search, each fetch m.weibo.cn's page asks)
   takes its account's turn and counts as a read, reads the stop again inside it, and keeps what it met before the
@@ -5356,8 +5358,9 @@ writes no prose (last30days SKILL.md LAW 7).
   client (`window.byted_acrawler`) loads, and each request is a `fetch` from it with TikTok-Api's session parameters
   and no `msToken`, `X-Bogus` or `X-Gnarly`, which TikTok's client adds itself (TikTok-Api's open pull request
   #1310). One page of `/api/search/item/full/` a subquery, then, outside a sign-in's check, `/api/comment/list/` of
-  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's left out, each
-  comment's address the video's with `?comment_id=`. One request at a time, 12 s apart and 30 s more after every five
+  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's
+  kept and marked `is_uploader` (last30days), each comment's address its video's, told apart in the dedupe by its own
+  id. One request at a time, 12 s apart and 30 s more after every five
   (trend-opportunity-radar's TikTok pace). An empty body `refused` (TikTok taking the session for a bot), 401 or a
   landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), kept as
   `web_api`'s rest before TikTok's turn ends and read inside the turn by every later read and by a sign-in's check,
@@ -5515,31 +5518,37 @@ writes no prose (last30days SKILL.md LAW 7).
   `shares`, only posts it opened, and exactly `NO POSTS FOUND` when none (a clean zero). Only a usable list (a post
   of the platform with its quote) or exactly that answer ends a question: a draft, Muse still working ("I'll send the
   list once the check returns"), a block with no link or quote, a draft that names `NO POSTS FOUND`, "NO POSTS
-  FOUND." with a period, or a list none of whose posts is of the platform, is continued in the same thread at once,
-  then a minute after each further one, until a usable list comes (owner, 2026-11-28); when the time runs out first,
-  the stream is `timeout` with why the last answer was not taken, never a zero. Each block's link is the
+  FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
+  minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
+  (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
   address it writes, else the answer's next link to a post of the platform, unwrapped from `l.meta.ai/?u=`; a block
   with no such link is left out and counted. A post is known by the platform's id: a Facebook reel, Page post, group
   post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
-- Every post's link is opened as a reader who is not signed in, one page a second a site, even one whose id dates it
-  outside the window. It counts only when the page is that post (its `og:url`, else where it landed; a sign-in page
-  or a gone post fails), the quote is the caption's and is found in one caption field (`og:description`, the
-  description; on Instagram only the quoted caption inside its title or description, never its counts, account
-  or date), never stitched from several (compared in NFKC, lowercased,
-  spaces and edge punctuation folded), Muse gave a date in the form asked, and the date read from the link (an
-  Instagram or Threads shortcode's id) or the page's first `<time datetime>`, never Muse's, lies in the window and
-  within a day of Muse's (a day that does not exist, such as 2026-11-31, is no date). A quote Muse read from a comment or an image's text is not on such a page, so it is not
-  checkable and stays unverified. A post that passes is an item, dated by its link or page with high confidence,
-  its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
+- Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
+  after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
+  checkpoint, read in the page's title and visible text, stops the search's reads of that site: its later links are
+  `not checked`. A post counts only when the page is that post (its `og:url`, else where it landed; a sign-in page by
+  its path, or a gone post, fails), the quote is the caption's and is found in one caption field (`og:description`,
+  the description; on Instagram only the quoted caption inside its title or description, never its counts, account
+  or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
+  date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
+  else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
+  Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
+  embedded story whose `post_id` is the link's numeric id, never another story's; with no such story, stories that
+  disagree, or a pfbid link, it stays undated and unverified (the owner, 2026-11-29, on measured evidence).
+  Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
+  read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
+  that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
   count (the coverage counts it as `unverified`). Counts are Muse's as it saw them, a missing one left out, never 0,
   and not scored; an Instagram page's own counts replace them. The group or account of a post is the one observed:
   in its link, or in an Instagram page's description (`… comments - <name> on …`).
 - After every stream's first pass (`Result.Then`, run in the sources' and subqueries' order before coverage is
   settled), Muse is asked once more, in the thread of the stream that saw it most, for more posts of each of the
   three groups or accounts the whole search saw most, while its stream has room: three Muse calls in all for the
-  extra questions of a search, their continuations included, however many streams run. One deadline, six minutes from the search's start
+  extra questions of a search, however many streams run, one that gives no list not stopping the next. One deadline, six minutes from the search's start
   (`muse.MaxDeadline`, within the tools server's seven), covers the questions and the link checks: a question ends
-  25 s before it (ten links at a second each and one page's 15 s), none starts, nor is a continuation waited for, with less than 30 s to that end, no
+  2 min 15 s before it (ten links at radar's pace and one page's 15 s), none starts, nor is a continuation waited for,
+  with less than 30 s to that end, no
   page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
   is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
   spent quota `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's

@@ -33,11 +33,14 @@ import (
 //     until the stream's limit, a page that adds nothing, or the third page.
 //   - Each post's date is its snowflake id's (x_api.py:106-151 _decode_snowflake, as grok_x._validate_items,
 //     lib/grok_x.py:415-433, dates a post); a post whose id does not decode is dropped, never kept undated.
-//   - SearchTimeline's query ids rotate. They and the web client's bearer are read from X's own JavaScript bundles,
-//     kept a day, and read again when X answers 404 or a GraphQL validation error (runtime-query-ids.js:5-45,
-//     twitter-client-base.js:96-135, twitter-client-search.js:157-188); bird's baked ids stand when none is found
-//     (query-ids.json, twitter-client-base.js:134-136). Departure: bird bakes the bearer into its code
-//     (twitter-client-base.js:186); it is read here from the same bundles, so the repository holds no token.
+//   - The web client's bearer is bird's built-in public value (twitter-client-base.js:186), the one X's signed-out web
+//     client sends; it is no secret of the owner's. SearchTimeline's query ids are bird's baked ones (query-ids.json,
+//     twitter-client-base.js:134-136) until X answers 404 or a GraphQL validation error on every one; then they are
+//     read from X's own JavaScript bundles and kept a day (runtime-query-ids.js:5-45 and 627-637,
+//     twitter-client-base.js:94-122, twitter-client-search.js:157-188). Issue #1383 measured the bearer read from
+//     the bundles, which this code did until then: on 2026-11-29 x.com's signed-out pages linked none of those bundles
+//     (they load x-web/entry-client-logged-out-*.js, which holds no bearer), so every search failed before it was
+//     sent, while bird's bearer was accepted (api.x.com 1.1/guest/activate.json answered 200).
 //   - 401, or X's "Could not authenticate you" (code 32), is the session's end: need_login (bird_x.py:153-161); 403 a
 //     refusal of the account (locked or suspended); 429 a rate limit until X's x-rate-limit-reset.
 //   - One read at a time, 10 seconds apart and 30 seconds more after every five (trend-opportunity-radar
@@ -49,7 +52,7 @@ const (
 	// MaxResults fills in three.
 	xPageSize = 20
 	xPages    = 3
-	// xKnownFor is how long the query ids and the bearer read from X's bundles are kept (runtime-query-ids.js:6,
+	// xKnownFor is how long the query ids read from X's bundles are kept (runtime-query-ids.js:6,
 	// DEFAULT_TTL_MS, a day); xBundles how many bundles are read for them (:10, DEFAULT_MAX_BUNDLES); xBundleBytes the
 	// most read of one (:9, DEFAULT_MAX_RESPONSE_BYTES).
 	xKnownFor    = 24 * time.Hour
@@ -58,6 +61,9 @@ const (
 	// xUserAgent is the desktop Chrome bird sends (twitter-client-base.js:74-76).
 	xUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Chrome/131.0.0.0 Safari/537.36"
+	// xBearer is X's web client's public bearer, as bird sends it (twitter-client-base.js:186).
+	xBearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D" +
+		"1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
 )
 
 // xCadence is X's pace as an account: radar's X interval and its cooldown after five reads.
@@ -86,10 +92,7 @@ var (
 		regexp.MustCompile(`queryId\s*:\s*["']([A-Za-z0-9_-]+)["']\s*,\s*operationName\s*:\s*["']SearchTimeline["']`),
 		regexp.MustCompile(`operationName\s*:\s*["']SearchTimeline["']\s*,\s*queryId\s*:\s*["']([A-Za-z0-9_-]+)["']`),
 	}
-	// xBearerToken is the web client's public bearer as its bundle writes it: a run of A's then its key (inferred
-	// from the value bird bakes, twitter-client-base.js:186, which starts with 21 A's).
-	xBearerToken = regexp.MustCompile(`["'](A{21}[A-Za-z0-9%]{40,})["']`)
-	xQueryID     = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	xQueryID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 )
 
 // xSearchFeatures are the features bird sends with a search (twitter-client-features.js:69-110).
@@ -117,14 +120,13 @@ var xSearchFeatures = map[string]bool{
 	"responsive_web_enhance_cards_enabled": false,
 }
 
-// xReader reads X's search as the account, and keeps what it read of X's bundles.
+// xReader reads X's search as the account, and keeps the query ids it read of X's bundles.
 type xReader struct {
 	client *http.Client
 
-	mu     sync.Mutex
-	bearer string
-	ids    []string
-	read   time.Time
+	mu   sync.Mutex
+	ids  []string
+	read time.Time
 }
 
 // xBackend is X's GraphQL search as the account.
@@ -140,34 +142,35 @@ type xClient struct {
 	ids    []string
 }
 
-// known is the bearer and the ids, read from X's bundles when they are not known or are a day old, or again.
+// known is the bearer and the ids to try: those read from X's bundles in the last day, else bird's baked ones
+// (twitter-client-base.js:94-97, the cache's id or the baked one); again reads the bundles first, as bird refreshes
+// its ids after a 404 (:116-122), and fails when they cannot be read.
 func (x *xReader) known(ctx context.Context, r Request, again bool) (xClient, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 
-	if !again && x.bearer != "" && r.now().Sub(x.read) < xKnownFor {
-		return xClient{bearer: x.bearer, ids: x.ids}, nil
-	}
-
-	bearer, ids, err := x.discover(ctx, r)
-	if err != nil {
-		if x.bearer != "" {
-			// What was read before stands while X's bundles cannot be read.
-			return xClient{bearer: x.bearer, ids: x.ids}, nil
+	if !again {
+		if len(x.ids) > 0 && r.now().Sub(x.read) < xKnownFor {
+			return xClient{bearer: xBearer, ids: x.ids}, nil
 		}
 
+		return xClient{bearer: xBearer, ids: xQueryIDs}, nil
+	}
+
+	ids, err := x.discover(ctx, r)
+	if err != nil {
 		return xClient{}, err
 	}
 
-	x.bearer, x.read = bearer, r.now()
+	x.read = r.now()
 	x.ids = slices.Compact(append(ids, xQueryIDs...))
 
-	return xClient{bearer: x.bearer, ids: x.ids}, nil
+	return xClient{bearer: xBearer, ids: x.ids}, nil
 }
 
-// discover reads X's bundles, linked from its pages, for the web client's bearer and SearchTimeline's query id; no
-// cookie goes with them (runtime-query-ids.js:11-13, only x.com and abs.twimg.com are read).
-func (x *xReader) discover(ctx context.Context, r Request) (string, []string, error) {
+// discover reads X's bundles, linked from its pages, for SearchTimeline's query ids; no cookie goes with them
+// (runtime-query-ids.js:11-13, only x.com and abs.twimg.com are read).
+func (x *xReader) discover(ctx context.Context, r Request) ([]string, error) {
 	var bundles []string
 
 	for _, page := range xDiscoveryPages {
@@ -188,13 +191,10 @@ func (x *xReader) discover(ctx context.Context, r Request) (string, []string, er
 	}
 
 	if len(bundles) == 0 {
-		return "", nil, Fail(CodeBroken, "x.com linked none of its web client's bundles")
+		return nil, Fail(CodeBroken, "x.com linked none of its web client's bundles")
 	}
 
-	var (
-		bearer string
-		ids    []string
-	)
+	var ids []string
 
 	for _, u := range bundles {
 		// Each hop of a bundle's redirects is checked as a page's are (runtime-query-ids.js:257-268 checks every
@@ -206,10 +206,6 @@ func (x *xReader) discover(ctx context.Context, r Request) (string, []string, er
 
 		body := a.body[:min(len(a.body), xBundleBytes)]
 
-		if m := xBearerToken.FindSubmatch(body); bearer == "" && m != nil {
-			bearer = string(m[1])
-		}
-
 		for _, re := range xOperations {
 			for _, m := range re.FindAllSubmatch(body, -1) {
 				if id := string(m[1]); xQueryID.MatchString(id) && !slices.Contains(ids, id) {
@@ -218,16 +214,16 @@ func (x *xReader) discover(ctx context.Context, r Request) (string, []string, er
 			}
 		}
 
-		if bearer != "" && len(ids) > 0 {
+		if len(ids) > 0 {
 			break
 		}
 	}
 
-	if bearer == "" {
-		return "", nil, Fail(CodeBroken, "x.com's web client bundles hold no bearer: its client may have changed")
+	if len(ids) == 0 {
+		return nil, Fail(CodeBroken, "x.com's web client bundles name no SearchTimeline query id: its client changed")
 	}
 
-	return bearer, ids, nil
+	return ids, nil
 }
 
 // discoveryPage reads one of X's pages or bundles, following its redirects by hand, each hop only to an https
