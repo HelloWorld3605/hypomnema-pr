@@ -197,3 +197,49 @@ func TestCareersFollowLast30daysWordsOnly(t *testing.T) {
 	assert.Equal(t, "Giám đốc Kinh doanh", a.Items[0].Title)
 	assert.Empty(t, a.Items[0].Signals, "last30days' leadership terms are English")
 }
+
+// Issue #1382, A: an item joins a cluster at last30days-skill-cn's 0.40, the topic's words taken out
+// (cluster.py:47, dedupe.event_similarity). Measured on six real Vietnamese searches (2026-11-29): at 0.20, 30 of
+// the 105 items it joined told another story than their cluster; at 0.40 none of the 10 it joined did, and with
+// the model's review the clusters came out alike at either. These pairs are from those searches: an app's store page
+// and a how-to that names the app (0.22, two stories), and two articles on where to stick the toll tag (0.44).
+func TestItemsJoinAClusterAtTheReferencesThreshold(t *testing.T) {
+	t.Parallel()
+
+	at := start.AddDate(0, 0, -1)
+	item := func(id, title, text string) listening.Item {
+		return listening.Item{NativeID: id, URL: "https://example.com/" + id, Title: title, Text: text, PublishedAt: &at}
+	}
+
+	items := []listening.Item{
+		item("store", "VETC App Store", "- Nạp/rút/chuyển tiền linh hoạt trên tài khoản VETC. - Mua vé tháng/quý. - "+
+			"Tra cứu thông tin tài khoản, lịch sử xe qua trạm, biến động số dư. - Thanh toán ..."),
+		item("lookup", "Cách tra cứu tài khoản VETC qua biển số xe cực kỳ đơn giản", "Tra cứu tài khoản VETC qua "+
+			"biển số xe cực kỳ đơn giản và dễ áp dụng · iOS: Tìm kiếm “VETC” trên App Store. · Mở ứng dụng và chọn "+
+			"mục “Đăng ký mở tài khoản/Dán thẻ ..."),
+		item("where", "Dán thẻ thu phí không dừng ở đâu? Mất bao nhiêu tiền?", "Dán thẻ thu phí không dừng ở đâu? "+
+			"Mất bao nhiêu tiền? Thứ Hai, 09/11/2026, 09:00 Tăng giảm cỡ chữ: # Dán thẻ thu phí không dừng ở đâu? "+
+			"Mất bao nhiêu tiền? Tác giả: Bảo Nhi Tham vấn bởi: Luật sư Nguyễn Văn Tuấn Dán thẻ thu phí không dừng ở "+
+			"đâu, chi phí bao nhiêu và cần chuẩn bị giấy"),
+		item("which", "Dán thẻ thu phí tự động: Nên chọn thẻ ePass hay VETC?", "Dán thẻ thu phí tự động: Nên chọn "+
+			"thẻ ePass hay VETC? Thứ Hai, 09/11/2026, 09:00 Tăng giảm cỡ chữ: # Dán thẻ thu phí tự động: Nên chọn "+
+			"thẻ ePass hay VETC? Tác giả: Bảo Nhi Tham vấn bởi: Luật sư Hoàng Tuấn Vũ VETC và ePass đều là các dịch "+
+			"vụ thu phí tự động nhưng được cung cấp bởi cá"),
+	}
+
+	s := service(newClock(), forum("web", items...))
+	p := plan([]string{"web"}, "VETC")
+	p.Topic = "VETC"
+
+	a, err := s.Search(t.Context(), p, listening.Caller{})
+	require.NoError(t, err)
+
+	clusterOf := map[string]string{}
+	for _, it := range a.Items {
+		clusterOf[it.NativeID] = it.Cluster
+	}
+
+	require.Len(t, clusterOf, 4)
+	assert.Equal(t, clusterOf["where"], clusterOf["which"], "one story")
+	assert.NotEqual(t, clusterOf["store"], clusterOf["lookup"], "two stories")
+}
