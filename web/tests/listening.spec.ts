@@ -108,7 +108,21 @@ function start(): Listening {
     checked_at: iso(now - 30 * hour),
     last_success_at: iso(now - 30 * hour),
     items_this_week: 12,
-    backends: [{ name: "yt_dlp", opt_in: false, state: "ready", last_ok_at: iso(now - 30 * hour) }],
+    // The Data API first, without the owner's key yet (issue #1293), then yt-dlp.
+    backends: [
+      {
+        name: "data_api",
+        opt_in: false,
+        state: "ready",
+        key: {
+          secret: "youtube-data-api",
+          present: false,
+          get_url: "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+          adds: "YouTube's own search through the YouTube Data API v3, with each video's views, likes and number of comments and the top comments of the most watched, before yt-dlp. Its free daily quota allows about 100 searches; no billing is used.",
+        },
+      },
+      { name: "yt_dlp", opt_in: false, state: "ready", last_ok_at: iso(now - 30 * hour) },
+    ],
   }
   const muse: ListeningSource = {
     name: "muse",
@@ -156,6 +170,22 @@ async function fakeServer(
     const call = `${request.method()} ${path}`
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
+
+    // A backend's API key (issue #1293): the fake keeps only that one was sent, never the key.
+    const key = /^PUT \/gateway\/listening\/sources\/([^/]+)\/backends\/([^/]+)\/key$/.exec(call)
+    if (key) {
+      const [, name, backendName] = key
+      const backend = world.sources
+        .find((s) => s.name === name)
+        ?.backends.find((b) => b.name === backendName)
+      if (!backend?.key) return json({ code: "invalid_request", message: "no key here" }, 400)
+
+      const { key: sent } = request.postDataJSON() as { key: string }
+      calls.push(`${call} ${sent ? "a key" : "nothing"}`)
+      backend.key = { ...backend.key, present: true }
+
+      return json(world)
+    }
 
     const change = /^(PUT|POST) \/gateway\/listening\/sources\/([^/]+)(\/order|\/test)?$/.exec(call)
     if (change) {
@@ -428,4 +458,44 @@ test("a recovered source keeps its last error, and the table shows an off source
     "/settings/muse",
   )
   await expect(page.getByRole("row", { name: "The web" })).toContainText("Timed out")
+})
+
+// Scenario (issue #1293): YouTube's Data API backend has no key yet, so it is not asked; the owner adds his key in
+// a password field, and the card then shows only that the vault keeps it, and lets him replace it.
+test("the owner adds YouTube's API key and sees only that it is kept", async ({ page }) => {
+  const { calls } = await fakeServer(page)
+  await page.goto("/settings/social-listening")
+
+  const youtube = card(page, "YouTube")
+  const api = youtube.getByRole("listitem", { name: "YouTube Data API, with your key" })
+  await expect(api).toContainText("No key yet")
+  await expect(api).toContainText("No key")
+  await expect(api).toContainText("about 100 searches")
+  await expect(youtube.getByRole("listitem").first()).toHaveAccessibleName(
+    "YouTube Data API, with your key",
+  )
+  await shotOf(youtube, "listening-youtube-no-key")
+
+  await api.getByRole("button", { name: "Add YouTube's API key" }).click()
+  const dialog = page.getByRole("dialog", { name: "YouTube Data API, with your key" })
+  await expect(dialog.getByRole("link", { name: "Get a key" })).toHaveAttribute(
+    "href",
+    "https://console.cloud.google.com/apis/library/youtube.googleapis.com",
+  )
+  const field = dialog.getByLabel("API key")
+  await expect(field).toHaveAttribute("type", "password")
+  await field.fill("test-only-not-a-key")
+  await shot(page, "listening-youtube-key-dialog")
+  await dialog.getByRole("button", { name: "Save key" }).click()
+
+  await expect(dialog).toHaveCount(0)
+  await expect(
+    page.getByText("YouTube's key is kept in the vault as youtube-data-api"),
+  ).toBeVisible()
+  await expect(api).toContainText("Key kept in the vault as youtube-data-api")
+  await expect(api.getByRole("button", { name: "Replace YouTube's API key" })).toBeVisible()
+  await expect(page.locator("body")).not.toContainText("test-only-not-a-key")
+  expect(calls).toEqual(["PUT /gateway/listening/sources/youtube/backends/data_api/key a key"])
+  expect(await fits(page)).toBe(true)
+  await shotOf(youtube, "listening-youtube-key-kept")
 })

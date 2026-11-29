@@ -1,0 +1,342 @@
+package listening_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
+)
+
+// YouTube through the YouTube Data API v3 with the owner's key (issue #1293), with fakes only: the API is a test
+// server and the vault a map holding a made-up key. No real key and no live call.
+
+// fakeKey is the made-up key the fake vault holds; no real key is in a test.
+const fakeKey = "test-only-not-a-key"
+
+// dataAPI is the YouTube Data API, answering from fixtures, recording each request.
+type dataAPI struct {
+	mu   sync.Mutex
+	reqs []*http.Request
+	// search answers the search: a status and Google's error reason when it fails.
+	searchStatus int
+	searchReason string
+	// message is Google's error message.
+	message string
+}
+
+func (d *dataAPI) server(t *testing.T) *httptest.Server {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		d.reqs = append(d.reqs, r.Clone(r.Context()))
+		d.mu.Unlock()
+
+		fail := func(status int, reason string) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write(mustJSON(map[string]any{"error": map[string]any{
+				"code": status, "message": d.message, "errors": []map[string]any{{"reason": reason, "domain": "youtube"}},
+			}}))
+		}
+
+		switch r.URL.Path {
+		case "/search":
+			if d.searchStatus != 0 {
+				fail(d.searchStatus, d.searchReason)
+
+				return
+			}
+
+			jsonAnswer(w, map[string]any{"items": []map[string]any{
+				apiResult("v1", "VETC trừ tiền hai lần &amp; không hoàn", 2),
+				apiResult("v2", "Hướng dẫn nạp tiền VETC", 5),
+				apiResult("v3", "VETC review", 9),
+				apiResult("v4", "VETC ít người xem", 4),
+				{"id": map[string]any{"kind": "youtube#channel", "channelId": "UCvetc"}},
+			}})
+		case "/videos":
+			jsonAnswer(w, map[string]any{"items": []map[string]any{
+				apiVideo("v1", 120000), apiVideo("v2", 50000), apiVideo("v3", 9000), apiVideo("v4", 10),
+			}})
+		case "/commentThreads":
+			id := r.URL.Query().Get("videoId")
+			if id == "v2" {
+				fail(http.StatusForbidden, "commentsDisabled")
+
+				return
+			}
+
+			jsonAnswer(w, map[string]any{"items": []map[string]any{
+				apiComment("c-"+id, "VETC trừ tiền hai lần ở "+id, "UCminh"),
+				apiComment("u-"+id, "Cảm ơn bạn đã xem", "UC"+id),
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+func (d *dataAPI) requests(path string) []*http.Request {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	var out []*http.Request
+
+	for _, r := range d.reqs {
+		if path == "" || r.URL.Path == path {
+			out = append(out, r)
+		}
+	}
+
+	return out
+}
+
+func apiResult(id, title string, daysAgo int) map[string]any {
+	return map[string]any{
+		"id": map[string]any{"kind": "youtube#video", "videoId": id},
+		"snippet": map[string]any{
+			"publishedAt": start.AddDate(0, 0, -daysAgo).Format(time.RFC3339), "channelId": "UC" + id,
+			"channelTitle": "Kênh " + id, "title": title, "description": "Mô tả ngắn " + id,
+		},
+	}
+}
+
+func apiVideo(id string, views int) map[string]any {
+	return map[string]any{
+		"id":         id,
+		"snippet":    map[string]any{"description": "Mô tả đầy đủ " + id},
+		"statistics": map[string]any{"viewCount": strconv.Itoa(views), "likeCount": "30", "commentCount": "4"},
+	}
+}
+
+func apiComment(id, text, author string) map[string]any {
+	return map[string]any{"snippet": map[string]any{"topLevelComment": map[string]any{
+		"id": id,
+		"snippet": map[string]any{
+			"textOriginal": text, "textDisplay": "<b>" + text + "</b>", "authorDisplayName": "@" + author,
+			"likeCount": 12, "publishedAt": start.AddDate(0, 0, -1).Format(time.RFC3339),
+			"authorChannelId": map[string]any{"value": author},
+		},
+	}}}
+}
+
+// withKey is a service reading YouTube through the fake API, then a yt-dlp of fixtures, with the vault holding the
+// key or not.
+func withKey(t *testing.T, c *clock, api *dataAPI, y *ytdlp, key bool) (*listening.Service, *vaultFake) {
+	t.Helper()
+
+	v := newVault()
+	if key {
+		v.secrets[listening.YouTubeAPISecret] = fakeKey
+	}
+
+	srv := api.server(t)
+	e := listening.Endpoints{YouTubeAPIURL: srv.URL, YtDlp: y.run}
+
+	return listening.New(listening.Config{
+		Platforms: listening.Sources(e, srv.Client()), Now: c.Now, Sleep: noSleep, Secrets: v,
+	}), v
+}
+
+func ytFixtures() *ytdlp {
+	return &ytdlp{search: video("y1", "VETC qua yt-dlp", 2, 100, 1, 1)}
+}
+
+// Owner, 2026-11-29: the keyed backend comes first; the key goes in the X-goog-api-key header, never in an address;
+// the window is publishedAfter and publishedBefore (harken sources/youtube.py:36-46); one search, one videos.list,
+// then the top comments of the 3 most watched; comments turned off on one video are not a failure.
+func TestYouTubeDataAPIReadsVideosAndCommentsWithTheKeyInItsHeader(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{}, ytFixtures()
+	s, _ := withKey(t, newClock(), api, y, true)
+
+	p := plan([]string{listening.SourceYouTube}, "VETC")
+	p.Topic = "VETC"
+	p.WindowDays = 30
+
+	a, err := s.Search(t.Context(), p, listening.Caller{})
+	require.NoError(t, err)
+
+	for _, r := range api.requests("") {
+		assert.Equal(t, fakeKey, r.Header.Get("X-Goog-Api-Key"))
+		assert.NotContains(t, r.URL.String(), fakeKey, "the key is never in an address")
+		assert.Empty(t, r.URL.Query().Get("key"))
+	}
+
+	search := api.requests("/search")
+	require.Len(t, search, 1)
+	q := search[0].URL.Query()
+	assert.Equal(t, "VETC", q.Get("q"))
+	assert.Equal(t, "video", q.Get("type"))
+	assert.Equal(t, "relevance", q.Get("order"))
+	assert.Equal(t, "8", q.Get("maxResults"))
+	assert.Equal(t, "2026-10-28T00:00:00Z", q.Get("publishedAfter"))
+	assert.Equal(t, "2026-11-27T23:59:59Z", q.Get("publishedBefore"))
+
+	videos := api.requests("/videos")
+	require.Len(t, videos, 1, "the statistics of every video found in one call")
+	assert.Equal(t, "v1,v2,v3,v4", videos[0].URL.Query().Get("id"))
+
+	comments := api.requests("/commentThreads")
+	require.Len(t, comments, 3, "the comments of the three most watched")
+	assert.Equal(t, "plainText", comments[0].URL.Query().Get("textFormat"))
+	assert.Equal(t, "relevance", comments[0].URL.Query().Get("order"))
+	assert.Empty(t, y.Runs(""), "yt-dlp is not run when the Data API served")
+
+	c := coverageOf(t, a, listening.SourceYouTube)
+	assert.Equal(t, listening.StateOK, c.State, "comments turned off on one video are not a failure")
+	require.Len(t, c.Streams, 1)
+	assert.Equal(t, listening.BackendYouTubeAPI, c.Streams[0].ServedBy)
+
+	items := byNative(a.Items)
+	v1 := items["v1"]
+	assert.Equal(t, "https://www.youtube.com/watch?v=v1", v1.URL)
+	assert.Equal(t, "VETC trừ tiền hai lần & không hoàn", v1.Title, "the search's snippet unescaped")
+	assert.Equal(t, "Mô tả đầy đủ v1", v1.Text, "the whole description from videos.list")
+	assert.Equal(t, "Kênh v1", v1.Author)
+	assert.Equal(t, map[string]float64{"views": 120000, "likes": 30, "comments": 4}, v1.Engagement)
+
+	c1 := items["c-v1"]
+	assert.Equal(t, "v1", c1.Parent)
+	assert.Equal(t, "https://www.youtube.com/watch?v=v1&lc=c-v1", c1.URL)
+	assert.Equal(t, "VETC trừ tiền hai lần ở v1", c1.Text, "the plain text, not the HTML")
+	assert.NotContains(t, items, "u-v1", "the channel's own comment")
+	assert.NotContains(t, items, "c-v4", "the least watched video's comments are not read")
+	assert.Contains(t, items, "v4")
+}
+
+// Owner, 2026-11-29: a spent quota is limit_reached and rests until the reset Google's docs give, midnight Pacific
+// Time (determine_quota_cost, read 2026-11-29); yt-dlp, the fallback, serves meanwhile, and the next search does not
+// spend a call on the API.
+func TestYouTubeDataAPISpentQuotaRestsUntilMidnightPacificAndYtDlpServes(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{searchStatus: http.StatusForbidden, searchReason: "quotaExceeded"}, ytFixtures()
+	s, _ := withKey(t, newClock(), api, y, true)
+
+	a := one(t, s, listening.SourceYouTube, "VETC")
+
+	c := coverageOf(t, a, listening.SourceYouTube)
+	require.Len(t, c.Streams, 1)
+	st := c.Streams[0]
+	assert.Equal(t, listening.BackendYtDlp, st.ServedBy, "the yt-dlp fallback serves")
+	require.NotEmpty(t, st.Tried)
+	assert.Equal(t, listening.BackendYouTubeAPI, st.Tried[0].Backend)
+	assert.Equal(t, string(listening.CodeLimitReached), st.Tried[0].Result)
+	// 2026-11-27 12:00 UTC is 04:00 PST: the quota resets at the next midnight PST, 08:00 UTC.
+	assert.Equal(t, "2026-11-28T08:00:00Z", st.Tried[0].Until)
+	assert.Contains(t, byNative(a.Items), "y1")
+
+	_ = one(t, s, listening.SourceYouTube, "VETC")
+	assert.Len(t, api.requests("/search"), 1, "the API is not asked again before its quota resets")
+}
+
+// A key Google refuses is a refusal that names the fix, and its error never carries the key, even when Google's
+// message would.
+func TestYouTubeDataAPIRefusedKeyNeverShowsTheKey(t *testing.T) {
+	t.Parallel()
+
+	api := &dataAPI{
+		searchStatus: http.StatusBadRequest, searchReason: "keyInvalid", message: "API key not valid: " + fakeKey,
+	}
+	y := &ytdlp{stderr: "ERROR: yt-dlp is broken here"}
+	s, _ := withKey(t, newClock(), api, y, true)
+
+	a := one(t, s, listening.SourceYouTube, "VETC")
+
+	st := coverageOf(t, a, listening.SourceYouTube).Streams[0]
+	require.NotEmpty(t, st.Tried)
+	assert.Equal(t, string(listening.CodeRefused), st.Tried[0].Result)
+	assert.Contains(t, st.Tried[0].Detail, "replace it on the Social listening page")
+
+	for _, tried := range st.Tried {
+		assert.NotContains(t, tried.Detail, fakeKey)
+	}
+}
+
+// Without its key the Data API is not asked nor reported, as the web search leaves a keyed provider without a key
+// out (websearch chain.go Link.Usable): yt-dlp reads YouTube as before.
+func TestYouTubeDataAPIWithoutAKeyIsNotAsked(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{}, ytFixtures()
+	s, _ := withKey(t, newClock(), api, y, false)
+
+	a := one(t, s, listening.SourceYouTube, "VETC")
+
+	assert.Empty(t, api.requests(""))
+
+	st := coverageOf(t, a, listening.SourceYouTube).Streams[0]
+	assert.Equal(t, listening.BackendYtDlp, st.ServedBy)
+
+	for _, tried := range st.Tried {
+		assert.NotEqual(t, listening.BackendYouTubeAPI, tried.Backend)
+	}
+}
+
+// The page shows whether the key is kept, never its value, and replaces it; a new key ends the backend's rest.
+func TestYouTubeDataAPIKeyIsShownAsPresentAndReplaced(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{searchStatus: http.StatusForbidden, searchReason: "quotaExceeded"}, ytFixtures()
+	s, v := withKey(t, newClock(), api, y, false)
+	ctx := t.Context()
+
+	keyOf := func() *listening.KeyState {
+		states, err := s.States(ctx)
+		require.NoError(t, err)
+
+		for _, st := range states {
+			if st.Name != listening.SourceYouTube {
+				continue
+			}
+
+			for _, b := range st.Backends {
+				if b.Name == listening.BackendYouTubeAPI {
+					return b.Key
+				}
+
+				assert.Nil(t, b.Key, "yt-dlp reads without a key")
+			}
+		}
+
+		return nil
+	}
+
+	k := keyOf()
+	require.NotNil(t, k)
+	assert.False(t, k.Present)
+	assert.Equal(t, listening.YouTubeAPISecret, k.Secret)
+	assert.NotEmpty(t, k.Get)
+
+	require.NoError(t, s.SetKey(ctx, listening.SourceYouTube, listening.BackendYouTubeAPI, "  "+fakeKey+"\n"))
+	assert.True(t, keyOf().Present)
+
+	_ = one(t, s, listening.SourceYouTube, "VETC")
+	require.Len(t, api.requests("/search"), 1)
+
+	require.NoError(t, s.SetKey(ctx, listening.SourceYouTube, listening.BackendYouTubeAPI, "another-test-key"))
+
+	opened, err := v.Open(ctx, listening.YouTubeAPISecret)
+	require.NoError(t, err)
+	assert.Equal(t, "another-test-key", opened.Payload["value"], "the new key in place of the old")
+
+	_ = one(t, s, listening.SourceYouTube, "VETC")
+	assert.Len(t, api.requests("/search"), 2, "a new key ends the rest of the old one")
+
+	require.ErrorIs(t, s.SetKey(ctx, listening.SourceYouTube, listening.BackendYtDlp, fakeKey), listening.ErrInvalid)
+	require.ErrorIs(t, s.SetKey(ctx, listening.SourceYouTube, listening.BackendYouTubeAPI, " "), listening.ErrInvalid)
+	require.ErrorIs(t, s.SetKey(ctx, "nowhere", listening.BackendYouTubeAPI, fakeKey), listening.ErrNotFound)
+}

@@ -111,6 +111,11 @@ describe("a card", () => {
     expect(resting.label).toMatch(/^Resting until /)
     expect(resting.why).toContain("Refused")
     expect(backendState({ name: "web_search", opt_in: false, state: "ready" }).label).toBe("Ready")
+
+    const key = { secret: "youtube-data-api", get_url: "https://example.com", adds: "Its search." }
+    const keyless = { name: "data_api", opt_in: false, state: "ready" as const }
+    expect(backendState({ ...keyless, key: { ...key, present: false } }).label).toBe("No key")
+    expect(backendState({ ...keyless, key: { ...key, present: true } }).label).toBe("Ready")
   })
 
   it("moves a backend one place", () => {

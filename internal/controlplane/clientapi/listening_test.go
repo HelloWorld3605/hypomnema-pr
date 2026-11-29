@@ -3,6 +3,7 @@ package clientapi
 import (
 	"context"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -55,6 +56,10 @@ func (l listeningOver) PasteCookies(ctx context.Context, source, header, label s
 
 func (l listeningOver) SignOut(ctx context.Context, source string) error {
 	return l.svc.SignOut(ctx, source)
+}
+
+func (l listeningOver) SetKey(ctx context.Context, source, backend, key string) error {
+	return l.svc.SetKey(ctx, source, backend, key)
 }
 
 // noListeningSecrets is a vault that keeps nothing: these calls never reach it.
@@ -246,4 +251,98 @@ func TestTheOwnerSeesAndChangesTheListeningSources(t *testing.T) {
 	untested, err := owner.TestListeningSourceWithResponse(ctx, "web")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, untested.StatusCode(), "switch it on to test it")
+}
+
+// keptListeningKeys is a vault of generic secrets by name.
+type keptListeningKeys struct {
+	mu   sync.Mutex
+	kept map[string]string
+}
+
+func (k *keptListeningKeys) Create(_ context.Context, n vault.NewSecret) (vault.Secret, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	k.kept[n.Name] = n.Payload[vault.KeyValue]
+
+	return vault.Secret{}, nil
+}
+
+func (k *keptListeningKeys) Open(_ context.Context, name string) (vault.Opened, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	v, ok := k.kept[name]
+	if !ok {
+		return vault.Opened{}, vault.ErrNotFound
+	}
+
+	return vault.Opened{Payload: vault.Payload{vault.KeyValue: v}}, nil
+}
+
+func (k *keptListeningKeys) Rotate(_ context.Context, name string, p vault.Payload) (vault.Secret, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	if _, ok := k.kept[name]; !ok {
+		return vault.Secret{}, vault.ErrNotFound
+	}
+
+	k.kept[name] = p[vault.KeyValue]
+
+	return vault.Secret{}, nil
+}
+
+func (k *keptListeningKeys) Delete(context.Context, string) error { return nil }
+
+// A keyed backend's API key (issue #1293): only the owner keeps one; the page shows only that it is there, and the
+// key is in no answer.
+func TestTheOwnerKeepsAListeningKeyThatIsNeverShown(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	const key = "test-only-not-a-key"
+
+	secrets := &keptListeningKeys{kept: map[string]string{}}
+	none := func(context.Context, listening.Request) (listening.Result, error) { return listening.Result{}, nil }
+	svc := listening.New(listening.Config{
+		Secrets: secrets,
+		Platforms: []listening.Platform{{Name: "youtube", Backends: []listening.Backend{
+			{
+				Name: "data_api", Host: "api", Search: none,
+				Key: &listening.APIKey{Secret: "youtube-data-api", Get: "https://example.com/key", Adds: "Its search."},
+			},
+			{Name: "yt_dlp", Host: "youtube", Search: none},
+		}}},
+	})
+	w.srv.WithListening(listeningOver{svc: svc})
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	pi, _ := w.token("pi", bearertoken.Coordinator)
+
+	listed, err := owner.GetListeningWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
+	assert.Equal(t, &openapi.ListeningKey{
+		Secret: "youtube-data-api", Present: false, GetUrl: "https://example.com/key", Adds: "Its search.",
+	}, listed.JSON200.Sources[0].Backends[0].Key)
+	assert.Nil(t, listed.JSON200.Sources[0].Backends[1].Key, "yt-dlp reads without a key")
+
+	denied, err := pi.SetListeningKeyWithResponse(ctx, "youtube", "data_api", openapi.ListeningNewKey{Key: ptr(key)})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, denied.StatusCode(), "only the owner")
+	assert.Empty(t, secrets.kept)
+
+	kept, err := owner.SetListeningKeyWithResponse(ctx, "youtube", "data_api", openapi.ListeningNewKey{Key: ptr(key)})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, kept.StatusCode(), string(kept.Body))
+	assert.True(t, kept.JSON200.Sources[0].Backends[0].Key.Present)
+	assert.NotContains(t, string(kept.Body), key, "the key is in no answer")
+	assert.Equal(t, key, secrets.kept["youtube-data-api"])
+
+	keyless, err := owner.SetListeningKeyWithResponse(ctx, "youtube", "yt_dlp", openapi.ListeningNewKey{Key: ptr(key)})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, keyless.StatusCode(), "yt-dlp takes no key")
 }
