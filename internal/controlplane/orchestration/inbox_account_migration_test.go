@@ -27,7 +27,7 @@ func TestMigrationRepairsInboxConnectionLabels(t *testing.T) {
 
 	_, err := svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "main", Account: "+84 369 230 426", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	for id, account := range map[string]string{

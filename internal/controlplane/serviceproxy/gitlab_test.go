@@ -515,7 +515,7 @@ func TestABotReadsAGitLabHostWithItsTokenAndAutoMergeAsks(t *testing.T) {
 	_, err := w.svc.AddGitHost(ctx, gitlabHost, githost.GitLab)
 	require.NoError(t, err)
 
-	_, err = w.svc.SetConnection(ctx, gitlabHost, "default", "", "conn-git-example-com-default")
+	_, err = w.svc.SetConnection(ctx, gitlabHost, "default", "", "conn-git-example-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(ctx, gitlabHost, "default", true)
@@ -600,7 +600,7 @@ func openGitLab(t *testing.T, w *world) *tool {
 	_, err := w.svc.AddGitHost(ctx, gitlabHost, githost.GitLab)
 	require.NoError(t, err)
 
-	_, err = w.svc.SetConnection(ctx, gitlabHost, "default", "", "conn-git-example-com-default")
+	_, err = w.svc.SetConnection(ctx, gitlabHost, "default", "", "conn-git-example-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(ctx, gitlabHost, "default", true)

@@ -170,7 +170,7 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 	w, p := deviceWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, started.URL)
 	assert.Equal(t, "code-1", started.Code)
@@ -197,7 +197,7 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 	_, err = w.svc.Code(ctx, integration.WhatsAppID, started.ID)
 	require.ErrorIs(t, err, integration.ErrNotFound, "a completed link has no code")
 
-	again, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	again, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 	p.scan("9996612345:12@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, again.ID, "")
@@ -241,7 +241,7 @@ func TestALinkWhoseServiceGivesPicturesShowsThem(t *testing.T) {
 	p.pictures = true
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, started.Code)
 	assert.Equal(t, "data:image/png;base64,code-1", started.CodeImage)
@@ -262,7 +262,7 @@ func TestALinkNoPhoneScannedKeepsNothing(t *testing.T) {
 	w, p := deviceWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 
 	p.mu.Lock()
@@ -287,13 +287,13 @@ func TestDisconnectingALabelEndsItsWaitingLink(t *testing.T) {
 	w, p := deviceWorld(t)
 	ctx := t.Context()
 
-	first, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	first, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 	p.scan("9996612345:11@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, first.ID, "")
 	require.NoError(t, err)
 
-	waiting, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
+	waiting, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil, nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.Disconnect(ctx, integration.WhatsAppID, "main")
@@ -400,7 +400,7 @@ func TestALinkByQRAsksForThePasswordOfTheAccount(t *testing.T) {
 	w, p := answerWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "code-1", started.Code)
 	assert.Nil(t, started.Ask, "a QR code asks nothing yet")
@@ -442,7 +442,7 @@ func TestALinkByPhoneAsksTheNumberThenTheCodeAgainWhenWrong(t *testing.T) {
 	w, p := answerWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main")
+	started, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main", nil)
 	require.NoError(t, err)
 	assert.Empty(t, started.Code)
 	require.NotNil(t, started.Ask)
@@ -480,7 +480,7 @@ func TestALateQRConfirmAfterSwitchingToThePhoneKeepsNothing(t *testing.T) {
 	w, p := answerWorld(t)
 	ctx := t.Context()
 
-	byQR, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil)
+	byQR, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
 	require.NoError(t, err)
 
 	p.mu.Lock()
@@ -494,7 +494,7 @@ func TestALateQRConfirmAfterSwitchingToThePhoneKeepsNothing(t *testing.T) {
 		qrDone <- err
 	}()
 
-	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main")
+	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main", nil)
 	require.NoError(t, err)
 	require.NotNil(t, byPhone.Ask)
 
@@ -529,20 +529,20 @@ func TestAnAnswerNobodyAskedForIsRefused(t *testing.T) {
 	w, _ := answerWorld(t)
 	ctx := t.Context()
 
-	started, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil)
+	started, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.Answer(ctx, integration.TelegramID, started.ID, "12345")
 	require.ErrorIs(t, err, integration.ErrInvalid, "a QR code waits for the phone, not for an answer")
 
-	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "work")
+	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "work", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.Answer(ctx, integration.TelegramID, byPhone.ID, "  ")
 	require.ErrorIs(t, err, integration.ErrInvalid)
 
 	wa, _ := deviceWorld(t)
-	_, err = wa.svc.LinkByPhone(ctx, integration.WhatsAppID, "main")
+	_, err = wa.svc.LinkByPhone(ctx, integration.WhatsAppID, "main", nil)
 	require.ErrorIs(t, err, integration.ErrInvalid, "WhatsApp links by its QR code only")
 }
 
@@ -570,7 +570,7 @@ func TestAnIntegrationSaysWhatItLacksBeforeALink(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "the api_id is missing: make it", all[0].Unready)
 
-	_, err = w.svc.Begin(ctx, integration.TelegramID, "main", nil)
+	_, err = w.svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
 	require.ErrorIs(t, err, integration.ErrSignInFailed)
 	assert.Contains(t, err.Error(), "api_id is missing")
 

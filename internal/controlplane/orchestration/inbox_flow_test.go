@@ -177,7 +177,7 @@ func TestInboxBotToolsMigrationKeepsTheItems(t *testing.T) {
 
 	_, err = s.SaveServiceConnection(ctx, Connection{
 		Integration: "whatsapp", Label: "main", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	made, err := s.Inbox().Create(ctx, inboxBot, inboxstore.NewTodo{
@@ -342,7 +342,7 @@ func TestTheInboxCountsWhatWaitsOnTheOwnerOnce(t *testing.T) {
 
 	_, err = w.s.SaveServiceConnection(ctx, Connection{
 		Integration: "whatsapp", Label: "main", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	_, err = w.s.Inbox().Create(ctx, inboxBot, inboxstore.NewTodo{

@@ -2879,7 +2879,14 @@ flowchart LR
       given Connections when it is created (`runs create --use google:work`, `uses` on a Run); its workers may use
       those and no other. The coordinator may use, in any chat, the Connections the owner switched on for chats
       (`integrations chats google:work on`, "Use in chats" on the account in Settings), and may give a Run only
-      those.
+      those. The switch is chosen while connecting (issue [#1412](https://github.com/kl3inIT/hypomnema/issues/1412)):
+      every connect dialog shows it with the Bots that have no limit on their Connections, by name, and the CLI
+      takes `--chats on|off` on `integrations connect` and prints the result. A choice goes with the connect
+      request (`chats` on `NewSignIn`, `NewAccountConnection`, `NewGitHostToken`); a sign-in or linking that
+      finishes later keeps it with its pending sign-in, and it is saved in the same transaction as the Connection
+      (`SaveServiceConnection`, `SetConnection`). Without one, a new Connection of the owner's own (a device he
+      links, his sign-in through an app: `Connection.User()`) starts on and every other off, and a label connected
+      again keeps its own (`UpsertConnection` does not overwrite `chats`). Disconnecting forgets it.
     - **One way for every agent to call a tool** (`internal/shared/agenttool`, in both binaries). A script named
       after the tool (`gws`) is first on the agent's `PATH`; it runs `hypomnema tool gws` or
       `hypomnema-node tool gws`, the launcher. On every call the launcher asks the control plane's agent API
