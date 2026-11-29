@@ -45,6 +45,7 @@ export function groupInfo(group: ListeningGroup): GroupInfo {
 
 const codes: Record<string, string> = {
   need_login: "Needs a sign-in",
+  need_setup: "A program is missing",
   refused: "Refused",
   rate_limited: "Rate limited",
   limit_reached: "Daily quota spent",

@@ -31,6 +31,8 @@ func TestReviewTwoAppStore400PassesToTheNextSpelling(t *testing.T) {
 			jsonAnswer(w, map[string]any{"results": []map[string]any{{"trackId": 42, "trackName": "VETC"}}})
 		case strings.Contains(r.URL.Path, "/page=1/"):
 			w.WriteHeader(http.StatusBadRequest)
+		case strings.HasSuffix(r.URL.Path, "/xml"):
+			emptyAppStoreXML(w)
 		case strings.Contains(r.URL.Path, "/id=42/sortby=mostrecent/"):
 			jsonAnswer(w, map[string]any{"feed": map[string]any{"entry": []any{
 				appStoreEntry("r1", "minh", "Lỗi", "VETC trừ tiền sai", "1", "2026-11-26T10:00:00-07:00"),

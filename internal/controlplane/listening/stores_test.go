@@ -169,6 +169,8 @@ func TestAppStoreReadsThePublicReviewsFeed(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"results": []map[string]any{
 				{"trackId": 1179408386, "trackName": "VETC"},
 			}})
+		case strings.HasSuffix(r.URL.Path, "/xml"):
+			emptyAppStoreXML(w)
 		case strings.Contains(r.URL.Path, "/page=1/"):
 			jsonAnswer(w, map[string]any{"feed": map[string]any{"entry": []any{
 				appStoreEntry("a1", "minh", "Lỗi", "VETC trừ tiền sai", "1", "2026-11-26T19:42:23-07:00"),
@@ -182,11 +184,13 @@ func TestAppStoreReadsThePublicReviewsFeed(t *testing.T) {
 	a := one(t, keyless(newClock(), listening.Endpoints{ITunesURL: base}), listening.SourceAppStore, "VETC")
 
 	reqs := as.Requests()
-	require.Len(t, reqs, 2, "the second review is past the window: no later page")
+	require.Len(t, reqs, 3, "the second review is past the window: no later page")
 	assert.Equal(t, "VETC", reqs[0].URL.Query().Get("term"))
 	assert.Equal(t, "vn", reqs[0].URL.Query().Get("country"))
 	assert.Equal(t, "software", reqs[0].URL.Query().Get("entity"))
-	assert.Equal(t, "/vn/rss/customerreviews/page=1/id=1179408386/sortby=mostrecent/json", reqs[1].URL.Path)
+	assert.Equal(t, "/vn/rss/customerreviews/page=1/id=1179408386/sortby=mostrecent/xml", reqs[1].URL.Path,
+		"XML first, then JSON (obsei appstore.py:130)")
+	assert.Equal(t, "/vn/rss/customerreviews/page=1/id=1179408386/sortby=mostrecent/json", reqs[2].URL.Path)
 
 	require.Len(t, a.Items, 1)
 	it := a.Items[0]

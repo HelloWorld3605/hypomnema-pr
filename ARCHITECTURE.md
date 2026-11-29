@@ -5322,8 +5322,14 @@ writes no prose (last30days SKILL.md LAW 7).
     10,000 units a day at their own costs, `videos.list` and `commentThreads.list` 1 each.
     The Social listening page shows only whether the key is kept and takes a new one in its place
     (`PUT /gateway/listening/sources/{source}/backends/{backend}/key`), which ends the backend's rest.
-  - `youtube` (`yt_dlp`, `youtube.go`), the fallback: yt-dlp on the control plane's PATH (`broken` when it is missing), no config
-    and no browser cookies: `ytsearch8:<query>` listed flat (a channel among the results is not opened whole), the
+  - `youtube` (`yt_dlp`, `youtube.go`), the fallback: the control plane's own pinned yt-dlp (`listening/ytdlp`, issue #1374:
+    yt-dlp 2026.11.23's standalone build, with the yt-dlp-ejs scripts inside, and Deno 2.9.8 as its JavaScript
+    runtime, `--js-runtimes deno:<path>`, for linux/amd64 and linux/arm64), installed at start in the background,
+    unless `HYPOMNEMA_YTDLP=0`, into `yt-dlp/` beside the database as ffmpeg is: each file's size and SHA-256
+    checked, the program put into `<name>/<version>.tmp`, its `--version` checked to be the pin, then renamed into
+    `<name>/<version>/` and the other versions removed; a failed install is logged and tried again at the next read.
+    It is run by that path, never through PATH, so the TikTok fallback runs the same one. A yt-dlp that cannot be
+    installed is `need_setup`, its detail saying why. No config and no browser cookies: `ytsearch8:<query>` listed flat (a channel among the results is not opened whole), the
     videos read with their metadata, and with fewer than 3 in the window the results page asked again for recent
     uploads (YouTube's upload-date filter); then the top comments (top-level, not the channel's, 5 each) of the 3 most
     watched and the captions (`vi-orig,en-orig,vi,en`) of the 2 most watched, a video's text being its transcript's
@@ -5334,8 +5340,9 @@ writes no prose (last30days SKILL.md LAW 7).
     stream's limit or a review older than the window; an error on any page fails the stream, Play's gateway error is
     `rate_limited`, a review's date is Play's epoch in UTC, TLS verified.
   - `app_store` (`rss_reviews`): the app named by its id, else the first of Apple's search in Vietnam's store; its
-    public reviews feed (JSON, the first page's four spellings, one answering 400 or 404 passed for the next), at most
-    10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
+    public reviews feed (the first page's four spellings, each as XML then JSON as obsei asks it, since Apple serves
+    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next; the
+    live test reads Grab, issue #1374), at most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
     address carries its id (`reviewId=`) and two reviews never fold into one. A review's `engagement` holds its
     `rating` (and Play's `thumbs_up`), which no score is made of.
   - `hackernews` (`algolia`, `apis.go`), `github` (`issues_search`), `arxiv` (`arxiv_api`), `techmeme`
@@ -5386,16 +5393,19 @@ writes no prose (last30days SKILL.md LAW 7).
   `unverified` before any or after one read in part, `not_working` after one that could not read it, with the last
   success, the last failure, its code and detail; in memory. A search that asked none of a source's backends (off
   by default and not pinned, or every backend resting) leaves its health as it was. Each source names the query its live test reads
-  (`Platform.LiveQuery`); `TestLiveEverySource` (`HYPOMNEMA_LISTENING_LIVE=1`, yt-dlp on PATH) reads every source.
+  (`Platform.LiveQuery`); `TestLiveEverySource` (`HYPOMNEMA_LISTENING_LIVE=1`) reads every source, YouTube with
+  the pinned yt-dlp it installs (into `HYPOMNEMA_YTDLP_DIR`, else a temporary folder). A live test reads with no
+  window: GitHub then asks with no `created:`, arXiv with no `submittedDate`, DEV with no `top` (issue #1374).
 - A (subquery, source) stream tries its source's backends in order: one resting, whose probe fails, or whose host
   refused this search is skipped; one that reads nothing in the window is not an answer and the next is asked; the
   first with items serves. An opt-in backend is asked only when pinned. After `need_login`, `refused`,
   `rate_limited` or `limit_reached`, the same host's other backends are not asked in that search. A source's
   subqueries run one after another; sources run at once.
-- Failure codes, a closed set: `need_login` (401), `refused` (403, a page where JSON was asked), `rate_limited` (429,
+- Failure codes, a closed set: `need_login` (401), `need_setup` (a program the control plane must provide is
+  missing: yt-dlp, issue #1374), `refused` (403, a page where JSON was asked), `rate_limited` (429,
   Arctic Shift's 422), `limit_reached` (402), `not_found` (404, 410), `timeout`, `broken`, and `no_results`, the only
   clean zero. Rests, in memory: a wait the source or the chain named, else refused 6 hours, rate limited what the source said (`Retry-After` in
-  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; a value past 10^8 is a Unix time) else an hour, limit reached until 00:00 UTC, timeout a minute, broken two minutes.
+  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; a value past 10^8 is a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
 - Pacing: one call at a time per host, Reddit's at least 1 s apart, Arctic Shift's 400 ms (`Pacer`), whoever asks.
   The web searches a plan makes wait in the chain for their route's turn, one call at a time per key or keyless
   provider and 1 s apart (`websearch.WithPace`); a provider's rest is stored before its turn ends, and a route that
@@ -5563,9 +5573,8 @@ writes no prose (last30days SKILL.md LAW 7).
   search. The Bot writes the report with coverage, support and counter-evidence, confidence, dated quotes,
   risks and next focus, then reviews it once. It gives the Muse sources one or two subqueries a call and keeps
   `unverified` posts out of the evidence (issue #1292).
-- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the hosted job
-  boards' APIs, and saved topics (issues #1291 to #1295). yt-dlp is not on the PATH of zm's control plane user
-  (`command -v yt-dlp`, 2026-11-28): until it is, `youtube` answers `broken` when its Data API cannot serve.
+- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the signed-in
+  sources, the hosted job boards' APIs, and saved topics (issues #1291 to #1295).
   `site:facebook.com` web search as Facebook's second backend is not built either; nor is opening a post as a
   signed-in reader: a public Facebook group's page answered a sign-in page to one who is not (2026-11-28), so
   its posts are likely to stay unverified (inferred).
