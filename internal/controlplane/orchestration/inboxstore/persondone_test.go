@@ -131,6 +131,40 @@ func TestABotRecordsWhatAPersonDidWithTheirMessage(t *testing.T) {
 	assert.Equal(t, "Nhóm vận hành", answeredIn(t, w, done.ID), "the closing says the group it was done in")
 }
 
+func TestABotClosesAProposalWithEvidenceOfDelivery(t *testing.T) {
+	t.Parallel()
+
+	ownerEvidence := []inboxstore.Link{{Kind: inboxstore.LinkWhatsAppSent, Ref: "mine", Account: "main", Chat: "team"}}
+	for _, tc := range []struct {
+		name    string
+		closing inboxstore.Closing
+	}{
+		{"by the owner", inboxstore.Closing{DoneBy: me, How: inboxstore.ClosedByBot, Evidence: ownerEvidence}},
+		{"by a teammate", byDuc(theirs("team", "fixed"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			w := newWorld(t)
+			w.inbox.WithSent(teamMessages())
+			proposal := w.teamAsk(t, inboxstore.Proposed)
+			change := by(bot(w.kai), proposal)
+
+			unproved := tc.closing
+			unproved.Evidence = nil
+			_, err := w.inbox.Done(ctx, change, unproved)
+			require.ErrorIs(t, err, storeerr.ErrInvalid)
+			w.unchanged(t, proposal)
+
+			done, err := w.inbox.Done(ctx, change, tc.closing)
+			require.NoError(t, err)
+			assert.Equal(t, inboxstore.Done, done.State)
+			assert.Equal(t, proposal.Revision+1, done.Revision)
+			assert.Equal(t, &tc.closing.DoneBy, done.DoneBy)
+			assert.Equal(t, tc.closing.Evidence, done.Evidence)
+		})
+	}
+}
+
 // Scenario: issue #1204. The owner waits on Đức Anh, who took Lan's ask in the team's group ("em nhận"); he later
 // says it is done in his direct chat with the owner, where Lan is not. kai records it done by him: on an item
 // waiting on a person, their message anywhere on the account counts, by its sender. Việt's message there does not.
