@@ -264,6 +264,20 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
 - Node and control plane share a resilience contract: dropped connections, restarts mid-Dispatch and duplicated
   messages are tested with a fault proxy.
 
+## Pull requests
+
+A pull request's body follows [the template](../.github/pull_request_template.md): Why, What changed,
+Verification, Risks (owner, 2026-11-27, issue #1280; OpenClaw `.github/pull_request_template.md`, t3code
+`.github/pull_request_template.md`, omp `.github/PULL_REQUEST_TEMPLATE.md`). Workers are given the Verification
+rule in `internal/node/runner/prompt.go`, and the reviewer checks it by `deploy/profiles/reviewer.yaml`.
+
+| Rule | From |
+|---|---|
+| **Verification says what was run and what was seen**: each command with its result, the scenario exercised. A planned check is not a result; "tests pass" or a typecheck alone is not verification of a change of behavior. | OpenClaw `.github/pull_request_template.md:54-62` (b7943beac); t3code `CONTRIBUTING.md:89` (521056e3); omp `CONTRIBUTING.md:64-75` (55d4bdb); pstack `skills/poteto-mode/playbooks/shipping.md:5` (green CI is not a verdict) (4d5593e) |
+| **A bug fix shows its test failing on the base and passing with the fix**, or why no cheap test reaches the bug and the closest check. | OpenClaw `AGENTS.md:91`; pstack `skills/poteto-mode/playbooks/bug-fix.md:10-15`; omp `CONTRIBUTING.md:69-70` (the same repro no longer fails) |
+| **A UI change embeds desktop and phone screenshots** of each changed screen and state, taken by its scenario in `web/tests` ([Web client](#web-client)). | OpenClaw `AGENTS.md:94`; t3code `CONTRIBUTING.md:91-92`, `AGENTS.md:95`; desktop and phone: t3code, Omnigent |
+| **The reviewer passes only with it**: `correct` only when Verification matches the diff and is enough for it; otherwise a P1 "evidence missing: …". | pstack `skills/poteto-mode/playbooks/shipping.md:5` (only a verdict from an agent that ran the change counts); owner, 2026-11-27 (that the finding blocks) |
+
 ## Web client
 
 How the references keep a UI consistent is in
@@ -324,7 +338,8 @@ How the references keep a UI consistent is in
   clearly) is not forced into a primitive. The reason is written where it is kept (owner, 2026-11-10).
 - **A change that succeeded says so** in a toast (Omnigent, Orca, Infisical, Coder).
 - **A UI change is looked at** on a desktop and a phone before its pull request, in pictures taken by its
-  scenario in `web/tests` (t3code, Omnigent).
+  scenario in `web/tests` (t3code, Omnigent), and those pictures are embedded in its
+  [Verification](#pull-requests).
 
 ## Go
 

@@ -108,6 +108,15 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    uses `publish_branch` so the node records the updated head for the Run. When the
    follow-up is refused, create a fix Task with `"continues": "<task_id>"` whose spec lists them: it pushes into the
    same branch and pull request (issue #690).
+   An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull
+   request's Verification section (`gh pr edit <url> --body-file <file>`), with a commit when it needs a test.
+   When the author's answer leaves the pull request's head at the verdict's `Head:` (only the body changed), a new
+   review Task of that head is refused. Send the review Task itself a follow-up instead, with the author's answer
+   word for word, asking it to review the same head again:
+   ```text
+   hypomnema tasks follow-up <review_task_id> --note-file <file> --json
+   ```
+   Its new verdict at that head replaces the old one. Step 7's new review Task is for a head that moved.
 
    A verdict of `blocked` is not a pass and not a fix round. When its cause is gone, create one new review Task
    with the same spec and `## Blocked review (Task <review_task_id>)`, that review's summary word for word. When
@@ -115,7 +124,7 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    what stops it and leave the Run and pull request open with auto-merge off.
 7. Request CodeRabbit on a fix round's new head only when a Critical or Major finding was fixed on an important
    pull request. Use the same hourly limit and wait in step 1. The `review` command requests an incremental
-   review. Have the updated pull request reviewed by a new review Task. Unlike the first round, its spec carries
+   review. Have the updated pull request, at its new head, reviewed by a new review Task. Unlike the first round, its spec carries
    what the rounds before found, so it can tell what was fixed: the pull request's URL, `Head:` set to the updated head, and
    the spec as before, then
    - `## Earlier review (Task <review_task_id>)`: that review's verdict, its `Head:` and its findings, pasted word
