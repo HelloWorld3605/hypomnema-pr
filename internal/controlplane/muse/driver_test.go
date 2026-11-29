@@ -540,9 +540,10 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 //
 // It runs in a synctest bubble, on its fake clock: on the wall clock a
 // loaded -race runner paused the test past ready (60 ms) before the page was
-// ready (#1435). The page pauses for 100 ms of wall time on a read in each of
-// the two waits (the router's, then the navigation's), which the fake clock
-// does not count.
+// ready (#1435). The page pauses for 100 ms of wall time on its 2nd and 4th
+// reads, which fall in the two waits (the router's, then the navigation's):
+// on the wall clock both waits run out and the test fails, as the
+// reproduction (de8d8317) showed. The fake clock does not count the pauses.
 func TestSlowHydrationIsWaitedFor(t *testing.T) {
 	t.Parallel()
 
