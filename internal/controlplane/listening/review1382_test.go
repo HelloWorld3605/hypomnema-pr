@@ -199,7 +199,7 @@ func TestCareersFollowLast30daysWordsOnly(t *testing.T) {
 }
 
 // Issue #1382, A: an item joins a cluster at last30days-skill-cn's 0.40, the topic's words taken out
-// (cluster.py:47, dedupe.event_similarity). Measured on six real Vietnamese searches, pairs labelled by hand (review round 1
+// (cluster.py:47, dedupe.event_similarity). Measured on six real Vietnamese searches, pairs labeled by hand (review round 1
 // of PR #1398): with the model off, 70 of the 174 pairs 0.20 joined told two stories, none of the 9 at 0.40; with
 // the model's review the thresholds differed no more than two runs of one. These pairs are from a real search of
 // the first round, whose data was not kept: an app's store page
