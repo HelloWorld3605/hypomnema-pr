@@ -167,3 +167,55 @@ func TestAFacebookPostIsDatedByItsOwnStoryInThePage(t *testing.T) {
 	assert.Equal(t, other, got.Unverified[0].URL)
 	assert.Contains(t, got.Unverified[0].Check, "its date cannot be read from the link or the page")
 }
+
+// Apple's CDN answers the two forms of one spelling apart: on 2026-11-29 (09:51-09:53 UTC, Vietnam's store) Shopee's
+// `id=959841449/xml` held 50 reviews three times while its four JSON spellings held none. Each spelling is asked as
+// XML, then JSON, as obsei asks it (sources/appstore.py:126-140), and an XML entry is read as obsei reads it
+// (_from_xml: the text content, not the HTML one).
+func TestTheAppStoreFeedIsAskedAsXMLThenJSON(t *testing.T) {
+	t.Parallel()
+
+	as, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/search":
+			jsonAnswer(w, map[string]any{"results": []map[string]any{{"trackId": 959841449, "trackName": "Shopee"}}})
+		case r.URL.Path == "/vn/rss/customerreviews/id=959841449/xml":
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><feed xmlns:im="http://itunes.apple.com/rss" ` +
+				`xmlns="http://www.w3.org/2005/Atom"><entry><id>14844156779</id><title>Giao chậm</title>` +
+				`<content type="text">Đơn giao chậm hai ngày</content><im:rating>2</im:rating>` +
+				`<updated>2026-11-26T23:24:56-07:00</updated><author><name>lan</name></author>` +
+				`<link rel="related" href="https://itunes.apple.com/vn/review?id=959841449&amp;type=Purple%20Software"/>` +
+				`<content type="html">&lt;table&gt;</content></entry></feed>`))
+		case strings.HasSuffix(r.URL.Path, "/xml"):
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>`))
+		default:
+			jsonAnswer(w, map[string]any{"feed": map[string]any{}})
+		}
+	})
+
+	a := one(t, keyless(newClock(), listening.Endpoints{ITunesURL: base}), listening.SourceAppStore, "Shopee")
+
+	var asked []string
+	for _, r := range as.Requests()[1:] {
+		asked = append(asked, strings.TrimPrefix(r.URL.Path, "/vn/rss/customerreviews/"))
+	}
+
+	assert.Equal(t, []string{
+		"page=1/id=959841449/sortby=mostrecent/xml", "page=1/id=959841449/sortby=mostrecent/json",
+		"id=959841449/sortby=mostrecent/xml", "id=959841449/sortby=mostrecent/json",
+		"id=959841449/sortBy=mostRecent/xml", "id=959841449/sortBy=mostRecent/json",
+		"id=959841449/xml",
+		"page=2/id=959841449/sortby=mostrecent/xml", "page=2/id=959841449/sortby=mostrecent/json",
+	}, asked)
+
+	require.Len(t, a.Items, 1)
+	it := a.Items[0]
+	assert.Equal(t, "14844156779", it.NativeID)
+	assert.Equal(t, "Giao chậm", it.Title)
+	assert.Equal(t, "Đơn giao chậm hai ngày", it.Text)
+	assert.Equal(t, "lan", it.Author)
+	assert.Equal(t, map[string]float64{"rating": 2}, it.Engagement)
+	assert.Equal(t, "https://itunes.apple.com/vn/review?id=959841449&type=Purple%20Software&reviewId=14844156779", it.URL)
+	require.NotNil(t, it.PublishedAt)
+	assert.Equal(t, time.Date(2026, 11, 27, 6, 24, 56, 0, time.UTC), *it.PublishedAt)
+}
