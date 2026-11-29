@@ -76,10 +76,27 @@ const backends: Record<string, string> = {
   douyin_page: "Douyin's search page, as your account",
   xiaohongshu_page: "Xiaohongshu's search page, as your account",
   site_search: "Web search on its site, keyless",
+  play_reviews: "Google Play's public reviews, keyless",
+  rss_reviews: "The App Store's reviews feed, keyless",
+  algolia: "Algolia's Hacker News search, keyless",
+  issues_search: "GitHub's issue search, keyless",
+  arxiv_api: "arXiv's open API, keyless",
+  techmeme_search: "Techmeme's archive search, keyless",
+  forem_api: "DEV's public API, keyless",
+  appview: "Bluesky's public AppView, keyless",
+  so_search: "Toutiao's search page, keyless",
+  visitor_search: "Bilibili's search, as a visitor",
+  careers_page: "Web search, then the careers page",
+  muse: "Your Muse",
 }
 
 export function backendName(name: string) {
   return backends[name] ?? name.replaceAll("_", " ")
+}
+
+// backendNamed says the backend has a name of its own above, not its id with spaces.
+export function backendNamed(name: string) {
+  return Object.hasOwn(backends, name)
 }
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })

@@ -4,19 +4,15 @@ import (
 	"context"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os/exec"
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
 // Review round 3 of PR #1321: each finding's probe, failing before its fix.
@@ -40,109 +36,6 @@ func hostsTo(servers map[string]string) *http.Client {
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// P1-1: Otofun's old host's robots.txt redirects to the new one's, which answers 429: the rest is the new host's,
-// whichever host a thread link names, as readPage rests each hop's host (careers.go readPage).
-func TestRoundThreeOtofunRobotsRedirectSharesTheRateLimit(t *testing.T) {
-	t.Parallel()
-
-	for _, order := range [][2]string{{"otofun.net", "www.otofun.net.vn"}, {"www.otofun.net.vn", "otofun.net"}} {
-		var (
-			mu     sync.Mutex
-			robots int
-		)
-
-		newHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/robots.txt" {
-				mu.Lock()
-				robots++
-				mu.Unlock()
-
-				w.Header().Set("Retry-After", "7200")
-				w.WriteHeader(http.StatusTooManyRequests)
-
-				return
-			}
-
-			_, _ = io.WriteString(w, "thread")
-		}))
-		t.Cleanup(newHost.Close)
-
-		oldHost := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "https://www.otofun.net.vn/robots.txt", http.StatusMovedPermanently)
-		}))
-		t.Cleanup(oldHost.Close)
-
-		c := newClock()
-		s := listening.New(listening.Config{
-			Platforms: listening.Sources(listening.Endpoints{
-				Pages: hostsTo(map[string]string{"otofun.net": oldHost.URL, "www.otofun.net.vn": newHost.URL}),
-			}, http.DefaultClient),
-			Now: c.Now, Sleep: noSleep,
-		})
-
-		for _, host := range order {
-			web := func(context.Context, string, int) (websearch.Answer, error) {
-				return websearch.Answer{Provider: "duckduckgo", Results: []websearch.Result{
-					{Title: "VETC", URL: "https://" + host + "/threads/vetc.1971431/", Snippet: "VETC trừ tiền"},
-				}}, nil
-			}
-
-			a, err := s.Search(t.Context(), plan([]string{listening.SourceOtofun}, "VETC"), listening.Caller{Web: web})
-			require.NoError(t, err)
-			assert.Equal(t, listening.CodeRateLimited, coverageOf(t, a, listening.SourceOtofun).Code, host)
-
-			c.Advance(30 * time.Minute)
-		}
-
-		mu.Lock()
-		assert.Equal(t, 1, robots, "%v: the new host is asked once in its rest", order)
-		mu.Unlock()
-	}
-}
-
-// P1-2: a robots.txt 429 whose Retry-After is a week, as a date or in seconds, keeps that week (RFC 9110 §10.2.3).
-func TestRoundThreeRobotsLongRetryAfter(t *testing.T) {
-	t.Parallel()
-
-	for _, after := range []string{start.AddDate(0, 0, 7).UTC().Format(http.TimeFormat), "604800"} {
-		forum, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/robots.txt" {
-				w.Header().Set("Retry-After", after)
-				w.WriteHeader(http.StatusTooManyRequests)
-
-				return
-			}
-
-			_, _ = io.WriteString(w, "thread")
-		})
-
-		web := func(context.Context, string, int) (websearch.Answer, error) {
-			return websearch.Answer{Provider: "duckduckgo", Results: []websearch.Result{
-				{Title: "VETC", URL: base + "/threads/vetc.1971431/", Snippet: "VETC trừ tiền"},
-			}}, nil
-		}
-
-		c := newClock()
-		s := listening.New(listening.Config{
-			Platforms: listening.Sources(listening.Endpoints{ForumURLs: map[string]string{listening.SourceOtofun: base}},
-				http.DefaultClient),
-			Now: c.Now, Sleep: noSleep,
-		})
-		p := plan([]string{listening.SourceOtofun}, "VETC")
-
-		a, err := s.Search(t.Context(), p, listening.Caller{Web: web})
-		require.NoError(t, err)
-		assert.Equal(t, start.AddDate(0, 0, 7).UTC().Format(time.RFC3339),
-			coverageOf(t, a, listening.SourceOtofun).Streams[0].Tried[0].Until, after)
-
-		c.Advance(90 * time.Minute)
-
-		_, err = s.Search(t.Context(), p, listening.Caller{Web: web})
-		require.NoError(t, err)
-		assert.Equal(t, 1, requestsTo(forum, "/robots.txt"), after)
-	}
-}
 
 // P2: yt-dlp that prints one video's metadata, then fails 429 on the next, has met the block: the search keeps the
 // video, reads no captions or comments, asks no recent uploads, and the backend rests (last30days

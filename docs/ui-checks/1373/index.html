@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Social listening sources with their marks and names (issue #1373)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 110rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+    @media (max-width: 64rem) { .screens { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Settings → Gateway → Social listening: marks, names and descriptions; no forum sources (issue #1373)</h1>
+    <p>Taken by <code>web/tests/listening.spec.ts</code> against a fake client API, desktop (Desktop Chrome) and phone (Pixel 7), light and dark (<code>UI_CHECK</code>, <code>UI_THEME</code>). The first scenario lists every source the control plane registers, read from <code>web/src/features/listening/sources.json</code>, which a Go test keeps equal to the registry, with their real names and descriptions; the states and counts are made up. Voz, Tinhte and Otofun have no cards: their threads come through the web. LinkedIn, Techmeme, Toutiao and Douyin wear a neutral icon: Simple Icons 16.39.0 has no mark of theirs. Facebook wears one too: Meta's guidelines ask for a white f on its blue circle and forbid the name Facebook beside the logo (review round 1 of PR #1388).</p>
+
+    <section>
+      <h2>Every registered source, each with its mark, its name and what it adds (the whole page)</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-every-source-desktop.png" alt="Every registered source, each with its mark, its name and what it adds (the whole page), desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-every-source-phone.png" alt="Every registered source, each with its mark, its name and what it adds (the whole page), phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-every-source-desktop.png" alt="Every registered source, each with its mark, its name and what it adds (the whole page), desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-every-source-phone.png" alt="Every registered source, each with its mark, its name and what it adds (the whole page), phone, dark">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>The page's own scenario: the web, Reddit broken, YouTube unverified, a made-up Muse card off</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-grid-desktop.png" alt="The page's own scenario: the web, Reddit broken, YouTube unverified, a made-up Muse card off, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-grid-phone.png" alt="The page's own scenario: the web, Reddit broken, YouTube unverified, a made-up Muse card off, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-grid-desktop.png" alt="The page's own scenario: the web, Reddit broken, YouTube unverified, a made-up Muse card off, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-grid-phone.png" alt="The page's own scenario: the web, Reddit broken, YouTube unverified, a made-up Muse card off, phone, dark">
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
