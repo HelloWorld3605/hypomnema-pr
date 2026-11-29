@@ -176,20 +176,17 @@ func (a *account) download(ctx context.Context, job mediaJob) (messaging.Media, 
 	limit := capOf(row.mediaType)
 	if row.size > limit {
 		why := tooLargeError{limit: limit}.Error()
-		_ = a.svc.mirror.keptMedia(ctx, job.account, job.chat, job.id, "", why, "")
+		_ = a.svc.mirror.failedMedia(ctx, job, row, why)
 
 		return out, fmt.Errorf("zalo: the file of message %s is %s", job.id, why)
 	}
 
-	data, contentType, err := a.svc.fetch(ctx, jpgURL(row.url), limit)
+	data, contentType, err := a.svc.fetchWithRetry(ctx, jpgURL(row.url), limit)
 	if err != nil {
-		var (
-			gone  goneError
-			large tooLargeError
-		)
-		if errors.As(err, &gone) || errors.As(err, &large) {
-			// Zalo no longer serves it: said once, not tried again.
-			_ = a.svc.mirror.keptMedia(ctx, job.account, job.chat, job.id, "", err.Error(), "")
+		if ctx.Err() == nil {
+			if why := mediaFailureReason(err); why != "" {
+				_ = a.svc.mirror.failedMedia(ctx, job, row, why)
+			}
 		}
 
 		return out, fmt.Errorf("zalo: downloading the file of message %s: %w", job.id, err)
@@ -210,7 +207,7 @@ func (a *account) download(ctx context.Context, job mediaJob) (messaging.Media, 
 		return out, err
 	}
 
-	if err := a.svc.mirror.keptMedia(ctx, job.account, job.chat, job.id, path, "", out.MimeType); err != nil {
+	if err := a.svc.mirror.keptMedia(ctx, job, path, out.MimeType); err != nil {
 		return out, err
 	}
 
@@ -276,6 +273,59 @@ type goneError struct{ status int }
 
 func (e goneError) Error() string { return fmt.Sprintf("Zalo no longer has it (HTTP %d)", e.status) }
 
+type httpStatusError int
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e) }
+
+func (e httpStatusError) serverError() bool { return e >= 500 && e < 600 }
+
+// fetchWithRetry follows Hermes's two increasing waits within the caller's download deadline.
+func (s *Service) fetchWithRetry(ctx context.Context, url string, limit int64) ([]byte, string, error) {
+	data, contentType, err := s.fetch(ctx, url, limit)
+	for _, delay := range [...]time.Duration{1500 * time.Millisecond, 3 * time.Second} {
+		if !retryableMediaError(err) {
+			break
+		}
+		if !sleep(ctx, delay) || ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+
+		data, contentType, err = s.fetch(ctx, url, limit)
+	}
+
+	return data, contentType, err
+}
+
+func retryableMediaError(err error) bool {
+	if status, ok := errors.AsType[httpStatusError](err); ok {
+		return status == http.StatusTooManyRequests || status.serverError()
+	}
+	if dns, ok := errors.AsType[*net.DNSError](err); ok {
+		return !dns.IsNotFound && dns.IsTimeout
+	}
+
+	timeout, ok := errors.AsType[net.Error](err)
+
+	return ok && timeout.Timeout()
+}
+
+// mediaFailureReason is the reason to leave a message out of the next backfill.
+func mediaFailureReason(err error) string {
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
+		return dns.Error()
+	}
+	if status, ok := errors.AsType[httpStatusError](err); ok && status.serverError() {
+		return status.Error()
+	}
+	_, gone := errors.AsType[goneError](err)
+	_, large := errors.AsType[tooLargeError](err)
+	if gone || large {
+		return err.Error()
+	}
+
+	return ""
+}
+
 // fetch reads a file of Zalo's CDN, at most limit bytes, and answers its type.
 func (s *Service) fetch(ctx context.Context, url string, limit int64) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -298,7 +348,7 @@ func (s *Service) fetch(ctx context.Context, url string, limit int64) ([]byte, s
 		resp.StatusCode == http.StatusGone:
 		return nil, "", goneError{status: resp.StatusCode}
 	case resp.StatusCode != http.StatusOK:
-		return nil, "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, "", httpStatusError(resp.StatusCode)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))

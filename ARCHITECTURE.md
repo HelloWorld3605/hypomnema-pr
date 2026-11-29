@@ -3490,9 +3490,13 @@ flowchart LR
       the past (Zalo's CDN links expire), by four workers, a plain GET of at most 20 MiB for an image and 50 MiB
       for another file (zaloclaw's caps, [issue #743](https://github.com/kl3inIT/hypomnema/issues/743)) that dials
       only public addresses, redirects included (the browser's egress policy, `egress.Public`: a link is its
-      sender's), into `zalo-media/<account>/<chat>/` beside `zalo.db`, private; one the CDN no longer has (403, 404,
-      410) or one over its cap is said once. An image Zalo's phone sent as JPEG XL (`…/jxl/…/<id>.jxl`), which
-      models cannot read, is fetched as the JPG copy the CDN keeps (`/jpg/`, `.jpg`, without `jxlstatus`), as
+      sender's), into `zalo-media/<account>/<chat>/` beside `zalo.db`, private. A job retries HTTP 429, 5xx or a
+      timeout after 1.5 s and 3 s within its 5-minute limit, following Hermes. An unknown host, a final 5xx, a 403,
+      404 or 410, or a file over its cap is recorded in `media_error` and skipped on reconnect. Asking for that file
+      directly still tries the link and clears the reason on success
+      ([issue #1372](https://github.com/kl3inIT/hypomnema/issues/1372)). An image Zalo's phone sent as JPEG XL
+      (`…/jxl/…/<id>.jxl`), which models cannot read, is fetched as the JPG copy the CDN keeps
+      (`/jpg/`, `.jpg`, without `jxlstatus`), as
       deplao-builder and Zalo PC do, and one kept as JPEG XL before is fetched again when it is next opened
       ([issue #761](https://github.com/kl3inIT/hypomnema/issues/761)). `…/media` answers one; disconnecting
       removes them.

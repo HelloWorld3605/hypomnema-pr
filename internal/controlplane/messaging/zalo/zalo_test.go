@@ -697,7 +697,7 @@ func TestAJPEGXLImageIsKeptAsItsJPGCopy(t *testing.T) {
 	// An image kept as JPEG XL before this fix.
 	old := filepath.Join(t.TempDir(), "old.jfif")
 	require.NoError(t, os.WriteFile(old, []byte{0xFF, 0x0A, 'j', 'x', 'l'}, 0o600))
-	require.NoError(t, svc.mirror.keptMedia(ctx, "100", "u9", "old", old, "", "image/jpeg"))
+	require.NoError(t, svc.mirror.keptMedia(ctx, mediaJob{account: "100", chat: "u9", id: "old"}, old, "image/jpeg"))
 
 	got, err = acc.Media(ctx, "u9", "old")
 	require.NoError(t, err)
