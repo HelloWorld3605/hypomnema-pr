@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -250,4 +251,23 @@ func TestAdoptResumesAnInterruptedMoveBeforeThawing(t *testing.T) {
 	assert.Equal(t, scopeDir, dir)
 	assert.False(t, f.frozen[scopeDir])
 	assert.NotContains(t, f.calls, "start", "the existing scope is reused")
+}
+
+// Scenario (PR #1404 review round 1): the shim is in another Dispatch's scope in the slice, as a worker running the
+// tests in its own scope is. Adoption makes this Dispatch's scope and never freezes or fills the other one.
+func TestAdoptLeavesAnotherDispatchsScopeAlone(t *testing.T) {
+	t.Parallel()
+
+	other := strings.Replace(scopeDir, "dsp_1", "dsp_OTHER", 1)
+	f := &fakeCgroups{in: map[int]string{100: other, 101: daemonDir}, frozen: map[string]bool{}}
+
+	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
+	dir, err := l.adopt(t.Context(), f.ops(), "dsp_1", 0, f.tree)
+	require.NoError(t, err)
+	assert.Equal(t, scopeDir, dir)
+	assert.Equal(t, "start", f.calls[0], "this Dispatch's scope is made")
+	assert.NotContains(t, f.frozen, other, "the other scope is never frozen")
+	for pid, in := range f.in {
+		assert.Equal(t, scopeDir, in, "process %d", pid)
+	}
 }
