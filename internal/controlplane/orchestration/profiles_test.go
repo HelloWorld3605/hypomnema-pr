@@ -1,8 +1,10 @@
 package orchestration
 
 import (
+	"database/sql"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -142,20 +144,15 @@ func TestATaskIsCheckedAgainstItsProfile(t *testing.T) {
 // offered, the YAML lists no short name, opus is no gateway model, the other
 // model is served from the full Fable and the key keeps only what is left. The
 // way back offers the seeded short names again.
+//
+// The way back is testClaudeShortNamesGoBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationRemovesClaudesShortNames(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 69)
-
-	_, err := db.ExecContext(ctx, `
-		INSERT INTO gateway_models (name, capability, source, created_at, updated_at)
-		VALUES ('opus', 'chat', 'name: opus', 1, 1), ('top', 'chat', 'name: top', 1, 1);
-		INSERT INTO gateway_model_targets (model, position, provider, upstream_model)
-		VALUES ('opus', 0, 'claude-subscription', 'opus'), ('top', 0, 'claude-subscription', 'fable');
-		INSERT INTO gateway_keys (id, name, key_hash, models, created_at)
-		VALUES ('gk_1', 'pi', 'h', '["opus","top"]', 1);`)
-	require.NoError(t, err)
+	db, _ := databaseAt(t, 69)
+	seedClaudeShortNames(t, db)
 
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
@@ -179,15 +176,40 @@ func TestMigrationRemovesClaudesShortNames(t *testing.T) {
 	var allowed string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT models FROM gateway_keys WHERE id = 'gk_1'`).Scan(&allowed))
 	assert.JSONEq(t, `["top"]`, allowed)
+}
 
-	_, err = p.DownTo(ctx, 69)
+// testClaudeShortNamesGoBack is TestMigrationRemovesClaudesShortNames' way back, a step of TestMigrationChain at 69:
+// the way back offers the seeded short names again, read as the test read them, through the store.
+func testClaudeShortNamesGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedClaudeShortNames(t, db)
+	upOne(t, p, 70)
+
+	_, err := p.DownTo(ctx, 69)
 	require.NoError(t, err)
 
-	claude, err = s.Profiles().GetProvider(ctx, "claude-subscription")
+	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_1" })
+
+	claude, err := s.Profiles().GetProvider(ctx, "claude-subscription")
 	require.NoError(t, err)
 	assert.Subset(t, claude.Models, []string{"opus", "sonnet", "haiku", "fable"})
 	assert.Contains(t, claude.Source,
 		"models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, opus, sonnet, haiku]\n")
+}
+
+// seedClaudeShortNames writes, at version 69, the gateway model opus, a model served from fable and a key that may
+// use both.
+func seedClaudeShortNames(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	_, err := db.ExecContext(t.Context(), `
+		INSERT INTO gateway_models (name, capability, source, created_at, updated_at)
+		VALUES ('opus', 'chat', 'name: opus', 1, 1), ('top', 'chat', 'name: top', 1, 1);
+		INSERT INTO gateway_model_targets (model, position, provider, upstream_model)
+		VALUES ('opus', 0, 'claude-subscription', 'opus'), ('top', 0, 'claude-subscription', 'fable');
+		INSERT INTO gateway_keys (id, name, key_hash, models, created_at)
+		VALUES ('gk_1', 'pi', 'h', '["opus","top"]', 1);`)
+	require.NoError(t, err)
 }
 
 // Scenario (review of PR #1000, round 3): a version from before migration 00123, whose YAML still writes the old
