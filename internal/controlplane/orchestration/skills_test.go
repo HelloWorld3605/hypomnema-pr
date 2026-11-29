@@ -396,7 +396,7 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"integration:superset"}, got.Latest.Requires)
 
-	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "superset", Label: "vmaps", Secret: "s"})
+	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "superset", Label: "vmaps", Secret: "s"}, nil)
 	require.NoError(t, err)
 
 	names := func(skills []nodeproto.Skill) []string {
@@ -475,7 +475,7 @@ func TestAGuideGoesOnlyToAnAgentThatMayUseItsIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"android-device", "pdf", "superset"}, names(given))
 
-	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: "work", Secret: "g"})
+	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: "work", Secret: "g"}, nil)
 	require.NoError(t, err)
 
 	narrow, err := w.s.PutBot(ctx, Bot{
@@ -552,7 +552,7 @@ func TestTheGitLabGuideGoesToABotGivenAnyGitLabHost(t *testing.T) {
 	}
 
 	for _, host := range []string{"git.example.com", "ghe.example.com"} {
-		_, err := w.s.SetConnection(ctx, host, "default", "", "conn-"+host)
+		_, err := w.s.SetConnection(ctx, host, "default", "", "conn-"+host, nil)
 		require.NoError(t, err)
 	}
 

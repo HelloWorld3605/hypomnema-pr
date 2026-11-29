@@ -1420,6 +1420,98 @@
      }
     ]
    }
+  },
+  {
+   "name": "24. a teammate's delivery closes an existing proposal",
+   "from": "issue #1164, approved part; made-up people, chat, messages and work",
+   "chat": {
+    "service": "zalo",
+    "id": "g_lantern",
+    "name": "Xưởng đèn giấy",
+    "kind": "group"
+   },
+   "since": "2026-11-28T04:00:00Z",
+   "items": [
+    {
+     "id": "tdo_lantern_map",
+     "title": "Gửi sơ đồ bàn cho buổi làm đèn giấy",
+     "notes": "Hỏi cả nhóm, chưa ai nhận",
+     "state": "proposed",
+     "source": {
+      "kind": "zalo",
+      "id": "g_lantern",
+      "account": "main",
+      "quote": "Cả nhóm ơi, ai gửi giúp sơ đồ bàn cho buổi làm đèn giấy nhé?",
+      "ref": { "kind": "zalo_message", "ref": "z_map_ask" }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "ID": "z_map_ask",
+     "At": "2026-11-28T03:00:00Z",
+     "SenderName": "Sương",
+     "Text": "Cả nhóm ơi, ai gửi giúp sơ đồ bàn cho buổi làm đèn giấy nhé?"
+    },
+    {
+     "ID": "z_map_delivered",
+     "At": "2026-11-28T04:10:00Z",
+     "SenderName": "Trúc",
+     "Text": "Mình gửi sơ đồ bàn cho buổi làm đèn giấy đây, bản cuối nhé: https://example.com/lantern-table-map.pdf"
+    }
+   ],
+   "expect": {
+    "adds": 0,
+    "done": [
+     { "id": "tdo_lantern_map", "done_by": "person Trúc", "evidence": "z_map_delivered" }
+    ]
+   }
+  },
+  {
+   "name": "25. a thank-you with no delivery leaves the item proposed",
+   "from": "issue #1164, approved part; made-up people, chat, messages and work",
+   "chat": {
+    "service": "zalo",
+    "id": "g_puppet",
+    "name": "Nhóm múa rối",
+    "kind": "group"
+   },
+   "since": "2026-11-28T04:00:00Z",
+   "items": [
+    {
+     "id": "tdo_puppet_schedule",
+     "title": "Gửi lịch tập múa rối tuần sau",
+     "notes": "Hỏi cả nhóm, chưa ai nhận",
+     "state": "proposed",
+     "source": {
+      "kind": "zalo",
+      "id": "g_puppet",
+      "account": "main",
+      "quote": "Cả nhóm ơi, ai gửi giúp lịch tập múa rối tuần sau nhé?",
+      "ref": { "kind": "zalo_message", "ref": "z_schedule_ask" }
+     }
+    }
+   ],
+   "messages": [
+    {
+     "ID": "z_schedule_ask",
+     "At": "2026-11-28T03:00:00Z",
+     "SenderName": "Thư",
+     "Text": "Cả nhóm ơi, ai gửi giúp lịch tập múa rối tuần sau nhé?"
+    },
+    {
+     "ID": "z_schedule_thanks",
+     "At": "2026-11-28T04:12:00Z",
+     "SenderName": "Yến",
+     "Text": "Cảm ơn chị Thư đã nhắc cả nhóm nhé!"
+    }
+   ],
+   "expect": {
+    "adds": 0,
+    "final": [
+     { "id": "tdo_puppet_schedule", "state": "proposed" }
+    ]
+   }
   }
  ]
 }

@@ -295,7 +295,13 @@
   --chat-content-max-width: 100%;
 }
 
-/* Notice details and tool actions can start below 4.5:1. Keep their plain surface when art is visible. */
+/* Adapted from OpenClaw's session-background.css (MIT). See web/THIRD_PARTY_NOTICES.md. */
+.chat-background-surface:has(> img[data-chat-background][data-loaded]) {
+  --muted-foreground: color-mix(in srgb, var(--foreground) 88%, var(--background));
+  --secondary-label: var(--muted-foreground);
+}
+
+/* Keep a plain surface under status colours and actions outside the photo contrast palette. */
 .chat-background-surface:has(> img[data-chat-background][data-loaded]) .chat-plain-surface {
   background-color: var(--background);
 }

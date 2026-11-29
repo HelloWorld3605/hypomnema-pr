@@ -75,7 +75,7 @@ func newWorldAt(t *testing.T, clock platform.Clock) *world {
 func newWorldOn(t *testing.T, clock platform.Clock, writeTimeout time.Duration, more func(*agentapi.Server)) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -85,7 +85,7 @@ func newWorldOn(t *testing.T, clock platform.Clock, writeTimeout time.Duration, 
 	for _, label := range []string{"work", "personal"} {
 		_, err := w.svc.SaveServiceConnection(t.Context(), orchestration.Connection{
 			Integration: "notion", Label: label, Account: label + "@example.com", Secret: "conn-notion-" + label,
-		})
+		}, nil)
 		require.NoError(t, err)
 	}
 
@@ -394,7 +394,7 @@ func TestEachLarkAccountIsListedWithItsOwnApp(t *testing.T) {
 	//nolint:gosec // G101: the name of a vault secret, not a credential
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "work", Account: "Hypomnema", Secret: "conn-lark-work", AppID: "cli_work",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, agenttool.ConnectionList{
@@ -404,7 +404,7 @@ func TestEachLarkAccountIsListedWithItsOwnApp(t *testing.T) {
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "report", Account: "Superset Report", Secret: "conn-lark-report",
 		AppID: "cli_report",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	assert.ElementsMatch(t, []agenttool.Connection{
@@ -435,7 +435,7 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 			AppLabel: "work",
 		},
 	} {
-		_, err := w.svc.SaveServiceConnection(ctx, c)
+		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, "lark", c.Label, true)
 		require.NoError(t, err)
@@ -560,13 +560,13 @@ func TestGlabIsToldTheAccountsOfEveryGitLabHost(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, host := range []string{"git.example.com", "gitlab.com", "ghe.example.com"} {
-		_, err := w.svc.SetConnection(ctx, host, "default", "", "conn-"+host)
+		_, err := w.svc.SetConnection(ctx, host, "default", "", "conn-"+host, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, host, "default", true)
 		require.NoError(t, err)
 	}
 
-	_, err = w.svc.SetConnection(ctx, "gitlab.com", "other", "", "conn-gitlab-other")
+	_, err = w.svc.SetConnection(ctx, "gitlab.com", "other", "", "conn-gitlab-other", nil)
 	require.NoError(t, err)
 
 	_, pi, err := w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)

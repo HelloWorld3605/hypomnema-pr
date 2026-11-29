@@ -129,7 +129,8 @@ Ask it of each ask, promise or piece of work, in a chat, a mail thread or a meet
    to chase them. It is Done when they deliver it (Closing, below).
 3. **A group ask nobody took.** The ask goes to the group or the team ("team ơi", "anyone", a mail to a list he is
    on) and nobody clearly took it: his proposal, `assignee_kind` `me`, with the note "Hỏi cả nhóm, chưa ai nhận".
-   Never guess who will do it. Once a teammate clearly takes it, it is rule 4: add nothing more, and drop the
+   Never guess who will do it. If a teammate delivers the work, follow Closing. Once a teammate clearly takes it
+   and has yet to deliver, it is rule 4: add nothing more, and drop the
    proposal you added with `inbox_drop`, their message as evidence (`zalo_message`, `whatsapp_message` or
    `lark_message`, with the account, the chat and the message's id) and their words quoted in the `reason`
    ("Việt nhận: 'để em làm'"); the brief tells him. A proposal you did not add only gets the quote with
@@ -168,7 +169,8 @@ answers (1), then apply 2 to 4 and "Does it involve him?". For each conversation
      asker's, else `due_date` `none`; `done_when` "Khi anh gửi …"; his reply is a comment on it (10). When nothing
      was listed, add one item, open, `why_open` `promised`.
    - **Waiting, Asked the group, Nothing owed:** as "Does it involve him?" says.
-4. **Closing.** An item is Done only on the message that delivers it, given as evidence:
+4. **Closing.** Give the message that delivers the work as evidence. Close an existing proposed item directly
+   when you have that evidence, just as for an open item:
    - **By him:** his own later message does what was asked (the answer itself, the file, the report): close the
      item with `inbox_done`, `for_owner`, and his message as evidence (`zalo_sent`, `whatsapp_sent` or `lark_sent`,
      with the account, the chat and the message's id). His answer may be in another chat of the same account where

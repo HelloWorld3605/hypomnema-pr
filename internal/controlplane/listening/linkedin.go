@@ -38,7 +38,8 @@ import (
 //     failure, not a zero-result conclusion");
 //   - one page at a time, 10 seconds apart and 30 more after every five (radar collection-pacing-contract.md:5-9, its
 //     interval for a platform it did not calibrate), and after a challenge, a CAPTCHA or a rate-limit page no read
-//     for 24 hours (AGENTS.md:209-223), the stop kept across restarts (accounts.go).
+//     for 24 hours, the stop kept across restarts (accounts.go). The 24 hours are linkedin-mcp-server's maintainers'
+//     rule for their own live checks of one shared account (AGENTS.md:209-224), not something its server does.
 
 const (
 	linkedInURL = "https://www.linkedin.com"
@@ -51,7 +52,8 @@ const (
 	linkedInPoll    = time.Second
 	linkedInScroll  = 2 * time.Second
 	linkedInScrolls = 15
-	// linkedInStop is how long a rate-limit page stops the account (AGENTS.md:222-223).
+	// linkedInStop is how long a rate-limit page stops the account: linkedin-mcp-server's maintainers stop their live
+	// checks for 24 hours after one (AGENTS.md:223-224), a rule for their tests, not their server's behavior.
 	linkedInStop = 24 * time.Hour
 )
 
@@ -203,7 +205,8 @@ func linkedInRead(ctx context.Context, r Request, page Page) (Result, error) {
 	// A refused request of the page's own, its results' or the next page's a scroll asked for, is LinkedIn throttling
 	// the account: the read is rate limited and the site stopped, the posts read before it kept as a part read, as X's
 	// search keeps the pages read before a failure (x.go search), and an empty state beside it is no clean zero
-	// (review round 2 of PR #1359; linkedin-mcp-server AGENTS.md:222-223 stops on a rate-limit page).
+	// (review round 2 of PR #1359; linkedin-mcp-server's maintainers stop their live checks on a rate-limit page,
+	// AGENTS.md:223-224).
 	if f := linkedInThrottled(ctx, page, r.now()); f != nil {
 		if len(items) == 0 {
 			return Result{}, f
@@ -452,9 +455,10 @@ func linkedInText(text string) string {
 }
 
 // linkedInTime is when a LinkedIn post was made, from its id: its high 41 bits are milliseconds since 1970, as X's
-// snowflake ids hold theirs since X's epoch (x_api.py:138-151). Inferred: no reference reads LinkedIn's ids so, and
-// linkedin-mcp-server leaves a post's date to the page's text (tools/post.py:75-78); a time before LinkedIn's first
-// post (2003) or after now is no date.
+// snowflake ids hold theirs since X's epoch (x_api.py:138-151). No reference reads LinkedIn's ids so, and
+// linkedin-mcp-server leaves a post's date to the page's text (tools/post.py:75-78); it is kept on measured evidence
+// (issue #1383): on 2026-11-29 the ids of five public posts gave, to the second, the datePublished of each post's own
+// public page. A time before LinkedIn's first post (2003) or after now is no date.
 func linkedInTime(id string, now time.Time) (time.Time, bool) {
 	v, err := strconv.ParseUint(id, 10, 63)
 	if err != nil {

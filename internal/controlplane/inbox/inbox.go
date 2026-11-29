@@ -24,6 +24,9 @@ type Config struct {
 	// which the secretary reads (issue #1270).
 	Chats     func(ctx context.Context, integration, label string, limit int) ([]messaging.Chat, error)
 	ChatReads func(ctx context.Context, integration, label string) ([]inboxstore.ChatRead, error)
+	// KeptChat is a chat a Telegram account keeps off its list, one he left, by its id (issue #1360); nil, or false,
+	// when there is none.
+	KeptChat func(ctx context.Context, integration, label, id string) (messaging.Chat, bool, error)
 	// LarkToken and GoogleToken are the access tokens of the owner's Lark and Google Connections, by label.
 	LarkToken   func(ctx context.Context, label string) (string, error)
 	GoogleToken func(ctx context.Context, label string) (string, error)

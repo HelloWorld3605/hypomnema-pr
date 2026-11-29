@@ -119,7 +119,7 @@ func TestGatewayMovesPastUnusableCredentials(t *testing.T) {
 			if kind == "" {
 				kind = vault.KindOAuthTokenSet
 			}
-			db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+			db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = db.Close() })
 			clock, logger := platform.SystemClock{}, slog.New(slog.DiscardHandler)

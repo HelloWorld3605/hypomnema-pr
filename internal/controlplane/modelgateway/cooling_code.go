@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // Why an account rests, in one closed set for every adapter (issue #1305): the references keep such a set beside the
@@ -180,7 +182,9 @@ func classifyFailure(status int, codes []string, text string) CoolingCode {
 	throttleCode := contains("rate_limit") || has(map[string]bool{"too_many_requests": true, "throttlingexception": true})
 
 	switch {
-	case has(contentCodes) || contentText.MatchString(text):
+	case has(contentCodes) || contentText.MatchString(text) || policyrefusal.OfWords(text) != policyrefusal.None:
+		// A refusal for the provider's safety policy reads unknown whatever its status, by its words alone too, so it
+		// moves on to no other account, target or Bot fallback (issue #1413).
 		return CoolingUnknown
 	case status == http.StatusPaymentRequired:
 		return CoolingBilling

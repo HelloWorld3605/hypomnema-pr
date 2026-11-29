@@ -118,7 +118,7 @@ func TestOnlyTheOwnersOwnTurnsRecall(t *testing.T) {
 
 	_, err = svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Secret: "fixture",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	passed, err := svc.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Bot, ID: orchestration.DefaultBotID},

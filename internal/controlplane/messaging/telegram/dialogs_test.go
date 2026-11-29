@@ -19,8 +19,8 @@ import (
 // dialogsPage is a slice of dialogs, each with its latest message, of an account with count dialogs in all.
 func dialogsPage(count int, top map[tg.PeerClass]tg.MessageClass, order ...tg.PeerClass) *tg.MessagesDialogsSlice {
 	res := &tg.MessagesDialogsSlice{Count: count,
-		Users: []tg.UserClass{user(7, "Trung")},
-		Chats: []tg.ChatClass{&tg.Chat{ID: 8, Title: "Team"}, channel(9, "VMAP AI")},
+		Users: []tg.UserClass{user(7, "Mai")},
+		Chats: []tg.ChatClass{&tg.Chat{ID: 8, Title: "Team"}, channel(9, "Platform Team")},
 	}
 
 	for _, p := range order {
@@ -76,12 +76,12 @@ func TestTheConnectionsStartResumesTheListing(t *testing.T) {
 
 	_, err := a.keep(ctx, tg.Entities{}, mustConvert(t, message(trung, 5, "x")))
 	require.NoError(t, err)
-	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Trung")}, nil)))
+	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Mai")}, nil)))
 
 	server.dialogs = []tg.MessagesDialogsClass{&tg.MessagesDialogs{
 		Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: trung, TopMessage: 20}},
 		Messages: []tg.MessageClass{message(trung, 20, "latest")},
-		Users:    []tg.UserClass{user(7, "Trung")},
+		Users:    []tg.UserClass{user(7, "Mai")},
 	}}
 
 	jobs := &background{}
@@ -112,7 +112,7 @@ func TestTheListingTracksEveryChannel(t *testing.T) {
 	page := &tg.MessagesDialogs{
 		Dialogs:  []tg.DialogClass{withPts(group, 50, 20), withPts(left, 7, 30)},
 		Messages: []tg.MessageClass{message(group, 50, "latest"), message(left, 7, "latest")},
-		Chats:    []tg.ChatClass{channel(9, "VMAP AI"), gone},
+		Chats:    []tg.ChatClass{channel(9, "Platform Team"), gone},
 	}
 	server := newFakeTelegram()
 	server.dialogs = []tg.MessagesDialogsClass{page}
@@ -180,7 +180,7 @@ func TestAGapIsFilledFromTheMessageKnownBeforeIt(t *testing.T) {
 		Messages: []tg.MessageClass{message(peer, 13, "x")}})
 	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
 		Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 14, "x")}},
-		Chats:   []tg.ChatClass{channel(9, "VMAP AI")},
+		Chats:   []tg.ChatClass{channel(9, "Platform Team")},
 	}))
 	a.fetchMu.Unlock()
 	jobs.wg.Wait()
@@ -199,7 +199,7 @@ func TestAnInaccessibleChannelLeavesTheList(t *testing.T) {
 
 	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
 		Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(&tg.PeerChannel{ChannelID: 9}, 1, "hi")}},
-		Chats:   []tg.ChatClass{channel(9, "VMAP AI")},
+		Chats:   []tg.ChatClass{channel(9, "Platform Team")},
 	}))
 
 	jobs := &background{}
@@ -221,11 +221,11 @@ func TestAMinChannelDoesNotUndoALeave(t *testing.T) {
 
 	a := testAccount(t)
 	ctx := t.Context()
-	left := channel(9, "VMAP AI")
+	left := channel(9, "Platform Team")
 	left.Left = true
-	minimal := &tg.Channel{ID: 9, Title: "VMAP AI", Megagroup: true, Min: true}
+	minimal := &tg.Channel{ID: 9, Title: "Platform Team", Megagroup: true, Min: true}
 
-	for _, c := range []tg.ChatClass{channel(9, "VMAP AI"), left, minimal} {
+	for _, c := range []tg.ChatClass{channel(9, "Platform Team"), left, minimal} {
 		require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
 			Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(&tg.PeerChannel{ChannelID: 9}, 1, "hi")}},
 			Chats:   []tg.ChatClass{c},
@@ -341,11 +341,11 @@ func TestACatchUpThatFailsKeepsItsAnchor(t *testing.T) {
 	page := &tg.MessagesDialogs{
 		Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: trung, TopMessage: 14}},
 		Messages: []tg.MessageClass{message(trung, 14, "latest")},
-		Users:    []tg.UserClass{user(7, "Trung")},
+		Users:    []tg.UserClass{user(7, "Mai")},
 	}
 	server.dialogs = []tg.MessagesDialogsClass{page, page}
 
-	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Trung")}, nil)))
+	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Mai")}, nil)))
 	_, err := a.keep(ctx, tg.Entities{}, mustConvert(t, message(trung, 10, "x")))
 	require.NoError(t, err)
 
@@ -440,7 +440,7 @@ func TestALostChannelStaysOffTheListAfterAPendingGap(t *testing.T) {
 
 	require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
 		Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 10, "x")}},
-		Chats:   []tg.ChatClass{channel(9, "VMAP AI")},
+		Chats:   []tg.ChatClass{channel(9, "Platform Team")},
 	}))
 
 	jobs := &background{}
@@ -449,7 +449,7 @@ func TestALostChannelStaysOffTheListAfterAPendingGap(t *testing.T) {
 
 	a.fetchMu.Lock()
 	cfg.OnChannelGap(updates.ChannelGap{ChannelID: 9, AccessHash: 9000, TopMessage: 13,
-		Messages: []tg.MessageClass{message(peer, 13, "x")}, Chats: []tg.ChatClass{channel(9, "VMAP AI")}})
+		Messages: []tg.MessageClass{message(peer, 13, "x")}, Chats: []tg.ChatClass{channel(9, "Platform Team")}})
 	cfg.OnChannelInaccessible(9)
 	a.fetchMu.Unlock()
 	jobs.wg.Wait()
@@ -464,7 +464,7 @@ func oneDialog() *tg.MessagesDialogs {
 	return &tg.MessagesDialogs{
 		Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: trung, TopMessage: 20}},
 		Messages: []tg.MessageClass{message(trung, 20, "latest")},
-		Users:    []tg.UserClass{user(7, "Trung")},
+		Users:    []tg.UserClass{user(7, "Mai")},
 	}
 }
 
@@ -509,10 +509,10 @@ func TestADeletionDuringACatchUpIsKept(t *testing.T) {
 	server.dialogs = []tg.MessagesDialogsClass{&tg.MessagesDialogs{
 		Dialogs:  []tg.DialogClass{&tg.Dialog{Peer: trung, TopMessage: 250}},
 		Messages: []tg.MessageClass{message(trung, 250, "latest")},
-		Users:    []tg.UserClass{user(7, "Trung")},
+		Users:    []tg.UserClass{user(7, "Mai")},
 	}}
 
-	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Trung")}, nil)))
+	require.NoError(t, a.keepEntities(ctx, tg.EntitiesFrom([]tg.UserClass{user(7, "Mai")}, nil)))
 	_, err := a.keep(ctx, tg.Entities{}, mustConvert(t, message(trung, 10, "x")))
 	require.NoError(t, err)
 

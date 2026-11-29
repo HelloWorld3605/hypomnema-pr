@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -303,23 +304,68 @@ func (n *navigating) Navigate(ctx context.Context, address string) error {
 
 // In a continued thread the answers already shown are the baseline: the old
 // last answer is not taken for the new one.
+//
+// It runs in a synctest bubble, on its fake clock: on the wall clock a
+// loaded -race runner paused the test past firstToken (80 ms) before the
+// fake's next read showed the new answer (#1431). The page pauses for 100 ms
+// of wall time on the wait's first read, which the fake clock does not count.
 func TestAnOldAnswerInAContinuedThreadIsNotTheNewOne(t *testing.T) {
 	t.Parallel()
 
-	m := site()
-	m.path = "/thread/" + aThread
-	m.before = chat{Count: 2, Last: "the old answer"}
-	m.after = []chat{
-		{Count: 2, Last: "the old answer"}, {Count: 2, Last: "the old answer", Busy: true},
-		{Count: 3, Last: "The new", Busy: true}, {Count: 3, Last: "The new answer"},
-	}
-	m.answerText = "The new answer"
-	page := &navigating{fakePage: &fakePage{answer: m.eval}, site: m}
+	pause := runnerPause(t, 100*time.Millisecond)
 
-	a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, deadline())
-	require.NoError(t, err)
-	assert.Equal(t, "The new answer", a.Text)
-	assert.Contains(t, page.took(), "navigate https://muse.ai/thread/"+aThread)
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.path = "/thread/" + aThread
+		m.before = chat{Count: 2, Last: "the old answer"}
+		// The old answer stays at rest past stable (5 ms at a poll of 1 ms) before the new one begins.
+		m.after = slices.Repeat([]chat{{Count: 2, Last: "the old answer"}}, 10)
+		m.after = append(m.after, chat{Count: 2, Last: "the old answer", Busy: true},
+			chat{Count: 3, Last: "The new", Busy: true}, chat{Count: 3, Last: "The new answer"})
+		m.answerText = "The new answer"
+
+		var reads int
+
+		page := &navigating{fakePage: &fakePage{answer: func(script string) (any, error) {
+			// The reads are the baseline's, the send's, then the wait's.
+			if script == chatState {
+				if reads++; reads == 3 {
+					pause()
+				}
+			}
+
+			return m.eval(script)
+		}}, site: m}
+
+		a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, deadline())
+		require.NoError(t, err)
+		assert.Equal(t, "The new answer", a.Text)
+		assert.GreaterOrEqual(t, m.shown, len(m.after), "the wait went on until the new answer ended")
+		assert.Contains(t, page.took(), "navigate https://muse.ai/thread/"+aThread)
+	})
+}
+
+// runnerPause gives a pause of wall time, as a busy machine stops a test's
+// goroutine. Its timer runs outside any synctest bubble, so the bubble's fake
+// clock does not move while it waits.
+func runnerPause(t *testing.T, wall time.Duration) func() {
+	t.Helper()
+
+	start, done := make(chan struct{}), make(chan struct{})
+
+	go func() {
+		select {
+		case <-start:
+			time.Sleep(wall)
+			close(done)
+		case <-t.Context().Done():
+		}
+	}()
+
+	return func() {
+		close(start)
+		<-done
+	}
 }
 
 // A prompt that stays in the composer is sent once more, then fails; it
@@ -489,21 +535,46 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 	assert.Contains(t, err.Error(), "delivery")
 }
 
-// A page that hydrates slowly is waited for.
+// A page that hydrates slowly is waited for; one that never does is not
+// ready, and nothing is sent.
+//
+// It runs in a synctest bubble, on its fake clock: on the wall clock a
+// loaded -race runner paused the test past ready (60 ms) before the page was
+// ready (#1435). The page pauses for 100 ms of wall time on its 2nd and 4th
+// reads, which fall in the two waits (the router's, then the navigation's):
+// on the wall clock both waits run out and the test fails, as the
+// reproduction (de8d8317) showed. The fake clock does not count the pauses.
 func TestSlowHydrationIsWaitedFor(t *testing.T) {
 	t.Parallel()
 
-	m := site()
-	m.readyAfter = 10
+	pauses := map[int]func(){2: runnerPause(t, 100*time.Millisecond), 4: runnerPause(t, 100*time.Millisecond)}
 
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.readyAfter = 10
 
-	m = site()
-	m.readyAfter = 1 << 30
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
-	require.ErrorIs(t, err, ErrPageNotReady)
-	assert.False(t, sent)
+		var reads int
+
+		page := &fakePage{answer: func(script string) (any, error) {
+			if script == pageState {
+				reads++
+				if pause, ok := pauses[reads]; ok {
+					pause()
+				}
+			}
+
+			return m.eval(script)
+		}}
+
+		_, _, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		require.NoError(t, err)
+
+		m = site()
+		m.readyAfter = 1 << 30
+		_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+		require.ErrorIs(t, err, ErrPageNotReady)
+		assert.False(t, sent)
+	})
 }
 
 // The account's check: 401 needs a sign-in, 403 is refused, a session not

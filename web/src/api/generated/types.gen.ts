@@ -170,7 +170,10 @@ export type RunAdoption = {
 
 export type TaskStatus = 'pending' | 'ready' | 'running' | 'blocked' | 'succeeded' | 'failed' | 'canceled';
 
-export type BlockedReason = 'dependency_failed' | 'gate' | 'dispatch_unknown' | 'needs_auth';
+/**
+ * Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
+ */
+export type BlockedReason = 'dependency_failed' | 'gate' | 'dispatch_unknown' | 'needs_auth' | 'policy_refusal';
 
 export type Task = {
   id: string;
@@ -1172,10 +1175,6 @@ export type ListeningSource = {
    */
   checked_at?: string;
   last_success_at?: string;
-  /**
-   * Items real searches read in the last 7 UTC days, before duplicates are removed.
-   */
-  items_this_week: number;
   last_error?: ListeningFailure;
   /**
    * Its backends, in the order a search tries them.
@@ -2020,7 +2019,7 @@ export type IntegrationConnection = {
    */
   key?: string;
   /**
-   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
    */
   chats: boolean;
   /**
@@ -2170,6 +2169,10 @@ export type NewAccountConnection = {
    */
   key?: string;
   access_key_id?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SupersetDashboardSummary = {
@@ -2481,6 +2484,10 @@ export type NewSignIn = {
    * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
    */
   flow?: 'qr' | 'phone';
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SignIn = {
@@ -2551,9 +2558,9 @@ export type NewGitHost = {
 
 export type NewGitHostToken = {
   /**
-   * An access token of the host that can push branches and open pull requests.
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
    */
-  token: string;
+  chats?: boolean;
 };
 
 export type Repo = {
@@ -3661,6 +3668,10 @@ export type GatewayRequest = {
    */
   error?: string;
   cooling_code?: CoolingCode;
+  /**
+   * The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+   */
+  refusal?: 'policy_refusal';
   prompt_tokens: number;
   cached_tokens: number;
   completion_tokens: number;
@@ -6489,11 +6500,26 @@ export type NewAccountConnectionWritable = {
   key?: string;
   access_key_id?: string;
   secret_access_key?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewIntegrationClientWritable = {
   client_id: string;
   client_secret: string;
+};
+
+export type NewGitHostTokenWritable = {
+  /**
+   * An access token of the host that can push branches and open pull requests.
+   */
+  token: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewTokenAccountWritable = {
@@ -8505,7 +8531,7 @@ export type DeleteGitHostConnectionResponses = {
 export type DeleteGitHostConnectionResponse = DeleteGitHostConnectionResponses[keyof DeleteGitHostConnectionResponses];
 
 export type PutGitHostConnectionData = {
-  body: NewGitHostToken;
+  body: NewGitHostTokenWritable;
   path: {
     host: string;
     label: string;
@@ -10286,6 +10312,33 @@ export type RedeemAccountLimitResetResponses = {
 };
 
 export type RedeemAccountLimitResetResponse = RedeemAccountLimitResetResponses[keyof RedeemAccountLimitResetResponses];
+
+export type EndAccountUsageLimitData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/limits/back';
+};
+
+export type EndAccountUsageLimitErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EndAccountUsageLimitError = EndAccountUsageLimitErrors[keyof EndAccountUsageLimitErrors];
+
+export type EndAccountUsageLimitResponses = {
+  /**
+   * The account, in use again.
+   */
+  200: Account;
+};
+
+export type EndAccountUsageLimitResponse = EndAccountUsageLimitResponses[keyof EndAccountUsageLimitResponses];
 
 export type ListGatewayModelsData = {
   body?: never;

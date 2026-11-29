@@ -663,7 +663,7 @@ func newWorld(t *testing.T) *world {
 
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

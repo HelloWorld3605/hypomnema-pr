@@ -230,7 +230,7 @@ func TestASendForAnItemCarriesItsAttempt(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)
@@ -317,7 +317,7 @@ func TestAReadingRoutineKeepsTheInboxButCannotSend(t *testing.T) {
 	for _, integration := range []string{"zalo", "whatsapp"} {
 		_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 			Integration: integration, Label: "me", Secret: "conn-" + integration + "-me",
-		})
+		}, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, integration, "me", true)
 		require.NoError(t, err)
@@ -603,7 +603,7 @@ func TestASourceNamedByTheAccountsIDKeepsItsLabel(t *testing.T) {
 		{Integration: "zalo", Label: "work", Account: "Đạt VTII"},
 	} {
 		c.Secret = "conn-" + c.Integration + "-" + c.Label
-		_, err := w.svc.SaveServiceConnection(ctx, c)
+		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, c.Integration, c.Label, true)
 		require.NoError(t, err)
@@ -643,7 +643,7 @@ func TestASourceNamedByTheAccountsIDKeepsItsLabel(t *testing.T) {
 	// With no matching account or session ID, the phone number is not a label.
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "main", Account: "+84911111111", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 	delete(w.whatsapp.ids, "whatsapp:main")
 

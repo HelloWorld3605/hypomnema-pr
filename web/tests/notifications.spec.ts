@@ -137,6 +137,44 @@ test("the owner turns notifications on here, tests and removes the device", asyn
   ])
 })
 
+for (const state of ["blocked", "unsupported"] as const) {
+  test(`This device has no empty content area when notifications are ${state}`, async ({
+    page,
+  }) => {
+    await page.addInitScript(
+      state === "blocked"
+        ? `${stubPush}
+Object.defineProperty(Notification, "permission", { value: "denied" })`
+        : "delete window.PushManager",
+    )
+    await fakeServer(page)
+    await page.goto("/settings/general")
+
+    await expect(card(page)).toContainText(
+      state === "blocked" ? "Notifications are blocked" : "This browser cannot show notifications.",
+    )
+    await expect(card(page).locator("[data-slot=card-content]")).toHaveCount(0)
+  })
+}
+
+test("This device still shows the error after notification permission is denied", async ({
+  page,
+}) => {
+  await page.addInitScript(`${stubPush}
+    Notification.requestPermission = async () => {
+      Object.defineProperty(Notification, "permission", { value: "denied" })
+      return "denied"
+    }
+  `)
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  await card(page).getByRole("button", { name: "Turn on notifications" }).click()
+
+  await expect(card(page)).toContainText("Notifications are blocked")
+  await expect(card(page).getByRole("alert")).toBeVisible()
+  await expect(card(page).getByRole("button", { name: "Turn on notifications" })).toHaveCount(0)
+})
+
 // pushTo hands the page's real service worker (web/public/sw.js) a push for a page, as the browser does when one
 // arrives, and returns the titles it showed with the page a click opens. Showing is recorded instead of drawn.
 async function pushTo(page: Page, path: string, title: string) {

@@ -13,6 +13,7 @@ import {
   subscriptionsOf,
   tryDue,
   until,
+  usageLimitRest,
 } from "./models-state"
 
 const now = new Date("2026-11-12T10:00:00Z").getTime()
@@ -240,5 +241,17 @@ describe("a provider's row (issue #1401)", () => {
     expect(credentialLine([account("work")])).toBe("work")
     expect(credentialLine([account("work"), account("spare")])).toBe("2 accounts")
     expect(credentialLine([])).toBeUndefined()
+  })
+})
+
+describe("an account the owner may use again now", () => {
+  it("is one in use that rests on a used-up limit", () => {
+    const rests = { cooling_until: later, cooling_code: "usage_limit" } as const
+    expect(usageLimitRest(account("a", rests), now)).toBe(true)
+    expect(usageLimitRest(account("a", { ...rests, cooling_until: earlier }), now)).toBe(false)
+    expect(usageLimitRest(account("a", { ...rests, status: "disabled" }), now)).toBe(false)
+    for (const code of ["rate_limit", "billing", "auth", "overloaded", "unknown"] as const) {
+      expect(usageLimitRest(account("a", { ...rests, cooling_code: code }), now)).toBe(false)
+    }
   })
 })

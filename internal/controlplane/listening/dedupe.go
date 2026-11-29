@@ -65,9 +65,10 @@ func Dedupe(items []Item) []Item {
 	return out
 }
 
-// identity is the address duplicates share: a Reddit thread's key or the normalized address.
+// identity is the address duplicates share: a Reddit thread's key or the normalized address; none for an item whose
+// address is its parent's, a TikTok comment, which its native id alone tells apart (issue #1383).
 func identity(it Item) string {
-	if it.URL == "" {
+	if it.URL == "" || it.parentsURL {
 		return ""
 	}
 
@@ -116,6 +117,12 @@ func merge(kept, later Item) Item {
 	}
 
 	kept.Direct = kept.Direct || later.Direct
+
+	// A Reddit thread's engagement is pending only while every Reddit copy of it is (last30days
+	// rerank._engagement_pending, lib/rerank.py:1228-1232).
+	if kept.Source == SourceReddit && later.Source == SourceReddit {
+		kept.scorePending = kept.scorePending && later.scorePending
+	}
 
 	if len(later.body) > len(kept.body) {
 		kept.body = later.body

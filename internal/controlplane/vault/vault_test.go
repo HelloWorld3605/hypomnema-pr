@@ -27,7 +27,7 @@ func (fixedClock) Now() time.Time { return time.Date(2026, 11, 10, 9, 0, 0, 0, t
 func newDB(t *testing.T) *sql.DB {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

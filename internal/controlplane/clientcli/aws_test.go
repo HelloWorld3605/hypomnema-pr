@@ -35,7 +35,7 @@ func TestTheOwnerConnectsAnAWSRoleWithTheConsolesKeyFile(t *testing.T) {
 
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -78,11 +78,23 @@ func TestTheOwnerConnectsAnAWSRoleWithTheConsolesKeyFile(t *testing.T) {
 	out, err := w.cmd(t, "integrations", "connect", "aws", "--label", "main-read", "--role", testRole,
 		"--key", "main", "--key-file", file)
 	require.NoError(t, err, out)
-	assert.Equal(t, "aws:main-read is the role "+testRole+" of account 123456789012, assumed with key main\n", out)
+	assert.Equal(t, "aws:main-read is the role "+testRole+" of account 123456789012, assumed with key main\n"+
+		"off for chats; turn it on with `hypomnema integrations chats aws:main-read on`\n", out,
+		"a role starts off for chats (issue #1412)")
+
+	_, err = w.cmd(t, "integrations", "connect", "aws", "--label", "main-machines", "--role",
+		"arn:aws:iam::123456789012:role/hypomnema/machines", "--chats", "yes")
+	require.ErrorContains(t, err, "--chats is on or off")
 
 	out, err = w.cmd(t, "integrations", "connect", "aws", "--label", "main-machines", "--role",
-		"arn:aws:iam::123456789012:role/hypomnema/machines")
+		"arn:aws:iam::123456789012:role/hypomnema/machines", "--chats", "on")
 	require.NoError(t, err, out)
+	assert.Contains(t, out, "\non for chats: coordinator; a Bot with a list of Connections also needs it on that list\n",
+		"switched on while connecting, it names the Bots with no limit")
+
+	machines, err := svc.ConnectionOf(ctx, integration.AWSID, "main-machines")
+	require.NoError(t, err)
+	assert.True(t, machines.Chats)
 
 	out, err = w.cmd(t, "integrations", "list")
 	require.NoError(t, err)

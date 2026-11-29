@@ -134,8 +134,12 @@ RACE_PACKAGES ?= ./...
 
 # -race also turns on checkptr in every package. In modernc.org/sqlite, C translated to Go, it took a third of a
 # race run's time and checks code that is not ours, so it is off there only (issue #517).
+# modernc.org/sqlite/lib, SQLite's engine translated from C, is also built without race instrumentation, as Gitea's
+# Makefile does (issue #1427). Race no longer sees races inside that package, its own locks and atomics included;
+# our code, the driver (modernc.org/sqlite) and the other modernc packages stay instrumented. Go applies only the
+# last -gcflags pattern a package matches, so the lib's pattern comes last and repeats checkptr=0.
 race: ## Unit tests with the race detector (needs cgo)
-	CGO_ENABLED=1 $(GO) test -race -count=1 -gcflags='modernc.org/...=-d=checkptr=0' $(RACE_PACKAGES)
+	CGO_ENABLED=1 $(GO) test -race -count=1 -gcflags='modernc.org/...=-d=checkptr=0' -gcflags='modernc.org/sqlite/lib=-d=checkptr=0 -race=false' $(RACE_PACKAGES)
 
 govulncheck: ## Known vulnerabilities in what the code calls
 	$(GOVULNCHECK) ./...

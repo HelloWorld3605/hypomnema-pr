@@ -65,7 +65,7 @@ func redditOnly(t *testing.T, c *clock, redditURL, arcticURL string) *listening.
 
 	return listening.New(listening.Config{
 		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL, ArcticURL: arcticURL},
-			http.DefaultClient),
+			siteClient),
 		Now: c.Now, Sleep: noSleep,
 	})
 }
@@ -197,7 +197,7 @@ func TestReviewWebCallsDoNotOverlapOnARoute(t *testing.T) {
 	_, arcticURL := archiveOf(t, nil)
 	s := listening.New(listening.Config{
 		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL, ArcticURL: arcticURL},
-			http.DefaultClient),
+			siteClient),
 		Sleep: noSleep,
 	})
 	search := func(ctx context.Context, q string, limit int) (websearch.Answer, error) {
@@ -290,7 +290,7 @@ func TestReviewWebRateLimitCode(t *testing.T) {
 	t.Parallel()
 
 	c := newClock()
-	s := listening.New(listening.Config{Platforms: listening.Sources(listening.Endpoints{}, http.DefaultClient),
+	s := listening.New(listening.Config{Platforms: listening.Sources(listening.Endpoints{}, siteClient),
 		Now: c.Now, Sleep: noSleep})
 
 	limited := func(context.Context, string, int) (websearch.Answer, error) {
@@ -464,7 +464,7 @@ func TestRoundTwoListeningUsesKeylessRoutesOnly(t *testing.T) {
 	_, arcticURL := archiveOf(t, nil)
 	s := listening.New(listening.Config{
 		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL, ArcticURL: arcticURL},
-			http.DefaultClient),
+			siteClient),
 		Sleep: noSleep,
 	})
 

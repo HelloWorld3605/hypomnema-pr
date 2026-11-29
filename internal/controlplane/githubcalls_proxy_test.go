@@ -47,7 +47,7 @@ func (w *appWorld) ghIn(chat string) *botGitHub {
 	ctx := w.t.Context()
 	logger := slog.New(slog.DiscardHandler)
 
-	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default")
+	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default", nil)
 	require.NoError(w.t, err)
 	_, err = w.svc.SetConnectionChats(ctx, serviceproxy.GitHubID, "default", true)
 	require.NoError(w.t, err)

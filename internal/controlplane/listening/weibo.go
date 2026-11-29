@@ -241,8 +241,8 @@ func weiboRead(body []byte, now time.Time) ([]Item, error) {
 	case a.OK == nil:
 		return nil, Fail(CodeBroken, "Weibo's search answered no ok: %s", oneLine(a.Msg))
 	case *a.OK == 0 && len(a.Data.Cards) == 0:
-		// Inferred, no reference reads it: ok 0 with no card and its message is Weibo's answer to a search with no
-		// result; last30days-skill-cn reads any answer but -100 for its cards (weibo.py:191-197).
+		// ok 0 with no card is a search with no result: last30days-skill-cn reads any answer but -100 for its cards and
+		// ends at a page that has none, an empty result, not a failure (weibo.py:193-198).
 		return nil, nil
 	case *a.OK != 1:
 		return nil, Fail(CodeBroken, "Weibo's search answered ok %d: %s", *a.OK, oneLine(a.Msg))

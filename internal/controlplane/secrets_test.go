@@ -13,7 +13,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
@@ -108,7 +107,7 @@ func TestOwnerKeepsAProviderKeyInTheVault(t *testing.T) {
 
 	// What the control plane would send to the provider is the rotated value,
 	// without the line break the file ended with.
-	db, err := sqlite.Open(t.Context(), both.Database)
+	db, err := sqlitetest.Open(t.Context(), both.Database)
 	require.NoError(t, err)
 
 	defer db.Close() //nolint:errcheck // a test's second handle

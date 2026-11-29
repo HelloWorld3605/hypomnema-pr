@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises"
 
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 
 import { openMenu } from "./menu.js"
 import { pasteImage } from "./paste-image.js"
@@ -643,6 +643,10 @@ test("a docked Run opens to its Tasks", async ({ page }) => {
   await open(page)
   await write(page, state(false) + kept(1, { role: "owner", text: "add a /health page" }))
 
+  // Two Runs fold under one row, closed at first (issue #1408).
+  const fold = page.getByRole("button", { name: "2 Runs, 1 failed" })
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await fold.click()
   const docked = page.getByRole("list", { name: "Runs of this chat" })
   const strip = docked.getByRole("button", {
     name: "Add a /health page to the control plane: Failed, 1 of 3 Tasks done",
@@ -770,6 +774,7 @@ test("a completed review leaves the docked Run stalled", async ({ page }) => {
   await open(page)
   await write(page, state(false))
 
+  await page.getByRole("button", { name: "2 Runs, 1 needs you" }).click()
   const docked = page.getByRole("list", { name: "Runs of this chat" })
   await expect(
     docked.getByRole("button", { name: /Stalled after review.*correct.*DIRTY/ }),
@@ -801,6 +806,9 @@ test("Finish asks and finishes the docked Run", async ({ page }) => {
       name: "Add a /health page to the control plane: Ready to finish, 1 of 2 Tasks done",
     }),
   ).toHaveAttribute("aria-expanded", "true")
+  // A single Run has no row over it (issue #1408).
+  await expect(page.getByRole("button", { name: /^\d+ Runs/ })).toHaveCount(0)
+  await shot(page, "chat-dock-single")
 
   await docked.getByRole("button", { name: "Finish Run" }).click()
   const ask = page.getByRole("alertdialog")
@@ -863,6 +871,45 @@ const pendingApproval = (id: string, to: string) => ({
   status: "pending",
   used: false,
   created_at: "2026-11-09T10:00:00Z",
+})
+
+// Scenario: issue #1360. pi asks to send a Telegram message as the owner. Before he answers "Approve for this chat",
+// the answer itself says what it lets through: every later send in this chat with the Bot, to anyone.
+test("approving a send for this chat says it covers any recipient", async ({ page }) => {
+  const work = noWork()
+  work.approvals = [
+    {
+      ...pendingApproval("apr_3", "Minh Anh"),
+      integration: "telegram",
+      label: "main",
+      action: "telegram.send",
+      action_name: "Send a message as you",
+      title: "Send a message as you: Minh Anh",
+      payload: [
+        { label: "To", value: "Minh Anh" },
+        { label: "Text", value: "See you at 3." },
+      ],
+    },
+  ]
+  await fakeServer(
+    page,
+    (text) => ({ status: 201, body: message(9, { role: "owner", text }) }),
+    work,
+  )
+  await open(page)
+  await write(page, state(false))
+  await write(page, kept(1, { role: "owner", text: "Tell Minh Anh I'll be there at 3" }))
+
+  const card = page.getByRole("region", {
+    name: "Approval needed: Send a message as you: Minh Anh",
+  })
+  await card.getByRole("button", { name: "More approval options" }).click()
+  const item = page.getByRole("menuitem", { name: "Approve for this chat" })
+  await expect(item).toHaveAccessibleDescription(
+    "Every later “Send a message as you” in this chat with the Bot runs without asking you, to any recipient, with any content.",
+  )
+  await expect(item).toBeInViewport({ ratio: 1 })
+  await shot(page, "approval-for-this-chat")
 })
 
 // Scenario: pi asks twice to send a mail (issue #465). The owner approves the first for the rest of the chat and
@@ -934,6 +981,250 @@ test("an answered approval stays in the chat as a row", async ({ page }) => {
   await expect(approved).toBeVisible()
   await settled(page)
   await shot(page, "chat-approval-rows")
+})
+
+// The docked Runs fold under one row (issue #1408), after Orca's worker dock: with two Runs or more, a row that
+// counts them ("9 Runs · 1 needs you") heads the list and opens or closes it, the list starts closed, and what
+// waits for an answer stays outside it. UI_THEME picks the theme of the pictures, UI_CHECK keeps them.
+test.describe("docked Runs folded under one row", () => {
+  test.beforeEach(async ({ page }) => {
+    const theme = process.env.UI_THEME
+    if (theme) await page.addInitScript((mode) => localStorage.setItem("theme", mode), theme)
+  })
+
+  const objectives = [
+    "Write the release notes for 0.9",
+    "Translate the settings page",
+    "Review the backup pull request",
+    "Move the backups to the new bucket",
+    "Speed up the search index",
+    "Fix the login redirect on Safari",
+    "Add CSV export to the report",
+    "Clean up old feature flags",
+    "Check the invoice totals",
+  ]
+  const statuses = ["running", "ready", "succeeded", "running", "pending", "running"]
+
+  // Nine Runs of this chat with a Task each: the third's review waits for the owner, the others work or wait.
+  const nine = () =>
+    objectives.map((objective, i) => {
+      const n = i + 1
+      const one = openRun(`run_${n}`, objective, [
+        task(`tsk_${n}`, 1, `Task of ${objective.toLowerCase()}`, statuses[i % statuses.length]),
+      ])
+
+      return n === 3
+        ? {
+            ...one,
+            review_stall: {
+              task_id: "tsk_3",
+              pull_request: "https://github.com/owner/repo/pull/841",
+              verdict: "incorrect",
+              merge_state: "BLOCKED",
+              mergeable: "MERGEABLE",
+              checks: "PASSING",
+              waiting_for_owner: true,
+            },
+          }
+        : one
+    })
+
+  const reply = (text: string) => ({ status: 201, body: message(2, { role: "owner", text }) })
+  const fold = (page: Page) => page.getByRole("button", { name: /^\d+ Runs/ })
+  const list = (page: Page) => page.getByRole("list", { name: "Runs of this chat" })
+  const strips = (page: Page) => list(page).getByRole("listitem", { name: /^Run / })
+
+  // fits says the page does not scroll sideways and the composer is whole on the screen.
+  async function fits(page: Page) {
+    expect(
+      await page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+      ),
+    ).toBe(true)
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeInViewport({ ratio: 1 })
+  }
+
+  for (const background of ["none", "misty-lake"]) {
+    // Scenario: the owner's chat has nine Runs going, one of them waiting for him. Only the row shows, on phone
+    // and desktop; it opens to every strip, the one that needs him first, and closes again, with the keyboard
+    // alone, and the composer stays on the screen.
+    test(`nine docked Runs fold under one row that opens and closes (background ${background})`, async ({
+      page,
+    }, testInfo) => {
+      await fakeServer(page, reply, { runs: nine(), questions: [] })
+      if (background !== "none")
+        await page.route("**/api/v1/me/chat-background", (route) =>
+          route.fulfill({ json: { id: background } }),
+        )
+      await open(page)
+      await write(page, state(false) + kept(1, { role: "owner", text: "how are the Runs doing?" }))
+
+      const row = fold(page)
+      await expect(row).toHaveAccessibleName("9 Runs, 1 needs you")
+      await expect(row).toHaveText("9 Runs · 1 needs you")
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(list(page)).toHaveCount(0)
+      if (testInfo.project.name === "phone")
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await fits(page)
+      const suffix = background === "none" ? "" : "-background"
+      await shot(page, `chat-dock-fold-closed${suffix}`)
+
+      await row.focus()
+      await page.keyboard.press("Enter")
+      await expect(row).toHaveAttribute("aria-expanded", "true")
+      await expect(strips(page)).toHaveCount(9)
+      await expect(strips(page).first()).toHaveAccessibleName("Run Review the backup pull request")
+      await expect(strips(page).nth(1)).toHaveAccessibleName("Run Write the release notes for 0.9")
+      await expect(strips(page).last()).toHaveAccessibleName("Run Check the invoice totals")
+      await fits(page)
+      await row.focus()
+      await shot(page, `chat-dock-fold-open${suffix}`)
+
+      // Each strip still opens and closes as before.
+      const strip = list(page).getByRole("button", { name: /^Translate the settings page: Queued/ })
+      await strip.click()
+      await expect(strip).toHaveAttribute("aria-expanded", "true")
+      await expect(
+        list(page).getByRole("button", { name: /^Open Task Task of translate the settings page/ }),
+      ).toBeVisible()
+      await fits(page)
+
+      await row.focus()
+      await page.keyboard.press("Space")
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(list(page)).toHaveCount(0)
+      await fits(page)
+    })
+  }
+
+  // Scenario: the list is closed while the chat's work moves on. A new Run and a question to the owner change the
+  // row's counts and leave it closed; the question, an Approval and a Connection request wait beside it and are
+  // answered there.
+  test("the closed list counts new Runs and questions, and what waits stays answerable", async ({
+    page,
+  }) => {
+    const work: Work = {
+      runs: [
+        openRun("run_1", objectives[0], [task("tsk_1", 1, "Draft the notes", "running")]),
+        openRun("run_2", objectives[1], [task("tsk_2", 1, "Translate the labels", "ready")]),
+      ],
+      questions: [],
+      approvals: [pendingApproval("apr_1", "sam.carter@example.com")],
+    }
+    const calls = await fakeServer(page, reply, work)
+    let requests = [
+      {
+        id: "cnr_1",
+        bot: chat.bot,
+        chat_id: chat.id,
+        integration: "lark",
+        label: "report",
+        reason: "To read this week's report for the summary you asked for.",
+        state: "pending",
+        created_at: "2026-11-09T10:00:00Z",
+      },
+    ]
+    await page.route("**/api/v1/connection-requests**", (route) => {
+      if (route.request().method() === "POST") {
+        calls.push("decide cnr_1")
+        const decided = { ...requests[0], state: "declined" }
+        requests = []
+
+        return route.fulfill({ json: decided })
+      }
+
+      return route.fulfill({ json: { data: requests } })
+    })
+    await open(page)
+    await write(page, state(false))
+
+    const row = fold(page)
+    await expect(row).toHaveAccessibleName("2 Runs, 1 running")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+
+    work.runs.push(
+      openRun("run_3", objectives[2], [task("tsk_3", 1, "Review the pull request", "running")]),
+    )
+    await write(
+      page,
+      kept(1, {
+        role: "system",
+        kind: "wake",
+        event_seq: 1,
+        text: "Task tsk_3 of run run_3 is running",
+        wake: { run_id: "run_3", event: "task.status", task_id: "tsk_3", status: "running" },
+      }),
+    )
+    await expect(row).toHaveAccessibleName("3 Runs, 2 running")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+
+    work.questions.push({
+      ...asked,
+      id: "qst_9",
+      task_id: "tsk_2",
+      run_id: "run_2",
+      addressed_to: "owner",
+      text: "May I rename the Save button?",
+      options: [{ label: "Yes, rename it" }, { label: "No, keep it", allows_text: true }],
+    })
+    await expect(row).toHaveAccessibleName("3 Runs, 1 needs you")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+    await expect(list(page)).toHaveCount(0)
+
+    const question = page.getByRole("region", { name: "Question: May I rename the Save button?" })
+    const approval = page.getByRole("region", {
+      name: "Approval needed: Send mail: sam.carter@example.com",
+    })
+    const connection = page.getByRole("region", { name: "Connection asked for: lark:report" })
+    await expect(question).toBeVisible()
+    await expect(approval).toBeVisible()
+    await expect(connection).toBeVisible()
+    await row.scrollIntoViewIfNeeded()
+    await shot(page, "chat-dock-fold-question")
+
+    await question.getByRole("button", { name: "Send answer" }).click()
+    await expect.poll(() => calls).toContain("POST /questions/qst_9/answer")
+    await approval.getByRole("button", { name: "Decline" }).click()
+    await expect.poll(() => calls).toContain("decide apr_1 reject")
+    await connection.getByRole("button", { name: "Decline" }).click()
+    await expect.poll(() => calls).toContain("decide cnr_1")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+  })
+
+  // Scenario: a wake-up names the last of nine Runs. Its chip opens the closed list and that Run's strip, and
+  // brings the strip into view; after the owner closed the list again, a second press does the same.
+  test("a wake-up's Run chip opens the closed list and its strip", async ({ page }) => {
+    await fakeServer(page, reply, { runs: nine(), questions: [] })
+    await open(page)
+    await write(
+      page,
+      state(false) +
+        kept(1, {
+          role: "system",
+          kind: "wake",
+          event_seq: 1,
+          text: "Run run_9 is finished",
+          wake: { run_id: "run_9", event: "run.finished", status: "finished" },
+        }),
+    )
+
+    const row = fold(page)
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+    const chip = page.getByRole("log").getByRole("button", { name: /^Show Run/ })
+    const strip = list(page).getByRole("button", { name: /^Check the invoice totals:/ })
+
+    for (let press = 0; press < 2; press++) {
+      await chip.click()
+      await expect(row).toHaveAttribute("aria-expanded", "true")
+      await expect(strip).toHaveAttribute("aria-expanded", "true")
+      await expect(strip).toBeInViewport({ ratio: 1 })
+
+      await row.click()
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(strip).toHaveCount(0)
+    }
+  })
 })
 
 // settled waits for the page's animations and transitions to end, so that a picture shows where things came to rest.
@@ -1577,8 +1868,12 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await fakeServer(page, () => ({ status: 500, body: {} }))
   await page.goto("/settings/general")
   const width = chatWidth(page)
+  await expect(width).toHaveAccessibleDescription(
+    "Set how wide messages and the composer can grow on large screens.",
+  )
   const html = page.locator("html")
   await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
+  await expect(width).not.toContainText("(default)")
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page.evaluate("localStorage.setItem('chat-width', 'unknown')")
@@ -1587,14 +1882,16 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page
-    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radiogroup", { name: "Color mode" })
     .getByRole("radio", { checked: true })
     .focus()
   await page.keyboard.press("Tab")
   await expect(width).toBeFocused()
   await page.keyboard.press("Enter")
   // Base UI can defer focus into the popup until the next animation frame.
-  await expect(page.getByRole("option", { name: "Comfortable", selected: true })).toBeFocused()
+  await expect(
+    page.getByRole("option", { name: "Comfortable (default)", exact: true, selected: true }),
+  ).toBeFocused()
   await page.keyboard.press("End")
   await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
   await page.keyboard.press("Enter")
@@ -1733,8 +2030,8 @@ const backgrounds = [
   ["moonlit-hills", "Moonlit hills"],
 ] as const
 
-async function backgroundServer(page: Page, id = "none") {
-  await fakeServer(page, () => ({ status: 500, body: {} }))
+async function backgroundServer(page: Page, id = "none", work = noWork()) {
+  await fakeServer(page, () => ({ status: 500, body: {} }), work)
   let refuse = false
   let cannotRead = false
   const images = new Set<string>()
@@ -1769,6 +2066,38 @@ async function backgroundServer(page: Page, id = "none") {
 const backgroundPicker = (page: Page) => page.getByRole("radiogroup", { name: "Chat background" })
 const backgroundImage = (page: Page) => page.locator("img[data-chat-background]")
 
+function readChatSecondaryPalette(page: Page) {
+  return page.locator(".chat-background-surface").evaluate((surface) => {
+    const view = surface.ownerDocument.defaultView!
+    const palette = view.getComputedStyle(surface)
+    const root = view.getComputedStyle(surface.ownerDocument.documentElement)
+    const mixed = `color-mix(in srgb, ${palette.getPropertyValue("--foreground")} 88%, ${palette.backgroundColor})`
+    const tokens = ["--muted-foreground", "--secondary-label"]
+    const probe = surface.ownerDocument.createElement("span")
+    probe.hidden = true
+    probe.style.setProperty("forced-color-adjust", "none")
+    surface.append(probe)
+    function resolve(color: string) {
+      probe.style.color = color
+      return view.getComputedStyle(probe).color
+    }
+    try {
+      return {
+        actual: tokens.map((token) => resolve(`var(${token})`)),
+        plain: tokens.map((token) => resolve(root.getPropertyValue(token))),
+        mixed: tokens.map(() => resolve(mixed)),
+      }
+    } finally {
+      probe.remove()
+    }
+  })
+}
+
+async function expectChatSecondaryPalette(page: Page, expected: "plain" | "mixed") {
+  const palette = await readChatSecondaryPalette(page)
+  expect(palette.actual).toEqual(palette[expected])
+}
+
 test("chat background follows the account, is keyboard selectable, and rolls back on failure", async ({
   page,
 }) => {
@@ -1779,6 +2108,7 @@ test("chat background follows the account, is keyboard selectable, and rolls bac
   await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible()
   await expect(backgroundImage(page)).toHaveCount(0)
   expect([...server.images]).toEqual([])
+  await expectChatSecondaryPalette(page, "plain")
 
   await page.goto("/settings/general")
   const picker = backgroundPicker(page)
@@ -1841,14 +2171,25 @@ test("the chat stays plain with unknown or unreadable preferences, and with a br
   await expect(backgroundImage(page)).toHaveCount(0)
   expect([...server.images]).toEqual([])
 
-  await page.route("**/chat-backgrounds/misty-lake.webp", (route) => route.abort())
+  let failImage!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    failImage = resolve
+  })
+  await page.route("**/chat-backgrounds/misty-lake.webp", async (route) => {
+    await blocked
+    await route.abort()
+  })
   await page.goto("/settings/general")
   const lake = backgroundPicker(page).getByRole("radio", { name: "Misty lake" })
   await lake.click()
   await expect(backgroundPicker(page)).toHaveAttribute("aria-busy", "false")
-  await page.goto("/")
-  await expect.poll(() => [...server.images]).toEqual(["/chat-backgrounds/misty-lake.webp"])
+  await page.goto("/", { waitUntil: "domcontentloaded" })
+  await expect(backgroundImage(page)).toHaveCount(1)
+  await expect(backgroundImage(page)).toBeHidden()
+  await expectChatSecondaryPalette(page, "plain")
+  failImage()
   await expect(backgroundImage(page)).toHaveCount(0)
+  await expectChatSecondaryPalette(page, "plain")
   await page.goto("/settings/general")
   await expect(lake).toBeChecked()
   server.cannotRead()
@@ -1886,7 +2227,7 @@ function measureChatBackground(page: Page) {
     host.append(probe);
     const minima = [
       "text-foreground", "text-foreground/90", "text-foreground/80",
-      "text-muted-foreground", "text-secondary-label", "text-info-foreground",
+      "text-muted-foreground", "text-secondary-label", "text-link",
     ].flatMap((className) => {
       probe.className = className;
       const [red, green, blue, alpha] = rgba(getComputedStyle(probe).color);
@@ -1932,16 +2273,23 @@ test("chat background respects display preferences and follows changes to System
   const image = backgroundImage(page)
   await expect(image).toBeVisible()
   const dark = await measureChatBackground(page)
+  const darkPalette = await readChatSecondaryPalette(page)
+  await shot(page, "new-chat-dark")
   await page.emulateMedia({ colorScheme: "light" })
   await expect.poll(async () => (await measureChatBackground(page)).opacity).not.toBe(dark.opacity)
   const light = await measureChatBackground(page)
+  const lightPalette = await readChatSecondaryPalette(page)
+  await shot(page, "new-chat-light")
+  if (process.env.UI_CHECK) console.log("New chat", { dark, light, darkPalette, lightPalette })
+
+  expect.soft(darkPalette.actual).toEqual(darkPalette.mixed)
+  expect.soft(lightPalette.actual).toEqual(lightPalette.mixed)
+  expect.soft(light.opacity).toBeGreaterThan(0.1)
+  expect.soft(dark.opacity).toBeGreaterThanOrEqual(0.216172)
   for (const measured of [dark, light]) {
-    expect(measured.opacity).toBeGreaterThan(0)
     expect(measured.opacity).toBeLessThanOrEqual(0.32)
     expect(measured.minimum).toBeGreaterThanOrEqual(4.5)
   }
-  test.info().annotations.push({ type: "contrast", description: JSON.stringify({ dark, light }) })
-  if (process.env.UI_CHECK) console.log("Chat contrast", { dark, light })
 
   const cdp = await context.newCDPSession(page)
   for (const [name, value] of [
@@ -1952,6 +2300,7 @@ test("chat background respects display preferences and follows changes to System
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name, value }] })
     await expect.poll(() => page.evaluate(`matchMedia("(${name}: ${value})").matches`)).toBe(true)
     await expect(image).toBeHidden()
+    await expectChatSecondaryPalette(page, "plain")
     await cdp.send("Emulation.setEmulatedMedia", { features: [] })
     await expect(image).toBeVisible()
   }
@@ -1962,7 +2311,7 @@ test("chat background leaves each theme choice alone and covers a long chat", as
   context,
 }) => {
   await backgroundServer(page)
-  const theme = page.getByRole("radiogroup", { name: "Theme" })
+  const theme = page.getByRole("radiogroup", { name: "Color mode" })
   const picker = backgroundPicker(page)
 
   await page.goto("/settings/general")
@@ -2020,11 +2369,23 @@ async function drawLongChat(page: Page) {
   await expect.poll(() => streams(page)).toBe(1)
   await write(
     page,
-    Array.from({ length: 20 }, (_, i) =>
+    Array.from({ length: 19 }, (_, i) =>
       kept(i + 1, { role: "owner", text: `Preview build check ${i + 1}` }),
     ).join("") +
-      kept(21, fullCalls[0]!) +
-      kept(22, {
+      kept(20, {
+        role: "system",
+        kind: "artifact",
+        artifact: {
+          id: "art_preview",
+          title: "Preview report",
+          type: "file",
+          revision: 1,
+          updated_at: chat.created_at,
+        },
+      }) +
+      kept(21, { role: "owner", text: "Preview build check 20" }) +
+      kept(22, fullCalls[0]!) +
+      kept(23, {
         role: "coordinator",
         text:
           "The preview uses a local API and a production web build. " +
@@ -2035,40 +2396,37 @@ async function drawLongChat(page: Page) {
       }),
   )
   await expect(page.getByRole("table")).toBeInViewport()
+  // Streamdown's fallback renders whole lines while Shiki loads. Wait for the
+  // standalone keyword so the contrast check measures the highlighted tokens.
+  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible()
   await expect(commentToken(page)).toBeInViewport()
   await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
 }
 
 // Sample the actual backdrop under each text run. Chromium paints the same frame
 // with the glyphs hidden, including the photo, translucent surfaces and code tint.
-async function renderedChatContrast(page: Page) {
+async function renderedChatContrast(page: Page, targets: string) {
   await page.evaluate("document.fonts.ready")
-  await page.getByText("build guide", { exact: true }).scrollIntoViewIfNeeded()
   const samples = await page.evaluate<{ kind: string; color: number[]; rect: number[] }[]>(`(() => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d");
     const samples = [];
-    const targets = [
-      ["link", '[data-streamdown="link"]', "build guide"],
-      ["code comment", 'code span[style*="--sdm-c"]', "// Build a preview"],
-      ["code text", 'code span[style*="--sdm-c"]', null],
-      ["muted", '[aria-label="took 40ms"]', "40ms"],
-      ["bubble", '[role="log"] div', "Preview build check 20"],
-    ];
+    const targets = ${targets};
     for (const [kind, selector, text] of targets) {
       for (const element of document.querySelectorAll(selector)) {
+        const placeholder = kind === "composer";
         const node = element.firstChild;
-        if (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim()) continue;
+        if (!placeholder && (node?.nodeType !== Node.TEXT_NODE || !node.textContent.trim())) continue;
         if (text !== null && node.textContent.trim() !== text) continue;
         if (kind === "code text" && node.textContent.startsWith("//")) continue;
         const range = document.createRange();
         range.selectNodeContents(element);
         context.clearRect(0, 0, 1, 1);
-        context.fillStyle = getComputedStyle(element).color;
+        context.fillStyle = getComputedStyle(element, placeholder ? "::placeholder" : null).color;
         context.fillRect(0, 0, 1, 1);
         const color = [...context.getImageData(0, 0, 1, 1).data];
-        for (const box of range.getClientRects()) {
+        for (const box of placeholder ? [element.getBoundingClientRect()] : range.getClientRects()) {
           samples.push({ kind, color, rect: [box.left, box.top, box.right, box.bottom] });
         }
         element.setAttribute("data-contrast-sample", "");
@@ -2079,9 +2437,11 @@ async function renderedChatContrast(page: Page) {
   const backdrop = await page.screenshot({
     scale: "css",
     style:
-      "[data-contrast-sample] { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; }",
+      "[data-contrast-sample], [data-contrast-sample]::placeholder { -webkit-text-fill-color: transparent !important; text-decoration-color: transparent !important; }",
   })
-  return page.evaluate<Record<string, number>>(`(async () => {
+  await page.evaluate(`document.querySelectorAll("[data-contrast-sample]").forEach((element) =>
+    element.removeAttribute("data-contrast-sample"))`)
+  const contrast = await page.evaluate<Record<string, number>>(`(async () => {
     const image = new Image();
     image.src = "data:image/png;base64,${backdrop.toString("base64")}";
     await image.decode();
@@ -2117,7 +2477,162 @@ async function renderedChatContrast(page: Page) {
     }
     return minimum;
   })()`)
+  return { contrast, colors: Object.fromEntries(samples.map(({ kind, color }) => [kind, color])) }
 }
+
+async function statusContrast(page: Page, label: Locator) {
+  await label.scrollIntoViewIfNeeded()
+  await label.evaluate((element) => element.setAttribute("data-status-sample", ""))
+  try {
+    const sampled = await renderedChatContrast(page, '[["status", "[data-status-sample]", null]]')
+    expect(sampled.contrast.status).toBeDefined()
+    return sampled.contrast.status!
+  } finally {
+    await label.evaluate((element) => element.removeAttribute("data-status-sample"))
+  }
+}
+
+for (const mode of ["light", "dark"] as const)
+  for (const [id] of backgrounds) {
+    test(`chat background preserves status text contrast in ${mode} over ${id}`, async ({
+      page,
+    }) => {
+      // Screenshots of one image are enough; the ratios are measured over every image.
+      const snap = (name: string) => (id === "misty-lake" ? shot(page, name) : Promise.resolve())
+      await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
+      await backgroundServer(page, id, {
+        runs: [
+          {
+            ...openRun("run_1", "Review the release", [
+              task("tsk_1", 1, "Review the release PR", "succeeded"),
+            ]),
+            review_stall: {
+              task_id: "tsk_1",
+              pull_request: "https://github.com/owner/repo/pull/841",
+              verdict: "incorrect",
+              merge_state: "BLOCKED",
+              mergeable: "MERGEABLE",
+              checks: "PASSING",
+              waiting_for_owner: true,
+            },
+          },
+          openRun("run_2", "Write the release notes", [task("tsk_2", 1, "Draft notes", "running")]),
+          openRun("run_3", "Check the backups", [task("tsk_3", 1, "Read the logs", "failed")]),
+          openRun("run_4", "Translate the settings", [
+            task("tsk_4", 1, "Translate labels", "ready"),
+          ]),
+        ],
+        questions: [],
+      })
+      await open(page)
+      await expect(backgroundImage(page)).toBeVisible()
+      await write(
+        page,
+        state(false) + kept(1, { role: "owner", text: "How is the release going?" }),
+      )
+      await page.addStyleTag({ content: "* { transition: none !important; }" })
+
+      const fold = page.getByRole("button", { name: "4 Runs, 1 needs you, 1 failed" })
+      await snap(`chat-status-folded-${mode}`)
+      await fold.click()
+      const dock = page.getByRole("list", { name: "Runs of this chat" })
+      await expect(dock).toBeVisible()
+      await page.mouse.move(0, 0)
+      await snap(`chat-status-open-${mode}`)
+
+      const contrast: Record<string, number> = {}
+      const review = dock.getByRole("button", { name: /^Review the release: Waiting for you/ })
+      for (const [name, label] of [
+        ["review", review.getByText("Waiting for you", { exact: true })],
+        ["working", dock.getByText("Working", { exact: true })],
+        ["failed", dock.getByText("Failed", { exact: true })],
+        ["queued", dock.getByText("Queued", { exact: true })],
+      ] as const) {
+        contrast[name] = await statusContrast(page, label)
+      }
+      if (test.info().project.name === "desktop") {
+        await review.hover()
+        contrast.hovered = await statusContrast(
+          page,
+          review.getByText("Waiting for you", { exact: true }),
+        )
+      }
+      await review.click()
+      contrast.done = await statusContrast(
+        page,
+        dock.getByRole("list", { name: "Tasks" }).getByText("Done", { exact: true }),
+      )
+      if (process.env.UI_CHECK)
+        console.log("Dock contrast", mode, id, test.info().project.name, contrast)
+      for (const [label, ratio] of Object.entries(contrast)) {
+        expect
+          .soft(ratio, `${label} (dock ${JSON.stringify(contrast)})`)
+          .toBeGreaterThanOrEqual(4.5)
+      }
+
+      await fold.click()
+      await page.mouse.move(0, 0)
+      await write(
+        page,
+        ["blocked", "failed", "succeeded"]
+          .map((status, index) =>
+            kept(index + 2, {
+              role: "system",
+              kind: "wake",
+              event_seq: index + 2,
+              wake: { event: "task.status", status },
+            }),
+          )
+          .join("") +
+          ["approved", "rejected"]
+            .map((status, index) =>
+              kept(index + 5, {
+                role: "system",
+                kind: "approval",
+                approval: { title: "Send the report", action_name: "Send mail", status },
+              }),
+            )
+            .join(""),
+      )
+      const log = page.getByRole("log")
+      const noticeStatus = ["blocked", "failed", "done", "Approved", "Denied"]
+      const measured: Record<string, number> = {}
+      await expect(log.getByText("Denied", { exact: true })).toBeVisible()
+      await snap(`chat-status-timeline-${mode}`)
+      for (const text of noticeStatus) {
+        measured[text] = await statusContrast(page, log.getByText(text, { exact: true }))
+      }
+
+      // Some status colours predate the image and are already under AA on the plain surface.
+      // Keep their existing contrast by comparing the same text with the photo paint disabled.
+      await page.addStyleTag({ content: "img[data-chat-background] { opacity: 0 !important; }" })
+      const plain: Record<string, number> = {}
+      for (const text of noticeStatus) {
+        plain[text] = await statusContrast(page, log.getByText(text, { exact: true }))
+      }
+      if (process.env.UI_CHECK)
+        console.log("Timeline contrast", mode, id, test.info().project.name, { measured, plain })
+      for (const text of noticeStatus) {
+        expect
+          .soft(measured[text]!, `${text} (image ${measured[text]}, plain ${plain[text]})`)
+          .toBeGreaterThanOrEqual(Math.min(plain[text]!, 4.5))
+      }
+    })
+  }
+
+const transcriptContrastTargets = JSON.stringify([
+  ["link", '[data-streamdown="link"]', "build guide"],
+  ["code comment", 'code span[style*="--sdm-c"]', "// Build a preview"],
+  ["code text", 'code span[style*="--sdm-c"]', null],
+  ["muted", '[aria-label="took 40ms"]', "40ms"],
+  ["bubble", '[role="log"] div', "Preview build check 20"],
+])
+
+const secondaryContrastTargets = JSON.stringify([
+  ["bubble time", "[data-contrast-bubble] time", null],
+  ["card details", 'button[aria-label="Open Preview report"] span.text-muted-foreground', null],
+  ["composer", 'textarea[aria-label="Message"]', null],
+])
 
 for (const mode of ["light", "dark"] as const) {
   test(`chat background preserves rendered text contrast in ${mode}`, async ({ page }) => {
@@ -2125,6 +2640,7 @@ for (const mode of ["light", "dark"] as const) {
     const server = await backgroundServer(page)
     await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
     const results: Record<string, Record<string, number>> = {}
+    const secondary: Record<string, Awaited<ReturnType<typeof renderedChatContrast>>> = {}
     for (const id of ["none", ...backgrounds.map(([id]) => id)]) {
       server.choose(id)
       await page.goto(`/chats/${chat.id}`)
@@ -2133,15 +2649,49 @@ for (const mode of ["light", "dark"] as const) {
         await expect(backgroundImage(page)).toBeVisible()
       }
       await drawLongChat(page)
-      results[id] = await renderedChatContrast(page)
+      await page.getByText("build guide", { exact: true }).scrollIntoViewIfNeeded()
+      results[id] = (await renderedChatContrast(page, transcriptContrastTargets)).contrast
       if (id !== "none") await shot(page, `chat-background-${id}-${mode}`)
+      if (id === "none" || id === "misty-lake") {
+        const message = page.getByText("Preview build check 20", { exact: true })
+        await message.evaluate((element) => element.scrollIntoView({ block: "center" }))
+        const bubble = message.locator("..")
+        if (test.info().project.name === "desktop") await bubble.hover()
+        await bubble.evaluate((element) => element.setAttribute("data-contrast-bubble", ""))
+        await expect(page.getByRole("button", { name: "Open Preview report" })).toBeInViewport()
+        secondary[id] = await renderedChatContrast(page, secondaryContrastTargets)
+        await page.mouse.move(0, 0)
+      }
+    }
+    // The open chat owns a different surface from the new-chat screen.
+    const palette = await readChatSecondaryPalette(page)
+    if (process.env.UI_CHECK)
+      console.log(
+        "Secondary contrast",
+        JSON.stringify({
+          mode,
+          device: test.info().project.name,
+          secondary,
+          openChat: await measureChatBackground(page),
+          palette,
+        }),
+      )
+    expect.soft(palette.actual).toEqual(palette.mixed)
+    expect(Object.keys(secondary.none!.contrast).sort()).toEqual([
+      "bubble time",
+      "card details",
+      "composer",
+    ])
+    for (const [kind, contrast] of Object.entries(secondary.none!.contrast)) {
+      expect.soft(secondary["misty-lake"]!.contrast[kind]!, kind).toBeGreaterThanOrEqual(contrast)
     }
     const baseline = results.none!
     const classes = ["link", "code comment", "code text", "muted", "bubble"]
     for (const [id, contrast] of Object.entries(results)) {
       expect(Object.keys(contrast).sort()).toEqual([...classes].sort())
       for (const kind of classes) {
-        const minimum = kind === "link" ? 4.5 : Math.min(4.5, baseline[kind]!)
+        const minimum =
+          kind === "link" || kind === "code comment" ? 4.5 : Math.min(4.5, baseline[kind]!)
         expect
           .soft(contrast[kind]!, `${id} ${kind} (None: ${baseline[kind]})`)
           .toBeGreaterThanOrEqual(minimum - 0.000001)

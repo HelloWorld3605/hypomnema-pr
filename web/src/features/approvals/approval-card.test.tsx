@@ -233,3 +233,41 @@ test("a Routine's run offers always for this Routine", async () => {
     }),
   )
 })
+
+// Scenario: issue #1360. "Approve for this chat" is a standing yes for the Bot's chat in Hypomnema, not for the one
+// person a message goes to: the Bot may then send to anyone, any text, without asking again. A send as the owner,
+// on WhatsApp, Zalo or Telegram alike, says so on the answer itself, before he presses it.
+test.each(["whatsapp", "zalo", "telegram"])(
+  "approving a %s send for this chat says it covers any recipient",
+  async (service) => {
+    const user = userEvent.setup()
+    server([
+      mail({
+        id: `apr_${service}`,
+        integration: service,
+        label: "me",
+        action: `${service}.send`,
+        action_name: "Send a message as you",
+        title: "Send a message as you: Minh Anh",
+        payload: [
+          { label: "To", value: "Minh Anh" },
+          { label: "Text", value: "See you at 3." },
+        ],
+      }),
+    ])
+    show({ chatId: "cht_1" })
+
+    const card = within(
+      await screen.findByRole("region", {
+        name: "Approval needed: Send a message as you: Minh Anh",
+      }),
+    )
+    await user.click(card.getByRole("button", { name: "More approval options" }))
+
+    const item = await screen.findByRole("menuitem", { name: "Approve for this chat" })
+    const says =
+      "Every later “Send a message as you” in this chat with the Bot runs without asking you, to any recipient, with any content."
+    expect(item).toHaveTextContent(says)
+    expect(item).toHaveAccessibleDescription(says)
+  },
+)

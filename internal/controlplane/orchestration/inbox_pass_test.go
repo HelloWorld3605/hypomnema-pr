@@ -29,7 +29,7 @@ func newPassWorld(t *testing.T) passWorld {
 		{Integration: "google", Label: "beyondpilot", Secret: "s-mail"},
 		{Integration: "whatsapp", Label: "beyondpilot", Secret: "s-wa"},
 	} {
-		_, err := w.s.SaveServiceConnection(ctx, c)
+		_, err := w.s.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 	}
 

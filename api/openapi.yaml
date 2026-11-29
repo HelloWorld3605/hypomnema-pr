@@ -264,6 +264,9 @@ paths:
     post:
       operationId: ReopenTask
       summary: Give a failed Task, or one waiting for a login, a new start
+      description: >-
+        A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or
+        session (issue #1413); a coordinator's is refused with a conflict.
       responses:
         "200":
           description: The Task.
@@ -1426,7 +1429,8 @@ paths:
       operationId: PatchIntegrationConnection
       summary: Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
       description: >-
-        A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in
+        A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while
+        connecting (issue #1412). Allowed for chats, the coordinator may use it in
         any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its
         proxy (issue #850) is what its requests to its service go through, and its dial address where they are
         dialed instead of their host's; the next request uses them.
@@ -2423,6 +2427,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountLimits" }
         default: { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/limits/back:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: EndAccountUsageLimit
+      summary: Use an account again now that rests on a used-up limit whose quota came back; only the owner
+      description: >-
+        For a quota that came back another way than a reset used here, such as
+        one used on the vendor's site (issue #1438). The account's limits are
+        read again first, and it is put back in use only when that reading is
+        made now, has windows and every window has quota left; the gateway's
+        and the Tasks' waits that its rest caused end with it. No reset is
+        used. An account that does not rest on a used-up limit, whose reading
+        does not show its quota back, that met a limit again meanwhile, or
+        whose vendor does not say its limits is 409, with why.
+      responses:
+        "200":
+          description: The account, in use again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/models:
     get:
       operationId: ListGatewayModels
@@ -2847,8 +2873,8 @@ paths:
     get:
       operationId: GetListening
       summary: >-
-        The social listening sources, each with its group, switch, backends in order, last success, items this week
-        and last error with its fix; only the owner
+        The social listening sources, each with its group, switch, backends in order, last success and last error
+        with its fix; only the owner
       description: >-
         Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed),
         unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on
@@ -6127,11 +6153,11 @@ paths:
       - $ref: "#/components/parameters/TodoID"
     post:
       operationId: DoneTodo
-      summary: Close an open or doing to-do as done
+      summary: Close a to-do as done
       description: >-
-        The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt,
-        done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its
-        chat as evidence.
+        The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item
+        of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording
+        what the owner or a person delivered, with their message as evidence.
       requestBody:
         required: true
         content:
@@ -6755,7 +6781,10 @@ components:
       enum: [pending, ready, running, blocked, succeeded, failed, canceled]
     BlockedReason:
       type: string
-      enum: [dependency_failed, gate, dispatch_unknown, needs_auth]
+      enum: [dependency_failed, gate, dispatch_unknown, needs_auth, policy_refusal]
+      description: >-
+        Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety
+        policy (issue #1413): never retried automatically, and only the owner reopens it.
     Task:
       type: object
       required: [id, run_id, position, profile, kind, spec, status, failure_count, created_at, updated_at]
@@ -7853,7 +7882,7 @@ components:
         would share names with ErrorCode's in the generated code.
     ListeningSource:
       type: object
-      required: [name, label, adds, "on", group, regressed, items_this_week, backends]
+      required: [name, label, adds, "on", group, regressed, backends]
       properties:
         name: { type: string, description: "The source's name, as a plan names it." }
         label: { type: string }
@@ -7871,9 +7900,6 @@ components:
           description: It passed on an earlier day and fails today.
         checked_at: { type: string, format: date-time, description: Its last reading. }
         last_success_at: { type: string, format: date-time }
-        items_this_week:
-          type: integer
-          description: Items real searches read in the last 7 UTC days, before duplicates are removed.
         last_error: { $ref: "#/components/schemas/ListeningFailure" }
         backends:
           type: array
@@ -8710,8 +8736,9 @@ components:
         chats:
           type: boolean
           description: >-
-            Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner
-            turns it on.
+            Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while
+            connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an
+            app) starts on, every other off.
         proxy:
           type: string
           description: >-
@@ -8867,6 +8894,13 @@ components:
           type: string
           maxLength: 1024
           writeOnly: true
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so
+            it is never usable for a moment under another. Absent: a new account starts as its kind does, on for
+            the owner's own (a device he links, his sign-in through an app) and off for every other, and a label
+            connected again keeps its own.
     SupersetDashboardSummary:
       type: object
       required: [id, title, published]
@@ -9199,6 +9233,13 @@ components:
             For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a
             service that also links by phone number (Telegram, issue #1184), asks for the number first, then the
             code sent to it.
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so
+            it is never usable for a moment under another. Absent: a new account starts as its kind does, on for
+            the owner's own (a device he links, his sign-in through an app) and off for every other, and a label
+            connected again keeps its own.
     SignIn:
       type: object
       required: [id, url, expires_in_seconds]
@@ -9288,6 +9329,12 @@ components:
           maxLength: 4096
           writeOnly: true
           description: An access token of the host that can push branches and open pull requests.
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so
+            it is never usable for a moment under another. Absent: a new account starts off, and a label
+            connected again keeps its own.
     Repo:
       type: object
       required: [name, host, path, created_at]
@@ -10463,6 +10510,12 @@ components:
           description: >-
             Why the request last moved on to the model's next target or the Bot's fallback (issue #1335); absent when
             it did not move on.
+        refusal:
+          type: string
+          enum: [policy_refusal]
+          description: >-
+            The provider refused the request for its safety policy (issue #1413), on the account named; absent
+            otherwise.
         prompt_tokens: { type: integer, format: int64 }
         cached_tokens: { type: integer, format: int64 }
         completion_tokens: { type: integer, format: int64 }

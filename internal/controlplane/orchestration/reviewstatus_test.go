@@ -555,7 +555,7 @@ func TestAReopenedNarrowTasksHeadOnAQuickPullRequestNeedsItsReview(t *testing.T)
 	require.Len(t, h.posted, 1, "the head the quick Task pushed needs no review")
 	assert.Equal(t, quick.ID, h.posted[0].TaskID)
 
-	require.NoError(t, w.s.ReopenTask(ctx, narrow.ID))
+	require.NoError(t, w.s.ReopenTask(ctx, narrow.ID, false))
 	pushes(t, w, narrow, statusNewHead)
 
 	head, h.state.Head = statusNewHead, statusNewHead
@@ -620,7 +620,7 @@ func TestAHeadWithoutTheQuickTasksPushRecordGetsNoNoReviewStatus(t *testing.T) {
 	w.advance(time.Minute)
 	w.succeed(narrow.ID, "Pushed the fix.")
 
-	require.NoError(t, w.s.ReopenTask(ctx, again.ID))
+	require.NoError(t, w.s.ReopenTask(ctx, again.ID, false))
 	w.advance(time.Minute)
 	w.start(again.ID)
 	require.NoError(t, w.s.CancelTask(ctx, again.ID))

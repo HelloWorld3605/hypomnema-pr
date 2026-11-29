@@ -79,7 +79,20 @@ const writeRules =
 	// pstack skills/poteto-mode/playbooks/bug-fix.md:11 and skills/tdd/SKILL.md:9. The exception is theirs too:
 	// bug-fix.md:11 "Skip it when the test would be expensive, integration-heavy, or unclear", tdd/SKILL.md:11.
 	"- For a bug fix, commit a test that fails without the fix first, then the fix; skip it when no cheap test " +
-	"reaches the bug, and say so.\n"
+	"reaches the bug, and say so.\n" +
+	// Issue #1280 (owner, 2026-11-27): a pull request shows what was run and seen. OpenClaw
+	// .github/pull_request_template.md:54-62 ("a planned check is not a result") and AGENTS.md:90-94 (a fix's
+	// tests red on the base, green with the fix; inspected screenshots for visual changes) (b7943beac); t3code
+	// CONTRIBUTING.md:89-92 ("'Tests pass' is not evidence"; screenshots for UI changes) and
+	// .github/pull_request_template.md:24-32 (521056e3); omp CONTRIBUTING.md:64-75 (report the exact scenario and
+	// result) (55d4bdb); pstack skills/poteto-mode/playbooks/bug-fix.md:15 (failing-then-passing output) (4d5593e).
+	// Desktop and phone, and pictures taken by the browser tests' scenario, are this repository's
+	// docs/conventions.md "A UI change is looked at" (t3code, Omnigent).
+	"- The pull request's body has a Verification section: what you ran and what you saw (each command with its " +
+	"result, the scenario you exercised). A planned check is not a result. A bug fix shows its test failing on " +
+	"the base and passing with the fix, or says why no cheap test reaches the bug and names the closest check. " +
+	"A UI change embeds desktop and phone screenshots of each changed screen and state, taken by its browser " +
+	"test scenario. A repository's own pull request template keeps its other sections.\n"
 
 const rules =
 // Issue #672: Orca's worker "needs no progress updates unless the task asks"

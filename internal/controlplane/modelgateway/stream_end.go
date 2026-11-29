@@ -8,6 +8,8 @@ import (
 	"io"
 	"sync/atomic"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 type streamIdle struct {
@@ -61,8 +63,31 @@ type eventError struct {
 }
 
 func streamEventError(payload []byte) string {
-	if !bytes.Contains(payload, []byte(`"error"`)) && !bytes.Contains(payload, []byte(`"response.failed"`)) {
+	failure, fallback, ok := streamEventFailure(payload)
+	if !ok {
 		return ""
+	}
+
+	code := failure.code()
+
+	switch {
+	case code != "" && failure.Message != "":
+		return clip(code+": "+failure.Message, maxErrorText)
+	case code != "":
+		return clip(code, maxErrorText)
+	case failure.Message != "":
+		return clip(failure.Message, maxErrorText)
+	default:
+		return fallback
+	}
+}
+
+// streamEventFailure is the error a stream's event carries: an "error" event's (OpenAI's and Anthropic's), a
+// response.failed's, or a bare error frame's; false for any other event. fallback is what to say when it names
+// nothing.
+func streamEventFailure(payload []byte) (eventError, string, bool) {
+	if !bytes.Contains(payload, []byte(`"error"`)) && !bytes.Contains(payload, []byte(`"response.failed"`)) {
+		return eventError{}, "", false
 	}
 
 	var event struct {
@@ -74,7 +99,7 @@ func streamEventError(payload []byte) string {
 	}
 
 	if json.Unmarshal(payload, &event) != nil {
-		return ""
+		return eventError{}, "", false
 	}
 
 	failure := event.eventError
@@ -88,35 +113,49 @@ func streamEventError(payload []byte) string {
 		if event.Error != nil {
 			failure = *event.Error
 		} else if event.Type == "" {
-			return ""
+			return eventError{}, "", false
 		} else {
 			failure.Type = ""
 		}
 	default:
-		return ""
+		return eventError{}, "", false
 	}
 
+	return failure, fallback, true
+}
+
+// code is the error's code, a string or a number, else its type.
+func (e eventError) code() string {
 	var code string
-	if json.Unmarshal(failure.Code, &code) != nil {
+	if json.Unmarshal(e.Code, &code) != nil {
 		var number int64
-		if json.Unmarshal(failure.Code, &number) == nil {
-			code = string(failure.Code)
+		if json.Unmarshal(e.Code, &number) == nil {
+			code = string(e.Code)
 		}
 	}
 
 	if code == "" {
-		code = failure.Type
+		code = e.Type
 	}
 
-	switch {
-	case code != "" && failure.Message != "":
-		return clip(code+": "+failure.Message, maxErrorText)
-	case code != "":
-		return clip(code, maxErrorText)
-	case failure.Message != "":
-		return clip(failure.Message, maxErrorText)
-	default:
-		return fallback
+	return code
+}
+
+// notePolicyRefusal records on a usage row that a stream's event is the provider's refusal for its safety policy
+// (issue #1413), read from the parsed event: its code or type, else the refusal words of its message. A refusal that
+// carries only a code is one (Codex reads it so, codex-rs/codex-api/src/sse/responses.rs).
+func notePolicyRefusal(record *Usage, payload []byte) {
+	failure, _, ok := streamEventFailure(payload)
+	if !ok {
+		return
+	}
+
+	var code string
+	_ = json.Unmarshal(failure.Code, &code)
+
+	if policyrefusal.OfCodes(code, failure.Type) != policyrefusal.None ||
+		policyrefusal.OfWords(failure.Message) != policyrefusal.None {
+		record.Refusal = RefusalPolicy
 	}
 }
 
