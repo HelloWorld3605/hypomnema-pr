@@ -68,6 +68,11 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 	case method == "Page.navigate" && session == "reader-1":
 		return `{}`, []string{`{"method":"Fetch.requestPaused","sessionId":"reader-1","params":{"requestId":"r-1"}}`}
 	case method == "Fetch.fulfillRequest" && session == "reader-1":
+		// DevTools takes a while to serve the page (review of PR #1387: CI read it before it was served).
+		c.state.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		c.state.Lock()
+
 		c.served = true
 	case method == "Runtime.evaluate" && session == "reader-1":
 		if !c.served {
@@ -128,7 +133,11 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 
 		if json.Unmarshal(params, &key) == nil && len(key.Commands) == 1 &&
 			(key.Commands[0] == "copy" || key.Commands[0] == "cut") {
+			// Chrome's copy also writes its clipboard, which every tab shares.
 			c.copied[c.focused] = c.selected[c.focused]
+			if c.selected[c.focused] != "" {
+				c.board = c.selected[c.focused]
+			}
 		}
 	}
 
@@ -411,6 +420,61 @@ func TestAPagesCopyButtonGivesTheOwnerWhatItCopied(t *testing.T) {
 	assert.Equal(t, ControllerAgent, next(t, mine).Controller)
 	chrome.write("the agent's text")
 	quietFor(t, mine, copyClickWait)
+}
+
+// Review of PR #1387: a copy given through the copy key is no click's. With
+// two views of one tab, a click in one and then Ctrl+C in the other within the
+// second gives the text to the view whose key it was, and not to the view
+// whose click is watched; nor does a click's own view get its own key's copy
+// twice.
+func TestACopyKeysCopyIsNoClicksChange(t *testing.T) {
+	r, chrome, _ := copyRig(t)
+
+	st := r.stream(t, sessionName("d-one"))
+	clicked := r.watch(t, "d-one")
+	keyed := r.watch(t, "d-one")
+	<-st.asked
+	<-st.asked
+
+	assert.Equal(t, ControllerAgent, next(t, clicked).Controller)
+	assert.Equal(t, ControllerAgent, next(t, keyed).Controller)
+
+	do(t, clicked, `{"type":"takeControl"}`)
+	assert.Equal(t, ControllerYou, next(t, clicked).Controller)
+	assert.Equal(t, ControllerYou, next(t, keyed).Controller)
+
+	clickIn(t, clicked, st)
+	chrome.selectText("main", "the other view's copy")
+	do(t, keyed, copyKey)
+	assert.Equal(t, "the other view's copy", next(t, keyed).Clipboard)
+	quietFor(t, clicked, copyClickWait+300*time.Millisecond)
+
+	clickIn(t, clicked, st)
+	chrome.selectText("main", "its own copy")
+	do(t, clicked, copyKey)
+	assert.Equal(t, "its own copy", next(t, clicked).Clipboard)
+	quietFor(t, clicked, copyClickWait+300*time.Millisecond)
+	quiet(t, keyed)
+}
+
+// Review of PR #1387: a click's second runs from its press, when the clipboard
+// was read: a press held longer than that gives nothing after its release.
+func TestAClicksSecondRunsFromItsPress(t *testing.T) {
+	r, chrome, _ := copyRig(t)
+
+	st := r.stream(t, sessionName("d-one"))
+	v := r.watch(t, "d-one")
+	<-st.asked
+	assert.Equal(t, ControllerAgent, next(t, v).Controller)
+
+	do(t, v, `{"type":"takeControl"}`)
+	assert.Equal(t, ControllerYou, next(t, v).Controller)
+
+	do(t, v, `{"type":"mouse","action":"down","x":70,"y":120,"button":"left","clickCount":1}`)
+	time.Sleep(copyClickWait + 200*time.Millisecond)
+	do(t, v, `{"type":"mouse","action":"up","x":70,"y":120,"button":"left","clickCount":1}`)
+	chrome.write("written after the press's second")
+	quietFor(t, v, copyClickWait+300*time.Millisecond)
 }
 
 // An agent's call that runs at any time during the owner's click, in any tab,
