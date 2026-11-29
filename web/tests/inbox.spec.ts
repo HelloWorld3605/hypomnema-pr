@@ -74,6 +74,7 @@ function world({
   waiting = false,
   described = false,
   longThread = false,
+  telegram = false,
 }: {
   review?: boolean
   sources?: boolean
@@ -86,6 +87,7 @@ function world({
   waiting?: boolean
   described?: boolean
   longThread?: boolean
+  telegram?: boolean
 } = {}) {
   let release = () => {}
   let held: Promise<void> | undefined
@@ -226,8 +228,36 @@ function world({
         ].join("\n"),
       }),
     )
+  // telegram adds a reply owed to Mira Okafor, read in the owner's Telegram (issue #1410), with its draft; her
+  // chat and message are kept by his Telegram account main. Every name, id and word of it is made up.
+  if (telegram)
+    todos.unshift(
+      todo("tdo_telegram", "Send Mira the venue list", {
+        due: { kind: "date", date: dayIn(0), zone: "Asia/Ho_Chi_Minh" },
+        why_open: "asked_directly",
+        priority: 2,
+        priority_reason: "A partner waits",
+        draft: "Hi Mira, here is the venue list for the December fair.",
+        source: {
+          kind: "telegram",
+          id: "user:5550001",
+          account: "main",
+          quote: "Hi Alex, could you send me the venue list for the December fair today?",
+          ref: { kind: "telegram_message", ref: "42" },
+        },
+        updated_at: at(-30 * 60_000),
+      }),
+    )
   const needs = new Set(
-    quiet ? [] : ["tdo_reply", "tdo_login", "tdo_idea", ...(review ? ["tdo_mail"] : [])],
+    quiet
+      ? []
+      : [
+          "tdo_reply",
+          "tdo_login",
+          "tdo_idea",
+          ...(review ? ["tdo_mail"] : []),
+          ...(telegram ? ["tdo_telegram"] : []),
+        ],
   )
   let approvals = [
     {
@@ -735,12 +765,16 @@ function world({
             return json(t)
           }
           if (acted[2] === "send") {
-            const sentLink = {
-              kind: "whatsapp_sent",
-              ref: "3EB0SENT",
-              account: "main",
-              chat: "15550100001@s.whatsapp.net",
-            }
+            const source = t.source as { kind: string; id?: string }
+            const sentLink =
+              source.kind === "telegram"
+                ? { kind: "telegram_sent", ref: "45", account: "main", chat: source.id }
+                : {
+                    kind: "whatsapp_sent",
+                    ref: "3EB0SENT",
+                    account: "main",
+                    chat: "15550100001@s.whatsapp.net",
+                  }
             t.revision += 1
             Object.assign(t, { state: "done", closed_at: at(0), evidence: [sentLink] })
 
@@ -871,7 +905,42 @@ function world({
                   kind: "device",
                   connections: [{ integration: "zalo", label: "main", account: "Alex Tran" }],
                 },
+                {
+                  id: "telegram",
+                  name: "Telegram",
+                  kind: "device",
+                  connections: [
+                    { integration: "telegram", label: "main", account: "+999 66 1 0001" },
+                  ],
+                },
               ],
+            })
+          case "/integrations/telegram/connections/main/chats":
+            return json({
+              data: [
+                { id: "user:5550001", kind: "dm", name: "Mira Okafor", last_message_at: at(-hour) },
+              ],
+            })
+          case "/integrations/telegram/connections/main/messages":
+            return json({
+              data:
+                url.searchParams.get("id") === "42"
+                  ? [
+                      {
+                        id: "42",
+                        chat: "user:5550001",
+                        chat_name: "Mira Okafor",
+                        sender: "user:5550001",
+                        sender_name: "Mira Okafor",
+                        at: at(-hour),
+                        from_me: false,
+                        text: "Hi Alex, could you send me the venue list for the December fair today?",
+                        edited: false,
+                        revoked: false,
+                        media_kept: false,
+                      },
+                    ]
+                  : [],
             })
           case "/integrations/whatsapp/connections/main/chats":
             return json({
@@ -1742,6 +1811,49 @@ test("the owner sends a draft after confirming", async ({ page }) => {
     })
   await expect(confirm).toBeHidden()
   await expect(page.getByText("Sent", { exact: true })).toBeVisible()
+})
+
+// Scenario: issue #1410. A reply owed in the owner's Telegram shows as a WhatsApp one does, with Telegram's own mark:
+// the row and the item name Mira by her kept chat, never her id, and say what she wrote; Send asks to send to Mira on
+// Telegram with the account, and sends the draft to the item's own chat.
+test("a Telegram item names its chat and sends its draft there", async ({ page }) => {
+  const theme = process.env.UI_THEME
+  if (theme) await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+  const w = world({ telegram: true })
+  await w.serve(page)
+  await page.goto("/inbox")
+
+  const mira = rowsOf(page, "Needs you").filter({ hasText: "Send Mira the venue list" })
+  await expect(mira).toContainText("Mira Okafor")
+  await expect(mira).toContainText("could you send me the venue list")
+  await expect(mira).not.toContainText("user:5550001")
+  await expect(mira.locator('[data-source="telegram"]')).toHaveText("Telegram")
+  await shot(page, "inbox-telegram-list")
+
+  await page.goto("/inbox?item=todo%3Atdo_telegram")
+  const detail = item(page)
+  await expect(
+    detail.getByRole("heading", { name: "Send Mira the venue list", exact: true }),
+  ).toBeVisible()
+  await expect(detail.getByRole("region", { name: "Said" })).toContainText(
+    "Mira OkaforHi Alex, could you send me the venue list",
+  )
+  await expect(detail.locator('[data-source="telegram"]')).toHaveAttribute("aria-label", "Telegram")
+  await expect(detail).not.toContainText("user:5550001")
+  await shot(page, "inbox-telegram-item")
+
+  const draft = detail.getByRole("region", { name: "Draft" })
+  await draft.getByRole("button", { name: "Send" }).click()
+  const confirm = page.getByRole("alertdialog", { name: "Send to Mira Okafor on Telegram (main)?" })
+  await expect(confirm).toContainText("Hi Mira, here is the venue list for the December fair.")
+  await shot(page, "inbox-telegram-send")
+  await confirm.getByRole("button", { name: "Send" }).click()
+  await expect
+    .poll(() => w.sent)
+    .toContainEqual({
+      path: "/inbox/tdo_telegram/send",
+      body: { revision: 1, text: "Hi Mira, here is the venue list for the December fair." },
+    })
 })
 
 // Scenario: the owner does not wait for the next 15-minute read of his messages. The Inbox says when they were last
