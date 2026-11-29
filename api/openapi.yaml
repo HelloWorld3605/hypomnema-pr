@@ -264,6 +264,9 @@ paths:
     post:
       operationId: ReopenTask
       summary: Give a failed Task, or one waiting for a login, a new start
+      description: >-
+        A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or
+        session (issue #1413); a coordinator's is refused with a conflict.
       responses:
         "200":
           description: The Task.
@@ -2422,6 +2425,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountLimits" }
+        default: { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/limits/back:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: EndAccountUsageLimit
+      summary: Use an account again now that rests on a used-up limit whose quota came back; only the owner
+      description: >-
+        For a quota that came back another way than a reset used here, such as
+        one used on the vendor's site (issue #1438). The account's limits are
+        read again first, and it is put back in use only when that reading is
+        made now, has windows and every window has quota left; the gateway's
+        and the Tasks' waits that its rest caused end with it. No reset is
+        used. An account that does not rest on a used-up limit, whose reading
+        does not show its quota back, that met a limit again meanwhile, or
+        whose vendor does not say its limits is 409, with why.
+      responses:
+        "200":
+          description: The account, in use again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
         default: { $ref: "#/components/responses/Error" }
   /gateway/models:
     get:
@@ -6722,7 +6747,10 @@ components:
       enum: [pending, ready, running, blocked, succeeded, failed, canceled]
     BlockedReason:
       type: string
-      enum: [dependency_failed, gate, dispatch_unknown, needs_auth]
+      enum: [dependency_failed, gate, dispatch_unknown, needs_auth, policy_refusal]
+      description: >-
+        Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety
+        policy (issue #1413): never retried automatically, and only the owner reopens it.
     Task:
       type: object
       required: [id, run_id, position, profile, kind, spec, status, failure_count, created_at, updated_at]
@@ -10361,7 +10389,7 @@ components:
     GatewayUsage:
       type: object
       required: [since, until, bucket_seconds, totals, buckets, by_model, by_key, by_account, by_provider,
-        speed_by_account, ledger]
+        speed_by_account, ledger, refusals]
       properties:
         ledger:
           type: boolean
@@ -10392,6 +10420,28 @@ components:
         by_account:
           type: array
           items: { $ref: "#/components/schemas/GatewayUsageGroup" }
+        refusals:
+          type: array
+          description: >-
+            The requests the provider refused for its safety policy, by day and account, oldest day first (issue
+            #1413), for the owner to see repeats. Nothing acts on them.
+          items: { $ref: "#/components/schemas/GatewayRefusalCount" }
+    GatewayRefusalCount:
+      type: object
+      required: [day, account_id, count]
+      properties:
+        day:
+          type: string
+          format: date-time
+          description: The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
+        account_id:
+          type: string
+          description: The subscription account that served the refused requests; empty for an API provider.
+        account_label: { type: string }
+        runtime:
+          type: string
+          description: The account's runtime, when it is still there.
+        count: { type: integer, format: int64 }
     GatewayRequest:
       type: object
       required: [id, created_at, key_id, key_name, model, provider, upstream_model, stream, attempts, outcome, status,
@@ -10430,6 +10480,12 @@ components:
           description: >-
             Why the request last moved on to the model's next target or the Bot's fallback (issue #1335); absent when
             it did not move on.
+        refusal:
+          type: string
+          enum: [policy_refusal]
+          description: >-
+            The provider refused the request for its safety policy (issue #1413), on the account named; absent
+            otherwise.
         prompt_tokens: { type: integer, format: int64 }
         cached_tokens: { type: integer, format: int64 }
         completion_tokens: { type: integer, format: int64 }

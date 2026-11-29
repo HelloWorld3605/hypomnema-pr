@@ -71,8 +71,14 @@ func (g gatewayAccounts) TokenFor(
 	return accountToken(g.subs.TokenFor(keyAccounts(listDeadline(ctx)), runtime, model, session, skip...))
 }
 
-// keyAccounts gives the subscriptions the only accounts the gateway's request may use: its key's own (issue #1277).
+// keyAccounts gives the subscriptions the only accounts the gateway's request may use: its key's own (issue #1277),
+// and says when the request is for a model OpenCode Go gives free, which a key resting on its used-up allowance still
+// serves (issue #1424).
 func keyAccounts(ctx context.Context) context.Context {
+	if modelgateway.FreeModel(ctx) {
+		ctx = subscription.WithFreeModel(ctx)
+	}
+
 	if ids, ok := modelgateway.KeyAccounts(ctx); ok {
 		return subscription.WithAccounts(ctx, ids)
 	}
@@ -222,6 +228,9 @@ type (
 	servedWires interface {
 		ServedWire(ctx context.Context, runtime, model string) (wire string, ok bool)
 	}
+	servedFree interface {
+		ServedFree(ctx context.Context, runtime, model string) bool
+	}
 )
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or
@@ -254,6 +263,20 @@ func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstrea
 		runtime, _ := subscription.ProviderRuntime(kind)
 
 		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
+	}
+}
+
+// gatewayServedFree gives the gateway which models OpenCode Go gives free, as its model list prices them (issue
+// #1424), waiting as gatewayServedLimits does.
+func gatewayServedFree(subs servedFree) func(ctx context.Context, kind, upstream string) bool {
+	return func(ctx context.Context, kind, upstream string) bool {
+		if kind != profilestore.ProviderOpenCodeGo {
+			return false
+		}
+
+		runtime, _ := subscription.ProviderRuntime(kind)
+
+		return subs.ServedFree(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
 }
 

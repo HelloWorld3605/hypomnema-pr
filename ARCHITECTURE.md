@@ -416,7 +416,15 @@ sequenceDiagram
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
-  that is needed blocks the Task. Every node call carries a request id and is answered once (receipts).
+  that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
+  (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
+  backup, role-chain entry, account or model takes it over, its `task.status` event carries the provider's message,
+  the model, the account when known (behind the gateway, the one its usage row names) and the provider's access page
+  (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
+  or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
+  Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
@@ -4636,6 +4644,24 @@ capabilities do not exist yet.
     `websearch.AccountRefused`), and so does one whose own search was refused: Antigravity's search answer carries
     the code it read from Google's ErrorInfo reason (`cooling_code` in its error body: credits spent is `billing`,
     `QUOTA_EXHAUSTED` `usage_limit`), any other the shared classifier's.
+  - A cooldown only grows (`UpsertCooldown` keeps the later `until` and raises `account_cooldowns.revision`) or
+    expires, with one exception (issue [#1438](https://github.com/kl3inIT/hypomnema/issues/1438)): a `usage_limit`
+    cooldown ends early when the account's quota came back. After a limit reset the vendor accepted
+    (`subscription.Service.UseReset`), the reading made after it ends the cooldown read before the reset when it is
+    made now, has windows and every window is below 100 % (OmniRoute `resetCreditCooldownRelease.ts`,
+    `everyQuotaWindowReplenished`); a failed, earlier, empty or still used-up reading ends nothing. For a quota that
+    came back another way (a reset used on the vendor's site), the owner's `POST /accounts/{id}/limits/back`
+    (`EndAccountUsageLimit`, the card's "Use again now", shown only during a `usage_limit` rest of an account whose
+    vendor says its limits) reads the limits again with the same checks, uses no reset, and answers 409 with why
+    when they fail. An ordinary reading, the card's refresh included, never ends a cooldown. The end is
+    `orchestration.EndUsageCooldown`: in one transaction it deletes the cooldown only if its until, code, reason and
+    revision are still the ones read (OmniRoute `clearConnectionErrorIfUnchanged`), so a 429 met meanwhile, even
+    with the same until, code and reason, keeps it; then it ends the waits that cooldown caused for models the
+    account serves: `gateway_model_cooling` rows (any route) whose `resets_at` is exactly the cooldown's `until`, the
+    gateway having written the first moment an account of the model's targets is free, and, for a ready Task whose
+    last gateway Dispatch ended `rate_limited` at that time on such a model, the Dispatch's `resets_at` and the
+    Task's `not_before`. A wait at another time, another provider's model, a retry's back-off, a running fallback
+    and the gateway's in-memory rests of one model on an account stay.
   - A request for an Antigravity or Codex model (chat on `/chat/completions`, `/responses` and `/messages`, and
     Antigravity's images) goes only to the accounts whose own list (read as the gateway's models are) has it, as
     CLIProxyAPI routes a model only to the auths that registered it (`sdk/cliproxy/auth/conductor_selection.go`
@@ -4822,6 +4848,14 @@ capabilities do not exist yet.
     `GoUsageLimitError`) rests that key until the reset Go names (its headers, else "Resets in 2hr 15min"), with no
     cap (an hour when it names none), and the request moves to the next key at once (opencode `QUOTA_TEXT` and
     `QUOTA_CODES`, issue #1305). Any other refusal rests the key as every built-in provider's account rests (above).
+  - Go's limits are an allowance of its paid models alone (issue #1424; opencode `console/go.mdx` "Usage limits"): the
+    key's rest on one is labeled `usage_limit`, a 402 `GoUsageLimitError` too, and a request for a free model passes
+    it (`subscription.WithFreeModel`), so the free models are still served, as a chain's fallback too, and the
+    gateway writes no wait for them that placement would hold work by. A model is free when Go's own list prices it 0
+    in and out (`ServedModel.Free`, `ServedFree`); one it gives no price is not, whatever its name says. A free
+    model's own refusal rests that model of the key in memory, as a Codex model's lack of capacity does (above); a
+    refused key or spent credits still rest the key for every model, and a refusal of the request's content rests
+    nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
   - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
 - `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider
@@ -4867,6 +4901,14 @@ capabilities do not exist yet.
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
   Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
   given as `cooling_code` by `GET /gateway/usage/requests`.
+  A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
+  or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
+  `refusal = policy_refusal` beside its account (issue #1413), and the daily ledger counts them
+  (`policy_refusals`); the Usage report gives them by day and account (`refusals`), shown on the Usage page as
+  "Safety refusals". Nothing acts on the count. Such a refusal rests no Codex account, whole or for the model, and
+  moves to no other account, target or Bot fallback whatever its status; one inside a Codex stream with no status
+  reads as a 400, and on the chat route one after some output reaches the client as an error frame with its code
+  and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
@@ -7135,6 +7177,9 @@ Node (`internal/node`):
       runtimes are not checked.
     - `rate_limited`, after a rejected rate-limit event;
     - `needs_auth`, on a login error;
+    - `policy_refusal`, for Codex only, when the CLI's failure is the provider's safety refusal: OpenAI's typed
+      `cyber_policy` or `bio_policy` in an error body it quotes, else the provider's refusal words, as Codex and
+      Hermes read them (`internal/shared/policyrefusal`, issue #1413); the summary is the provider's message;
     - `worker_error`, "stopped without finish", as Orca reports a stop without `worker_done`;
     - exited with no result: the outcome is unknown;
     - a worker that neither started nor gave a result is `start_failed`, with what the CLI said, the exit's error

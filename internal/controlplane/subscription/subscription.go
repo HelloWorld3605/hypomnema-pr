@@ -178,6 +178,10 @@ type Accounts interface {
 		ctx context.Context, id string, version int, url, message string, wait time.Duration,
 	) (orchestration.AccountVerification, error)
 	ClearAccountVerification(ctx context.Context, id string, version int) (bool, error)
+	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
+	EndUsageCooldown(
+		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
+	) (orchestration.EndedCooldown, error)
 }
 
 // State says whether an account's tokens can be used.
@@ -665,8 +669,8 @@ func (s *Service) tokenAmong(
 			continue
 		}
 
-		if a.CoolingUntil != nil {
-			rests(a.CoolingUntil, a.CoolingCode, a.CoolingReason)
+		if until := restOf(ctx, a); until != nil {
+			rests(until, a.CoolingCode, a.CoolingReason)
 
 			continue
 		}
@@ -679,8 +683,8 @@ func (s *Service) tokenAmong(
 			}
 
 			fresh, ok := s.stillServes(ctx, a, model)
-			if ok && fresh.CoolingUntil != nil {
-				rests(fresh.CoolingUntil, fresh.CoolingCode, fresh.CoolingReason)
+			if until := restOf(ctx, fresh); ok && until != nil {
+				rests(until, fresh.CoolingCode, fresh.CoolingReason)
 
 				ok = false
 			}
@@ -787,7 +791,7 @@ func (s *Service) Serves(ctx context.Context, accountID, model string) bool {
 
 	fresh, ok := s.stillServes(ctx, a, model)
 
-	return ok && fresh.CoolingUntil == nil
+	return ok && restOf(ctx, fresh) == nil
 }
 
 // TokenAfterRefusalFor is TokenAfterRefusal for a request for a model (issue #814): of a runtime whose accounts are
@@ -848,8 +852,8 @@ func (s *Service) FirstFree(ctx context.Context, runtime string, modelReset func
 			continue
 		}
 		var rest Rest
-		if account.CoolingUntil != nil {
-			rest = Rest{Until: *account.CoolingUntil, Code: account.CoolingCode, Reason: account.CoolingReason}
+		if until := restOf(ctx, account); until != nil {
+			rest = Rest{Until: *until, Code: account.CoolingCode, Reason: account.CoolingReason}
 		}
 		if modelReset != nil {
 			if model := modelReset(account.ID); model.Until.After(rest.Until) {
@@ -969,6 +973,9 @@ type ServedModel struct {
 	// Wire is the API the vendor serves the model on, when it serves its models on several (OpenCode Go:
 	// chat-completions, responses or messages); empty otherwise.
 	Wire string
+	// Free says the vendor's list prices the model 0 in and out (OpenCode Go, issue #1424); a model it gives no
+	// price is not free.
+	Free bool
 }
 
 // ModelLister is a Vendor that can say which models it serves an account.
@@ -1341,3 +1348,32 @@ type pasteError string
 func (e pasteError) Error() string { return string(e) }
 
 func (pasteError) Is(target error) bool { return target == ErrBadPaste }
+
+type freeModelKey struct{}
+
+// WithFreeModel says the request of ctx is for a model OpenCode Go gives free (issue #1424): Token, TokenFor,
+// FirstFree and Serves then pass a Go key's rest on its used-up allowance (paidOnly), which rests its paid models
+// alone (opencode console/go.mdx "Usage limits": "If you reach a limit, you can use a free model"), as OmniRoute and
+// LiteLLM keep a rest to the models it concerns (open-sse/services/accountFallback.ts lockModel; litellm
+// router_utils/cooldown_cache.py add_deployment_to_cooldown, per deployment). Any other rest still holds it.
+func WithFreeModel(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freeModelKey{}, true)
+}
+
+// usageLimitCode is the code of a rest on a used-up allowance (modelgateway.CoolingUsageLimit).
+const usageLimitCode = "usage_limit"
+
+// restOf is until when an account rests for the request of ctx, with why; nil when it does not: a Go key resting on
+// its used-up allowance does not rest for a free model (WithFreeModel).
+func restOf(ctx context.Context, a Account) *time.Time {
+	if a.CoolingUntil == nil {
+		return nil
+	}
+
+	if free, _ := ctx.Value(freeModelKey{}).(bool); free && a.Runtime == OpenCodeGoRuntime &&
+		a.CoolingCode == usageLimitCode {
+		return nil
+	}
+
+	return a.CoolingUntil
+}

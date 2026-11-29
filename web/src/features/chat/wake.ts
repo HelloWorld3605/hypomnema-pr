@@ -61,6 +61,7 @@ const blocked: Record<string, string> = {
   gate: "it waits for you",
   dispatch_unknown: "its worker's state is unknown",
   needs_auth: "its account needs signing in again",
+  policy_refusal: "its provider refused it for its safety policy",
 }
 
 // The words for an escalation's kind (EscalationKind in internal/controlplane/orchestration/dispatch_types.go).

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // The backend always answers with a stream of Responses events. Stream turns
@@ -517,7 +519,14 @@ func failureAt(raw json.RawMessage, now time.Time) *Failure {
 		f.ResetsAt = now.Add(time.Duration(in * float64(time.Second)))
 	}
 
-	if f.Status < 400 || f.Status > 599 {
+	switch {
+	case f.Status >= 400 && f.Status <= 599:
+	case f.PolicyRefusal() != policyrefusal.None:
+		// A refusal for the provider's safety policy is the request's: Codex reads it from an HTTP 400
+		// (codex-rs/codex-api/src/api_bridge_tests.rs, (400, "cyber_policy")), never a server's failure that rests
+		// the account (issue #1413).
+		f.Status = http.StatusBadRequest
+	default:
 		f.Status = statusFor(strings.ToLower(f.Type + " " + f.Code))
 	}
 

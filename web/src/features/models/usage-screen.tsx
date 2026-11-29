@@ -60,6 +60,7 @@ import {
   periods,
   providerKind,
   rate,
+  refusalRows,
   requestPeriod,
   runtimeKind,
   share,
@@ -171,6 +172,7 @@ export function UsageScreen() {
               days are UTC days, your keys count together, and the speed is an average.
             </p>
           )}
+          <Refusals usage={usage.data} />
           <TokensChart usage={usage.data} />
           <Breakdown usage={usage.data} />
           <Performance usage={usage.data} />
@@ -197,6 +199,65 @@ function Totals({ usage }: { usage: GatewayUsage }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+// Refusals counts the requests the provider refused for its safety policy, by day and account (issue #1413), so the
+// owner sees repeats: OpenAI says repeated flags may lead it to limit access
+// (developers.openai.com/api/docs/guides/safety-checks/cybersecurity). The gateway retried none of them, rested no
+// account and moved none to another account, target or fallback; nothing acts on the count.
+function Refusals({ usage }: { usage: GatewayUsage }) {
+  const rows = refusalRows(usage)
+  if (rows.length === 0) return null
+
+  const total = rows.reduce((n, r) => n + r.count, 0)
+
+  return (
+    <section aria-labelledby="usage-refusals" className="flex min-w-0 flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="usage-refusals" className="text-base font-semibold">
+          Safety refusals
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          {total.toLocaleString()} {total === 1 ? "request" : "requests"} refused for the
+          provider&apos;s safety policy. Nothing retried them or moved them to another account; the
+          Tasks they stopped wait for you.
+        </p>
+      </div>
+      <div className="min-w-0 overflow-x-auto rounded-xl border bg-card">
+        <Table aria-label="Safety refusals by day and account">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Day</TableHead>
+              <TableHead>Account</TableHead>
+              <TableHead>
+                <span className="block text-end">Refusals</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((r) => (
+              <TableRow key={r.key}>
+                <TableCell>
+                  <span className="whitespace-nowrap">{r.day}</span>
+                </TableCell>
+                <TableCell>
+                  <span className="inline-flex items-center gap-2">
+                    <ProviderMark kind={runtimeKind(r.runtime)} className="size-4 shrink-0" />
+                    <span className="font-medium">{r.account}</span>
+                  </span>
+                </TableCell>
+                <TableCell>
+                  <span className="block text-end text-destructive tabular-nums">
+                    {r.count.toLocaleString()}
+                  </span>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </section>
   )
 }
 

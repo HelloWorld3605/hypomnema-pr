@@ -182,7 +182,9 @@ func (m openCodeModel) served() (ServedModel, bool) {
 		return ServedModel{}, false
 	}
 
-	return ServedModel{Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: wire}, true
+	return ServedModel{
+		Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: wire, Free: m.free(),
+	}, true
 }
 
 // openCodeGoWindow is one window of Go's usage answer.

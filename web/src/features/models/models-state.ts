@@ -119,6 +119,14 @@ function resting(account: Account, now = Date.now()) {
   return account.cooling_until !== undefined && new Date(account.cooling_until).getTime() > now
 }
 
+// usageLimitRest reports whether an account rests on a used-up limit: the owner may put it back in use when its quota
+// came back another way than a reset used here (issue #1438). A rest for any other reason is not ended by hand.
+export function usageLimitRest(account: Account, now = Date.now()) {
+  return (
+    account.status === "active" && account.cooling_code === "usage_limit" && resting(account, now)
+  )
+}
+
 // accountState is the one thing wrong with an account, the worst first: off, needing a sign-in, needing Google's
 // verification, resting. An
 // account in use with nothing wrong has none (9router shows a status badge a connection; Orca "Needs re-auth").

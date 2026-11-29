@@ -318,15 +318,19 @@ func (s *Server) recordResponsesCooling(
 	}
 	kept := context.WithoutCancel(ctx)
 	for _, target := range targets {
-		runtime := codexRuntime
+		runtime, asked := codexRuntime, kept
+		var modelReset func(string) Rest
 		if p, ok := openCodeOf(target.Kind); ok {
 			runtime = p.runtime
+			if s.svc.openCodeFree(kept, p, target.Model) {
+				// A free Go model waits only on its own rest and on a key's that is not its allowance's (issue #1424).
+				asked, modelReset = withFreeModel(kept, target.Model), s.modelReset(target.Model)
+			}
 		}
-		var modelReset func(string) Rest
 		if runtime == codexRuntime {
 			modelReset = s.codexModelReset(target.Model)
 		}
-		rest, err := s.accounts.FirstFree(kept, runtime, modelReset)
+		rest, err := s.accounts.FirstFree(asked, runtime, modelReset)
 		if err != nil || rest.Until.IsZero() {
 			return
 		}
@@ -439,6 +443,7 @@ func (s *Server) relayResponses(
 		if payload, isData := bytes.CutPrefix(line, []byte("data:")); isData {
 			noteSearch(payload, searches)
 			noteStreamFailure(&failure, payload)
+			notePolicyRefusal(record, payload)
 			output = output || !codex.Opening(payload) && failure == ""
 			if onFailure != nil && !completed && bytes.Contains(payload, []byte(`"response.failed"`)) {
 				if parsed := codex.ParseResponseFailure(payload, s.svc.clock.Now()); parsed != nil && parsed.UsageLimit() {
