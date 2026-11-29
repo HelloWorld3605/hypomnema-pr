@@ -34,6 +34,8 @@ type signedIn struct {
 	fresh   map[string]bool
 	// usedResets are the requests that used a reset.
 	usedResets map[string]bool
+	// ended are the accounts put back in use before their usage limit's time.
+	ended map[string]bool
 }
 
 func (s *signedIn) Limits(ctx context.Context, id string, fresh bool) (subscription.Limits, error) {
@@ -158,6 +160,29 @@ func (s *signedIn) Import(ctx context.Context, runtime string, raw []byte, label
 // UseReset uses one of the account's resets as a vendor does: the same
 // request sent again uses no second one, an account with none is refused,
 // and the windows start again.
+// EndUsageLimit puts an account back in use when its reading has no window used up, as the service does after
+// reading the limits again.
+func (s *signedIn) EndUsageLimit(_ context.Context, id string) (subscription.Account, error) {
+	limits, ok := s.limits[id]
+	if !ok {
+		return subscription.Account{}, fmt.Errorf("%w: account %s", orchestration.ErrNotFound, id)
+	}
+
+	for _, w := range limits.Windows {
+		if w.UsedPercent >= 100 {
+			return subscription.Account{}, fmt.Errorf("%w: its %s window is used up", subscription.ErrQuotaNotBack, w.Name)
+		}
+	}
+
+	if s.ended == nil {
+		s.ended = map[string]bool{}
+	}
+
+	s.ended[id] = true
+
+	return subscription.Account{}, nil
+}
+
 func (s *signedIn) UseReset(_ context.Context, id, requestID, _ string) (subscription.Limits, error) {
 	if strings.ContainsAny(requestID, " !") {
 		return subscription.Limits{}, subscription.ErrBadResetRequest
@@ -766,6 +791,51 @@ func TestTheOwnerUsesAnAccountsLimitReset(t *testing.T) {
 
 	missing, err := owner.RedeemAccountLimitResetWithResponse(ctx, "acc_none",
 		openapi.AccountLimitReset{RequestId: "req-3"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
+}
+
+// Scenario: an account's quota came back at its vendor before its usage limit's time (issue #1438). Only the owner
+// may put it back in use; one whose limits still show a window used up stays out of use and the answer says why.
+func TestTheOwnerPutsAnAccountBackInUseWhenItsQuotaCameBack(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	codex, err := w.svc.AddAccount(ctx, "codex", "main")
+	require.NoError(t, err)
+
+	fake := &signedIn{
+		svc: w.svc, states: map[string]subscription.State{}, removed: map[string]bool{},
+		limits: map[string]subscription.Limits{
+			codex.ID: {Windows: []subscription.Window{{Name: "5 hours", UsedPercent: 100}}},
+		},
+	}
+	w.srv.WithAccounts(fake)
+
+	owner, _ := w.token("web", bearertoken.Owner)
+	pi, _ := w.token("pi", bearertoken.Coordinator)
+
+	refused, err := pi.EndAccountUsageLimitWithResponse(ctx, codex.ID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, refused.StatusCode())
+
+	usedUp, err := owner.EndAccountUsageLimitWithResponse(ctx, codex.ID)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusConflict, usedUp.StatusCode())
+	assert.Contains(t, string(usedUp.Body), "5 hours window is used up")
+	assert.Empty(t, fake.ended)
+
+	fake.limits[codex.ID] = subscription.Limits{Windows: []subscription.Window{{Name: "5 hours", UsedPercent: 3}}}
+
+	back, err := owner.EndAccountUsageLimitWithResponse(ctx, codex.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, back.StatusCode(), string(back.Body))
+	assert.Equal(t, codex.ID, back.JSON200.Id)
+	assert.True(t, fake.ended[codex.ID])
+
+	missing, err := owner.EndAccountUsageLimitWithResponse(ctx, "acc_none")
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
 }

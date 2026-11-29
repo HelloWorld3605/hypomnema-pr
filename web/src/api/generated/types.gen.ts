@@ -170,7 +170,10 @@ export type RunAdoption = {
 
 export type TaskStatus = 'pending' | 'ready' | 'running' | 'blocked' | 'succeeded' | 'failed' | 'canceled';
 
-export type BlockedReason = 'dependency_failed' | 'gate' | 'dispatch_unknown' | 'needs_auth';
+/**
+ * Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
+ */
+export type BlockedReason = 'dependency_failed' | 'gate' | 'dispatch_unknown' | 'needs_auth' | 'policy_refusal';
 
 export type Task = {
   id: string;
@@ -3661,6 +3664,10 @@ export type GatewayRequest = {
    */
   error?: string;
   cooling_code?: CoolingCode;
+  /**
+   * The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+   */
+  refusal?: 'policy_refusal';
   prompt_tokens: number;
   cached_tokens: number;
   completion_tokens: number;
@@ -10274,6 +10281,33 @@ export type RedeemAccountLimitResetResponses = {
 };
 
 export type RedeemAccountLimitResetResponse = RedeemAccountLimitResetResponses[keyof RedeemAccountLimitResetResponses];
+
+export type EndAccountUsageLimitData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/limits/back';
+};
+
+export type EndAccountUsageLimitErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EndAccountUsageLimitError = EndAccountUsageLimitErrors[keyof EndAccountUsageLimitErrors];
+
+export type EndAccountUsageLimitResponses = {
+  /**
+   * The account, in use again.
+   */
+  200: Account;
+};
+
+export type EndAccountUsageLimitResponse = EndAccountUsageLimitResponses[keyof EndAccountUsageLimitResponses];
 
 export type ListGatewayModelsData = {
   body?: never;

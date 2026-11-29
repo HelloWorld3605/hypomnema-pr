@@ -73,6 +73,39 @@ export function runState(run: RunDetail, asking: ReadonlySet<string>): DockState
   return { word: "Ready to finish", tone: "done", icon: "done" }
 }
 
+// With two docked Runs or more, one row heads their list and folds it (issue #1408), after Orca's phone worker dock
+// (MIT, Copyright (c) 2026 Lovecast Inc., https://github.com/stablyai/orca;
+// mobile/src/session/native-chat/input/tasks/MobileNativeChatWorkerDock.tsx, summary, and
+// src/shared/orchestration/dock/worker-dock.ts, compareWorkerDockEntries). Changed from Orca: its sort by time is
+// not taken, so the Runs that need nothing keep their order.
+
+export type DockedRunState = { run: RunDetail; state: DockState }
+
+const attention = (state: DockState) => state.tone === "needs-you" || state.tone === "failed"
+
+// attentionFirst gives each Run its state, the Runs that need the owner or failed first, the others in their order.
+export function attentionFirst(runs: RunDetail[], asking: ReadonlySet<string>): DockedRunState[] {
+  return runs
+    .map((run) => ({ run, state: runState(run, asking) }))
+    .toSorted((a, b) => Number(attention(b.state)) - Number(attention(a.state)))
+}
+
+// dockSummary is what the row says, a part each: how many Runs, then how many need the owner and how many failed;
+// only when none does either, how many run, and only when some but not all do.
+export function dockSummary(states: DockState[]): string[] {
+  const count = (tone: DockTone) => states.filter((s) => s.tone === tone).length
+  const needsYou = count("needs-you")
+  const failed = count("failed")
+  const running = count("running")
+
+  return [
+    `${states.length} ${states.length === 1 ? "Run" : "Runs"}`,
+    needsYou ? `${needsYou} ${needsYou === 1 ? "needs" : "need"} you` : "",
+    failed ? `${failed} failed` : "",
+    !needsYou && !failed && running > 0 && running < states.length ? `${running} running` : "",
+  ].filter(Boolean)
+}
+
 // canStop says whether a Task's row offers Stop: one running or queued whose stop was not asked for yet.
 export function canStop(task: TaskDetail): boolean {
   return ["pending", "ready", "running"].includes(task.status) && !task.cancel_requested_at

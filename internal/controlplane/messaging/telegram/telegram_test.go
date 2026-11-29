@@ -79,7 +79,7 @@ func TestAnAccountOpensWithoutConnectingWhenItCannot(t *testing.T) {
 	assert.Equal(t, "42", gone.ID())
 
 	require.NoError(t, svc.store.keepSession(t.Context(), "42", []byte(`{}`)))
-	require.NoError(t, svc.store.nameSession(t.Context(), "42", "+84912345678"))
+	require.NoError(t, svc.store.nameSession(t.Context(), "42", "+9996612345"))
 
 	k := keptText(1, "kept before")
 	_, err = svc.store.keepMessage(t.Context(), "42", k, fallbackChat(k.chat))
@@ -91,7 +91,7 @@ func TestAnAccountOpensWithoutConnectingWhenItCannot(t *testing.T) {
 
 	assert.Equal(t, messaging.StatusDisconnected, acc.State().Status)
 	assert.Contains(t, acc.State().Reason, "api_id or api_hash is missing")
-	assert.Equal(t, "+84912345678", acc.Name())
+	assert.Equal(t, "+9996612345", acc.Name())
 
 	msgs, err := acc.Messages(t.Context(), messaging.Query{})
 	require.NoError(t, err)

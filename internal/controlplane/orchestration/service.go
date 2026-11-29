@@ -814,8 +814,9 @@ func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, i
 // ReopenTask gives a failed Task, or one blocked because its account needed a
 // login, a new start: its failure count is reset, and the Tasks blocked only
 // because of it go back to waiting (Orca resets its breaker the same way,
-// failed-start-circuit-breaker.test.ts).
-func (s *Service) ReopenTask(ctx context.Context, id string) error {
+// failed-start-circuit-breaker.test.ts). A Task the provider refused for its
+// safety policy reopens only when the owner asks (byOwner; issue #1413).
+func (s *Service) ReopenTask(ctx context.Context, id string, byOwner bool) error {
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		task, err := q.GetTask(ctx, id)
 		if err != nil {
@@ -827,12 +828,17 @@ func (s *Service) ReopenTask(ctx context.Context, id string) error {
 			return notFound(err, "run", task.RunID)
 		}
 
+		blocked := TaskStatus(task.Status) == TaskBlocked
+		refused := blocked && BlockedReason(task.BlockedReason.String) == BlockedPolicyRefusal
 		reopenable := TaskStatus(task.Status) == TaskFailed ||
-			(TaskStatus(task.Status) == TaskBlocked && BlockedReason(task.BlockedReason.String) == BlockedNeedsAuth)
+			(blocked && BlockedReason(task.BlockedReason.String) == BlockedNeedsAuth) || (refused && byOwner)
 
 		switch {
 		case RunStatus(run.Status) != RunOpen:
 			return fmt.Errorf("%w: run %s is %s", ErrConflict, run.ID, run.Status)
+		case refused && !byOwner:
+			return fmt.Errorf("%w: task %s was refused by its provider for its safety policy; only the owner reopens it",
+				ErrConflict, id)
 		case !reopenable:
 			return fmt.Errorf("%w: task %s is %s; only a failed task or one that needs a login reopens",
 				ErrConflict, id, task.Status)

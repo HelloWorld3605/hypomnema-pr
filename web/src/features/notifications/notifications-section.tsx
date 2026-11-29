@@ -53,6 +53,10 @@ export function NotificationsSection() {
 }
 
 function ThisDevice({ push }: { push: Push }) {
+  const showInstallSteps = push.support === "install"
+  const showButtons = push.support === "supported" && push.permission !== "denied"
+  const error = push.turnOn.error ?? push.remove.error
+
   return (
     <Card>
       <CardHeader>
@@ -67,36 +71,38 @@ function ThisDevice({ push }: { push: Push }) {
           </CardAction>
         )}
       </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-3">
-          {push.support === "install" && <InstallSteps />}
-          {push.support === "supported" && push.permission !== "denied" && (
-            <div className="flex flex-wrap gap-2">
-              {push.here ? (
-                <>
-                  <TestButton push={push} device={push.here} />
-                  <Button
-                    variant="outline"
-                    disabled={push.remove.isPending}
-                    onClick={() =>
-                      push.here &&
-                      push.remove.mutate(push.here, {
-                        onSuccess: () => said("Notifications turned off on this device"),
-                      })
-                    }
-                  >
-                    {push.remove.isPending ? <Spinner /> : <BellOff data-icon="inline-start" />}
-                    Turn off
-                  </Button>
-                </>
-              ) : (
-                <TurnOnButton push={push} />
-              )}
-            </div>
-          )}
-          <ErrorAlert error={push.turnOn.error ?? push.remove.error} />
-        </div>
-      </CardContent>
+      {(showInstallSteps || showButtons || Boolean(error)) && (
+        <CardContent>
+          <div className="flex flex-col gap-3">
+            {showInstallSteps && <InstallSteps />}
+            {showButtons && (
+              <div className="flex flex-wrap gap-2">
+                {push.here ? (
+                  <>
+                    <TestButton push={push} device={push.here} />
+                    <Button
+                      variant="outline"
+                      disabled={push.remove.isPending}
+                      onClick={() =>
+                        push.here &&
+                        push.remove.mutate(push.here, {
+                          onSuccess: () => said("Notifications turned off on this device"),
+                        })
+                      }
+                    >
+                      {push.remove.isPending ? <Spinner /> : <BellOff data-icon="inline-start" />}
+                      Turn off
+                    </Button>
+                  </>
+                ) : (
+                  <TurnOnButton push={push} />
+                )}
+              </div>
+            )}
+            <ErrorAlert error={error} />
+          </div>
+        </CardContent>
+      )}
     </Card>
   )
 }

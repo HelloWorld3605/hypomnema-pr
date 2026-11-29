@@ -351,7 +351,7 @@ func TestTheWebSourceReadsTheWebSearchChain(t *testing.T) {
 	t.Parallel()
 
 	c := newClock()
-	s := listening.New(listening.Config{Platforms: listening.Sources(listening.Endpoints{}, http.DefaultClient),
+	s := listening.New(listening.Config{Platforms: listening.Sources(listening.Endpoints{}, siteClient),
 		Now: c.Now, Sleep: noSleep})
 	p := plan([]string{listening.SourceWeb}, "VETC")
 

@@ -341,6 +341,11 @@ func (a *Account) Chats(ctx context.Context, limit int) ([]messaging.Chat, error
 	return a.store.chats(ctx, a.key, limit)
 }
 
+// KeptChat is a chat kept by its id, listed or not: one the account left keeps its kind and name (issue #1360).
+func (a *Account) KeptChat(ctx context.Context, id string) (messaging.Chat, bool, error) {
+	return a.store.keptChat(ctx, a.key, id)
+}
+
 // Messages lists kept messages, the latest first.
 func (a *Account) Messages(ctx context.Context, q messaging.Query) ([]messaging.Message, error) {
 	return a.store.messages(ctx, a.key, q)

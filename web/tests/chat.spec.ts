@@ -643,6 +643,10 @@ test("a docked Run opens to its Tasks", async ({ page }) => {
   await open(page)
   await write(page, state(false) + kept(1, { role: "owner", text: "add a /health page" }))
 
+  // Two Runs fold under one row, closed at first (issue #1408).
+  const fold = page.getByRole("button", { name: "2 Runs, 1 failed" })
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
+  await fold.click()
   const docked = page.getByRole("list", { name: "Runs of this chat" })
   const strip = docked.getByRole("button", {
     name: "Add a /health page to the control plane: Failed, 1 of 3 Tasks done",
@@ -770,6 +774,7 @@ test("a completed review leaves the docked Run stalled", async ({ page }) => {
   await open(page)
   await write(page, state(false))
 
+  await page.getByRole("button", { name: "2 Runs, 1 needs you" }).click()
   const docked = page.getByRole("list", { name: "Runs of this chat" })
   await expect(
     docked.getByRole("button", { name: /Stalled after review.*correct.*DIRTY/ }),
@@ -801,6 +806,9 @@ test("Finish asks and finishes the docked Run", async ({ page }) => {
       name: "Add a /health page to the control plane: Ready to finish, 1 of 2 Tasks done",
     }),
   ).toHaveAttribute("aria-expanded", "true")
+  // A single Run has no row over it (issue #1408).
+  await expect(page.getByRole("button", { name: /^\d+ Runs/ })).toHaveCount(0)
+  await shot(page, "chat-dock-single")
 
   await docked.getByRole("button", { name: "Finish Run" }).click()
   const ask = page.getByRole("alertdialog")
@@ -863,6 +871,45 @@ const pendingApproval = (id: string, to: string) => ({
   status: "pending",
   used: false,
   created_at: "2026-11-09T10:00:00Z",
+})
+
+// Scenario: issue #1360. pi asks to send a Telegram message as the owner. Before he answers "Approve for this chat",
+// the answer itself says what it lets through: every later send in this chat with the Bot, to anyone.
+test("approving a send for this chat says it covers any recipient", async ({ page }) => {
+  const work = noWork()
+  work.approvals = [
+    {
+      ...pendingApproval("apr_3", "Minh Anh"),
+      integration: "telegram",
+      label: "main",
+      action: "telegram.send",
+      action_name: "Send a message as you",
+      title: "Send a message as you: Minh Anh",
+      payload: [
+        { label: "To", value: "Minh Anh" },
+        { label: "Text", value: "See you at 3." },
+      ],
+    },
+  ]
+  await fakeServer(
+    page,
+    (text) => ({ status: 201, body: message(9, { role: "owner", text }) }),
+    work,
+  )
+  await open(page)
+  await write(page, state(false))
+  await write(page, kept(1, { role: "owner", text: "Tell Minh Anh I'll be there at 3" }))
+
+  const card = page.getByRole("region", {
+    name: "Approval needed: Send a message as you: Minh Anh",
+  })
+  await card.getByRole("button", { name: "More approval options" }).click()
+  const item = page.getByRole("menuitem", { name: "Approve for this chat" })
+  await expect(item).toHaveAccessibleDescription(
+    "Every later “Send a message as you” in this chat with the Bot runs without asking you, to any recipient, with any content.",
+  )
+  await expect(item).toBeInViewport({ ratio: 1 })
+  await shot(page, "approval-for-this-chat")
 })
 
 // Scenario: pi asks twice to send a mail (issue #465). The owner approves the first for the rest of the chat and
@@ -934,6 +981,250 @@ test("an answered approval stays in the chat as a row", async ({ page }) => {
   await expect(approved).toBeVisible()
   await settled(page)
   await shot(page, "chat-approval-rows")
+})
+
+// The docked Runs fold under one row (issue #1408), after Orca's worker dock: with two Runs or more, a row that
+// counts them ("9 Runs · 1 needs you") heads the list and opens or closes it, the list starts closed, and what
+// waits for an answer stays outside it. UI_THEME picks the theme of the pictures, UI_CHECK keeps them.
+test.describe("docked Runs folded under one row", () => {
+  test.beforeEach(async ({ page }) => {
+    const theme = process.env.UI_THEME
+    if (theme) await page.addInitScript((mode) => localStorage.setItem("theme", mode), theme)
+  })
+
+  const objectives = [
+    "Write the release notes for 0.9",
+    "Translate the settings page",
+    "Review the backup pull request",
+    "Move the backups to the new bucket",
+    "Speed up the search index",
+    "Fix the login redirect on Safari",
+    "Add CSV export to the report",
+    "Clean up old feature flags",
+    "Check the invoice totals",
+  ]
+  const statuses = ["running", "ready", "succeeded", "running", "pending", "running"]
+
+  // Nine Runs of this chat with a Task each: the third's review waits for the owner, the others work or wait.
+  const nine = () =>
+    objectives.map((objective, i) => {
+      const n = i + 1
+      const one = openRun(`run_${n}`, objective, [
+        task(`tsk_${n}`, 1, `Task of ${objective.toLowerCase()}`, statuses[i % statuses.length]),
+      ])
+
+      return n === 3
+        ? {
+            ...one,
+            review_stall: {
+              task_id: "tsk_3",
+              pull_request: "https://github.com/owner/repo/pull/841",
+              verdict: "incorrect",
+              merge_state: "BLOCKED",
+              mergeable: "MERGEABLE",
+              checks: "PASSING",
+              waiting_for_owner: true,
+            },
+          }
+        : one
+    })
+
+  const reply = (text: string) => ({ status: 201, body: message(2, { role: "owner", text }) })
+  const fold = (page: Page) => page.getByRole("button", { name: /^\d+ Runs/ })
+  const list = (page: Page) => page.getByRole("list", { name: "Runs of this chat" })
+  const strips = (page: Page) => list(page).getByRole("listitem", { name: /^Run / })
+
+  // fits says the page does not scroll sideways and the composer is whole on the screen.
+  async function fits(page: Page) {
+    expect(
+      await page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
+      ),
+    ).toBe(true)
+    await expect(page.getByRole("textbox", { name: "Message" })).toBeInViewport({ ratio: 1 })
+  }
+
+  for (const background of ["none", "misty-lake"]) {
+    // Scenario: the owner's chat has nine Runs going, one of them waiting for him. Only the row shows, on phone
+    // and desktop; it opens to every strip, the one that needs him first, and closes again, with the keyboard
+    // alone, and the composer stays on the screen.
+    test(`nine docked Runs fold under one row that opens and closes (background ${background})`, async ({
+      page,
+    }, testInfo) => {
+      await fakeServer(page, reply, { runs: nine(), questions: [] })
+      if (background !== "none")
+        await page.route("**/api/v1/me/chat-background", (route) =>
+          route.fulfill({ json: { id: background } }),
+        )
+      await open(page)
+      await write(page, state(false) + kept(1, { role: "owner", text: "how are the Runs doing?" }))
+
+      const row = fold(page)
+      await expect(row).toHaveAccessibleName("9 Runs, 1 needs you")
+      await expect(row).toHaveText("9 Runs · 1 needs you")
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(list(page)).toHaveCount(0)
+      if (testInfo.project.name === "phone")
+        expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await fits(page)
+      const suffix = background === "none" ? "" : "-background"
+      await shot(page, `chat-dock-fold-closed${suffix}`)
+
+      await row.focus()
+      await page.keyboard.press("Enter")
+      await expect(row).toHaveAttribute("aria-expanded", "true")
+      await expect(strips(page)).toHaveCount(9)
+      await expect(strips(page).first()).toHaveAccessibleName("Run Review the backup pull request")
+      await expect(strips(page).nth(1)).toHaveAccessibleName("Run Write the release notes for 0.9")
+      await expect(strips(page).last()).toHaveAccessibleName("Run Check the invoice totals")
+      await fits(page)
+      await row.focus()
+      await shot(page, `chat-dock-fold-open${suffix}`)
+
+      // Each strip still opens and closes as before.
+      const strip = list(page).getByRole("button", { name: /^Translate the settings page: Queued/ })
+      await strip.click()
+      await expect(strip).toHaveAttribute("aria-expanded", "true")
+      await expect(
+        list(page).getByRole("button", { name: /^Open Task Task of translate the settings page/ }),
+      ).toBeVisible()
+      await fits(page)
+
+      await row.focus()
+      await page.keyboard.press("Space")
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(list(page)).toHaveCount(0)
+      await fits(page)
+    })
+  }
+
+  // Scenario: the list is closed while the chat's work moves on. A new Run and a question to the owner change the
+  // row's counts and leave it closed; the question, an Approval and a Connection request wait beside it and are
+  // answered there.
+  test("the closed list counts new Runs and questions, and what waits stays answerable", async ({
+    page,
+  }) => {
+    const work: Work = {
+      runs: [
+        openRun("run_1", objectives[0], [task("tsk_1", 1, "Draft the notes", "running")]),
+        openRun("run_2", objectives[1], [task("tsk_2", 1, "Translate the labels", "ready")]),
+      ],
+      questions: [],
+      approvals: [pendingApproval("apr_1", "sam.carter@example.com")],
+    }
+    const calls = await fakeServer(page, reply, work)
+    let requests = [
+      {
+        id: "cnr_1",
+        bot: chat.bot,
+        chat_id: chat.id,
+        integration: "lark",
+        label: "report",
+        reason: "To read this week's report for the summary you asked for.",
+        state: "pending",
+        created_at: "2026-11-09T10:00:00Z",
+      },
+    ]
+    await page.route("**/api/v1/connection-requests**", (route) => {
+      if (route.request().method() === "POST") {
+        calls.push("decide cnr_1")
+        const decided = { ...requests[0], state: "declined" }
+        requests = []
+
+        return route.fulfill({ json: decided })
+      }
+
+      return route.fulfill({ json: { data: requests } })
+    })
+    await open(page)
+    await write(page, state(false))
+
+    const row = fold(page)
+    await expect(row).toHaveAccessibleName("2 Runs, 1 running")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+
+    work.runs.push(
+      openRun("run_3", objectives[2], [task("tsk_3", 1, "Review the pull request", "running")]),
+    )
+    await write(
+      page,
+      kept(1, {
+        role: "system",
+        kind: "wake",
+        event_seq: 1,
+        text: "Task tsk_3 of run run_3 is running",
+        wake: { run_id: "run_3", event: "task.status", task_id: "tsk_3", status: "running" },
+      }),
+    )
+    await expect(row).toHaveAccessibleName("3 Runs, 2 running")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+
+    work.questions.push({
+      ...asked,
+      id: "qst_9",
+      task_id: "tsk_2",
+      run_id: "run_2",
+      addressed_to: "owner",
+      text: "May I rename the Save button?",
+      options: [{ label: "Yes, rename it" }, { label: "No, keep it", allows_text: true }],
+    })
+    await expect(row).toHaveAccessibleName("3 Runs, 1 needs you")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+    await expect(list(page)).toHaveCount(0)
+
+    const question = page.getByRole("region", { name: "Question: May I rename the Save button?" })
+    const approval = page.getByRole("region", {
+      name: "Approval needed: Send mail: sam.carter@example.com",
+    })
+    const connection = page.getByRole("region", { name: "Connection asked for: lark:report" })
+    await expect(question).toBeVisible()
+    await expect(approval).toBeVisible()
+    await expect(connection).toBeVisible()
+    await row.scrollIntoViewIfNeeded()
+    await shot(page, "chat-dock-fold-question")
+
+    await question.getByRole("button", { name: "Send answer" }).click()
+    await expect.poll(() => calls).toContain("POST /questions/qst_9/answer")
+    await approval.getByRole("button", { name: "Decline" }).click()
+    await expect.poll(() => calls).toContain("decide apr_1 reject")
+    await connection.getByRole("button", { name: "Decline" }).click()
+    await expect.poll(() => calls).toContain("decide cnr_1")
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+  })
+
+  // Scenario: a wake-up names the last of nine Runs. Its chip opens the closed list and that Run's strip, and
+  // brings the strip into view; after the owner closed the list again, a second press does the same.
+  test("a wake-up's Run chip opens the closed list and its strip", async ({ page }) => {
+    await fakeServer(page, reply, { runs: nine(), questions: [] })
+    await open(page)
+    await write(
+      page,
+      state(false) +
+        kept(1, {
+          role: "system",
+          kind: "wake",
+          event_seq: 1,
+          text: "Run run_9 is finished",
+          wake: { run_id: "run_9", event: "run.finished", status: "finished" },
+        }),
+    )
+
+    const row = fold(page)
+    await expect(row).toHaveAttribute("aria-expanded", "false")
+    const chip = page.getByRole("log").getByRole("button", { name: /^Show Run/ })
+    const strip = list(page).getByRole("button", { name: /^Check the invoice totals:/ })
+
+    for (let press = 0; press < 2; press++) {
+      await chip.click()
+      await expect(row).toHaveAttribute("aria-expanded", "true")
+      await expect(strip).toHaveAttribute("aria-expanded", "true")
+      await expect(strip).toBeInViewport({ ratio: 1 })
+
+      await row.click()
+      await expect(row).toHaveAttribute("aria-expanded", "false")
+      await expect(strip).toHaveCount(0)
+    }
+  })
 })
 
 // settled waits for the page's animations and transitions to end, so that a picture shows where things came to rest.
@@ -1577,8 +1868,12 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await fakeServer(page, () => ({ status: 500, body: {} }))
   await page.goto("/settings/general")
   const width = chatWidth(page)
+  await expect(width).toHaveAccessibleDescription(
+    "Set how wide messages and the composer can grow on large screens.",
+  )
   const html = page.locator("html")
   await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
+  await expect(width).not.toContainText("(default)")
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page.evaluate("localStorage.setItem('chat-width', 'unknown')")
@@ -1587,14 +1882,16 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page
-    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radiogroup", { name: "Color mode" })
     .getByRole("radio", { checked: true })
     .focus()
   await page.keyboard.press("Tab")
   await expect(width).toBeFocused()
   await page.keyboard.press("Enter")
   // Base UI can defer focus into the popup until the next animation frame.
-  await expect(page.getByRole("option", { name: "Comfortable", selected: true })).toBeFocused()
+  await expect(
+    page.getByRole("option", { name: "Comfortable (default)", exact: true, selected: true }),
+  ).toBeFocused()
   await page.keyboard.press("End")
   await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
   await page.keyboard.press("Enter")
@@ -1962,7 +2259,7 @@ test("chat background leaves each theme choice alone and covers a long chat", as
   context,
 }) => {
   await backgroundServer(page)
-  const theme = page.getByRole("radiogroup", { name: "Theme" })
+  const theme = page.getByRole("radiogroup", { name: "Color mode" })
   const picker = backgroundPicker(page)
 
   await page.goto("/settings/general")
@@ -2035,6 +2332,9 @@ async function drawLongChat(page: Page) {
       }),
   )
   await expect(page.getByRole("table")).toBeInViewport()
+  // Streamdown's fallback renders whole lines while Shiki loads. Wait for the
+  // standalone keyword so the contrast check measures the highlighted tokens.
+  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible()
   await expect(commentToken(page)).toBeInViewport()
   await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
 }
@@ -2141,7 +2441,8 @@ for (const mode of ["light", "dark"] as const) {
     for (const [id, contrast] of Object.entries(results)) {
       expect(Object.keys(contrast).sort()).toEqual([...classes].sort())
       for (const kind of classes) {
-        const minimum = kind === "link" ? 4.5 : Math.min(4.5, baseline[kind]!)
+        const minimum =
+          kind === "link" || kind === "code comment" ? 4.5 : Math.min(4.5, baseline[kind]!)
         expect
           .soft(contrast[kind]!, `${id} ${kind} (None: ${baseline[kind]})`)
           .toBeGreaterThanOrEqual(minimum - 0.000001)

@@ -83,7 +83,7 @@ func TestToutiaoReadsItsSearchCardsThenTheHotBoard(t *testing.T) {
 
 	c := newClock()
 	s := listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{ToutiaoURL: base, ToutiaoHotURL: base}, http.DefaultClient),
+		Platforms: listening.Sources(listening.Endpoints{ToutiaoURL: base, ToutiaoHotURL: base}, siteClient),
 		Now:       c.Now,
 		Sleep: func(_ context.Context, d time.Duration) error {
 			smu.Lock()

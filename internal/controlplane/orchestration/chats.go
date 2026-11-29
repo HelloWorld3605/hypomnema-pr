@@ -1240,6 +1240,10 @@ func wakeText(e store.Event) string {
 				return reviewWakeText(e, review, str("review_inbox_item"))
 			}
 
+			if to == "blocked" && str("reason") == string(BlockedPolicyRefusal) {
+				return refusalWakeText(e, str)
+			}
+
 			if to == "blocked" && str("reason") != "" {
 				to += " (" + str("reason") + ")"
 			}
@@ -1267,6 +1271,40 @@ func wakeText(e store.Event) string {
 	}
 
 	return ""
+}
+
+// refusalWakeText tells the coordinator a provider refused a Task's worker for its safety policy (issue #1413): what
+// to tell the owner, and that only the owner lets the Task go on. The coordinator does nothing to get past it: no
+// reopen, no replacement Task, no reworded work, as Codex offers no way round its typed refusal and never retries it
+// (codex-rs/protocol/src/error.rs, RetryPolicy::Never).
+func refusalWakeText(e store.Event, str func(string) string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "Task %s of run %s is blocked (policy_refusal): the provider refused the worker's request for its "+
+		"safety policy.", e.TaskID.String, e.RunID.String)
+
+	if m := str("message"); m != "" {
+		fmt.Fprintf(&b, " Its message: %q.", m)
+	}
+
+	if m := str("model"); m != "" {
+		fmt.Fprintf(&b, " Model: %s.", m)
+	}
+
+	if a := str("account"); a != "" {
+		fmt.Fprintf(&b, " Account: %s.", a)
+	}
+
+	b.WriteString(" Tell the owner, with the provider's message")
+
+	if u := str("access_url"); u != "" {
+		fmt.Fprintf(&b, " and where to ask for access: %s", u)
+	}
+
+	fmt.Fprintf(&b, ". Do not reopen the Task, create a replacement, or reword the work to get past the refusal: "+
+		"only the owner can let it continue. Read it: hypomnema tasks show %s --json", e.TaskID.String)
+
+	return b.String()
 }
 
 func reviewWakeText(e store.Event, review map[string]any, item string) string {

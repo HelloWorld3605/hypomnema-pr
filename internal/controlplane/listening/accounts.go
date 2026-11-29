@@ -40,8 +40,8 @@ import (
 //   - refused: a challenge or a block marks it refused and stops it until the owner signs in again, never retried by a
 //     test and never answered by another account (radar collection-pacing-contract.md:12, "Waiting longer is not
 //     permission to retry a safety stop"; research note §3, "a login or block stops that account until a person
-//     acts"); a throttling page stops it for the source's Throttle, kept across restarts (linkedin-mcp-server
-//     AGENTS.md:209-223);
+//     acts"); a throttling page stops it for the source's Throttle, kept across restarts (the 24 hours of
+//     linkedin-mcp-server's maintainers' rule for their live checks, AGENTS.md:209-224, not its server's behavior);
 //   - sign-out clears the account's cookies from the vault, its context and the shared profile, that site's only
 //     (Agent-Reach sessions.md:39-41).
 
@@ -366,9 +366,11 @@ func (s *Service) signIn(ctx context.Context, p Platform, jar []browser.Cookie, 
 
 	last, seen := s.acc.checked[p.Name]
 	// A jar a real search found signed out or refused is not searched with again; one that met a timeout is, in its
-	// turn at the site, and one that met a rate limit only after the site's stop (Session.Ready). Inferred, no
-	// reference keeps such a memo: the sign-in dialog asks every two seconds (the Muse page's), and each ask must not
-	// send the site a search.
+	// turn at the site, and one that met a rate limit only after the site's stop (Session.Ready). The dialog checks
+	// once each time the owner says he signed in, as Agent-Reach waits for the user to say so and then runs the
+	// action again (sessions.md:10, 29); no reference keeps this memo. It stays so that pressing again, or pasting the
+	// same header again, with cookies already found signed out sends the site no search (issue #1383: never more
+	// site requests than when the dialog asked every two seconds).
 	if seen && last.jar == sum && last.fail != nil && (last.fail.Code == CodeNeedLogin || last.fail.Code == CodeRefused) {
 		s.acc.mu.Unlock()
 

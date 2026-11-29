@@ -53,7 +53,7 @@ func webPost(id, title, author string, daysAgo int) listening.Item {
 func webSource(items ...listening.Item) listening.Platform {
 	return listening.Platform{
 		Name: listening.SourceWeb, Backends: []listening.Backend{(&backend{items: items}).spec("fake", "web")},
-		Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read,
+		Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read,
 	}
 }
 
@@ -186,7 +186,7 @@ func TestAThreadOnlySearchedIsDatedByTheArchive(t *testing.T) {
 		}
 	})
 
-	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, http.DefaultClient)[1]
+	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC trừ tiền", "", 1)
 
 	m := &fakeModel{answer: steps(nil, nil, readsAll(nil))}
