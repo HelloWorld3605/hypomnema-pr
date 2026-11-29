@@ -86,6 +86,9 @@ type Update struct {
 	URL string
 	// Controller is who drives the tab, ControllerAgent or ControllerYou.
 	Controller string
+	// Clipboard is what the owner's own copy or cut key in the tab copied, for this view only (copy.go). It may be
+	// a secret: it is never logged or kept.
+	Clipboard string
 }
 
 // Action is one message of the page, in T3 Code's names: `ack`,
@@ -149,6 +152,11 @@ type View struct {
 	messages chan streamMessage
 	// again asks Next to say who controls once more: an input was dropped.
 	again chan struct{}
+	// copied is what the owner last copied, until Next gives it to the page; giving holds give.
+	copied chan string
+	give   sync.Mutex
+	// click is the owner's left press, until it is let go: Do's own (clipboard.go).
+	click *click
 
 	// What follows is Next's own, and the frames also Do's.
 	mu sync.Mutex
@@ -221,7 +229,7 @@ func (e *Engine) watch(
 
 	v := &View{
 		e: e, s: s, tab: tab, order: order, hold: hold, conn: conn, life: streaming, stop: stop,
-		messages: make(chan streamMessage, 8), again: make(chan struct{}, 1),
+		messages: make(chan streamMessage, 8), again: make(chan struct{}, 1), copied: make(chan string, 1),
 	}
 
 	go v.pump(streaming)
@@ -360,6 +368,8 @@ func (v *View) Next(ctx context.Context) (Update, error) {
 			if ok {
 				return up, nil
 			}
+		case text := <-v.copied:
+			return Update{Clipboard: text}, nil
 		case <-changed:
 		case <-v.again:
 			v.mu.Lock()
@@ -493,11 +503,151 @@ func (v *View) Do(ctx context.Context, a Action) error {
 		return nil
 	}
 
+	if command := editingCommand(a.Key, a.Modifiers); a.Type == "key" && a.Action == "down" && command != "" &&
+		v.copyKey(ctx, a, command) {
+		return nil
+	}
+
+	if a.Type == "mouse" && a.Button == "left" && a.Action == "down" {
+		v.click = v.pressed(ctx)
+	}
+
 	if message != nil {
-		return v.send(ctx, message)
+		err := v.send(ctx, message)
+
+		if c := v.click; a.Type == "mouse" && a.Button == "left" && a.Action == "up" && c != nil {
+			v.click = nil
+
+			// It outlives the message that let the press go, as long as the view.
+			go v.released(v.life, *c) //nolint:contextcheck // The view's own lifetime, which Close ends.
+		}
+
+		return err
 	}
 
 	return v.e.human(ctx, v.s, tool, arguments)
+}
+
+// click is the owner's left press in his tab: the clipboard as it was, and a
+// mark of the agents' calls then.
+type click struct {
+	car    *sidecar
+	before string
+	mark   uint64
+}
+
+// pressed reads the clipboard as the owner presses, nil when no change could
+// be told his: an agent's call runs, or the clipboard cannot be read.
+func (v *View) pressed(ctx context.Context) *click {
+	v.e.mu.Lock()
+	car := v.e.sidecar
+	v.e.mu.Unlock()
+
+	if car == nil {
+		return nil
+	}
+
+	mark, quiet := v.e.focus.quiet()
+	if !quiet {
+		return nil
+	}
+
+	before, err := car.clipboard(ctx)
+	if err != nil {
+		v.e.cfg.Logger.WarnContext(ctx, "the clipboard could not be read for the owner's click",
+			slog.String("event", "browser.clipboard_unread"), slog.String("tab", v.tab), slog.Any("err", err))
+
+		return nil
+	}
+
+	return &click{car: car, before: before, mark: mark}
+}
+
+// released watches the clipboard for a while after the owner let his press
+// go, and gives this view what a page's Copy button put there: only while he
+// still holds the tab, and only when no agent's call ran since the press, so
+// that an agent's copy is never his. A page of another tab that writes to
+// the clipboard by itself in that second is not told apart (ARCHITECTURE.md).
+func (v *View) released(life context.Context, c click) {
+	ctx, cancel := context.WithTimeout(life, copyClickWait)
+	defer cancel()
+
+	tick := time.NewTicker(copyClickPoll)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+
+		text, err := c.car.clipboard(ctx)
+		if err != nil || text == c.before {
+			if err != nil {
+				return
+			}
+
+			continue
+		}
+
+		if held, _ := v.hold.State(); held && text != "" && v.e.focus.quietSince(c.mark) {
+			v.deliver(text)
+		}
+
+		return
+	}
+}
+
+// deliver has Next give the page what the owner copied. Only the newest copy waits.
+func (v *View) deliver(text string) {
+	v.give.Lock()
+	defer v.give.Unlock()
+
+	select {
+	case <-v.copied:
+	default:
+	}
+
+	v.copied <- text
+}
+
+// copyKey dispatches the owner's copy or cut key on his tab through the
+// sidecar, and has Next give this view what it copied (copy.go). False when
+// the key did not reach the tab that way: it then goes as any other key, and
+// the page copies with nothing given.
+func (v *View) copyKey(ctx context.Context, a Action, command string) bool {
+	v.e.mu.Lock()
+	car := v.e.sidecar
+	v.e.mu.Unlock()
+
+	if car == nil {
+		return false
+	}
+
+	target, err := v.e.boundTarget(v.s)
+	if err != nil {
+		return false
+	}
+
+	key := map[string]any{
+		"type": "rawKeyDown", "key": a.Key, "code": a.Code, "windowsVirtualKeyCode": a.KeyCode,
+		"modifiers": a.Modifiers, "commands": []string{command},
+	}
+
+	text, dispatched, err := car.copyKey(ctx, target, key)
+	if !dispatched {
+		v.e.cfg.Logger.WarnContext(ctx, "a copy key went through the tab's stream",
+			slog.String("event", "browser.copy_unread"), slog.String("tab", v.tab), slog.Any("err", err))
+
+		return false
+	}
+
+	if text != "" {
+		v.deliver(text)
+	}
+
+	return true
 }
 
 func (v *View) send(ctx context.Context, message map[string]any) error {

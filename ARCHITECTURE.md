@@ -702,7 +702,7 @@ sequenceDiagram
     page unacknowledged: the control plane acknowledges agent-browser's frame itself while the page has fewer,
     and otherwise when the page's `ack` comes for its oldest (issue #540, OpenMausBot's `FRAME_WINDOW`); a page
     that does not take a message within 10 seconds is disconnected. The JSON messages are T3 Code's: to the page
-    `control` (`agent` or `you`), `viewport` and `url`; from it `takeControl`, `releaseControl`, `resize`,
+    `control` (`agent` or `you`), `viewport`, `url` and `clipboard` (below); from it `takeControl`, `releaseControl`, `resize`,
     `mouse`, `wheel`, `key`, `navigate`, `history` and `reload`. The tab fills the pane it is watched in
     (`fill.go`, OpenMausBot's fill): `resize` gives it the pane's shape, at least 1280 CSS pixels wide and at most
     twice as tall as wide, through agent-browser's `agent_browser_set_viewport`, whoever drives; the last pane to
@@ -723,6 +723,29 @@ sequenceDiagram
     again as the call is about to run, so a tab the owner took meanwhile runs nothing of its agent's. Each view and each take-over is logged
     (`clientapi.browser_view_opened`, `_closed`, `browser.taken`, `browser.released`) with who, which tab, from
     where and how long; frames and keys are not.
+  - The owner copies text out of a tab (issue #1375, `copy.go`): while he controls it, his Ctrl or Cmd + C or X
+    is dispatched on the tab through the identity's sidecar with Chrome's editing command (`copy`, `cut`), and
+    the text it copied goes to his view alone as `clipboard` (`text`), which the web client writes to the
+    device's clipboard, or shows in a notice with a Copy button when the device refuses. Chrome keeps one
+    clipboard for every tab, so it is never read back: the sidecar gives each page and frame, as it starts,
+    OpenMausBot's copy script (`server/browser/cdp/targets.ts`, from T3 Code's) in a world of its own
+    (`hypomnema-copy`, with `Page.enable`), which keeps what a real copy or cut key copied, at most 1 MiB, and
+    gives it once; the sidecar reads it in each frame of the tab and of its frames of other sites
+    (`Page.getFrameTree`, `Page.createIsolatedWorld`, `Runtime.evaluate` with no `Runtime.enable`) right before
+    the owner's key, to drop an agent's, and right after. A page's own Copy button that writes with
+    `navigator.clipboard.writeText` fires no event to catch, so after the owner's own left click (or tap) in a
+    tab he controls, Chrome's clipboard is read every 100 ms for a second and what it changed to since his press
+    goes to his view as `clipboard`, as neko gives clipboard changes to the user in control alone
+    (`clipboard.go`; the owner's choice, 2026-11-29). It is read by a page of the sidecar's own, in a browser
+    context of its own that Chrome removes with the sidecar's connection, at `https://clipboard.hypomnema.invalid`,
+    which DevTools serves itself (`Fetch`), so nothing reaches the network; only that origin in that context is
+    granted `clipboardReadWrite`, so no site the browser visits can read the clipboard. A change is not given
+    when an agent's call ran at any moment from the press to the read (`focus`'s count of calls), nor once the
+    owner handed the tab back. What remains: a page in another tab that writes to the clipboard by itself, with
+    no agent's call running, in the second after the owner's click, is given to him as his; Chrome needs focus
+    and a user's gesture for such a write, which a page in a tab behind the owner's rarely has. The text is
+    never logged, kept or given to an agent. Without the sidecar the key goes through the stream as any other
+    and nothing is given.
   - `GET /api/v1/browser` (owner only) and `hypomnema browser status` name the browser and its pinned version,
     say whether it is installed and running, whether the owner holds any tab, and list the tabs: whether the owner
     holds each (`held`), whose each is (a worker's with its Dispatch, Task and

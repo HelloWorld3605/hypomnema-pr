@@ -3,7 +3,8 @@
 // Adapted from T3 Code (packages/client-runtime/src/preview/serverBrowserStream.ts, MIT License, Copyright (c) 2026
 // T3 Tools Inc.; web/THIRD_PARTY_NOTICES.md). Changed: a ticket is asked for at each connect, as the terminal page
 // does, in place of T3 Code's stream access; the messages are the control plane's (api/openapi.yaml,
-// OpenBrowserView), which has no dialogs, file choosers, downloads, clipboard or agent pointer.
+// OpenBrowserView), which has no dialogs, file choosers, downloads or agent pointer. Its `clipboard` message is
+// OpenMausBot's (src/lib/browser-stream-client.ts, onClipboard; Apache License 2.0, third_party/openmausbot/).
 import "@/api/client"
 import { openBrowserView } from "@/api/generated/sdk.gen"
 
@@ -22,6 +23,9 @@ export type ViewEvents = {
   onViewport: (viewport: Viewport) => void
   onControl: (controller: Controller) => void
   onUrl: (url: string) => void
+  // The text the page copied after this page's own copy or cut key, sent to this view alone (issue #1375). It may
+  // be a secret: it is written to the device's clipboard or shown, never kept.
+  onClipboard: (text: string) => void
   // The tab is not open any more: nothing is tried again.
   onGone: () => void
   // The control plane refused a ticket, in its own words.
@@ -101,7 +105,7 @@ export function createViewClient(
       }
       if (typeof message !== "object" || message === null) return
 
-      const { type, width, height, controller: who, url } = message as Record<string, unknown>
+      const { type, width, height, controller: who, url, text } = message as Record<string, unknown>
       if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0
         events.onViewport({ width, height })
@@ -110,6 +114,8 @@ export function createViewClient(
         events.onControl(who)
       } else if (type === "url" && typeof url === "string") {
         events.onUrl(url)
+      } else if (type === "clipboard" && typeof text === "string") {
+        events.onClipboard(text)
       }
     })
     ws.addEventListener("close", (event) => {

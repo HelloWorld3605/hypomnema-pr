@@ -753,6 +753,8 @@ test("the owner copies text out of a page to this device, or by hand when it ref
   await expect(notice).toBeVisible()
   await notice.getByRole("button", { name: "Close" }).click()
   await expect(notice).toHaveCount(0)
-  const copyKeys = server.of("key").filter((k) => k.action === "down" && /^[cx]$/.test(String(k.key)))
+  const copyKeys = server
+    .of("key")
+    .filter((k) => k.action === "down" && /^[cx]$/.test(String(k.key)))
   expect(copyKeys).toHaveLength(3)
 })

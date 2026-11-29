@@ -34,8 +34,9 @@ import (
 // zero value is ready.
 type focus struct {
 	mu sync.Mutex
-	// running counts the agents' calls in flight.
+	// running counts the agents' calls in flight, and entered every one that started.
 	running int
+	entered uint64
 	// idle is closed when running falls to zero while queued work waits for it.
 	idle chan struct{}
 	// queued is closed when the queued work ends; nil while none is queued. A call asked for meanwhile waits.
@@ -128,8 +129,25 @@ func (f *focus) enter(ctx context.Context) error {
 	}
 
 	f.running++
+	f.entered++
 
 	return nil
+}
+
+// quiet is a mark of a time no agent's call ran, false when one runs now.
+func (f *focus) quiet() (uint64, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.entered, f.running == 0
+}
+
+// quietSince says that no agent's call ran since the mark: none started and none runs.
+func (f *focus) quietSince(mark uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.entered == mark && f.running == 0
 }
 
 // leave ends an agent's call.
