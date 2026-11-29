@@ -169,11 +169,35 @@ func (s *Server) RedeemAccountLimitReset(ctx context.Context, req openapi.Redeem
 	case errors.Is(err, subscription.ErrNoResets), errors.Is(err, subscription.ErrNothingToReset),
 		errors.Is(err, subscription.ErrUnknownReset), errors.Is(err, subscription.ErrNoResetClears),
 		errors.Is(err, subscription.ErrResetWait), errors.Is(err, subscription.ErrNoTokens),
-		errors.Is(err, subscription.ErrNoLimits):
+		errors.Is(err, subscription.ErrNoLimits), errors.Is(err, subscription.ErrWorkspaceDeactivated):
 		return nil, fmt.Errorf("%w: %w", orchestration.ErrConflict, err)
 	default:
 		return nil, fmt.Errorf("%w: %w", orchestration.ErrUnavailable, err)
 	}
+}
+
+// CheckAccountWorkspace is "Check again" on an account of a deactivated workspace (issue #1414): one limits call,
+// its answer shown, no account turned on. The owner turns the accounts on himself (EnableAccount), as the workspace
+// may come back on terms that rule out its earlier use (inferred, the issue's row 4).
+func (s *Server) CheckAccountWorkspace(ctx context.Context, req openapi.CheckAccountWorkspaceRequestObject,
+) (openapi.CheckAccountWorkspaceResponseObject, error) {
+	if s.accounts == nil {
+		return nil, fmt.Errorf("%w: accounts are not signed in on this control plane", orchestration.ErrUnavailable)
+	}
+
+	limits, err := s.accounts.CheckWorkspace(ctx, req.AccountId)
+	if err != nil {
+		if errors.Is(err, orchestration.ErrNotFound) {
+			return nil, err
+		}
+
+		out := openapi.AccountLimits{Windows: []openapi.AccountLimitWindow{}}
+		explainLimits(&out, err)
+
+		return openapi.CheckAccountWorkspace200JSONResponse(out), nil
+	}
+
+	return openapi.CheckAccountWorkspace200JSONResponse(toLimits(limits)), nil
 }
 
 // toLimits is a reading as the API shows it.
@@ -235,6 +259,8 @@ func limitsUnavailable(err error) (openapi.AccountLimitsUnavailable, string) {
 	switch {
 	case errors.Is(err, subscription.ErrNoLimits):
 		return openapi.AccountLimitsUnavailableNotGiven, ""
+	case errors.Is(err, subscription.ErrWorkspaceDeactivated):
+		return openapi.AccountLimitsUnavailableWorkspaceDeactivated, ""
 	case errors.Is(err, subscription.ErrNoTokens):
 		return openapi.AccountLimitsUnavailableSignIn, ""
 	case errors.Is(err, subscription.ErrLimitsResting):
@@ -397,6 +423,19 @@ func toAccount(a subscription.Account) openapi.Account {
 
 	if a.CoolingUntil != nil && a.CoolingReason != "" {
 		out.CoolingReason = &a.CoolingReason
+	}
+
+	// Taken out of use for a cause only the owner ends (issue #1414).
+	if code := openapi.AccountOffCode(a.OffCode); code.Valid() {
+		out.OffCode, out.OffAt = &code, a.OffAt
+		if a.OffReason != "" {
+			out.OffReason = &a.OffReason
+		}
+	}
+
+	// A Codex account's ChatGPT workspace, which its accounts share (issue #1414).
+	if a.Runtime == "codex" && a.ExternalID != "" {
+		out.Workspace = &a.ExternalID
 	}
 
 	if a.Email != "" {

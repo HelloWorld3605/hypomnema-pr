@@ -83,12 +83,30 @@ const restWords: Record<CoolingCode, string> = {
   unknown: "Resting",
 }
 
+// creditsSpent says a 402's code or words say credits or a balance are spent (issue #1414, row 7): only then is
+// "Add credits" the owner's fix. OpenAI's 402 also covers a deactivated workspace or a payment refused, and the code
+// that tells them apart may be missing; sub2api separates the two causes. The words are the gateway's billing words
+// (cooling_code.go billingText) and the codes its billing codes, which the gateway keeps before the message.
+const creditWords =
+  /credit|balance|insufficient[-_\s]?quota|budget|usage_not_included|billing_error|budgetlimiterror|creditlimitexceeded/i
+
+export function creditsSpent(reason: string | undefined) {
+  return reason !== undefined && creditWords.test(reason)
+}
+
 // restLabel says why an account rests and when that ends: "Usage limit, resets 12:42 AM", "Rate limited until
-// 12:42 AM", "Resting until 12:42 AM" when nothing says why.
-export function restLabel(code: CoolingCode | undefined, iso: string, now = Date.now()) {
+// 12:42 AM", "Resting until 12:42 AM" when nothing says why. A 402 that says nothing of credits is "Payment or
+// workspace problem" (issue #1414, row 7).
+export function restLabel(
+  code: CoolingCode | undefined,
+  iso: string,
+  now = Date.now(),
+  reason?: string,
+) {
   const at = until(iso, now)
 
   if (code === "usage_limit") return `${restWords.usage_limit}, resets ${at}`
+  if (code === "billing" && !creditsSpent(reason)) return `Payment or workspace problem until ${at}`
 
   return `${restWords[code ?? "unknown"]} until ${at}`
 }
@@ -103,15 +121,49 @@ export function restTone(code: CoolingCode | undefined): Tone {
 // again changes nothing. OpenClaw keeps a billing failure off until the owner acts
 // (docs/research/2026-11-13-gateway-features.md:70-72). An OpenCode key is not signed in again: a new key is a new
 // account (issues #854, #965).
-function restAction(code: CoolingCode | undefined, runtime: string) {
+function restAction(code: CoolingCode | undefined, runtime: string, reason?: string) {
   if (code === "auth") {
     return runtime === "opencode_go" || runtime === "opencode_zen"
       ? "Add a new key"
       : "Sign in again"
   }
-  if (code === "billing") return "Add credits"
+  if (code === "billing" && creditsSpent(reason)) return "Add credits"
 
   return undefined
+}
+
+// The words of a deactivated workspace (issue #1414, row 5). OpenAI says only a workspace owner can reactivate it
+// (help.openai.com/en/articles/9101499); it says not why, so neither does the page.
+export const workspaceWords = {
+  label: "Workspace deactivated by OpenAI",
+  action: "Ask the workspace owner to check OpenAI's email and billing",
+}
+
+// workspaceOff reports whether ChatGPT deactivated the account's workspace: it is off until the owner turns it on.
+export function workspaceOff(account: Account) {
+  return account.off_code === "workspace_deactivated"
+}
+
+// WorkspaceGroup is the accounts of one deactivated workspace, shown together (issue #1414, row 5): they went off
+// together and come back only when the owner turns them on.
+export type WorkspaceGroup = { workspace: string; accounts: Account[]; at?: string }
+
+// workspaceGroups are a subscription's accounts of deactivated workspaces, a group a workspace, in the order of their
+// first account; an account with no workspace named is its own group.
+export function workspaceGroups(accounts: Account[]): WorkspaceGroup[] {
+  const groups = new Map<string, WorkspaceGroup>()
+
+  for (const account of accounts) {
+    if (!workspaceOff(account)) continue
+
+    const workspace = account.workspace ?? account.id
+    const group = groups.get(workspace) ?? { workspace, accounts: [] }
+    group.accounts.push(account)
+    if (account.off_at && (!group.at || account.off_at < group.at)) group.at = account.off_at
+    groups.set(workspace, group)
+  }
+
+  return [...groups.values()]
 }
 
 // resting reports whether an account waits for a usage limit to end.
@@ -123,6 +175,16 @@ function resting(account: Account, now = Date.now()) {
 // verification, resting. An
 // account in use with nothing wrong has none (9router shows a status badge a connection; Orca "Needs re-auth").
 export function accountState(account: Account, now = Date.now()): AccountState {
+  // Off for a cause only the owner ends (issue #1414): it says so, not "Off".
+  if (workspaceOff(account)) {
+    return {
+      label: workspaceWords.label,
+      tone: "destructive",
+      why: account.off_reason,
+      action: workspaceWords.action,
+    }
+  }
+
   if (account.status === "disabled") return { label: "Off", tone: "outline" }
 
   if (account.sign_in === "login_required") {
@@ -149,10 +211,10 @@ export function accountState(account: Account, now = Date.now()): AccountState {
 
   if (resting(account, now)) {
     return {
-      label: restLabel(account.cooling_code, account.cooling_until!, now),
+      label: restLabel(account.cooling_code, account.cooling_until!, now, account.cooling_reason),
       tone: restTone(account.cooling_code),
       why: account.cooling_reason,
-      action: restAction(account.cooling_code, account.runtime),
+      action: restAction(account.cooling_code, account.runtime, account.cooling_reason),
     }
   }
 
@@ -176,6 +238,7 @@ export function subscriptionState(
 ): { label: string; tone: Tone } {
   if (accounts.length === 0) return { label: "No account", tone: "warning" }
   if (accounts.some((account) => serves(account, now))) return { label: "Serving", tone: "success" }
+  if (accounts.some(workspaceOff)) return { label: "Workspace deactivated", tone: "destructive" }
   if (accounts.every((account) => account.status === "disabled"))
     return { label: "Off", tone: "outline" }
   if (accounts.some((account) => account.status === "active" && resting(account, now))) {
@@ -213,6 +276,10 @@ export function limitsWhy(limits: AccountLimits, now = Date.now()): string | nul
       return "The vendor refused its token: sign it in again. The account may be disabled."
     case "verification":
       return "Google asks for the account to be verified."
+    case "workspace_deactivated":
+      return earlier
+        ? "Its workspace was deactivated: these are its limits as last read, not read again."
+        : "Its workspace was deactivated: its limits are not read."
     default:
       return earlier ? "Reading them again failed." : "Its limits could not be read."
   }

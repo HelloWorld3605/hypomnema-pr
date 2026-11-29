@@ -222,6 +222,7 @@ var policies = map[string]policy{
 	"RemoveAccount":           {scope: scopeOwner},
 	"GetAccountLimits":        {scope: scopeOwner},
 	"RedeemAccountLimitReset": {scope: scopeOwner},
+	"CheckAccountWorkspace":   {scope: scopeOwner},
 	"BeginAccountSignIn":      {scope: scopeOwner},
 	"ImportAccount":           {scope: scopeOwner, long: true},
 	// Completing may wait for the owner to enter a code at the vendor.

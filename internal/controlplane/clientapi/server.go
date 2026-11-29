@@ -175,6 +175,9 @@ type Accounts interface {
 	// UseReset uses one of an account's limit resets and returns its limits
 	// after it; requestID makes a repeated call the same use.
 	UseReset(ctx context.Context, id, requestID, grantID string) (subscription.Limits, error)
+	// CheckWorkspace reads the limits of an account of a deactivated workspace once, now, turning nothing on
+	// (issue #1414).
+	CheckWorkspace(ctx context.Context, id string) (subscription.Limits, error)
 	// BeginInBrowser starts a sign-in at the vendor of a runtime whose last
 	// address the owner pastes back.
 	BeginInBrowser(ctx context.Context, runtime string) (*subscription.Attempt, error)

@@ -25,6 +25,7 @@ import { useState, type ReactNode } from "react"
 
 import "@/api/client"
 import {
+  checkAccountWorkspace,
   disableAccount,
   enableAccount,
   moveAccount,
@@ -33,6 +34,7 @@ import {
 } from "@/api/generated/sdk.gen"
 import type {
   Account,
+  AccountLimits,
   AccountLimitResetGrant,
   AccountLimitResets,
   Provider,
@@ -92,6 +94,10 @@ import {
   type Subscription,
   type Tone,
   until,
+  workspaceGroups,
+  workspaceOff,
+  workspaceWords,
+  type WorkspaceGroup,
 } from "./models-state"
 import {
   useAccountLimits,
@@ -206,6 +212,23 @@ function SubscriptionCard({ subscription }: { subscription: Subscription }) {
   const state = subscriptionState(accounts)
   const on = inUse(accounts)
   const id = `use-${provider.name}`
+  // The accounts of a deactivated workspace are shown together, each workspace a group (issue #1414); the others
+  // as before. Each keeps its place in the order the gateway tries them.
+  const groups = workspaceGroups(accounts)
+  const serving = accounts.filter((account) => !workspaceOff(account))
+  const row = (account: Account) => {
+    const index = accounts.indexOf(account)
+
+    return (
+      <AccountRow
+        key={account.id}
+        account={account}
+        order={index + 1}
+        last={index === accounts.length - 1}
+        subscription={subscription}
+      />
+    )
+  }
 
   const change = useMutation({
     mutationFn: async (next: boolean) => {
@@ -273,23 +296,92 @@ function SubscriptionCard({ subscription }: { subscription: Subscription }) {
       <CardContent>
         <div className="flex flex-col gap-2">
           <ErrorAlert error={change.error} />
-          {accounts.length > 0 && (
-            <ItemGroup>
-              {accounts.map((account, index) => (
-                <AccountRow
-                  key={account.id}
-                  account={account}
-                  order={index + 1}
-                  last={index === accounts.length - 1}
-                  subscription={subscription}
-                />
-              ))}
-            </ItemGroup>
-          )}
+          {groups.map((group) => (
+            <WorkspaceGroupBox key={group.workspace} group={group}>
+              {group.accounts.map((account) => row(account))}
+            </WorkspaceGroupBox>
+          ))}
+          {serving.length > 0 && <ItemGroup>{serving.map((account) => row(account))}</ItemGroup>}
           <ModelChips models={provider.models} />
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+// WorkspaceGroupBox is the accounts of one ChatGPT workspace OpenAI deactivated (issue #1414): what happened, what the
+// owner can do, and "Check again", which reads the limits of one of them once and shows the answer without turning
+// any on. ChatGPT refuses every account of the workspace alike, and sub2api stops them together
+// (openai_team_linked_error.go); only a workspace owner reactivates it (help.openai.com/en/articles/9101499). Neither
+// "Add credits" nor a limit reset is offered: neither brings them back. The layout is inferred.
+function WorkspaceGroupBox({ group, children }: { group: WorkspaceGroup; children: ReactNode }) {
+  const check = useMutation({
+    mutationFn: async () => {
+      const answer = await checkAccountWorkspace({
+        path: { account_id: group.accounts[0]!.id },
+        throwOnError: true,
+      })
+
+      return answer.data
+    },
+  })
+  const count = group.accounts.length
+
+  return (
+    <section
+      className="flex flex-col gap-2 rounded-lg border border-destructive/40 p-2"
+      aria-label={`${workspaceWords.label}: ${count === 1 ? "1 account" : `${count} accounts`}`}
+      data-testid="workspace-group"
+    >
+      <div className="flex flex-col gap-1 px-1 text-xs">
+        <p className="flex items-center gap-1.5 font-medium text-destructive">
+          <ShieldAlert className="size-3.5 shrink-0" aria-hidden />
+          {workspaceWords.label}
+        </p>
+        <p className="text-muted-foreground">
+          {workspaceWords.action}.{" "}
+          {count === 1 ? "This account is" : `These ${count} accounts share the workspace and are`}{" "}
+          out of use{group.at ? ` since ${until(group.at)}` : ""} until you turn{" "}
+          {count === 1 ? "it" : "them"} on: nothing turns {count === 1 ? "it" : "them"} on by
+          itself, and adding credits or using a limit reset does not help.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="xs"
+            focusableWhenDisabled={check.isPending}
+            disabled={check.isPending}
+            onClick={() => check.mutate()}
+          >
+            <RefreshCw
+              data-icon="inline-start"
+              className={check.isPending ? "animate-spin" : undefined}
+            />
+            Check again
+          </Button>
+          {check.data && <CheckAnswer answer={check.data} />}
+        </div>
+        <ErrorAlert error={check.error} />
+      </div>
+      <ItemGroup>{children}</ItemGroup>
+    </section>
+  )
+}
+
+// CheckAnswer is what "Check again" read: ChatGPT still refuses the workspace, or answers for it again, which turns
+// nothing on.
+function CheckAnswer({ answer }: { answer: AccountLimits }) {
+  const text =
+    answer.unavailable === "workspace_deactivated"
+      ? "ChatGPT still refuses this workspace."
+      : answer.unavailable === undefined && answer.windows.length > 0
+        ? "ChatGPT answers for this workspace again. The accounts stay off until you turn them on."
+        : (answer.detail ?? "The check did not get an answer.")
+
+  return (
+    <output className="text-muted-foreground" data-testid="workspace-check">
+      {text}
+    </output>
   )
 }
 
@@ -543,6 +635,9 @@ function LimitBars({ account }: { account: Account }) {
   )
 
   const why = limitsWhy(data)
+  // An account of a deactivated workspace is not read again, and a reset brings it nothing (issue #1414).
+  const off = workspaceOff(account)
+  const readAgain = off ? null : again
 
   if (data.windows.length === 0) {
     return (
@@ -556,7 +651,7 @@ function LimitBars({ account }: { account: Account }) {
         {data.verification_url ? (
           <VerifyButton label={account.label} url={data.verification_url} />
         ) : (
-          again
+          readAgain
         )}
       </p>
     )
@@ -588,10 +683,10 @@ function LimitBars({ account }: { account: Account }) {
           </span>
         </div>
       ))}
-      {data.resets && <LimitResets account={account} resets={data.resets} />}
+      {data.resets && !off && <LimitResets account={account} resets={data.resets} />}
       <p className="flex items-center gap-1 text-2xs text-muted-foreground">
         {data.read_at ? `Used, read ${since(data.read_at)}` : "Used"}
-        {again}
+        {readAgain}
       </p>
       {why && (
         <p

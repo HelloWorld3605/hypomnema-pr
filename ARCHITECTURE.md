@@ -4604,11 +4604,26 @@ capabilities do not exist yet.
     (at most 2 hours), never a shorter `Retry-After`, since nothing changes until the owner signs in again or pays
     (issue #1335; OpenClaw's billing off-time; the same for an image model's rest and an Antigravity model's wait on
     a spent credits balance), and the Models page's account card
-    says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or "Add credits"; 2 minutes after
-    another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
+    says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or, only when a code or the words say
+    credits or a balance are spent, "Add credits" (else "Payment or workspace problem"; a Codex billing code is kept
+    before its words, issue #1414); 2 minutes after another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
     Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
     wait, or the `Retry-After` it names, never the window's reset that every answer carries.
+  - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
+    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
+    not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
+    call takes every Codex account with that `external_id` out of use in one write (`orchestration.TakeWorkspaceOff`:
+    status `disabled`, `accounts.off_code`, `off_reason` (code and short message, secrets removed) and `off_at`),
+    as sub2api stops every account of one `chatgpt_account_id`. Accounts of other workspaces do not change. Only the
+    owner's enable turns one on, clearing those columns; no timer, limits read, sign-in refresh, new sign-in or limit
+    reset does, the limits of such an account are not read (its last reading is given, `unavailable:
+    workspace_deactivated`), a limit reset is refused (409), and `POST /accounts/{id}/workspace-check` ("Check
+    again") makes one limits call and shows its answer, turning nothing on. The owner gets one open Inbox item of
+    the new source kind `account` (`inboxstore.TellAccount`, keyed by the workspace and the first `off_at` still
+    off, so failures at the same time make one) naming the accounts and the gateway keys that used them in the last
+    7 days. The Models page shows the workspace's accounts as one group, "Workspace deactivated by OpenAI", with no
+    "Add credits" or reset button, their old limits marked with when they were read.
   - Why an account rests is one closed set for every adapter (issue #1305, `modelgateway/cooling_code.go`):
     `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
     spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // Limit resets (issue #199, decision 17). A vendor gives some accounts a
@@ -145,6 +147,11 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 	user, ok := s.vendors[a.Runtime].(ResetUser)
 	if !ok {
 		return Limits{}, fmt.Errorf("%w: %s gives none", ErrNoResets, a.Runtime)
+	}
+
+	// A reset brings back no account of a deactivated workspace: it would be spent for nothing (issue #1414).
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return Limits{}, fmt.Errorf("%w: account %s", ErrWorkspaceDeactivated, a.ID)
 	}
 
 	limits, err := s.Limits(ctx, id, true)

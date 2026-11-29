@@ -2400,6 +2400,24 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountLimits" }
         default: { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/workspace-check:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: CheckAccountWorkspace
+      summary: Read the limits of an account of a deactivated workspace once, now; only the owner
+      description: >-
+        "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes
+        one limits call and answers what it said: windows when ChatGPT answers for the workspace again,
+        unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that
+        with enable.
+      responses:
+        "200":
+          description: What the call said, or the last reading with why it is old.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountLimits" }
+        default: { $ref: "#/components/responses/Error" }
   /accounts/{account_id}/limits/reset:
     parameters:
       - $ref: "#/components/parameters/AccountID"
@@ -9967,6 +9985,25 @@ components:
           description: >-
             The provider's own words for why it rests, while it rests; rate_limited for an account a node's run
             cooled after a limit.
+        off_code:
+          type: string
+          enum: [workspace_deactivated]
+          description: >-
+            Why the control plane took the account out of use (status disabled) for a cause only the owner ends
+            (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and
+            every account of the workspace is off. Enabling it clears this; nothing else does.
+        off_reason:
+          type: string
+          description: The provider's code and short message for it, without secrets, with off_code.
+        off_at:
+          type: string
+          format: date-time
+          description: When it was taken out of use, with off_code.
+        workspace:
+          type: string
+          description: >-
+            The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT
+            workspace id. Accounts of one workspace are taken out of use together.
         email: { type: string }
         plan: { type: string }
         sign_in:
@@ -10698,14 +10735,16 @@ components:
           description: When the vendor gave this reading.
         unavailable:
           type: string
-          enum: [not_given, sign_in, resting, refused, failed, verification]
+          enum: [not_given, sign_in, resting, refused, failed, verification, workspace_deactivated]
           description: >-
             Why there are no windows, or, beside windows, why they are an
             earlier reading than now (read_at says when): this kind of account
             says none; the account has no sign-in here that can ask; the vendor
             asked to wait; the vendor refused the account's token (401 or 403:
             signed out, or the account disabled); the call failed; Google wants
-            the account verified first.
+            the account verified first; ChatGPT deactivated the account's
+            workspace, whose accounts are not asked until the owner turns them
+            on or presses "Check again" (issue #1414).
         detail:
           type: string
           description: What went wrong, in the server's words, when the call failed or was refused.
@@ -12892,10 +12931,13 @@ components:
         owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo
         and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his
         Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or
-        pull request by someone who may write to its repository, only the control plane makes one.
-      enum: [owner, chat, routine, lark, zalo, whatsapp, gmail, meeting, github]
+        pull request by someone who may write to its repository, only the control plane makes one; account, a
+        problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace
+        deactivated (issue #1414), id what it is about, only the control plane makes one.
+      enum: [owner, chat, routine, lark, zalo, whatsapp, gmail, meeting, github, account]
       x-enum-varnames: [TodoSourceKindOwner, TodoSourceKindChat, TodoSourceKindRoutine, TodoSourceKindLark,
-        TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindGmail, TodoSourceKindMeeting, TodoSourceKindGithub]
+        TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindGmail, TodoSourceKindMeeting, TodoSourceKindGithub,
+        TodoSourceKindAccount]
     TodoSource:
       type: object
       required: [kind]

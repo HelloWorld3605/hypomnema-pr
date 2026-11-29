@@ -192,7 +192,31 @@ DELETE FROM accounts WHERE id = @id AND secret_ref IS NOT NULL;
 SELECT runtime, label FROM accounts WHERE secret_ref = @secret_ref ORDER BY runtime, label;
 
 -- name: SetAccountStatus :execrows
-UPDATE accounts SET updated_at = @now, status = @status WHERE id = @id;
+-- The owner's switch. Turning an account on also ends what took it off for a cause only he ends (off_code, issue
+-- #1414); turning it off keeps that.
+UPDATE accounts
+SET updated_at = @now, status = @status,
+    off_code = CASE WHEN @status = 'active' THEN NULL ELSE off_code END,
+    off_reason = CASE WHEN @status = 'active' THEN NULL ELSE off_reason END,
+    off_at = CASE WHEN @status = 'active' THEN NULL ELSE off_at END
+WHERE id = @id;
+
+-- name: TakeWorkspaceOff :many
+-- ChatGPT deactivated a workspace (issue #1414): every account of the runtime with the vendor's id, not already taken
+-- off for a cause, is taken out of use with why, in one write, as sub2api stops every account of one
+-- chatgpt_account_id at once (openai_team_linked_error.go). Those it took off are returned.
+UPDATE accounts
+SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @off_reason, off_at = @now
+WHERE runtime = @runtime AND off_code IS NULL
+  AND (id = @id OR (CAST(@external_id AS TEXT) <> '' AND external_id = CAST(@external_id AS TEXT)))
+RETURNING id;
+
+-- name: ListAccountsOff :many
+-- The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
+SELECT id, label, off_at FROM accounts
+WHERE runtime = @runtime AND off_code IS NOT NULL
+  AND (id = @id OR (CAST(@external_id AS TEXT) <> '' AND external_id = CAST(@external_id AS TEXT)))
+ORDER BY position, id;
 
 -- name: SetAccountPosition :execrows
 UPDATE accounts SET updated_at = @now, position = @position WHERE id = @id;

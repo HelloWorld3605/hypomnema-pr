@@ -21,6 +21,21 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AccountOffCode.
+const (
+	AccountOffCodeWorkspaceDeactivated AccountOffCode = "workspace_deactivated"
+)
+
+// Valid indicates whether the value is a known member of the AccountOffCode enum.
+func (e AccountOffCode) Valid() bool {
+	switch e {
+	case AccountOffCodeWorkspaceDeactivated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AccountSignIn.
 const (
 	AccountSignInActive        AccountSignIn = "active"
@@ -62,12 +77,13 @@ func (e AccountStatus) Valid() bool {
 
 // Defines values for AccountLimitsUnavailable.
 const (
-	AccountLimitsUnavailableFailed       AccountLimitsUnavailable = "failed"
-	AccountLimitsUnavailableNotGiven     AccountLimitsUnavailable = "not_given"
-	AccountLimitsUnavailableRefused      AccountLimitsUnavailable = "refused"
-	AccountLimitsUnavailableResting      AccountLimitsUnavailable = "resting"
-	AccountLimitsUnavailableSignIn       AccountLimitsUnavailable = "sign_in"
-	AccountLimitsUnavailableVerification AccountLimitsUnavailable = "verification"
+	AccountLimitsUnavailableFailed               AccountLimitsUnavailable = "failed"
+	AccountLimitsUnavailableNotGiven             AccountLimitsUnavailable = "not_given"
+	AccountLimitsUnavailableRefused              AccountLimitsUnavailable = "refused"
+	AccountLimitsUnavailableResting              AccountLimitsUnavailable = "resting"
+	AccountLimitsUnavailableSignIn               AccountLimitsUnavailable = "sign_in"
+	AccountLimitsUnavailableVerification         AccountLimitsUnavailable = "verification"
+	AccountLimitsUnavailableWorkspaceDeactivated AccountLimitsUnavailable = "workspace_deactivated"
 )
 
 // Valid indicates whether the value is a known member of the AccountLimitsUnavailable enum.
@@ -84,6 +100,8 @@ func (e AccountLimitsUnavailable) Valid() bool {
 	case AccountLimitsUnavailableSignIn:
 		return true
 	case AccountLimitsUnavailableVerification:
+		return true
+	case AccountLimitsUnavailableWorkspaceDeactivated:
 		return true
 	default:
 		return false
@@ -2549,6 +2567,7 @@ func (e TodoLinkKind) Valid() bool {
 
 // Defines values for TodoSourceKind.
 const (
+	TodoSourceKindAccount  TodoSourceKind = "account"
 	TodoSourceKindChat     TodoSourceKind = "chat"
 	TodoSourceKindGithub   TodoSourceKind = "github"
 	TodoSourceKindGmail    TodoSourceKind = "gmail"
@@ -2563,6 +2582,8 @@ const (
 // Valid indicates whether the value is a known member of the TodoSourceKind enum.
 func (e TodoSourceKind) Valid() bool {
 	switch e {
+	case TodoSourceKindAccount:
+		return true
 	case TodoSourceKindChat:
 		return true
 	case TodoSourceKindGithub:
@@ -3338,9 +3359,18 @@ type Account struct {
 	Email         *string    `json:"email,omitempty"`
 	Id            string     `json:"id"`
 	Label         string     `json:"label"`
-	Plan          *string    `json:"plan,omitempty"`
-	Position      int        `json:"position"`
-	Runtime       string     `json:"runtime"`
+
+	// OffAt When it was taken out of use, with off_code.
+	OffAt *time.Time `json:"off_at,omitempty"`
+
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+	OffCode *AccountOffCode `json:"off_code,omitempty"`
+
+	// OffReason The provider's code and short message for it, without secrets, with off_code.
+	OffReason *string `json:"off_reason,omitempty"`
+	Plan      *string `json:"plan,omitempty"`
+	Position  int     `json:"position"`
+	Runtime   string  `json:"runtime"`
 
 	// SignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
 	SignIn *AccountSignIn `json:"sign_in,omitempty"`
@@ -3351,7 +3381,13 @@ type Account struct {
 
 	// Verification Google wants the account verified (issue #822): it answered a call under it with 403 VALIDATION_REQUIRED. The gateway passes the account over until next_try_at, then tries it again; a call that works, or signing in again, clears this.
 	Verification *AccountVerification `json:"verification,omitempty"`
+
+	// Workspace The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
+	Workspace *string `json:"workspace,omitempty"`
 }
+
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
 type AccountSignIn string
@@ -3422,7 +3458,7 @@ type AccountLimits struct {
 	// RetryAt When the vendor is asked again, when unavailable is resting.
 	RetryAt *time.Time `json:"retry_at,omitempty"`
 
-	// Unavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+	// Unavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
 	Unavailable *AccountLimitsUnavailable `json:"unavailable,omitempty"`
 
 	// VerificationUrl Where the owner verifies the account, when unavailable is verification and Google gave a link.
@@ -3430,7 +3466,7 @@ type AccountLimits struct {
 	Windows         []AccountLimitWindow `json:"windows"`
 }
 
-// AccountLimitsUnavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+// AccountLimitsUnavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
 type AccountLimitsUnavailable string
 
 // AccountList defines model for AccountList.
@@ -6783,7 +6819,7 @@ type NewTodoSource struct {
 	// Id The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 	Kind  *TodoSourceKind `json:"kind,omitempty"`
 	Quote *string         `json:"quote,omitempty"`
 
@@ -8621,7 +8657,7 @@ type TodoSource struct {
 	// Id The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 	Kind TodoSourceKind `json:"kind"`
 
 	// Quote The words it came from.
@@ -8631,7 +8667,7 @@ type TodoSource struct {
 	Ref *TodoLink `json:"ref,omitempty"`
 }
 
-// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 type TodoSourceKind string
 
 // TodoState proposed waits for the owner; open is to be done; doing, a Bot is on it; review, the Bot's action waits for an Approval; done, dropped and duplicate are closed.
@@ -11068,6 +11104,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 	MoveAccount(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	//
+	// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+	//
+	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+	CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
@@ -14608,6 +14651,23 @@ func (c *Client) MoveAccountWithBody(ctx context.Context, accountId AccountID, c
 // Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 func (c *Client) MoveAccount(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewMoveAccountRequest(c.Server, accountId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+//
+// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+//
+// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+func (c *Client) CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckAccountWorkspaceRequest(c.Server, accountId)
 	if err != nil {
 		return nil, err
 	}
@@ -22702,6 +22762,40 @@ func NewMoveAccountRequestWithBody(server string, accountId AccountID, contentTy
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCheckAccountWorkspaceRequest constructs an http.Request for the CheckAccountWorkspace method
+func NewCheckAccountWorkspaceRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s/workspace-check", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -37718,6 +37812,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 	MoveAccountWithResponse(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*MoveAccountResponse, error)
 
+	// CheckAccountWorkspaceWithResponse Read the limits of an account of a deactivated workspace once, now; only the owner
+	//
+	// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+	CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error)
+
 	// ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -41869,6 +41972,54 @@ func (r MoveAccountResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r MoveAccountResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckAccountWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccountLimits
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckAccountWorkspaceResponse) GetJSON200() *AccountLimits {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckAccountWorkspaceResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckAccountWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckAccountWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckAccountWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckAccountWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -57143,6 +57294,21 @@ func (c *ClientWithResponses) MoveAccountWithResponse(ctx context.Context, accou
 	return ParseMoveAccountResponse(rsp)
 }
 
+// CheckAccountWorkspaceWithResponse Read the limits of an account of a deactivated workspace once, now; only the owner
+//
+// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+func (c *ClientWithResponses) CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error) {
+	rsp, err := c.CheckAccountWorkspace(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckAccountWorkspaceResponse(rsp)
+}
+
 // ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 //
 // Returns a wrapper object for the known response body format(s).
@@ -63754,6 +63920,39 @@ func ParseMoveAccountResponse(rsp *http.Response) (*MoveAccountResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Account
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckAccountWorkspaceResponse parses an HTTP response from a CheckAccountWorkspaceWithResponse call
+func ParseCheckAccountWorkspaceResponse(rsp *http.Response) (*CheckAccountWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckAccountWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccountLimits
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -74199,6 +74398,9 @@ type ServerInterface interface {
 	// MoveAccount Move an account one place up or down among the accounts of its runtime; only the owner
 	// (POST /accounts/{account_id}/move)
 	MoveAccount(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	// (POST /accounts/{account_id}/workspace-check)
+	CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -75409,6 +75611,32 @@ func (siw *ServerInterfaceWrapper) MoveAccount(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MoveAccount(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckAccountWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) CheckAccountWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckAccountWorkspace(w, r, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -85746,6 +85974,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/enable", wrapper.EnableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/disable", wrapper.DisableAccount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/accounts/{account_id}/limits", wrapper.GetAccountLimits)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/workspace-check", wrapper.CheckAccountWorkspace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
@@ -86371,6 +86600,45 @@ type MoveAccountdefaultJSONResponse struct {
 }
 
 func (response MoveAccountdefaultJSONResponse) VisitMoveAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckAccountWorkspaceRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type CheckAccountWorkspaceResponseObject interface {
+	VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type CheckAccountWorkspace200JSONResponse AccountLimits
+
+func (response CheckAccountWorkspace200JSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckAccountWorkspacedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CheckAccountWorkspacedefaultJSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -99158,6 +99426,9 @@ type StrictServerInterface interface {
 	// MoveAccount Move an account one place up or down among the accounts of its runtime; only the owner
 	// (POST /accounts/{account_id}/move)
 	MoveAccount(ctx context.Context, request MoveAccountRequestObject) (MoveAccountResponseObject, error)
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	// (POST /accounts/{account_id}/workspace-check)
+	CheckAccountWorkspace(ctx context.Context, request CheckAccountWorkspaceRequestObject) (CheckAccountWorkspaceResponseObject, error)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -100467,6 +100738,32 @@ func (sh *strictHandler) MoveAccount(w http.ResponseWriter, r *http.Request, acc
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(MoveAccountResponseObject); ok {
 		if err := validResponse.VisitMoveAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckAccountWorkspace operation middleware
+func (sh *strictHandler) CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request CheckAccountWorkspaceRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckAccountWorkspace(ctx, request.(CheckAccountWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckAccountWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckAccountWorkspaceResponseObject); ok {
+		if err := validResponse.VisitCheckAccountWorkspaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

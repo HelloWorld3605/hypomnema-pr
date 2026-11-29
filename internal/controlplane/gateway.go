@@ -58,6 +58,8 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
+var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
 ) (modelgateway.AccountToken, error) {
@@ -160,6 +162,12 @@ func (g gatewayAccounts) CoolDown(
 	ctx context.Context, runtime, accountID string, until time.Time, code modelgateway.CoolingCode, reason string,
 ) error {
 	return g.subs.CoolDown(ctx, runtime, accountID, until, string(code), reason)
+}
+
+// TakeWorkspaceOff takes an account and every account of its workspace out of use after the vendor said the workspace
+// was deactivated (issue #1414).
+func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
+	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
 }
 
 // NeedsVerification marks an account Google wants verified (issue #822).

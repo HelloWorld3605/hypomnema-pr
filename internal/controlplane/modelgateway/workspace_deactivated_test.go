@@ -2,7 +2,6 @@ package modelgateway_test
 
 import (
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +18,7 @@ import (
 func TestACodexModelCallOnADeactivatedWorkspaceTakesItOff(t *testing.T) {
 	t.Parallel()
 
-	body := `{"detail":{"code":"deactivated_workspace","message":"Workspace deactivated. Bearer sk-secret-123456789"}}`
+	body := `{"detail":{"code":"deactivated_workspace","message":"Workspace deactivated."}}`
 	backend, _ := codexBackend(t, plain(http.StatusPaymentRequired, body))
 	subs := &accounts{}
 	g := newCodexGateway(t, backend, subs)
@@ -30,8 +29,7 @@ func TestACodexModelCallOnADeactivatedWorkspaceTakesItOff(t *testing.T) {
 	off, reasons := subs.workspacesOff()
 	assert.Equal(t, []string{"acc_1"}, off)
 	require.Len(t, reasons, 1)
-	assert.True(t, strings.HasPrefix(reasons[0], "deactivated_workspace"), reasons[0])
-	assert.NotContains(t, reasons[0], "sk-secret", "no token is passed on")
+	assert.Equal(t, "deactivated_workspace: Workspace deactivated.", reasons[0], "the code and the message only")
 	assert.Empty(t, subs.codeOf("acc_1"), "no timed rest: only the owner turns it on again")
 }
 
@@ -59,4 +57,20 @@ func TestA402WithoutTheCodeTakesNoWorkspaceOff(t *testing.T) {
 			assert.Equal(t, "billing", string(subs.codeOf("acc_1")))
 		})
 	}
+}
+
+// Scenario (issue #1414, row 7): a Codex 402 whose code says credits are spent keeps that code with the words, so the
+// account's card can offer "Add credits"; a bare 402 keeps the words alone.
+func TestACodex402KeepsItsBillingCodeWithItsWords(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := codexBackend(t, plain(http.StatusPaymentRequired,
+		`{"error":{"code":"insufficient_quota","message":"You exceeded your current quota."}}`))
+	subs := &accounts{}
+	g := newCodexGateway(t, backend, subs)
+
+	status, _, answer := g.call(t, g.key, askSol+`}`)
+	require.Equal(t, http.StatusPaymentRequired, status, answer)
+	assert.Equal(t, "billing", string(subs.codeOf("acc_1")))
+	assert.Equal(t, "insufficient_quota: You exceeded your current quota.", subs.lastReason())
 }

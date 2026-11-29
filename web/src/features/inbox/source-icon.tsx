@@ -1,4 +1,4 @@
-import { BotMessageSquare, Mic, PenLine, Repeat2, type LucideIcon } from "lucide-react"
+import { BotMessageSquare, Box, Mic, PenLine, Repeat2, type LucideIcon } from "lucide-react"
 import type { ComponentType, SVGProps } from "react"
 
 import { AgentAvatar } from "@/components/agent-avatar"
@@ -27,6 +27,8 @@ const marks: Record<Source, ComponentType<SVGProps<SVGSVGElement>> | LucideIcon>
   gmail: GmailIcon,
   meeting: Mic,
   github: GitHubIcon,
+  // An item about the owner's subscription accounts (issue #1414): Settings' Models icon, where they are kept.
+  account: Box,
   chat: BotMessageSquare,
   hand: PenLine,
   routine: Repeat2,

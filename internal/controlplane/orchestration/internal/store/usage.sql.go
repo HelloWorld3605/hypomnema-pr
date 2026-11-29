@@ -7,6 +7,7 @@ package store
 
 import (
 	"context"
+	"strings"
 )
 
 const gatewayRefusalOfDispatch = `-- name: GatewayRefusalOfDispatch :many
@@ -204,6 +205,54 @@ func (q *Queries) ListFailedDispatchesOfTask(ctx context.Context, arg ListFailed
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeysThatUsedAccounts = `-- name: ListKeysThatUsedAccounts :many
+SELECT DISTINCT k.name
+FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+WHERE u.created_at >= ?1 AND u.account_id IN (/*SLICE:accounts*/?)
+ORDER BY k.name
+`
+
+type ListKeysThatUsedAccountsParams struct {
+	Since    int64
+	Accounts []string
+}
+
+// The gateway keys whose requests ran under any of the accounts since a moment, by name (issue #1414): what may stop
+// working when those accounts are taken out of use.
+func (q *Queries) ListKeysThatUsedAccounts(ctx context.Context, arg ListKeysThatUsedAccountsParams) ([]string, error) {
+	query := listKeysThatUsedAccounts
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.Accounts) > 0 {
+		for _, v := range arg.Accounts {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:accounts*/?", strings.Repeat(",?", len(arg.Accounts))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:accounts*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
