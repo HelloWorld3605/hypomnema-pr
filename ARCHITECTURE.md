@@ -3614,9 +3614,13 @@ flowchart LR
       phone when it is a `messaging.PhoneLinker`. The link runs a client of its own over a session in memory; once
       authorized, the session is kept under the account's user id (the Connection's vault secret names it) and the
       account opened. Linking the same account again ends its old session at Telegram first. A new link of a label
-      ends one of that label still waiting (the owner left the QR code for his number, or started again), so a
-      phone accepting the old QR code late keeps nothing and its account is logged out, as mautrix cancels one
-      login process before another (`bridgev2/commands/login.go`; issue #1360).
+      ends one of that label still waiting (the owner left the QR code for his number, or started again), through
+      its context, as mautrix cancels one login process before another (`bridgev2/commands/login.go:82`; issue
+      #1360). Given up before Telegram authorized it, the link stops; given up just after, its new session alone is
+      logged out and nothing kept is touched. A link given up once its account came back keeps no new Connection:
+      an account no Connection uses is logged out, but one a Connection already uses (the same user id linked
+      again, whose session Telegram's link has replaced) is held as that Connection's session, never logged out
+      or forgotten with its chats (review of PR #1419).
     - **Send** (`telegram_send`, the action `telegram.send` of the proxy's catalog, NeedsCare, decided as
       `whatsapp.send` is, "Approve for this chat" included): as mautrix sends, a
       text with `messages.sendMessage`, a file uploaded with gotd's uploader and sent with `messages.sendMedia` (a

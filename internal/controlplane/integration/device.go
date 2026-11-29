@@ -220,6 +220,59 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 	return link.signIn(id, signInTimeout), nil
 }
 
+// dropLinked lets go of an account a linking brought that is not kept: one no Connection uses is logged out, which
+// ends its new session and forgets what its service kept of it. One a Connection already uses (Telegram's same user
+// id, linked again) is not: the service has already replaced that Connection's session with the new one (telegram's
+// linked), so logging it out would end the Connection's session and delete its kept chats. It is held as the
+// Connection's session instead, as saveDevice holds a same account linked again (issue #1360, review of PR #1419).
+// s.deviceMu is held.
+func (s *Service) dropLinked(ctx context.Context, d Definition, acc messaging.Account) {
+	ctx = context.WithoutCancel(ctx)
+
+	label, ok := s.connectionOf(ctx, d, acc.ID())
+	switch {
+	case !ok:
+		_ = acc.Logout(ctx)
+
+		return
+	case label == "":
+		// The Connections could not be read: nothing is logged out, and the session is kept to be opened again.
+		acc.Close()
+
+		return
+	}
+
+	key := deviceKey(d.ID, label)
+
+	s.mu.Lock()
+	old := s.held[key]
+	s.held[key] = acc
+	s.mu.Unlock()
+
+	if old != nil && old != acc {
+		old.Close()
+	}
+}
+
+// connectionOf is the label of d's Connection whose device is the account id, as its vault secret names it. A
+// Connection whose secret cannot be read is taken as that account's, and when the Connections cannot be read the
+// label is empty, so that nothing one may use is logged out.
+func (s *Service) connectionOf(ctx context.Context, d Definition, id string) (string, bool) {
+	conns, err := s.store.ConnectionsOf(ctx, d.ID)
+	if err != nil {
+		return "", true
+	}
+
+	for _, c := range conns {
+		opened, err := s.vault.Open(ctx, c.Secret)
+		if err != nil || opened.Payload[vault.KeyValue] == id {
+			return c.Label, true
+		}
+	}
+
+	return "", false
+}
+
 // endLinks ends the linkings of a label still waiting.
 func (s *Service) endLinks(integration, label string) {
 	s.mu.Lock()
@@ -296,9 +349,9 @@ func (s *Service) saveDevice(ctx context.Context, d Definition, label string, li
 	s.deviceMu.Lock()
 	defer s.deviceMu.Unlock()
 
-	// A linking the owner gave up, or a disconnect of its label ended, keeps nothing.
+	// A linking the owner gave up, or a disconnect of its label ended, keeps nothing new.
 	if link.ctx.Err() != nil {
-		_ = acc.Logout(ctx)
+		s.dropLinked(ctx, d, acc)
 
 		return Connection{}, errors.New("the link was given up before the phone scanned the code")
 	}
@@ -318,7 +371,7 @@ func (s *Service) saveDevice(ctx context.Context, d Definition, label string, li
 	}
 
 	if err != nil {
-		_ = acc.Logout(ctx)
+		s.dropLinked(ctx, d, acc)
 
 		return Connection{}, vaultError(err)
 	}
@@ -327,7 +380,7 @@ func (s *Service) saveDevice(ctx context.Context, d Definition, label string, li
 		Integration: d.ID, Label: label, Account: acc.Name(), Secret: name,
 	})
 	if err != nil {
-		_ = acc.Logout(ctx)
+		s.dropLinked(ctx, d, acc)
 
 		return Connection{}, err
 	}

@@ -48,7 +48,9 @@ func (d *relinkDevice) LinkByPhone(context.Context) (<-chan messaging.LinkStep, 
 	return steps, nil
 }
 
-func (d *relinkDevice) Open(ctx context.Context, id string) (messaging.Account, error) { return d.svc.Open(ctx, id) }
+func (d *relinkDevice) Open(ctx context.Context, id string) (messaging.Account, error) {
+	return d.svc.Open(ctx, id)
+}
 
 // accept is the phone accepting the QR code shown: Telegram authorizes a new session of the owner's account, which
 // replaces the one kept under his user id, and the link answers it, connected to fake.
