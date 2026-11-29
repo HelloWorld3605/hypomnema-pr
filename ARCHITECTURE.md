@@ -2554,8 +2554,12 @@ flowchart LR
   at the head commit, a trigger that documented use with the default configuration reaches, and a break of the
   spec's intent, the rest listed as follow-ups; from a second round, only what the diff since the reviewed head
   adds may newly block; it runs the checks that touch the diff, answers CodeRabbit's Critical and Major findings,
-  and starts its summary with `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`,
-  `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
+  passes a pull request only when its body's Verification section says what was run and seen and is enough for
+  the diff (a fix's test red on the base and green with it, a UI change's desktop and phone screenshots), else
+  reports a blocking P1 `evidence missing` (issue #1280; workers are asked for the section in
+  `internal/node/runner/prompt.go`, and `.github/pull_request_template.md` has it), and starts its summary with
+  `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`, never enough for a change of
+  behavior, `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
   checks, then an `Execution` list; `blocked` when it could not run what the verdict needs (`review_stall` shows it as `unknown`). The coordinator's `review`
   reference links to it and keeps only what the coordinator does; its sources are in `docs/role-routing.md`. No
   migration seeds it: a reviewer gets it when the owner applies the file.

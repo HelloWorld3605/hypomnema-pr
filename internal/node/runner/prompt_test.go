@@ -114,6 +114,12 @@ func TestPromptCarriesTheGateAndTheRecoveryNote(t *testing.T) {
 		"request, and open an issue", "a flake earns one fresh build (issue #952)")
 	assert.Contains(t, p, "For a bug fix, commit a test that fails without the fix first, then the fix",
 		"the failing test lands before the fix (issue #952)")
+	assert.Contains(t, p, "The pull request's body has a Verification section: what you ran and what you saw",
+		"a pull request shows what was run and seen (issue #1280)")
+	assert.Contains(t, p, "A bug fix shows its test failing on the base and passing with the fix",
+		"a fix shows red then green (issue #1280)")
+	assert.Contains(t, p, "A UI change embeds desktop and phone screenshots of each changed screen and state",
+		"a UI change shows its screenshots (issue #1280)")
 	assert.NotContains(t, p, "You may run code to check a claim", "a writer has its worktree for that")
 	assert.Contains(t, p, "outcome is unknown")
 	assert.Contains(t, p, "The owner answered the question you asked at `finish`.\n"+

@@ -108,6 +108,8 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    uses `publish_branch` so the node records the updated head for the Run. When the
    follow-up is refused, create a fix Task with `"continues": "<task_id>"` whose spec lists them: it pushes into the
    same branch and pull request (issue #690).
+   An `evidence missing` finding is fixed by running what is missing and putting what it showed into the pull
+   request's Verification section (`gh pr edit <url> --body-file <file>`), with a commit when it needs a test.
 
    A verdict of `blocked` is not a pass and not a fix round. When its cause is gone, create one new review Task
    with the same spec and `## Blocked review (Task <review_task_id>)`, that review's summary word for word. When
