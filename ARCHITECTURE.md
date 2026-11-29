@@ -2022,7 +2022,8 @@ sequenceDiagram
     or `--owner` beside `--bot`; `hypomnema memory ls|cat|put|rm` the notes. Removing a Bot
     with its chats removes its notes; a Bot with notes is not removed plainly.
   - On the web (`web/src/features/memory/`): an agent's page has Memory beside Configuration and Versions, and
-    Settings has "About you" beside Notifications under Preferences, as OpenClaw's Profile (issue #1296).
+    Settings, General has "About you" as its first section, above Appearance and Notifications, as OpenClaw's
+    Profile (issue #1296, #1377).
     These pages and a Bot's memory use one editor (`memory-editor.tsx`) that follows the server while untouched
     and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
@@ -7886,10 +7887,18 @@ Node (`internal/node`):
 - Settings (issue #44): one "Settings" entry at the sidebar's foot leads to `/settings`, where the sidebar's body
   gives way to the settings sections under headings, with a way back (the headings are t3code's, the swap is
   Omnigent's; [research](docs/research/2026-11-10-menus-and-settings.md)). A section is listed once it has a page;
-  on a phone `/settings` lists the sections and each page leads back to it ("‹ Settings", issue #604). The groups
-  are Preferences, Gateway, Agents, Connections and, last, Workers: the Agents and the Machines, moved out of the main
-  sidebar (issue #857, as OpenClaw's Settings holds its agents and devices with the system's plumbing last). The
-  meetings' settings are not a group: they open from a gear on the Meetings page (issue #1121).
+  on a phone `/settings` lists the sections and each page leads back to it ("‹ Settings", issue #604). General comes
+  first, with no heading (issue #1377, as OpenClaw's first entry); the groups after it are Gateway, Agents,
+  Connections and, last, Workers: the Agents and the Machines, moved out of the main sidebar (issue #857, as
+  OpenClaw's Settings holds its agents and devices with the system's plumbing last). The meetings' settings are not a
+  group: they open from a gear on the Meetings page (issue #1121).
+  - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
+    one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
+    replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
+    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, as OpenClaw's and MemoryOS's
+    colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
+    `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
+    turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
@@ -8054,12 +8063,17 @@ Node (`internal/node`):
     worker registered at the root from `main.tsx`, shows a push the browser hands it (Safari shows a Declarative
     Web Push message itself, so there a push for the chat in view still shows), skips one for the chat the owner has
     focused (only a chat: the test push, which opens Settings, shows there), opens the push's page on a click
-    (focusing a window on it, else taking an open one, else opening one) and sends the old endpoint with the
+    (focusing a window already on that page as it is, else taking an open one there, else opening one; for a part of
+    a page, as `#notifications`, the window on that page is asked to go there itself, without loading again, and is
+    taken to the address only when it does not answer) and sends the old endpoint with the
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
-    caches nothing. Settings, Preferences, Notifications turns them on for this browser (permission is
+    caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad
     not opened from the Home Screen shows the steps to add it. A chat where something waits offers the same button
-    once, until it is on or dismissed ("Not now", kept in local storage).
+    once, until it is on or dismissed ("Not now", kept in local storage). Its "How to turn on", on an iPhone or iPad,
+    and the test push open `/settings/general#notifications`: the router scrolls that section into view and the page
+    scrolls to it again once About you, above it, is read; the service worker keeps the hash in the page a click
+    opens (issue #1377).
   - The build runs the React Compiler (`babel-plugin-react-compiler` through `@rolldown/plugin-babel`,
     `web/vite.config.ts`); the unit tests do not, the scenarios in `web/tests` run the built client.
   - What a query read stays fresh for 30 seconds (`web/src/main.tsx`, issue #510; Omnara's and MemoryOS's

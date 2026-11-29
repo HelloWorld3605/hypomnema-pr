@@ -88,10 +88,20 @@ function sameKey(a: ArrayBuffer | null, b: Uint8Array) {
 }
 
 // registerServiceWorker registers the worker that shows pushes (web/public/sw.js), as Coder's index.tsx does. It
-// handles no fetch, so it changes nothing of how the app loads.
-export function registerServiceWorker(env: PushEnv = browserEnv()) {
+// handles no fetch, so it changes nothing of how the app loads. When the owner clicks a push for a part of the page
+// this window shows, the worker asks it to show that part: show goes there in the open page, so nothing typed in it
+// is lost, and the page says so through the port it is given, as OpenClaw's pages hear its worker
+// (ui/src/build-info.ts; issue #1377).
+export function registerServiceWorker(show: (url: string) => void, env: PushEnv = browserEnv()) {
   if (!("serviceWorker" in env.navigator)) return
 
+  env.navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
+    const asked = event.data as { type?: unknown; url?: unknown } | null
+    if (asked?.type !== "show" || typeof asked.url !== "string") return
+
+    event.ports[0]?.postMessage(true)
+    show(asked.url)
+  })
   void env.navigator.serviceWorker.register("/sw.js").catch(() => {})
 }
 

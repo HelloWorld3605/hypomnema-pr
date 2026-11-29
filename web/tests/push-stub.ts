@@ -24,7 +24,11 @@ export const stubPush = `
     const registration = { pushManager, scope: location.origin + "/" }
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
-      value: { register: async () => registration, ready: Promise.resolve(registration) },
+      value: {
+        register: async () => registration,
+        ready: Promise.resolve(registration),
+        addEventListener: () => {},
+      },
     })
     window.PushManager = function PushManager() {}
     window.Notification = {

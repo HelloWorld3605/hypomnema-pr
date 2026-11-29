@@ -204,7 +204,7 @@ func TestASecondPushOfTheSameItemReplacesTheFirst(t *testing.T) {
 	assert.Equal(t, got[0].header.Get("Topic"), got[1].header.Get("Topic"))
 	assert.Equal(t, phone.payload(t, got[0]).Notification.Tag, phone.payload(t, got[1]).Notification.Tag)
 	assert.Equal(t, "Notifications work", phone.payload(t, got[0]).Notification.Title)
-	assert.Equal(t, publicURL+"/settings/notifications", phone.payload(t, got[0]).Notification.Navigate)
+	assert.Equal(t, publicURL+"/settings/general#notifications", phone.payload(t, got[0]).Notification.Navigate)
 }
 
 // Scenario: the owner reinstalled the app on one device and cleared another's site data: the push service answers

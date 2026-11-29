@@ -26,17 +26,16 @@ import { Route as MeetingsMeetingIdRouteImport } from './routes/meetings_.$meeti
 import { Route as MeetingsSettingsRouteImport } from './routes/meetings_.settings'
 import { Route as STokenRouteImport } from './routes/s.$token'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
-import { Route as SettingsAboutYouRouteImport } from './routes/settings.about-you'
 import { Route as SettingsAudioRouteImport } from './routes/settings.audio'
 import { Route as SettingsChannelsRouteImport } from './routes/settings.channels'
 import { Route as SettingsConnectRouteImport } from './routes/settings.connect'
 import { Route as SettingsGatewayKeysRouteImport } from './routes/settings.gateway-keys'
+import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
 import { Route as SettingsImagesRouteImport } from './routes/settings.images'
 import { Route as SettingsIntegrationsRouteImport } from './routes/settings.integrations'
 import { Route as SettingsMachinesRouteImport } from './routes/settings.machines'
 import { Route as SettingsModelsRouteImport } from './routes/settings.models'
 import { Route as SettingsMuseRouteImport } from './routes/settings.muse'
-import { Route as SettingsNotificationsRouteImport } from './routes/settings.notifications'
 import { Route as SettingsRepositoriesRouteImport } from './routes/settings.repositories'
 import { Route as SettingsSharedLinksRouteImport } from './routes/settings.shared-links'
 import { Route as SettingsSocialListeningRouteImport } from './routes/settings.social-listening'
@@ -137,11 +136,6 @@ const SettingsIndexRoute = SettingsIndexRouteImport.update({
   path: '/settings/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const SettingsAboutYouRoute = SettingsAboutYouRouteImport.update({
-  id: '/settings/about-you',
-  path: '/settings/about-you',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const SettingsAudioRoute = SettingsAudioRouteImport.update({
   id: '/settings/audio',
   path: '/settings/audio',
@@ -160,6 +154,11 @@ const SettingsConnectRoute = SettingsConnectRouteImport.update({
 const SettingsGatewayKeysRoute = SettingsGatewayKeysRouteImport.update({
   id: '/settings/gateway-keys',
   path: '/settings/gateway-keys',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsGeneralRoute = SettingsGeneralRouteImport.update({
+  id: '/settings/general',
+  path: '/settings/general',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsImagesRoute = SettingsImagesRouteImport.update({
@@ -185,11 +184,6 @@ const SettingsModelsRoute = SettingsModelsRouteImport.update({
 const SettingsMuseRoute = SettingsMuseRouteImport.update({
   id: '/settings/muse',
   path: '/settings/muse',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsNotificationsRoute = SettingsNotificationsRouteImport.update({
-  id: '/settings/notifications',
-  path: '/settings/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRepositoriesRoute = SettingsRepositoriesRouteImport.update({
@@ -279,17 +273,16 @@ export interface FileRoutesByFullPath {
   '/meetings/$meetingId': typeof MeetingsMeetingIdRoute
   '/meetings/settings': typeof MeetingsSettingsRoute
   '/s/$token': typeof STokenRoute
-  '/settings/about-you': typeof SettingsAboutYouRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
   '/settings/machines': typeof SettingsMachinesRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
-  '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
   '/settings/social-listening': typeof SettingsSocialListeningRoute
@@ -323,17 +316,16 @@ export interface FileRoutesByTo {
   '/meetings/$meetingId': typeof MeetingsMeetingIdRoute
   '/meetings/settings': typeof MeetingsSettingsRoute
   '/s/$token': typeof STokenRoute
-  '/settings/about-you': typeof SettingsAboutYouRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
   '/settings/machines': typeof SettingsMachinesRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
-  '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
   '/settings/social-listening': typeof SettingsSocialListeningRoute
@@ -368,17 +360,16 @@ export interface FileRoutesById {
   '/meetings_/$meetingId': typeof MeetingsMeetingIdRoute
   '/meetings_/settings': typeof MeetingsSettingsRoute
   '/s/$token': typeof STokenRoute
-  '/settings/about-you': typeof SettingsAboutYouRoute
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
+  '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
   '/settings/integrations': typeof SettingsIntegrationsRoute
   '/settings/machines': typeof SettingsMachinesRoute
   '/settings/models': typeof SettingsModelsRoute
   '/settings/muse': typeof SettingsMuseRoute
-  '/settings/notifications': typeof SettingsNotificationsRoute
   '/settings/repositories': typeof SettingsRepositoriesRoute
   '/settings/shared-links': typeof SettingsSharedLinksRoute
   '/settings/social-listening': typeof SettingsSocialListeningRoute
@@ -414,17 +405,16 @@ export interface FileRouteTypes {
     | '/meetings/$meetingId'
     | '/meetings/settings'
     | '/s/$token'
-    | '/settings/about-you'
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
     | '/settings/gateway-keys'
+    | '/settings/general'
     | '/settings/images'
     | '/settings/integrations'
     | '/settings/machines'
     | '/settings/models'
     | '/settings/muse'
-    | '/settings/notifications'
     | '/settings/repositories'
     | '/settings/shared-links'
     | '/settings/social-listening'
@@ -458,17 +448,16 @@ export interface FileRouteTypes {
     | '/meetings/$meetingId'
     | '/meetings/settings'
     | '/s/$token'
-    | '/settings/about-you'
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
     | '/settings/gateway-keys'
+    | '/settings/general'
     | '/settings/images'
     | '/settings/integrations'
     | '/settings/machines'
     | '/settings/models'
     | '/settings/muse'
-    | '/settings/notifications'
     | '/settings/repositories'
     | '/settings/shared-links'
     | '/settings/social-listening'
@@ -502,17 +491,16 @@ export interface FileRouteTypes {
     | '/meetings_/$meetingId'
     | '/meetings_/settings'
     | '/s/$token'
-    | '/settings/about-you'
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
     | '/settings/gateway-keys'
+    | '/settings/general'
     | '/settings/images'
     | '/settings/integrations'
     | '/settings/machines'
     | '/settings/models'
     | '/settings/muse'
-    | '/settings/notifications'
     | '/settings/repositories'
     | '/settings/shared-links'
     | '/settings/social-listening'
@@ -547,17 +535,16 @@ export interface RootRouteChildren {
   MeetingsMeetingIdRoute: typeof MeetingsMeetingIdRoute
   MeetingsSettingsRoute: typeof MeetingsSettingsRoute
   STokenRoute: typeof STokenRoute
-  SettingsAboutYouRoute: typeof SettingsAboutYouRoute
   SettingsAudioRoute: typeof SettingsAudioRoute
   SettingsChannelsRoute: typeof SettingsChannelsRoute
   SettingsConnectRoute: typeof SettingsConnectRoute
   SettingsGatewayKeysRoute: typeof SettingsGatewayKeysRoute
+  SettingsGeneralRoute: typeof SettingsGeneralRoute
   SettingsImagesRoute: typeof SettingsImagesRoute
   SettingsIntegrationsRoute: typeof SettingsIntegrationsRoute
   SettingsMachinesRoute: typeof SettingsMachinesRoute
   SettingsModelsRoute: typeof SettingsModelsRoute
   SettingsMuseRoute: typeof SettingsMuseRoute
-  SettingsNotificationsRoute: typeof SettingsNotificationsRoute
   SettingsRepositoriesRoute: typeof SettingsRepositoriesRoute
   SettingsSharedLinksRoute: typeof SettingsSharedLinksRoute
   SettingsSocialListeningRoute: typeof SettingsSocialListeningRoute
@@ -697,13 +684,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/settings/about-you': {
-      id: '/settings/about-you'
-      path: '/settings/about-you'
-      fullPath: '/settings/about-you'
-      preLoaderRoute: typeof SettingsAboutYouRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/settings/audio': {
       id: '/settings/audio'
       path: '/settings/audio'
@@ -730,6 +710,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/gateway-keys'
       fullPath: '/settings/gateway-keys'
       preLoaderRoute: typeof SettingsGatewayKeysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/general': {
+      id: '/settings/general'
+      path: '/settings/general'
+      fullPath: '/settings/general'
+      preLoaderRoute: typeof SettingsGeneralRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/images': {
@@ -765,13 +752,6 @@ declare module '@tanstack/react-router' {
       path: '/settings/muse'
       fullPath: '/settings/muse'
       preLoaderRoute: typeof SettingsMuseRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/notifications': {
-      id: '/settings/notifications'
-      path: '/settings/notifications'
-      fullPath: '/settings/notifications'
-      preLoaderRoute: typeof SettingsNotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/repositories': {
@@ -891,17 +871,16 @@ const rootRouteChildren: RootRouteChildren = {
   MeetingsMeetingIdRoute: MeetingsMeetingIdRoute,
   MeetingsSettingsRoute: MeetingsSettingsRoute,
   STokenRoute: STokenRoute,
-  SettingsAboutYouRoute: SettingsAboutYouRoute,
   SettingsAudioRoute: SettingsAudioRoute,
   SettingsChannelsRoute: SettingsChannelsRoute,
   SettingsConnectRoute: SettingsConnectRoute,
   SettingsGatewayKeysRoute: SettingsGatewayKeysRoute,
+  SettingsGeneralRoute: SettingsGeneralRoute,
   SettingsImagesRoute: SettingsImagesRoute,
   SettingsIntegrationsRoute: SettingsIntegrationsRoute,
   SettingsMachinesRoute: SettingsMachinesRoute,
   SettingsModelsRoute: SettingsModelsRoute,
   SettingsMuseRoute: SettingsMuseRoute,
-  SettingsNotificationsRoute: SettingsNotificationsRoute,
   SettingsRepositoriesRoute: SettingsRepositoriesRoute,
   SettingsSharedLinksRoute: SettingsSharedLinksRoute,
   SettingsSocialListeningRoute: SettingsSocialListeningRoute,

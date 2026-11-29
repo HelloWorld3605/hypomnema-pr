@@ -4,7 +4,7 @@ import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
 
-import { TurnOnButton } from "./notifications-screen"
+import { TurnOnButton } from "./notifications-section"
 import { usePush } from "./use-push"
 
 // dismissedKey keeps "Not now" in this browser, so the prompt is asked once.
@@ -20,7 +20,7 @@ const dismissed = () => {
 
 // NotificationsPrompt offers notifications once, where something waits on the owner (issue #1047): permission is
 // asked only when he presses the button, as the owner's Second Bite and OpenClaw ask it (OpenClaw also on the first
-// chat send). "Not now" hides it in this browser; Settings, Notifications keeps the switch.
+// chat send). "Not now" hides it in this browser; Settings, General keeps the switch in its Notifications.
 export function NotificationsPrompt({ waiting }: { waiting: boolean }) {
   if (!waiting) return null
 
@@ -46,7 +46,7 @@ function Prompt() {
       </p>
       <div className="flex gap-2">
         {push.support === "install" ? (
-          <Button render={<Link to="/settings/notifications" />} size="sm">
+          <Button render={<Link to="/settings/general" hash="notifications" />} size="sm">
             How to turn on
           </Button>
         ) : (
