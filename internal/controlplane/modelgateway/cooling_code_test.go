@@ -353,10 +353,11 @@ func TestAnAntigravityCreditsBalanceSpentIsBilling(t *testing.T) {
 	assert.GreaterOrEqual(t, atoi(t, headers.Get("Retry-After")), 3590.0, "the usage wait")
 }
 
-// Scenario (review of PR #1307): OpenCode Go answers 402 with GoUsageLimitError and names no reset. A 402 is billing
-// (row 2), and the key keeps the used-up allowance's wait of an hour it had before, so a spent key is not asked again
-// every two minutes (9router-go internal/providers/errorclassify.go:73-79).
-func TestAGo402UsageLimitIsBillingAndRestsAnHour(t *testing.T) {
+// Scenario (review of PR #1307): OpenCode Go answers 402 with GoUsageLimitError and names no reset. The key keeps the
+// used-up allowance's wait of an hour it had before, so a spent key is not asked again every two minutes (9router-go
+// internal/providers/errorclassify.go:73-79). Since issue #1424 it is labeled usage_limit, not billing as another 402
+// is: it is Go's allowance of its paid models, and the key's free models are still served.
+func TestAGo402UsageLimitIsAUsedUpAllowanceAndRestsAnHour(t *testing.T) {
 	t.Parallel()
 
 	backend := newGoBackend(t, plain(http.StatusPaymentRequired,
@@ -366,7 +367,7 @@ func TestAGo402UsageLimitIsBillingAndRestsAnHour(t *testing.T) {
 
 	status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, "glm-5.3"))
 	require.Equal(t, http.StatusPaymentRequired, status, body)
-	assert.Equal(t, modelgateway.CoolingBilling, subs.codeOf("acc_1"))
+	assert.Equal(t, modelgateway.CoolingUsageLimit, subs.codeOf("acc_1"))
 	assert.WithinDuration(t, time.Now().Add(time.Hour), subs.cooledUntil(), time.Minute)
 }
 

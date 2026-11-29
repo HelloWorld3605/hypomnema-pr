@@ -52,6 +52,8 @@ type servedView struct {
 	// first account that serves it and gives them.
 	limits map[string][2]int64
 	wires  map[string]string
+	// free are the models the vendor's list prices 0 (OpenCode Go, issue #1424).
+	free map[string]bool
 	// known says at least one account's models were read, and reading that a usable account's first reading is
 	// still in flight: until it ends, the list is not given, so that no model is left out of it (issue #814).
 	known   bool
@@ -111,6 +113,14 @@ func (s *Service) ServedWire(ctx context.Context, runtime, model string) (wire s
 	wire, ok = s.servedOf(ctx, runtime).wires[model]
 
 	return wire, ok
+}
+
+// ServedFree says the vendor gives a model free under a runtime's accounts: its list, read as ServedLimits reads, prices
+// it 0 in and out (OpenCode Go, issue #1424; opencode console/api/models.mdx "`0` means free", omniroute
+// open-sse/executors/opencodeFreeTierContract.ts). A model of no price, or of no list known, is not free: a name
+// ending in -free alone says nothing.
+func (s *Service) ServedFree(ctx context.Context, runtime, model string) bool {
+	return s.servedOf(ctx, runtime).free[model]
 }
 
 // ServedNames are the models the vendor serves a runtime's accounts, by name: for a runtime whose vendor lists each
@@ -199,7 +209,7 @@ func (s *Service) firstServed(
 }
 
 func newServedView() servedView {
-	return servedView{limits: map[string][2]int64{}, wires: map[string]string{}}
+	return servedView{limits: map[string][2]int64{}, wires: map[string]string{}, free: map[string]bool{}}
 }
 
 // add adds what one account is served.
@@ -221,6 +231,10 @@ func (v *servedView) add(r servedReading) {
 
 		if _, given := v.wires[m.Name]; !given && m.Wire != "" {
 			v.wires[m.Name] = m.Wire
+		}
+
+		if _, given := v.free[m.Name]; !given {
+			v.free[m.Name] = m.Free
 		}
 	}
 }
