@@ -103,6 +103,10 @@ func TestTheMigrationTurnsBackupProfilesIntoTheirModels(t *testing.T) {
 	assert.Equal(t, "codex-subscription/gpt-6.1-sol", got["pfv_mixed"],
 		"the role, the default model, the missing name, the repeat and its own model are dropped")
 
+	// The service's code runs on the schema of today's migrations, as the control plane does after its upgrade.
+	_, err = p.Up(ctx)
+	require.NoError(t, err)
+
 	// The editor shows the converted list and the new name, and saving that text as it is changes nothing.
 	mixed, err := svc.Profiles().GetProfile(ctx, "mixed")
 	require.NoError(t, err)
@@ -229,6 +233,9 @@ func TestTheMigrationKeepsOnlyFallbacksTheRuntimeRuns(t *testing.T) {
 	p, err := provider(db)
 	require.NoError(t, err)
 	_, err = p.UpTo(ctx, own)
+	require.NoError(t, err)
+	// The service's code runs on the schema of today's migrations, as the control plane does after its upgrade.
+	_, err = p.Up(ctx)
 	require.NoError(t, err)
 
 	q := svc.read()

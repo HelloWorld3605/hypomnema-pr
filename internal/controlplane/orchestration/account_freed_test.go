@@ -379,3 +379,32 @@ func TestAReviewNeverGoesBackToItsAuthorsVendor(t *testing.T) {
 	}
 	assert.Positive(t, w.dispatchCount(review.ID))
 }
+
+// Scenario: the upgrade. The accounts there are get no freed time, so no stored wait is made stale by it: every row
+// of gateway_model_cooling, dispatches and tasks is as it was, and the live reviews held on DeepSeek become placeable
+// by the scheduler's rules alone (TestAReviewHeldOnDeepSeekGoesBackToCodexWhenItIsFree). Rolled back, the column goes.
+func TestTheFreedAtMigrationChangesNoWait(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	version := migrationVersion(t, "_account_freed_at.sql")
+	db, migrations := databaseAt(t, version-1)
+	_, err := db.ExecContext(ctx, `
+		INSERT INTO accounts (id, runtime, label, status, position, secret_ref, created_at, updated_at)
+		VALUES ('acc_codex', 'codex', 'codex', 'active', 1, 'vault:codex', 1, 1);
+		INSERT INTO gateway_model_cooling (route, model, observed_at, resets_at)
+		VALUES ('/v1/responses', 'codex-subscription/gpt-6.2-sol', 10, 20);`)
+	require.NoError(t, err)
+	_, err = migrations.UpTo(ctx, version)
+	require.NoError(t, err)
+	var freed *int64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT freed_at FROM accounts WHERE id = 'acc_codex'`).Scan(&freed))
+	assert.Nil(t, freed)
+	var observed, resets int64
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT observed_at, resets_at FROM gateway_model_cooling`).
+		Scan(&observed, &resets))
+	assert.Equal(t, []int64{10, 20}, []int64{observed, resets})
+	_, err = migrations.DownTo(ctx, version-1)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `SELECT freed_at FROM accounts`)
+	require.Error(t, err)
+}

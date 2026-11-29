@@ -30,6 +30,7 @@ type Account struct {
 	VerifyFailures     int64
 	VerifyRetryAt      sql.NullInt64
 	VerifyLoginVersion int64
+	FreedAt            sql.NullInt64
 }
 
 type AccountCooldown struct {

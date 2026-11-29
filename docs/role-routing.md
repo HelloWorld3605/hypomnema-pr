@@ -12,6 +12,8 @@ offers a model, or no worker advertises the runtime, leave that entry unavailabl
 model catalog, not the mapping, says which models a provider can serve.
 When an OpenCode Go key uses up its allowance, only its paid models wait: Go's free models are still served, so a
 free Go model in a chain stays usable (issue #1424). A refused key still makes every Go entry wait.
+A Task held on a later entry goes back to an earlier entry once that one is free, unless a model of its later
+entry already answered it (issue #1424): the gateway refusing it before any model answered is not work done.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
