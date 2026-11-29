@@ -416,7 +416,15 @@ sequenceDiagram
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
-  that is needed blocks the Task. Every node call carries a request id and is answered once (receipts).
+  that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
+  (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
+  backup, role-chain entry, account or model takes it over, its `task.status` event carries the provider's message,
+  the model, the account when known (behind the gateway, the one its usage row names) and the provider's access page
+  (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
+  or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
+  Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
@@ -4868,6 +4876,14 @@ capabilities do not exist yet.
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
   Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
   given as `cooling_code` by `GET /gateway/usage/requests`.
+  A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
+  or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
+  `refusal = policy_refusal` beside its account (issue #1413), and the daily ledger counts them
+  (`policy_refusals`); the Usage report gives them by day and account (`refusals`), shown on the Usage page as
+  "Safety refusals". Nothing acts on the count. Such a refusal rests no Codex account, whole or for the model, and
+  moves to no other account, target or Bot fallback whatever its status; one inside a Codex stream with no status
+  reads as a 400, and on the chat route one after some output reaches the client as an error frame with its code
+  and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
@@ -7133,6 +7149,9 @@ Node (`internal/node`):
       runtimes are not checked.
     - `rate_limited`, after a rejected rate-limit event;
     - `needs_auth`, on a login error;
+    - `policy_refusal`, for Codex only, when the CLI's failure is the provider's safety refusal: OpenAI's typed
+      `cyber_policy` or `bio_policy` in an error body it quotes, else the provider's refusal words, as Codex and
+      Hermes read them (`internal/shared/policyrefusal`, issue #1413); the summary is the provider's message;
     - `worker_error`, "stopped without finish", as Orca reports a stop without `worker_done`;
     - exited with no result: the outcome is unknown;
     - a worker that neither started nor gave a result is `start_failed`, with what the CLI said, the exit's error

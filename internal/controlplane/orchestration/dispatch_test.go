@@ -718,7 +718,7 @@ func TestThirdCountedFailureTripsTheBreaker(t *testing.T) {
 	assert.Equal(t, map[string]string{"a": "failed:", "b": "blocked:dependency_failed"}, w.statuses())
 	assert.Equal(t, "3 failed attempts; the last: worker_error", w.task(a).Result)
 
-	require.NoError(t, w.s.ReopenTask(t.Context(), a))
+	require.NoError(t, w.s.ReopenTask(t.Context(), a, false))
 	assert.Equal(t, map[string]string{"a": "ready:", "b": "pending:"}, w.statuses())
 	assert.Zero(t, w.task(a).FailureCount)
 	assert.Nil(t, w.task(a).NotBefore)
@@ -827,7 +827,7 @@ func TestNeedsAuthIsNeverRetried(t *testing.T) {
 	_, err := w.create(task.ID, w.spec())
 	require.ErrorIs(t, err, ErrConflict)
 
-	require.NoError(t, w.s.ReopenTask(t.Context(), task.ID))
+	require.NoError(t, w.s.ReopenTask(t.Context(), task.ID, false))
 	w.dispatch(task.ID)
 }
 
