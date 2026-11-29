@@ -157,7 +157,7 @@ function registered(): Listening {
   ) as { name: string; label: string; adds: string; backends: string[] }[]
   const world: Listening = {
     counts: { working: 0, unverified: 0, broken: 0, could_be_on: 0 },
-    sources: listed.map((s, i) => ({
+    sources: listed.map((s) => ({
       name: s.name,
       label: s.label,
       adds: s.adds,
@@ -533,7 +533,7 @@ test("a recovered source keeps its last error, and the table shows an off source
   const muse = page.getByRole("row", { name: "Muse" })
   await expect(muse).toContainText("Could be on")
   await expect(muse).toContainText("Read")
-  await expect(muse).toContainText("5")
+  await expect(page.getByRole("columnheader", { name: "This week" })).toHaveCount(0)
   await expect(muse.getByRole("link", { name: "Its accounts" })).toHaveAttribute(
     "href",
     "/settings/muse",
