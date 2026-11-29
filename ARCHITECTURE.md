@@ -734,14 +734,15 @@ sequenceDiagram
     (`Page.getFrameTree`, `Page.createIsolatedWorld`, `Runtime.evaluate` with no `Runtime.enable`) right before
     the owner's key, to drop an agent's, and right after. A page's own Copy button that writes with
     `navigator.clipboard.writeText` fires no event to catch, so after the owner's own left click (or tap) in a
-    tab he controls, Chrome's clipboard is read every 100 ms for a second and what it changed to since his press
-    goes to his view as `clipboard`, as neko gives clipboard changes to the user in control alone
+    tab he controls, Chrome's clipboard is read every 100 ms from his release until a second after his press,
+    and what it changed to since the press goes to that view alone as `clipboard`, as neko gives clipboard changes to the user in control alone
     (`clipboard.go`; the owner's choice, 2026-11-29). It is read by a page of the sidecar's own, in a browser
     context of its own that Chrome removes with the sidecar's connection, at `https://clipboard.hypomnema.invalid`,
     which DevTools serves itself (`Fetch`), so nothing reaches the network; only that origin in that context is
     granted `clipboardReadWrite`, so no site the browser visits can read the clipboard. A change is not given
-    when an agent's call ran at any moment from the press to the read (`focus`'s count of calls), nor once the
-    owner handed the tab back. What remains: a page in another tab that writes to the clipboard by itself, with
+    when an agent's call ran at any moment from the press to the read (`focus`'s count of calls), when the
+    owner pressed a copy or cut key in any view meanwhile (that copy goes through the key, to its own view only),
+    nor once the owner handed the tab back. What remains: a page in another tab that writes to the clipboard by itself, with
     no agent's call running, in the second after the owner's click, is given to him as his; Chrome needs focus
     and a user's gesture for such a write, which a page in a tab behind the owner's rarely has. The text is
     never logged, kept or given to an agent. Without the sidecar the key goes through the stream as any other

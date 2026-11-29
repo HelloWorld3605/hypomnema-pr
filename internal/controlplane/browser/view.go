@@ -503,9 +503,12 @@ func (v *View) Do(ctx context.Context, a Action) error {
 		return nil
 	}
 
-	if command := editingCommand(a.Key, a.Modifiers); a.Type == "key" && a.Action == "down" && command != "" &&
-		v.copyKey(ctx, a, command) {
-		return nil
+	if command := editingCommand(a.Key, a.Modifiers); a.Type == "key" && a.Action == "down" && command != "" {
+		v.e.focus.keyed()
+
+		if v.copyKey(ctx, a, command) {
+			return nil
+		}
 	}
 
 	if a.Type == "mouse" && a.Button == "left" && a.Action == "down" {
@@ -528,12 +531,14 @@ func (v *View) Do(ctx context.Context, a Action) error {
 	return v.e.human(ctx, v.s, tool, arguments)
 }
 
-// click is the owner's left press in his tab: the clipboard as it was, and a
-// mark of the agents' calls then.
+// click is the owner's left press in his tab: the clipboard as it was, a
+// mark of the agents' calls and the owner's copy keys then, and the end of
+// its second, which runs from the press.
 type click struct {
-	car    *sidecar
-	before string
-	mark   uint64
+	car      *sidecar
+	before   string
+	mark     uint64
+	deadline time.Time
 }
 
 // pressed reads the clipboard as the owner presses, nil when no change could
@@ -546,6 +551,9 @@ func (v *View) pressed(ctx context.Context) *click {
 	if car == nil {
 		return nil
 	}
+
+	// The second runs from before the read, so that no change after it is the click's (review of PR #1387).
+	deadline := time.Now().Add(copyClickWait)
 
 	mark, quiet := v.e.focus.quiet()
 	if !quiet {
@@ -560,16 +568,17 @@ func (v *View) pressed(ctx context.Context) *click {
 		return nil
 	}
 
-	return &click{car: car, before: before, mark: mark}
+	return &click{car: car, before: before, mark: mark, deadline: deadline}
 }
 
-// released watches the clipboard for a while after the owner let his press
-// go, and gives this view what a page's Copy button put there: only while he
-// still holds the tab, and only when no agent's call ran since the press, so
-// that an agent's copy is never his. A page of another tab that writes to
+// released watches the clipboard from the owner's release until a second
+// after his press, and gives this view what a page's Copy button put there:
+// only while he still holds the tab, and only when no agent's call ran and he
+// pressed no copy key since the press, so that an agent's copy is never his
+// and a key's copy goes only to the view whose key it was. A page of another tab that writes to
 // the clipboard by itself in that second is not told apart (ARCHITECTURE.md).
 func (v *View) released(life context.Context, c click) {
-	ctx, cancel := context.WithTimeout(life, copyClickWait)
+	ctx, cancel := context.WithDeadline(life, c.deadline)
 	defer cancel()
 
 	tick := time.NewTicker(copyClickPoll)
@@ -583,6 +592,10 @@ func (v *View) released(life context.Context, c click) {
 		}
 
 		text, err := c.car.clipboard(ctx)
+		if time.Now().After(c.deadline) {
+			return
+		}
+
 		if err != nil || text == c.before {
 			if err != nil {
 				return
