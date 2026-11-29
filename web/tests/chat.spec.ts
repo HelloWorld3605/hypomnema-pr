@@ -1141,6 +1141,7 @@ test.describe("docked Runs folded under one row", () => {
     await expect(question).toBeVisible()
     await expect(approval).toBeVisible()
     await expect(connection).toBeVisible()
+    await row.scrollIntoViewIfNeeded()
     await shot(page, "chat-dock-fold-question")
 
     await question.getByRole("button", { name: "Send answer" }).click()
@@ -1164,8 +1165,8 @@ test.describe("docked Runs folded under one row", () => {
           role: "system",
           kind: "wake",
           event_seq: 1,
-          text: "Run run_9 moved on",
-          wake: { run_id: "run_9", event: "task.status", task_id: "tsk_9", status: "running" },
+          text: "Run run_9 is finished",
+          wake: { run_id: "run_9", event: "run.finished", status: "finished" },
         }),
     )
 

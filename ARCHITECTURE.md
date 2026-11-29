@@ -1659,7 +1659,15 @@ sequenceDiagram
   - One Run opens by itself when, opened, it takes at most 30 % of the window with the cards that wait; with
     several Runs, or without the room, every strip starts closed (after t3code's `ThreadDetailsCard.tsx`, which
     shows less when it has less room). That is decided once for a Run; then the strip stays as the owner left it.
-  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left.
+  - With two Runs or more, one row heads their list and folds it in place (issue #1408, after Orca's phone worker
+    dock `MobileNativeChatWorkerDock.tsx`): "9 Runs · 1 needs you", the Runs' count, then how many need the owner
+    and how many failed, and only when none does either and some but not all run, how many run; its icon is the
+    first Run's state. The list starts closed on phones and desktops and only the owner opens it: new Runs or a Run
+    that starts to need him change the counts. In the list, Runs that need the owner or failed come first, the
+    others in their order (Orca's `worker-dock.ts`, without its sort by time). A single Run is its strip, with no
+    row. Questions, Approvals and Connection requests stay outside the list.
+  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left; it opens
+    the folded list too, and brings the strip into view.
 - Bots (`orchestration/bots.go`, issue #169, after OpenMausBot's bot records and OpenClaw's `agents.entries`): a
   Bot is a row with an id, a name, a model (provider, name, effort, checked as a profile's is, for pi), instructions
   and a memory. It is apart from the workers' profiles (owner, 2026-11-11).

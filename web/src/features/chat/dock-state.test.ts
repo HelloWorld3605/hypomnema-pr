@@ -224,7 +224,7 @@ describe("the row that folds the docked Runs", () => {
       "r3",
       "r5",
     ])
-    expect(attentionFirst(runs, new Set(["d"]))[0].state).toMatchObject({ tone: "failed" })
+    expect(attentionFirst(runs, new Set(["d"]))[0]?.state).toMatchObject({ tone: "failed" })
   })
 })
 

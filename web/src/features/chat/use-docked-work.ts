@@ -32,6 +32,9 @@ export type DockedWork = {
   questions: Question[]
   open: Record<string, boolean>
   setOpen: (runId: string, open: boolean) => void
+  // listOpen says whether the row over two Runs or more shows their strips (issue #1408).
+  listOpen: boolean
+  setListOpen: (open: boolean) => void
   dock: Dock
 }
 
@@ -90,8 +93,12 @@ export function useDockedWork(chatId: string, wakes: number, waiting: number): D
   if (Object.keys(fresh).length > 0) setOpenState({ ...open, ...fresh })
 
   const setOpen = (runId: string, next: boolean) => setOpenState((o) => ({ ...o, [runId]: next }))
+  // The list of strips starts closed, and only the owner opens it: new Runs and new questions change the row's
+  // counts, as Orca's phone worker dock does (issue #1408).
+  const [listOpen, setListOpen] = useState(false)
 
-  // A strip asked for by a chip comes into view once it is drawn, which for a Run not docked yet is after its read.
+  // A strip asked for by a chip comes into view once it is drawn, in the list the chip opens, which for a Run not
+  // docked yet is after its read.
   // focus is a new object on every press, so a second press on the same chip scrolls again.
   const [focus, setFocus] = useState<{ runId: string }>()
   const drawn = focus !== undefined && runs.some((r) => r.id === focus.runId)
@@ -107,10 +114,13 @@ export function useDockedWork(chatId: string, wakes: number, waiting: number): D
     questions: asked,
     open,
     setOpen,
+    listOpen,
+    setListOpen,
     dock: {
       docked: (runId) => !foreign.has(runId),
       show: (runId) => {
         setPinned((p) => (p.includes(runId) ? p : [...p, runId]))
+        setListOpen(true)
         setOpen(runId, true)
         setFocus({ runId })
       },
