@@ -27,9 +27,6 @@ import (
 // cannot back a finding (clustering-contract.md:33; the listen_search tool's text). The audit is made again after the
 // full read, which can make an item direct and drop one dated outside the window.
 
-// clusterPrompt is the version of the cluster review's prompt: a kept plan is kept for its version only.
-const clusterPrompt = "clusters-1"
-
 // The fits a member has (audit_clusters.py VALID_FITS).
 const (
 	FitCore       = "core"
@@ -115,38 +112,28 @@ func (s *Service) reviewClusters(ctx context.Context, topic string, items []Item
 
 		user := fenced("Items", candidateBlock(items, true))
 
-		// The same set, given the same way, is not reviewed twice: the plan is kept by the hash of what the model
-		// was given, and checked again. OpinionLens keys a judgment of one text on that text (report_sentiment.py:
-		// 250-262); no reference keeps a judgment of a whole set. No reference; kept on evidence (owner, 2026-11-29):
-		// six real searches run twice about 15 minutes apart gave the same set once in six (issue #1382).
-		key := cacheKey("clusters", clusterPrompt, model, topic, user)
+		// The review is asked each time: no reference keeps a judgment of a whole set (OpinionLens keys a judgment
+		// of one text on that text, report_sentiment.py:250-262, as the scores and readings here are kept), and a
+		// cache of whole sets hit 0 of 6 real searches repeated half an hour apart (issue #1382, review round 1 of PR
+		// #1398), so it was removed.
+		body, err := chatRequest(model, clusterSystem(topic), user)
+		if err != nil {
+			return err
+		}
 
-		plan, kept := s.plans.get(key)
-		if !kept {
-			body, err := chatRequest(model, clusterSystem(topic), user)
-			if err != nil {
-				return err
-			}
+		text, err := ask(ctx, c.Model, body, reviewDeadline, reviewAttempts, t)
+		if err != nil {
+			return err
+		}
 
-			text, err := ask(ctx, c.Model, body, reviewDeadline, reviewAttempts, t)
-			if err != nil {
-				return err
-			}
-
-			if err := jsonObject(text, &plan); err != nil {
-				return err
-			}
+		var plan clusterPlan
+		if err := jsonObject(text, &plan); err != nil {
+			return err
 		}
 
 		reviewed, err := applyPlan(plan, items, topic)
 		if err != nil {
 			return fmt.Errorf("the model's cluster plan was refused, so the code's clusters stand: %w", err)
-		}
-
-		if kept {
-			st.Cached = len(items)
-		} else {
-			s.plans.put(key, plan)
 		}
 
 		st.Detail = fmt.Sprintf("%d clusters reviewed from %d", len(reviewed), len(lexical))

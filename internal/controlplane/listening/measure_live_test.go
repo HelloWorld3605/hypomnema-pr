@@ -619,7 +619,7 @@ func TestMeasurePlanCache(t *testing.T) {
 		sorted := slices.Clone(items)
 		slices.SortFunc(sorted, func(x, y Item) int { return strings.Compare(x.ID, y.ID) })
 
-		return cacheKey("clusters", clusterPrompt, "m", m.Plan.topic(), user),
+		return cacheKey("clusters", "clusters-1", "m", m.Plan.topic(), user),
 			cacheKey(fenced("Items", candidateBlock(sorted, false))), ids
 	}
 

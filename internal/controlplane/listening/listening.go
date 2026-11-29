@@ -260,7 +260,6 @@ type Service struct {
 	// scores and readings are the model's judgments, kept for a later search of the same items.
 	scores   *memo[scored]
 	readings *memo[reading]
-	plans    *memo[clusterPlan]
 
 	mu sync.Mutex
 	// resting is each backend's rest, by "<platform>/<backend>", and each path's, by "path:<path>".
@@ -299,7 +298,7 @@ func New(cfg Config) *Service {
 	return &Service{
 		platforms: cfg.Platforms, now: cfg.Now, pacer: NewPacer(cfg.Now, cfg.Sleep), logger: cfg.Logger,
 		db: cfg.DB, tell: cfg.Tell, reviewModel: cfg.ReviewModel, readModel: cfg.ReadModel,
-		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now), plans: newMemo[clusterPlan](cfg.Now),
+		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now),
 		resting: map[string]*SourceError{}, pathOwner: map[string]string{}, health: map[string]*Health{},
 		keys: map[string]int{},
 		acc: accounts{

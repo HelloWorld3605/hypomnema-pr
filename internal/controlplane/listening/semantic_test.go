@@ -885,7 +885,7 @@ func TestJudgmentsAreKeptForALaterSearch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, m.Calls("rerank"), 2)
 	assert.Len(t, candidates(m.Calls("rerank")[1].User), 1, "only the changed item is asked")
-	assert.Len(t, m.Calls("clusters"), 2, "a changed set is reviewed again")
+	assert.Len(t, m.Calls("clusters"), 3, "each search reviews its set")
 
 	// A day later the scores are asked again.
 	c.Advance(25 * time.Hour)

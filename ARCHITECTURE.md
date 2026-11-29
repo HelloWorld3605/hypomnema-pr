@@ -5528,7 +5528,7 @@ writes no prose (last30days SKILL.md LAW 7).
   `direct` when read from the source's own record or in full, not a search card); a failed one has its evidence
   confidence capped, so it is tagged thin evidence, while its rank keeps its score (radar `scoring-contract.md:32`); the audit is made again after the full read, a title checked again on the
   members left (one that lost its number gives way to the best member's title), and none passing is reported as
-  "nothing solid". The same set given the same way reuses its kept plan, checked again. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
+  "nothing solid". The cluster review is asked each search; no plan is kept. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
   a Reddit thread as the source gave it (one only a search showed, from Arctic Shift's `/api/posts/ids`, with its
   own title and date; when that fails the thread was not read and stays a search card, never direct and with no quote checked on
   its snippet) with its 10 top comments by score from Arctic Shift's keyless `/api/comments/tree`, each cut at 20,000
@@ -5549,10 +5549,10 @@ writes no prose (last30days SKILL.md LAW 7).
   models (obsei) and Claude models (Claude Opus 5.5 refuses any sampling parameter, Anthropic's migration guide). On no model, a failed call or an answer that is not what was asked, the code's ranking and
   clusters stand. The answer's `pass` says, per step (`rerank`, `clusters`, `read`), `model`, `fallback` with its
   reason or `off`, the model, calls, items from the cache, tokens (absent when a call did not count them) and
-  seconds. Scores, readings and cluster plans are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
+  seconds. Scores and readings are kept in memory 24 hours (at most 4096 each): a score by item, a hash of
   its text, the question, the prompt's version and the model; a reading by everything the model was given for the item
   (title and fields with the text read, read again each search), so a changed page or title is read again, and a
-  failed ask falls back for the items asked only, the kept readings of the others standing; a plan by the whole payload. A judgment the model did not validly
+  failed ask falls back for the items asked only, the kept readings of the others standing. A judgment the model did not validly
   give is not kept, so the next search asks for it again.
   `go test ./internal/controlplane/listening -run LiveSemantic` with `HYPOMNEMA_LISTENING_MODEL_URL` and
   `HYPOMNEMA_LISTENING_MODEL_KEY` measures it on the Vietnamese fixtures.
