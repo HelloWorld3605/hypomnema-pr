@@ -1,5 +1,5 @@
 import { Ellipsis, ShieldQuestion } from "lucide-react"
-import type { ComponentType, SVGProps } from "react"
+import { useId, type ComponentType, type SVGProps } from "react"
 
 import type { Approval, ApprovalDecision } from "@/api/generated/types.gen"
 import {
@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { toast } from "@/components/ui/toast"
 
-import { readable, sessionOf, useDecide, usePending } from "./use-approvals"
+import { readable, sessionOf, sessionScope, useDecide, usePending } from "./use-approvals"
 
 // The mark of the service an action belongs to, by the first part of the action's id (gmail.send).
 const marks: Record<string, ComponentType<SVGProps<SVGSVGElement>>> = {
@@ -51,6 +51,7 @@ export function ApprovalCard({
 }) {
   const decide = useDecide(approval)
   const session = sessionOf(approval)
+  const scopeId = useId()
 
   const answer = (decision: ApprovalDecision["decision"], done: string) =>
     decide.mutate(decision, {
@@ -125,10 +126,16 @@ export function ApprovalCard({
               <DropdownMenuContent side="top" align="end" width="content">
                 {session && (
                   <DropdownMenuItem
-                    title={`Stop asking for "${approval.action_name}" for the rest of ${session}`}
+                    aria-labelledby={`${scopeId}-label`}
+                    aria-describedby={scopeId}
                     onClick={() => answer("approve_session", `Approved for ${session}`)}
                   >
-                    Approve for {session}
+                    <span className="flex max-w-72 flex-col items-start gap-0.5">
+                      <span id={`${scopeId}-label`}>Approve for {session}</span>
+                      <span id={scopeId} className="text-xs text-muted-foreground">
+                        {sessionScope(approval, session)}
+                      </span>
+                    </span>
                   </DropdownMenuItem>
                 )}
                 {approval.routine_id && (

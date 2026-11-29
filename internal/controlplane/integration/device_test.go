@@ -187,9 +187,9 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 		done <- conn
 	}()
 
-	first := p.scan("84912345678:11@s.whatsapp.net", "+84912345678")
+	first := p.scan("9996612345:11@s.whatsapp.net", "+9996612345")
 	conn := <-done
-	assert.Equal(t, "+84912345678", conn.Account)
+	assert.Equal(t, "+9996612345", conn.Account)
 	require.NotNil(t, conn.Session)
 	assert.Equal(t, messaging.StatusConnected, conn.Session.Status)
 	assert.False(t, conn.SignInRequired)
@@ -199,7 +199,7 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 
 	again, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
 	require.NoError(t, err)
-	p.scan("84912345678:12@s.whatsapp.net", "+84912345678")
+	p.scan("9996612345:12@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, again.ID, "")
 	require.NoError(t, err)
 	assert.True(t, first.loggedOut(), "the phone keeps only the new device")
@@ -208,9 +208,9 @@ func TestTheOwnerLinksHisWhatsAppByQR(t *testing.T) {
 	w.svc = integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.WhatsApp()).
 		WithDevices(integration.WhatsAppID, p)
 	require.NoError(t, w.svc.OpenDevices(ctx))
-	assert.Equal(t, []string{"84912345678:12@s.whatsapp.net"}, p.opened)
+	assert.Equal(t, []string{"9996612345:12@s.whatsapp.net"}, p.opened)
 
-	second := p.devices["84912345678:12@s.whatsapp.net"]
+	second := p.devices["9996612345:12@s.whatsapp.net"]
 	second.mu.Lock()
 	second.state = messaging.State{Status: messaging.StatusLoggedOut, Reason: "401"}
 	second.mu.Unlock()
@@ -289,7 +289,7 @@ func TestDisconnectingALabelEndsItsWaitingLink(t *testing.T) {
 
 	first, err := w.svc.Begin(ctx, integration.WhatsAppID, "main", nil)
 	require.NoError(t, err)
-	p.scan("84912345678:11@s.whatsapp.net", "+84912345678")
+	p.scan("9996612345:11@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, first.ID, "")
 	require.NoError(t, err)
 
@@ -299,7 +299,7 @@ func TestDisconnectingALabelEndsItsWaitingLink(t *testing.T) {
 	_, err = w.svc.Disconnect(ctx, integration.WhatsAppID, "main")
 	require.NoError(t, err)
 
-	late := p.scan("84912345678:12@s.whatsapp.net", "+84912345678")
+	late := p.scan("9996612345:12@s.whatsapp.net", "+9996612345")
 	_, err = w.svc.Complete(ctx, integration.WhatsAppID, waiting.ID, "")
 	require.ErrorIs(t, err, integration.ErrSignInFailed)
 	assert.True(t, late.loggedOut(), "the device linked after the disconnect does not stay on the phone")
@@ -468,6 +468,57 @@ func TestALinkByPhoneAsksTheNumberThenTheCodeAgainWhenWrong(t *testing.T) {
 
 	answer(t, w, p, started.ID, "22222", func() { p.scan("user:42", "+9996612345") })
 	require.NoError(t, <-done)
+}
+
+// Issue #1360, review of #1333: the owner left the QR code for his phone number, and his phone accepted the QR code
+// late, while the new link asks for the number. A new link of a label ends the one it replaces, as mautrix ends a
+// login process before another (bridgev2/commands/login.go, Cancel): the late QR keeps nothing, its account is
+// logged out, and the link by phone goes on.
+func TestALateQRConfirmAfterSwitchingToThePhoneKeepsNothing(t *testing.T) {
+	t.Parallel()
+
+	w, p := answerWorld(t)
+	ctx := t.Context()
+
+	byQR, err := w.svc.Begin(ctx, integration.TelegramID, "main", nil)
+	require.NoError(t, err)
+
+	p.mu.Lock()
+	qr := p.linking
+	p.mu.Unlock()
+
+	qrDone := make(chan error, 1)
+
+	go func() {
+		_, err := w.svc.Complete(ctx, integration.TelegramID, byQR.ID, "")
+		qrDone <- err
+	}()
+
+	byPhone, err := w.svc.LinkByPhone(ctx, integration.TelegramID, "main")
+	require.NoError(t, err)
+	require.NotNil(t, byPhone.Ask)
+
+	late := &device{id: "user:42", name: "+9996612345", state: messaging.State{Status: messaging.StatusConnected}}
+	qr <- messaging.LinkStep{Account: late}
+	close(qr)
+
+	select {
+	case err = <-qrDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the QR link never ended")
+	}
+
+	require.ErrorIs(t, err, integration.ErrSignInFailed, "the QR link was replaced")
+	assert.True(t, late.loggedOut(), "the account the late QR linked does not stay linked")
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, all[0].Connections, "nothing is kept while the link by phone asks")
+
+	now, err := w.svc.Code(ctx, integration.TelegramID, byPhone.ID)
+	require.NoError(t, err)
+	require.NotNil(t, now.Ask, "the link by phone still asks for the number")
+	assert.Equal(t, messaging.AskPhone, now.Ask.Field)
 }
 
 // A link that asks nothing now refuses an answer, a blank answer is refused before the service hears it, and a

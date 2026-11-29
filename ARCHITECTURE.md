@@ -2965,7 +2965,11 @@ flowchart LR
       100 s; the Approval keeps who asked (a Dispatch with its Task and Run, or a chat), the action and the request
       decoded for reading: a mail's recipients, subject and text, a file's name and size, a JSON body's values.
       The owner approves once, approves the action for the rest of the Run or the chat, approves it always for
-      the Routine whose run asked (issue #211, under Routines), or rejects. A request of a Routine's run is held
+      the Routine whose run asked (issue #211, under Routines), or rejects. The grant for the rest of the Run or the
+      chat (the Bot's chat in Hypomnema) matches the action alone, never its recipient or content, and the card's
+      "Approve for this chat" says so under its name before he presses it: every later request of the action there
+      runs without asking, to any recipient, with any content (issue #1360; a send as him on WhatsApp, Zalo or
+      Telegram alike). A request of a Routine's run is held
       in place up to 30 minutes instead and then refused. An Approval
       not answered in time stays open (owner, 2026-11-11): the tool is told it waits; a coordinator ends its turn
       and a worker asks the owner and waits. Answering an Approval a chat asked writes one `approval` row in that
@@ -3600,7 +3604,7 @@ flowchart LR
     - **Chats**: ids `user:<id>`, `chat:<id>`, `channel:<id>`. A person is `dm`; a bot or an account Telegram marks
       verified, support, scam or fake is `bot`; a basic group, a megagroup or a forum (one chat) is `group`; a
       broadcast channel or a gigagroup is `broadcast`. A deleted account and a chat left or lost are not listed;
-      their messages stay.
+      their messages stay, and the chat's kind and name too (`messaging.ChatFinder`, `KeptChat`; issue #1360).
     - **What it lacks**: a device's service may say what is missing before it links (`messaging.Readier`); the
       Integration then has `unready` and refuses a link. The Telegram card on the Integrations page shows **Set up**
       until ready and **Replace credentials** thereafter. Saving continues in the device link dialog.
@@ -3617,7 +3621,14 @@ flowchart LR
       sign-in at its next step, as mautrix's `SubmitUserInput` (the smallest shape: inference). A service links by
       phone when it is a `messaging.PhoneLinker`. The link runs a client of its own over a session in memory; once
       authorized, the session is kept under the account's user id (the Connection's vault secret names it) and the
-      account opened. Linking the same account again ends its old session at Telegram first.
+      account opened. Linking the same account again ends its old session at Telegram first. A new link of a label
+      ends one of that label still waiting (the owner left the QR code for his number, or started again), through
+      its context, as mautrix cancels one login process before another (`bridgev2/commands/login.go:82`; issue
+      #1360). Given up before Telegram authorized it, the link stops; given up just after, its new session alone is
+      logged out and nothing kept is touched. A link given up once its account came back keeps no new Connection:
+      an account no Connection uses is logged out, but one a Connection already uses (the same user id linked
+      again, whose session Telegram's link has replaced) is held as that Connection's session, never logged out
+      or forgotten with its chats (review of PR #1419).
     - **Send** (`telegram_send`, the action `telegram.send` of the proxy's catalog, NeedsCare, decided as
       `whatsapp.send` is, "Approve for this chat" included): as mautrix sends, a
       text with `messages.sendMessage`, a file uploaded with gotd's uploader and sent with `messages.sendMedia` (a
@@ -6300,7 +6311,10 @@ its client API, its CLI and the Bots' tools.
     official account's is not. For Zalo and WhatsApp, that means a broadcast list or a chat whose name or id
     matches `inboxstore.BotPatterns` (the check's former `dropChats` defaults); for Telegram, a chat of kind `bot` or
     `broadcast` (a bot, an account Telegram marks verified, support, scam or fake, a channel; issue #1184), by its
-    flags alone (`inboxstore.FlagKind`: no name pattern; a group the owner left is a group by its id). Lark uses
+    flags alone (`inboxstore.FlagKind`: no name pattern). A Telegram chat the owner set and then left is listed
+    with the kind and name its account still keeps (`channel:<id>` is a supergroup or a broadcast channel alike),
+    and only one no account keeps is sorted by its id (issue #1360). The triage check `new-messages.mjs` reads Zalo,
+    WhatsApp, Lark, Gmail and meetings, not Telegram yet; the Inbox tab's list applies Telegram's defaults already. Lark uses
     the chat list's bot mode or a P2P peer type of app or bot. The list recomputes the kind and default on each read,
     then applies the owner's stored choice. The triage check uses the same Lark metadata before reading a chat's
     history. `internal/controlplane/inbox` (`Chats`)
