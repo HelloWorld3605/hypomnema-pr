@@ -212,9 +212,13 @@ async function clickIn(page: Page, path: string) {
   })()`)
 }
 
-// Scenario: General is open at its top in a tab when the owner clicks the test push (review of PR #1384): the click
-// takes that tab to Notifications, in view, as OpenClaw's click navigates the tab it reuses to the push's page
-// (ui/public/sw.js:654-725).
+// keep marks the document in the tab, so that a test can tell the tab kept it from one that loaded the page again.
+const keep = (page: Page) => page.evaluate("window.kept = true")
+const kept = (page: Page) => page.evaluate("window.kept === true")
+
+// Scenario: General is open at its top in a tab, with an edit to About you not saved yet, when the owner clicks the
+// test push (review of PR #1384): the click takes that tab to Notifications, in view, as OpenClaw's click takes the
+// tab it reuses to the push's page (ui/public/sw.js:654-725). The page scrolls there itself, so the edit stays.
 test("a click on the test push takes an open General to Notifications", async ({ page }) => {
   await fakeServer(page, [laptop])
   await page.goto("/settings/general")
@@ -222,13 +226,60 @@ test("a click on the test push takes an open General to Notifications", async ({
   // The page loaded before the worker took over; a reload is under it, as an app opened later is.
   await page.reload()
   await expect.poll(() => page.evaluate("!!navigator.serviceWorker.controller")).toBe(true)
-  await expect(page.getByRole("textbox", { name: "Memory" })).toHaveValue(ownerMemory)
+  const field = page.getByRole("textbox", { name: "Memory" })
+  await expect(field).toHaveValue(ownerMemory)
+  await field.fill(`${ownerMemory}\nA rule not saved yet.`)
+  await page.getByRole("heading", { name: "General", level: 1 }).scrollIntoViewIfNeeded()
   await expect(card(page)).not.toBeInViewport({ ratio: 1 })
+  await keep(page)
 
   await clickIn(page, "/settings/general#notifications")
 
   await expect(page).toHaveURL(/\/settings\/general#notifications$/)
   await expect(card(page)).toBeInViewport({ ratio: 1 })
+  await expect(field).toHaveValue(`${ownerMemory}\nA rule not saved yet.`)
+  expect(await kept(page)).toBe(true)
+})
+
+// Scenario: General is already at Notifications in a tab, scrolled back to its top with an edit to About you not
+// saved yet, when the owner clicks a test push again (review of PR #1384): the click brings Notifications back into
+// view in the open page, without loading it again, so the edit stays.
+test("a click on the test push scrolls a General already at Notifications", async ({ page }) => {
+  await fakeServer(page, [laptop])
+  await page.goto("/settings/general#notifications")
+  const field = page.getByRole("textbox", { name: "Memory" })
+  await expect(field).toHaveValue(ownerMemory)
+  await field.fill(`${ownerMemory}\nA rule not saved yet.`)
+  await page.getByRole("heading", { name: "General", level: 1 }).scrollIntoViewIfNeeded()
+  await expect(card(page)).not.toBeInViewport({ ratio: 1 })
+  await keep(page)
+
+  await clickIn(page, "/settings/general#notifications")
+
+  await expect(card(page)).toBeInViewport({ ratio: 1 })
+  await expect(page).toHaveURL(/\/settings\/general#notifications$/)
+  await expect(field).toHaveValue(`${ownerMemory}\nA rule not saved yet.`)
+  expect(await kept(page)).toBe(true)
+})
+
+// Scenario: a chat is open in a tab with a Task of it open beside it (?task=), as when the owner types an answer to
+// a worker, and he clicks a push for that chat (review of PR #1384): the tab is only brought forward, as Coder's
+// click focuses a tab already on its page (site/src/serviceWorker.ts:146-150); it keeps its address and its page.
+test("a click on a push for the chat in a tab keeps that tab as it is", async ({ page }) => {
+  await fakeServer(page, [laptop])
+  await page.goto("/chats/cht_1?task=tsk_3")
+  await page.evaluate("navigator.serviceWorker.ready")
+  await page.reload()
+  await expect.poll(() => page.evaluate("!!navigator.serviceWorker.controller")).toBe(true)
+  const address = page.url()
+  expect(address).toContain("/chats/cht_1?task=tsk_3")
+  await keep(page)
+
+  await clickIn(page, "/chats/cht_1")
+
+  // Whatever the click does, it has done by now: the worker's handler has run to its end.
+  expect(page.url()).toBe(address)
+  expect(await kept(page)).toBe(true)
 })
 
 test.describe("renewal against the control plane", () => {
