@@ -3,7 +3,6 @@ import { HypomnemaIcon } from "@/components/icons/brand-icons"
 import {
   ArrowLeft,
   AudioLines,
-  Bell,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -37,7 +36,7 @@ import { cn } from "@/lib/utils"
 // with a way back as Omnigent's does (web/src/shell/settingsNav.tsx). A section appears here once it has a page.
 type Section = {
   to:
-    | "/settings/notifications"
+    | "/settings/general"
     | "/settings/models"
     | "/settings/web-search"
     | "/settings/images"
@@ -52,7 +51,6 @@ type Section = {
     | "/settings/shared-links"
     | "/settings/vault"
     | "/settings/skills"
-    | "/settings/about-you"
     | "/settings/agents"
     | "/settings/machines"
   label: string
@@ -74,18 +72,18 @@ type Section = {
 // holds its agents, devices and cloud workers (ui/src/app-navigation.ts SETTINGS_NAVIGATION_GROUPS), ordered by
 // attention with the system's plumbing last, and Coder's deployment settings hold its infrastructure
 // (site/src/modules/management/DeploymentSidebarView.tsx). Their pages keep their own heads.
-const groups: { heading: string; sections: Section[] }[] = [
-  // "Preferences" holds About you, the owner's instructions for agents (issue #1296), and his devices'
-  // notifications (issue #1047), in the order of Profile and Notifications in OpenClaw's Preferences
-  // (ui/src/app-navigation.ts, SETTINGS_NAVIGATION_GROUPS).
+// A group without a heading is shown without one; its name stays for a screen reader on the phone's list.
+const groups: { name: string; heading?: string; sections: Section[] }[] = [
+  // General, the owner's own settings on one page (issue #1377, owner, 2026-11-29), comes first with no heading, as
+  // OpenClaw's first entry (ui/src/app-navigation.ts:255, labelKey: null), and is named as MemoryOS's and t3code's
+  // (apps/web/src/components/settings/settingsSearch.ts:102) with MemoryOS's icon (app-shell.tsx). It replaced the group
+  // "Preferences", which held About you (issue #1296) and Notifications (issue #1047).
   {
-    heading: "Preferences",
-    sections: [
-      { to: "/settings/about-you", label: "About you", icon: UserRound },
-      { to: "/settings/notifications", label: "Notifications", icon: Bell },
-    ],
+    name: "General",
+    sections: [{ to: "/settings/general", label: "General", icon: UserRound }],
   },
   {
+    name: "Gateway",
     heading: "Gateway",
     sections: [
       { to: "/settings/models", label: "Models", icon: Box },
@@ -101,6 +99,7 @@ const groups: { heading: string; sections: Section[] }[] = [
     ],
   },
   {
+    name: "Agents",
     heading: "Agents",
     sections: [
       { to: "/settings/skills", label: "Skills", icon: BookOpen },
@@ -108,6 +107,7 @@ const groups: { heading: string; sections: Section[] }[] = [
     ],
   },
   {
+    name: "Connections",
     heading: "Connections",
     sections: [
       { to: "/settings/integrations", label: "Integrations", icon: Plug },
@@ -117,6 +117,7 @@ const groups: { heading: string; sections: Section[] }[] = [
     ],
   },
   {
+    name: "Workers",
     heading: "Workers",
     sections: [
       { to: "/settings/agents", label: "Agents", icon: SquareTerminal },
@@ -158,8 +159,12 @@ export function SettingsSidebar() {
           Back to app
         </a>
         {groups.map((group) => (
-          <div key={group.heading} className="flex flex-col gap-px">
-            <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">{group.heading}</p>
+          <div key={group.name} className="flex flex-col gap-px">
+            {group.heading && (
+              <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                {group.heading}
+              </p>
+            )}
             {group.sections.map((section) => (
               <Link key={section.to} to={section.to} className={rowClass}>
                 <section.icon className="size-4" />
@@ -186,14 +191,12 @@ export function SettingsList() {
         <nav aria-label="Settings" className="mx-auto flex w-full max-w-3xl flex-col gap-4 pt-2">
           <h1 className="px-2 text-2xl leading-tight font-semibold text-foreground">Settings</h1>
           {groups.map((group) => (
-            <section
-              key={group.heading}
-              aria-label={group.heading}
-              className="flex flex-col gap-0.5"
-            >
-              <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-                {group.heading}
-              </h2>
+            <section key={group.name} aria-label={group.name} className="flex flex-col gap-0.5">
+              {group.heading && (
+                <h2 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+                  {group.heading}
+                </h2>
+              )}
               {group.sections.map((section) => (
                 <Link
                   key={section.to}

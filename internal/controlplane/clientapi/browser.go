@@ -26,7 +26,8 @@ import (
 // authorized request and then opens a WebSocket the ticket names, which works
 // once and for a short time. On it the page receives a tab's frames as binary
 // JPEG messages, each of which it acknowledges before the next one comes, and
-// JSON messages for the tab's size, its address and who controls; it sends
+// JSON messages for the tab's size, its address, who controls and, after the
+// owner's own copy key, the text it copied (issue #1375); it sends
 // JSON messages for taking and releasing control and, while it holds control,
 // for the mouse, the keys and navigation. The messages are T3 Code's
 // (apps/server/src/preview/ServerBrowser.ts).
@@ -381,6 +382,11 @@ func writeBrowserUpdate(ctx context.Context, conn *websocket.Conn, up shared.Upd
 
 	if up.URL != "" {
 		messages = append(messages, map[string]any{"type": "url", "url": up.URL})
+	}
+
+	// What the owner copied, for this page only (issue #1375); it may be a secret and is never logged.
+	if up.Clipboard != "" {
+		messages = append(messages, map[string]any{"type": "clipboard", "text": up.Clipboard})
 	}
 
 	for _, message := range messages {
