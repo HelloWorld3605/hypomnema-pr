@@ -109,4 +109,5 @@ type GatewayUsageDaily struct {
 	MeasuredPromptTokens  int64
 	MeasuredCachedTokens  int64
 	NoAccount             int64
+	PolicyRefusals        int64
 }

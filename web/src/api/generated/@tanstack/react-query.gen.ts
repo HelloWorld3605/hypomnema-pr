@@ -369,6 +369,8 @@ export const cancelTaskMutation = (options?: Partial<Options<CancelTaskData>>): 
 
 /**
  * Give a failed Task, or one waiting for a login, a new start
+ *
+ * A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
  */
 export const reopenTaskMutation = (options?: Partial<Options<ReopenTaskData>>): UseMutationOptions<ReopenTaskResponse, ReopenTaskError, Options<ReopenTaskData>> => {
   const mutationOptions: UseMutationOptions<ReopenTaskResponse, ReopenTaskError, Options<ReopenTaskData>> = {

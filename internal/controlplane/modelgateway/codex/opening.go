@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // The opening of a stream (issue #1135). The backend may refuse a request it
@@ -276,6 +278,16 @@ func (f *Failure) Reason() string {
 	default:
 		return "HTTP " + strconv.Itoa(f.Status)
 	}
+}
+
+// PolicyRefusal is which safety policy the provider refused the request for (issue #1413): its typed code, else its
+// refusal words; none for any other failure.
+func (f *Failure) PolicyRefusal() policyrefusal.Kind {
+	if k := policyrefusal.OfCodes(f.Code, f.Type); k != policyrefusal.None {
+		return k
+	}
+
+	return policyrefusal.OfWords(f.Message)
 }
 
 // Text is the failure as a usage row keeps it: the code (else the type) and

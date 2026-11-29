@@ -642,6 +642,7 @@ func (s *Server) relayStream(
 
 		payload = bytes.TrimSpace(payload)
 		noteStreamFailure(&failure, payload)
+		notePolicyRefusal(record, payload)
 		if string(payload) == "[DONE]" {
 			done = true
 

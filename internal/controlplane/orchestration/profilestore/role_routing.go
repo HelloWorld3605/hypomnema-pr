@@ -114,9 +114,21 @@ func ModelVendor(runtime, model string) string {
 		return "deepseek"
 	case strings.HasPrefix(model, "glm-"):
 		return "zai"
+	case isTencentHy(model):
+		return "tencent"
 	default:
 		return ""
 	}
+}
+
+// isTencentHy is whether a model name is one of Tencent's Hy models: hy3, hy4 or hy4-... (not hypernova-1).
+func isTencentHy(model string) bool {
+	rest, ok := strings.CutPrefix(model, "hy")
+	if !ok || rest == "" || rest[0] < '0' || rest[0] > '9' {
+		return false
+	}
+	digits := strings.TrimLeft(rest, "0123456789")
+	return len(rest)-len(digits) == 1 && (digits == "" || digits[0] == '-')
 }
 
 // RoleChainTx is the chain the role routing names for a role and a Task's kind.

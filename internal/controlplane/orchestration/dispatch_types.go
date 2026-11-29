@@ -1,6 +1,10 @@
 package orchestration
 
-import "time"
+import (
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
+)
 
 // DispatchStatus is where a Dispatch, one attempt at a Task, stands.
 type DispatchStatus string
@@ -41,6 +45,10 @@ const (
 	FailureWorkerError FailureClass = "worker_error"
 	// FailureLost: an unknown Dispatch was settled as gone. Counts toward the breaker.
 	FailureLost FailureClass = "lost"
+	// FailurePolicyRefusal: the provider refused the worker's request for its safety policy (issue #1413). The Task
+	// is blocked, never retried automatically, and the failure is not counted, as Codex never retries its typed
+	// CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs, RetryPolicy::Never).
+	FailurePolicyRefusal FailureClass = policyrefusal.Class
 )
 
 // UnknownCause says why a Dispatch's outcome is unknown.

@@ -342,6 +342,7 @@ const (
 	BlockedReasonDispatchUnknown  BlockedReason = "dispatch_unknown"
 	BlockedReasonGate             BlockedReason = "gate"
 	BlockedReasonNeedsAuth        BlockedReason = "needs_auth"
+	BlockedReasonPolicyRefusal    BlockedReason = "policy_refusal"
 )
 
 // Valid indicates whether the value is a known member of the BlockedReason enum.
@@ -354,6 +355,8 @@ func (e BlockedReason) Valid() bool {
 	case BlockedReasonGate:
 		return true
 	case BlockedReasonNeedsAuth:
+		return true
+	case BlockedReasonPolicyRefusal:
 		return true
 	default:
 		return false
@@ -1020,6 +1023,21 @@ func (e GatewayRequestOutcome) Valid() bool {
 	case Truncated:
 		return true
 	case UpstreamError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayRequestRefusal.
+const (
+	GatewayRequestRefusalPolicyRefusal GatewayRequestRefusal = "policy_refusal"
+)
+
+// Valid indicates whether the value is a known member of the GatewayRequestRefusal enum.
+func (e GatewayRequestRefusal) Valid() bool {
+	switch e {
+	case GatewayRequestRefusalPolicyRefusal:
 		return true
 	default:
 		return false
@@ -3869,7 +3887,7 @@ type AudioVoices struct {
 	Voices []AudioVoiceInfo  `json:"voices"`
 }
 
-// BlockedReason defines model for BlockedReason.
+// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
 type BlockedReason string
 
 // Bot defines model for Bot.
@@ -4987,6 +5005,20 @@ type GatewayPerformance struct {
 	TtftP95Ms       *int64   `json:"ttft_p95_ms,omitempty"`
 }
 
+// GatewayRefusalCount defines model for GatewayRefusalCount.
+type GatewayRefusalCount struct {
+	// AccountId The subscription account that served the refused requests; empty for an API provider.
+	AccountId    string  `json:"account_id"`
+	AccountLabel *string `json:"account_label,omitempty"`
+	Count        int64   `json:"count"`
+
+	// Day The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
+	Day time.Time `json:"day"`
+
+	// Runtime The account's runtime, when it is still there.
+	Runtime *string `json:"runtime,omitempty"`
+}
+
 // GatewayRequest defines model for GatewayRequest.
 type GatewayRequest struct {
 	// AccountId The subscription account of the last attempt; absent for an API provider.
@@ -5040,6 +5072,9 @@ type GatewayRequest struct {
 	Provider        string `json:"provider"`
 	ReasoningTokens int64  `json:"reasoning_tokens"`
 
+	// Refusal The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+	Refusal *GatewayRequestRefusal `json:"refusal,omitempty"`
+
 	// Status The provider's HTTP status, or 429 for a gateway account refusal; 0 when no status was recorded.
 	Status int  `json:"status"`
 	Stream bool `json:"stream"`
@@ -5057,6 +5092,9 @@ type GatewayRequest struct {
 
 // GatewayRequestOutcome defines model for GatewayRequest.Outcome.
 type GatewayRequestOutcome string
+
+// GatewayRequestRefusal The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
+type GatewayRequestRefusal string
 
 // GatewayRequestList defines model for GatewayRequestList.
 type GatewayRequestList struct {
@@ -5108,11 +5146,14 @@ type GatewayUsage struct {
 	ByProvider    []GatewayPerformance `json:"by_provider"`
 
 	// Ledger Read from the daily ledger (90d, 12m): UTC days, the owner's keys counted together as the key "owner", and no percentiles.
-	Ledger         bool                 `json:"ledger"`
-	Since          time.Time            `json:"since"`
-	SpeedByAccount []GatewayPerformance `json:"speed_by_account"`
-	Totals         GatewayUsageCounts   `json:"totals"`
-	Until          time.Time            `json:"until"`
+	Ledger bool `json:"ledger"`
+
+	// Refusals The requests the provider refused for its safety policy, by day and account, oldest day first (issue #1413), for the owner to see repeats. Nothing acts on them.
+	Refusals       []GatewayRefusalCount `json:"refusals"`
+	Since          time.Time             `json:"since"`
+	SpeedByAccount []GatewayPerformance  `json:"speed_by_account"`
+	Totals         GatewayUsageCounts    `json:"totals"`
+	Until          time.Time             `json:"until"`
 }
 
 // GatewayUsageBucket defines model for GatewayUsageBucket.
@@ -8190,6 +8231,7 @@ type TakeStep struct {
 
 // Task defines model for Task.
 type Task struct {
+	// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
 	BlockedReason     *BlockedReason `json:"blocked_reason,omitempty"`
 	CancelRequestedAt *time.Time     `json:"cancel_requested_at,omitempty"`
 
@@ -8239,6 +8281,7 @@ type TaskBoard struct {
 
 // TaskDetail defines model for TaskDetail.
 type TaskDetail struct {
+	// BlockedReason Why a blocked Task waits. policy_refusal is the provider's refusal of its worker's request for its safety policy (issue #1413): never retried automatically, and only the owner reopens it.
 	BlockedReason     *BlockedReason `json:"blocked_reason,omitempty"`
 	CancelRequestedAt *time.Time     `json:"cancel_requested_at,omitempty"`
 
@@ -14083,6 +14126,8 @@ type ClientInterface interface {
 	FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
+	//
+	// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
 	//
 	// Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 	ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -21777,6 +21822,8 @@ func (c *Client) FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpT
 }
 
 // ReopenTask Give a failed Task, or one waiting for a login, a new start
+//
+// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
 //
 // Corresponds with POST /tasks/{task_id}/reopen (the `ReopenTask` operationId).
 func (c *Client) ReopenTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -41148,6 +41195,8 @@ type ClientWithResponsesInterface interface {
 	FollowUpTaskWithResponse(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*FollowUpTaskResponse, error)
 
 	// ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
+	//
+	// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -63112,6 +63161,8 @@ func (c *ClientWithResponses) FollowUpTaskWithResponse(ctx context.Context, task
 }
 
 // ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
+//
+// A Task blocked for its provider's safety refusal (policy_refusal) reopens only for the owner's own token or session (issue #1413); a coordinator's is refused with a conflict.
 //
 // Returns a wrapper object for the known response body format(s).
 //
