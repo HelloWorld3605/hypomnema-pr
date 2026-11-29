@@ -1,6 +1,7 @@
 import { useForm } from "@tanstack/react-form"
 import { useMutation } from "@tanstack/react-query"
 import {
+  Box,
   Brain,
   CircleAlert,
   CircleDollarSign,
@@ -15,10 +16,9 @@ import { useId, useState, type ReactNode } from "react"
 
 import "@/api/client"
 import { setGatewayModelAttributes } from "@/api/generated/sdk.gen"
-import type { GatewayModel, GatewayModelSource } from "@/api/generated/types.gen"
+import type { GatewayModel, GatewayModelSource, Provider } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import {
   Dialog,
   DialogClose,
@@ -31,6 +31,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   Item,
   ItemActions,
@@ -47,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { ModelMark } from "@/components/icons/model-mark"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
@@ -63,104 +65,209 @@ import {
   tokensHint,
   type ModelForm,
 } from "./gateway-models-state"
-import { useRefreshGatewayModels } from "./use-models"
+import { FILTER_THRESHOLD, matchesFilter, modelsText, type ModelRow } from "./provider-models-state"
+import { useHideModel, useRefreshGatewayModels } from "./use-models"
 
-// GatewayModels are the models the gateway serves (issue #367): each with where it is served from and what a
-// client is told of it, its window, largest output, inputs, reasoning and price, as 9router-go's custom models and
-// LiteLLM's model_info hold them. A value comes from models.dev unless the model sets its own, which the owner does
-// here, as LiteLLM's model edit and omniroute's capability overrides let one; an empty field is models.dev's again.
-export function GatewayModels({ models }: { models: GatewayModel[] }) {
+// ProviderModels are the models a provider's row lists once it is open (issue #1401): each with what a client is told
+// of it, its window, largest output, inputs, reasoning and price, as the section "Gateway models" showed them
+// (issue #367) and as 9router's provider page shows a model's capabilities (ModelRow.js `caps`). A model made in the
+// gateway's table keeps its route and its Edit; one its vendor lists has a switch that hides it from the pickers, as
+// t3code's provider settings have (MIT, Copyright (c) 2026 T3 Tools Inc., https://github.com/pingdotgg/t3code;
+// apps/web/src/components/settings/ProviderModelsSection.tsx): the hidden ones last and dimmed under their own label,
+// a filter above more than eight, and a row switched keeping its place until the page is opened again, so it does not
+// move away under the pointer (heldPlacements).
+export function ProviderModels({ provider, rows }: { provider: Provider; rows: ModelRow[] }) {
+  const [filter, setFilter] = useState("")
+  const [held, setHeld] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const hide = useHideModel(provider.name)
+
+  if (rows.length === 0) return null
+
+  const placedHidden = (row: ModelRow) => held.get(row.name) ?? row.hidden
+  const shown = [
+    ...rows.filter((row) => !placedHidden(row)),
+    ...rows.filter((row) => placedHidden(row)),
+  ].filter((row) => matchesFilter(row, filter))
+
+  function toggle(row: ModelRow, hidden: boolean) {
+    setHeld((now) => (now.has(row.name) ? now : new Map(now).set(row.name, row.hidden)))
+    hide.mutate(
+      { model: row.upstream, hidden },
+      {
+        onSuccess: () =>
+          said(
+            hidden
+              ? `${modelName(row.upstream)} is hidden from the pickers`
+              : `${modelName(row.upstream)} is shown in the pickers`,
+          ),
+      },
+    )
+  }
+
   return (
-    <Card size="sm" data-testid="gateway-models">
-      <CardContent>
+    <div className="flex flex-col gap-2" data-testid="provider-models">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <span className="inline-flex items-center gap-1 text-xs font-medium">
+          <Box className="size-3.5" aria-hidden />
+          Models
+          <span className="font-normal text-muted-foreground">· {modelsText(rows)}</span>
+        </span>
+        {rows.length > FILTER_THRESHOLD && (
+          <div className="w-56 max-w-full">
+            <Input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !filter) return
+                event.stopPropagation()
+                setFilter("")
+              }}
+              placeholder="Filter models"
+              aria-label={`Filter ${provider.name}'s models`}
+              spellCheck={false}
+            />
+          </div>
+        )}
+      </div>
+      <ErrorAlert error={hide.error} />
+      {shown.length === 0 ? (
+        <p className="px-1 text-xs text-muted-foreground">No models match.</p>
+      ) : (
         <ItemGroup>
-          {models.map((model) => (
-            <GatewayModelRow key={model.name} model={model} />
-          ))}
+          {shown.map((row, index) => {
+            const firstHidden =
+              placedHidden(row) && (index === 0 || !placedHidden(shown[index - 1]!))
+
+            return (
+              <div key={row.name} className="flex flex-col gap-1">
+                {firstHidden && (
+                  <p className="px-1 pt-2 text-2xs text-muted-foreground">
+                    Hidden from the pickers
+                  </p>
+                )}
+                <ModelRowItem
+                  row={row}
+                  pending={hide.isPending && hide.variables?.model === row.upstream}
+                  onHide={(hidden) => toggle(row, hidden)}
+                />
+              </div>
+            )
+          })}
         </ItemGroup>
-      </CardContent>
-    </Card>
+      )}
+    </div>
   )
 }
 
-// subscriptionsOwn says the gateway serves a subscription's model under "<provider>/<model>" with no row in its table
-// (issue #549, modelgateway subscriptionModel): its attributes are its provider's, not set here.
-function subscriptionsOwn(model: GatewayModel) {
-  const [t] = model.targets
-  return model.targets.length === 1 && model.name === `${t?.provider}/${t?.upstream_model}`
-}
-
-function GatewayModelRow({ model }: { model: GatewayModel }) {
-  const a = model.attributes
+function ModelRowItem({
+  row,
+  pending,
+  onHide,
+}: {
+  row: ModelRow
+  pending: boolean
+  onHide: (hidden: boolean) => void
+}) {
+  const model = row.gateway
+  const a = model?.attributes
+  const words = modelName(row.table ? row.name : row.upstream)
 
   return (
-    <Item variant="muted" size="sm" aria-label={`Gateway model ${model.name}`}>
-      <ItemContent>
-        <ItemTitle>
-          <ModelMark
-            name={model.targets[0]?.upstream_model ?? model.name}
-            className="size-4 shrink-0"
-          />
-          <span title={model.name}>{modelName(model.name)}</span>
-        </ItemTitle>
-        <ItemDescription>
-          <span className="flex flex-col gap-1">
-            <span className="flex items-start gap-1">
-              <Route className="mt-0.5 size-3 shrink-0" aria-hidden />
-              <span>
-                {model.targets.map((t) => `${t.provider} · ${t.upstream_model}`).join(", then ")}
+    <div className={row.hidden ? "opacity-60" : undefined} data-hidden={row.hidden || undefined}>
+      <Item variant="muted" size="sm" aria-label={`Model ${row.name}`}>
+        <ItemContent>
+          <ItemTitle>
+            <ModelMark name={row.upstream} className="size-4 shrink-0" />
+            <span title={row.name}>{words}</span>
+            {row.table && (
+              <span
+                className="text-2xs font-normal text-muted-foreground"
+                title="Made in the gateway's table"
+              >
+                custom
               </span>
+            )}
+          </ItemTitle>
+          <ItemDescription>
+            <span className="flex flex-col gap-1">
+              {words !== row.name && (
+                <code className="truncate font-mono text-2xs text-muted-foreground">
+                  {row.name}
+                </code>
+              )}
+              {row.table && model && (
+                <span className="flex items-start gap-1">
+                  <Route className="mt-0.5 size-3 shrink-0" aria-hidden />
+                  <span>
+                    {model.targets
+                      .map((t) => `${t.provider} · ${t.upstream_model}`)
+                      .join(", then ")}
+                  </span>
+                </span>
+              )}
+              {a && (
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {a.context_window.value ? (
+                    <Fact icon={ScrollText} source={a.context_window.source}>
+                      {`${shortTokens(a.context_window.value)} context`}
+                    </Fact>
+                  ) : (
+                    <Badge
+                      variant="warning"
+                      title="models.dev does not know this model: set its window"
+                    >
+                      <CircleAlert data-icon="inline-start" aria-hidden />
+                      Context not known, set it
+                    </Badge>
+                  )}
+                  {a.max_output.value !== undefined && (
+                    <Fact icon={Type} source={a.max_output.source}>
+                      {`${shortTokens(a.max_output.value)} out`}
+                    </Fact>
+                  )}
+                  {a.input.value && (
+                    <Fact icon={Image} source={a.input.source}>
+                      {inputName(a.input.value)}
+                    </Fact>
+                  )}
+                  {a.reasoning.value !== undefined && (
+                    <Fact icon={Brain} source={a.reasoning.source}>
+                      {a.reasoning.value
+                        ? a.efforts.value?.length
+                          ? `Reasons: ${a.efforts.value.join(", ")}`
+                          : "Reasons"
+                        : "No reasoning"}
+                    </Fact>
+                  )}
+                  {a.price && (
+                    <Fact icon={CircleDollarSign} source="models_dev">
+                      {`$${a.price.input} in · $${a.price.output} out per 1M`}
+                    </Fact>
+                  )}
+                </span>
+              )}
             </span>
-            <span className="flex flex-wrap items-center gap-1.5">
-              {a.context_window.value ? (
-                <Fact icon={ScrollText} source={a.context_window.source}>
-                  {`${shortTokens(a.context_window.value)} context`}
-                </Fact>
-              ) : (
-                <Badge
-                  variant="warning"
-                  title="models.dev does not know this model: set its window"
-                >
-                  <CircleAlert data-icon="inline-start" aria-hidden />
-                  Context not known, set it
-                </Badge>
-              )}
-              {a.max_output.value !== undefined && (
-                <Fact icon={Type} source={a.max_output.source}>
-                  {`${shortTokens(a.max_output.value)} out`}
-                </Fact>
-              )}
-              {a.input.value && (
-                <Fact icon={Image} source={a.input.source}>
-                  {inputName(a.input.value)}
-                </Fact>
-              )}
-              {a.reasoning.value !== undefined && (
-                <Fact icon={Brain} source={a.reasoning.source}>
-                  {a.reasoning.value
-                    ? a.efforts.value?.length
-                      ? `Reasons: ${a.efforts.value.join(", ")}`
-                      : "Reasons"
-                    : "No reasoning"}
-                </Fact>
-              )}
-              {a.price && (
-                <Fact icon={CircleDollarSign} source="models_dev">
-                  {`$${a.price.input} in · $${a.price.output} out per 1M`}
-                </Fact>
-              )}
-            </span>
-          </span>
-        </ItemDescription>
-      </ItemContent>
-      {!subscriptionsOwn(model) && (
+          </ItemDescription>
+        </ItemContent>
         <div className="self-start">
           <ItemActions>
-            <EditGatewayModel model={model} />
+            {row.table && model ? (
+              <EditGatewayModel model={model} />
+            ) : (
+              <span title={row.hidden ? "Hidden from the pickers" : "Shown in the pickers"}>
+                <Switch
+                  size="sm"
+                  checked={!row.hidden}
+                  disabled={pending}
+                  onCheckedChange={(checked) => onHide(!checked)}
+                  aria-label={`Show ${words} in the pickers`}
+                />
+              </span>
+            )}
           </ItemActions>
         </div>
-      )}
-    </Item>
+      </Item>
+    </div>
   )
 }
 

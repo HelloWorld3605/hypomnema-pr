@@ -47,7 +47,7 @@ func TestInboxChatsMoveFailsUntilEveryIDIsStored(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "zalo", Label: "main", Secret: "test-zalo",
-	})
+	}, nil)
 	require.NoError(t, err)
 	w.login(t, bearertoken.Owner)
 
@@ -87,7 +87,7 @@ func TestInboxChatsSetBulkAcceptsFiltersAndIDs(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(t.Context(), orchestration.Connection{
 		Integration: "zalo", Label: "demo", Secret: "test-zalo",
-	})
+	}, nil)
 	require.NoError(t, err)
 	w.login(t, bearertoken.Owner)
 

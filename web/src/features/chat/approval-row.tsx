@@ -40,7 +40,12 @@ export function ApprovalRow({ approval }: { approval: ChatApproval }) {
 
   return (
     <WorkLogBlock>
-      <div role="note" aria-label={`${answer}: ${approval.title}`} data-approval={approval.status}>
+      <div
+        role="note"
+        aria-label={`${answer}: ${approval.title}`}
+        data-approval={approval.status}
+        className="chat-plain-surface rounded-md"
+      >
         <WorkLogRow
           wrapLabel
           icon={

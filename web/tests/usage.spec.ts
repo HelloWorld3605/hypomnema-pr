@@ -223,23 +223,6 @@ function usage(period: string) {
         }),
       },
     ],
-    // Two days the provider refused requests for its safety policy (issue #1413), two on one account the first.
-    refusals: [
-      {
-        day: iso(Math.floor(now / (24 * hour)) * 24 * hour - 24 * hour),
-        account_id: "acc_2",
-        account_label: "chatgpt@example.com",
-        runtime: "codex",
-        count: 2,
-      },
-      {
-        day: iso(Math.floor(now / (24 * hour)) * 24 * hour),
-        account_id: "acc_2",
-        account_label: "chatgpt@example.com",
-        runtime: "codex",
-        count: 1,
-      },
-    ],
     by_account: [
       {
         id: "acc_1",
@@ -289,6 +272,8 @@ const request = (i: number, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
+const usageLimitError = "The usage limit has been reached. Try again in 2 hours."
+
 const refused = request(2, {
   model: "gpt-6.1-sol",
   provider: "codex-subscription",
@@ -297,7 +282,7 @@ const refused = request(2, {
   account_label: "chatgpt@example.com",
   outcome: "upstream_error",
   status: 429,
-  error: "The usage limit has been reached. Try again in 2 hours.",
+  error: usageLimitError,
   prompt_tokens: 0,
   cached_tokens: 0,
   completion_tokens: 0,
@@ -305,6 +290,15 @@ const refused = request(2, {
   cost_micros: undefined,
   priced_model: undefined,
 })
+
+const policyRefusal = {
+  ...refused,
+  id: "gwu_25",
+  created_at: iso(now - 25 * 4 * 60_000),
+  status: 400,
+  error: "The provider refused this request for its safety policy.",
+  refusal: "policy_refusal",
+}
 
 const noAccount = request(24, {
   model: "gpt-6.1-sol",
@@ -468,10 +462,14 @@ async function fakeServer(page: Page, empty = false) {
           outcome: "truncated",
           error: "no event for 5m",
         })
-        const all = [request(1), refused, truncated, ...kinds, noAccount]
+        const all = [request(1), refused, truncated, ...kinds, noAccount, policyRefusal]
 
         return json({
-          data: failed ? [refused, truncated, kinds[2]] : offset === 0 ? all : [request(60)],
+          data: failed
+            ? [refused, truncated, kinds[2], policyRefusal]
+            : offset === 0
+              ? all
+              : [request(60)],
           has_more: !failed && offset === 0,
         })
       }
@@ -504,7 +502,10 @@ test("the owner sees what the gateway served today", async ({ page, isMobile }) 
   await expect(estimates).toBeVisible()
   if (isMobile) await estimates.evaluate((element) => element.scrollIntoView({ block: "end" }))
   await shot(page, "usage-estimated-cache")
-  await expect(page.getByRole("heading", { name: "Tokens an hour" })).toBeVisible()
+  const tokens = page.getByRole("heading", { name: "Tokens an hour" })
+  await expect(tokens).toBeVisible()
+  await tokens.evaluate((element) => element.scrollIntoView({ block: "center" }))
+  await shot(page, "usage-tokens")
   const opus = page
     .getByRole("table", { name: "Usage by model" })
     .getByRole("row", { name: "claude-opus-5-5" })
@@ -525,7 +526,9 @@ test("the owner sees what the gateway served today", async ({ page, isMobile }) 
   await expect(page.getByLabel("Totals")).toContainText("API cost")
 
   const requests = page.getByRole("table", { name: "Requests" })
-  await expect(requests.getByRole("row")).toHaveCount(11)
+  await expect(requests.getByRole("row")).toHaveCount(12)
+  await expect(requests).toContainText(policyRefusal.error)
+  await expect(page.getByRole("heading", { name: "Safety refusals" })).toHaveCount(0)
   await expect(requests).toContainText("Refused")
   await expect(requests).toContainText("chatgpt@example.com")
   expect(await fits(page)).toBe(true)
@@ -611,12 +614,12 @@ test("the owner finds why a request failed", async ({ page }) => {
 
   await page.getByRole("switch", { name: "Failed only" }).click()
   const requests = page.getByRole("table", { name: "Requests" })
-  await expect(requests.getByRole("row")).toHaveCount(4)
+  await expect(requests.getByRole("row")).toHaveCount(5)
   const reason = requests.getByText("no event for 5m", { exact: true })
   await expect(reason).toBeVisible()
   await reason.scrollIntoViewIfNeeded()
   await shot(page, "usage-stream-reason")
-  await requests.getByRole("row", { name: /GPT/ }).click()
+  await requests.getByRole("row").filter({ hasText: usageLimitError }).click()
 
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("The provider answered 429")
@@ -679,32 +682,6 @@ test("the models page shows account refusals apart from provider failures", asyn
   const sheet = page.getByRole("dialog")
   await expect(sheet).toContainText("No account could serve this request")
   await expect(sheet).not.toContainText("The provider answered")
-})
-
-// Scenario (issue #1413): the provider refused some requests for its safety policy. The page counts them by day and
-// account, the newest day first, so the owner sees them repeat; it says nothing was retried or moved.
-test("the owner sees the provider's safety refusals by day and account", async ({
-  page,
-  isMobile,
-}) => {
-  await fakeServer(page)
-  await page.goto("/settings/usage")
-
-  const refusals = page.getByRole("table", { name: "Safety refusals by day and account" })
-  await expect(refusals).toBeVisible()
-  const rows = refusals.getByRole("row")
-  await expect(rows).toHaveCount(3)
-  await expect(rows.nth(1)).toContainText("chatgpt@example.com")
-  await expect(rows.nth(1)).toContainText("1")
-  await expect(rows.nth(2)).toContainText("2")
-  await expect(page.getByText("3 requests refused for the provider's safety policy")).toBeVisible()
-  await expect(
-    page.getByText("Nothing retried them or moved them to another account"),
-  ).toBeVisible()
-  if (isMobile) await refusals.evaluate((element) => element.scrollIntoView({ block: "center" }))
-  else await refusals.scrollIntoViewIfNeeded()
-  expect(await fits(page)).toBe(true)
-  await shot(page, "usage-refusals")
 })
 
 // Scenario (issue #856): the owner looks at the last 12 months. They are read from the daily ledger: a bar a

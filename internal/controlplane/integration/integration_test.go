@@ -226,7 +226,7 @@ func newWorld(t *testing.T) *world {
 
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -252,7 +252,7 @@ func newWorld(t *testing.T) *world {
 func (w *world) signIn(label string, services ...string) (integration.Connection, error) {
 	w.t.Helper()
 
-	started, err := w.svc.Begin(w.t.Context(), integration.GoogleID, label, services)
+	started, err := w.svc.Begin(w.t.Context(), integration.GoogleID, label, services, nil)
 	require.NoError(w.t, err)
 
 	return w.svc.Complete(w.t.Context(), integration.GoogleID, started.ID, w.google.consent(started.URL))
@@ -305,7 +305,7 @@ func TestTheOwnerSignsAGoogleAccountInAndItsTokenStaysFresh(t *testing.T) {
 
 	w := newWorld(t).withClient()
 
-	started, err := w.svc.Begin(t.Context(), integration.GoogleID, "work", []string{"calendar", "gmail:read"})
+	started, err := w.svc.Begin(t.Context(), integration.GoogleID, "work", []string{"calendar", "gmail:read"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, 30*time.Minute, started.ExpiresIn)
 
@@ -427,9 +427,9 @@ func TestASignInIsCompletedOnceWithItsOwnAddress(t *testing.T) {
 	w := newWorld(t).withClient()
 	ctx := t.Context()
 
-	first, err := w.svc.Begin(ctx, integration.GoogleID, "work", []string{"gmail"})
+	first, err := w.svc.Begin(ctx, integration.GoogleID, "work", []string{"gmail"}, nil)
 	require.NoError(t, err)
-	second, err := w.svc.Begin(ctx, integration.GoogleID, "work", []string{"gmail"})
+	second, err := w.svc.Begin(ctx, integration.GoogleID, "work", []string{"gmail"}, nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.Complete(ctx, integration.GoogleID, first.ID, w.google.consent(second.URL))
@@ -460,7 +460,7 @@ func TestASignInNeedsAClientALabelAndKnownServices(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.svc.Begin(ctx, integration.GoogleID, "work", []string{"gmail"})
+	_, err := w.svc.Begin(ctx, integration.GoogleID, "work", []string{"gmail"}, nil)
 	require.ErrorIs(t, err, orchestration.ErrConflict)
 	assert.Contains(t, err.Error(), "integrations client set google")
 
@@ -478,7 +478,7 @@ func TestASignInNeedsAClientALabelAndKnownServices(t *testing.T) {
 		"a mode that is not read":            {integration.GoogleID, "work", []string{"gmail:write"}, integration.ErrInvalid},
 		"a service named twice":              {integration.GoogleID, "work", []string{"gmail", "gmail:read"}, integration.ErrInvalid},
 	} {
-		_, err := w.svc.Begin(ctx, tc.integration, tc.label, tc.services)
+		_, err := w.svc.Begin(ctx, tc.integration, tc.label, tc.services, nil)
 		require.ErrorIs(t, err, tc.want, name)
 	}
 

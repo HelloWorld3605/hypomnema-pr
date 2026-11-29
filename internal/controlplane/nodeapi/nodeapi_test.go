@@ -60,7 +60,7 @@ type plane struct {
 func newPlane(t *testing.T) *plane {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -1302,7 +1302,7 @@ func TestARunsAccountsReachItsWorkerWithAKeyOfItsOwn(t *testing.T) {
 	_, err := p.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "google", Label: "work", Account: "owner@example.com", Secret: "conn-google-work",
 		Services: []string{"gmail:read"},
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	_, err = p.svc.CreateRun(ctx, orchestration.NewRun{
@@ -1466,7 +1466,7 @@ func TestAnOfferCarriesTheGuideOfItsIntegration(t *testing.T) {
 
 	_, err = p.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "superset", Label: "vmaps", Secret: "s",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	run, err := p.svc.CreateRun(ctx, orchestration.NewRun{

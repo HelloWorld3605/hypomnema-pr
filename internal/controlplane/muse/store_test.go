@@ -15,12 +15,13 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 func openTestStore(t *testing.T) *store {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "muse.db")})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "muse.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

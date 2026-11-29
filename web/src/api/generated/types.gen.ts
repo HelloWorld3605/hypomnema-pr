@@ -1175,10 +1175,6 @@ export type ListeningSource = {
    */
   checked_at?: string;
   last_success_at?: string;
-  /**
-   * Items real searches read in the last 7 UTC days, before duplicates are removed.
-   */
-  items_this_week: number;
   last_error?: ListeningFailure;
   /**
    * Its backends, in the order a search tries them.
@@ -2023,7 +2019,7 @@ export type IntegrationConnection = {
    */
   key?: string;
   /**
-   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
    */
   chats: boolean;
   /**
@@ -2173,6 +2169,10 @@ export type NewAccountConnection = {
    */
   key?: string;
   access_key_id?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SupersetDashboardSummary = {
@@ -2484,6 +2484,10 @@ export type NewSignIn = {
    * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
    */
   flow?: 'qr' | 'phone';
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SignIn = {
@@ -2554,9 +2558,9 @@ export type NewGitHost = {
 
 export type NewGitHostToken = {
   /**
-   * An access token of the host that can push branches and open pull requests.
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
    */
-  token: string;
+  chats?: boolean;
 };
 
 export type Repo = {
@@ -3647,27 +3651,6 @@ export type GatewayUsage = {
   by_model: Array<GatewayUsageGroup>;
   by_key: Array<GatewayUsageGroup>;
   by_account: Array<GatewayUsageGroup>;
-  /**
-   * The requests the provider refused for its safety policy, by day and account, oldest day first (issue #1413), for the owner to see repeats. Nothing acts on them.
-   */
-  refusals: Array<GatewayRefusalCount>;
-};
-
-export type GatewayRefusalCount = {
-  /**
-   * The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-   */
-  day: string;
-  /**
-   * The subscription account that served the refused requests; empty for an API provider.
-   */
-  account_id: string;
-  account_label?: string;
-  /**
-   * The account's runtime, when it is still there.
-   */
-  runtime?: string;
-  count: number;
 };
 
 export type GatewayRequest = {
@@ -3925,6 +3908,10 @@ export type GatewayModel = {
    * What a client calls the model.
    */
   name: string;
+  /**
+   * The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+   */
+  hidden: boolean;
   /**
    * Where it is served from, tried in order.
    */
@@ -4828,6 +4815,10 @@ export type Provider = {
    */
   api_key_ref?: string;
   models: Array<string>;
+  /**
+   * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+   */
+  hidden_models: Array<string>;
   source: string;
   updated_at: string;
 };
@@ -4840,6 +4831,10 @@ export type Model = {
   provider: string;
   name: string;
   kind: string;
+  /**
+   * The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+   */
+  hidden: boolean;
 };
 
 /**
@@ -6521,11 +6516,26 @@ export type NewAccountConnectionWritable = {
   key?: string;
   access_key_id?: string;
   secret_access_key?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewIntegrationClientWritable = {
   client_id: string;
   client_secret: string;
+};
+
+export type NewGitHostTokenWritable = {
+  /**
+   * An access token of the host that can push branches and open pull requests.
+   */
+  token: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewTokenAccountWritable = {
@@ -8537,7 +8547,7 @@ export type DeleteGitHostConnectionResponses = {
 export type DeleteGitHostConnectionResponse = DeleteGitHostConnectionResponses[keyof DeleteGitHostConnectionResponses];
 
 export type PutGitHostConnectionData = {
-  body: NewGitHostToken;
+  body: NewGitHostTokenWritable;
   path: {
     host: string;
     label: string;
@@ -13890,6 +13900,68 @@ export type ApplyProviderResponses = {
 };
 
 export type ApplyProviderResponse = ApplyProviderResponses[keyof ApplyProviderResponses];
+
+export type ShowProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type ShowProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ShowProviderModelError = ShowProviderModelErrors[keyof ShowProviderModelErrors];
+
+export type ShowProviderModelResponses = {
+  /**
+   * The provider, the model no longer among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type ShowProviderModelResponse = ShowProviderModelResponses[keyof ShowProviderModelResponses];
+
+export type HideProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type HideProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type HideProviderModelError = HideProviderModelErrors[keyof HideProviderModelErrors];
+
+export type HideProviderModelResponses = {
+  /**
+   * The provider, the model among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type HideProviderModelResponse = HideProviderModelResponses[keyof HideProviderModelResponses];
 
 export type ListModelsData = {
   body?: never;

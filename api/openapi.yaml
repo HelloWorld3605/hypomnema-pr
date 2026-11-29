@@ -1429,7 +1429,8 @@ paths:
       operationId: PatchIntegrationConnection
       summary: Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
       description: >-
-        A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in
+        A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while
+        connecting (issue #1412). Allowed for chats, the coordinator may use it in
         any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its
         proxy (issue #850) is what its requests to its service go through, and its dial address where they are
         dialed instead of their host's; the next request uses them.
@@ -2890,8 +2891,8 @@ paths:
     get:
       operationId: GetListening
       summary: >-
-        The social listening sources, each with its group, switch, backends in order, last success, items this week
-        and last error with its fix; only the owner
+        The social listening sources, each with its group, switch, backends in order, last success and last error
+        with its fix; only the owner
       description: >-
         Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed),
         unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on
@@ -4788,6 +4789,39 @@ paths:
       responses:
         "204": { description: The provider is removed. }
         default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/hidden-models/{model}:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+      - name: model
+        in: path
+        required: true
+        description: One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    put:
+      operationId: HideProviderModel
+      summary: Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+      description: >-
+        The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models.
+        A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the
+        provider's list of models, so reading the vendor's list again does not show it again (issue #1401).
+        Hiding a hidden model changes nothing.
+      responses:
+        "200":
+          description: The provider, the model among its hidden ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: ShowProviderModel
+      summary: Show a hidden model of a provider again; only the owner
+      responses:
+        "200":
+          description: The provider, the model no longer among its hidden ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
   /models:
     get:
       operationId: ListModels
@@ -6137,11 +6171,11 @@ paths:
       - $ref: "#/components/parameters/TodoID"
     post:
       operationId: DoneTodo
-      summary: Close an open or doing to-do as done
+      summary: Close a to-do as done
       description: >-
-        The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt,
-        done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its
-        chat as evidence.
+        The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item
+        of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording
+        what the owner or a person delivered, with their message as evidence.
       requestBody:
         required: true
         content:
@@ -7866,7 +7900,7 @@ components:
         would share names with ErrorCode's in the generated code.
     ListeningSource:
       type: object
-      required: [name, label, adds, "on", group, regressed, items_this_week, backends]
+      required: [name, label, adds, "on", group, regressed, backends]
       properties:
         name: { type: string, description: "The source's name, as a plan names it." }
         label: { type: string }
@@ -7884,9 +7918,6 @@ components:
           description: It passed on an earlier day and fails today.
         checked_at: { type: string, format: date-time, description: Its last reading. }
         last_success_at: { type: string, format: date-time }
-        items_this_week:
-          type: integer
-          description: Items real searches read in the last 7 UTC days, before duplicates are removed.
         last_error: { $ref: "#/components/schemas/ListeningFailure" }
         backends:
           type: array
@@ -8723,8 +8754,9 @@ components:
         chats:
           type: boolean
           description: >-
-            Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner
-            turns it on.
+            Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while
+            connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an
+            app) starts on, every other off.
         proxy:
           type: string
           description: >-
@@ -8880,6 +8912,13 @@ components:
           type: string
           maxLength: 1024
           writeOnly: true
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so
+            it is never usable for a moment under another. Absent: a new account starts as its kind does, on for
+            the owner's own (a device he links, his sign-in through an app) and off for every other, and a label
+            connected again keeps its own.
     SupersetDashboardSummary:
       type: object
       required: [id, title, published]
@@ -9212,6 +9251,13 @@ components:
             For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a
             service that also links by phone number (Telegram, issue #1184), asks for the number first, then the
             code sent to it.
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so
+            it is never usable for a moment under another. Absent: a new account starts as its kind does, on for
+            the owner's own (a device he links, his sign-in through an app) and off for every other, and a label
+            connected again keeps its own.
     SignIn:
       type: object
       required: [id, url, expires_in_seconds]
@@ -9301,6 +9347,12 @@ components:
           maxLength: 4096
           writeOnly: true
           description: An access token of the host that can push branches and open pull requests.
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so
+            it is never usable for a moment under another. Absent: a new account starts off, and a label
+            connected again keeps its own.
     Repo:
       type: object
       required: [name, host, path, created_at]
@@ -10426,7 +10478,7 @@ components:
     GatewayUsage:
       type: object
       required: [since, until, bucket_seconds, totals, buckets, by_model, by_key, by_account, by_provider,
-        speed_by_account, ledger, refusals]
+        speed_by_account, ledger]
       properties:
         ledger:
           type: boolean
@@ -10457,28 +10509,6 @@ components:
         by_account:
           type: array
           items: { $ref: "#/components/schemas/GatewayUsageGroup" }
-        refusals:
-          type: array
-          description: >-
-            The requests the provider refused for its safety policy, by day and account, oldest day first (issue
-            #1413), for the owner to see repeats. Nothing acts on them.
-          items: { $ref: "#/components/schemas/GatewayRefusalCount" }
-    GatewayRefusalCount:
-      type: object
-      required: [day, account_id, count]
-      properties:
-        day:
-          type: string
-          format: date-time
-          description: The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-        account_id:
-          type: string
-          description: The subscription account that served the refused requests; empty for an API provider.
-        account_label: { type: string }
-        runtime:
-          type: string
-          description: The account's runtime, when it is still there.
-        count: { type: integer, format: int64 }
     GatewayRequest:
       type: object
       required: [id, created_at, key_id, key_name, model, provider, upstream_model, stream, attempts, outcome, status,
@@ -10787,11 +10817,16 @@ components:
         upstream_model: { type: string }
     GatewayModel:
       type: object
-      required: [name, targets, attributes, updated_at]
+      required: [name, targets, attributes, updated_at, hidden]
       properties:
         name:
           type: string
           description: What a client calls the model.
+        hidden:
+          type: boolean
+          description: >-
+            The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and
+            a request that names it is still served. A name made in the gateway's table is never hidden.
         targets:
           type: array
           description: Where it is served from, tried in order.
@@ -11824,7 +11859,7 @@ components:
           items: { $ref: "#/components/schemas/Profile" }
     Provider:
       type: object
-      required: [name, kind, models, source, updated_at]
+      required: [name, kind, models, hidden_models, source, updated_at]
       properties:
         name: { type: string }
         kind:
@@ -11845,6 +11880,12 @@ components:
         models:
           type: array
           items: { type: string }
+        hidden_models:
+          type: array
+          description: >-
+            The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from
+            `models`: a name the vendor no longer lists stays here.
+          items: { type: string }
         source: { type: string }
         updated_at: { type: string, format: date-time }
     ProviderList:
@@ -11856,11 +11897,16 @@ components:
           items: { $ref: "#/components/schemas/Provider" }
     Model:
       type: object
-      required: [provider, name, kind]
+      required: [provider, name, kind, hidden]
       properties:
         provider: { type: string }
         name: { type: string }
         kind: { type: string }
+        hidden:
+          type: boolean
+          description: >-
+            The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It
+            is still served.
     ToolPreset:
       type: string
       enum: [full, report]

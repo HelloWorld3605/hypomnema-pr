@@ -23,14 +23,16 @@ import (
 type Integrations interface {
 	List(ctx context.Context) ([]integration.Integration, error)
 	SetClient(ctx context.Context, id, clientID, clientSecret string) error
-	Begin(ctx context.Context, id, label string, services []string) (integration.SignIn, error)
+	// chats, here and below, is the owner's choice of "Use in chats" while connecting (issue #1412); nil when he
+	// made none.
+	Begin(ctx context.Context, id, label string, services []string, chats *bool) (integration.SignIn, error)
 	// BeginAsUser starts the owner's own sign-in to an app Integration through one of its app Connections.
-	BeginAsUser(ctx context.Context, id, label, app string) (integration.SignIn, error)
+	BeginAsUser(ctx context.Context, id, label, app string, chats *bool) (integration.SignIn, error)
 	Complete(ctx context.Context, id, signInID, pasted string) (integration.Connection, error)
 	// Code answers the current QR code of a linking in progress, for an Integration of kind device.
 	Code(ctx context.Context, id, signInID string) (integration.SignIn, error)
 	// LinkByPhone starts linking an account by its phone number, for a service that also links so (Telegram).
-	LinkByPhone(ctx context.Context, id, label string) (integration.SignIn, error)
+	LinkByPhone(ctx context.Context, id, label string, chats *bool) (integration.SignIn, error)
 	// Answer gives a linking in progress what it asks the owner to type (issue #1184).
 	Answer(ctx context.Context, id, signInID, value string) (integration.SignIn, error)
 	// Connect connects an Integration that is an app: each Connection is an app of its own.
@@ -183,11 +185,11 @@ func (s *Server) BeginIntegrationSignIn(ctx context.Context, req openapi.BeginIn
 	)
 
 	if app := val(req.Body.App); app != "" {
-		started, err = s.integrations.BeginAsUser(ctx, req.Integration, req.Body.Label, app)
+		started, err = s.integrations.BeginAsUser(ctx, req.Integration, req.Body.Label, app, req.Body.Chats)
 	} else if val(req.Body.Flow) == openapi.NewSignInFlowPhone {
-		started, err = s.integrations.LinkByPhone(ctx, req.Integration, req.Body.Label)
+		started, err = s.integrations.LinkByPhone(ctx, req.Integration, req.Body.Label, req.Body.Chats)
 	} else {
-		started, err = s.integrations.Begin(ctx, req.Integration, req.Body.Label, val(req.Body.Services))
+		started, err = s.integrations.Begin(ctx, req.Integration, req.Body.Label, val(req.Body.Services), req.Body.Chats)
 	}
 
 	if err != nil {
@@ -287,16 +289,16 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 	case val(b.RoleArn) != "" || val(b.Key) != "":
 		conn, err = s.integrations.ConnectRole(ctx, req.Integration, req.Label, integration.Role{
 			ARN: val(b.RoleArn), Key: val(b.Key), AccessKeyID: val(b.AccessKeyId),
-			SecretAccessKey: val(b.SecretAccessKey),
+			SecretAccessKey: val(b.SecretAccessKey), Chats: b.Chats,
 		})
 	case val(b.Address) != "" || val(b.Username) != "" || val(b.Password) != "":
 		conn, err = s.integrations.ConnectAccount(ctx, req.Integration, req.Label, integration.Account{
 			Address: val(b.Address), User: val(b.Username), Password: val(b.Password), Proxy: val(b.Proxy),
-			DialAddress: val(b.DialAddress),
+			DialAddress: val(b.DialAddress), Chats: b.Chats,
 		})
 	default:
 		conn, err = s.integrations.Connect(ctx, req.Integration, req.Label, integration.App{
-			ID: val(b.AppId), Secret: val(b.AppSecret),
+			ID: val(b.AppId), Secret: val(b.AppSecret), Chats: b.Chats,
 		})
 	}
 

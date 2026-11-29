@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-	"net/http"
 	"os"
 	"sync"
 	"testing"
@@ -35,11 +34,11 @@ type listedSource struct {
 
 // registered are every source the control plane registers, as controlplane.go assembles them.
 func registered() []listening.Platform {
-	out := listening.Sources(listening.Endpoints{}, http.DefaultClient)
-	out = append(out, listening.MuseSources(nil, http.DefaultClient)...)
-	out = append(out, listening.SignedSources(listening.Endpoints{}, http.DefaultClient)...)
+	out := listening.Sources(listening.Endpoints{}, siteClient)
+	out = append(out, listening.MuseSources(nil, siteClient)...)
+	out = append(out, listening.SignedSources(listening.Endpoints{}, siteClient)...)
 
-	return append(out, listening.SignedChineseSources(listening.Endpoints{}, http.DefaultClient)...)
+	return append(out, listening.SignedChineseSources(listening.Endpoints{}, siteClient)...)
 }
 
 func TestEverySourceHasItsNameAndSaysWhatItAdds(t *testing.T) {
@@ -169,7 +168,7 @@ func TestAVozThreadIsNeverReadInFull(t *testing.T) {
 	assert.Contains(t, a.Pass.Read.Detail, "reference use")
 }
 
-// A removed source's stored switch, backends and readings are left out of the page, and break nothing.
+// A removed source's stored switch and backends are left out of the page, and break nothing.
 func TestARemovedSourcesRowsBreakNothing(t *testing.T) {
 	t.Parallel()
 
@@ -178,14 +177,13 @@ func TestARemovedSourcesRowsBreakNothing(t *testing.T) {
 		`INSERT INTO listening_sources (source, off, last_result, last_error_at, last_error_code, updated_at)
 		 VALUES ('voz', 1, 'failed', 1, 'refused', 1)`,
 		`INSERT INTO listening_backends (source, backend, position, updated_at) VALUES ('voz', 'web_thread', 1, 1)`,
-		`INSERT INTO listening_readings (source, day, items) VALUES ('voz', '2026-11-28', 4)`,
 	} {
 		_, err := db.ExecContext(t.Context(), q)
 		require.NoError(t, err)
 	}
 
 	s := listening.New(listening.Config{
-		DB: db, Platforms: listening.Sources(listening.Endpoints{}, http.DefaultClient), Now: newClock().Now,
+		DB: db, Platforms: listening.Sources(listening.Endpoints{}, siteClient), Now: newClock().Now,
 	})
 
 	states, err := s.States(t.Context())

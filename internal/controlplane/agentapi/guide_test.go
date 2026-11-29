@@ -34,7 +34,7 @@ func guideWorld(t *testing.T) (*world, *agentapi.Server) {
 func (w *world) connect(c orchestration.Connection) {
 	w.t.Helper()
 
-	_, err := w.svc.SaveServiceConnection(w.t.Context(), c)
+	_, err := w.svc.SaveServiceConnection(w.t.Context(), c, nil)
 	require.NoError(w.t, err)
 	_, err = w.svc.SetConnectionChats(w.t.Context(), c.Integration, c.Label, true)
 	require.NoError(w.t, err)

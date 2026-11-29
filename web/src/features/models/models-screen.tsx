@@ -2,8 +2,8 @@ import { useMutation } from "@tanstack/react-query"
 import {
   ArrowDown,
   ArrowUp,
-  Box,
   CalendarDays,
+  ChevronDown,
   Crown,
   ExternalLink,
   KeyRound,
@@ -39,6 +39,7 @@ import type {
   AccountLimits,
   AccountLimitResetGrant,
   AccountLimitResets,
+  GatewayModel,
   Provider,
 } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
@@ -49,14 +50,7 @@ import {
   CodeBlockContent,
   CodeBlockCopyButton,
 } from "@/components/ui/code-block"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Empty,
   EmptyContent,
@@ -74,22 +68,22 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { Switch } from "@/components/ui/switch"
-import { ModelMark, ProviderMark } from "@/components/icons/model-mark"
+import { ProviderMark } from "@/components/icons/model-mark"
 import { Meter } from "@/components/meter"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { SettingsSection, SettingsPage } from "@/components/settings-page"
 import { said } from "@/lib/said"
-import { modelName } from "@/lib/model-name"
 import { since } from "@/lib/time"
 
 import { AccountSignInDialog, type SignInRuntime } from "./account-sign-in"
-import { GatewayModels } from "./gateway-models"
 import {
   accountState,
   apiProvidersOf,
+  credentialLine,
   inUse,
   limitsWhy,
+  needsFix,
   subscriptionState,
   subscriptionsOf,
   tryDue,
@@ -102,6 +96,8 @@ import {
   type WorkspaceGroup,
   usageLimitRest,
 } from "./models-state"
+import { ProviderModels } from "./provider-models"
+import { modelRowsOf, modelsText } from "./provider-models-state"
 import {
   useAccountLimits,
   useAccounts,
@@ -114,10 +110,12 @@ import {
 } from "./use-models"
 
 // ModelsScreen is where the owner sees where models come from and looks after the accounts they are served
-// from (issue #199). A subscription is a card with its accounts as rows, as an Integrations card has its
-// accounts and as 9router's provider page (providers/[id]/ConnectionRow.js), OpenClaw's model providers
-// (ui/src/pages/model-providers) and Orca's accounts pane (settings/accounts) have theirs. The gateway's models
-// come with the step that edits them (issue #367): where each is served from and what a client is told of it.
+// from (issue #199). Each provider, a subscription or one reached with a key, is one row, closed, that says who it
+// is, its account or how many, how many models and one status, as OpenClaw's model providers do
+// (ui/src/pages/model-providers/provider-row.tsx:509-608, ProviderRow); open, its accounts come first and then its
+// models (issue #1401), as 9router's provider page has its connections and its models (providers/[id]/page.js).
+// Each model is listed once, inside the provider that serves it, with what the gateway tells a client of it; the
+// section "Gateway models" listed them a second time until then.
 export function ModelsScreen() {
   const accounts = useAccounts()
   const providers = useProviders()
@@ -125,6 +123,7 @@ export function ModelsScreen() {
 
   const subscriptions = subscriptionsOf(providers.data ?? [], accounts.data ?? [])
   const apis = apiProvidersOf(providers.data ?? [])
+  const gateway = gatewayModels.data ?? []
   const loading = accounts.isPending || providers.isPending
 
   return (
@@ -146,22 +145,17 @@ export function ModelsScreen() {
             {subscriptions.length === 0 ? (
               <NoSubscription />
             ) : (
-              subscriptions.map((subscription) => (
-                <SubscriptionCard key={subscription.provider.name} subscription={subscription} />
-              ))
+              <ProviderList>
+                {subscriptions.map((subscription) => (
+                  <SubscriptionRow
+                    key={subscription.provider.name}
+                    subscription={subscription}
+                    gateway={gateway}
+                  />
+                ))}
+              </ProviderList>
             )}
           </SettingsSection>
-
-          {(gatewayModels.data?.length ?? 0) > 0 && (
-            <SettingsSection
-              id="gateway-models"
-              icon={Box}
-              title="Gateway models"
-              note="What the gateway serves and what clients such as pi are told of each: from models.dev unless the model sets its own."
-            >
-              <GatewayModels models={gatewayModels.data ?? []} />
-            </SettingsSection>
-          )}
 
           {apis.length > 0 && (
             <SettingsSection
@@ -170,14 +164,84 @@ export function ModelsScreen() {
               title="API providers"
               note="Providers reached with a key from the Vault."
             >
-              {apis.map((provider) => (
-                <ApiProviderCard key={provider.name} provider={provider} />
-              ))}
+              <ProviderList>
+                {apis.map((provider) => (
+                  <ApiProviderRow key={provider.name} provider={provider} gateway={gateway} />
+                ))}
+              </ProviderList>
             </SettingsSection>
           )}
         </>
       )}
     </SettingsPage>
+  )
+}
+
+function ProviderList({ children }: { children: ReactNode }) {
+  return (
+    <ul className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">{children}</ul>
+  )
+}
+
+// ProviderRow is one provider, closed by default, as OpenClaw's ProviderRow: its mark and name, one line of what it
+// is signed in with and how many models it has, and one status. It starts open when a credential needs the owner
+// (startsOpen); a click always wins, as OpenClaw's `expanded() ?? startsOpen()` (provider-row.tsx:558-568). A row
+// opened for a fix stays open once it is fixed, until the owner closes it, so it does not fold away under the owner,
+// as OpenClaw's stays open while its change's message shows (startsOpen's `message()`). The row's detail is mounted
+// only while it is open, as OpenClaw's <Show when={open()}>, so a closed row reads no limits.
+function ProviderRow({
+  kind,
+  name,
+  meta,
+  status,
+  startsOpen,
+  children,
+}: {
+  kind: string
+  name: string
+  meta: (string | undefined)[]
+  status?: { label: string; tone: Tone }
+  startsOpen: boolean
+  children: ReactNode
+}) {
+  const [expanded, setExpanded] = useState<boolean>()
+  const [neededFix, setNeededFix] = useState(startsOpen)
+  if (startsOpen && !neededFix) setNeededFix(true)
+  const open = expanded ?? neededFix
+  const parts = meta.filter(Boolean)
+
+  return (
+    <li data-testid="provider-row" data-open={open || undefined}>
+      <Collapsible open={open} onOpenChange={setExpanded}>
+        {/* The row's head is a plain button that spans the row, as docked-work.tsx's trigger and OpenClaw's
+            summary button are: its words wrap or truncate, which Button's do not. */}
+        <CollapsibleTrigger
+          render={
+            <button
+              type="button"
+              aria-label={[name, ...parts, status?.label].filter(Boolean).join(", ")}
+              className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-start outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            />
+          }
+        >
+          <ProviderMark kind={kind} className="size-6 shrink-0" />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate text-sm font-medium">{name}</span>
+            {parts.length > 0 && (
+              <span className="truncate text-xs text-muted-foreground">{parts.join(" · ")}</span>
+            )}
+          </span>
+          {status && <Badge variant={status.tone}>{status.label}</Badge>}
+          <ChevronDown
+            aria-hidden
+            className="size-4 shrink-0 text-muted-foreground transition-transform [[data-panel-open]_&]:rotate-180"
+          />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="flex flex-col gap-3 border-t px-3 pt-3 pb-3">{children}</div>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
   )
 }
 
@@ -207,10 +271,16 @@ function NoSubscription() {
   )
 }
 
-// SubscriptionCard is one subscription: its mark and name, whether it serves now, a switch for all its
-// accounts at once (9router's card toggle, providers/page.js: it sets every connection of the provider), its
-// accounts, and the models it offers.
-function SubscriptionCard({ subscription }: { subscription: Subscription }) {
+// SubscriptionRow is one subscription: closed, its accounts in one line, its models' count and whether it serves
+// now; open, a switch for all its accounts at once (9router's card toggle, providers/page.js: it sets every
+// connection of the provider), its accounts, and then the models it offers.
+function SubscriptionRow({
+  subscription,
+  gateway,
+}: {
+  subscription: Subscription
+  gateway: GatewayModel[]
+}) {
   const { provider, accounts } = subscription
   const refresh = useRefreshAccounts()
   const state = subscriptionState(accounts)
@@ -233,6 +303,7 @@ function SubscriptionCard({ subscription }: { subscription: Subscription }) {
       />
     )
   }
+  const rows = modelRowsOf(provider, gateway)
 
   const change = useMutation({
     mutationFn: async (next: boolean) => {
@@ -255,61 +326,52 @@ function SubscriptionCard({ subscription }: { subscription: Subscription }) {
   })
 
   return (
-    <Card size="sm" data-testid="subscription-card">
-      <CardHeader>
-        <CardTitle>
-          <span className="flex items-center gap-3">
-            <ProviderMark kind={provider.kind} className="size-6 shrink-0" />
-            <span className="flex flex-col gap-0.5">
-              <span>{subscription.name}</span>
-              <CardDescription>{subscription.account}</CardDescription>
+    <ProviderRow
+      kind={provider.kind}
+      name={subscription.name}
+      meta={[credentialLine(accounts), modelsText(rows)]}
+      status={state}
+      startsOpen={needsFix(accounts)}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">{subscription.account}</span>
+        <span className="flex flex-wrap items-center justify-end gap-2">
+          <AccountSignInDialog
+            runtime={subscription.runtime as SignInRuntime}
+            name={subscription.name}
+            trigger={
+              <Button variant="outline" size="sm">
+                <Plus data-icon="inline-start" />
+                Add account
+              </Button>
+            }
+          />
+          {accounts.length > 0 && (
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <label htmlFor={id} className="inline-flex items-center gap-1">
+                <Power className="size-3" aria-hidden />
+                In use
+              </label>
+              <Switch
+                id={id}
+                size="sm"
+                checked={on}
+                disabled={change.isPending}
+                onCheckedChange={(next) => change.mutate(next)}
+              />
             </span>
-          </span>
-        </CardTitle>
-        <CardAction>
-          <span className="flex flex-wrap items-center justify-end gap-2">
-            <AccountSignInDialog
-              runtime={subscription.runtime as SignInRuntime}
-              name={subscription.name}
-              trigger={
-                <Button variant="outline" size="sm">
-                  <Plus data-icon="inline-start" />
-                  Add account
-                </Button>
-              }
-            />
-            {accounts.length > 0 && (
-              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <label htmlFor={id} className="inline-flex items-center gap-1">
-                  <Power className="size-3" aria-hidden />
-                  In use
-                </label>
-                <Switch
-                  id={id}
-                  size="sm"
-                  checked={on}
-                  disabled={change.isPending}
-                  onCheckedChange={(next) => change.mutate(next)}
-                />
-              </span>
-            )}
-            <Badge variant={state.tone}>{state.label}</Badge>
-          </span>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-2">
-          <ErrorAlert error={change.error} />
-          {groups.map((group) => (
-            <WorkspaceGroupBox key={group.workspace} group={group}>
-              {group.accounts.map((account) => row(account))}
-            </WorkspaceGroupBox>
-          ))}
-          {serving.length > 0 && <ItemGroup>{serving.map((account) => row(account))}</ItemGroup>}
-          <ModelChips models={provider.models} />
-        </div>
-      </CardContent>
-    </Card>
+          )}
+        </span>
+      </div>
+      <ErrorAlert error={change.error} />
+      {groups.map((group) => (
+        <WorkspaceGroupBox key={group.workspace} group={group}>
+          {group.accounts.map((account) => row(account))}
+        </WorkspaceGroupBox>
+      ))}
+      {serving.length > 0 && <ItemGroup>{serving.map((account) => row(account))}</ItemGroup>}
+      <ProviderModels provider={provider} rows={rows} />
+    </ProviderRow>
   )
 }
 
@@ -856,67 +918,36 @@ function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode 
   )
 }
 
-// ModelChips are the models a provider offers, each with its maker's mark and its name in full.
-function ModelChips({ models }: { models: string[] }) {
-  if (models.length === 0) return null
+// ApiProviderRow is a provider reached with a key: closed, where its key is kept, never the key, and its models'
+// count; open, its address and its models.
+function ApiProviderRow({ provider, gateway }: { provider: Provider; gateway: GatewayModel[] }) {
+  const rows = modelRowsOf(provider, gateway)
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1 text-xs text-muted-foreground">
-      <span className="inline-flex items-center gap-1 font-medium text-foreground">
-        <Box className="size-3.5" aria-hidden />
-        Models
+    <ProviderRow
+      kind={provider.kind}
+      name={provider.name}
+      meta={[provider.api_key_ref, modelsText(rows)]}
+      startsOpen={false}
+    >
+      <span className="text-xs text-muted-foreground">
+        {provider.kind === "anthropic" ? "Anthropic API" : "OpenAI-compatible API"}
+        {provider.base_url && ` · ${provider.base_url}`}
       </span>
-      {models.map((model) => (
-        <span
-          key={model}
-          title={model}
-          className="inline-flex items-center gap-1 rounded-md bg-foreground/5 px-1.5 leading-[18px]"
-        >
-          <ModelMark name={model} className="size-3 shrink-0" />
-          {modelName(model)}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-// ApiProviderCard is a provider reached with a key: its address, where its key is kept, never the key, and its
-// models.
-function ApiProviderCard({ provider }: { provider: Provider }) {
-  return (
-    <Card size="sm" data-testid="api-provider-card">
-      <CardHeader>
-        <CardTitle>
-          <span className="flex items-center gap-3">
-            <ProviderMark kind={provider.kind} className="size-6 shrink-0" />
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span>{provider.name}</span>
-              <CardDescription>
-                {provider.kind === "anthropic" ? "Anthropic API" : "OpenAI-compatible API"}
-                {provider.base_url && ` · ${provider.base_url}`}
-              </CardDescription>
-            </span>
-          </span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="flex flex-col gap-2">
-          {provider.api_key_ref && (
-            <Item variant="muted" size="sm">
-              <ItemContent>
-                <ItemTitle>
-                  <KeyRound className="size-3.5" aria-hidden />
-                  API key
-                  <span className="font-mono text-xs font-normal text-muted-foreground">
-                    {provider.api_key_ref}
-                  </span>
-                </ItemTitle>
-              </ItemContent>
-            </Item>
-          )}
-          <ModelChips models={provider.models} />
-        </div>
-      </CardContent>
-    </Card>
+      {provider.api_key_ref && (
+        <Item variant="muted" size="sm">
+          <ItemContent>
+            <ItemTitle>
+              <KeyRound className="size-3.5" aria-hidden />
+              API key
+              <span className="font-mono text-xs font-normal text-muted-foreground">
+                {provider.api_key_ref}
+              </span>
+            </ItemTitle>
+          </ItemContent>
+        </Item>
+      )}
+      <ProviderModels provider={provider} rows={rows} />
+    </ProviderRow>
   )
 }

@@ -51,12 +51,13 @@ var hostCgroups = cgroupOps{
 // Adopt moves a worker an earlier daemon started, the processes tree lists (its shim, everything under it, and the
 // holder that keeps its scope until its end is read, Holder), into the Dispatch's own scope in WorkerSlice, as Start
 // would have put it (issue #1313, review rounds 1 and 2): a node that updated itself while workers ran keeps them
-// under the ceiling. It returns the scope's cgroup directory. A worker already in the slice is left where it is.
+// under the ceiling. It returns the scope's cgroup directory. If the shim is already in the Dispatch's own scope,
+// adoption finishes the move there.
 //
 // The scope is made for processes that already run with the manager's StartTransientUnit and its PIDs property
 // (systemd.scope(5): a scope's processes are started elsewhere and handed to it). A process the worker forked between
 // the listing and the move stays behind, and may fork again. The worker shares the daemon's cgroup, which cannot be
-// frozen without freezing the daemon, so the new scope is frozen instead (cgroup.freeze), as runc freezes a
+// frozen without freezing the daemon, so the destination scope is frozen instead (cgroup.freeze), as runc freezes a
 // container's cgroup before it lists its processes so that none forks in between (libcontainer/init_linux.go:699-
 // 702): what is moved in after it is frozen as it enters, and can fork no more. The tree is listed again and what is
 // outside is moved, until a listing reads every process inside; the scope is thawed then. A process whose cgroup
@@ -79,28 +80,26 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 		return "", errors.New("the worker has no process left")
 	}
 
-	// A worker already in the slice was moved by an earlier daemon, which may have died with its scope frozen: it
-	// is thawed before anything else (review round 3).
-	if got, err := ops.cgroupOf(pids[0]); err == nil && inSlice(got) {
-		if err := ops.freeze(got, false); err != nil {
-			return got, fmt.Errorf("thawing %s: %w", ScopeName(dispatchID), err)
+	// An earlier daemon may have died with the shim already in the scope and other processes still outside.
+	// Reuse that scope and run the same freeze, move and thaw sequence (issue #1348). Only this Dispatch's own scope
+	// is reused: another one in the slice, such as the scope of a worker that runs these tests, is never frozen or
+	// filled (PR #1404 review round 1).
+	if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
+		dir = got
+	} else {
+		callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+
+		if out, err := ops.run(callCtx, l.startScope(dispatchID, memoryMax, pids)...); err != nil {
+			return "", fmt.Errorf("making scope %s: %w: %s", ScopeName(dispatchID), err, strings.TrimSpace(string(out)))
 		}
-
-		return got, nil
-	}
-
-	callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-
-	if out, err := ops.run(callCtx, l.startScope(dispatchID, memoryMax, pids)...); err != nil {
-		return "", fmt.Errorf("making scope %s: %w: %s", ScopeName(dispatchID), err, strings.TrimSpace(string(out)))
 	}
 
 	deadline := time.Now().Add(ops.wait)
 
 	// The scope's job moves the processes; wait for the shim to be in it.
 	for dir == "" {
-		if got, err := ops.cgroupOf(pids[0]); err == nil && inSlice(got) {
+		if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
 			dir = got
 
 			break
@@ -158,6 +157,11 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 	}
 }
 
+// ownScope reports whether dir is the Dispatch's own scope in WorkerSlice.
+func ownScope(dir, dispatchID string) bool {
+	return inSlice(dir) && filepath.Base(dir) == ScopeName(dispatchID)
+}
+
 // startScope is the busctl call that makes a Dispatch's scope with these processes.
 func (l Limit) startScope(dispatchID string, memoryMax int64, pids []int) []string {
 	pidsValue := []string{strconv.Itoa(len(pids))}
@@ -211,8 +215,12 @@ type Holder struct {
 // holderFile is where a worker's holder is kept, in its run directory.
 const holderFile = "scope-holder.json"
 
-// StartHolder starts a holder for the worker whose run directory is dir and records it there.
+// StartHolder reuses a live holder recorded in dir or starts and records one for the worker.
 func StartHolder(dir string) (Holder, error) {
+	if h, ok := readHolder(dir); ok {
+		return h, nil
+	}
+
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
 		return Holder{}, err
@@ -310,13 +318,4 @@ func startTime(pid int) (uint64, error) {
 	}
 
 	return strconv.ParseUint(fields[19], 10, 64)
-}
-
-// Thaw thaws a worker's scope, which a daemon that died while it adopted the worker may have left frozen.
-func Thaw(dir string) error {
-	if err := hostCgroups.freeze(dir, false); err != nil {
-		return fmt.Errorf("thawing %s: %w", dir, err)
-	}
-
-	return nil
 }

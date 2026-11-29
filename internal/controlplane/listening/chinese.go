@@ -33,10 +33,9 @@ const (
 	browserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
 		"Chrome/131.0.0.0 Safari/537.36"
 
-	// toutiaoPages is the most pages of Toutiao's search read, toutiaoShort the fewest cards a page has before it
-	// is the last, and toutiaoTries how often a page shell is asked again, each wait toutiaoWait longer
-	// (last30days-skill-cn toutiao.py:49, 62, 125, 133: deep depth 3 pages, fewer than 5, 3 tries, 0.8 s × try).
-	toutiaoPages = 3
+	// toutiaoShort is the fewest cards a page has before it is the last, and toutiaoTries how often a page shell is
+	// asked again, each wait toutiaoWait longer (last30days-skill-cn toutiao.py:62, 125, 133: fewer than 5, 3 tries,
+	// 0.8 s × try).
 	toutiaoShort = 5
 	toutiaoTries = 3
 	toutiaoWait  = 800 * time.Millisecond
@@ -48,6 +47,10 @@ const (
 	biliPageSize = 20
 	biliKeysTTL  = 6 * time.Hour
 )
+
+// toutiaoPages is how many pages of Toutiao's search a depth reads, at most: quick 1, default 2, deep 3
+// (last30days-skill-cn toutiao.py:49; its default depth is the standard one here).
+var toutiaoPages = map[string]int{DepthQuick: 1, DepthStandard: 2, DepthDeep: 3}
 
 // beijing is the time Bilibili's window is counted in (last30days-skill-cn dates.CST).
 var beijing = time.FixedZone("CST", 8*3600)
@@ -111,7 +114,10 @@ func toutiaoBackend(e Endpoints, client *http.Client) Backend {
 				failed *SourceError
 			)
 
-			pages := min(toutiaoPages, max(1, (r.Limit+techmemePage-1)/techmemePage))
+			pages := toutiaoPages[r.Depth]
+			if pages == 0 {
+				pages = toutiaoPages[DepthStandard]
+			}
 
 			// The search's pages; a failure is kept, and the hot board is read whatever it was, as
 			// last30days-skill-cn reads the board after a failed search (toutiao.py:54-80).
@@ -489,8 +495,9 @@ func biliRisk(status int, header http.Header, now time.Time) *SourceError {
 // the search page as Referer, the WBI-signed search with the window as pubtime_begin_s and pubtime_end_s, ordered by
 // rank then by clicks (the default depth's plan), and on a risk answer (HTTP 412, code -412 or -352) fresh cookies
 // and the legacy search (last30days-skill-cn bilibili.py:1-17, 73-162, 186-217). An answer of code 0 that holds only a
-// `v_voucher` is a risk check too, so a refusal: last30days-skill-cn reads it as no results (bilibili.py:119-127),
-// which the coverage rule of #1287 forbids (no reference handles it; research note §8).
+// `v_voucher` is a risk check too, so a refusal: last30days-skill-cn reads it as no results (bilibili.py:119-127).
+// No reference treats it as a block; without it a blocked search reads as a clean zero, which the partial-coverage
+// rule forbids (trend-opportunity-radar sampling-contract.md:56-58, a block is not a zero; owner, 2026-11-28).
 func bilibiliBackend(e Endpoints, client *http.Client) Backend {
 	host := hostOf(e.BilibiliURL)
 	visitor := &biliVisitor{}

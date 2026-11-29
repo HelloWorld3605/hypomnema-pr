@@ -174,7 +174,7 @@ func TestTokensASecondLeaveOutTheTimeToFirstToken(t *testing.T) {
 func newGatewayDB(t *testing.T) (*modelgateway.Service, *sql.DB) {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

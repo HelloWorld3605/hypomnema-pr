@@ -42,7 +42,7 @@ func TestHandingAnItemToABotWakesItWithThePromptAndTheItem(t *testing.T) {
 
 	_, err := w.s.SaveServiceConnection(ctx, Connection{
 		Integration: "whatsapp", Label: "me", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	found, err := w.s.Inbox().Create(ctx, inboxBot, inboxstore.NewTodo{

@@ -53,13 +53,8 @@ func (s *Service) ledgerUsage(ctx context.Context, p UsagePeriod) (UsageReport, 
 
 	byModel, byKey, byAccount := newUsageGroups(), newUsageGroups(), newUsageGroups()
 	byProvider, speedByAccount := newPerformanceGroups(), newPerformanceGroups()
-	refusals := map[refusalKey]int64{}
 
 	for _, r := range rows {
-		if r.PolicyRefusals > 0 {
-			refusals[refusalKey{day: r.Day, account: r.AccountID}] += r.PolicyRefusals
-		}
-
 		c := ledgerCounts(r)
 		report.Totals.add(c)
 
@@ -97,30 +92,8 @@ func (s *Service) ledgerUsage(ctx context.Context, p UsagePeriod) (UsageReport, 
 
 	report.ByModel, report.ByKey, report.ByAccount = byModel.list(), byKey.list(), byAccount.list()
 	report.ByProvider, report.SpeedByAccount = byProvider.list(false), speedByAccount.list(false)
-	report.Refusals = ledgerRefusals(refusals)
 
 	return report, nil
-}
-
-// refusalKey is a day of the ledger and an account.
-type refusalKey struct {
-	day     int64
-	account string
-}
-
-// ledgerRefusals are the ledger's refusals by day and account, oldest day first, as the request rows' query orders
-// them.
-func ledgerRefusals(counts map[refusalKey]int64) []UsageRefusal {
-	out := make([]UsageRefusal, 0, len(counts))
-	for k, n := range counts {
-		out = append(out, UsageRefusal{Day: time.UnixMilli(k.day).UTC(), AccountID: k.account, Count: n})
-	}
-
-	slices.SortFunc(out, func(a, b UsageRefusal) int {
-		return cmp.Or(a.Day.Compare(b.Day), cmp.Compare(a.AccountID, b.AccountID))
-	})
-
-	return out
 }
 
 // bucketOf is the index of the last start at or before t, -1 before the first.

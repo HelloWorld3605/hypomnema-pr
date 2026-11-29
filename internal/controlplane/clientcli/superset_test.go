@@ -48,7 +48,7 @@ func newSupersetWorld(t *testing.T, hold time.Duration) *supersetWorld {
 
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -174,8 +174,8 @@ func TestConnectingASupersetAccountFromTheCLI(t *testing.T) {
 	connected, err := w.cmdIn(t, supersettest.Password+"\n", "integrations", "connect", "superset", "--label", "vmaps",
 		"--url", w.superset.URL()+"/", "--user", supersettest.User, "--password-file", "-")
 	require.NoError(t, err)
-	assert.Equal(t, "superset:vmaps is connected as "+supersettest.User+" at "+w.superset.URL()+", version 6.1.0\n",
-		connected)
+	assert.Equal(t, "superset:vmaps is connected as "+supersettest.User+" at "+w.superset.URL()+", version 6.1.0\n"+
+		"off for chats; turn it on with `hypomnema integrations chats superset:vmaps on`\n", connected)
 
 	listed, err := w.cmd(t, "integrations", "list")
 	require.NoError(t, err)

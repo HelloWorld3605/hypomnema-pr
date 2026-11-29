@@ -28,7 +28,7 @@ func TestTheOwnersTelegramIsReadAndWrittenAsHisWhatsAppIs(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "telegram", Label: "me", Account: "+999 66 1 2345", Secret: "conn-telegram-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "telegram", "me", true)
 	require.NoError(t, err)

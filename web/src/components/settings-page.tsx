@@ -268,7 +268,7 @@ export function SettingsBack() {
   )
 }
 
-// SettingsSection is a group of a page under a heading with its icon and a line of what it is for, as the Models page
+// SettingsSection is a group of a page under a heading with its icon and an optional note, as the Models page
 // has its subscriptions, gateway models and API providers.
 export function SettingsSection({
   id,
@@ -280,7 +280,7 @@ export function SettingsSection({
   id: string
   icon: LucideIcon
   title: string
-  note: string
+  note?: string
   children: ReactNode
 }) {
   return (
@@ -290,7 +290,7 @@ export function SettingsSection({
           <Icon className="size-4 text-muted-foreground" aria-hidden />
           {title}
         </h2>
-        <p className="text-xs text-muted-foreground">{note}</p>
+        {note && <p className="text-xs text-muted-foreground">{note}</p>}
       </div>
       {children}
     </section>

@@ -26,7 +26,7 @@ func TestABotMovesAnItemToWaitingOnOthers(t *testing.T) {
 
 	c := orchestration.Connection{Integration: "zalo", Label: "main", Account: "Hồng Đạt"}
 	c.Secret = "conn-" + c.Integration + "-" + c.Label
-	_, err := w.svc.SaveServiceConnection(ctx, c)
+	_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "zalo", "main", true)
 	require.NoError(t, err)

@@ -618,6 +618,8 @@ func (p redditPost) item(now time.Time, archived bool) Item {
 		it.Engagement["score"] = *p.Score
 	}
 
+	it.scorePending = fresh
+
 	if p.NumComments != nil {
 		it.Engagement["num_comments"] = *p.NumComments
 	}

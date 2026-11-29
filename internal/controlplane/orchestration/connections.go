@@ -138,8 +138,9 @@ var ownAccountIntegrations = []string{"whatsapp", "zalo", "telegram"}
 
 // SetConnection records a Connection and the secret that holds its
 // credential, or changes the secret and account of an existing one. The
-// Integration must be a git host a Run can be on.
-func (s *Service) SetConnection(ctx context.Context, integration, label, account, secret string,
+// Integration must be a git host a Run can be on. chats is the owner's choice of "Use in chats" while connecting
+// (issue #1412), nil when he made none: then a new Connection starts off and one connected again keeps its own.
+func (s *Service) SetConnection(ctx context.Context, integration, label, account, secret string, chats *bool,
 ) (Connection, error) {
 	if !ValidConnectionLabel(label) {
 		return Connection{}, fmt.Errorf("%w: a label is lower-case letters, digits and dashes, such as work", ErrInvalid)
@@ -154,9 +155,15 @@ func (s *Service) SetConnection(ctx context.Context, integration, label, account
 			return err
 		}
 
-		return q.UpsertConnection(ctx, store.UpsertConnectionParams{
-			Integration: integration, Label: label, Account: nullString(account), Secret: secret, Now: now,
+		err := q.UpsertConnection(ctx, store.UpsertConnectionParams{
+			Integration: integration, Label: label, Account: nullString(account), Secret: secret,
+			Chats: boolInt(chatsAtStart(Connection{Integration: integration}, chats)), Now: now,
 		})
+		if err != nil {
+			return err
+		}
+
+		return chooseChats(ctx, q, integration, label, chats, now)
 	})
 	if err != nil {
 		return Connection{}, fmt.Errorf("recording connection %s:%s: %w", integration, label, err)
@@ -167,8 +174,11 @@ func (s *Service) SetConnection(ctx context.Context, integration, label, account
 
 // SaveServiceConnection records a Connection of an Integration that is not a
 // git host, with the services it was granted, or replaces the one under that
-// label. The caller knows the Integration: this package holds no catalog.
-func (s *Service) SaveServiceConnection(ctx context.Context, c Connection) (Connection, error) {
+// label. The caller knows the Integration: this package holds no catalog. chats is the owner's choice of "Use in
+// chats" while connecting (issue #1412), nil when he made none: a new Connection then starts as its kind does
+// (chatsAtStart), and one connected again keeps its own. The choice is saved with the Connection, in one
+// transaction, so the Connection is never usable for a moment under another.
+func (s *Service) SaveServiceConnection(ctx context.Context, c Connection, chats *bool) (Connection, error) {
 	if !ValidConnectionLabel(c.Label) {
 		return Connection{}, fmt.Errorf("%w: a label is lower-case letters, digits and dashes, such as work", ErrInvalid)
 	}
@@ -178,17 +188,50 @@ func (s *Service) SaveServiceConnection(ctx context.Context, c Connection) (Conn
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.UpsertConnection(ctx, store.UpsertConnectionParams{
+		err := q.UpsertConnection(ctx, store.UpsertConnectionParams{
 			Integration: c.Integration, Label: c.Label, Account: nullString(c.Account), Secret: c.Secret,
 			Services: nullString(strings.Join(c.Services, ",")), Address: nullString(c.Address),
-			Version: nullString(c.Version), AppID: nullString(c.AppID), AppLabel: nullString(c.AppLabel), Now: now,
+			Version: nullString(c.Version), AppID: nullString(c.AppID), AppLabel: nullString(c.AppLabel),
+			Chats: boolInt(chatsAtStart(c, chats)), Now: now,
 		})
+		if err != nil {
+			return err
+		}
+
+		return chooseChats(ctx, q, c.Integration, c.Label, chats, now)
 	})
 	if err != nil {
 		return Connection{}, fmt.Errorf("recording connection %s:%s: %w", c.Integration, c.Label, err)
 	}
 
 	return s.ConnectionOf(ctx, c.Integration, c.Label)
+}
+
+// chatsAtStart is a new Connection's "Use in chats" (issue #1412): the owner's choice while connecting, else on for
+// his own account (User: a device he linked, his sign-in through an app), as OpenMausBot gives a bot with no record
+// every connected app (packages/phone-protocol/src/connector-scopes.ts:1-4), which only the owner's turn and his
+// read Routines reach; and off for every other, as Omnara, Onyx, Omnigent, Open WebUI, Dify and LibreChat start
+// (docs/research/2026-11-29-agent-access-after-connecting.md).
+func chatsAtStart(c Connection, chats *bool) bool {
+	if chats != nil {
+		return *chats
+	}
+
+	return c.User()
+}
+
+// chooseChats sets the owner's choice of "Use in chats" made while connecting a label again; no choice keeps the
+// label's own, as Onyx keeps enable_chat unset (server/features/mcp/api.py:3224-3225).
+func chooseChats(ctx context.Context, q *store.Queries, integration, label string, chats *bool, now int64) error {
+	if chats == nil {
+		return nil
+	}
+
+	_, err := q.SetConnectionChats(ctx, store.SetConnectionChatsParams{
+		Chats: boolInt(*chats), Now: now, Integration: integration, Label: label,
+	})
+
+	return err
 }
 
 // SetConnectionSignInFailed records whether the service refused a

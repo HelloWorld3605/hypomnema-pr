@@ -248,11 +248,12 @@ func inboxTools(a agent) []agenttool.BrowserTool {
 			"did it (his comment on the item, comment by its " +
 			"revision; in this chat; or one he sent after it was made in the item's Zalo, " +
 			"WhatsApp or Lark chat, or in another chat of that account where the person who asked is a member: " +
-			"zalo_sent, whatsapp_sent, lark_sent); or, with done_by, an open item you added that a person did, " +
+			"zalo_sent, whatsapp_sent, lark_sent); or, with done_by, an open or proposed item you added that a person did, " +
 			"with their message that delivers it (zalo_message, whatsapp_message or lark_message with the account " +
 			"and the chat: sent after the item was made, in its chat, in another chat of that account where the " +
 			"person who asked is a member, or, for an item waiting on them, anywhere on that account) and its " +
-			"words in reason. Use it once the work is done or he answered; a promise, \"ok\" or thanks is not done.",
+			"words in reason. Record delivery on a proposed item directly with for_owner or done_by. " +
+			"Use it once the work is done or he answered; a promise, \"ok\" or thanks is not done.",
 			map[string]any{
 				"id": id, "revision": revision, "evidence": evidence, "reason": reason,
 				"for_owner": map[string]any{"type": "boolean", "description": "The owner did it; you record it."},

@@ -20,7 +20,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
-	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
@@ -64,7 +63,7 @@ func TestTheControlPlaneServesAChatRequestWithAKeyFromTheVault(t *testing.T) {
 
 	run(cfg, "sk-the-providers-key\n", "secrets", "add", "router", "--from-file", "-")
 
-	db, err := sqlite.Open(t.Context(), cfg.Database)
+	db, err := sqlitetest.Open(t.Context(), cfg.Database)
 	require.NoError(t, err)
 
 	_, err = orchestration.New(db, platform.SystemClock{}, platform.NewID).Profiles().ApplyProvider(t.Context(), "",

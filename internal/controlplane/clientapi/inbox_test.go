@@ -381,7 +381,7 @@ func TestARoutineBotOpensOnlyWhatIsClear(t *testing.T) {
 	// A Gmail thread and a meeting are named the same way (issue #1105).
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "google", Label: "work", Secret: "conn-google-work",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	gmail, meeting := openapi.TodoSourceKindGmail, openapi.TodoSourceKindMeeting

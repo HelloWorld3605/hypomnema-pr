@@ -9,6 +9,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // Review of #1037, round 2: more messages than a page sent in the same millisecond, two of them with the same id in
@@ -16,7 +17,7 @@ import (
 func TestMessagesPageByOffsetPastEqualTimes(t *testing.T) {
 	t.Parallel()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "zalo.db")})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "zalo.db")})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	m, err := openMirror(t.Context(), db)

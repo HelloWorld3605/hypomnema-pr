@@ -100,6 +100,14 @@ func (s *Service) EndUsageCooldown(ctx context.Context, seen Cooldown, serves fu
 			return ErrCooldownChanged
 		}
 
+		// A wait stored at another time than this cooldown's is left here, and the account's freed time makes it
+		// stale in placement, which lets one Task ask (issue #1424, placement.freedSince).
+		if err := q.MarkAccountFreed(ctx, store.MarkAccountFreedParams{
+			Now: sql.NullInt64{Int64: now, Valid: true}, ID: seen.AccountRef,
+		}); err != nil {
+			return fmt.Errorf("recording that account %s serves again: %w", seen.AccountRef, err)
+		}
+
 		served := modelsServed{q: q, runtime: seen.Runtime, serves: serves, known: map[string]bool{}}
 
 		facts, err := q.ListGatewayModelCoolingUntil(ctx, until)

@@ -206,3 +206,25 @@ func TestAContentRefusalOfAFreeGoModelRestsNothing(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Zero(t, g.modelCooling(t, "opencode-go/beam-free"))
 }
+
+// Scenario (issues #1277 and #1424): a key limited to one Go account finds it resting. It is told to wait, and the
+// gateway writes no wait for the model, which placement would hold every other key's work by: other accounts may
+// serve it. A key that may use every account, refused the same way, writes it.
+func TestAKeyLimitedToSomeAccountsWritesNoWaitForTheOthers(t *testing.T) {
+	t.Parallel()
+
+	backend := newGoBackend(t, plain(http.StatusTooManyRequests, goUsedUp))
+	g := newGoGateway(t, backend, &accounts{})
+	own := loginAccount(t, g, "opencode_go", "own")
+	_, limited, err := g.svc.AddRoutedKey(t.Context(), "limited", nil, nil,
+		modelgateway.KeyRouting{Accounts: []string{own.ID}})
+	require.NoError(t, err)
+
+	status, _, body := g.call(t, limited, fmt.Sprintf(askGo, "glm-5.3"))
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Zero(t, g.modelCooling(t, "opencode-go/glm-5.3"), "the limited key speaks for its own account only")
+
+	status, _, body = g.call(t, g.key, fmt.Sprintf(askGo, "glm-5.3"))
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Positive(t, g.modelCooling(t, "opencode-go/glm-5.3"), "a key of every account speaks for them all")
+}
