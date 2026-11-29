@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings, General: About you, Appearance and Notifications (issue #1377)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 110rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Settings → General: About you, Appearance (System, Light, Dark) and Notifications (issue #1377)</h1>
+    <p>Taken by <code>web/tests/settings.spec.ts</code>, <code>web/tests/notifications.spec.ts</code> and <code>web/tests/drawer.spec.ts</code> against a fake client API, desktop (Desktop Chrome) and phone (Pixel 7) (<code>UI_CHECK</code>). The tests choose the theme themselves, so each picture says which one it shows. The memory and devices are made up.</p>
+
+    <section>
+      <h2>General, dark (nothing chosen: the app stays dark, Dark selected)</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="general-dark-desktop.png" alt="Desktop">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="general-dark-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>General, light (Light chosen, after a reload)</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="general-light-desktop.png" alt="Desktop">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="general-light-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>Appearance: System, with the browser in light mode</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="general-appearance-system-light-desktop.png" alt="Desktop">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="general-appearance-system-light-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>Appearance: Light, after the D key</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="general-appearance-light-desktop.png" alt="Desktop">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="general-appearance-light-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>Appearance: Dark</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="general-appearance-dark-desktop.png" alt="Desktop">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="general-appearance-dark-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>/settings/general#notifications, as the test push and “How to turn on” open it: Notifications in view after About you is read</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop</figcaption>
+          <img src="general-notifications-desktop.png" alt="Desktop">
+        </figure>
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="general-notifications-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>Settings on a phone: General first, with no heading; Preferences, About you and Notifications gone</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Phone</figcaption>
+          <img src="settings-list-phone.png" alt="Phone">
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
