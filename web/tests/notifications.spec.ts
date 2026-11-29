@@ -193,6 +193,44 @@ test("the page the test push opens shows Notifications", async ({ page }) => {
   await shot(page, "general-notifications")
 })
 
+// clickIn hands the page's real service worker a click on a notification that opens path, as the browser does when the
+// owner clicks one, and waits for what the click does. A click from a script may not focus a window, which a real one
+// may: that refusal is not what is tested.
+async function clickIn(page: Page, path: string) {
+  const context = page.context()
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"))
+
+  await worker.evaluate(`(async () => {
+    const event = new Event("notificationclick")
+    Object.defineProperty(event, "notification", {
+      value: { close: () => {}, data: { url: ${JSON.stringify(path)} } },
+    })
+    let done = Promise.resolve()
+    event.waitUntil = (p) => { done = p }
+    self.dispatchEvent(event)
+    await done.catch(() => {})
+  })()`)
+}
+
+// Scenario: General is open at its top in a tab when the owner clicks the test push (review of PR #1384): the click
+// takes that tab to Notifications, in view, as OpenClaw's click navigates the tab it reuses to the push's page
+// (ui/public/sw.js:654-725).
+test("a click on the test push takes an open General to Notifications", async ({ page }) => {
+  await fakeServer(page, [laptop])
+  await page.goto("/settings/general")
+  await page.evaluate("navigator.serviceWorker.ready")
+  // The page loaded before the worker took over; a reload is under it, as an app opened later is.
+  await page.reload()
+  await expect.poll(() => page.evaluate("!!navigator.serviceWorker.controller")).toBe(true)
+  await expect(page.getByRole("textbox", { name: "Memory" })).toHaveValue(ownerMemory)
+  await expect(card(page)).not.toBeInViewport({ ratio: 1 })
+
+  await clickIn(page, "/settings/general#notifications")
+
+  await expect(page).toHaveURL(/\/settings\/general#notifications$/)
+  await expect(card(page)).toBeInViewport({ ratio: 1 })
+})
+
 test.describe("renewal against the control plane", () => {
   test.use({ baseURL: "http://127.0.0.1:4180" })
 
