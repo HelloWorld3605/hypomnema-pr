@@ -15,7 +15,7 @@ free Go model in a chain stays usable (issue #1424). A refused key still makes e
 A Task held on a later entry goes back to an earlier entry once that one is free, unless a model of its later
 entry already answered it (issue #1424): the gateway refusing it before any model answered is not work done.
 A change applied with `routing-apply` reaches the Tasks already waiting (issue #1446). A Task no model answered in
-its open Conversation is placed by the new chain, from its entry found by its runtime, provider and model, or
+its open Conversation, and for which no request to a service was approved, is placed by the new chain, from its entry found by its runtime, provider and model, or
 from the first entry when the new chain has it no more. A Task a model answered keeps that model; when its limit
 is used up and it may be handed off, it goes to an entry after its own in the new chain that has not answered it.
 Many Tasks moved to a newly added entry ask it one at a time until it answers. No running Dispatch is stopped, and

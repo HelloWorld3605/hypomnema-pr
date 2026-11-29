@@ -2460,7 +2460,8 @@ flowchart LR
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
   keep their entry; cooling accounts can trigger a handoff to a later entry on the same node and worktree.
-  A Task whose open Conversation no model answered (`keepsItsModel`, the test of issue #1424) takes the routing as
+  A Task whose open Conversation no model answered (`keepsItsModel`, the test of issue #1424), and for which no
+  service request was approved (`handoffWithoutApprovedWrites`; such a Task keeps its entry), takes the routing as
   it is now each time it is placed (issue #1446; `resolveChained`): its entry is found in the current chain by its
   runtime, provider and model, not by its stored `chain_entry`; when the chain has it no more, or its model is no
   longer offered, it starts from the chain's first entry, in a new Conversation in the same worktree; with no

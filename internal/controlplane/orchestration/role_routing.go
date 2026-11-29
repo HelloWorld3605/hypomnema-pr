@@ -184,6 +184,16 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	if err != nil {
 		return resolved{}, err
 	}
+	if !keep {
+		// A Task for which a request to a service was approved is not moved by the routing either: what its worker
+		// did outside the worktree could be done twice, the rule a hand-off keeps (mayHandOff, issue #187). It keeps
+		// its entry, as before the routing changed, on every path: removed, moved, no longer offered, none left.
+		may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
+		if err != nil {
+			return resolved{}, err
+		}
+		keep = !may
+	}
 	current, currentVersion, err := currentChain(ctx, q, task, version)
 	switch {
 	case err != nil && !keep:
