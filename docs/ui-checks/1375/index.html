@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Copying text out of the shared browser (issue #1375)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 110rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>The shared browser: a copy this device refused to take (issue #1375)</h1>
+    <p>Taken by <code>web/tests/browser.spec.ts</code> ("the owner copies text out of a page to this device, or by hand
+      when it refuses") against a fake client API and view WebSocket, desktop (Desktop Chrome) and phone (Pixel 7),
+      in the app's default dark theme. The owner holds his tab and pressed Ctrl+X; the device refused both ways of
+      writing its clipboard, so the text the page copied is shown to select, with a Copy button. The key is made up.</p>
+    <div class="screens">
+      <figure>
+        <figcaption>Desktop</figcaption>
+        <img src="browser-copy-notice-desktop.png" alt="The copy notice over the shared browser's tab, desktop">
+      </figure>
+      <figure>
+        <figcaption>Phone</figcaption>
+        <img src="browser-copy-notice-phone.png" alt="The copy notice over the shared browser's tab, phone">
+      </figure>
+    </div>
+  </main>
+</body>
+</html>

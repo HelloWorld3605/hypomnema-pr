@@ -11,7 +11,9 @@ package browser
 // Adapted from OpenMausBot (server/browser/chrome/sidecar.ts, Apache License
 // 2.0, Copyright 2026 Milind Soni and OpenMausBot contributors;
 // third_party/openmausbot/). Changed: written in Go, one sidecar for the one
-// shared Chrome, and no passkey commands.
+// shared Chrome, and no passkey commands. Each page and frame also gets the
+// world that keeps the owner's copies (copy.go), and the sidecar keeps which
+// session is which tab's, to read them on.
 
 import (
 	"context"
@@ -47,8 +49,73 @@ type override struct {
 
 // sidecar is the open connection; done is closed when Chrome ends it.
 type sidecar struct {
-	conn *cdpConn
-	stop context.CancelFunc
+	conn    *cdpConn
+	stop    context.CancelFunc
+	targets *targets
+	// reader is the page that reads the clipboard after the owner's click (clipboard.go).
+	reader *reader
+}
+
+// targets are the sessions the sidecar is attached to: each tab's page
+// session by the tab's target, and the session each frame's session was
+// attached on.
+type targets struct {
+	mu      sync.Mutex
+	pages   map[string]string
+	parents map[string]string
+}
+
+func (t *targets) attached(parent, session, target, kind string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	switch {
+	case parent != "":
+		t.parents[session] = parent
+	case kind == "page":
+		t.pages[target] = session
+	}
+}
+
+func (t *targets) detached(session string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	for target, s := range t.pages {
+		if s == session {
+			delete(t.pages, target)
+		}
+	}
+
+	delete(t.parents, session)
+}
+
+// page is a tab's page session.
+func (t *targets) page(target string) (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	session, ok := t.pages[target]
+
+	return session, ok
+}
+
+// tree is a page session and the sessions of its frames, at any depth, the page first.
+func (t *targets) tree(page string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	tree := []string{page}
+
+	for i := 0; i < len(tree); i++ {
+		for session, parent := range t.parents {
+			if parent == tree[i] {
+				tree = append(tree, session)
+			}
+		}
+	}
+
+	return tree
 }
 
 func (s *sidecar) done() <-chan struct{} { return s.conn.closed }
@@ -78,19 +145,37 @@ func startSidecar(ctx context.Context, address string, id chromeIdentity, langua
 		first = []<-chan struct{}{}
 	)
 
+	known := &targets{pages: map[string]string{}, parents: map[string]string{}}
+	clipboard := &reader{}
+
 	attached := func(ev cdpEvent) {
-		if ev.Method != "Target.attachedToTarget" {
+		if ev.Method == "Fetch.requestPaused" {
+			<-ready
+			clipboard.served(life, conn, ev)
+
 			return
 		}
 
 		var target struct {
 			SessionID  string `json:"sessionId"`
 			TargetInfo struct {
-				Type string `json:"type"`
+				Type     string `json:"type"`
+				TargetID string `json:"targetId"`
 			} `json:"targetInfo"`
 		}
 
 		if json.Unmarshal(ev.Params, &target) != nil || target.SessionID == "" {
+			return
+		}
+
+		switch ev.Method {
+		case "Target.attachedToTarget":
+			known.attached(ev.SessionID, target.SessionID, target.TargetInfo.TargetID, target.TargetInfo.Type)
+		case "Target.detachedFromTarget":
+			known.detached(target.SessionID)
+
+			return
+		default:
 			return
 		}
 
@@ -147,11 +232,11 @@ func startSidecar(ctx context.Context, address string, id chromeIdentity, langua
 		select {
 		case <-applied:
 		case <-deadline.C:
-			return &sidecar{conn: c, stop: stop}, nil
+			return &sidecar{conn: c, stop: stop, targets: known, reader: clipboard}, nil
 		}
 	}
 
-	return &sidecar{conn: c, stop: stop}, nil
+	return &sidecar{conn: c, stop: stop, targets: known, reader: clipboard}, nil
 }
 
 // applyIdentity gives one target the identity and lets it run. A page or a
@@ -165,6 +250,7 @@ func applyIdentity(life context.Context, c *cdpConn, session, kind string, param
 	switch {
 	case kind == "page" || kind == "iframe":
 		if c.send(ctx, "Emulation.setUserAgentOverride", params, session, nil) == nil {
+			recordCopies(ctx, c, session)
 			_ = c.send(ctx, "Target.setAutoAttach", pausedOnStart, session, nil)
 		}
 	case strings.HasSuffix(kind, "worker"):

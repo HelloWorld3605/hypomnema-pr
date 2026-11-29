@@ -1,9 +1,12 @@
 package clientapi
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -299,4 +302,61 @@ func TestAViewThatDropsIsClosed(t *testing.T) {
 
 	_, _, err = gone.Read(t.Context())
 	assert.Equal(t, websocket.StatusCode(4404), websocket.CloseStatus(err))
+}
+
+// What the owner copied in a tab reaches his page as a `clipboard` message
+// (issue #1375), and never the server's log, however the view ends.
+func TestTheOwnersCopyReachesHisPageAndNotTheLog(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	owner, _ := w.token("owner", bearertoken.Owner)
+
+	var logged lockedBuffer
+
+	w.srv.logger = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	b := newSharedBrowser()
+	w.srv.WithBrowser(b)
+
+	//nolint:bodyclose // A WebSocket: no body is left open.
+	conn, _, err := websocket.Dial(t.Context(), w.viewTicket(owner, "d-dsp_1"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, "d-dsp_1", <-b.watched)
+
+	const copiedText = "AIzaSy-made-up-key-1375"
+
+	b.updates <- shared.Update{Clipboard: copiedText}
+
+	kind, data, err := conn.Read(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, websocket.MessageText, kind)
+	assert.JSONEq(t, `{"type":"clipboard","text":"`+copiedText+`"}`, string(data))
+
+	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
+	<-b.closed
+
+	require.Eventually(t, func() bool { return strings.Contains(logged.String(), "clientapi.browser_view_closed") },
+		5*time.Second, 10*time.Millisecond)
+	assert.NotContains(t, logged.String(), copiedText)
+}
+
+// lockedBuffer is a log the server writes while a test reads it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
 }

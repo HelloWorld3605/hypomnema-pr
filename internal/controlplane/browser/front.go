@@ -34,8 +34,10 @@ import (
 // zero value is ready.
 type focus struct {
 	mu sync.Mutex
-	// running counts the agents' calls in flight.
+	// running counts the agents' calls in flight. marks counts every one that started, and every copy or cut key
+	// of the owner's (keyed): a click's window gives a change of the clipboard only when none came during it.
 	running int
+	marks   uint64
 	// idle is closed when running falls to zero while queued work waits for it.
 	idle chan struct{}
 	// queued is closed when the queued work ends; nil while none is queued. A call asked for meanwhile waits.
@@ -128,8 +130,36 @@ func (f *focus) enter(ctx context.Context) error {
 	}
 
 	f.running++
+	f.marks++
 
 	return nil
+}
+
+// quiet is a mark of a time no agent's call ran, false when one runs now.
+func (f *focus) quiet() (uint64, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.marks, f.running == 0
+}
+
+// quietSince says that no agent's call ran since the mark, none runs, and the
+// owner pressed no copy key.
+func (f *focus) quietSince(mark uint64) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.marks == mark && f.running == 0
+}
+
+// keyed marks the owner's copy or cut key, in any view, before it reaches the
+// tab: what it copies is given through the key or not at all, never by a
+// click's window, his view's or another's (review of PR #1387).
+func (f *focus) keyed() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.marks++
 }
 
 // leave ends an agent's call.

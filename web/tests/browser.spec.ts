@@ -95,10 +95,17 @@ async function frame(page: Page) {
 // and sends one frame; asked for control it gives it, of that tab only (issue #1113). As the control plane, it keeps
 // the owner's hold until the owner hands it back, not when a view closes (issue #603). `held` starts with the
 // owner's own tab held. It keeps the tabs tickets were asked for, the
-// WebSockets it was given and what the page sent.
+// WebSockets it was given and what the page sent. With `copied`, a copy or cut key the owner sends while he holds
+// the tab is answered with that text as the page's copy (issue #1375).
 async function fakeServer(
   page: Page,
-  options: { noBrowser?: boolean; held?: boolean; tabs?: typeof tabs; messages?: object[] } = {},
+  options: {
+    noBrowser?: boolean
+    held?: boolean
+    tabs?: typeof tabs
+    messages?: object[]
+    copied?: string
+  } = {},
 ) {
   let listed = options.tabs ?? tabs
   const asked: string[] = []
@@ -197,6 +204,13 @@ async function fakeServer(
       }
       if (input.type === "navigate")
         ws.send(JSON.stringify({ type: "url", url: String(input.url) }))
+      const copyKey =
+        input.type === "key" &&
+        input.action === "down" &&
+        ["c", "x"].includes(String(input.key).toLowerCase()) &&
+        [2, 4].includes(Number(input.modifiers) & 7)
+      if (copyKey && held.has(tab) && options.copied)
+        ws.send(JSON.stringify({ type: "clipboard", text: options.copied }))
     })
     ws.send(JSON.stringify({ type: "control", controller: held.has(tab) ? "you" : "agent" }))
     ws.send(JSON.stringify({ type: "viewport", width: 1280, height: 720 }))
@@ -688,4 +702,59 @@ test("the Bot's call that opened a page is a card in the chat that opens its tab
   await expect(paneTab(page, /Maps search/)).toHaveAttribute("aria-selected", "true")
   await expect.poll(() => server.asked).toEqual(["b-cht_1"])
   if (!phone) await expect(page).toHaveURL(/\/grid$/)
+})
+
+// Scenario: the owner copies a new API key out of a page he controls (issue #1375). Ctrl+C there puts what the page
+// copied on this device's clipboard. A device that refuses the write shows the text in a notice instead, with a Copy
+// button, which is a fresh press the device allows; the notice can be closed.
+test("the owner copies text out of a page to this device, or by hand when it refuses", async ({
+  page,
+  context,
+}) => {
+  const key = "AIzaSy-made-up-key-1375"
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const server = await fakeServer(page, { copied: key })
+  await page.goto("/chats/cht_1")
+  await open(page, "My browser")
+  await painted(page)
+  await page.getByRole("button", { name: /Take control/ }).click()
+  await expect(page.getByRole("button", { name: /Hand back/ })).toBeVisible()
+
+  const box = (await picture(page).boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.keyboard.press("ControlOrMeta+c")
+  await expect.poll(() => page.evaluate<string>("navigator.clipboard.readText()")).toBe(key)
+  await expect(page.getByRole("status", { name: "Copied from the page" })).toHaveCount(0)
+
+  // A device that refuses both ways of writing it.
+  await page.evaluate(`(() => {
+    window.__write = navigator.clipboard.writeText
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("Document is not focused.", "NotAllowedError"))
+    document.execCommand = () => false
+  })()`)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.keyboard.press("ControlOrMeta+x")
+
+  const notice = page.getByRole("status", { name: "Copied from the page" })
+  await expect(notice).toBeVisible()
+  await expect(notice.getByText(key)).toBeVisible()
+  await shot(page, "browser-copy-notice")
+
+  await page.evaluate("navigator.clipboard.writeText = window.__write")
+  await page.evaluate(`navigator.clipboard.writeText("something else")`)
+  await notice.getByRole("button", { name: "Copy", exact: true }).click()
+  await expect.poll(() => page.evaluate<string>("navigator.clipboard.readText()")).toBe(key)
+  await expect(notice).toHaveCount(0)
+
+  // Closed without copying.
+  await page.evaluate(`navigator.clipboard.writeText = () => Promise.reject(new Error("refused"))`)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.keyboard.press("ControlOrMeta+c")
+  await expect(notice).toBeVisible()
+  await notice.getByRole("button", { name: "Close" }).click()
+  await expect(notice).toHaveCount(0)
+  const copyKeys = server
+    .of("key")
+    .filter((k) => k.action === "down" && /^[cx]$/.test(String(k.key)))
+  expect(copyKeys).toHaveLength(3)
 })
