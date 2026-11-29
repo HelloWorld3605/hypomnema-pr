@@ -387,3 +387,77 @@ func TestReview1383XiaohongshuIsSignedInOnlyByItsSideBarsUser(t *testing.T) {
 	require.ErrorIs(t, err, listening.ErrInvalid, "a flag without the side bar's user is no sign-in")
 	assert.Nil(t, stateOf(t, rig.svc, listening.SourceXiaohongshu).Signed.Account)
 }
+
+// fbPage is a Facebook post's page as a reader who is not signed in gets it (measured 2026-11-29, three Page posts):
+// its og tags, no time label, and the embedded stories, each "post_id" beside its "creation_time".
+func fbPage(address, caption string, stories ...string) string {
+	return `<html><head><title>Page - post</title><meta property="og:url" content="` + address + `" />` +
+		`<meta property="og:description" content="` + caption + `" /></head><body><div id="root"></div>` +
+		`<script type="application/json">{"require":[` + strings.Join(stories, ",") + `]}</script></body></html>`
+}
+
+func story(postID string, at time.Time) string {
+	return fmt.Sprintf(`{"__typename":"Story","post_id":"%s","creation_time":%d,"url":"x"}`, postID, at.Unix())
+}
+
+// A Facebook post page with no time label is dated by the creation_time of the story whose post_id is the link's
+// numeric id, never by another story's, and stays undated and unverified when no such story is there or such stories
+// disagree (the owner, 2026-11-29, on PR #1397; measured: 3 of 3 public pages had the field, and the rendered page
+// showed the same date 2 of 2 times). A pfbid link names no numeric id, so it is not dated this way.
+func TestReview1383AFacebookPostWithNoLabelIsDatedByItsOwnStory(t *testing.T) {
+	t.Parallel()
+
+	const id = "122101731687085368"
+
+	own := time.Date(2026, 11, 20, 2, 58, 45, 0, time.UTC)
+	other := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
+	link := "https://www.facebook.com/vetc.vn/posts/" + id + "/"
+	pfbid := "https://www.facebook.com/vetc.vn/posts/pfbid02ctYnjmd5KMebJS5F7eB6wU2MQ5Sgx1xPp3hKeYkGsQxp2D4HKFtp/"
+
+	for name, c := range map[string]struct {
+		link, page string
+		want       string
+	}{
+		"its own story among others": {link, fbPage(link, "VETC đã cập nhật", story("999", other), story(id, own),
+			story(id, own)), "dated 2026-11-20 by its page"},
+		"no story of its id": {link, fbPage(link, "VETC đã cập nhật", story("999", other)), "date cannot be read"},
+		"its stories disagree": {link, fbPage(link, "VETC đã cập nhật", story(id, own), story(id, other)),
+			"date cannot be read"},
+		"a pfbid link": {pfbid, fbPage(pfbid, "VETC đã cập nhật", story(id, own)), "date cannot be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c2 := newClock()
+			p := newPages(t)
+			p.set(c.link, c.page)
+
+			got, _ := museSearch(t, c2, p, listening.SourceFacebook,
+				answeredWith(block(1, c.link, "VETC", "VETC.vn", "2026-11-20", "caption", "VETC đã cập nhật", "none")))
+
+			assert.Contains(t, checks(got)[c.link], c.want)
+
+			if strings.HasPrefix(c.want, "dated") {
+				require.Len(t, got.Items, 1)
+				assert.Equal(t, own, got.Items[0].PublishedAt.UTC())
+			} else {
+				assert.Empty(t, got.Items)
+			}
+		})
+	}
+
+	t.Run("a visible label wins", func(t *testing.T) {
+		t.Parallel()
+
+		c2 := newClock()
+		p := newPages(t)
+		p.set(link, strings.Replace(fbPage(link, "VETC đã cập nhật", story(id, own)), `<div id="root">`,
+			`<div id="root"><abbr>20 Tháng 11</abbr>`, 1))
+
+		got, _ := museSearch(t, c2, p, listening.SourceFacebook,
+			answeredWith(block(1, link, "VETC", "VETC.vn", "2026-11-20", "caption", "VETC đã cập nhật", "none")))
+
+		require.Len(t, got.Items, 1)
+		assert.Nil(t, got.Items[0].PublishedAt, "the label is no date, and creation_time is read only without one")
+	})
+}
