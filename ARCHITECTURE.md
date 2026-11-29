@@ -2036,9 +2036,9 @@ sequenceDiagram
     and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
     opens one to read, edit or remove it, and writes a new one.
-  - Not built (step 2 is issue #805, a search over a Bot's past chats): entries tagged by repository (OpenClaw;
-    not needed now, owner, 2026-11-13), recall before a turn, a cleaning job, capture from chats, embeddings, an
-    undo journal.
+  - Not built: entries tagged by repository (OpenClaw; not needed now, owner, 2026-11-13), recall of notes before
+    a turn (past chats are recalled, issue #805), a cleaning job, capture from chats (the main Bot's triage learns
+    the owner's context, issue #1119), embeddings, an undo journal.
   - **pi's own token** (issue #260, after OpenMausBot's broker token per process, `docs/bot-box.md`): when the
     supervisor starts pi for a chat it makes a token of kind `bot` (`hyp_bot_v1_…`), bound to the chat and its
     Bot, under the coordinator token named by `HYPOMNEMA_COORDINATOR_TOKEN` (`pi-coordinator` when unset, as the
@@ -2109,7 +2109,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issue #169 says these need reading first), a
+  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -5874,7 +5874,8 @@ gateway chat model writes its summary, decisions and actions.
   speaker, Bot or repository), and Notes model, picked with the single-model picker the Bots use
   (`features/agents/model-picker.tsx`). Settings' "Back to app"
   returns to the last page outside Settings, kept for the tab (`web/src/lib/back-from-settings.ts`), else home.
-- Not built: the Bot's meeting tools and memory (issue #722), pausing or muting a live recording, bookmarks,
+- Not built: asking a Bot from a meeting's page, a Bot tool for actions across meetings or marking one done, and
+  notes copied to memory (issue #722; Bots read meetings with `meeting_list` and `meeting_get`), bookmarks,
   recording from the CLI or a desktop app, editing a line's whole text (only a word is replaced), removing a found word from the list, sharing a meeting.
 
 Inbox (`orchestration/inboxstore`, migrations 00143, 00148, 00153, 00164, 00165, 00166, 00167 and
