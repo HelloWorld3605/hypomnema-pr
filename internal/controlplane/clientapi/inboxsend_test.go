@@ -77,7 +77,7 @@ func TestTheOwnerSendsADraftToTheItemsOwnChatAndItCloses(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	td := w.kaiAsks(t)
@@ -139,7 +139,7 @@ func TestSendNamesTheAvailableConnections(t *testing.T) {
 	for _, label := range []string{"me", "main"} {
 		_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 			Integration: "whatsapp", Label: label, Secret: "conn-whatsapp-" + label,
-		})
+		}, nil)
 		require.NoError(t, err)
 	}
 

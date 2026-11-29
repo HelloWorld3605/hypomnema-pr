@@ -103,7 +103,7 @@ func worker(t *testing.T, apiURL, script string) []string {
 	t.Helper()
 
 	fake := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(fake, "gh"), []byte(script), 0o700)) //nolint:gosec // G306: runs
+	require.NoError(t, githubapp.WriteExecutable(filepath.Join(fake, "gh"), script))
 
 	src, err := worktree.SourceOf("github.com", "github", "kl3inIT/hypomnema", "")
 	require.NoError(t, err)
@@ -235,4 +235,53 @@ func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pr checks https://github.com/kl3inIT/hypomnema/pull/1 --required --watch --interval 60\n",
 		string(sent))
+}
+
+// Scenario (issue #1411): the node prepares a Dispatch's scripts while it forks other processes, as a node running
+// several Dispatches does. A child forked while a script is open for writing holds that descriptor until it execs,
+// and running the script meanwhile fails with "text file busy" (golang/go#22315). The scripts Prepare returns run
+// at once, whatever the node forks meanwhile.
+func TestTheScriptsRunAtOnceWhileTheNodeForks(t *testing.T) {
+	t.Parallel()
+
+	tru, err := exec.LookPath("true")
+	require.NoError(t, err)
+
+	done := make(chan struct{})
+	forked := make(chan struct{}, 4)
+
+	for range 4 {
+		go func() {
+			defer func() { forked <- struct{}{} }()
+
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					_ = exec.Command(tru).Run() //nolint:noctx // stopped by done, between runs
+				}
+			}
+		}()
+	}
+
+	t.Cleanup(func() {
+		close(done)
+
+		for range 4 {
+			<-forked
+		}
+	})
+
+	for range 300 {
+		dir := t.TempDir()
+		_, err := githubapp.Prepare(dir, tru, "http://127.0.0.1:1", "the-dispatch-key", "")
+		require.NoError(t, err)
+
+		for _, name := range []string{"gh", "hypomnema"} {
+			script := filepath.Join(dir, "github-bin", name)
+			out, err := exec.CommandContext(t.Context(), script).CombinedOutput() //nolint:gosec // G204: Prepare's script
+			require.NoError(t, err, string(out))
+		}
+	}
 }

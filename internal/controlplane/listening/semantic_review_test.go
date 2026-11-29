@@ -124,7 +124,7 @@ func TestAThreadNotReadStaysASearchCard(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
 
-	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, http.DefaultClient)[1]
+	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	threads := []listening.Item{
 		authored("aaa111", "VETC trừ tiền hai lần ở trạm", "u/an", 1),
 		authored("bbb222", "VETC trừ phí gấp đôi một chuyến", "u/binh", 2),

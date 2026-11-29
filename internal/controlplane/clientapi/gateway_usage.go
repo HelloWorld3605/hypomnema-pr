@@ -113,6 +113,10 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 			item.CoolingCode = ptr(openapi.CoolingCode(u.CoolingCode))
 		}
 
+		if u.Refusal != "" {
+			item.Refusal = ptr(openapi.GatewayRequestRefusal(u.Refusal))
+		}
+
 		item.CacheWriteTokens, item.CacheWrite1hTokens = u.Tokens.CacheWrite, u.Tokens.CacheWrite1h
 		item.CostMicros = u.CostMicros
 		if u.Audio > 0 {

@@ -21,8 +21,8 @@ func TestSendingAsTheOwnerWaitsForHisApproval(t *testing.T) {
 	ctx := t.Context()
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
-		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+		Integration: "whatsapp", Label: "me", Account: "+999 66 1 0001", Secret: "conn-whatsapp-me",
+	}, nil)
 	require.NoError(t, err)
 
 	send := func(text string) error {
@@ -69,7 +69,7 @@ func TestSendingInTheOwnersTelegramWaitsForHisApproval(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "telegram", Label: "me", Account: "+999 66 1 2345", Secret: "conn-telegram-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	err = w.proxy.Judge(ctx, serviceproxy.Act{
@@ -101,8 +101,8 @@ func TestTelegramSendsAreApprovedAsWhatsAppSendsAre(t *testing.T) {
 			ctx := t.Context()
 
 			_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
-				Integration: integration, Label: "me", Account: "+84 900 000 001", Secret: "conn-" + integration + "-me",
-			})
+				Integration: integration, Label: "me", Account: "+999 66 1 0001", Secret: "conn-" + integration + "-me",
+			}, nil)
 			require.NoError(t, err)
 
 			send := func(text string) error {

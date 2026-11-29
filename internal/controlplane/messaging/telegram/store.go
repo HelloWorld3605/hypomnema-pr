@@ -516,6 +516,28 @@ func (s *store) chats(ctx context.Context, account string, limit int) ([]messagi
 	return out, rows.Err()
 }
 
+// keptChat is one chat of the account by its id, listed or not; false when none is kept.
+func (s *store) keptChat(ctx context.Context, account, id string) (messaging.Chat, bool, error) {
+	var (
+		c  messaging.Chat
+		ts int64
+	)
+
+	err := s.db.QueryRowContext(ctx, `SELECT id, kind, name, last_message_ts FROM tg_chats WHERE account = ? AND id = ?`,
+		account, id).Scan(&c.ID, &c.Kind, &c.Name, &ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return messaging.Chat{}, false, nil
+	}
+
+	if err != nil {
+		return messaging.Chat{}, false, fmt.Errorf("telegram: reading chat %s: %w", id, err)
+	}
+
+	c.LastMessageAt = time.Unix(ts, 0).UTC()
+
+	return c, true, nil
+}
+
 // ftsPhrase is a search as FTS5 reads it: each word quoted, so that what a person types is never FTS syntax.
 func ftsPhrase(search string) string {
 	words := strings.Fields(search)

@@ -231,7 +231,7 @@ func (l *larkAccounts) counts() (issued, refreshes int) {
 func (w *world) signInAsOwner(label string) (integration.Connection, error) {
 	w.t.Helper()
 
-	started, err := w.svc.BeginAsUser(w.t.Context(), integration.LarkID, label, "work")
+	started, err := w.svc.BeginAsUser(w.t.Context(), integration.LarkID, label, "work", nil)
 	require.NoError(w.t, err)
 
 	return w.svc.Complete(w.t.Context(), integration.LarkID, started.ID, "")
@@ -265,7 +265,7 @@ func TestTheOwnerSignsInToLarkAsHimselfThroughHisApp(t *testing.T) {
 	ctx := t.Context()
 	accounts.pending, accounts.slowDowns = 1, 1
 
-	started, err := w.svc.BeginAsUser(ctx, integration.LarkID, "me", "work")
+	started, err := w.svc.BeginAsUser(ctx, integration.LarkID, "me", "work", nil)
 	require.NoError(t, err)
 	assert.Equal(t, "WXYZ-1234", started.UserCode)
 	assert.Equal(t, "https://accounts.example/device?code=WXYZ-1234", started.URL)
@@ -397,10 +397,10 @@ func TestTheOwnersLarkSignInIsRevokedAndHoldsItsApp(t *testing.T) {
 	_, err := w.signInAsOwner("me")
 	require.NoError(t, err)
 
-	_, err = w.svc.BeginAsUser(ctx, integration.LarkID, "work", "work")
+	_, err = w.svc.BeginAsUser(ctx, integration.LarkID, "work", "work", nil)
 	require.ErrorIs(t, err, integration.ErrInvalid, "work is an app")
 
-	_, err = w.svc.BeginAsUser(ctx, integration.LarkID, "me", "nothing")
+	_, err = w.svc.BeginAsUser(ctx, integration.LarkID, "me", "nothing", nil)
 	require.ErrorIs(t, err, integration.ErrInvalid)
 
 	_, err = w.svc.Connect(ctx, integration.LarkID, "me", integration.App{ID: reportID, Secret: reportSecret})

@@ -97,6 +97,14 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 			return `{"result":{"type":"object"},"exceptionDetails":{"text":"no page"}}`, nil
 		}
 
+		if len(c.board) > copyTextLimit {
+			// A text over the limit is read slowly: under -race on a busy runner, 1 MiB took 1.2 s to encode,
+			// send and decode, more than the click's second (issue #1428).
+			c.state.Unlock()
+			time.Sleep(copyClickWait + 200*time.Millisecond)
+			c.state.Lock()
+		}
+
 		raw, _ := json.Marshal(c.board) //nolint:errchkjson // A string.
 
 		return `{"result":{"type":"string","value":` + string(raw) + `}}`, nil
@@ -425,10 +433,19 @@ func TestAPagesCopyButtonGivesTheOwnerWhatItCopied(t *testing.T) {
 	chrome.write("later")
 	quiet(t, mine)
 
-	// A text over the limit is cut to it.
-	clickIn(t, mine, st)
+	// A text over the limit is cut to it by the read a click gives from. Read
+	// outside a click: 1 MiB may take longer than the click's second under
+	// -race (issue #1428), and a read that ends after it is rightly dropped.
 	chrome.write(strings.Repeat("a", copyTextLimit+10))
-	assert.Len(t, next(t, mine).Clipboard, copyTextLimit)
+
+	r.mu.Lock()
+	car := r.sidecar
+	r.mu.Unlock()
+	require.NotNil(t, car)
+
+	read, err := car.clipboard(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, read, copyTextLimit)
 
 	// Handed back: the owner's click is dropped and nothing is read for it.
 	do(t, mine, `{"type":"releaseControl"}`)

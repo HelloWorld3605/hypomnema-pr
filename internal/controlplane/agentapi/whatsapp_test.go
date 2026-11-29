@@ -108,7 +108,7 @@ func TestTheOwnersWhatsAppIsABotsOnHisTurn(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestABotSendsAsTheOwnerOnlyAfterHisApproval(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestABotTagsAMemberOfAGroupAsTheOwnerApproves(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)
@@ -308,7 +308,7 @@ func TestASendTheOwnerApprovesSlowlyStillAnswers(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)
@@ -339,7 +339,7 @@ func TestTheOwnersZaloIsReadAndWrittenAsHisWhatsAppIs(t *testing.T) {
 	//nolint:gosec // G101: the name of a vault secret, not a credential
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "zalo", Label: "me", Account: "Owner", Secret: "conn-zalo-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "zalo", "me", true)
 	require.NoError(t, err)
@@ -398,7 +398,7 @@ func TestASendApprovedAfterItsTurnEndedIsSentOnce(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)
@@ -490,7 +490,7 @@ func TestAnImageIsGivenByItsBytesAndOneAModelCannotViewIsNot(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+84 900 000 001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "whatsapp", "me", true)
 	require.NoError(t, err)

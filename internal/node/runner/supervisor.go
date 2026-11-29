@@ -161,10 +161,14 @@ type Worker struct {
 	// adopted says an earlier daemon started the worker: its shim may run outside the workers' slice and is moved
 	// into its scope (issue #1313, review round 1).
 	adopted bool
+	// started says the journal reader has durably queued the start report, or an earlier reader did; startFailure
+	// is why it could not, and stoppedUnstarted that the worker was stopped for it.
+	started          bool
+	startFailure     string
+	stoppedUnstarted bool
 
 	mu       sync.Mutex
 	pid      int
-	started  bool
 	stopping bool
 	// scope is the cgroup directory of the worker's scope in the workers' slice, once found or made; scopeTried
 	// says it was tried; scopeRead is when its memory.events was read last, and oomKills the count read there.
@@ -187,14 +191,32 @@ func (w *Worker) Logger() *slog.Logger { return w.logger }
 
 // Started reports the worker started with the CLI's session, once.
 func (w *Worker) Started(ctx context.Context, session string) {
-	w.mu.Lock()
-	first := !w.started
-	w.started = true
-	w.mu.Unlock()
-
-	if first {
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), session))
+	if w.started {
+		return
 	}
+
+	pid := w.shimPID()
+	if pid == 0 {
+		// During adoption the shim may write its PID and the CLI's first line after our initial read.
+		var err error
+		pid, err = shim.PID(w.dir)
+		if err != nil {
+			w.startFailed(ctx, err)
+			return
+		}
+	}
+
+	if err := w.r.Started(ctx, "shim:"+strconv.Itoa(pid), session); err != nil {
+		w.startFailed(ctx, err)
+		return
+	}
+
+	w.started = true
+}
+
+func (w *Worker) startFailed(ctx context.Context, err error) {
+	w.startFailure = "the start report could not be queued: " + err.Error()
+	w.Report(ctx, err)
 }
 
 func (w *Worker) shimPID() int {
@@ -455,7 +477,8 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	_, state := readCheckpoint(dir)
 	w := &Worker{
-		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), started: true, offer: d.Offer,
+		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
+		started: d.StartQueued,
 		adopted: true,
 	}
 
@@ -466,7 +489,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 			slog.String("event", "node.adopt_without_pid"), slog.String("dispatch_id", d.ID),
 			slog.String("error", err.Error()))
 
-		w.started, w.shimBy = false, time.Now().Add(socketWait)
+		w.shimBy = time.Now().Add(socketWait)
 	}
 
 	w.pid = pid
@@ -669,6 +692,21 @@ func relay(ctx context.Context, w *Worker) {
 			continue
 		}
 
+		if w.adopted && !w.started {
+			// A question proves the CLI ran, even if an older daemon checkpointed its start line without reporting it.
+			w.Started(ctx, "")
+			if !w.started {
+				// No question goes ahead of its start, and the worker would wait on it for ever: it is stopped,
+				// and ends start_failed with the reason (review round 1 of PR #1467).
+				if !w.stoppedUnstarted {
+					w.stoppedUnstarted = true
+					w.Report(ctx, shim.Stop(ctx, w.socketDir, w.startFailure))
+				}
+
+				return
+			}
+		}
+
 		reportID, err := w.r.Ask(ctx, q.Ask)
 		if err != nil {
 			w.Report(ctx, err)
@@ -689,14 +727,13 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 	poller, polls := w.turn.(turnPoller)
 
 	for {
-		relay(ctx, w)
-
 		n, err := readFrom(ctx, w, offset, polls)
 		offset += n
 
 		if n > 0 {
 			writeCheckpoint(w.dir, offset, w.turn.State())
 		}
+		relay(ctx, w)
 		s.relayPublish(ctx, w)
 
 		if err != nil {
@@ -818,9 +855,10 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	s.forget(w)
 
 	w.mu.Lock()
-	stopping, started := w.stopping, w.started
+	stopping := w.stopping
 	w.mu.Unlock()
 
+	started := w.started
 	res := w.turn.Result()
 
 	code := exit.Code
@@ -852,17 +890,10 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		return
 	}
 
-	switch {
-	case stopping:
+	if stopping {
 		if !exit.Unconfirmed {
 			w.Report(ctx, w.r.Stopped(ctx))
 		}
-
-		return
-	case !started && !res.Done:
-		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
-			Class: "start_failed", Summary: FirstLine(res.Failure, exit.Error, stderr(w.dir)), Exit: ex,
-		}))
 
 		return
 	}
@@ -872,7 +903,15 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		w.Report(ctx, err)
 	}
 
+	if w.adopted && !started && (finished || res.Done) {
+		w.Started(ctx, "")
+		started = w.started
+	}
+
 	switch {
+	case !started && (!res.Done || w.adopted):
+		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
+		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{Class: "start_failed", Summary: summary, Exit: ex}))
 	case finished:
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
 			Summary: final.Summary, Evidence: final.Evidence, Gate: final.Gate, Exit: ex, Usage: res.Usage,
@@ -984,15 +1023,9 @@ func (s *Supervisor) watchScope(ctx context.Context, w *Worker) {
 }
 
 // adoptScope moves a worker an earlier daemon started into its scope, with a holder that keeps the scope until the
-// worker's end is read (memlimit.Holder): its shim may not count kills for memory itself. A worker whose holder is
-// already in a scope of the slice was moved by an earlier daemon of this release. A holder whose move failed is
-// stopped, so none is left in the daemon's cgroup.
+// worker's end is read (memlimit.Holder): its shim may not count kills for memory itself. The recorded holder, if
+// still alive, is included in the move so adoption can resume after a daemon dies.
 func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string, error) {
-	// A daemon that died while it adopted the worker may have left its scope frozen: it is thawed first.
-	if held := memlimit.HeldScope(w.dir); held != "" {
-		return held, memlimit.Thaw(held)
-	}
-
 	holder, err := memlimit.StartHolder(w.dir)
 	if err != nil {
 		s.Logger.WarnContext(ctx, "could not start the holder of an adopted worker's scope",

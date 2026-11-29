@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-	"net/http"
 	"os"
 	"sync"
 	"testing"
@@ -35,11 +34,11 @@ type listedSource struct {
 
 // registered are every source the control plane registers, as controlplane.go assembles them.
 func registered() []listening.Platform {
-	out := listening.Sources(listening.Endpoints{}, http.DefaultClient)
-	out = append(out, listening.MuseSources(nil, http.DefaultClient)...)
-	out = append(out, listening.SignedSources(listening.Endpoints{}, http.DefaultClient)...)
+	out := listening.Sources(listening.Endpoints{}, siteClient)
+	out = append(out, listening.MuseSources(nil, siteClient)...)
+	out = append(out, listening.SignedSources(listening.Endpoints{}, siteClient)...)
 
-	return append(out, listening.SignedChineseSources(listening.Endpoints{}, http.DefaultClient)...)
+	return append(out, listening.SignedChineseSources(listening.Endpoints{}, siteClient)...)
 }
 
 func TestEverySourceHasItsNameAndSaysWhatItAdds(t *testing.T) {
@@ -184,7 +183,7 @@ func TestARemovedSourcesRowsBreakNothing(t *testing.T) {
 	}
 
 	s := listening.New(listening.Config{
-		DB: db, Platforms: listening.Sources(listening.Endpoints{}, http.DefaultClient), Now: newClock().Now,
+		DB: db, Platforms: listening.Sources(listening.Endpoints{}, siteClient), Now: newClock().Now,
 	})
 
 	states, err := s.States(t.Context())

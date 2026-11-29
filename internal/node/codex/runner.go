@@ -43,6 +43,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // toolTimeout lets an ask wait a day for its answer.
@@ -279,13 +280,18 @@ func (t *turn) State() []byte {
 	return raw
 }
 
-// Outcome is a worker that exited without calling finish: the gateway's key
-// or the account behind it refused, a limit, or else a failure.
+// Outcome is a worker that exited without calling finish: the provider refused the request for its safety policy,
+// the gateway's key or the account behind it refused, a limit, or else a failure.
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	f := nodeproto.Finished{Summary: t.failure, Exit: ex, Usage: t.usage}
 	lower := strings.ToLower(t.failure)
 
 	switch {
+	case policyrefusal.OfText(t.failure) != policyrefusal.None:
+		// Codex prints a typed CyberPolicy or BioPolicy error as the provider's own message, and never retries it
+		// (codex-rs/protocol/src/error.rs, RetryPolicy::Never); the summary keeps that message for the owner
+		// (issue #1413).
+		f.Class = policyrefusal.Class
 	case strings.Contains(lower, "usage limit") || strings.Contains(lower, "429") ||
 		strings.Contains(lower, "rate limit"):
 		f.Class = "rate_limited"

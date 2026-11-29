@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chat width · Hypomnema</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f5f6f8; --border: #e3e5ea;
+      --ink: #16181d; --ink-2: #4b5260;
+      --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+      --s2: 8px; --s3: 12px; --s4: 16px; --s6: 32px; --radius: 12px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --page: #0f1115; --border: #2a2e36;
+        --ink: #eceef2; --ink-2: #b4bac5;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--ink); font: 1rem/1.5 var(--font); }
+    main { max-width: 100rem; margin: auto; padding: clamp(1rem, 3vw, 2rem); }
+    h1 { margin: 0; font-size: 1.75rem; }
+    h2 { margin: 0 0 var(--s3); font-size: 1.125rem; }
+    p { color: var(--ink-2); margin: var(--s2) 0 0; }
+    section { margin-top: var(--s6); }
+    .screens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); }
+    .phones { max-width: 46rem; margin-top: var(--s4); }
+    figure { margin: 0; }
+    figcaption { margin-bottom: var(--s2); font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+    @media (max-width: 40rem) { .screens { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Chat width</h1>
+    <p>Playwright screenshots of the same chat on a 1,800 px desktop and a Pixel 7. Select any image for its full size.</p>
+    <section aria-labelledby="comfortable">
+      <h2 id="comfortable">Comfortable · 46rem</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop · Light</figcaption>
+          <a href="chat-width-comfortable-light-desktop.png"><img src="chat-width-comfortable-light-desktop.png" alt="Comfortable chat width on desktop in light mode" loading="lazy"></a>
+        </figure>
+        <figure>
+          <figcaption>Desktop · Dark</figcaption>
+          <a href="chat-width-comfortable-dark-desktop.png"><img src="chat-width-comfortable-dark-desktop.png" alt="Comfortable chat width on desktop in dark mode" loading="lazy"></a>
+        </figure>
+      </div>
+      <div class="screens phones">
+        <figure>
+          <figcaption>Phone · Light</figcaption>
+          <a href="chat-width-comfortable-light-phone.png"><img src="chat-width-comfortable-light-phone.png" alt="Comfortable chat width on phone in light mode" loading="lazy"></a>
+        </figure>
+        <figure>
+          <figcaption>Phone · Dark</figcaption>
+          <a href="chat-width-comfortable-dark-phone.png"><img src="chat-width-comfortable-dark-phone.png" alt="Comfortable chat width on phone in dark mode" loading="lazy"></a>
+        </figure>
+      </div>
+    </section>
+    <section aria-labelledby="wide">
+      <h2 id="wide">Wide · 72rem</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop · Light</figcaption>
+          <a href="chat-width-wide-light-desktop.png"><img src="chat-width-wide-light-desktop.png" alt="Wide chat width on desktop in light mode" loading="lazy"></a>
+        </figure>
+        <figure>
+          <figcaption>Desktop · Dark</figcaption>
+          <a href="chat-width-wide-dark-desktop.png"><img src="chat-width-wide-dark-desktop.png" alt="Wide chat width on desktop in dark mode" loading="lazy"></a>
+        </figure>
+      </div>
+      <div class="screens phones">
+        <figure>
+          <figcaption>Phone · Light</figcaption>
+          <a href="chat-width-wide-light-phone.png"><img src="chat-width-wide-light-phone.png" alt="Wide chat width on phone in light mode" loading="lazy"></a>
+        </figure>
+        <figure>
+          <figcaption>Phone · Dark</figcaption>
+          <a href="chat-width-wide-dark-phone.png"><img src="chat-width-wide-dark-phone.png" alt="Wide chat width on phone in dark mode" loading="lazy"></a>
+        </figure>
+      </div>
+    </section>
+    <section aria-labelledby="full">
+      <h2 id="full">Full · 100%</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop · Light</figcaption>
+          <a href="chat-width-full-light-desktop.png"><img src="chat-width-full-light-desktop.png" alt="Full chat width on desktop in light mode" loading="lazy"></a>
+        </figure>
+        <figure>
+          <figcaption>Desktop · Dark</figcaption>
+          <a href="chat-width-full-dark-desktop.png"><img src="chat-width-full-dark-desktop.png" alt="Full chat width on desktop in dark mode" loading="lazy"></a>
+        </figure>
+      </div>
+      <div class="screens phones">
+        <figure>
+          <figcaption>Phone · Light</figcaption>
+          <a href="chat-width-full-light-phone.png"><img src="chat-width-full-light-phone.png" alt="Full chat width on phone in light mode" loading="lazy"></a>
+        </figure>
+        <figure>
+          <figcaption>Phone · Dark</figcaption>
+          <a href="chat-width-full-dark-phone.png"><img src="chat-width-full-dark-phone.png" alt="Full chat width on phone in dark mode" loading="lazy"></a>
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

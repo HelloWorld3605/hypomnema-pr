@@ -416,7 +416,15 @@ sequenceDiagram
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
-  that is needed blocks the Task. Every node call carries a request id and is answered once (receipts).
+  that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
+  (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
+  backup, role-chain entry, account or model takes it over, its `task.status` event carries the provider's message,
+  the model, the account when known (behind the gateway, the one its usage row names) and the provider's access page
+  (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
+  or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
+  Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
   then daily, are returned as escalations. Three unclaimed Dispatches expiring on a node within 30 min mark it
@@ -645,6 +653,8 @@ sequenceDiagram
     `HYPOMNEMA_BROWSER_LANG`, else the control plane's locale (`C` gives `en-US`); the time zone
     `HYPOMNEMA_BROWSER_TIMEZONE`, else its `TZ`, passed to agent-browser as `TZ`. A sidecar that cannot attach is
     logged as `browser.identity_failed` and tried again at the next check; the browser still browses.
+    Each DevTools frame write has its own transport deadline, so one command's deadline can end its
+    reply wait without closing the shared socket (`cdp.go`, issue #1458).
   - Chrome is started by an agent's first call. A tab unused for 30 minutes is closed, and Chrome once it has had
     no tab for 5 minutes (T3 Code's rules); the sign-ins stay in the profile. Chrome found gone is started again,
     and the tabs it held are not used again. A Chrome left by an earlier control plane is closed at the first call.
@@ -1659,7 +1669,15 @@ sequenceDiagram
   - One Run opens by itself when, opened, it takes at most 30 % of the window with the cards that wait; with
     several Runs, or without the room, every strip starts closed (after t3code's `ThreadDetailsCard.tsx`, which
     shows less when it has less room). That is decided once for a Run; then the strip stays as the owner left it.
-  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left.
+  - With two Runs or more, one row heads their list and folds it in place (issue #1408, after Orca's phone worker
+    dock `MobileNativeChatWorkerDock.tsx`): "9 Runs · 1 needs you", the Runs' count, then how many need the owner
+    and how many failed, and only when none does either and some but not all run, how many run; its icon is the
+    first Run's state. The list starts closed on phones and desktops and only the owner opens it: new Runs or a Run
+    that starts to need him change the counts. In the list, Runs that need the owner or failed come first, the
+    others in their order (Orca's `worker-dock.ts`, without its sort by time). A single Run is its strip, with no
+    row. Questions, Approvals and Connection requests stay outside the list.
+  - A wake-up's Run chip pins its Run to the dock, open, even when it has ended, until the chat is left; it opens
+    the folded list too, and brings the strip into view.
 - Bots (`orchestration/bots.go`, issue #169, after OpenMausBot's bot records and OpenClaw's `agents.entries`): a
   Bot is a row with an id, a name, a model (provider, name, effort, checked as a profile's is, for pi), instructions
   and a memory. It is apart from the workers' profiles (owner, 2026-11-11).
@@ -2028,9 +2046,9 @@ sequenceDiagram
     and says when the memory changed under an edit.
     Under a Bot's and an agent's memory, Notes (`memory-notes.tsx`) lists the notes with their sizes; the owner
     opens one to read, edit or remove it, and writes a new one.
-  - Not built (step 2 is issue #805, a search over a Bot's past chats): entries tagged by repository (OpenClaw;
-    not needed now, owner, 2026-11-13), recall before a turn, a cleaning job, capture from chats, embeddings, an
-    undo journal.
+  - Not built: entries tagged by repository (OpenClaw; not needed now, owner, 2026-11-13), recall of notes before
+    a turn (past chats are recalled, issue #805), a cleaning job, capture from chats (the main Bot's triage learns
+    the owner's context, issue #1119), embeddings, an undo journal.
   - **pi's own token** (issue #260, after OpenMausBot's broker token per process, `docs/bot-box.md`): when the
     supervisor starts pi for a chat it makes a token of kind `bot` (`hyp_bot_v1_…`), bound to the chat and its
     Bot, under the coordinator token named by `HYPOMNEMA_COORDINATOR_TOKEN` (`pi-coordinator` when unset, as the
@@ -2101,7 +2119,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issue #169 says these need reading first), a
+  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -2554,8 +2572,13 @@ flowchart LR
   at the head commit, a trigger that documented use with the default configuration reaches, and a break of the
   spec's intent, the rest listed as follow-ups; from a second round, only what the diff since the reviewed head
   adds may newly block; it runs the checks that touch the diff, answers CodeRabbit's Critical and Major findings,
-  and starts its summary with `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`,
-  `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
+  passes a pull request only when its body's Verification section says what was run and seen and is enough for
+  the diff (a fix's test red on the base and green with it, or why no cheap test reaches the bug and the closest
+  check; a UI change's desktop and phone screenshots), else
+  reports a blocking P1 `evidence missing` (issue #1280; workers are asked for the section in
+  `internal/node/runner/prompt.go`, and `.github/pull_request_template.md` has it), and starts its summary with
+  `Verdict:`, `Head:`, `Evidence:` (`ran-live`, `test-verified`, `typecheck-only`, never enough for a change of
+  behavior, `blocked`, never a pass, or `failed`), for a pull request or merge request also the merge state and the
   checks, then an `Execution` list; `blocked` when it could not run what the verdict needs (`review_stall` shows it as `unknown`). The coordinator's `review`
   reference links to it and keeps only what the coordinator does; its sources are in `docs/role-routing.md`. No
   migration seeds it: a reviewer gets it when the owner applies the file.
@@ -2863,7 +2886,14 @@ flowchart LR
       given Connections when it is created (`runs create --use google:work`, `uses` on a Run); its workers may use
       those and no other. The coordinator may use, in any chat, the Connections the owner switched on for chats
       (`integrations chats google:work on`, "Use in chats" on the account in Settings), and may give a Run only
-      those.
+      those. The switch is chosen while connecting (issue [#1412](https://github.com/kl3inIT/hypomnema/issues/1412)):
+      every connect dialog shows it with the Bots that have no limit on their Connections, by name, and the CLI
+      takes `--chats on|off` on `integrations connect` and prints the result. A choice goes with the connect
+      request (`chats` on `NewSignIn`, `NewAccountConnection`, `NewGitHostToken`); a sign-in or linking that
+      finishes later keeps it with its pending sign-in, and it is saved in the same transaction as the Connection
+      (`SaveServiceConnection`, `SetConnection`). Without one, a new Connection of the owner's own (a device he
+      links, his sign-in through an app: `Connection.User()`) starts on and every other off, and a label connected
+      again keeps its own (`UpsertConnection` does not overwrite `chats`). Disconnecting forgets it.
     - **One way for every agent to call a tool** (`internal/shared/agenttool`, in both binaries). A script named
       after the tool (`gws`) is first on the agent's `PATH`; it runs `hypomnema tool gws` or
       `hypomnema-node tool gws`, the launcher. On every call the launcher asks the control plane's agent API
@@ -2949,7 +2979,11 @@ flowchart LR
       100 s; the Approval keeps who asked (a Dispatch with its Task and Run, or a chat), the action and the request
       decoded for reading: a mail's recipients, subject and text, a file's name and size, a JSON body's values.
       The owner approves once, approves the action for the rest of the Run or the chat, approves it always for
-      the Routine whose run asked (issue #211, under Routines), or rejects. A request of a Routine's run is held
+      the Routine whose run asked (issue #211, under Routines), or rejects. The grant for the rest of the Run or the
+      chat (the Bot's chat in Hypomnema) matches the action alone, never its recipient or content, and the card's
+      "Approve for this chat" says so under its name before he presses it: every later request of the action there
+      runs without asking, to any recipient, with any content (issue #1360; a send as him on WhatsApp, Zalo or
+      Telegram alike). A request of a Routine's run is held
       in place up to 30 minutes instead and then refused. An Approval
       not answered in time stays open (owner, 2026-11-11): the tool is told it waits; a coordinator ends its turn
       and a worker asks the owner and waits. Answering an Approval a chat asked writes one `approval` row in that
@@ -3584,7 +3618,7 @@ flowchart LR
     - **Chats**: ids `user:<id>`, `chat:<id>`, `channel:<id>`. A person is `dm`; a bot or an account Telegram marks
       verified, support, scam or fake is `bot`; a basic group, a megagroup or a forum (one chat) is `group`; a
       broadcast channel or a gigagroup is `broadcast`. A deleted account and a chat left or lost are not listed;
-      their messages stay.
+      their messages stay, and the chat's kind and name too (`messaging.ChatFinder`, `KeptChat`; issue #1360).
     - **What it lacks**: a device's service may say what is missing before it links (`messaging.Readier`); the
       Integration then has `unready` and refuses a link. The Telegram card on the Integrations page shows **Set up**
       until ready and **Replace credentials** thereafter. Saving continues in the device link dialog.
@@ -3601,7 +3635,14 @@ flowchart LR
       sign-in at its next step, as mautrix's `SubmitUserInput` (the smallest shape: inference). A service links by
       phone when it is a `messaging.PhoneLinker`. The link runs a client of its own over a session in memory; once
       authorized, the session is kept under the account's user id (the Connection's vault secret names it) and the
-      account opened. Linking the same account again ends its old session at Telegram first.
+      account opened. Linking the same account again ends its old session at Telegram first. A new link of a label
+      ends one of that label still waiting (the owner left the QR code for his number, or started again), through
+      its context, as mautrix cancels one login process before another (`bridgev2/commands/login.go:82`; issue
+      #1360). Given up before Telegram authorized it, the link stops; given up just after, its new session alone is
+      logged out and nothing kept is touched. A link given up once its account came back keeps no new Connection:
+      an account no Connection uses is logged out, but one a Connection already uses (the same user id linked
+      again, whose session Telegram's link has replaced) is held as that Connection's session, never logged out
+      or forgotten with its chats (review of PR #1419).
     - **Send** (`telegram_send`, the action `telegram.send` of the proxy's catalog, NeedsCare, decided as
       `whatsapp.send` is, "Approve for this chat" included): as mautrix sends, a
       text with `messages.sendMessage`, a file uploaded with gotd's uploader and sent with `messages.sendMedia` (a
@@ -4629,6 +4670,24 @@ capabilities do not exist yet.
     `websearch.AccountRefused`), and so does one whose own search was refused: Antigravity's search answer carries
     the code it read from Google's ErrorInfo reason (`cooling_code` in its error body: credits spent is `billing`,
     `QUOTA_EXHAUSTED` `usage_limit`), any other the shared classifier's.
+  - A cooldown only grows (`UpsertCooldown` keeps the later `until` and raises `account_cooldowns.revision`) or
+    expires, with one exception (issue [#1438](https://github.com/kl3inIT/hypomnema/issues/1438)): a `usage_limit`
+    cooldown ends early when the account's quota came back. After a limit reset the vendor accepted
+    (`subscription.Service.UseReset`), the reading made after it ends the cooldown read before the reset when it is
+    made now, has windows and every window is below 100 % (OmniRoute `resetCreditCooldownRelease.ts`,
+    `everyQuotaWindowReplenished`); a failed, earlier, empty or still used-up reading ends nothing. For a quota that
+    came back another way (a reset used on the vendor's site), the owner's `POST /accounts/{id}/limits/back`
+    (`EndAccountUsageLimit`, the card's "Use again now", shown only during a `usage_limit` rest of an account whose
+    vendor says its limits) reads the limits again with the same checks, uses no reset, and answers 409 with why
+    when they fail. An ordinary reading, the card's refresh included, never ends a cooldown. The end is
+    `orchestration.EndUsageCooldown`: in one transaction it deletes the cooldown only if its until, code, reason and
+    revision are still the ones read (OmniRoute `clearConnectionErrorIfUnchanged`), so a 429 met meanwhile, even
+    with the same until, code and reason, keeps it; then it ends the waits that cooldown caused for models the
+    account serves: `gateway_model_cooling` rows (any route) whose `resets_at` is exactly the cooldown's `until`, the
+    gateway having written the first moment an account of the model's targets is free, and, for a ready Task whose
+    last gateway Dispatch ended `rate_limited` at that time on such a model, the Dispatch's `resets_at` and the
+    Task's `not_before`. A wait at another time, another provider's model, a retry's back-off, a running fallback
+    and the gateway's in-memory rests of one model on an account stay.
   - A request for an Antigravity or Codex model (chat on `/chat/completions`, `/responses` and `/messages`, and
     Antigravity's images) goes only to the accounts whose own list (read as the gateway's models are) has it, as
     CLIProxyAPI routes a model only to the auths that registered it (`sdk/cliproxy/auth/conductor_selection.go`
@@ -4815,6 +4874,14 @@ capabilities do not exist yet.
     `GoUsageLimitError`) rests that key until the reset Go names (its headers, else "Resets in 2hr 15min"), with no
     cap (an hour when it names none), and the request moves to the next key at once (opencode `QUOTA_TEXT` and
     `QUOTA_CODES`, issue #1305). Any other refusal rests the key as every built-in provider's account rests (above).
+  - Go's limits are an allowance of its paid models alone (issue #1424; opencode `console/go.mdx` "Usage limits"): the
+    key's rest on one is labeled `usage_limit`, a 402 `GoUsageLimitError` too, and a request for a free model passes
+    it (`subscription.WithFreeModel`), so the free models are still served, as a chain's fallback too, and the
+    gateway writes no wait for them that placement would hold work by. A model is free when Go's own list prices it 0
+    in and out (`ServedModel.Free`, `ServedFree`); one it gives no price is not, whatever its name says. A free
+    model's own refusal rests that model of the key in memory, as a Codex model's lack of capacity does (above); a
+    refused key or spent credits still rest the key for every model, and a refusal of the request's content rests
+    nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
   - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
 - `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider
@@ -4849,6 +4916,15 @@ capabilities do not exist yet.
   reset and shows the model and reset time as the wait reason. A Codex `response.failed` usage limit also cools
   the account and records the same fact if no account is free, before the unchanged event reaches the client.
   Without a gateway fact, the Task uses the existing rate-limit cooldown before retrying the same entry.
+  A stored wait (that fact, the Dispatch's `resets_at`, and the Task's `not_before` a rate limit set; not a back-off
+  after another failure) holds a Task only while no account of the model's runtime became able to serve after it
+  was found (issue #1424): `accounts.freed_at` is set when an account is added, signed in again, enabled, or its
+  verification rest ends or the owner ends its used-up limit early (`EndUsageCooldown`, issue #1438), and placement (`placement.freedSince`) ignores a wait found before it when that account
+  is active, kept on the control plane, not resting and not waiting to be verified. One Task of the model goes at a
+  time while a Dispatch made since has no answer in `gateway_usage`; a model's answer lets the rest go, and the
+  gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free
+  entry, in the same worktree, when its open Conversation got no answer but the gateway's own `no_account`, it has
+  no approved service request, and the owner gave it no runtime or model.
 - Each request served is one row of `gateway_usage`: the key, the model, the target of the last attempt, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
@@ -4860,6 +4936,13 @@ capabilities do not exist yet.
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
   Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
   given as `cooling_code` by `GET /gateway/usage/requests`.
+  A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
+  or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
+  `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
+  The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
+  client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
   `cache_creation_input_tokens`, carried in a chat answer's usage as LiteLLM and 9router-go carry it) and its cost
   at the vendor's API price (`cost_micros`, NULL when unpriced, and `priced_model`; issue #304, after Coder). The
@@ -5269,8 +5352,9 @@ writes no prose (last30days SKILL.md LAW 7).
   (`signin.Site.Header`) and is never logged or answered. Each account reads one call at a time at its site, 10 s
   apart and 30 s more after every five (`Pacer.Read`). X: its web client's `SearchTimeline` GraphQL (bird's, MIT,
   `third_party/bird`) as the account, the window as `since:`/`until:`, the Top tab, pages of 20 up to three, each
-  post dated by its snowflake id (one whose id dates nothing is dropped), the bearer and query ids read from X's own
-  bundles without cookies, kept a day and read again on a 404 or a validation error; 401 or "Could not authenticate
+  post dated by its snowflake id (one whose id dates nothing is dropped), bird's built-in public bearer and query ids,
+  the ids read from X's own bundles without cookies only after a 404 or a validation error on every one, then kept a
+  day (#1383: x.com's signed-out pages no longer link the bundles the bearer used to be read from); 401 or "Could not authenticate
   you" `need_login`, 403 `refused`, 429 rests `graphql` until `x-rate-limit-reset`, a sign-in's check included (`Session.stop` keeps the
   registry's rest for a site with no longer stop). LinkedIn: its Posts search page
   (`/search/results/content/`, the window as `datePosted` when a day, week or month holds it) in the account's own
@@ -5281,8 +5365,9 @@ writes no prose (last30days SKILL.md LAW 7).
   `refused`; login, authwall `need_login`), and zero posts a clean zero only beside LinkedIn's empty state. API, only
   the owner's: `POST /gateway/listening/sources/{source}/consent`, `POST …/sign-in`, `POST …/sign-in/check`
   `{label?}`, `PUT …/account` `{cookies, label?}`, `DELETE …/account`. The Social listening card shows the consent
-  card, then Sign in (the owner's tab shown in the dialog) or Paste cookies, then the account's state with Sign in
-  again and Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
+  card, then Sign in (the owner's tab shown in the dialog, the session checked once each time he presses "I've signed
+  in", as Agent-Reach waits for the user to say so) or Paste cookies, then the account's state with Sign in again and
+  Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
   `web_session`; `Signed.VisitorCookie`), the sign-in memo keys on the login cookie only, so the site's other cookies
   changing send no new search; for the others it keys on the whole jar.
 - Chinese signed-in sources (issue #1362; `listening/chinasigned.go`, `zhihu.go`, `weibo.go`, `douyin.go`,
@@ -5296,8 +5381,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `/aweme/v1/web/search/item` XHR bodies read, 验证 in the page `refused`) and `xiaohongshu` (`xiaohongshu_page`, as
   xiaohongshu-mcp, Apache-2.0, `third_party/xiaohongshu-mcp`: the search page's state read until ready, the window as
   the 发布时间 filter chosen by hovering and clicking in its panel, notes only, undated; `/website-login/captcha`,
-  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page that says no one is signed in
-  `need_login`). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
+  HTTP 461/471 and codes 300011/300012 `refused`, `/website-login` or a page whose state says no one is signed in
+  `need_login`; a sign-in is kept only beside the signed-in user's link in the side bar, xiaohongshu-mcp's sign). Login cookies: `z_c0`, `SUB`, `sessionid`/`sessionid_ss`, `web_session`. Pace: Xiaohongshu 15 s
   apart and 45 s more after every five, the others 10 s and 30 s; a 429 stops a site for 24 hours. Every request a
   read makes the site answer (a page's search, each scroll, the filter's search, each fetch m.weibo.cn's page asks)
   takes its account's turn and counts as a read, reads the stop again inside it, and keeps what it met before the
@@ -5314,8 +5399,9 @@ writes no prose (last30days SKILL.md LAW 7).
   client (`window.byted_acrawler`) loads, and each request is a `fetch` from it with TikTok-Api's session parameters
   and no `msToken`, `X-Bogus` or `X-Gnarly`, which TikTok's client adds itself (TikTok-Api's open pull request
   #1310). One page of `/api/search/item/full/` a subquery, then, outside a sign-in's check, `/api/comment/list/` of
-  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's left out, each
-  comment's address the video's with `?comment_id=`. One request at a time, 12 s apart and 30 s more after every five
+  the three most watched videos in the window, five top-level comments each, the most liked, the video's author's
+  kept and marked `is_uploader` (last30days), each comment's address its video's, told apart in the dedupe by its own
+  id. One request at a time, 12 s apart and 30 s more after every five
   (trend-opportunity-radar's TikTok pace). An empty body `refused` (TikTok taking the session for a bot), 401 or a
   landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), kept as
   `web_api`'s rest before TikTok's turn ends and read inside the turn by every later read and by a sign-in's check,
@@ -5480,31 +5566,37 @@ writes no prose (last30days SKILL.md LAW 7).
   `shares`, only posts it opened, and exactly `NO POSTS FOUND` when none (a clean zero). Only a usable list (a post
   of the platform with its quote) or exactly that answer ends a question: a draft, Muse still working ("I'll send the
   list once the check returns"), a block with no link or quote, a draft that names `NO POSTS FOUND`, "NO POSTS
-  FOUND." with a period, or a list none of whose posts is of the platform, is continued in the same thread at once,
-  then a minute after each further one, until a usable list comes (owner, 2026-11-28); when the time runs out first,
-  the stream is `timeout` with why the last answer was not taken, never a zero. Each block's link is the
+  FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
+  minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
+  (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
   address it writes, else the answer's next link to a post of the platform, unwrapped from `l.meta.ai/?u=`; a block
   with no such link is left out and counted. A post is known by the platform's id: a Facebook reel, Page post, group
   post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
-- Every post's link is opened as a reader who is not signed in, one page a second a site, even one whose id dates it
-  outside the window. It counts only when the page is that post (its `og:url`, else where it landed; a sign-in page
-  or a gone post fails), the quote is the caption's and is found in one caption field (`og:description`, the
-  description; on Instagram only the quoted caption inside its title or description, never its counts, account
-  or date), never stitched from several (compared in NFKC, lowercased,
-  spaces and edge punctuation folded), Muse gave a date in the form asked, and the date read from the link (an
-  Instagram or Threads shortcode's id) or the page's first `<time datetime>`, never Muse's, lies in the window and
-  within a day of Muse's (a day that does not exist, such as 2026-11-31, is no date). A quote Muse read from a comment or an image's text is not on such a page, so it is not
-  checkable and stays unverified. A post that passes is an item, dated by its link or page with high confidence,
-  its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
+- Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
+  after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
+  checkpoint, read in the page's title and visible text, stops the search's reads of that site: its later links are
+  `not checked`. A post counts only when the page is that post (its `og:url`, else where it landed; a sign-in page by
+  its path, or a gone post, fails), the quote is the caption's and is found in one caption field (`og:description`,
+  the description; on Instagram only the quoted caption inside its title or description, never its counts, account
+  or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
+  date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
+  else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
+  Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
+  embedded story whose `post_id` is the link's numeric id, never another story's; with no such story, stories that
+  disagree, or a pfbid link, it stays undated and unverified (the owner, 2026-11-29, on measured evidence).
+  Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
+  read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
+  that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
   count (the coverage counts it as `unverified`). Counts are Muse's as it saw them, a missing one left out, never 0,
   and not scored; an Instagram page's own counts replace them. The group or account of a post is the one observed:
   in its link, or in an Instagram page's description (`… comments - <name> on …`).
 - After every stream's first pass (`Result.Then`, run in the sources' and subqueries' order before coverage is
   settled), Muse is asked once more, in the thread of the stream that saw it most, for more posts of each of the
   three groups or accounts the whole search saw most, while its stream has room: three Muse calls in all for the
-  extra questions of a search, their continuations included, however many streams run. One deadline, six minutes from the search's start
+  extra questions of a search, however many streams run, one that gives no list not stopping the next. One deadline, six minutes from the search's start
   (`muse.MaxDeadline`, within the tools server's seven), covers the questions and the link checks: a question ends
-  25 s before it (ten links at a second each and one page's 15 s), none starts, nor is a continuation waited for, with less than 30 s to that end, no
+  2 min 15 s before it (ten links at radar's pace and one page's 15 s), none starts, nor is a continuation waited for,
+  with less than 30 s to that end, no
   page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
   is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
   spent quota `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
@@ -5830,7 +5922,8 @@ gateway chat model writes its summary, decisions and actions.
   speaker, Bot or repository), and Notes model, picked with the single-model picker the Bots use
   (`features/agents/model-picker.tsx`). Settings' "Back to app"
   returns to the last page outside Settings, kept for the tab (`web/src/lib/back-from-settings.ts`), else home.
-- Not built: the Bot's meeting tools and memory (issue #722), pausing or muting a live recording, bookmarks,
+- Not built: asking a Bot from a meeting's page, a Bot tool for actions across meetings or marking one done, and
+  notes copied to memory (issue #722; Bots read meetings with `meeting_list` and `meeting_get`), bookmarks,
   recording from the CLI or a desktop app, editing a line's whole text (only a word is replaced), removing a found word from the list, sharing a meeting.
 
 Inbox (`orchestration/inboxstore`, migrations 00143, 00148, 00153, 00164, 00165, 00166, 00167 and
@@ -5946,7 +6039,8 @@ its client API, its CLI and the Bots' tools.
   direct chat's other party, through `messaging.MemberLister` of the held session, `integration.Service.Members`;
   a Lark chat's by `GET /open-apis/im/v1/chats/:id` and `.../members`); what cannot be read is not evidence; the
   closing event's `answered_in` says that chat's name, which the item's activity shows; another service is never
-  matched); a Bot records an open item done by a person (`done_by_kind` `person`), or drops a proposal it added
+  matched); a Bot can record a proposal done by the owner or a person with the same evidence as for an open item
+  (issue #1164, owner, 2026-11-29); a Bot records an item done by a person (`done_by_kind` `person`), or drops a proposal it added
   that a person took, with that person's message as evidence and their words in the reason (issue #1204,
   `personSent`): a `zalo_message`, `whatsapp_message` or `lark_message` naming the item's own account and a chat,
   read before the write at the change's revision through the same `Sent` (`SentMessage.Sender`, the sender's id,
@@ -6247,7 +6341,10 @@ its client API, its CLI and the Bots' tools.
     official account's is not. For Zalo and WhatsApp, that means a broadcast list or a chat whose name or id
     matches `inboxstore.BotPatterns` (the check's former `dropChats` defaults); for Telegram, a chat of kind `bot` or
     `broadcast` (a bot, an account Telegram marks verified, support, scam or fake, a channel; issue #1184), by its
-    flags alone (`inboxstore.FlagKind`: no name pattern; a group the owner left is a group by its id). Lark uses
+    flags alone (`inboxstore.FlagKind`: no name pattern). A Telegram chat the owner set and then left is listed
+    with the kind and name its account still keeps (`channel:<id>` is a supergroup or a broadcast channel alike),
+    and only one no account keeps is sorted by its id (issue #1360). The triage check `new-messages.mjs` reads Zalo,
+    WhatsApp, Lark, Gmail and meetings, not Telegram yet; the Inbox tab's list applies Telegram's defaults already. Lark uses
     the chat list's bot mode or a P2P peer type of app or bot. The list recomputes the kind and default on each read,
     then applies the owner's stored choice. The triage check uses the same Lark metadata before reading a chat's
     history. `internal/controlplane/inbox` (`Chats`)
@@ -7042,8 +7139,15 @@ Node (`internal/node`):
 - It records an offer and queues its accept in one transaction, and starts the worker only once the accept is
   acknowledged. It renews each running Dispatch's lease every 30 s and passes stops and answers to its Runner.
 - Durable reports (accept, started, question, answer acknowledged, the final report, reattach) wait in a local SQLite
-  outbox (`internal/node/statedb`) and are resent after every reconnect until acknowledged; heartbeats are not
-  resent.
+  outbox (`internal/node/statedb`) and are resent in order after every reconnect, ahead of new reports, until
+  acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
+  waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
+  process's later reports behind an unsettled one; it is sent once the start is settled.
+- The node records the process reference and queues the start report in one transaction, and marks the row
+  (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
+  again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
+  is already past it, before its first question or its end; a start that cannot be queued stops the worker, which
+  ends `start_failed` with that reason.
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`
@@ -7132,6 +7236,9 @@ Node (`internal/node`):
       runtimes are not checked.
     - `rate_limited`, after a rejected rate-limit event;
     - `needs_auth`, on a login error;
+    - `policy_refusal`, for Codex only, when the CLI's failure is the provider's safety refusal: OpenAI's typed
+      `cyber_policy` or `bio_policy` in an error body it quotes, else the provider's refusal words, as Codex and
+      Hermes read them (`internal/shared/policyrefusal`, issue #1413); the summary is the provider's message;
     - `worker_error`, "stopped without finish", as Orca reports a stop without `worker_done`;
     - exited with no result: the outcome is unknown;
     - a worker that neither started nor gave a result is `start_failed`, with what the CLI said, the exit's error
@@ -7428,8 +7535,8 @@ Node (`internal/node`):
   listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
   written, fails the adoption: it is logged (`node.memory_scope_failed`), and the worker is stopped and fails
   (`worker_error`, "the worker could not be moved into hypomnema-workers.slice: …") rather than run outside the
-  ceiling or stay frozen. A later daemon that finds the worker, or its holder, already in the slice thaws its scope
-  first, since a daemon that died during a move may have left it frozen.
+  ceiling or stay frozen. A later daemon reuses the live recorded holder even if it is still outside the slice.
+  If the shim is already in the slice, adoption completes the move into its existing scope before thawing it.
 - The ceiling is the node's allocatable memory as placement computes it (`memory_bytes - reserved_memory_bytes - 1
   GiB`, `Service.WorkerMemoryMax`), as the kubelet makes a node's allocatable the limit of the cgroup of all its pods
   (`pkg/kubelet/cm/node_container_manager_linux.go:69-85`). The control plane sends it as `worker_memory_max` in the
@@ -7923,10 +8030,30 @@ Node (`internal/node`):
   - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
     one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
     replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
-    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, as OpenClaw's and MemoryOS's
-    colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
+    Appearance has a Color mode radio group with a note explaining System (issue #1453, after OpenClaw,
+    MemoryOS and Onyx). Each choice has a Lucide icon before its name, Monitor for System, Sun for Light and Moon
+    for Dark (`appearance-section.tsx`): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
     turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
+    Chat width (issue #1378) offers Comfortable (46rem, also the fallback for unknown values), Wide (72rem) and
+    Full (100%). It describes the chat column limit under its label, and only the open list marks Comfortable as
+    the default (issue #1453, after t3code). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
+    follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
+    maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
+    Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
+    landscape was generated for Hypomnema from a text-only prompt with `generate_image` (Codex, gpt-image-2),
+    then encoded as a full WebP and a separate 256 × 144 WebP thumbnail in `web/public/chat-backgrounds`.
+    They ship as Hypomnema artwork without a separate asset license.
+    `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
+    falls back to None, and a failed write restores the saved choice and reports the error. The selected full
+    image loads only in a chat or new chat, behind the scroll area and composer. While the loaded image is shown,
+    both secondary text tokens on that surface use OpenClaw's 88% foreground and 12% background mix in sRGB
+    (issue #1450). OpenClaw's contrast calculation reads that palette, limits the image to 0.32 opacity (scaled by
+    0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
+    failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
+    Docked Run strips and the status text on wake-ups and answered approvals retain a plain surface over the image.
+    Dark Markdown code uses Shiki's `github-dark-default` palette for readable comments with or without an
+    image (issue #1466).
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
@@ -8097,7 +8224,8 @@ Node (`internal/node`):
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
     caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad
-    not opened from the Home Screen shows the steps to add it. A chat where something waits offers the same button
+    not opened from the Home Screen shows the steps to add it. The This device card adds a body only for steps,
+    actions or an error (issue #1453). A chat where something waits offers the same button
     once, until it is on or dismissed ("Not now", kept in local storage). Its "How to turn on", on an iPhone or iPad,
     and the test push open `/settings/general#notifications`: the router scrolls that section into view and the page
     scrolls to it again once About you, above it, is read; the service worker keeps the hash in the page a click

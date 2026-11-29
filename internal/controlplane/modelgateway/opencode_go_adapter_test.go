@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +71,17 @@ func (b *goBackend) lastPath(t *testing.T) string {
 func newGoGateway(t *testing.T, backend *goBackend, subs modelgateway.Subscriptions) chatGateway {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	return newGoGatewayPriced(t, backend, subs, nil)
+}
+
+// newGoGatewayPriced is newGoGateway whose provider also has the models of free, each given free by Go's list when
+// its value is true and priced when false (issue #1424); a model absent from it has no price there.
+func newGoGatewayPriced(
+	t *testing.T, backend *goBackend, subs modelgateway.Subscriptions, free map[string]bool,
+) chatGateway {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -79,8 +91,10 @@ func newGoGateway(t *testing.T, backend *goBackend, subs modelgateway.Subscripti
 	require.NoError(t, err, "the migration seeds the provider")
 	assert.Equal(t, profilestore.ProviderOpenCodeGo, seeded.Kind)
 
+	models := append([]string{"glm-5.3", "minimax-m3", "gpt-6-luna"}, slices.Sorted(maps.Keys(free))...)
+
 	_, err = orch.Profiles().ApplyProvider(t.Context(), "",
-		"name: opencode-go\nkind: opencode_go\nmodels: [glm-5.3, minimax-m3, gpt-6-luna]\n")
+		"name: opencode-go\nkind: opencode_go\nmodels: ["+strings.Join(models, ", ")+"]\n")
 	require.NoError(t, err)
 
 	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
@@ -100,6 +114,9 @@ func newGoGateway(t *testing.T, backend *goBackend, subs modelgateway.Subscripti
 			wire, ok := goWires[upstream]
 
 			return wire, ok && kind == profilestore.ProviderOpenCodeGo
+		}).
+		WithServedFree(func(_ context.Context, kind, upstream string) bool {
+			return kind == profilestore.ProviderOpenCodeGo && free[upstream]
 		})
 
 	_, key, err := svc.AddKey(t.Context(), "pi", []string{modelgateway.AllModels}, nil)

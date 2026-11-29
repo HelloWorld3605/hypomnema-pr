@@ -192,6 +192,8 @@ type Service struct {
 	served func(ctx context.Context, kind, upstream string) (window, output int64, ok bool)
 	// wire gives the API a subscription's vendor serves a model on, for a vendor that serves several (issue #854).
 	wire func(ctx context.Context, kind, upstream string) (string, bool)
+	// free says a subscription's vendor gives a model free (OpenCode Go, issue #1424).
+	free func(ctx context.Context, kind, upstream string) bool
 }
 
 // New returns a Service over an opened, migrated database. providers looks
@@ -499,6 +501,14 @@ func (s *Service) WithServedLimits(
 // and OpenCode Zen, issue #965).
 func (s *Service) WithServedWire(wire func(ctx context.Context, kind, upstream string) (string, bool)) *Service {
 	s.wire = wire
+
+	return s
+}
+
+// WithServedFree gives the gateway which models a subscription's vendor gives free, as its own list prices them
+// (OpenCode Go, issue #1424): a used-up Go allowance rests only a key's paid models.
+func (s *Service) WithServedFree(free func(ctx context.Context, kind, upstream string) bool) *Service {
+	s.free = free
 
 	return s
 }

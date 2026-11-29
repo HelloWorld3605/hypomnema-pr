@@ -227,5 +227,5 @@ func TestTheTaskWhoseBranchIsContinuedWaits(t *testing.T) {
 	_, err = w.s.FollowUpTask(ctx, done, AddressCoordinator, "more")
 	require.ErrorIs(t, err, ErrConflict)
 	require.ErrorContains(t, err, "hyp/"+done)
-	require.ErrorIs(t, w.s.ReopenTask(ctx, failed), ErrConflict)
+	require.ErrorIs(t, w.s.ReopenTask(ctx, failed, false), ErrConflict)
 }

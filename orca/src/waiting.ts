@@ -126,7 +126,8 @@ function itemOf(task: Task, run: Run, question?: Question): Item | undefined {
 const blocked: Record<string, string> = {
   gate: 'it waits for you',
   dispatch_unknown: "its worker's state is unknown",
-  needs_auth: 'its account needs signing in again'
+  needs_auth: 'its account needs signing in again',
+  policy_refusal: 'its provider refused it for its safety policy'
 }
 
 function blockedText(reason: string | undefined): string {

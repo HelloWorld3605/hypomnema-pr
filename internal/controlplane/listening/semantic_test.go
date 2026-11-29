@@ -726,7 +726,7 @@ func TestTheFullReadKeepsOnlyQuotesFoundInThePost(t *testing.T) {
 		}})
 	})
 
-	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, http.DefaultClient)[1]
+	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC trừ tiền hai lần ở trạm Long Thành", "u/an", 1)
 	thread.Text = "Qua trạm Long Thành bị trừ 2 lần, mất 2 lần phí."
 	thread.Direct = true // the source's own record: its post is read as the source gave it
@@ -751,7 +751,7 @@ func TestTheFullReadKeepsOnlyQuotesFoundInThePost(t *testing.T) {
 		{Name: "reddit", Backends: []listening.Backend{(&backend{items: []listening.Item{thread}}).spec("fake", "r")},
 			Read: reddit.Read},
 		{Name: "web", Backends: []listening.Backend{(&backend{items: []listening.Item{page}}).spec("fake", "w")},
-			Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read},
+			Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read},
 	}
 
 	read := func(call modelCall) (string, error) {

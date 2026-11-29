@@ -47,7 +47,7 @@ func (q *Queries) ExtendWebSession(ctx context.Context, arg ExtendWebSessionPara
 }
 
 const getUserByName = `-- name: GetUserByName :one
-SELECT id, name, password_hash, created_at, updated_at FROM users WHERE name = ?1
+SELECT id, name, password_hash, created_at, updated_at, chat_background FROM users WHERE name = ?1
 `
 
 func (q *Queries) GetUserByName(ctx context.Context, name string) (User, error) {
@@ -59,8 +59,20 @@ func (q *Queries) GetUserByName(ctx context.Context, name string) (User, error) 
 		&i.PasswordHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ChatBackground,
 	)
 	return i, err
+}
+
+const getUserChatBackground = `-- name: GetUserChatBackground :one
+SELECT chat_background FROM users WHERE id = ?1
+`
+
+func (q *Queries) GetUserChatBackground(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getUserChatBackground, id)
+	var chat_background string
+	err := row.Scan(&chat_background)
+	return chat_background, err
 }
 
 const getWebSessionByHash = `-- name: GetWebSessionByHash :one
@@ -134,7 +146,7 @@ func (q *Queries) InsertWebSession(ctx context.Context, arg InsertWebSessionPara
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, name, password_hash, created_at, updated_at FROM users ORDER BY name
+SELECT id, name, password_hash, created_at, updated_at, chat_background FROM users ORDER BY name
 `
 
 func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
@@ -152,6 +164,7 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 			&i.PasswordHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ChatBackground,
 		); err != nil {
 			return nil, err
 		}
@@ -195,6 +208,22 @@ type RevokeWebSessionsOfUserParams struct {
 func (q *Queries) RevokeWebSessionsOfUser(ctx context.Context, arg RevokeWebSessionsOfUserParams) error {
 	_, err := q.db.ExecContext(ctx, revokeWebSessionsOfUser, arg.Now, arg.Reason, arg.UserID)
 	return err
+}
+
+const setUserChatBackground = `-- name: SetUserChatBackground :one
+UPDATE users SET chat_background = ?1 WHERE id = ?2 RETURNING chat_background
+`
+
+type SetUserChatBackgroundParams struct {
+	ChatBackground string
+	ID             string
+}
+
+func (q *Queries) SetUserChatBackground(ctx context.Context, arg SetUserChatBackgroundParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, setUserChatBackground, arg.ChatBackground, arg.ID)
+	var chat_background string
+	err := row.Scan(&chat_background)
+	return chat_background, err
 }
 
 const setUserPassword = `-- name: SetUserPassword :execrows

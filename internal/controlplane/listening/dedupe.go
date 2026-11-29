@@ -65,9 +65,10 @@ func Dedupe(items []Item) []Item {
 	return out
 }
 
-// identity is the address duplicates share: a Reddit thread's key or the normalized address.
+// identity is the address duplicates share: a Reddit thread's key or the normalized address; none for an item whose
+// address is its parent's, a TikTok comment, which its native id alone tells apart (issue #1383).
 func identity(it Item) string {
-	if it.URL == "" {
+	if it.URL == "" || it.parentsURL {
 		return ""
 	}
 

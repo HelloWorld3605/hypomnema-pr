@@ -175,6 +175,9 @@ type Accounts interface {
 	// UseReset uses one of an account's limit resets and returns its limits
 	// after it; requestID makes a repeated call the same use.
 	UseReset(ctx context.Context, id, requestID, grantID string) (subscription.Limits, error)
+	// EndUsageLimit puts an account that rests on a used-up limit back in use when its limits, read again now,
+	// show its quota back (issue #1438).
+	EndUsageLimit(ctx context.Context, id string) (subscription.Account, error)
 	// BeginInBrowser starts a sign-in at the vendor of a runtime whose last
 	// address the owner pastes back.
 	BeginInBrowser(ctx context.Context, runtime string) (*subscription.Attempt, error)
@@ -248,8 +251,9 @@ func (s *Server) WithGatewayModels(m GatewayModels) *Server {
 // API hands a token over and never gets one back: a secret's value is opened
 // only by the control plane's own wiring (issue #66).
 type HostTokens interface {
-	// Connect keeps a token as a Connection of a git host, replacing the one it had.
-	Connect(ctx context.Context, integration, label, token string) error
+	// Connect keeps a token as a Connection of a git host, replacing the one it had; chats is the owner's choice of
+	// "Use in chats" (issue #1412), nil when he made none.
+	Connect(ctx context.Context, integration, label, token string, chats *bool) error
 	Disconnect(ctx context.Context, integration, label string) error
 	// RemoveHost forgets a declared host and its Connections.
 	RemoveHost(ctx context.Context, host string) error

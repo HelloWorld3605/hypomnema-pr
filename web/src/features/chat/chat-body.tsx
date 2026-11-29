@@ -37,6 +37,7 @@ import { everyCall } from "@/lib/query-keys"
 
 import { AttachDrop } from "./attach-drop"
 import { useAttachments } from "./attachments"
+import { ChatBackground } from "./chat-background"
 import { ChatModelControls } from "./chat-model-picker"
 import { choiceOf, type ChatChoice } from "./chat-model-state"
 import { Composer } from "./composer"
@@ -195,10 +196,11 @@ export function ChatBody({
             <DockContext value={work.dock}>
               <AttachDrop
                 attachments={attachments}
-                className="flex min-h-0 min-w-0 flex-1 flex-col"
+                className="chat-background-surface isolate flex min-h-0 min-w-0 flex-1 flex-col bg-background"
               >
+                <ChatBackground />
                 {chat.data && !chat.data.coordinator && (
-                  <output className="block px-5 pb-2 text-sm text-muted-foreground">
+                  <output className="chat-content-lane block px-5 pb-2 text-sm text-muted-foreground">
                     No coordinator runs on the server: messages are kept and nothing answers.
                   </output>
                 )}

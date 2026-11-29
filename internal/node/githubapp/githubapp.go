@@ -63,7 +63,7 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 	}
 
 	for name, body := range scripts {
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil { //nolint:gosec // a script
+		if err := WriteExecutable(filepath.Join(bin, name), body); err != nil {
 			return nil, fmt.Errorf("writing the GitHub App's %s: %w", name, err)
 		}
 	}
@@ -85,6 +85,19 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 		"GIT_CONFIG_KEY_1=credential.https://" + githost.GitHubHost + ".helper", "GIT_CONFIG_VALUE_1=" + helper,
 		agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key,
 	}, nil
+}
+
+// WriteExecutable writes a script the node runs at once. A child the node forks meanwhile, for another Dispatch,
+// inherits the descriptor the file is written through until it execs, and running the file in that time fails with
+// "text file busy" (golang/go#22315, issue #1411). Writing to a temporary file and renaming it does not help: the
+// child's descriptor is of the same file. The file is written holding syscall.ForkLock for reading, which a fork
+// takes for writing (syscall/exec_unix.go, forkpipe2.go), so no child of this process holds it, as
+// internal/controlplane/coordinator/box_linux_test.go's write does. A fork waits for the write of a few bytes.
+func WriteExecutable(path, body string) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+
+	return os.WriteFile(path, []byte(body), 0o700) //nolint:gosec // G306: a script, run by its owner only
 }
 
 // quote quotes s for a POSIX shell.

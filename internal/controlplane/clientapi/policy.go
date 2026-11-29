@@ -44,6 +44,8 @@ type policy struct {
 
 var policies = map[string]policy{
 	"GetMe":                      {},
+	"GetChatBackground":          {scope: scopeOwner},
+	"PutChatBackground":          {scope: scopeOwner},
 	"GetGitHubApp":               {scope: scopeOwner},
 	"SyncGitHubAppInstallations": {scope: scopeOwner},
 	"TestGitHubAppDelivery":      {scope: scopeOwner},
@@ -220,6 +222,7 @@ var policies = map[string]policy{
 	"RemoveAccount":           {scope: scopeOwner},
 	"GetAccountLimits":        {scope: scopeOwner},
 	"RedeemAccountLimitReset": {scope: scopeOwner},
+	"EndAccountUsageLimit":    {scope: scopeOwner},
 	"BeginAccountSignIn":      {scope: scopeOwner},
 	"ImportAccount":           {scope: scopeOwner, long: true},
 	// Completing may wait for the owner to enter a code at the vendor.

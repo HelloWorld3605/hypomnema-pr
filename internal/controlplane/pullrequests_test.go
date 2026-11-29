@@ -38,7 +38,7 @@ func TestAFollowedPullRequestIsReadWithItsRepositorysToken(t *testing.T) {
 	require.ErrorIs(t, err, orchestration.ErrCannotFollow, "no token, no read: the control plane cannot follow it")
 	assert.Empty(t, hosts.askedSoFar())
 
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
 
 	r, st, err := tokens.readPullRequest(ctx, f)
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestAReviewStatusIsPostedWithItsRepositorysToken(t *testing.T) {
 	require.ErrorIs(t, err, orchestration.ErrCannotFollow)
 	assert.Empty(t, hosts.askedSoFar())
 
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
 	require.NoError(t, host.Post(ctx, status))
 	assert.Contains(t, hosts.askedSoFar(), "api.github.com/repos/kl3inIT/hypomnema/statuses/"+sha+" ghp_octo")
 	assert.JSONEq(t, `{"state":"success","context":"review","description":"correct: reviewed by Task tsk_r",

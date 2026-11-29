@@ -40,6 +40,22 @@ func TestOpenCreatesAPrivateWALDatabase(t *testing.T) {
 	}
 }
 
+// A database the product opens syncs each commit to the disk (synchronous=FULL, 2): losing orchestration state on a
+// crash costs more than the slower commit. Tests turn it off only for their own databases, through
+// sqlitetest.Open (issue #1436); sqlite.Open itself has no way to.
+func TestOpenSyncsEveryCommit(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: filepath.Join(t.TempDir(), "hypomnema.db")})
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = db.Close() })
+
+	var synchronous int
+	require.NoError(t, db.QueryRowContext(t.Context(), "PRAGMA synchronous").Scan(&synchronous))
+	assert.Equal(t, 2, synchronous, "FULL")
+}
+
 // Reopening keeps the data: the file is the state.
 func TestOpenReopensTheSameState(t *testing.T) {
 	t.Parallel()

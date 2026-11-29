@@ -30,11 +30,11 @@ func reasons(items []listening.Item) map[string]string {
 	return out
 }
 
-// P1 1: a post counts only with a date Muse gave that parses and lies within a day of the link's or page's, and with
-// its quote found in the field it was read from, the caption, as one field: a quote said to be a comment or image text
-// cannot be checked on a page that shows the caption only, and a quote stitched from two meta fields is no caption
-// (trend-opportunity-radar comment-evidence-contract.md:5).
-func TestReviewOneAPostNeedsMusesDateAndItsQuoteInOneCaptionField(t *testing.T) {
+// P1 1: a post counts only with its quote found in the field it was read from, the caption, as one field: a quote said
+// to be a comment or image text cannot be checked on a page that shows the caption only, and a quote stitched from two
+// meta fields is no caption (trend-opportunity-radar comment-evidence-contract.md:5). Muse's date is not needed: the
+// page's dates the post (issue #1383).
+func TestReviewOneAPostNeedsItsQuoteInOneCaptionField(t *testing.T) {
 	t.Parallel()
 
 	c := newClock()
@@ -71,20 +71,19 @@ func TestReviewOneAPostNeedsMusesDateAndItsQuoteInOneCaptionField(t *testing.T) 
 		listening.Caller{})
 	require.NoError(t, err)
 
-	require.Len(t, got.Items, 1, "%+v", got.Unverified)
-	assert.Equal(t, good, got.Items[0].URL)
-	assert.Len(t, got.Clusters, 1)
+	require.Len(t, got.Items, 3, "%+v", got.Unverified)
 
 	why := reasons(got.Unverified)
-	require.Len(t, why, 4)
-	assert.Contains(t, why[noDate], "Muse gave no date")
-	assert.Contains(t, why[badDate], "Muse gave no date")
+	require.Len(t, why, 2)
 	assert.Contains(t, why[comment], "comment")
 	assert.Contains(t, why[stitched], "does not hold the quote")
+	assert.Empty(t, why[noDate], "no date from Muse")
+	assert.Empty(t, why[badDate], "a date Muse wrote as words")
+	assert.Empty(t, why[good])
 
 	cov := coverageOf(t, got, listening.SourceThreads)
-	assert.Equal(t, 1, cov.Items)
-	assert.Equal(t, 4, cov.Unverified)
+	assert.Equal(t, 3, cov.Items)
+	assert.Equal(t, 2, cov.Unverified)
 }
 
 // P1 2: one deadline covers the wait for Muse and the checks of its links, so that a search returns what it checked

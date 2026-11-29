@@ -64,8 +64,9 @@ func secretName(integration, label string) string {
 }
 
 // Connect keeps a token as a Connection of a git host, replacing the token
-// the Connection had.
-func (c connections) Connect(ctx context.Context, integration, label, token string) error {
+// the Connection had. chats is the owner's choice of "Use in chats" (issue #1412); nil starts a new Connection off
+// and keeps a label's own.
+func (c connections) Connect(ctx context.Context, integration, label, token string, chats *bool) error {
 	token = strings.TrimSpace(token)
 	if token == "" || len(token) > maxTokenBytes || strings.ContainsFunc(token, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
@@ -103,7 +104,7 @@ func (c connections) Connect(ctx context.Context, integration, label, token stri
 		return vaultError(err)
 	}
 
-	if _, err = c.svc.SetConnection(ctx, integration, label, "", name); err != nil {
+	if _, err = c.svc.SetConnection(ctx, integration, label, "", name, chats); err != nil {
 		return err
 	}
 

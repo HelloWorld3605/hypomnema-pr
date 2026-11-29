@@ -39,7 +39,7 @@ func tokensWorld(t *testing.T, withKey bool) (connections, *orchestration.Servic
 		cfg = vaultConfig(t, path, "k1", keygen(t, "k1"))
 	}
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -74,7 +74,7 @@ func TestAConnectionsTokenIsKeptInTheVault(t *testing.T) {
 	_, ok := tokenOf(ctx, tokens, host, "team/app")
 	assert.False(t, ok, "a host starts without a connection")
 
-	require.NoError(t, tokens.Connect(ctx, host, orchestration.DefaultConnection, "  "+gitlabToken+"\n"))
+	require.NoError(t, tokens.Connect(ctx, host, orchestration.DefaultConnection, "  "+gitlabToken+"\n", nil))
 
 	got, ok := tokenOf(ctx, tokens, host, "team/app")
 	require.True(t, ok)
@@ -92,13 +92,13 @@ func TestAConnectionsTokenIsKeptInTheVault(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), gitlabToken, "the database holds the token sealed, not in the clear")
 
-	require.NoError(t, tokens.Connect(ctx, host, "default", "glpat-the-second-one"))
+	require.NoError(t, tokens.Connect(ctx, host, "default", "glpat-the-second-one", nil))
 
 	got, _ = tokenOf(ctx, tokens, host, "")
 	assert.Equal(t, "glpat-the-second-one", got, "a new token replaces the old one, in the same secret")
 
 	// github.com is known without a declaration and takes a connection as well.
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "github_pat_x"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "github_pat_x", nil))
 
 	hosts, err := svc.ListGitHosts(ctx)
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestAConnectionsTokenIsKeptInTheVault(t *testing.T) {
 	assert.False(t, ok)
 
 	// A token given again after it was taken away is kept as a new secret.
-	require.NoError(t, tokens.Connect(ctx, host, "default", gitlabToken))
+	require.NoError(t, tokens.Connect(ctx, host, "default", gitlabToken, nil))
 	require.NoError(t, tokens.RemoveHost(ctx, host), "removing a host removes its connections with it")
 
 	_, err = svc.GitHostOf(ctx, host)
@@ -134,13 +134,13 @@ func TestAHostWithSeveralConnections(t *testing.T) {
 	tokens, svc, _ := tokensWorld(t, true)
 	ctx := t.Context()
 
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "personal", "ghp_personal"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "personal", "ghp_personal", nil))
 
 	got, ok := tokenOf(ctx, tokens, githost.GitHubHost, "acme/shop")
 	require.True(t, ok, "the host's only connection is used for every repository")
 	assert.Equal(t, "ghp_personal", got)
 
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "work", "ghp_work"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "work", "ghp_work", nil))
 
 	known, err := svc.GitHostOf(ctx, githost.GitHubHost)
 	require.NoError(t, err)
@@ -192,24 +192,24 @@ func TestATokenThatCannotBeKeptIsRefused(t *testing.T) {
 		"with a space": "Bearer glpat-secret",
 		"too long":     strings.Repeat("x", maxTokenBytes+1),
 	} {
-		err := tokens.Connect(ctx, githost.GitLabHost, "default", bad)
+		err := tokens.Connect(ctx, githost.GitLabHost, "default", bad, nil)
 		require.ErrorIs(t, err, orchestration.ErrInvalid, name)
 		assert.NotContains(t, err.Error(), "glpat", name)
 	}
 
 	for _, label := range []string{"", "Work", "my account", strings.Repeat("a", 32)} {
-		err := tokens.Connect(ctx, githost.GitLabHost, label, gitlabToken)
+		err := tokens.Connect(ctx, githost.GitLabHost, label, gitlabToken, nil)
 		require.ErrorIs(t, err, orchestration.ErrInvalid, label)
 		assert.NotContains(t, err.Error(), gitlabToken)
 	}
 
-	err := tokens.Connect(ctx, "unknown.example", "default", gitlabToken)
+	err := tokens.Connect(ctx, "unknown.example", "default", gitlabToken, nil)
 	require.ErrorIs(t, err, orchestration.ErrInvalid)
 	assert.NotContains(t, err.Error(), gitlabToken)
 
 	unset, svc, _ := tokensWorld(t, false)
 
-	err = unset.Connect(ctx, githost.GitLabHost, "default", gitlabToken)
+	err = unset.Connect(ctx, githost.GitLabHost, "default", gitlabToken, nil)
 	require.ErrorIs(t, err, orchestration.ErrUnavailable)
 	require.ErrorContains(t, err, "HYPOMNEMA_VAULT_KEYS")
 	assert.NotContains(t, err.Error(), gitlabToken)

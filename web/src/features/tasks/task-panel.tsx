@@ -43,7 +43,7 @@ export function TaskPanel({ taskId, onClose }: { taskId?: string; onClose: () =>
     <Dialog.Root open={!!taskId} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/60 transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-full max-w-(--chat-content-max-width) flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0">
+        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0">
           {taskId && <PanelBody taskId={taskId} />}
         </Dialog.Popup>
       </Dialog.Portal>
@@ -446,10 +446,12 @@ function Actions({ card }: { card: Card }) {
   })
   const cancel = useCancelTask(task.id)
 
+  // The web is the owner's: a Task its provider refused for its safety policy reopens only for the owner (issue #1413).
   const canReopen =
     card.run.status === "open" &&
     (task.status === "failed" ||
-      (task.status === "blocked" && task.blocked_reason === "needs_auth"))
+      (task.status === "blocked" &&
+        (task.blocked_reason === "needs_auth" || task.blocked_reason === "policy_refusal")))
   const canCancel =
     !["succeeded", "failed", "canceled"].includes(task.status) && !task.cancel_requested_at
   // The cancel's own error shows in its dialog, as the row's Stop shows it.

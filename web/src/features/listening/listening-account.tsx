@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Check, ClipboardPaste, LogIn, LogOut, ShieldAlert, UserRound } from "lucide-react"
-import { useEffect, useId, useState } from "react"
+import { useId, useState } from "react"
 
 import "@/api/client"
 import { getListeningQueryKey } from "@/api/generated/@tanstack/react-query.gen"
@@ -186,7 +186,6 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
   const [opened, setOpened] = useState(false)
   const [waiting, setWaiting] = useState<string | null>(null)
   const [done, setDone] = useState(false)
-  const [failed, setFailed] = useState<unknown>(null)
 
   const start = useMutation({
     mutationFn: async () => {
@@ -195,42 +194,27 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
     onSuccess: () => setOpened(true),
   })
 
-  // Every two seconds while the tab is open, one check at a time, until the account is kept.
-  useEffect(() => {
-    if (!open || !opened || done) return
-
-    let stopped = false
-    let busy = false
-    const look = async () => {
-      if (busy) return
-      busy = true
-      try {
-        const { data } = await checkListeningSignIn({
-          path: { source: source.name },
-          body: { label: label.trim() || undefined },
-        })
-        if (stopped) return
-        if (!data.done) {
-          setWaiting(data.waiting ?? null)
-          return
-        }
-        setDone(true)
-        void queryClient.invalidateQueries({ queryKey: getListeningQueryKey() })
-        said(`${source.label}'s account is signed in`)
-        setTimeout(() => setOpen(false), 1200)
-      } catch (err) {
-        if (!stopped) setFailed(err)
-      } finally {
-        busy = false
+  // One check each time the owner says he signed in, never on a timer: Agent-Reach waits for the user to say the
+  // sign-in is done, then runs the action again (sessions.md:10, 29; issue #1383).
+  const check = useMutation({
+    mutationFn: async () => {
+      const { data } = await checkListeningSignIn({
+        path: { source: source.name },
+        body: { label: label.trim() || undefined },
+      })
+      return data
+    },
+    onSuccess: (data) => {
+      if (!data.done) {
+        setWaiting(data.waiting ?? null)
+        return
       }
-    }
-    const timer = setInterval(() => void look(), 2000)
-
-    return () => {
-      stopped = true
-      clearInterval(timer)
-    }
-  }, [open, opened, done, label, source, queryClient])
+      setDone(true)
+      void queryClient.invalidateQueries({ queryKey: getListeningQueryKey() })
+      said(`${source.label}'s account is signed in`)
+      setTimeout(() => setOpen(false), 1200)
+    },
+  })
 
   function change(next: boolean) {
     setOpen(next)
@@ -238,9 +222,9 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
       setOpened(false)
       setDone(false)
       setWaiting(null)
-      setFailed(null)
       setLabel("")
       start.reset()
+      check.reset()
     }
   }
 
@@ -255,8 +239,8 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
           <DialogTitle>Sign {source.label}'s account in</DialogTitle>
           <DialogDescription>
             Sign in to {source.label} in the shared browser below: take control, sign in with the
-            secondary account, and give control back. One search then checks the session; its
-            cookies go to the vault and leave the shared browser.
+            secondary account, give control back, and press I've signed in. One search then checks
+            the session; its cookies go to the vault and leave the shared browser.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -290,21 +274,33 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
                     <Check className="size-4 text-primary" aria-hidden />
                     Signed in
                   </>
-                ) : (
+                ) : check.isPending ? (
                   <>
                     <Spinner />
-                    {waiting ?? "Waiting for the sign-in"}
+                    Checking the session…
                   </>
+                ) : (
+                  (waiting ?? "Sign in, then press I've signed in.")
                 )}
               </output>
             )}
-            <ErrorAlert error={start.error ?? failed} />
+            <ErrorAlert error={start.error ?? check.error} />
           </div>
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>
             {done ? "Close" : "Cancel"}
           </DialogClose>
+          {opened && !done && (
+            <Button onClick={() => check.mutate()} disabled={check.isPending}>
+              {check.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <Check data-icon="inline-start" />
+              )}
+              I've signed in
+            </Button>
+          )}
           {!opened && (
             <Button onClick={() => start.mutate()} disabled={start.isPending}>
               {start.isPending ? (
