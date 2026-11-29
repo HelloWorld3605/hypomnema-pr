@@ -45,7 +45,7 @@ commit with `success`. For a later head I used the PR's own diff against its mer
 
 So 14 heads moved after a success: 9 were mechanical (own diff identical, checked with and without `--verbatim`), 5 had
 changes nobody reviewed under that status (conflict resolutions; one also a new commit). I cannot see from GitHub whether a
-Task reviewed those later heads: verdicts are in the control plane's `review_verdicts`, which I did not read. 
+Task reviewed those later heads: verdicts are in the control plane's `review_verdicts`, which I did not read.
 
 **Checked afterwards against the control plane** (the reviewer Tasks' results, read with the owner's token): of 22
 `correct` verdicts, each naming a full head, 13 have a `success` on that head and 9 have none (#1357, #1363, #1364,
@@ -53,8 +53,8 @@ Task reviewed those later heads: verdicts are in the control plane's `review_ver
 `postReviewStatus` posts nothing on a pull request that is no longer open (`statusClosed`), so the likely reason is
 that the merge came before the follower's pass; the queue's rows were not read. These 9 are among the 14 with no
 success above: they were reviewed. The other 5 (#1320, #1322, #1324, #1332, #1376) were not checked. A merge that waits
-for a required `review` would leave the pull request open for that pass (inference, not run); a posted status came 4 to
-48 seconds after its verdict. So the 28 of 33 that a required check "would have blocked" is too high: 9 of them only
+for a required `review` would leave the pull request open for that pass (inference, not run); a posted status came 4 to 58
+seconds after its verdict. So the 28 of 33 that a required check "would have blocked" is too high: 9 of them only
 had to wait, and up to 19 (the 14 moved heads and these 5) needed something more. Patch-id alone would pass 2 of the 14
 moved heads; 7 more differ only by the migration's new name, and 5 need a review.
 For the 5 moved heads with hand-resolved conflicts, the chat history that was read (not all of it) shows a `correct`
