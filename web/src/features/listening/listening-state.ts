@@ -200,13 +200,6 @@ export function readLine(source: ListeningSource, now = Date.now()) {
   return `Read ${since(source.checked_at, now)}`
 }
 
-// itemsLine says how many items searches read this week.
-export function itemsLine(source: ListeningSource) {
-  const n = source.items_this_week
-
-  return n === 1 ? "1 item this week" : `${n} items this week`
-}
-
 // failureShown says how the card shows the source's last error, which it always shows (issue #1290's card row):
 // "before" when the source worked again after it, "now" otherwise; null when there is none.
 export function failureShown(source: ListeningSource): "now" | "before" | null {

@@ -5566,7 +5566,7 @@ writes no prose (last30days SKILL.md LAW 7).
   has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
   equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
   shows its backends in the order a search tries them, each ready or resting until when and its last answer, moved
-  up or down; its last success, its items this week (real searches, before duplicates are removed), its last error
+  up or down; its last success (no count of a week's items since issue #1382), its last error
   with its fix (kept after it works again, marked as before), "Regressed" when the reading right before the latest
   passed and the latest fails, whatever the time between (Agent-Reach `regressed()`), a link to the Settings page of
   its accounts for a source that has one, and its switch. An off source keeps its last values. A broken card wears postiz's "!" and
@@ -5579,8 +5579,8 @@ writes no prose (last30days SKILL.md LAW 7).
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
   answered as coverage `off` with none of its items, and no reading of it is kept.
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
-  success and last error (`listening_sources`), each backend's last answer (`listening_backends`), and per UTC day
-  the items real searches read (`listening_readings`, 7 days). API, only the owner's: `GET /gateway/listening`,
+  success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
+  counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
   (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn; a source whose

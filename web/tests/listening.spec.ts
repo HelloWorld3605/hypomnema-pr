@@ -39,7 +39,6 @@ function start(): Listening {
     regressed: false,
     checked_at: iso(now - 2 * hour),
     last_success_at: iso(now - 2 * hour),
-    items_this_week: 184,
     // It failed yesterday and works again: the card still shows that last error (issue #1290's card row).
     last_error: {
       code: "timeout",
@@ -62,7 +61,6 @@ function start(): Listening {
     regressed: true,
     checked_at: iso(now - hour),
     last_success_at: iso(now - 26 * hour),
-    items_this_week: 37,
     last_error: {
       code: "broken",
       detail: "arctic-shift not read: HTTP 502",
@@ -109,7 +107,6 @@ function start(): Listening {
     regressed: false,
     checked_at: iso(now - 30 * hour),
     last_success_at: iso(now - 30 * hour),
-    items_this_week: 12,
     // The Data API first, without the owner's key yet (issue #1293), then yt-dlp.
     backends: [
       {
@@ -137,7 +134,6 @@ function start(): Listening {
     // Read before the owner switched it off: the table still says when.
     checked_at: iso(now - 72 * hour),
     last_success_at: iso(now - 72 * hour),
-    items_this_week: 5,
     backends: [{ name: "muse_ask", opt_in: false, state: "ready" }],
   }
 
@@ -170,7 +166,6 @@ function registered(): Listening {
       regressed: false,
       checked_at: iso(now - hour),
       last_success_at: iso(now - hour),
-      items_this_week: 3 * i + 4,
       backends: s.backends.map((b) => ({
         name: b,
         opt_in: false,

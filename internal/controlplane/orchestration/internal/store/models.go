@@ -685,12 +685,6 @@ type ListeningBackend struct {
 	UpdatedAt   int64
 }
 
-type ListeningReading struct {
-	Source string
-	Day    string
-	Items  int64
-}
-
 type ListeningSource struct {
 	Source           string
 	Off              int64

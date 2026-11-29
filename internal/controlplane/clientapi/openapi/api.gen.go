@@ -5829,10 +5829,7 @@ type ListeningSource struct {
 	Code *ListeningCode `json:"code,omitempty"`
 
 	// Group working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
-	Group ListeningGroup `json:"group"`
-
-	// ItemsThisWeek Items real searches read in the last 7 UTC days, before duplicates are removed.
-	ItemsThisWeek int               `json:"items_this_week"`
+	Group         ListeningGroup    `json:"group"`
 	Label         string            `json:"label"`
 	LastError     *ListeningFailure `json:"last_error,omitempty"`
 	LastSuccessAt *time.Time        `json:"last_success_at,omitempty"`
@@ -12015,7 +12012,7 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValue(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -16937,7 +16934,7 @@ func (c *Client) GetGatewayKeyValue(ctx context.Context, keyId string, reqEditor
 	return c.Client.Do(req)
 }
 
-// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -38635,7 +38632,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValueWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*GetGatewayKeyValueResponse, error)
 
-	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -58775,7 +58772,7 @@ func (c *ClientWithResponses) GetGatewayKeyValueWithResponse(ctx context.Context
 	return ParseGetGatewayKeyValueResponse(rsp)
 }
 
-// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -74023,7 +74020,7 @@ type ServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(w http.ResponseWriter, r *http.Request)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -98869,7 +98866,7 @@ type StrictServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(ctx context.Context, request GetListeningRequestObject) (GetListeningResponseObject, error)
 	// SetListeningSource Switch a social listening source on or off; only the owner
