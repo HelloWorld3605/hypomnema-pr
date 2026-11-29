@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -327,6 +328,9 @@ type reporter struct {
 	received []string
 	finished []nodeproto.Finished
 	kinds    []string
+	// startErr and askErr, when set, are what Started and Ask return.
+	startErr error
+	askErr   error
 	exited   int
 	stopped  int
 	done     chan struct{}
@@ -342,6 +346,10 @@ func (r *reporter) ID() string { return "dsp_1" }
 func (r *reporter) Started(_ context.Context, _, session string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if r.startErr != nil {
+		return r.startErr
+	}
 
 	r.started = append(r.started, session)
 	r.kinds = append(r.kinds, nodeproto.ReportStarted)
@@ -359,6 +367,10 @@ func (r *reporter) startedCount() int {
 func (r *reporter) Ask(_ context.Context, a nodeproto.Ask) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if r.askErr != nil {
+		return "", r.askErr
+	}
 
 	r.asks = append(r.asks, a)
 	r.kinds = append(r.kinds, nodeproto.ReportQuestion)
@@ -496,6 +508,54 @@ func TestAdoptionReportsUnreadStartBeforeQuestionAndFinish(t *testing.T) {
 	assert.Equal(t, []string{"ses_fake"}, report.started)
 	require.Len(t, report.finished, 1)
 	assert.Equal(t, "review complete", report.finished[0].Summary)
+}
+
+// Scenario: review round 1 of PR #1467. An older node recorded the process reference before it queued the start,
+// in two writes, and went away between them: the reference alone is no proof the start was queued.
+func TestAdoptionOfAnOlderNodesProcessRefStillReportsTheStart(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	d := g.dispatch()
+	d.ProcessRef = "shim:42"
+	dir := g.sup.dir(d.ID)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte("42"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.JournalFile),
+		[]byte("{\"type\":\"started\",\"session\":\"ses_fake\"}\n"), 0o600))
+	require.NoError(t, bridge.Finish(bridge.Dir(dir), bridge.Final{Summary: "review complete"}))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+	report := newReporter()
+	require.NoError(t, g.sup.Adopt(t.Context(), g.rt, d, report))
+	report.wait(t)
+
+	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportFinished}, report.kinds)
+	require.Len(t, report.finished, 1)
+	assert.Equal(t, "review complete", report.finished[0].Summary)
+}
+
+// Scenario: review round 1 of PR #1467. An adopted worker waits on a question whose start an earlier daemon never
+// queued, and its start cannot be queued now: the worker is stopped and ends start_failed with that reason, rather
+// than waiting on a question no one is asked.
+func TestAnAdoptedWorkerWhoseStartCannotBeQueuedEndsWithTheReason(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "ask")
+	first := newReporter()
+	first.askErr = errors.New("the daemon went away")
+	g.start(first)
+
+	again := g.restart()
+	second := newReporter()
+	second.startErr = errors.New("database is locked")
+	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, again.dispatch(), second))
+	second.wait(t)
+
+	assert.Equal(t, []string{nodeproto.ReportFinished}, second.kinds, "no question goes ahead of its start")
+	require.Len(t, second.finished, 1)
+	assert.Equal(t, "start_failed", second.finished[0].Class)
+	assert.Contains(t, second.finished[0].Summary, "database is locked")
 }
 
 // Scenario: the daemon restarts while the worker waits. A new Supervisor
