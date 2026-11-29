@@ -198,7 +198,7 @@ export function ChatBody({
                 className="flex min-h-0 min-w-0 flex-1 flex-col"
               >
                 {chat.data && !chat.data.coordinator && (
-                  <output className="block px-5 pb-2 text-sm text-muted-foreground">
+                  <output className="chat-content-lane block px-5 pb-2 text-sm text-muted-foreground">
                     No coordinator runs on the server: messages are kept and nothing answers.
                   </output>
                 )}

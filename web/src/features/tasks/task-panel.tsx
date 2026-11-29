@@ -43,7 +43,7 @@ export function TaskPanel({ taskId, onClose }: { taskId?: string; onClose: () =>
     <Dialog.Root open={!!taskId} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-black/60 transition-opacity data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-full max-w-(--chat-content-max-width) flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0">
+        <Dialog.Popup className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[46rem] flex-col border-l bg-background transition-transform outline-none data-ending-style:translate-x-8 data-starting-style:translate-x-8 max-sm:border-l-0">
           {taskId && <PanelBody taskId={taskId} />}
         </Dialog.Popup>
       </Dialog.Portal>

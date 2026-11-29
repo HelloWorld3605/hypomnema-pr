@@ -4,6 +4,7 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
 import "./index.css"
+import { ChatWidthProvider } from "@/components/chat-width-provider"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -34,11 +35,13 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="dark">
-        {/* One provider for every tooltip, and the place toasts show, for any screen that needs them. */}
-        <TooltipProvider delay={300}>
-          <RouterProvider router={router} />
-          <Toaster />
-        </TooltipProvider>
+        <ChatWidthProvider>
+          {/* One provider for every tooltip, and the place toasts show, for any screen that needs them. */}
+          <TooltipProvider delay={300}>
+            <RouterProvider router={router} />
+            <Toaster />
+          </TooltipProvider>
+        </ChatWidthProvider>
       </ThemeProvider>
     </QueryClientProvider>
   </StrictMode>,

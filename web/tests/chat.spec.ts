@@ -1578,12 +1578,12 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await page.goto("/settings/general")
   const width = chatWidth(page)
   const html = page.locator("html")
-  await expect(width).toHaveText("Comfortable")
+  await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page.evaluate("localStorage.setItem('chat-width', 'unknown')")
   await page.reload()
-  await expect(width).toHaveText("Comfortable")
+  await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page
@@ -1596,7 +1596,7 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await page.keyboard.press("End")
   await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
   await page.keyboard.press("Enter")
-  await expect(width).toHaveText("Full")
+  await expect(width.getByText("Full", { exact: true })).toBeVisible()
   await expect(html).toHaveCSS("--chat-content-max-width", "100%")
 })
 
@@ -1692,14 +1692,14 @@ test("Chat width updates the whole chat across tabs and reloads while keeping ea
       await width.click()
       await settings.getByRole("option", { name: choice }).click()
     }
-    await expect(width).toHaveText(choice)
+    await expect(width.getByText(choice, { exact: true })).toBeVisible()
     await checkWidth(maxWidth)
 
     if (choice !== "Comfortable") {
       await page.reload()
       await drawChat()
       await settings.reload()
-      await expect(width).toHaveText(choice)
+      await expect(width.getByText(choice, { exact: true })).toBeVisible()
       await checkWidth(maxWidth)
     }
 

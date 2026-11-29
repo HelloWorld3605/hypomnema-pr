@@ -286,6 +286,15 @@
 /* The chat, after t3code (apps/web/src/index.css, MIT, Copyright (c) 2026 T3 Tools Inc.): one centred lane,
    quiet markdown, and a light that runs over the name of a tool while it works. streamdown marks its elements
    with data-streamdown; these rules are unlayered, so they win over its utility classes. */
+/* t3code (apps/web/src/index.css:2398-2406) uses root data attributes for the wider chat layouts. */
+:root[data-chat-width="wide"] {
+  --chat-content-max-width: 72rem;
+}
+
+:root[data-chat-width="full"] {
+  --chat-content-max-width: 100%;
+}
+
 .chat-content-lane {
   margin-inline: auto;
   width: 100%;
