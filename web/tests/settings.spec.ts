@@ -170,6 +170,7 @@ async function fakeServer(page: Page, start: { hosts?: Host[]; repos?: Repo[] } 
 
       return json({ memory: ownerMemory, memory_limit: 1375 })
     }
+    if (path === "/push/subscriptions") return json({ public_key: "BKey", data: [] })
 
     const [, kind, name, sub] = path.split("/")
 
@@ -673,19 +674,30 @@ const card = (page: Page, name: string) =>
 const fits = (page: Page) =>
   page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
-// Scenario: the owner opens the About you link directly, reads what every agent and Bot knows about him, and
-// adds a rule (issue #21).
+// Scenario: the owner opens General (issue #1377), one page with About you, Appearance and Notifications in that
+// order, reads what every agent and Bot knows about him, and adds a rule (issue #21).
 test("the owner reads and edits what every agent knows about him", async ({ page }) => {
   const calls = await fakeServer(page)
-  await page.goto("/settings/about-you")
+  await page.goto("/settings/general")
 
-  await expect(page.getByRole("heading", { name: "About you", level: 1 })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "General", level: 1 })).toBeVisible()
+  await expect(page.getByRole("main").getByRole("heading", { level: 2 })).toHaveText([
+    "About you",
+    "Appearance",
+    "Notifications",
+  ])
+  await expect(page.getByRole("main").getByRole("region", { name: "About you" })).toContainText(
+    "What every agent and Bot knows about you.",
+  )
+  await expect(page.getByRole("main").getByRole("region", { name: "Notifications" })).toContainText(
+    "Your devices are told when something waits on you",
+  )
   const field = page.getByRole("textbox", { name: "Memory" })
   await expect(field).toHaveValue(
     "The owner writes in Vietnamese.\nShort answers, one recommendation.",
   )
   await expect(page.getByText("66 of 1,375 characters")).toBeVisible()
-  await shot(page, "about-you")
+  await shot(page, "general-dark")
 
   await field.fill(
     "The owner writes in Vietnamese.\nShort answers, one recommendation.\nAsk before pushing.",
@@ -693,6 +705,117 @@ test("the owner reads and edits what every agent knows about him", async ({ page
   await page.getByRole("button", { name: "Save memory" }).click()
   await expect(page.getByRole("button", { name: "Save memory" })).toHaveCount(0)
   expect(calls).toEqual(["PUT /owner-memory"])
+})
+
+const html = (page: Page) => page.locator("html")
+const dark = /(^|\s)dark(\s|$)/
+const light = /(^|\s)light(\s|$)/
+const themes = (page: Page) => page.getByRole("radiogroup", { name: "Theme" })
+const themeChoice = (page: Page, name: "System" | "Light" | "Dark") =>
+  themes(page).getByRole("radio", { name })
+
+// Scenario: the owner, who has never chosen a theme, opens General: the app is dark and Appearance says Dark. He
+// chooses Light, then Dark: each applies at once and is still chosen after a reload (issue #1377).
+test("Appearance starts on Dark and keeps Light or Dark after a reload", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+
+  const radios = themes(page).getByRole("radio")
+  await expect(radios).toHaveCount(3)
+  for (const [i, name] of ["System", "Light", "Dark"].entries())
+    await expect(radios.nth(i)).toHaveAccessibleName(name)
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+  expect(await fits(page)).toBe(true)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-dark")
+
+  await themeChoice(page, "Light").click()
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await page.reload()
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await expect(page.getByRole("textbox", { name: "Memory" })).toBeVisible()
+  await shot(page, "general-light")
+
+  await themeChoice(page, "Dark").click()
+  await expect(html(page)).toHaveClass(dark)
+  await page.reload()
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: the owner chooses System: the app takes the browser's colour scheme, and follows it when it changes, as
+// when his phone turns dark at night (issue #1377).
+test("System follows the browser's colour scheme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" })
+  await fakeServer(page)
+  await page.goto("/settings/general")
+
+  await themeChoice(page, "System").click()
+  await expect(themeChoice(page, "System")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-system-light")
+
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect(html(page)).toHaveClass(dark)
+  await page.reload()
+  await expect(themeChoice(page, "System")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: the owner presses D, which still turns the theme over: Appearance shows the new one. A d typed in About
+// you is a letter, not a change of theme. A choice made in another tab shows here too (issue #1377).
+test("Appearance follows the D key and another tab", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+
+  await page.getByRole("heading", { name: "General", level: 1 }).click()
+  await page.keyboard.press("d")
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  await shot(page, "general-appearance-light")
+
+  const field = page.getByRole("textbox", { name: "Memory" })
+  await field.click()
+  await field.press("End")
+  await page.keyboard.type("d")
+  await expect(field).toHaveValue(/d$/)
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(html(page)).toHaveClass(light)
+
+  const other = await page.context().newPage()
+  await fakeServer(other)
+  await other.goto("/settings/general")
+  await expect(themeChoice(other, "Light")).toBeChecked()
+  await themeChoice(other, "Dark").click()
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  await expect(html(page)).toHaveClass(dark)
+})
+
+// Scenario: the owner chooses the theme with the keyboard alone: Tab reaches the chosen one, the arrows choose
+// another (issue #1377).
+test("Appearance is chosen with the keyboard", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+
+  await page.getByRole("textbox", { name: "Memory" }).focus()
+  for (let i = 0; i < 10; i++) {
+    if (await page.evaluate(`document.activeElement?.getAttribute("role") === "radio"`)) break
+    await page.keyboard.press("Tab")
+  }
+  await expect(themeChoice(page, "Dark")).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await expect(themeChoice(page, "Light")).toBeFocused()
+  await expect(html(page)).toHaveClass(light)
+  await page.keyboard.press("ArrowLeft")
+  await expect(themeChoice(page, "System")).toBeChecked()
 })
 
 // top shows a part of the page at the top of the screen, for a picture of it.
@@ -806,8 +929,9 @@ const several = () => [
   registered("vmap-ai-faq", "git.company.example", { base: "main" }),
 ]
 
-// Scenario: the owner finds About you beside Notifications in Preferences (issue #1296) and Repositories after
-// Skills in Agents (issue #647), in the desktop Settings sidebar and the phone's list. Repositories opens with the
+// Scenario: the owner finds General first, with no heading (issue #1377), where About you and Notifications were
+// under Preferences, and Repositories after Skills in Agents (issue #647), in the desktop Settings sidebar and the
+// phone's list. Repositories opens with the
 // SSH key the nodes clone with, whole on a phone too, and the host whose repositories use it with a link to that
 // host's SSH keys page; each repository says whether it is cloned over HTTPS or SSH.
 test("the owner opens Repositories from the Settings menu and reads the SSH key", async ({
@@ -822,12 +946,12 @@ test("the owner opens Repositories from the Settings menu and reads the SSH key"
     isMobile
       ? menu.getByRole("region", { name })
       : menu.locator("div").filter({ has: page.locator("p").getByText(name, { exact: true }) })
-  const preferences = group("Preferences")
-  await expect(preferences.getByRole("link")).toHaveText(["About you", "Notifications"])
-  await expect(preferences.getByRole("link", { name: "About you" })).toHaveAttribute(
-    "href",
-    "/settings/about-you",
-  )
+  const general = menu.getByRole("link").nth(isMobile ? 0 : 1)
+  await expect(general).toHaveText("General")
+  await expect(general).toHaveAttribute("href", "/settings/general")
+  await expect(menu.getByText("Preferences", { exact: true })).toHaveCount(0)
+  await expect(menu.getByRole("link", { name: "About you" })).toHaveCount(0)
+  await expect(menu.getByRole("link", { name: "Notifications" })).toHaveCount(0)
   const agents = group("Agents")
   await expect(agents.getByRole("link")).toHaveText(["Skills", "Repositories"])
   if (isMobile) await shot(page, "settings-list")
