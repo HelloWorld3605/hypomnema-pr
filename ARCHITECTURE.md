@@ -8022,7 +8022,8 @@ Node (`internal/node`):
     worker registered at the root from `main.tsx`, shows a push the browser hands it (Safari shows a Declarative
     Web Push message itself, so there a push for the chat in view still shows), skips one for the chat the owner has
     focused (only a chat: the test push, which opens Settings, shows there), opens the push's page on a click
-    (focusing a window on it, else taking an open one, else opening one) and sends the old endpoint with the
+    (focusing a window already at its address, else taking a window on that page, or another open one, there, else
+    opening one) and sends the old endpoint with the
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
     caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad

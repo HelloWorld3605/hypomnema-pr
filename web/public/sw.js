@@ -50,7 +50,10 @@ self.addEventListener("push", (event) => {
 })
 
 // A click focuses a window already on the page, else takes an open window of the app there, else opens one, as all
-// four references do (Coder's serviceWorker.ts:141-158, OpenClaw's sw.js:654-725).
+// four references do (Coder's serviceWorker.ts:141-158, OpenClaw's sw.js:654-725). A window on the page but not at
+// the push's address, as General at its top for the test push that opens it at #notifications, is taken there, as
+// OpenClaw navigates the tab it reuses; so is one at an address with a part to show, which scrolls it into view
+// without a reload. One already at an address without it is only focused, so a chat is not reloaded.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close()
 
@@ -59,9 +62,9 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       const same = windows.find((w) => new URL(w.url).pathname === target.pathname)
-      if (same) return same.focus()
+      if (same && same.url === target.href && !target.hash) return same.focus()
 
-      const open = windows.find((w) => new URL(w.url).origin === target.origin)
+      const open = same ?? windows.find((w) => new URL(w.url).origin === target.origin)
       if (open) {
         return open
           .navigate(target.href)
