@@ -582,17 +582,21 @@ func (x *xhsTab) page(t *testing.T) *pageFake {
 			}
 
 			path := cmpOr(x.path, "/search_result")
-			logged := 1
+			// The page's signs: the state's loggedIn flag (nil when it has none) and the signed-in user's link in the
+			// side bar (xiaohongshu-mcp login.go:27); logged_in is the sign the page's script made of them before #1383.
+			logged, flag, element := 1, any(true), true
 
 			switch x.loggedIn {
 			case false:
-				logged = 0
+				logged, flag, element = 0, false, false
 			case "unknown":
-				logged = -1
+				logged, flag, element = -1, nil, false
+			case "flag only":
+				logged, flag, element = 1, true, false
 			}
 
-			return map[string]any{"path": path, "host": "www.xiaohongshu.com", "logged_in": logged, "ours": true,
-				"ready": len(feeds()) > 0, "empty": len(feeds()) == 0, "ids": ids}
+			return map[string]any{"path": path, "host": "www.xiaohongshu.com", "logged_in": logged, "flag": flag,
+				"user_link": element, "ours": true, "ready": len(feeds()) > 0, "empty": len(feeds()) == 0, "ids": ids}
 		case strings.Contains(expression, "div.filter-panel div.filters"):
 			assert.Contains(t, expression, `"发布时间","半年内"`, "a 30-day window chooses 半年内")
 

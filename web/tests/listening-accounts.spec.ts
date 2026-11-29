@@ -297,6 +297,36 @@ test("the owner signs in in his tab of the shared browser", async ({ page }) => 
   ])
 })
 
+// Scenario (#1383): the session is checked once each time the owner says he signed in, never on a timer: Agent-Reach
+// waits for the user to say the sign-in is done, then runs the action again (sessions.md:10, 29).
+test("the sign-in is checked only when the owner says he signed in", async ({ page }) => {
+  const { calls } = await fakeServer(page)
+  await page.goto("/settings/social-listening")
+
+  const x = card(page, "X")
+  await x.getByRole("button", { name: "Read the risks and turn on" }).click()
+  await page.getByRole("button", { name: "I understand, turn it on" }).click()
+
+  await x.getByRole("button", { name: "Sign in", exact: true }).click()
+  const dialog = page.getByRole("dialog", { name: "Sign X's account in" })
+  await dialog.getByRole("button", { name: "Open X" }).click()
+  await expect(dialog.getByRole("button", { name: "I've signed in" })).toBeVisible()
+
+  // Long enough for two of the two-second looks the dialog made before #1383.
+  await page.waitForTimeout(4500)
+  const checks = () => calls.filter((c) => c.endsWith("/sign-in/check")).length
+  expect(checks()).toBe(0)
+
+  await dialog.getByRole("button", { name: "I've signed in" }).click()
+  await expect(dialog).toContainText("waiting for its session")
+  expect(checks()).toBe(1)
+
+  await dialog.getByRole("button", { name: "I've signed in" }).click()
+  await expect(dialog).toHaveCount(0, { timeout: 10_000 })
+  expect(checks()).toBe(2)
+  await expect(x.getByRole("region", { name: "X's account" })).toContainText("Signed in")
+})
+
 // Scenario: X's session ended: the card wears "!" and asks for a sign-in again; the owner signs the account out.
 test("an account that must sign in again wears the ! and can be signed out", async ({ page }) => {
   const { world } = await fakeServer(page)

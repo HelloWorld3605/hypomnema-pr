@@ -338,6 +338,10 @@ type xFake struct {
 	noCookie []string
 	// bundleTo redirects the bundle's request there when set.
 	bundleTo string
+	// noBundles: the home page links none of the bundles, as x.com's signed-out pages did on 2026-11-29; bearer is
+	// the one a search must carry, testBearer when empty.
+	noBundles bool
+	bearer    string
 }
 
 func (x *xFake) handler() http.Handler {
@@ -348,6 +352,13 @@ func (x *xFake) handler() http.Handler {
 		switch {
 		case r.URL.Path == "/" || r.URL.Path == "/explore":
 			x.noCookie = append(x.noCookie, r.Header.Get("Cookie"))
+			if x.noBundles {
+				_, _ = fmt.Fprint(w, `<script src="https://abs.twimg.com/x-web/x-web/entry-client-logged-out-C.js">`+
+					`</script>`)
+
+				return
+			}
+
 			_, _ = fmt.Fprint(w, `<script src="https://abs.twimg.com/responsive-web/client-web/main.abc123.js">`+
 				`</script>`)
 		case strings.HasPrefix(r.URL.Path, "/responsive-web/") && x.bundleTo != "":
@@ -368,7 +379,12 @@ func (x *xFake) handler() http.Handler {
 				return
 			}
 
-			assert.Equal(x.t, "Bearer "+testBearer, r.Header.Get("Authorization"))
+			bearer := x.bearer
+			if bearer == "" {
+				bearer = testBearer
+			}
+
+			assert.Equal(x.t, "Bearer "+bearer, r.Header.Get("Authorization"))
 			assert.Equal(x.t, "csrf-1", r.Header.Get("X-Csrf-Token"), "ct0 goes as the CSRF token")
 
 			if x.status != 0 {
