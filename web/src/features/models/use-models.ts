@@ -23,11 +23,13 @@ import {
   listGatewayModelsOptions,
   listGatewayModelsQueryKey,
   listGatewayRequestsOptions,
+  listModelsQueryKey,
   listProvidersOptions,
+  listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
-import { getAccountLimits } from "@/api/generated/sdk.gen"
+import { getAccountLimits, hideProviderModel, showProviderModel } from "@/api/generated/sdk.gen"
 import type { AccountLimits, Audio, Images, WebSearch } from "@/api/generated/types.gen"
-import { everyCall } from "@/lib/query-keys"
+import { callsOf, everyCall } from "@/lib/query-keys"
 
 import type { Period, RequestPeriod } from "./usage-state"
 
@@ -48,6 +50,26 @@ export function useProviders() {
 // while it is open.
 export function useGatewayModels({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({ ...listGatewayModelsOptions(), select: (page) => page.data, enabled })
+}
+
+// useHideModel hides one of a provider's models from the pickers or shows it again (issue #1401), as 9router's
+// provider page disables and enables a model ([id]/page.js:231-250), then reads again every list that marks it: the
+// providers, the pickers' models and the gateway's.
+export function useHideModel(provider: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ model, hidden }: { model: string; hidden: boolean }) =>
+      (hidden ? hideProviderModel : showProviderModel)({ path: { name: provider, model } }),
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
 }
 
 // useRefreshGatewayModels reads the gateway's models again after one changes: every cached read of their list.

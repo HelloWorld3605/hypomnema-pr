@@ -142,6 +142,29 @@ func (s *Server) ApplyProvider(ctx context.Context, req openapi.ApplyProviderReq
 	return openapi.ApplyProvider200JSONResponse(toProvider(p)), nil
 }
 
+// HideProviderModel hides one of a provider's models from the lists offered to clients and pickers; only the owner
+// (issue #1401). The model is still served.
+func (s *Server) HideProviderModel(ctx context.Context, req openapi.HideProviderModelRequestObject,
+) (openapi.HideProviderModelResponseObject, error) {
+	p, err := s.svc.Profiles().HideModel(ctx, req.Name, req.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.HideProviderModel200JSONResponse(toProvider(p)), nil
+}
+
+// ShowProviderModel shows a hidden model of a provider again; only the owner (issue #1401).
+func (s *Server) ShowProviderModel(ctx context.Context, req openapi.ShowProviderModelRequestObject,
+) (openapi.ShowProviderModelResponseObject, error) {
+	p, err := s.svc.Profiles().ShowModel(ctx, req.Name, req.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.ShowProviderModel200JSONResponse(toProvider(p)), nil
+}
+
 // DeleteProvider removes a provider and its models; only the owner (policy.go, issue #610).
 func (s *Server) DeleteProvider(ctx context.Context, req openapi.DeleteProviderRequestObject,
 ) (openapi.DeleteProviderResponseObject, error) {
@@ -162,7 +185,7 @@ func (s *Server) ListModels(ctx context.Context, _ openapi.ListModelsRequestObje
 
 	out := openapi.ListModels200JSONResponse{Data: make([]openapi.Model, 0, len(models))}
 	for _, m := range models {
-		out.Data = append(out.Data, openapi.Model{Provider: m.Provider, Name: m.Name, Kind: m.Kind})
+		out.Data = append(out.Data, openapi.Model{Provider: m.Provider, Name: m.Name, Kind: m.Kind, Hidden: m.Hidden})
 	}
 
 	return out, nil
@@ -207,7 +230,7 @@ func toProfileList(profiles []profilestore.Profile) openapi.ProfileList {
 func toProvider(p profilestore.Provider) openapi.Provider {
 	return openapi.Provider{
 		Name: p.Name, Kind: openapi.ProviderKind(p.Kind), BaseUrl: ptr(p.BaseURL), ApiKeyRef: ptr(p.APIKeyRef),
-		Models: p.Models, Source: p.Source, UpdatedAt: p.UpdatedAt,
+		Models: p.Models, HiddenModels: p.HiddenModels, Source: p.Source, UpdatedAt: p.UpdatedAt,
 	}
 }
 

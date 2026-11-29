@@ -71,8 +71,13 @@ const bot = (name: string, m: Partial<Bot> = {}): Bot => ({
 })
 
 const models: Model[] = [
-  { provider: "claude-subscription", name: "claude-opus-5-5", kind: "claude_subscription" },
-  { provider: "gateway", name: "gpt-luna", kind: "model_gateway" },
+  {
+    provider: "claude-subscription",
+    name: "claude-opus-5-5",
+    kind: "claude_subscription",
+    hidden: false,
+  },
+  { provider: "gateway", name: "gpt-luna", kind: "model_gateway", hidden: false },
 ]
 
 const skill = (name: string, everyone = false): Skill => ({

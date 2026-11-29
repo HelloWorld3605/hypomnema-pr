@@ -10,7 +10,14 @@ import type {
 import { modelName } from "@/lib/model-name"
 
 // A model as the key's picker shows it: its name to read, its id, and the provider that serves it first.
-export type PickModel = { id: string; name: string; provider: string; kind: string }
+// hidden says the owner hid it from the pickers (issue #1401).
+export type PickModel = {
+  id: string
+  name: string
+  provider: string
+  kind: string
+  hidden: boolean
+}
 
 export type PickGroup = { provider: string; kind: string; title: string; models: PickModel[] }
 
@@ -41,7 +48,13 @@ export function pickGroups(models: GatewayModel[], providers: Provider[]): PickG
       models: [],
     }
 
-    group.models.push({ id: model.name, name: modelName(model.name), provider, kind })
+    group.models.push({
+      id: model.name,
+      name: modelName(model.name),
+      provider,
+      kind,
+      hidden: model.hidden,
+    })
     groups.set(provider, group)
   }
 

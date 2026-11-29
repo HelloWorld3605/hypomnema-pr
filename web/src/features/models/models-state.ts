@@ -196,6 +196,31 @@ export function subscriptionState(
   return { label: "Needs sign-in", tone: "destructive" }
 }
 
+// needsFix reports whether an account in use has a credential only the owner can fix: a sign-in refused or missing,
+// Google's verification, or a key refused. Its provider's row starts open on it, as OpenClaw's does on a credential
+// that stopped working (ui/src/pages/model-providers/provider-row.tsx:501-507, needsCredentialFix). A rest that ends
+// by itself, a usage limit or a throttle, does not open it; that is inferred, as OpenClaw opens a row for broken
+// credentials and work in progress only.
+export function needsFix(accounts: Account[], now = Date.now()) {
+  return accounts.some(
+    (account) =>
+      account.status === "active" &&
+      (account.sign_in === "login_required" ||
+        account.sign_in === "no_tokens" ||
+        account.verification !== undefined ||
+        (resting(account, now) && account.cooling_code === "auth")),
+  )
+}
+
+// credentialLine names a closed subscription's accounts in one line: the one account, or how many there are, as
+// OpenClaw's credentialLine (provider-row.tsx:509-520). With none, its status says so.
+export function credentialLine(accounts: Account[]) {
+  if (accounts.length === 1) return accounts[0]!.label
+  if (accounts.length > 1) return `${accounts.length} accounts`
+
+  return undefined
+}
+
 // inUse reports whether a subscription's switch is on: any of its accounts is in use (9router's card toggle is
 // off when every connection of the provider is).
 export function inUse(accounts: Account[]) {
