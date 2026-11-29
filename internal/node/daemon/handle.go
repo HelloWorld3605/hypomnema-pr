@@ -371,14 +371,22 @@ func (w *Worker) report(ctx context.Context, kind string, payload any) (string, 
 
 // Started reports the worker's process and its CLI session.
 func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) error {
-	if err := w.d.db.SetProcess(ctx, w.id, processRef); err != nil {
+	h, err := w.d.db.Get(ctx, w.id)
+	if err != nil {
 		return err
 	}
 
-	_, err := w.report(ctx, nodeproto.ReportStarted,
-		nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef})
+	r := nodeproto.Report{
+		ReportID: w.d.newID("rep"), Kind: nodeproto.ReportStarted, DispatchID: w.id, Epoch: h.Epoch,
+		Payload: mustJSON(nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef}),
+	}
+	if err := w.d.db.Start(ctx, processRef, r); err != nil {
+		return err
+	}
 
-	return err
+	w.d.sendReport(r)
+
+	return nil
 }
 
 // Ask asks a question the worker waits for; the Runner learns its id through

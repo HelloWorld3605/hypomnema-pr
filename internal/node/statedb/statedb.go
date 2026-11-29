@@ -123,10 +123,21 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) error 
 		WHERE id = ?`, a.Epoch, string(raw), s.now().UnixMilli(), id)
 }
 
-// SetProcess records the worker's process reference.
-func (s *DB) SetProcess(ctx context.Context, id, ref string) error {
-	return s.update(ctx, `UPDATE dispatches SET process_ref = ?, updated_at = ? WHERE id = ?`,
-		ref, s.now().UnixMilli(), id)
+// Start records the process reference and queues its start report in the same transaction.
+func (s *DB) Start(ctx context.Context, ref string, report nodeproto.Report) error {
+	return s.tx(ctx, func(tx *sql.Tx, now int64) error {
+		res, err := tx.ExecContext(ctx, `UPDATE dispatches SET process_ref = ?, updated_at = ? WHERE id = ?`,
+			ref, now, report.DispatchID)
+		if err != nil {
+			return fmt.Errorf("recording the start of %s: %w", report.DispatchID, err)
+		}
+
+		if n, _ := res.RowsAffected(); n != 1 {
+			return fmt.Errorf("%w: dispatch %s", ErrNotFound, report.DispatchID)
+		}
+
+		return enqueue(ctx, tx, now, report)
+	})
 }
 
 // End marks a Dispatch ended and queues its final report, in one transaction.

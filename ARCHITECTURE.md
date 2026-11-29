@@ -7086,8 +7086,10 @@ Node (`internal/node`):
 - It records an offer and queues its accept in one transaction, and starts the worker only once the accept is
   acknowledged. It renews each running Dispatch's lease every 30 s and passes stops and answers to its Runner.
 - Durable reports (accept, started, question, answer acknowledged, the final report, reattach) wait in a local SQLite
-  outbox (`internal/node/statedb`) and are resent after every reconnect until acknowledged; heartbeats are not
-  resent.
+  outbox (`internal/node/statedb`) and are resent in order after every reconnect, ahead of new reports, until
+  acknowledged; heartbeats are not resent. The node records the process reference in the same transaction as its
+  start report. An adopted shim without that reference still needs its CLI's start reported before its question or
+  result. If the journal checkpoint is already past the start, a question or completed turn can prove it ran.
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`

@@ -514,10 +514,13 @@ func (d *Daemon) session(ctx context.Context, heartbeat time.Duration) (bool, er
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	out := make(chan nodeproto.Message, 256)
-	d.setOut(out)
+	out, err := d.openOut(ctx)
+	if err != nil {
+		_ = conn.Close(websocket.StatusGoingAway, "")
+		return false, err
+	}
 
-	defer d.setOut(nil)
+	defer d.closeOut()
 
 	errs := make(chan error, 2)
 	in := make(chan nodeproto.Message)
@@ -561,10 +564,6 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 
 	lease := time.NewTicker(every)
 	defer lease.Stop()
-
-	if err := d.replay(ctx); err != nil {
-		return false, err
-	}
 
 	healthy := false
 
@@ -620,18 +619,25 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 	}
 }
 
-// replay sends every queued report again, in order (Omnara report_outbox.go).
-func (d *Daemon) replay(ctx context.Context) error {
+// openOut replays the outbox in order (Omnara report_outbox.go) before live sends can use the session.
+func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	pending, err := d.db.Pending(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
+	out := make(chan nodeproto.Message, len(pending)+256)
 	for _, r := range pending {
-		d.sendReport(r)
+		if msg, err := reportMessage(r, d.questionParts); err == nil {
+			out <- msg
+		}
 	}
+	d.out = out
 
-	return nil
+	return out, nil
 }
 
 // renewLeases sends a lease heartbeat for each running Dispatch. One whose
@@ -665,11 +671,11 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	return nil
 }
 
-func (d *Daemon) setOut(out chan nodeproto.Message) {
+func (d *Daemon) closeOut() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.out = out
+	d.out = nil
 }
 
 // send queues a message on the current session and reports whether it did;
@@ -743,14 +749,17 @@ func (d *Daemon) sendReport(r nodeproto.Report) {
 	parts := d.questionParts
 	d.mu.Unlock()
 
+	if msg, err := reportMessage(r, parts); err == nil {
+		d.send(msg)
+	}
+}
+
+func reportMessage(r nodeproto.Report, parts bool) (nodeproto.Message, error) {
 	if !parts {
 		r = oneQuestionOf(r)
 	}
 
-	msg, err := nodeproto.Encode(nodeproto.TypeReport, r)
-	if err == nil {
-		d.send(msg)
-	}
+	return nodeproto.Encode(nodeproto.TypeReport, r)
 }
 
 // oneQuestionOf is a question or a final report's Gate as a control plane that did not say at hello that it keeps

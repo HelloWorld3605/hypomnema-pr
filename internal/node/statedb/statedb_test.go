@@ -22,7 +22,7 @@ func openDB(t *testing.T) *DB {
 }
 
 // Scenario: an offer seen twice is recorded once with one accept; the accept
-// and the final report wait in the outbox in order until acknowledged.
+// the start and the final report wait in the outbox in order until acknowledged.
 func TestOfferAcceptAndEndGoThroughTheOutbox(t *testing.T) {
 	t.Parallel()
 
@@ -40,7 +40,8 @@ func TestOfferAcceptAndEndGoThroughTheOutbox(t *testing.T) {
 	assert.False(t, added, "an offer seen again queues nothing")
 
 	require.NoError(t, db.Accept(ctx, "dsp_1", nodeproto.Accepted{Epoch: 1, CLISessionRef: "sess_1"}))
-	require.NoError(t, db.SetProcess(ctx, "dsp_1", "pid:42@1"))
+	require.NoError(t, db.Start(ctx, "pid:42@1", nodeproto.Report{ReportID: "rep_started", Kind: nodeproto.ReportStarted,
+		DispatchID: "dsp_1", Epoch: 1}))
 	require.NoError(t, db.End(ctx, "dsp_1", nodeproto.Report{ReportID: "rep_3", Kind: nodeproto.ReportFinished,
 		DispatchID: "dsp_1", Epoch: 1}))
 
@@ -55,8 +56,9 @@ func TestOfferAcceptAndEndGoThroughTheOutbox(t *testing.T) {
 
 	pending, err := db.Pending(ctx)
 	require.NoError(t, err)
-	require.Len(t, pending, 2)
-	assert.Equal(t, []string{"rep_1", "rep_3"}, []string{pending[0].ReportID, pending[1].ReportID})
+	require.Len(t, pending, 3)
+	assert.Equal(t, []string{"rep_1", "rep_started", "rep_3"},
+		[]string{pending[0].ReportID, pending[1].ReportID, pending[2].ReportID})
 
 	require.NoError(t, db.Done(ctx, "rep_1"))
 	require.NoError(t, db.Remove(ctx, "dsp_1"))

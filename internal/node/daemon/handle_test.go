@@ -14,7 +14,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-func TestFinishIsRetriedAfterDisconnect(t *testing.T) {
+func TestStartAndFinishStayInOrderAcrossReconnect(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -30,26 +30,40 @@ func TestFinishIsRetriedAfterDisconnect(t *testing.T) {
 	require.NoError(t, db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1}))
 	require.NoError(t, db.Done(ctx, accept.ReportID))
 
-	finished := nodeproto.Finished{Summary: "finished after Bash", Exit: nodeproto.Exit{Kind: "exited"}}
-	require.NoError(t, d.worker(offer.DispatchID).Finished(ctx, finished))
+	worker := d.worker(offer.DispatchID)
+	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1"))
 
-	out := make(chan nodeproto.Message, 2)
-	d.setOut(out)
-	require.NoError(t, d.replay(ctx))
-	require.NoError(t, d.replay(ctx))
+	out, err := d.openOut(ctx)
+	require.NoError(t, err)
+	finished := nodeproto.Finished{Summary: "finished after Bash", Exit: nodeproto.Exit{Kind: "exited"}}
+	require.NoError(t, worker.Finished(ctx, finished))
+
 	require.Len(t, out, 2)
-	first := <-out
-	assert.Equal(t, first, <-out)
-	assert.Equal(t, nodeproto.TypeReport, first.Type)
+	start, finish := <-out, <-out
+
 	var report nodeproto.Report
-	require.NoError(t, json.Unmarshal(first.Payload, &report))
+	require.NoError(t, json.Unmarshal(start.Payload, &report))
+	assert.Equal(t, nodeproto.ReportStarted, report.Kind)
+	require.NoError(t, json.Unmarshal(finish.Payload, &report))
 	assert.Equal(t, nodeproto.ReportFinished, report.Kind)
 	assert.Equal(t, offer.DispatchID, report.DispatchID)
 	var payload nodeproto.Finished
 	require.NoError(t, json.Unmarshal(report.Payload, &payload))
 	assert.Equal(t, finished, payload)
+
+	d.closeOut()
+	out, err = d.openOut(ctx)
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	assert.Equal(t, start, <-out)
+	assert.Equal(t, finish, <-out)
+	var started nodeproto.Report
+	require.NoError(t, json.Unmarshal(start.Payload, &started))
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: started.ReportID, Status: nodeproto.AckCommitted}))
 	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: report.ReportID, Status: nodeproto.AckCommitted}))
-	require.NoError(t, d.replay(ctx))
+	d.closeOut()
+	out, err = d.openOut(ctx)
+	require.NoError(t, err)
 	assert.Empty(t, out)
 }
 
@@ -88,9 +102,10 @@ func TestAQuestionIsFoldedForAControlPlaneThatKeepsOne(t *testing.T) {
 		d.questionParts = parts
 		d.mu.Unlock()
 
-		out := make(chan nodeproto.Message, 1)
-		d.setOut(out)
-		require.NoError(t, d.replay(ctx))
+		out, err := d.openOut(ctx)
+		require.NoError(t, err)
+		require.Len(t, out, 1)
+		defer d.closeOut()
 
 		var report nodeproto.Report
 		require.NoError(t, json.Unmarshal((<-out).Payload, &report))
