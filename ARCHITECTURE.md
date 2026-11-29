@@ -7927,6 +7927,7 @@ Node (`internal/node`):
     Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
     landscape was generated for Hypomnema from a text-only prompt with `generate_image` (Codex, gpt-image-2),
     then encoded as a full WebP and a separate 256 × 144 WebP thumbnail in `web/public/chat-backgrounds`.
+    They ship as Hypomnema artwork without a separate asset license.
     `GET/PUT /api/v1/me/chat-background` keeps an allowlisted ID on the web user. A failed read or unknown ID
     falls back to None, and a failed write restores the saved choice and reports the error. The selected full
     image loads only in a chat or new chat, behind the scroll area and composer. OpenClaw's contrast calculation

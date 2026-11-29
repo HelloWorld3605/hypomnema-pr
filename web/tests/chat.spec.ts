@@ -1990,6 +1990,8 @@ test("chat background leaves each theme choice alone and covers a long chat", as
           text:
             "The preview uses a local API and a production web build. " +
             "Every check uses the same settings as the release job, so it can be reproduced before publishing.\n\n" +
+            "The report records the result of each step and shows the command used to build the preview. " +
+            "A repeat run starts from the same inputs, which makes it easier to tell whether a change affected the result.\n\n" +
             "| Check | Result |\n| --- | --- |\n| Build | Passed |\n\n```sh\npnpm build\n```",
         }),
     )
@@ -2030,8 +2032,11 @@ test("chat background leaves each theme choice alone and covers a long chat", as
   for (const mode of ["Light", "Dark"]) {
     await page.goto("/settings/general")
     await theme.getByRole("radio", { name: mode, exact: true }).click()
-    await picker.scrollIntoViewIfNeeded()
-    await shot(page, `chat-background-picker-${mode.toLowerCase()}`)
+    await expect(picker).toHaveAttribute("aria-busy", "false")
+    const appearance = page.getByRole("region", { name: "Appearance" })
+    await appearance.screenshot({
+      path: `${process.env.UI_CHECK}/chat-background-picker-${mode.toLowerCase()}-${test.info().project.name}.png`,
+    })
 
     for (const [id, label] of backgrounds) {
       await page.goto("/settings/general")
