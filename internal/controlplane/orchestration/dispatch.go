@@ -557,10 +557,10 @@ func (s *Service) settleStopped(ctx context.Context, q *store.Queries, now int64
 var reportable = map[DispatchStatus][]FailureClass{
 	// Never executed: the launch failed, or the account was refused before the CLI ran.
 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
-	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited},
-	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited},
+	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
+	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
 	// stop_unknown: the worker finished before it saw the stop.
-	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited},
+	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
 }
 
 // ReportFinished is the worker's final report, relayed by the node. With a
@@ -767,7 +767,8 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return err
 	}
 
-	if to == DispatchFailed {
+	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), never as a repeated failure.
+	if to == DispatchFailed && class != FailurePolicyRefusal {
 		if err := raiseRepeatedFailure(ctx, q, now, d); err != nil {
 			return err
 		}
@@ -850,6 +851,8 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	switch class {
 	case FailureNeedsAuth:
 		return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedNeedsAuth, "")
+	case FailurePolicyRefusal:
+		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
 		until := now + RateLimitCooldown.Milliseconds()
 		if resetsAt != nil {

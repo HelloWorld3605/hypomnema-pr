@@ -683,7 +683,10 @@ test("the models page shows account refusals apart from provider failures", asyn
 
 // Scenario (issue #1413): the provider refused some requests for its safety policy. The page counts them by day and
 // account, the newest day first, so the owner sees them repeat; it says nothing was retried or moved.
-test("the owner sees the provider's safety refusals by day and account", async ({ page, isMobile }) => {
+test("the owner sees the provider's safety refusals by day and account", async ({
+  page,
+  isMobile,
+}) => {
   await fakeServer(page)
   await page.goto("/settings/usage")
 
@@ -695,7 +698,9 @@ test("the owner sees the provider's safety refusals by day and account", async (
   await expect(rows.nth(1)).toContainText("1")
   await expect(rows.nth(2)).toContainText("2")
   await expect(page.getByText("3 requests refused for the provider's safety policy")).toBeVisible()
-  await expect(page.getByText("Nothing retried them or moved them to another account")).toBeVisible()
+  await expect(
+    page.getByText("Nothing retried them or moved them to another account"),
+  ).toBeVisible()
   if (isMobile) await refusals.evaluate((element) => element.scrollIntoView({ block: "center" }))
   else await refusals.scrollIntoViewIfNeeded()
   expect(await fits(page)).toBe(true)

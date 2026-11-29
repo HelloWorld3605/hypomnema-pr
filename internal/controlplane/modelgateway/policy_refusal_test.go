@@ -201,7 +201,7 @@ func TestOtherRefusalsAreNoPolicyRefusal(t *testing.T) {
 
 			for _, usage := range lastUsages(t, g) {
 				assert.Empty(t, usage.Refusal)
-				assert.False(t, strings.Contains(usage.Error, "policy_refusal"))
+				assert.NotContains(t, usage.Error, "policy_refusal")
 			}
 		})
 	}

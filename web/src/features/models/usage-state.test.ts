@@ -241,8 +241,20 @@ describe("refusalRows", () => {
     const usage = {
       ledger: false,
       refusals: [
-        { day: "2026-11-27T00:00:00Z", account_id: "acc_1", account_label: "work", runtime: "codex", count: 2 },
-        { day: "2026-11-28T00:00:00Z", account_id: "acc_1", account_label: "work", runtime: "codex", count: 1 },
+        {
+          day: "2026-11-27T00:00:00Z",
+          account_id: "acc_1",
+          account_label: "work",
+          runtime: "codex",
+          count: 2,
+        },
+        {
+          day: "2026-11-28T00:00:00Z",
+          account_id: "acc_1",
+          account_label: "work",
+          runtime: "codex",
+          count: 1,
+        },
         { day: "2026-11-28T00:00:00Z", account_id: "acc_gone", count: 4 },
       ],
     } as GatewayUsage

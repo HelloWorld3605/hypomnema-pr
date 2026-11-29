@@ -73,3 +73,12 @@ FROM dispatches d
 WHERE d.task_id = @task_id AND d.status = 'failed'
 ORDER BY d.settled_at DESC, d.rowid DESC
 LIMIT @lim;
+
+-- name: RefusedGatewayAccount :many
+-- The account behind the gateway that served a Dispatch's request the provider refused for its safety policy (issue
+-- #1413): the newest of its keys' usage rows that recorded the refusal on an account.
+SELECT u.account_id
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.refusal = 'policy_refusal' AND u.account_id <> ''
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT 1;

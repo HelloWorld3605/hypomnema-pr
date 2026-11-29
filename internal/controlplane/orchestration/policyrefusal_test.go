@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -61,12 +60,16 @@ func TestAPolicyRefusalBlocksTheTaskUntilTheOwnerReopensIt(t *testing.T) {
 
 	w := newWorld(t)
 	w.gatewayAccount("claude")
+	_, _, err := w.s.Profiles().ApplyProfile(t.Context(), "", "name: implementer\ndescription: d\nruntime: claude\n"+
+		"model: {provider: model-gateway, name: claude-opus-5-5}\n")
+	require.NoError(t, err)
 	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
 
 	d, c := w.start(task.ID)
+	require.NotEmpty(t, d.Model)
 	w.gatewayKey("gwk_refused", d.ID)
 	w.gatewayRequest("usage_refused", "gwk_refused", false)
-	_, err := w.db.ExecContext(t.Context(), `UPDATE gateway_usage SET outcome = 'upstream_error', status = 400,
+	_, err = w.db.ExecContext(t.Context(), `UPDATE gateway_usage SET outcome = 'upstream_error', status = 400,
 		account_id = 'acc_gateway_claude', refusal = 'policy_refusal' WHERE id = 'usage_refused'`)
 	require.NoError(t, err)
 	require.NoError(t, w.finish(c, Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
@@ -114,7 +117,7 @@ func TestAPolicyRefusalBlocksTheTaskUntilTheOwnerReopensIt(t *testing.T) {
 	assert.Equal(t, "blocked:policy_refusal", w.statuses()["a"])
 
 	require.NoError(t, w.s.ReopenTask(t.Context(), task.ID, true), "the owner can")
-	assert.Equal(t, "ready", w.statuses()["a"])
+	assert.Equal(t, "ready:", w.statuses()["a"])
 	w.dispatch(task.ID)
 }
 
@@ -133,7 +136,7 @@ func TestAPolicyRefusalDoesNotMoveDownTheRoleChain(t *testing.T) {
 
 	require.NoError(t, w.finish(w.begin(first.ID),
 		Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
-	assert.Equal(t, "blocked:policy_refusal", w.statuses()["role"])
+	assert.Equal(t, "blocked:policy_refusal", w.statuses()["make the change"])
 
 	for range 3 {
 		w.advance(time.Hour)
@@ -171,9 +174,9 @@ func TestTheOtherFailureClassesBehaveAsBefore(t *testing.T) {
 
 	w := newWorld(t)
 	tasks := w.tasks(
-		NewTask{Ref: "worker", Profile: "implementer", Spec: "w"},
-		NewTask{Ref: "limited", Profile: "implementer", Spec: "l"},
-		NewTask{Ref: "login", Profile: "implementer", Spec: "n"},
+		NewTask{Ref: "worker", Profile: "implementer", Spec: "worker"},
+		NewTask{Ref: "limited", Profile: "implementer", Spec: "limited"},
+		NewTask{Ref: "login", Profile: "implementer", Spec: "login"},
 	)
 
 	w.failOnce(tasks[0].ID, FailureWorkerError)
@@ -181,15 +184,15 @@ func TestTheOtherFailureClassesBehaveAsBefore(t *testing.T) {
 	w.failOnce(tasks[2].ID, FailureNeedsAuth)
 
 	statuses := w.statuses()
-	assert.Equal(t, "ready", statuses["worker"])
+	assert.Equal(t, "ready:", statuses["worker"])
 	assert.Equal(t, 1, w.task(tasks[0].ID).FailureCount)
-	assert.Equal(t, "ready", statuses["limited"])
+	assert.Equal(t, "ready:", statuses["limited"])
 	assert.Zero(t, w.task(tasks[1].ID).FailureCount)
 	assert.Equal(t, "blocked:needs_auth", statuses["login"])
 
 	require.NoError(t, w.s.ReopenTask(t.Context(), tasks[2].ID, false), "the coordinator reopens a login as before")
 
 	for _, e := range w.taskEvents(tasks[0].ID) {
-		assert.False(t, strings.Contains(wakeText(e), "safety"), wakeText(e))
+		assert.NotContains(t, wakeText(e), "safety")
 	}
 }

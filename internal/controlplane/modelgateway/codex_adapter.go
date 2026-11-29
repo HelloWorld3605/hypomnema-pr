@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/codex"
+	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
 )
 
 // The Codex subscription (issue #20, step 3): a built-in provider kind. The
@@ -309,6 +310,12 @@ func (s *Server) codexRefused(
 // The model rests for the delay the backend names, or the growing backoff, at
 // most maxModelRest (issue #1159).
 func (s *Server) codexCool(ctx context.Context, token AccountToken, model string, failure *codex.Failure) {
+	// A refusal for the provider's safety policy is the request's: the account rests neither whole nor for the model,
+	// whatever the status (issue #1413; Codex never retries it, codex-rs/protocol/src/error.rs RetryPolicy::Never).
+	if failure.PolicyRefusal() != policyrefusal.None {
+		return
+	}
+
 	if model == "" || !failure.ModelCapacity() {
 		s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt, codexCode(failure),
 			failure.Message)
