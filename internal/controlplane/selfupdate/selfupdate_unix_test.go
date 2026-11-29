@@ -640,7 +640,9 @@ func TestAMarkerOfAnUpdateThatIsGoneIsNoUpdate(t *testing.T) {
 }
 
 // Scenario (issue #1060, review round 1): the control plane answers slowly once the wait has begun. The last
-// question is bounded by what is left of the wait, so the update stops it at the bound, not seconds after.
+// question is bounded by what is left of the wait, so the update stops it at the bound, not seconds after. The time
+// is taken from the first question to the stop, not over the whole install, whose backup and fsyncs are slow on a
+// loaded machine (issue #1405).
 func TestTheWaitForTurnsEndsAtItsBoundWhenTheControlPlaneIsSlow(t *testing.T) {
 	t.Parallel()
 
@@ -650,11 +652,11 @@ func TestTheWaitForTurnsEndsAtItsBoundWhenTheControlPlaneIsSlow(t *testing.T) {
 	from := filepath.Join(o.State, "hypomnema-v0.9.5")
 	write(t, from, "the new control plane")
 
-	firstQuery := make(chan time.Time, 1)
+	asked := make(chan time.Time, 1)
 
 	serveTurns(t, o.Home, log, func(n int) selfupdate.Turns {
 		if n == 0 {
-			firstQuery <- time.Now()
+			asked <- time.Now()
 		} else {
 			time.Sleep(3 * time.Second)
 		}
@@ -667,12 +669,8 @@ func TestTheWaitForTurnsEndsAtItsBoundWhenTheControlPlaneIsSlow(t *testing.T) {
 	var stopped time.Time
 
 	o.Run = func(ctx context.Context, name string, args ...string) error {
-		switch {
-		case name == "systemctl" && args[0] == "stop":
+		if name == "systemctl" && args[0] == "stop" {
 			stopped = time.Now()
-		case name == "systemctl" && args[0] == "start":
-			// Reproduce a slow install step outside the turns wait.
-			time.Sleep(2 * time.Second)
 		}
 
 		return run(ctx, name, args...)
@@ -681,13 +679,10 @@ func TestTheWaitForTurnsEndsAtItsBoundWhenTheControlPlaneIsSlow(t *testing.T) {
 	var out strings.Builder
 	o.Out = &out
 
-	started := time.Now()
-
 	require.NoError(t, selfupdate.Install(t.Context(), o, from))
 
-	require.Len(t, firstQuery, 1)
-	require.False(t, stopped.IsZero())
-	t.Logf("first turns query to stop: %s; entire install: %s", stopped.Sub(<-firstQuery), time.Since(started))
-	assert.Less(t, time.Since(started), 2*time.Second, "the slow answer is not waited for past the bound")
+	require.Len(t, asked, 1, "the control plane was asked what runs")
+	require.False(t, stopped.IsZero(), "the control plane was stopped")
+	assert.Less(t, stopped.Sub(<-asked), 2*time.Second, "the slow answer is not waited for past the bound")
 	assert.Contains(t, out.String(), "still runs after 300ms, 1 tool call")
 }
