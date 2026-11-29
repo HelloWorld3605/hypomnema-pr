@@ -132,14 +132,49 @@ var measureCompanies = []string{
 	"VinFast", "Thế Giới Di Động", "Base.vn", "Shopee Việt Nam", "Masan",
 }
 
-// careersWordsRef are last30days' words for a careers page's address, without the Vietnamese ones
-// (jobs._search_for_careers_url, jobs.py:2040-2071).
-var careersWordsRef = []string{
-	"career", "/jobs", "ashbyhq", "greenhouse", "lever.co", "workable", "smartrecruiters", "myworkdayjobs",
+// The OLD Vietnamese parts that issue #1382 measured, as they were at 7a066e15 (careers.go:29-38, signals.go:24-29):
+// careersWordsVi and roleLinkVi add "tuyen-dung", "tuyendung" and "viec-lam" to the current careersWords and roleLink,
+// which are last30days' words; viLeadership are the titles added to last30days' LEADERSHIP_TERMS.
+var (
+	careersWordsVi = append(slices.Clone(careersWords), "tuyen-dung", "tuyendung")
+	roleLinkVi     = regexp.MustCompile(`(?i)job|position|opening|vacanc|role|career|tuyen-dung|viec-lam`)
+	viLeadership   = []string{"giám đốc", "trưởng phòng"}
+)
+
+// roleLinksWith is roleLinks with a role-link pattern of its own, so the old and the current pattern read the same
+// page.
+func roleLinksWith(page, at string, pattern *regexp.Regexp) []string {
+	base, err := url.Parse(at)
+	if err != nil {
+		return nil
+	}
+
+	var out []string
+
+	seen := map[string]bool{}
+
+	for _, m := range href.FindAllStringSubmatch(page, -1) {
+		link, err := base.Parse(strings.TrimSpace(m[1]))
+		if err != nil || link.Hostname() != base.Hostname() || link.RawQuery != "" ||
+			strings.TrimRight(link.Path, "/") == strings.TrimRight(base.Path, "/") || !pattern.MatchString(link.Path) {
+			continue
+		}
+
+		if s := link.String(); !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+
+	return out
 }
 
-// roleLinkNoVi is roleLink without its Vietnamese words.
-var roleLinkNoVi = regexp.MustCompile(`(?i)job|position|opening|vacanc|role|career`)
+// roleFlags are a role title's flags with the current terms and with the old Vietnamese titles added.
+func roleFlags(title string) string {
+	old := slices.Contains(titleFlags(title, nil), SignalLeadership) || containsAny(strings.ToLower(title), viLeadership)
+
+	return fmt.Sprintf("signals %v; old leadership with Vietnamese titles %v", titleFlags(title, nil), old)
+}
 
 func measureGet(ctx context.Context, address string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -203,7 +238,7 @@ func TestMeasureCareers(t *testing.T) {
 			urls = append(urls, res.URL)
 		}
 
-		withVi, withoutVi := pick(careersWords), pick(careersWordsRef)
+		withVi, withoutVi := pick(careersWordsVi), pick(careersWords)
 		t.Logf("== %s: results %v", company, urls)
 		t.Logf("   page with Vietnamese words: %s; without: %s", withVi, withoutVi)
 
@@ -225,20 +260,12 @@ func TestMeasureCareers(t *testing.T) {
 			t.Logf("   %s (landed %s): %d JobPostings on the page", page, at, len(jobs))
 
 			for _, j := range jobs {
-				t.Logf("     role %q signals %v", j.item.Title, titleFlags(j.item.Title, nil))
+				t.Logf("     role %q %s", j.item.Title, roleFlags(j.item.Title))
 			}
 
-			all := roleLinks(body, at)
-			noVi := 0
-
-			for _, link := range all {
-				u, _ := url.Parse(link)
-				if roleLinkNoVi.MatchString(u.Path) {
-					noVi++
-				}
-			}
-
-			t.Logf("   role links: %d (without the Vietnamese words: %d)", len(all), noVi)
+			// The old pattern's links; those the current pattern also matches are the ones it still follows.
+			all, current := roleLinksWith(body, at, roleLinkVi), roleLinks(body, at)
+			t.Logf("   role links: old pattern %d, current pattern %d", len(all), len(current))
 
 			for _, link := range all[:min(len(all), DefaultResults)] {
 				rb, rat, err := measureGet(ctx, link)
@@ -255,11 +282,11 @@ func TestMeasureCareers(t *testing.T) {
 					title = clip(stripHTML(m[1]), 80)
 				}
 
-				t.Logf("     link %s vi-only=%v: %d JobPostings, <title> %q", link, !roleLinkNoVi.MatchString(u.Path),
+				t.Logf("     link %s vi-only=%v: %d JobPostings, <title> %q", link, !roleLink.MatchString(u.Path),
 					len(posted), title)
 
 				for _, j := range posted[:min(1, len(posted))] {
-					t.Logf("       role %q signals %v", j.item.Title, titleFlags(j.item.Title, nil))
+					t.Logf("       role %q %s", j.item.Title, roleFlags(j.item.Title))
 				}
 			}
 		}
@@ -404,11 +431,62 @@ func measureModel(t *testing.T) (Model, string) {
 	}, name
 }
 
+// reviewed is what one model review of one search at one threshold gave, as the measurement keeps it: the plan the
+// model wrote, word for word, whether the code took it, the clusters (lexical and reviewed) by item ids, and the titles
+// the OLD unknown-number check would have refused the plan for (7a066e15:clusterplan.go:231-235 and 375-401).
+type reviewed struct {
+	Topic     string              `json:"topic"`
+	Threshold float64             `json:"threshold"`
+	Model     string              `json:"model"`
+	Label     string              `json:"label"`
+	Raw       string              `json:"raw,omitempty"`
+	Failed    string              `json:"failed,omitempty"`
+	Lexical   map[string][]string `json:"lexical"`
+	Reviewed  map[string][]string `json:"reviewed,omitempty"`
+	Titles    map[string]string   `json:"titles,omitempty"`
+	OldCheck  []oldNumber         `json:"old_check,omitempty"`
+}
+
+// oldNumber is a title the old check flags: its number, absent from every member's title, text and body.
+type oldNumber struct {
+	Title   string   `json:"title"`
+	Number  string   `json:"number"`
+	Members []string `json:"members"`
+}
+
+// oldNumberCheck is the check removed by issue #1382, as it ran (7a066e15:clusterplan.go:231-235, 375-401): every
+// cluster of the plan whose title has a number none of its members' title, text or body has.
+func oldNumberCheck(plan clusterPlan, items []Item) []oldNumber {
+	var out []oldNumber
+
+	for i := range plan.Clusters {
+		title := strings.Join(strings.Fields(plan.Clusters[i].Title), " ")
+		if n := numberNotIn(title, memberText(plan, i, items)); n != "" {
+			var ids []string
+			for _, a := range plan.Clusters[i].Assignments {
+				ids = append(ids, strings.TrimSpace(a.ID))
+			}
+
+			out = append(out, oldNumber{Title: title, Number: n, Members: ids})
+		}
+	}
+
+	return out
+}
+
+func membership(clusters []Cluster) map[string][]string {
+	out := map[string][]string{}
+	for _, cl := range clusters {
+		out[cl.ID] = cl.Items
+	}
+
+	return out
+}
+
 // TestMeasureClusters clusters each collected search's pool at 0.20 and at 0.40 (last30days-skill-cn cluster.py:47),
-// the topic's words taken out, and, with a model, has the model review each: the clusters are logged for judging by
-// hand. For each plan the model gives, a title holding a number none of its members says is logged with the
-// members, and the plan is applied again with that title's numbers taken out, to tell a wrong number caught from a
-// good plan lost.
+// the topic's words taken out, and, with a model, has the model review each. Each review is written to
+// <dir>/review-<HYPOMNEMA_LISTENING_MEASURE_LABEL>-<n>-<threshold>.json (reviewed), with the old unknown-number
+// check run on every plan the model gave, so a reviewer can count joined pairs and label them.
 func TestMeasureClusters(t *testing.T) {
 	dir := measureDir(t)
 	run := os.Getenv("HYPOMNEMA_LISTENING_MEASURE_RUN")
@@ -417,20 +495,34 @@ func TestMeasureClusters(t *testing.T) {
 		run = "answer"
 	}
 
+	label := os.Getenv("HYPOMNEMA_LISTENING_MEASURE_LABEL")
+	if label == "" {
+		label = "review"
+	}
+
 	model, modelName := measureModel(t)
 
-	for _, m := range readMeasured(t, dir, run) {
+	for n, m := range readMeasured(t, dir, run) {
 		topic := m.Plan.topic()
 		t.Logf("== %s: %d items", topic, len(m.Answer.Items))
 
 		for _, th := range []float64{0.20, 0.40} {
 			items := slices.Clone(m.Answer.Items)
 			lexical := clusterAt(items, topic, th)
-			label := fmt.Sprintf("%.2f", th)
-			logClusters(t, label, lexical, items)
+			name := fmt.Sprintf("%.2f", th)
+			logClusters(t, name, lexical, items)
 
 			if model == nil {
 				continue
+			}
+
+			out := reviewed{Topic: topic, Threshold: th, Model: modelName, Label: label, Lexical: membership(lexical)}
+			save := func() {
+				raw, err := json.MarshalIndent(out, "", "  ")
+				require.NoError(t, err)
+
+				file := filepath.Join(dir, fmt.Sprintf("review-%s-%d-%s.json", label, n, name))
+				require.NoError(t, os.WriteFile(file, raw, 0o600)) //nolint:gosec // G703: the folder the tester named
 			}
 
 			user := fenced("Items", candidateBlock(items, true))
@@ -447,52 +539,46 @@ func TestMeasureClusters(t *testing.T) {
 			require.NoError(t, err)
 
 			text, err := ask(t.Context(), model, body, 3*time.Minute, 1, &tally{})
+			out.Raw = text
+
 			if err != nil {
-				t.Logf("  [%s+model] the model failed: %v", label, err)
+				out.Failed = "the model failed: " + err.Error()
+				t.Logf("  [%s+model] %s", name, out.Failed)
+				save()
 
 				continue
 			}
 
 			var plan clusterPlan
 			if err := jsonObject(text, &plan); err != nil {
-				t.Logf("  [%s+model] the answer is not a plan: %v", label, err)
+				out.Failed = "the answer is not a plan: " + err.Error()
+				t.Logf("  [%s+model] %s", name, out.Failed)
+				save()
 
 				continue
 			}
 
-			reviewed, err := applyPlan(plan, slices.Clone(items), topic)
+			out.OldCheck = oldNumberCheck(plan, items)
+			for _, f := range out.OldCheck {
+				t.Logf("  [%s+model] the OLD check flags %q for %s", name, f.Title, f.Number)
+			}
+
+			got, err := applyPlan(plan, slices.Clone(items), topic)
 			if err != nil {
-				t.Logf("  [%s+model] REFUSED: %v", label, err)
-
-				if strings.Contains(err.Error(), "which none of its items says") {
-					for i := range plan.Clusters {
-						if n := numberNotIn(plan.Clusters[i].Title, memberText(plan, i, items)); n != "" {
-							t.Logf("    title %q has %s; its members:", plan.Clusters[i].Title, n)
-
-							for _, a := range plan.Clusters[i].Assignments {
-								for _, it := range items {
-									if it.ID == a.ID {
-										t.Logf("      - %s", clip(it.Title+" | "+it.body, 160))
-									}
-								}
-							}
-
-							plan.Clusters[i].Title = strings.TrimSpace(numbers.ReplaceAllString(plan.Clusters[i].Title, ""))
-						}
-					}
-
-					again, err := applyPlan(plan, slices.Clone(items), topic)
-					t.Logf("    without the title's numbers the plan is refused=%v %v", err != nil, err)
-
-					if err == nil {
-						logClusters(t, label+"+model,no-number-check", again, items)
-					}
-				}
+				out.Failed = "refused: " + err.Error()
+				t.Logf("  [%s+model] %s", name, out.Failed)
+				save()
 
 				continue
 			}
 
-			logClusters(t, label+"+model", reviewed, items)
+			out.Reviewed, out.Titles = membership(got), map[string]string{}
+			for _, cl := range got {
+				out.Titles[cl.ID] = cl.Title
+			}
+
+			logClusters(t, name+"+model", got, items)
+			save()
 		}
 	}
 }
@@ -503,7 +589,7 @@ func memberText(plan clusterPlan, i int, items []Item) string {
 
 	for _, a := range plan.Clusters[i].Assignments {
 		for _, it := range items {
-			if it.ID == a.ID {
+			if it.ID == strings.TrimSpace(a.ID) {
 				b.WriteString(" " + it.Title + " " + it.Text + " " + it.body)
 			}
 		}
@@ -723,46 +809,55 @@ func TestMeasureCareerPages(t *testing.T) {
 		}
 
 		onPage := jobPostings(body, at)
-		links := roleLinks(body, at)
-		t.Logf("== %s %s: %d roles listed by their address, %d JobPostings on the page, %d role links", c.company,
-			at, len(listed), len(onPage), len(links))
+		// The old pattern's links (7a066e15); a link the current pattern also matches is one it still follows, the
+		// others came through the Vietnamese words only.
+		links := roleLinksWith(body, at, roleLinkVi)
+		t.Logf("== %s %s: %d roles listed by their address, %d JobPostings on the page, role links: old pattern %d, "+
+			"current %d", c.company, at, len(listed), len(onPage), len(links), len(roleLinks(body, at)))
 
-		var roles, wrong, roleNoVi, wrongNoVi, roleVi, wrongVi int
+		type tally struct{ links, rolePages, found, wrong int }
 
-		for _, link := range links[:min(len(links), DefaultResults)] {
-			u, _ := url.Parse(link)
-			viOnly := !roleLinkNoVi.MatchString(u.Path)
+		posted := map[string]int{}
+		read := func(link string) int {
+			if n, ok := posted[link]; ok {
+				return n
+			}
 
 			rb, rat, err := measureGet(ctx, link)
-			posted := 0
-
 			if err == nil {
-				posted = len(jobPostings(rb, rat))
+				posted[link] = len(jobPostings(rb, rat))
 			}
 
-			isRole := posted > 0
+			u, _ := url.Parse(link)
+			t.Logf("     %s listed=%v vi-only=%v ref-board-word=%v JobPostings=%d err=%v", link, listed[link],
+				!roleLink.MatchString(u.Path), jobsLinkWords.MatchString(u.Path), posted[link], err)
 
-			switch {
-			case isRole && viOnly:
-				roles++
-				roleVi++
-			case isRole:
-				roles++
-				roleNoVi++
-			case viOnly:
-				wrong++
-				wrongVi++
-			default:
-				wrong++
-				wrongNoVi++
-			}
-
-			t.Logf("     %s listed=%v vi-only=%v ref-board-word=%v JobPostings=%d err=%v", link, listed[link], viOnly,
-				jobsLinkWords.MatchString(u.Path), posted, err)
+			return posted[link]
 		}
 
-		t.Logf("   %s: followed %d links: %d role pages, %d wrong; through the Vietnamese words only: %d role pages, "+
-			"%d wrong; without them: %d role pages, %d wrong", c.company, min(len(links), DefaultResults), roles,
-			wrong, roleVi, wrongVi, roleNoVi, wrongNoVi)
+		follow := func(links []string) tally {
+			var x tally
+
+			for _, link := range links[:min(len(links), DefaultResults)] {
+				x.links++
+
+				switch {
+				case read(link) > 0:
+					x.found++
+				case listed[link]:
+					x.rolePages++
+				default:
+					x.wrong++
+				}
+			}
+
+			return x
+		}
+
+		old, current := follow(links), follow(roleLinks(body, at))
+
+		t.Logf("   %s: old pattern followed %d links: %d roles found (JobPosting), %d role pages without one, %d wrong; "+
+			"current pattern %d links: %d found, %d role pages, %d wrong", c.company, old.links, old.found,
+			old.rolePages, old.wrong, current.links, current.found, current.rolePages, current.wrong)
 	}
 }
