@@ -12662,18 +12662,18 @@ type ClientInterface interface {
 	// Corresponds with POST /inbox/{todo_id}/comments (the `CommentTodo` operationId).
 	CommentTodo(ctx context.Context, todoId TodoID, body CommentTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DoneTodoWithBody Close an open or doing to-do as done
+	// DoneTodoWithBody Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /inbox/{todo_id}/done (the `DoneTodo` operationId).
 	DoneTodoWithBody(ctx context.Context, todoId TodoID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -18328,9 +18328,9 @@ func (c *Client) CommentTodo(ctx context.Context, todoId TodoID, body CommentTod
 	return c.Client.Do(req)
 }
 
-// DoneTodoWithBody Close an open or doing to-do as done
+// DoneTodoWithBody Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18347,9 +18347,9 @@ func (c *Client) DoneTodoWithBody(ctx context.Context, todoId TodoID, contentTyp
 	return c.Client.Do(req)
 }
 
-// DoneTodo Close an open or doing to-do as done
+// DoneTodo Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39537,18 +39537,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /inbox/{todo_id}/comments (the `CommentTodo` operationId).
 	CommentTodoWithResponse(ctx context.Context, todoId TodoID, body CommentTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*CommentTodoResponse, error)
 
-	// DoneTodoWithBodyWithResponse Close an open or doing to-do as done
+	// DoneTodoWithBodyWithResponse Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /inbox/{todo_id}/done (the `DoneTodo` operationId).
 	DoneTodoWithBodyWithResponse(ctx context.Context, todoId TodoID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoneTodoResponse, error)
 
-	// DoneTodoWithResponse Close an open or doing to-do as done
+	// DoneTodoWithResponse Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60285,9 +60285,9 @@ func (c *ClientWithResponses) CommentTodoWithResponse(ctx context.Context, todoI
 	return ParseCommentTodoResponse(rsp)
 }
 
-// DoneTodoWithBodyWithResponse Close an open or doing to-do as done
+// DoneTodoWithBodyWithResponse Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60300,9 +60300,9 @@ func (c *ClientWithResponses) DoneTodoWithBodyWithResponse(ctx context.Context, 
 	return ParseDoneTodoResponse(rsp)
 }
 
-// DoneTodoWithResponse Close an open or doing to-do as done
+// DoneTodoWithResponse Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -74806,7 +74806,7 @@ type ServerInterface interface {
 	// CommentTodo Comment in a to-do's thread; the owner, or a Bot on its own items
 	// (POST /inbox/{todo_id}/comments)
 	CommentTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	// (POST /inbox/{todo_id}/done)
 	DoneTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
 	// DropTodo Close a proposed, open or doing to-do as dropped, with its reason
@@ -99834,7 +99834,7 @@ type StrictServerInterface interface {
 	// CommentTodo Comment in a to-do's thread; the owner, or a Bot on its own items
 	// (POST /inbox/{todo_id}/comments)
 	CommentTodo(ctx context.Context, request CommentTodoRequestObject) (CommentTodoResponseObject, error)
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	// (POST /inbox/{todo_id}/done)
 	DoneTodo(ctx context.Context, request DoneTodoRequestObject) (DoneTodoResponseObject, error)
 	// DropTodo Close a proposed, open or doing to-do as dropped, with its reason
