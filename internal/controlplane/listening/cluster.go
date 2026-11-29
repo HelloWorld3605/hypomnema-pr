@@ -10,10 +10,12 @@ import (
 // for both score and difference (MMR); it is tagged single-source when one source holds it all, thin-evidence when its
 // best score is weak (lib/cluster.py:337-346).
 const (
-	// clusterSimilarity is the similarity, with the topic's words taken out, at which an item joins a leader. It is
-	// where the Vietnamese test of cluster_test.go put it: last30days' 0.48 (0.42 for breaking news) joined none of
-	// thirteen same-story pairs of short Vietnamese posts, 0.20 joined twelve and no pair of different stories.
-	clusterSimilarity = 0.20
+	// clusterSimilarity is the similarity, with the topic's words taken out, at which an item joins a leader:
+	// last30days-skill-cn's (cluster.build_clusters, cluster.py:47, with dedupe.strip_query_terms). The 0.20 tuned
+	// on our own fixture was measured on six real Vietnamese searches (issue #1382, 2026-11-29): 30 of the 105 items
+	// it joined told another story than their cluster, against none of the 10 joined at 0.40; with the model's
+	// review the clusters came out alike at either.
+	clusterSimilarity = 0.40
 	// thinEvidence is the best score under which a cluster's evidence is thin (last30days _cluster_uncertainty: 55).
 	thinEvidence = 55
 	// representatives a cluster shows, and MMR's weight of score against difference (last30days

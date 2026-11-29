@@ -495,8 +495,9 @@ func biliRisk(status int, header http.Header, now time.Time) *SourceError {
 // the search page as Referer, the WBI-signed search with the window as pubtime_begin_s and pubtime_end_s, ordered by
 // rank then by clicks (the default depth's plan), and on a risk answer (HTTP 412, code -412 or -352) fresh cookies
 // and the legacy search (last30days-skill-cn bilibili.py:1-17, 73-162, 186-217). An answer of code 0 that holds only a
-// `v_voucher` is a risk check too, so a refusal: last30days-skill-cn reads it as no results (bilibili.py:119-127),
-// which the coverage rule of #1287 forbids (no reference handles it; research note §8).
+// `v_voucher` is a risk check too, so a refusal: last30days-skill-cn reads it as no results (bilibili.py:119-127).
+// No reference treats it as a block; without it a blocked search reads as a clean zero, which the partial-coverage
+// rule forbids (trend-opportunity-radar sampling-contract.md:56-58, a block is not a zero; owner, 2026-11-28).
 func bilibiliBackend(e Endpoints, client *http.Client) Backend {
 	host := hostOf(e.BilibiliURL)
 	visitor := &biliVisitor{}
