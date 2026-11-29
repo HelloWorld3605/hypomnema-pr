@@ -46,7 +46,7 @@ func TestTheAPIIDIsReadFromTheVault(t *testing.T) {
 				require.NoError(t, err)
 			case missing:
 				require.ErrorIs(t, err, ErrNoAPIID)
-				assert.Contains(t, err.Error(), "api_id is missing")
+				assert.Contains(t, err.Error(), "api_id or api_hash is missing")
 			default:
 				require.Error(t, err)
 				assert.NotErrorIs(t, err, ErrNoAPIID)
@@ -57,8 +57,12 @@ func TestTheAPIIDIsReadFromTheVault(t *testing.T) {
 
 type notConfigured struct{}
 
-func (notConfigured) Open(context.Context, string) (vault.Opened, error) {
-	return vault.Opened{}, vault.ErrNotConfigured
+func (notConfigured) OpenAll(context.Context, ...string) (map[string]vault.Opened, error) {
+	return nil, vault.ErrNotConfigured
+}
+
+func (notConfigured) PutAll(context.Context, ...vault.NewSecret) error {
+	return vault.ErrNotConfigured
 }
 
 // An account whose session is no longer kept opens needing a link, and one kept opens disconnected while the api_id
@@ -86,7 +90,7 @@ func TestAnAccountOpensWithoutConnectingWhenItCannot(t *testing.T) {
 	t.Cleanup(acc.Close)
 
 	assert.Equal(t, messaging.StatusDisconnected, acc.State().Status)
-	assert.Contains(t, acc.State().Reason, "api_id is missing")
+	assert.Contains(t, acc.State().Reason, "api_id or api_hash is missing")
 	assert.Equal(t, "+84912345678", acc.Name())
 
 	msgs, err := acc.Messages(t.Context(), messaging.Query{})

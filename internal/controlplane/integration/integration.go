@@ -253,7 +253,7 @@ func (s *Service) List(ctx context.Context) ([]Integration, error) {
 	for _, d := range s.defs {
 		in := Integration{Definition: d}
 
-		if !d.IsApp() {
+		if !d.IsApp() && d.ID != TelegramID {
 			client, err := s.store.IntegrationClientOf(ctx, d.ID)
 			if err != nil && !errors.Is(err, orchestration.ErrNotFound) {
 				return nil, err
@@ -311,7 +311,7 @@ func (s *Service) view(ctx context.Context, d Definition, c orchestration.Connec
 	return out
 }
 
-// SetClient keeps the OAuth client an Integration signs in with, replacing
+// SetClient keeps the client an Integration signs in with, replacing
 // the one it had. Connections made with the old client stop refreshing when
 // it is another client: they are signed in again. An app has no client: each
 // of its Connections is given its own app (issue #311).
@@ -319,6 +319,10 @@ func (s *Service) SetClient(ctx context.Context, integration, clientID, clientSe
 	d, err := s.definition(integration)
 	if err != nil {
 		return err
+	}
+
+	if d.ID == TelegramID {
+		return s.setDeviceClient(ctx, d, clientID, clientSecret)
 	}
 
 	if d.IsApp() {

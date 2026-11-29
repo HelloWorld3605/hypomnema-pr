@@ -3,8 +3,8 @@
 Hypomnema reads and writes the owner's personal Telegram as one more device of his account, a user client of
 Telegram's API, never a bot ([issue #1184](https://github.com/kl3inIT/hypomnema/issues/1184); how it works is in
 [ARCHITECTURE.md](../ARCHITECTURE.md), "Telegram"). A user client needs the owner's own `api_id` and `api_hash`, which
-only he can make, once, for his phone number. Until they are in the vault the Telegram card on the Integrations page
-says the `api_id` is missing and offers no link.
+only he can make, once, for his phone number. The Telegram card on **Settings › Integrations** says **Not set up**
+until both are available.
 
 Needs: a control plane of a release with #1184 and a vault key (`HYPOMNEMA_VAULT_KEYS`). Telegram watches accounts
 that log in with unofficial clients; the owner accepted that risk on his main account (2026-11-28). Hypomnema never
@@ -15,14 +15,14 @@ sends in bulk, sends only what he approved, and never marks a chat as read.
    app title and a short name of your choice (such as Hypomnema, `hypomnema`), platform Desktop. The page then shows
    the `api_id` (a number) and the `api_hash` (32 hexadecimal characters). There is one per phone number; if the page
    already shows them, use those. Never share them: they are as private as a password.
-2. **Put them in the vault.** On Hypomnema's **Settings › Vault** page, add two secrets: `telegram-api-id` with the
-   `api_id` as its value, and `telegram-api-hash` with the `api_hash`. From a terminal on the control plane's server
-   instead: `hypomnema secrets add telegram-api-id --from-file -` and `hypomnema secrets add telegram-api-hash
-   --from-file -`, typing each value and Ctrl-D. The Integrations page's Telegram card then says **Not linked**.
-3. **Link.** On **Settings › Integrations**, press **Link phone** on the Telegram card, keep the name `main`, and
-   press **Show the code**. On your phone, open Telegram › Settings › Devices › **Link Desktop Device** and scan the
-   code. If your account has a two-step password, the dialog then asks for it (with your hint); type it and press
-   **Continue**. If the code cannot be scanned, press **Use phone number** instead: type your number with its
+2. **Set up.** On **Settings › Integrations**, press **Set up** on the Telegram card, paste both values and
+   press **Save**. The vault keeps them together as the generic secrets `telegram-api-id` and `telegram-api-hash`.
+   Existing values entered in the Vault still work. Both values are write-only.
+3. **Link.** Saving opens the QR code for the default name `main`. If you already set up Telegram, press **Link phone**,
+   choose a name and press **Show the code**. On your phone, open Telegram › Settings › Devices › **Link Desktop Device**
+   and scan the code. If your account has a two-step password, the dialog asks for it and shows your hint.
+   Type the password and press **Continue**. If you cannot scan the QR code, press **Use phone number** and type your
+   number with its
    country code, then the code Telegram sends to your app, then the password if asked. A wrong code or password is
    asked again. The card then says **Linked**, and Telegram's list of devices shows "Hypomnema".
 4. **Give it to a Bot.** On the Bot's page, allow the Connection `telegram:main`. The Bot then has
@@ -41,5 +41,7 @@ sends in bulk, sends only what he approved, and never marks a chat as read.
    groups on, bots, accounts Telegram marks verified, support, scam or fake, and channels off by default, by
    Telegram's own flags only (a group's name never makes it a bot).
 
-To stop: **Disconnect** the account on the Integrations page, which ends the session at Telegram (it leaves the list
-of devices) and forgets what was kept. Changing the `api_id` later: replace both secrets and link again.
+To stop, press **Disconnect** on the Integrations page. It ends the session at Telegram and forgets what was kept.
+
+To change the credentials later, press **Replace credentials** on the Telegram card, enter both values, then link
+your account again. If you have several accounts, choose the label of the account to link and repeat for the others.

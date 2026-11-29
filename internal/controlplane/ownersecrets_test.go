@@ -15,6 +15,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
@@ -199,6 +200,30 @@ func TestTheOwnerReadsASecretsValue(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, reads, 1)
 	assert.Equal(t, "host", reads[0].TokenID, "a read on the host is recorded too")
+}
+
+func TestTelegramCredentialsAreWriteOnlyInTheVault(t *testing.T) {
+	t.Parallel()
+
+	a := newVaultAPI(t)
+
+	for name, value := range map[string]string{
+		telegram.APIIDSecret:   "12345678",
+		telegram.APIHashSecret: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	} {
+		status, _, raw, _ := a.call(a.owner, http.MethodPut, "/secrets/"+name, map[string]string{"value": value})
+		require.Equal(t, http.StatusOK, status)
+		assert.NotContains(t, raw, value)
+
+		status, _, raw, _ = a.call(a.owner, http.MethodGet, "/secrets/"+name+"/value", nil)
+		assert.Equal(t, http.StatusForbidden, status)
+		assert.NotContains(t, raw, value)
+
+		var out bytes.Buffer
+		err := Command(t.Context(), a.cfg, []string{"secrets", "show", name}, strings.NewReader(""), &out)
+		require.ErrorIs(t, err, orchestration.ErrForbidden)
+		assert.Empty(t, out.String())
+	}
 }
 
 // Scenario: pi's token asks for the vault. Every operation on a secret is

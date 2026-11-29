@@ -406,6 +406,10 @@ var (
 	_ messaging.Account     = (*Account)(nil)
 )
 
+func (d device) SetClient(ctx context.Context, id, secret string) error {
+	return d.s.setClient(ctx, id, secret)
+}
+
 func (d device) Ready(ctx context.Context) error { return d.s.Ready(ctx) }
 
 func (d device) Link(ctx context.Context) (<-chan messaging.LinkStep, error) { return d.s.Link(ctx) }

@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -21,13 +22,22 @@ const self = 42
 // fakeSecrets is the vault's secrets, by name; a missing one is not found, as the vault answers.
 type fakeSecrets map[string]string
 
-func (f fakeSecrets) Open(_ context.Context, name string) (vault.Opened, error) {
-	value, ok := f[name]
-	if !ok {
-		return vault.Opened{}, vault.ErrNotFound
+func (f fakeSecrets) OpenAll(_ context.Context, names ...string) (map[string]vault.Opened, error) {
+	out := make(map[string]vault.Opened, len(names))
+	for _, name := range names {
+		value, ok := f[name]
+		if !ok {
+			return nil, vault.ErrNotFound
+		}
+
+		out[name] = vault.Opened{Payload: vault.Payload{vault.KeyValue: value}}
 	}
 
-	return vault.Opened{Payload: vault.Payload{vault.KeyValue: value}}, nil
+	return out, nil
+}
+
+func (fakeSecrets) PutAll(context.Context, ...vault.NewSecret) error {
+	return errors.New("unexpected write to the test vault")
 }
 
 func openService(t *testing.T, path string, secrets Secrets) *Service {
