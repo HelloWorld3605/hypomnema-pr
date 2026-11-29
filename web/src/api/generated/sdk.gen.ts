@@ -1681,7 +1681,7 @@ export const setListeningOrder = <ThrowOnError extends boolean = true>(options: 
 /**
  * Test a social listening source now; only the owner
  *
- * Clears the source's rests and asks each of its backends the live test's search, one at a time per site, then answers the sources with what it found. It takes as long as the source takes to answer.
+ * Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API: midnight Pacific Time), and asks each of its backends the live test's search, one at a time per site: a backend still resting is reported as skipped, one without its API key is left out. Then it answers the sources with what it found. It takes as long as the source takes to answer.
  */
 export const testListeningSource = <ThrowOnError extends boolean = true>(options: Options<TestListeningSourceData, ThrowOnError>): RequestResult<TestListeningSourceResponses, TestListeningSourceErrors, ThrowOnError> => (options.client ?? client).post<TestListeningSourceResponses, TestListeningSourceErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

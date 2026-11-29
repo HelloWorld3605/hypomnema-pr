@@ -255,6 +255,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			return st
 		}
 
+		// The key it is asked with: a failure met with a key replaced meanwhile rests nothing (keys.go keyed).
+		key := s.keyGeneration(id)
 		res, err := b.Search(ctx, req)
 
 		// And again once it answered, before the stream is settled and the read kept: a source switched off during its
@@ -288,7 +290,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			// reddit_hydrate.py:467-492).
 			until := f.Until
 			if !f.pathRest {
-				until = s.rest(id, f)
+				until = s.restKeyed(id, key, f)
 			}
 
 			attempt.Result, attempt.Detail, attempt.transient = string(f.Code), f.Detail, f.transient
@@ -326,7 +328,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			// a block met after some output still keeps the next search away (review round 4 of PR #1321).
 			until := f.Until
 			if !f.pathRest {
-				until = s.rest(id, f)
+				until = s.restKeyed(id, key, f)
 			}
 
 			attempt.Result, attempt.Detail = string(f.Code), joinDetail(res.Detail, f.Detail)
@@ -361,7 +363,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 			until := f.Until
 			if f.restBackend {
-				until = s.rest(id, f)
+				until = s.restKeyed(id, key, f)
 			}
 
 			if !until.IsZero() {

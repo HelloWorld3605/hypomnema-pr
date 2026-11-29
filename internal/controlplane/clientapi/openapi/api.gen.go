@@ -12135,7 +12135,7 @@ type ClientInterface interface {
 
 	// TestListeningSource Test a social listening source now; only the owner
 	//
-	// Clears the source's rests and asks each of its backends the live test's search, one at a time per site, then answers the sources with what it found. It takes as long as the source takes to answer.
+	// Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API: midnight Pacific Time), and asks each of its backends the live test's search, one at a time per site: a backend still resting is reported as skipped, one without its API key is left out. Then it answers the sources with what it found. It takes as long as the source takes to answer.
 	//
 	// Corresponds with POST /gateway/listening/sources/{source}/test (the `TestListeningSource` operationId).
 	TestListeningSource(ctx context.Context, source string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -17197,7 +17197,7 @@ func (c *Client) CheckListeningSignIn(ctx context.Context, source string, body C
 
 // TestListeningSource Test a social listening source now; only the owner
 //
-// Clears the source's rests and asks each of its backends the live test's search, one at a time per site, then answers the sources with what it found. It takes as long as the source takes to answer.
+// Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API: midnight Pacific Time), and asks each of its backends the live test's search, one at a time per site: a backend still resting is reported as skipped, one without its API key is left out. Then it answers the sources with what it found. It takes as long as the source takes to answer.
 //
 // Corresponds with POST /gateway/listening/sources/{source}/test (the `TestListeningSource` operationId).
 func (c *Client) TestListeningSource(ctx context.Context, source string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -38763,7 +38763,7 @@ type ClientWithResponsesInterface interface {
 
 	// TestListeningSourceWithResponse Test a social listening source now; only the owner
 	//
-	// Clears the source's rests and asks each of its backends the live test's search, one at a time per site, then answers the sources with what it found. It takes as long as the source takes to answer.
+	// Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API: midnight Pacific Time), and asks each of its backends the live test's search, one at a time per site: a backend still resting is reported as skipped, one without its API key is left out. Then it answers the sources with what it found. It takes as long as the source takes to answer.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -58987,7 +58987,7 @@ func (c *ClientWithResponses) CheckListeningSignInWithResponse(ctx context.Conte
 
 // TestListeningSourceWithResponse Test a social listening source now; only the owner
 //
-// Clears the source's rests and asks each of its backends the live test's search, one at a time per site, then answers the sources with what it found. It takes as long as the source takes to answer.
+// Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API: midnight Pacific Time), and asks each of its backends the live test's search, one at a time per site: a backend still resting is reported as skipped, one without its API key is left out. Then it answers the sources with what it found. It takes as long as the source takes to answer.
 //
 // Returns a wrapper object for the known response body format(s).
 //

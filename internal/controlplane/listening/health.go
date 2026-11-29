@@ -491,7 +491,8 @@ func (s *Service) kept(ctx context.Context, now time.Time) keptState {
 
 // Test reads a source with its live test, each of its backends asked in turn (Agent-Reach run_checks,
 // runtime/manage.py:143-208), and keeps what it found; again clears its rests first, the owner asking to try it now
-// (doctor.py:2945-2950). It passes when one backend reads an item (manage.py:181-185).
+// (doctor.py:2945-2950), all but a spent daily quota's, which lasts until its reset (clearRests). A backend still
+// resting is reported as skipped, one without its key is left out. It passes when one backend reads an item (manage.py:181-185).
 func (s *Service) Test(ctx context.Context, source string, web WebSearch, again bool) error {
 	platforms, on, err := s.live(ctx)
 	if err != nil {

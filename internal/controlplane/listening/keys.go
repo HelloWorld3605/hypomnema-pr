@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
@@ -37,11 +38,17 @@ func (s *Service) openKey(ctx context.Context, secret string) (string, error) {
 	return key, nil
 }
 
-// hasKey says whether the vault holds the backend's key and can open it.
+// hasKey says whether the vault holds the backend's key and can open it, from the secret's metadata alone: the key
+// is not opened, decrypted, to show the page or to choose the backends, only for a call (openKey; review round 1 of
+// PR #1385).
 func (s *Service) hasKey(ctx context.Context, k *APIKey) bool {
-	_, err := s.openKey(ctx, k.Secret)
+	if s.acc.secrets == nil {
+		return false
+	}
 
-	return err == nil
+	info, err := s.acc.secrets.Get(ctx, k.Secret)
+
+	return err == nil && !info.KeyMissing && info.Kind == vault.KindGeneric
 }
 
 // SetKey keeps a key for a source's keyed backend in the vault, in place of the one before, and ends the backend's
@@ -86,7 +93,28 @@ func (s *Service) SetKey(ctx context.Context, source, backend, key string) error
 
 	s.mu.Lock()
 	delete(s.resting, source+"/"+backend)
+	s.keys[source+"/"+backend]++
 	s.mu.Unlock()
 
 	return nil
+}
+
+// keyGeneration is how many keys were saved for a backend: what a call is asked with.
+func (s *Service) keyGeneration(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.keys[id]
+}
+
+// restKeyed rests a backend after a failure, unless the owner saved another key since the call began: a spent quota
+// or a refusal answered to the old key is not the new key's (review round 1 of PR #1385). Inference (finding-level):
+// no reference keys a rest by the key; the web search rests each key apart ("A key that is rate limited, refused or
+// out of credits rests on its own", web-search-screen.tsx), which this matches.
+func (s *Service) restKeyed(id string, key int, f *SourceError) time.Time {
+	if s.keyGeneration(id) != key {
+		return time.Time{}
+	}
+
+	return s.rest(id, f)
 }

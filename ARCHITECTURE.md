@@ -5310,14 +5310,16 @@ writes no prose (last30days SKILL.md LAW 7).
   - `youtube` (`data_api`, `youtube_api.go`, issue #1293): first, the YouTube Data API v3 with the owner's key,
     the vault's generic secret `youtube-data-api`, opened at each call and sent in the `X-goog-api-key` header,
     never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
-    checks a key when it is saved (`Backend.Key`, `keys.go`). One `search.list` a stream (videos, by relevance, 8,
-    the window as `publishedAfter` and `publishedBefore`), one `videos.list` for every video's statistics and whole
-    description, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
+    checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
+    metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing. One `search.list` a stream (videos, by relevance, 8,
+    the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
+    `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
     the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
     OAuth. Google's reason decides the code: `quotaExceeded` is `limit_reached` until the next midnight Pacific Time,
     a rate limit `rate_limited`, a key not valid or not allowed `refused` with "replace it". Its host is its own
     (`googleapis.com/youtube`), so a spent quota still leaves yt-dlp asked. Google's quota page (read 2026-11-29):
-    `search.list` has its own bucket of 100 calls a day, 1 each; the other methods 1 unit each from 10,000 a day.
+    `search.list` (and `videos.insert`) has its own bucket of 100 calls a day, 1 each; the other methods draw from
+    10,000 units a day at their own costs, `videos.list` and `commentThreads.list` 1 each.
     The Social listening page shows only whether the key is kept and takes a new one in its place
     (`PUT /gateway/listening/sources/{source}/backends/{backend}/key`), which ends the backend's rest.
   - `youtube` (`yt_dlp`, `youtube.go`), the fallback: yt-dlp on the control plane's PATH (`broken` when it is missing), no config
@@ -5530,6 +5532,8 @@ writes no prose (last30days SKILL.md LAW 7).
   passed and the latest fails, whatever the time between (Agent-Reach `regressed()`), a link to the Settings page of
   its accounts for a source that has one, and its switch. An off source keeps its last values. A broken card wears postiz's "!" and
   a press anywhere on it tests the source again; "Test again" does the same on a card read in part or not for a day.
+  A test clears the source's rests, all but a spent daily quota's (it lasts until its reset), and asks each backend
+  in turn, one still resting reported as skipped and one without its API key left out.
 - The owner's switches and backend orders are kept in `listening_sources.off` and `listening_backends.position`; a
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search

@@ -92,6 +92,10 @@ function KeyDialog({
     validators: { onSubmit: keySchema },
     onSubmit: async ({ value }) => {
       await save.mutateAsync(value.key.trim())
+      // Closing from here skips onOpenChange's reset: the field is emptied now, so Replace key never opens on the
+      // key just saved (review round 1 of PR #1385).
+      form.reset()
+      save.reset()
       setOpen(false)
     },
   })

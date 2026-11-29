@@ -84,19 +84,33 @@ func (s *Service) own(id, source string) {
 	s.pathOwner[id] = source
 }
 
-// clearRests ends a source's rests, its backends' and the paths its searches rested: the owner asks to try it now.
+// clearRests ends a source's rests, its backends' and the paths its searches rested: the owner asks to try it now. A
+// spent daily quota's rest is kept: the quota comes back only at its reset, and every call before it is refused and
+// still counted (Google's quota page: "All API requests, including invalid requests, incur a quota cost"; review
+// round 1 of PR #1385), as a site's stop is never shortened (rest).
 func (s *Service) clearRests(p Platform) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	end := func(id string) {
+		if r, ok := s.resting[id]; ok && r.Code == CodeLimitReached && s.now().Before(r.Until) {
+			return
+		}
+
+		delete(s.resting, id)
+	}
+
 	for _, b := range p.Backends {
-		delete(s.resting, p.Name+"/"+b.Name)
+		end(p.Name + "/" + b.Name)
 	}
 
 	for id, source := range s.pathOwner {
 		if source == p.Name {
-			delete(s.resting, id)
-			delete(s.pathOwner, id)
+			end(id)
+
+			if _, kept := s.resting[id]; !kept {
+				delete(s.pathOwner, id)
+			}
 		}
 	}
 }

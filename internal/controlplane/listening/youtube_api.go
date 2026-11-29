@@ -24,9 +24,9 @@ import (
 // 2026-11-29).
 //
 // Quota, from Google's official pages read on 2026-11-29 (developers.google.com/youtube/v3/determine_quota_cost and
-// getting-started#quota): search.list has its own bucket of 100 calls a day, each call costing 1; videos.list and
-// commentThreads.list cost 1 unit each from 10,000 units a day; every request, an invalid one too, costs at least 1;
-// the quotas reset at midnight Pacific Time. A stream thus spends 1 search call and at most 1+youtubeCommented units:
+// getting-started#quota): search.list and videos.insert each have their own bucket of 100 calls a day, each call
+// costing 1; every other method draws from 10,000 units a day at its own cost, videos.list and commentThreads.list 1
+// unit each; every request, an invalid one too, costs at least 1; the quotas reset at midnight Pacific Time. A stream thus spends 1 search call and at most 1+youtubeCommented units:
 // the search bucket is the limit, about 100 YouTube streams a day, the daily live test among them. No paid quota and
 // no billing are used (owner, 2026-11-29); a spent quota is limit_reached until that midnight.
 
@@ -82,19 +82,20 @@ func youtubeAPIBackend(e Endpoints, client *http.Client) Backend {
 			}
 
 			var (
-				notes  []string
-				failed *SourceError
+				notes []string
+				// failed is a part not read: the read is partial, never ok (review round 1 of PR #1385); blocked, a
+				// spent quota or a refusal, stops this search's other calls and rests the backend.
+				failed  *SourceError
+				blocked bool
 			)
 
-			// The statistics and full descriptions: enrichment, the search's snippets kept when it fails.
+			// The statistics and full descriptions, the search's snippets kept when they are not read; without
+			// them the most watched cannot be told apart, so the read is partial (Result.Failed).
 			if err := api.details(ctx, videos); err != nil {
 				f := AsFailure(err)
-				notes = append(notes, "statistics not read: "+f.Error())
-
-				if stopsHost(f.Code) {
-					failed = &SourceError{Code: f.Code, Detail: "the videos' statistics: " + f.Detail, Until: f.Until,
-						restBackend: true}
-				}
+				blocked = stopsHost(f.Code)
+				failed = &SourceError{Code: f.Code, Detail: "the videos' statistics: " + f.Detail, Until: f.Until,
+					restBackend: blocked}
 			}
 
 			items := make([]Item, 0, len(videos))
@@ -115,7 +116,7 @@ func youtubeAPIBackend(e Endpoints, client *http.Client) Backend {
 			for i, v := range items {
 				out = append(out, v)
 
-				if i >= youtubeCommented || failed != nil || !inDays(v.PublishedAt, r.From, r.To) {
+				if i >= youtubeCommented || blocked || !inDays(v.PublishedAt, r.From, r.To) {
 					continue
 				}
 
@@ -127,8 +128,9 @@ func youtubeAPIBackend(e Endpoints, client *http.Client) Backend {
 					// A spent quota or a refusal stops this search's other calls and rests the backend, its videos
 					// kept (radar collection-pacing-contract.md:12, as the yt-dlp backend's block, youtube.go).
 					if stopsHost(f.Code) {
-						failed = &SourceError{Code: f.Code, Detail: "the comments: " + f.Detail, Until: f.Until,
-							restBackend: true}
+						blocked = true
+						failed = worse(failed, &SourceError{Code: f.Code, Detail: "the comments: " + f.Detail,
+							Until: f.Until, restBackend: true})
 					}
 
 					continue
@@ -258,7 +260,9 @@ func (a youtubeAPI) details(ctx context.Context, videos []apiVideo) error {
 		} `json:"items"`
 	}
 
-	q := url.Values{"part": {"snippet,statistics"}, "id": {strings.Join(ids, ",")}, "maxResults": {strconv.Itoa(len(ids))}}
+	// No maxResults: Google's videos.list does not support it with id (videos/list reference, read 2026-11-29; review
+	// round 1 of PR #1385); the ids, at most youtubeVideos, are under its 50.
+	q := url.Values{"part": {"snippet,statistics"}, "id": {strings.Join(ids, ",")}}
 	if err := a.get(ctx, "videos", q, &page, nil); err != nil {
 		return err
 	}

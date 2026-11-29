@@ -133,10 +133,12 @@ type AccountBrowser interface {
 	DisposeContext(ctx context.Context, key string)
 }
 
-// Secrets is the vault, where an account's cookie jar is kept.
+// Secrets is the vault, where an account's cookie jar and a backend's API key are kept.
 type Secrets interface {
 	Create(ctx context.Context, n vault.NewSecret) (vault.Secret, error)
 	Open(ctx context.Context, name string) (vault.Opened, error)
+	// Get describes a secret without opening it: whether a key is kept, for the page (keys.go).
+	Get(ctx context.Context, name string) (vault.Secret, error)
 	Rotate(ctx context.Context, name string, p vault.Payload) (vault.Secret, error)
 	Delete(ctx context.Context, name string) error
 }
