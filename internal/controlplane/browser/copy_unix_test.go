@@ -39,15 +39,16 @@ type copyChrome struct {
 	copied   map[string]string
 	focused  string
 	worlds   map[int]string
-	// board is Chrome's clipboard, which every tab shares; served says DevTools served the reader page.
+	// board is Chrome's clipboard, which every tab shares; served is closed once DevTools served the reader page.
 	board  string
-	served bool
+	served chan struct{}
 }
 
 func newCopyChrome(target string) *copyChrome {
 	c := &copyChrome{
-		fakeChrome: &fakeChrome{}, target: target,
+		fakeChrome: &fakeChrome{push: make(chan string, 8)}, target: target,
 		selected: map[string]string{}, copied: map[string]string{}, focused: "main", worlds: map[int]string{},
+		served: make(chan struct{}),
 	}
 	c.withParams = c.answer
 
@@ -66,16 +67,33 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 	case method == "Target.attachToTarget":
 		return `{"sessionId":"reader-1"}`, nil
 	case method == "Page.navigate" && session == "reader-1":
-		return `{}`, []string{`{"method":"Fetch.requestPaused","sessionId":"reader-1","params":{"requestId":"r-1"}}`}
+		// As Chrome, the navigation is answered once it committed: after its request was served (review of PR #1387).
+		c.state.Unlock()
+		c.push <- `{"method":"Fetch.requestPaused","sessionId":"reader-1","params":{"requestId":"r-1"}}`
+
+		select {
+		case <-c.served:
+		case <-time.After(5 * time.Second):
+		}
+
+		c.state.Lock()
+
+		return `{}`, nil
 	case method == "Fetch.fulfillRequest" && session == "reader-1":
 		// DevTools takes a while to serve the page (review of PR #1387: CI read it before it was served).
 		c.state.Unlock()
 		time.Sleep(100 * time.Millisecond)
 		c.state.Lock()
 
-		c.served = true
+		select {
+		case <-c.served:
+		default:
+			close(c.served)
+		}
 	case method == "Runtime.evaluate" && session == "reader-1":
-		if !c.served {
+		select {
+		case <-c.served:
+		default:
 			return `{"result":{"type":"object"},"exceptionDetails":{"text":"no page"}}`, nil
 		}
 
