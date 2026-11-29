@@ -31,7 +31,7 @@ const (
 // top-comment slot, and _ENGAGEMENT_LOG_REFERENCE, lib/signals.py:197-454; trend-opportunity-radar
 // engagement-weight-registry.json: weights hold within a platform only). YouTube's counts run on a view scale from a
 // floor (_VIEW_ENGAGEMENT_SOURCES). A source not listed has no score: the web's counts are not readers', and arXiv,
-// Techmeme, careers pages and the forums have none (_NO_ENGAGEMENT_SCORE_SOURCES); an app store's are a rating and
+// Techmeme and careers pages have none (_NO_ENGAGEMENT_SCORE_SOURCES); an app store's are a rating and
 // thumbs, which no reference scores.
 var engagementWeights = map[string]struct {
 	fields    []weighted
@@ -69,7 +69,7 @@ var commentReference = map[string]float64{
 }
 
 // sourceQualities are last30days' (signals.SOURCE_QUALITY, lib/signals.py:14-41); a source not listed is 0.6, its
-// default (the web and Reddit, the app stores, GitHub, careers pages and the forums).
+// default (the web and Reddit, the app stores, GitHub and careers pages).
 var sourceQualities = map[string]float64{
 	SourceHackerNews: 0.8, SourceDevTo: 0.78, SourceYouTube: 0.85, SourceArxiv: 0.9, SourceTechmeme: 0.85,
 	SourceBluesky: 0.66, SourceCareers: 0.72, SourceX: 0.68, SourceTikTok: 0.58,

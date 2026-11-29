@@ -70,7 +70,7 @@ func careersBackend(pages *http.Client) Backend {
 				return Result{}, Fail(CodeNotFound, "the web search found no careers page for %q", r.Query)
 			}
 
-			a, err := readPage(ctx, pages, r, page, nil)
+			a, err := readPage(ctx, pages, r, page)
 			if err != nil {
 				return Result{}, err
 			}
@@ -85,7 +85,7 @@ func careersBackend(pages *http.Client) Backend {
 				read := 0
 
 				for _, link := range links[:min(len(links), r.Limit)] {
-					role, err := readPage(ctx, pages, r, link, nil)
+					role, err := readPage(ctx, pages, r, link)
 					if err != nil {
 						// A role page not read makes the read partial, its code kept (last30days doctor.py:128-161);
 						// after a refusal or a rate limit its site rests and the other roles are not asked.
@@ -133,26 +133,14 @@ func containsAny(s string, words []string) bool {
 	return false
 }
 
-// errDisallowed is a page its site's robots.txt or content signals do not let this control plane read.
-var errDisallowed = errors.New("its robots.txt or content signals do not allow reading it")
-
 // readPage reads a page of a host a web search named, in its turn at that host, through the page client, which dials
-// public addresses only. Its redirects are followed one hop at a time, each checked by allowed first when given (a
-// forum's robots.txt), and each read rests its host's pages after a refusal or a rate limit, so the next search sends
-// nothing there until the rest ends, Retry-After included (the core's rests, rest.go; review round 1 of PR #1321).
-func readPage(ctx context.Context, client *http.Client, r Request, address string,
-	allowed func(u *url.URL) error,
-) (answer, error) {
+// public addresses only. Its redirects are followed one hop at a time, and each read rests its host's pages after a
+// refusal or a rate limit, so the next search sends nothing there until the rest ends, Retry-After included (the
+// core's rests, rest.go; review round 1 of PR #1321).
+func readPage(ctx context.Context, client *http.Client, r Request, address string) (answer, error) {
 	for hop := 0; hop <= maxRedirects; hop++ {
-		u, err := url.Parse(address)
-		if err != nil {
+		if _, err := url.Parse(address); err != nil {
 			return answer{}, Fail(CodeBroken, "%s", err.Error())
-		}
-
-		if allowed != nil {
-			if err := allowed(u); err != nil {
-				return answer{}, err
-			}
 		}
 
 		host := hostOf(address)

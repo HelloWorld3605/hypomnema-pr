@@ -2,7 +2,6 @@ package listening_test
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -20,8 +19,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
-// The sources of issue #1289 that read more than an API: YouTube through yt-dlp, a company's careers page, and the
-// Vietnamese forums through the web search and a read of the thread.
+// The sources of issue #1289 that read more than an API: YouTube through yt-dlp and a company's careers page. The
+// Vietnamese forums of #1289 are read through the web source since issue #1373.
 
 // ytdlp is a yt-dlp that answers from fixtures and records how it was run.
 type ytdlp struct {
@@ -276,91 +275,4 @@ func TestCareersReadsTheCompanysOwnPage(t *testing.T) {
 	require.NotNil(t, be.PublishedAt)
 	assert.Equal(t, "2026-11-22", be.PublishedAt.Format(time.DateOnly))
 	assert.Equal(t, "Hà Nội, VN — Phát triển dịch vụ Go xử lý giao dịch ETC hàng triệu lượt mỗi ngày", be.Text)
-}
-
-// Design row "Forums": a web search `site:<forum> <query>`, then the thread read only where its robots.txt lets this
-// control plane read it (RFC 9309, the group naming `hypomnema` before `*`) and its content signals allow an AI's
-// input: voz.vn reserves its content to reference use, so it gets the search's excerpt and link only (research note
-// §2), and so does a forum whose robots.txt refuses the thread.
-func TestForumsReadOnlyTheThreadsTheyAllow(t *testing.T) {
-	t.Parallel()
-
-	thread := `<html><head><meta property="og:title" content="Nổ sập nhà ở phố Nguyễn Văn Tuyết">` +
-		`<meta property="og:description" content="VETC trừ tiền 2 lần, ai bị giống không?"></head>` +
-		`<body><article data-author="Kacee"><time datetime="2026-11-24T08:57:50+0700">24/11</time></article>` +
-		`</body></html>`
-
-	forum := func(robots string) (*site, string) {
-		return startSite(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/robots.txt" {
-				w.Header().Set("Content-Type", "text/plain")
-				_, _ = io.WriteString(w, robots)
-
-				return
-			}
-
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = io.WriteString(w, thread)
-		})
-	}
-
-	voz, vozURL := forum("User-agent: *\nContent-Signal: search=yes,ai-train=no,use=reference\nAllow: /\n")
-	tinhte, tinhteURL := forum("User-agent: *\nAllow: /\n\nUser-agent: hypomnema\nDisallow: /thread/\n")
-	otofun, otofunURL := forum("User-agent: *\nDisallow: /account/\nAllow: /\n")
-
-	threads := map[string]string{
-		"voz.vn": vozURL + "/t/vetc-tru-tien.1283658/page-2", "tinhte.vn": tinhteURL + "/thread/vetc.4196450/",
-		"otofun.net.vn": otofunURL + "/threads/vetc-tru-tien.1971431/",
-	}
-
-	web := func(_ context.Context, query string, _ int) (websearch.Answer, error) {
-		site, q, _ := strings.Cut(strings.TrimPrefix(query, "site:"), " ")
-		if q != "VETC" {
-			return websearch.Answer{}, fmt.Errorf("asked %q", query)
-		}
-
-		return websearch.Answer{Provider: "duckduckgo", Results: []websearch.Result{
-			{Title: "VETC trừ tiền | " + site, URL: threads[site], Snippet: "VETC trừ tiền 2 lần ở " + site},
-			{Title: "Forum home", URL: strings.Split(threads[site], "/t")[0] + "/forums/"},
-		}}, nil
-	}
-
-	s := keyless(newClock(), listening.Endpoints{ForumURLs: map[string]string{
-		listening.SourceVoz: vozURL, listening.SourceTinhte: tinhteURL, listening.SourceOtofun: otofunURL,
-	}})
-	a, err := s.Search(t.Context(), plan([]string{listening.SourceVoz, listening.SourceTinhte, listening.SourceOtofun},
-		"VETC"), listening.Caller{Web: web})
-	require.NoError(t, err)
-
-	paths := func(s *site) []string {
-		var out []string
-		for _, r := range s.Requests() {
-			out = append(out, r.URL.Path)
-		}
-
-		return out
-	}
-
-	assert.Equal(t, []string{"/robots.txt"}, paths(voz))
-	assert.Equal(t, []string{"/robots.txt"}, paths(tinhte))
-	assert.Equal(t, []string{"/robots.txt", "/threads/vetc-tru-tien.1971431/"}, paths(otofun))
-
-	bySource := map[string]listening.Item{}
-	for _, it := range a.Items {
-		bySource[it.Source] = it
-	}
-
-	require.Len(t, bySource, 3)
-	assert.Equal(t, "VETC trừ tiền 2 lần ở voz.vn", bySource["voz"].Text)
-	assert.Equal(t, vozURL+"/t/vetc-tru-tien.1283658/", bySource["voz"].URL, "the thread, not its page")
-	assert.Contains(t, coverageOf(t, a, listening.SourceVoz).Streams[0].Tried[0].Detail, "excerpt")
-
-	o := bySource["otofun"]
-	assert.Equal(t, "Nổ sập nhà ở phố Nguyễn Văn Tuyết", o.Title)
-	assert.Equal(t, "VETC trừ tiền 2 lần, ai bị giống không?", o.Text)
-	assert.Equal(t, "Kacee", o.Author)
-	assert.Equal(t, "otofun.net.vn", o.Container)
-	require.NotNil(t, o.PublishedAt)
-	assert.Equal(t, time.Date(2026, 11, 24, 1, 57, 50, 0, time.UTC), *o.PublishedAt)
-
 }

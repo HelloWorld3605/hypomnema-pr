@@ -112,9 +112,13 @@ func MuseSources(m Muse, client *http.Client) []Platform {
 
 	for _, site := range museSites {
 		reader := &museReader{muse: m, client: client, site: site}
-		out = append(out, Platform{Name: site.source, Backends: []Backend{{
-			Name: BackendMuse, Host: museHost, Probe: reader.probe, Search: reader.search,
-		}}})
+		out = append(out, Platform{
+			Name: site.source, Backends: []Backend{{
+				Name: BackendMuse, Host: museHost, Probe: reader.probe, Search: reader.search,
+			}},
+			Adds: site.name + " posts your Muse names, each with " + site.where + ", kept only when its own page " +
+				"bears out its quote.",
+		})
 	}
 
 	return out

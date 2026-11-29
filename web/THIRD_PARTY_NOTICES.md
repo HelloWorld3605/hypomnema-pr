@@ -74,6 +74,14 @@ Each adapted file names its source.
   Foundation.
 - Zalo's mark there is the path of Simple Icons (https://github.com/simple-icons/simple-icons, icons/zalo.svg,
   13.21.0), CC0 1.0. Zalo and its logo belong to VNG Corporation.
+- The marks of social listening's sources there (Reddit, YouTube, Google Play, App Store, Y Combinator for Hacker
+  News, arXiv, DEV, Bluesky, Bilibili, X, TikTok, Facebook, Instagram, Threads, Zhihu, Weibo and Xiaohongshu) are
+  the paths of Simple Icons (https://github.com/simple-icons/simple-icons, icons/reddit.svg, youtube.svg,
+  googleplay.svg, appstore.svg, ycombinator.svg, arxiv.svg, devdotto.svg, bluesky.svg, bilibili.svg, x.svg,
+  tiktok.svg, facebook.svg, instagram.svg, threads.svg, zhihu.svg, sinaweibo.svg and xiaohongshu.svg of
+  simple-icons 16.39.0), CC0 1.0; none has a licence of its own in Simple Icons' data. Each mark belongs to its
+  brand, and is used as its brand guidelines, where Simple Icons links them, allow: an unaltered mark beside the
+  brand's name.
 - The grid of chats (`src/features/workbench`) is adapted from Omnigent's grid of sessions
   (https://github.com/omnigent-ai/omnigent, web/src/grid/gridLayout.ts, GridDropTargets.tsx, GridSessionPane.tsx,
   GridSessionsContext.tsx), Apache License 2.0. Where a dropped tab lands in a pane (`dropZone` in

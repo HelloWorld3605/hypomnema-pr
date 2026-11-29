@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -38,9 +39,6 @@ const (
 	SourceToutiao    = "toutiao"
 	SourceBilibili   = "bilibili"
 	SourceCareers    = "careers"
-	SourceVoz        = "voz"
-	SourceTinhte     = "tinhte"
-	SourceOtofun     = "otofun"
 
 	BackendWebSearch  = "web_search"
 	BackendRedditJSON = "reddit_json"
@@ -57,7 +55,6 @@ const (
 	BackendToutiao    = "so_search"
 	BackendBilibili   = "visitor_search"
 	BackendCareers    = "careers_page"
-	BackendWebThread  = "web_thread"
 )
 
 const (
@@ -105,10 +102,7 @@ type Endpoints struct {
 	ToutiaoURL    string
 	ToutiaoHotURL string
 	BilibiliURL   string
-	// ForumURLs put a forum source's threads at another address than its site's (tests); the web search still
-	// asks for the site's.
-	ForumURLs map[string]string
-	// Pages is the client a page on a host the web search named is read with (a careers page, a forum thread): the
+	// Pages is the client a page on a host the web search named is read with (a careers page): the
 	// web fetch's, which dials only public addresses (websearch.PageClient); nil: the sources' client.
 	Pages *http.Client
 	// YtDlp runs yt-dlp; nil: the yt-dlp on the control plane's PATH.
@@ -161,33 +155,93 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 			Read: redditRead(e, client), LiveQuery: "VETC Vietnam",
 			Adds: "Reddit threads with their subreddit, author, date, score and number of comments.",
 		},
-		{Name: SourceYouTube, Backends: []Backend{youtubeBackend(e.YtDlp)}, LiveQuery: "VETC"},
-		{Name: SourceGooglePlay, Backends: []Backend{playBackend(e, client)}, LiveQuery: "VETC"},
-		{Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "VETC"},
-		{Name: SourceHackerNews, Backends: []Backend{hackerNewsBackend(e, client)}, LiveQuery: "Vietnam"},
-		{Name: SourceGitHub, Backends: []Backend{gitHubBackend(e, client)}, LiveQuery: "Vietnamese"},
-		{Name: SourceArxiv, Backends: []Backend{arxivBackend(e, client)}, LiveQuery: "Vietnamese"},
-		{Name: SourceTechmeme, Backends: []Backend{techmemeBackend(e, client)}, LiveQuery: "Vietnam"},
-		{Name: SourceDevTo, Backends: []Backend{devToBackend(e, client)}, LiveQuery: "vietnam"},
-		{Name: SourceBluesky, Backends: []Backend{blueskyBackend(e, client)}, LiveQuery: "Vietnam"},
-		{Name: SourceToutiao, Backends: []Backend{toutiaoBackend(e, client)}, LiveQuery: "越南"},
-		{Name: SourceBilibili, Backends: []Backend{bilibiliBackend(e, client)}, LiveQuery: "越南"},
-		{Name: SourceCareers, Backends: []Backend{careersBackend(pages)}, LiveQuery: "Cốc Cốc"},
-	}
-
-	robots := newRobots(pages)
-	for _, f := range forums {
-		out = append(out, Platform{
-			Name: f.source, Backends: []Backend{forumBackend(f, e.ForumURLs[f.source], pages, robots)}, LiveQuery: "VETC",
-		})
+		// What each source adds, as Reddit's says it above (issue #1373).
+		{
+			Name: SourceYouTube, Backends: []Backend{youtubeBackend(e.YtDlp)}, LiveQuery: "VETC",
+			Adds: "YouTube videos with their views, likes and comments, what each video says from its captions, and " +
+				"the top comments of the most watched.",
+		},
+		{
+			Name: SourceGooglePlay, Backends: []Backend{playBackend(e, client)}, LiveQuery: "VETC",
+			Adds: "An app's newest Google Play reviews in Vietnam, each with its rating and date; a subquery names " +
+				"the app.",
+		},
+		{
+			Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "VETC",
+			Adds: "An app's newest App Store reviews in Vietnam, each with its rating and date; a subquery names the " +
+				"app.",
+		},
+		{
+			Name: SourceHackerNews, Backends: []Backend{hackerNewsBackend(e, client)}, LiveQuery: "Vietnam",
+			Adds: "Hacker News stories and comments with their points and number of comments.",
+		},
+		{
+			Name: SourceGitHub, Backends: []Backend{gitHubBackend(e, client)}, LiveQuery: "Vietnamese",
+			Adds: "GitHub issues and pull requests that name the topic, with their reactions and comments.",
+		},
+		{
+			Name: SourceArxiv, Backends: []Backend{arxivBackend(e, client)}, LiveQuery: "Vietnamese",
+			Adds: "arXiv papers about the topic, with their authors and abstracts.",
+		},
+		{
+			Name: SourceTechmeme, Backends: []Backend{techmemeBackend(e, client)}, LiveQuery: "Vietnam",
+			Adds: "Tech news headlines Techmeme picked, each with its site and date.",
+		},
+		{
+			Name: SourceDevTo, Backends: []Backend{devToBackend(e, client)}, LiveQuery: "vietnam",
+			Adds: "Developers' articles on DEV about the topic, with their reactions and comments.",
+		},
+		{
+			Name: SourceBluesky, Backends: []Backend{blueskyBackend(e, client)}, LiveQuery: "Vietnam",
+			Adds: "Bluesky posts with their author, date, likes, reposts and replies.",
+		},
+		{
+			Name: SourceToutiao, Backends: []Backend{toutiaoBackend(e, client)}, LiveQuery: "越南",
+			Adds: "Toutiao's Chinese news and posts with their reads, comments and likes, and its hot board's " +
+				"entries on the topic; off unless a plan pins it.",
+		},
+		{
+			Name: SourceBilibili, Backends: []Backend{bilibiliBackend(e, client)}, LiveQuery: "越南",
+			Adds: "Bilibili videos with their views, likes, comments and danmaku counts.",
+		},
+		{
+			Name: SourceCareers, Backends: []Backend{careersBackend(pages)}, LiveQuery: "Cốc Cốc",
+			Adds: "The roles on a company's own careers page, each marked when it is out of character for the company; " +
+				"a subquery names the company.",
+		},
 	}
 
 	return out
 }
 
+// referenceOnly are the sites whose pages are never read in full, only the search's excerpt and link kept: voz.vn's
+// robots.txt says `use=reference` (read 2026-11-28). No reference; the owner decided it on 2026-11-29 (issue #1373).
+var referenceOnly = []string{"voz.vn"}
+
+// reservedPage says an address is on a site of referenceOnly, or on one of its subdomains.
+func reservedPage(address string) (string, bool) {
+	host := hostOf(address)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+
+	for _, site := range referenceOnly {
+		if host == site || strings.HasSuffix(host, "."+site) {
+			return site, true
+		}
+	}
+
+	return "", false
+}
+
 // readWebPage reads a web item's page through the web fetch, one page at a time per site, webGap apart (pace.go), with
-// the date its metadata gives.
+// the date its metadata gives; a page of a referenceOnly site is never asked.
 func readWebPage(ctx context.Context, r Request, it Item) (Document, error) {
+	if site, ok := reservedPage(it.URL); ok {
+		return Document{}, Fail(CodeRefused, "%s reserves its pages to reference use: its excerpt and link are kept",
+			site)
+	}
+
 	if r.Fetch == nil {
 		return Document{}, Fail(CodeBroken, "this control plane has no web fetch")
 	}
