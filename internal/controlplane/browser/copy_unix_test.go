@@ -433,10 +433,19 @@ func TestAPagesCopyButtonGivesTheOwnerWhatItCopied(t *testing.T) {
 	chrome.write("later")
 	quiet(t, mine)
 
-	// A text over the limit is cut to it.
-	clickIn(t, mine, st)
+	// A text over the limit is cut to it by the read a click gives from. Read
+	// outside a click: 1 MiB may take longer than the click's second under
+	// -race (issue #1428), and a read that ends after it is rightly dropped.
 	chrome.write(strings.Repeat("a", copyTextLimit+10))
-	assert.Len(t, next(t, mine).Clipboard, copyTextLimit)
+
+	r.mu.Lock()
+	car := r.sidecar
+	r.mu.Unlock()
+	require.NotNil(t, car)
+
+	read, err := car.clipboard(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, read, copyTextLimit)
 
 	// Handed back: the owner's click is dropped and nothing is read for it.
 	do(t, mine, `{"type":"releaseControl"}`)
