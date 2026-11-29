@@ -1985,8 +1985,8 @@ const backgrounds = [
   ["moonlit-hills", "Moonlit hills"],
 ] as const
 
-async function backgroundServer(page: Page, id = "none") {
-  await fakeServer(page, () => ({ status: 500, body: {} }))
+async function backgroundServer(page: Page, id = "none", work = noWork()) {
+  await fakeServer(page, () => ({ status: 500, body: {} }), work)
   let refuse = false
   let cannotRead = false
   const images = new Set<string>()
@@ -2430,6 +2430,77 @@ async function renderedChatContrast(page: Page, targets: string) {
     return minimum;
   })()`)
   return { contrast, colors: Object.fromEntries(samples.map(({ kind, color }) => [kind, color])) }
+}
+
+for (const mode of ["light", "dark"] as const) {
+  test(`chat background preserves status text contrast in ${mode}`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
+    await backgroundServer(page, "misty-lake", {
+      runs: [
+        {
+          ...openRun("run_1", "Review the release", [
+            task("tsk_1", 1, "Review the release PR", "succeeded"),
+          ]),
+          review_stall: {
+            task_id: "tsk_1",
+            pull_request: "https://github.com/owner/repo/pull/841",
+            verdict: "incorrect",
+            merge_state: "BLOCKED",
+            mergeable: "MERGEABLE",
+            checks: "PASSING",
+            waiting_for_owner: true,
+          },
+        },
+        openRun("run_2", "Write the release notes", [task("tsk_2", 1, "Draft notes", "running")]),
+        openRun("run_3", "Check the backups", [task("tsk_3", 1, "Read the logs", "failed")]),
+        openRun("run_4", "Translate the settings", [task("tsk_4", 1, "Translate labels", "ready")]),
+      ],
+      questions: [],
+    })
+    await open(page)
+    await expect(backgroundImage(page)).toBeVisible()
+    await write(page, state(false) + kept(1, { role: "owner", text: "How is the release going?" }))
+    await page.addStyleTag({ content: "* { transition: none !important; }" })
+
+    const fold = page.getByRole("button", { name: "4 Runs, 1 needs you, 1 failed" })
+    await shot(page, `chat-status-folded-${mode}`)
+    await fold.click()
+    const dock = page.getByRole("list", { name: "Runs of this chat" })
+    await expect(dock).toBeVisible()
+    await page.mouse.move(0, 0)
+    await shot(page, `chat-status-open-${mode}`)
+
+    const contrast: Record<string, number> = {}
+    const review = dock.getByRole("button", { name: /^Review the release: Waiting for you/ })
+    for (const [name, label] of [
+      ["review", review.getByText("Waiting for you", { exact: true })],
+      ["working", dock.getByText("Working", { exact: true })],
+      ["failed", dock.getByText("Failed", { exact: true })],
+      ["queued", dock.getByText("Queued", { exact: true })],
+    ] as const) {
+      await label.scrollIntoViewIfNeeded()
+      await label.evaluate((element) => element.setAttribute("data-status-sample", ""))
+      const sampled = await renderedChatContrast(
+        page,
+        JSON.stringify([[name, "[data-status-sample]", null]]),
+      )
+      await label.evaluate((element) => element.removeAttribute("data-status-sample"))
+      contrast[name] = sampled.contrast[name]!
+    }
+    await review.click()
+    const done = dock.getByRole("list", { name: "Tasks" }).getByText("Done", { exact: true })
+    await done.scrollIntoViewIfNeeded()
+    await done.evaluate((element) => element.setAttribute("data-status-sample", ""))
+    const taskContrast = await renderedChatContrast(
+      page,
+      JSON.stringify([["done", "[data-status-sample]", "Done"]]),
+    )
+    contrast.done = taskContrast.contrast.done!
+    if (process.env.UI_CHECK) console.log("Dock contrast", mode, test.info().project.name, contrast)
+    for (const [label, ratio] of Object.entries(contrast)) {
+      expect.soft(ratio, label).toBeGreaterThanOrEqual(4.5)
+    }
+  })
 }
 
 const transcriptContrastTargets = JSON.stringify([
