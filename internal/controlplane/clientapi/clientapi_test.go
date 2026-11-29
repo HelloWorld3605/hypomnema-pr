@@ -31,8 +31,9 @@ import (
 
 // world is a control plane with the client API over a real database.
 type world struct {
-	t   *testing.T
-	svc *orchestration.Service
+	t       *testing.T
+	svc     *orchestration.Service
+	secrets *vault.Service
 	// exec runs a statement on the control plane's database, for a test that puts it in a state no request makes.
 	exec func(query string)
 	// srv is the server under test, for a test that wires more into it.
@@ -70,7 +71,8 @@ func newWorldAt(t *testing.T, clock platform.Clock) *world {
 	require.NoError(t, err)
 	keys, err := vault.ParseKeyring(entry, "k1")
 	require.NoError(t, err)
-	svc.WithShareVault(vault.New(db, platform.SystemClock{}, platform.NewID, keys, nil).Copies())
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, keys, nil)
+	svc.WithShareVault(secrets.Copies())
 	_, _, err = svc.AddToken(t.Context(), testRunCoordinator, bearertoken.Coordinator)
 	require.NoError(t, err)
 
@@ -98,7 +100,7 @@ func newWorldAt(t *testing.T, clock platform.Clock) *world {
 	}
 
 	return &world{
-		t: t, svc: svc, exec: exec, srv: srv, url: hs.URL, mux: mux, stop: stop, workers: map[string]*worker{}, pi: pi,
+		t: t, svc: svc, secrets: secrets, exec: exec, srv: srv, url: hs.URL, mux: mux, stop: stop, workers: map[string]*worker{}, pi: pi,
 	}
 }
 
