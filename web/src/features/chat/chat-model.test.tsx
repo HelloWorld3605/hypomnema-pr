@@ -45,7 +45,12 @@ const models: Model[] = [
   { provider: "gateway", name: "gpt-sol", kind: "model_gateway", hidden: false },
   { provider: "gateway", name: "gpt-luna", kind: "model_gateway", hidden: false },
   { provider: "gateway", name: "plain-mini", kind: "model_gateway", hidden: false },
-  { provider: "claude-subscription", name: "claude-opus-5-5", kind: "claude_subscription", hidden: false },
+  {
+    provider: "claude-subscription",
+    name: "claude-opus-5-5",
+    kind: "claude_subscription",
+    hidden: false,
+  },
 ]
 
 describe("a chat's model and effort (issue #369)", () => {
