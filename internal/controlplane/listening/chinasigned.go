@@ -52,10 +52,10 @@ const (
 )
 
 const (
-	// chineseStop is how long a rate limit stops one of these sites: linkedin-mcp-server's 24 hours after a
-	// rate-limit page (AGENTS.md:209-223), the stop LinkedIn's account keeps. Inferred: no reference of these sites
-	// names a stop's length; radar says only to stop and never to retry a safety stop by waiting
-	// (collection-pacing-contract.md:12).
+	// chineseStop is how long a rate limit stops one of these sites: the 24 hours LinkedIn's account keeps, which is
+	// linkedin-mcp-server's maintainers' rule for their own live checks (AGENTS.md:209-224), not its server's
+	// behavior. No reference of these sites names a stop's length; radar says only to stop and never to retry a
+	// safety stop by waiting (collection-pacing-contract.md:12).
 	chineseStop = 24 * time.Hour
 	// pageLoad is how long a page is waited for to show its search's answer, looked at every pagePoll, and pageScroll
 	// the wait after a scroll: last30days-skill-cn waits 8 s for Zhihu's first XHR and scrolls Douyin eight times

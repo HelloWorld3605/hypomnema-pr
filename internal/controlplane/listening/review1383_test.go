@@ -343,7 +343,8 @@ func TestReview1383TikTokCommentsHaveTheirVideosLinkAndTheAuthorsAreKept(t *test
 }
 
 // birdBearer is the web client's public bearer bird sends (twitter-client-base.js:186).
-const birdBearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+const birdBearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D" +
+	"1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
 
 // X is searched with bird's built-in bearer and query ids, and X's bundles are read only when X refuses every id
 // (twitter-client-base.js:94-136, runtime-query-ids.js:627-637). On 2026-11-29 x.com's signed-out pages linked none of
@@ -354,7 +355,6 @@ func TestReview1383XSearchesWithBirdsBearerWhenTheBundlesAreGone(t *testing.T) {
 
 	rig.x.mu.Lock()
 	rig.x.noBundles = true
-	rig.x.bearer = birdBearer
 	rig.x.queryID = "6AAys3t42mosm_yTI_QENg" // bird's query-ids.json SearchTimeline
 	rig.x.tweets = []map[string]any{tweet(snowflake(start.Add(-time.Hour)), "rider", "VETC charged me twice", 4)}
 	rig.x.mu.Unlock()
@@ -387,4 +387,3 @@ func TestReview1383XiaohongshuIsSignedInOnlyByItsSideBarsUser(t *testing.T) {
 	require.ErrorIs(t, err, listening.ErrInvalid, "a flag without the side bar's user is no sign-in")
 	assert.Nil(t, stateOf(t, rig.svc, listening.SourceXiaohongshu).Signed.Account)
 }
-

@@ -378,15 +378,16 @@ func TestTikTokReadsItsWebAPIFromTheAccountsTab(t *testing.T) {
 	assert.InDelta(t, 20, v.Engagement["shares"], 0)
 	assert.True(t, v.Direct)
 
-	require.Len(t, comments, 2*5, "five comments of each video read, the author's own left out")
+	require.Len(t, comments, 2*5, "five comments of each video read, the author's own among them")
 
 	assert.True(t, slices.ContainsFunc(comments, func(c listening.Item) bool { return c.Author == "top.one-u6" }),
 		"the most liked comment, last in TikTok's list, is kept: the most liked come first")
 
 	for _, c := range comments {
-		assert.NotEqual(t, "top.one", c.Author)
-		assert.NotEqual(t, "second.one", c.Author)
-		assert.Contains(t, c.URL, "?comment_id=", "each comment keeps its own address")
+		own := c.Author == "top.one" || c.Author == "second.one"
+		require.NotNil(t, c.IsUploader)
+		assert.Equal(t, own, *c.IsUploader, "the author's own comment is kept, marked (issue #1383)")
+		assert.Equal(t, byID[c.Parent].URL, c.URL, "a comment has its video's address")
 	}
 
 	fetches := rig.tab.fetched()

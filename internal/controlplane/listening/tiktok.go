@@ -590,17 +590,23 @@ func tiktokCommentsOf(ctx context.Context, r Request, page Page, v Item) ([]Item
 
 	for _, c := range payload.Comments {
 		text := strings.TrimSpace(c.Text)
-		if c.CID == "" || strings.Trim(c.CID, "0123456789") != "" || text == "" ||
-			strings.EqualFold(c.User.UniqueID, v.Author) {
+		if c.CID == "" || strings.Trim(c.CID, "0123456789") != "" || text == "" {
 			continue
 		}
 
-		// Inferred, TikTok gives a comment no address of its own: the video's, with the comment's id as a parameter,
-		// so that each comment keeps its own address through the dedupe (NormalizeURL keeps the query, text.go).
-		// Nothing shows that TikTok's page opens that comment: it opens the video.
+		// TikTok gives a comment no address of its own, so it has its video's, and the dedupe tells it apart by its
+		// own id (issue #1383). The video's author's own comment is kept, marked as the author's: last30days keeps
+		// it with is_uploader, comparing the two handles exactly, unknown when either is missing
+		// (_normalize_comments, tiktok.py:740-781).
 		it := Item{
-			NativeID: c.CID, URL: v.URL + "?comment_id=" + c.CID, Author: c.User.UniqueID, Text: text,
-			Parent: v.NativeID, Container: tiktokCaptionLine(v.Text),
+			NativeID: c.CID, URL: v.URL, Author: c.User.UniqueID, Text: text,
+			Parent: v.NativeID, Container: tiktokCaptionLine(v.Text), parentsURL: true,
+		}
+
+		if handle, owner := strings.ToLower(strings.TrimPrefix(c.User.UniqueID, "@")),
+			strings.ToLower(strings.TrimPrefix(v.Author, "@")); handle != "" && owner != "" {
+			own := handle == owner
+			it.IsUploader = &own
 		}
 
 		if n, ok := countOf(c.Likes); ok {

@@ -322,10 +322,8 @@ func snowflake(t time.Time) string {
 	return fmt.Sprint((t.UnixMilli() - 1288834974657) << 22)
 }
 
-const testBearer = "AAAAAAAAAAAAAAAAAAAAAtestbearerTESTBEARERtestbearerTESTBEARER1234"
-
-// xFake is X's web client: its home page linking a bundle, the bundle with the bearer and a query id, and
-// SearchTimeline.
+// xFake is X's web client: its home page linking a bundle, the bundle with a query id, and SearchTimeline, which
+// takes bird's bearer (issue #1383).
 type xFake struct {
 	t        *testing.T
 	mu       sync.Mutex
@@ -338,10 +336,8 @@ type xFake struct {
 	noCookie []string
 	// bundleTo redirects the bundle's request there when set.
 	bundleTo string
-	// noBundles: the home page links none of the bundles, as x.com's signed-out pages did on 2026-11-29; bearer is
-	// the one a search must carry, testBearer when empty.
+	// noBundles: the home page links none of the bundles, as x.com's signed-out pages did on 2026-11-29.
 	noBundles bool
-	bearer    string
 }
 
 func (x *xFake) handler() http.Handler {
@@ -365,8 +361,8 @@ func (x *xFake) handler() http.Handler {
 			http.Redirect(w, r, x.bundleTo, http.StatusFound)
 		case strings.HasPrefix(r.URL.Path, "/responsive-web/"):
 			x.noCookie = append(x.noCookie, r.Header.Get("Cookie"))
-			_, _ = fmt.Fprintf(w, `var a="%s";e.exports={queryId:"%s",operationName:"SearchTimeline",`+
-				`operationType:"query"}`, testBearer, x.queryID)
+			_, _ = fmt.Fprintf(w, `e.exports={queryId:"%s",operationName:"SearchTimeline",operationType:"query"}`,
+				x.queryID)
 		case strings.HasSuffix(r.URL.Path, "/SearchTimeline"):
 			x.searches++
 			x.cookies = append(x.cookies, r.Header.Get("Cookie"))
@@ -379,12 +375,7 @@ func (x *xFake) handler() http.Handler {
 				return
 			}
 
-			bearer := x.bearer
-			if bearer == "" {
-				bearer = testBearer
-			}
-
-			assert.Equal(x.t, "Bearer "+bearer, r.Header.Get("Authorization"))
+			assert.Equal(x.t, "Bearer "+birdBearer, r.Header.Get("Authorization"))
 			assert.Equal(x.t, "csrf-1", r.Header.Get("X-Csrf-Token"), "ct0 goes as the CSRF token")
 
 			if x.status != 0 {
@@ -701,16 +692,25 @@ func TestSignInCheckDoesNotSearchAgainForCookiesFoundSignedOut(t *testing.T) {
 	}
 	rig.browser.mu.Unlock()
 
-	for range 3 {
+	var first int
+
+	for i := range 3 {
 		got, err := rig.svc.SignInCheck(t.Context(), listening.SourceX, "")
 		require.NoError(t, err)
 		assert.Contains(t, got.Waiting, "does not take the session yet")
+
+		if i == 0 {
+			rig.x.mu.Lock()
+			first = rig.x.searches
+			rig.x.mu.Unlock()
+		}
 	}
 
 	rig.x.mu.Lock()
 	defer rig.x.mu.Unlock()
 
-	assert.Equal(t, 1, rig.x.searches, "the dialog polls every two seconds; X is searched once for the same cookies")
+	assert.Positive(t, first)
+	assert.Equal(t, first, rig.x.searches, "the owner pressing again with the same cookies sends X no search")
 }
 
 // linkedInPosts is a search page with posts, each boundary naming its URN.

@@ -272,7 +272,7 @@ test("a pasted cookie header is checked for the sign-in cookies", async ({ page 
   await shot(page, "listening-signed-in")
 })
 
-// Scenario: the owner signs in in his own tab, shown in the dialog, which waits until the session is checked.
+// Scenario: the owner signs in in his own tab, shown in the dialog, and says when; the session is then checked.
 test("the owner signs in in his tab of the shared browser", async ({ page }) => {
   const { calls } = await fakeServer(page)
   await page.goto("/settings/social-listening")
@@ -285,9 +285,11 @@ test("the owner signs in in his tab of the shared browser", async ({ page }) => 
   const dialog = page.getByRole("dialog", { name: "Sign X's account in" })
   await dialog.getByLabel("Name").fill("secondary")
   await dialog.getByRole("button", { name: "Open X" }).click()
+  await dialog.getByRole("button", { name: "I've signed in" }).click()
   await expect(dialog).toContainText("waiting for its session")
   await shot(page, "listening-sign-in-waiting")
 
+  await dialog.getByRole("button", { name: "I've signed in" }).click()
   await expect(dialog).toHaveCount(0, { timeout: 10_000 })
   await expect(x.getByRole("region", { name: "X's account" })).toContainText("secondary")
   expect(calls.slice(0, 3)).toEqual([
@@ -311,6 +313,7 @@ test("the sign-in is checked only when the owner says he signed in", async ({ pa
   const dialog = page.getByRole("dialog", { name: "Sign X's account in" })
   await dialog.getByRole("button", { name: "Open X" }).click()
   await expect(dialog.getByRole("button", { name: "I've signed in" })).toBeVisible()
+  await shot(page, "listening-sign-in-opened")
 
   // Long enough for two of the two-second looks the dialog made before #1383.
   await page.waitForTimeout(4500)
