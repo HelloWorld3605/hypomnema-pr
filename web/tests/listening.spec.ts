@@ -331,7 +331,8 @@ test("the owner sees each source in one of four counted groups", async ({ page }
   await expect(counts.getByRole("button", { name: /Could be on/ })).toContainText("1")
 
   await expect(card(page, "The web")).toContainText("Working")
-  await expect(card(page, "The web")).toContainText("184 items this week")
+  // No reference counts a week, and no decision used the count (issue #1382).
+  await expect(card(page, "The web")).not.toContainText("items this week")
 
   const reddit = card(page, "Reddit")
   await expect(reddit).toContainText("Broken")

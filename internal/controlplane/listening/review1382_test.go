@@ -142,3 +142,14 @@ func TestToutiaoReadsAsManyPagesAsItsDepthSays(t *testing.T) {
 		assert.Equal(t, want, searches, depth)
 	}
 }
+
+// Issue #1382, B: "items this week" is removed: no reference counts a week, and no decision used it (the cards showed
+// 0). No daily item count is kept.
+func TestNoDailyItemCountIsKept(t *testing.T) {
+	t.Parallel()
+
+	var n int
+	require.NoError(t, migrated(t).QueryRowContext(t.Context(),
+		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'listening_readings'`).Scan(&n))
+	assert.Zero(t, n)
+}
