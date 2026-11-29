@@ -167,6 +167,12 @@ func TestADeactivatedWorkspaceStaysOffUntilTheOwnerTurnsItOn(t *testing.T) {
 	_, err = w.subs.UseReset(t.Context(), first.ID, "req-00000001", "")
 	require.ErrorIs(t, err, subscription.ErrWorkspaceDeactivated, "a reset would be spent for nothing")
 
+	// A usage limit it rested on before cannot put it back in use either (issue #1438's "use again").
+	require.NoError(t, w.orch.CoolAccount(t.Context(), "codex", first.ID, w.clock.Now().Add(time.Hour),
+		"usage_limit", "limit"))
+	_, err = w.subs.EndUsageLimit(t.Context(), first.ID)
+	require.ErrorIs(t, err, subscription.ErrWorkspaceDeactivated)
+
 	// The workspace answers again: "Check again" reads once and shows it, turning nothing on.
 	back.Store(true)
 

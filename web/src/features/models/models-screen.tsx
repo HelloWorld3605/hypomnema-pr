@@ -9,6 +9,7 @@ import {
   KeyRound,
   Mail,
   MonitorSmartphone,
+  Play,
   Plug,
   Plus,
   Power,
@@ -28,6 +29,7 @@ import {
   checkAccountWorkspace,
   disableAccount,
   enableAccount,
+  endAccountUsageLimit,
   moveAccount,
   redeemAccountLimitReset,
   removeAccount,
@@ -98,6 +100,7 @@ import {
   workspaceOff,
   workspaceWords,
   type WorkspaceGroup,
+  usageLimitRest,
 } from "./models-state"
 import {
   useAccountLimits,
@@ -106,6 +109,7 @@ import {
   useProviders,
   useRefreshAccounts,
   useRefreshLimits,
+  useRereadLimits,
   useShowLimits,
 } from "./use-models"
 
@@ -640,7 +644,7 @@ function LimitBars({ account }: { account: Account }) {
   const readAgain = off ? null : again
 
   if (data.windows.length === 0) {
-    return (
+    const unavailable = (
       <p
         className="flex items-center gap-1.5 text-xs text-muted-foreground"
         title={data.detail}
@@ -654,6 +658,14 @@ function LimitBars({ account }: { account: Account }) {
           readAgain
         )}
       </p>
+    )
+    if (!usageLimitRest(account)) return unavailable
+
+    return (
+      <div className="flex flex-col gap-1 text-xs">
+        {unavailable}
+        <UseAgain account={account} />
+      </div>
     )
   }
 
@@ -684,6 +696,7 @@ function LimitBars({ account }: { account: Account }) {
         </div>
       ))}
       {data.resets && !off && <LimitResets account={account} resets={data.resets} />}
+      {usageLimitRest(account) && <UseAgain account={account} />}
       <p className="flex items-center gap-1 text-2xs text-muted-foreground">
         {data.read_at ? `Used, read ${since(data.read_at)}` : "Used"}
         {readAgain}
@@ -698,6 +711,46 @@ function LimitBars({ account }: { account: Account }) {
           {why}
         </p>
       )}
+    </div>
+  )
+}
+
+// UseAgain puts an account that rests on a used-up limit back in use now, when its quota came back another way than a
+// reset used here, such as one used on the vendor's site (issue #1438), as OmniRoute's "Clear cooldown"
+// (useProviderConnections.ts handleClearCooldown) and CLIProxyAPI's quota reset let the owner do. The server reads the
+// limits again first and changes nothing unless every window has quota left; then it says why, here.
+function UseAgain({ account }: { account: Account }) {
+  const refresh = useRefreshAccounts()
+  const reread = useRereadLimits()
+
+  const end = useMutation({
+    mutationFn: () => endAccountUsageLimit({ path: { account_id: account.id } }),
+    onSuccess: async () => {
+      await refresh()
+      said(`${account.label} is in use again`)
+    },
+    // The server read the limits again and keeps that reading a minute: the bars show it.
+    onSettled: () => reread(account.id),
+  })
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="use-again">
+      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+        Quota back at the vendor?
+        <Button
+          variant="outline"
+          size="xs"
+          aria-label={`Use ${account.label} again now`}
+          title="Reads the limits again, and uses the account now if every window has quota left"
+          focusableWhenDisabled={end.isPending}
+          disabled={end.isPending}
+          onClick={() => end.mutate()}
+        >
+          <Play data-icon="inline-start" />
+          Use again now
+        </Button>
+      </span>
+      <ErrorAlert error={end.error} />
     </div>
   )
 }
@@ -725,6 +778,7 @@ function LimitResets({ account, resets }: { account: Account; resets: AccountLim
 // retry, so a second click never uses a second reset (9router-go's idempotency key).
 function ResetGrant({ account, grant }: { account: Account; grant: AccountLimitResetGrant }) {
   const show = useShowLimits(account.id)
+  const refresh = useRefreshAccounts()
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const name = grantName(grant)
   const clears = grant.clears.map(windowName).join(", ")
@@ -757,6 +811,8 @@ function ResetGrant({ account, grant }: { account: Account; grant: AccountLimitR
           })
 
           show(after.data)
+          // A reset whose reading shows the quota back puts the account in use again (issue #1438).
+          await refresh()
         }}
         onDone={() => setRequestId(crypto.randomUUID())}
         done={`A limit reset of ${account.label} was used`}

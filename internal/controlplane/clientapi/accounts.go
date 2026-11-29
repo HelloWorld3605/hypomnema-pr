@@ -200,6 +200,37 @@ func (s *Server) CheckAccountWorkspace(ctx context.Context, req openapi.CheckAcc
 	return openapi.CheckAccountWorkspace200JSONResponse(toLimits(limits)), nil
 }
 
+// EndAccountUsageLimit puts an account that rests on a used-up limit back in use now, when its quota came back
+// another way than a reset used here (issue #1438). The subscription service reads its limits again first; a
+// reading that does not show the quota back, or a limit met meanwhile, changes nothing and is 409 with why.
+func (s *Server) EndAccountUsageLimit(ctx context.Context, req openapi.EndAccountUsageLimitRequestObject,
+) (openapi.EndAccountUsageLimitResponseObject, error) {
+	if s.accounts == nil {
+		return nil, fmt.Errorf("%w: accounts are not signed in on this control plane", orchestration.ErrUnavailable)
+	}
+
+	_, err := s.accounts.EndUsageLimit(ctx, req.AccountId)
+
+	switch {
+	case err == nil:
+	case errors.Is(err, orchestration.ErrNotFound), errors.Is(err, orchestration.ErrConflict):
+		return nil, err
+	case errors.Is(err, subscription.ErrNotResting), errors.Is(err, subscription.ErrQuotaNotBack),
+		errors.Is(err, subscription.ErrNoLimits), errors.Is(err, subscription.ErrNoTokens),
+		errors.Is(err, subscription.ErrWorkspaceDeactivated):
+		return nil, fmt.Errorf("%w: %w", orchestration.ErrConflict, err)
+	default:
+		return nil, fmt.Errorf("%w: %w", orchestration.ErrUnavailable, err)
+	}
+
+	a, err := s.account(ctx, req.AccountId)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.EndAccountUsageLimit200JSONResponse(a), nil
+}
+
 // toLimits is a reading as the API shows it.
 func toLimits(limits subscription.Limits) openapi.AccountLimits {
 	out := openapi.AccountLimits{Windows: []openapi.AccountLimitWindow{}}

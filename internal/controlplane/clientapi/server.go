@@ -178,6 +178,9 @@ type Accounts interface {
 	// CheckWorkspace reads the limits of an account of a deactivated workspace once, now, turning nothing on
 	// (issue #1414).
 	CheckWorkspace(ctx context.Context, id string) (subscription.Limits, error)
+	// EndUsageLimit puts an account that rests on a used-up limit back in use when its limits, read again now,
+	// show its quota back (issue #1438).
+	EndUsageLimit(ctx context.Context, id string) (subscription.Account, error)
 	// BeginInBrowser starts a sign-in at the vendor of a runtime whose last
 	// address the owner pastes back.
 	BeginInBrowser(ctx context.Context, runtime string) (*subscription.Attempt, error)

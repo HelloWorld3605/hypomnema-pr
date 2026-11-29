@@ -179,6 +179,10 @@ type Accounts interface {
 		ctx context.Context, id string, version int, url, message string, wait time.Duration,
 	) (orchestration.AccountVerification, error)
 	ClearAccountVerification(ctx context.Context, id string, version int) (bool, error)
+	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
+	EndUsageCooldown(
+		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
+	) (orchestration.EndedCooldown, error)
 }
 
 // State says whether an account's tokens can be used.

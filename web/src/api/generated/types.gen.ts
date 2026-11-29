@@ -10346,6 +10346,33 @@ export type RedeemAccountLimitResetResponses = {
 
 export type RedeemAccountLimitResetResponse = RedeemAccountLimitResetResponses[keyof RedeemAccountLimitResetResponses];
 
+export type EndAccountUsageLimitData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/limits/back';
+};
+
+export type EndAccountUsageLimitErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EndAccountUsageLimitError = EndAccountUsageLimitErrors[keyof EndAccountUsageLimitErrors];
+
+export type EndAccountUsageLimitResponses = {
+  /**
+   * The account, in use again.
+   */
+  200: Account;
+};
+
+export type EndAccountUsageLimitResponse = EndAccountUsageLimitResponses[keyof EndAccountUsageLimitResponses];
+
 export type ListGatewayModelsData = {
   body?: never;
   path?: never;
