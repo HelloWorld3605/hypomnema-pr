@@ -303,8 +303,14 @@ func (n *navigating) Navigate(ctx context.Context, address string) error {
 
 // In a continued thread the answers already shown are the baseline: the old
 // last answer is not taken for the new one.
+//
+// The page pauses for 100 ms of wall time on the wait's first read, as a
+// loaded -race runner paused the test past firstToken (80 ms) before the
+// fake's next read showed the new answer (#1431).
 func TestAnOldAnswerInAContinuedThreadIsNotTheNewOne(t *testing.T) {
 	t.Parallel()
+
+	pause := runnerPause(t, 100*time.Millisecond)
 
 	m := site()
 	m.path = "/thread/" + aThread
@@ -314,12 +320,47 @@ func TestAnOldAnswerInAContinuedThreadIsNotTheNewOne(t *testing.T) {
 		{Count: 3, Last: "The new", Busy: true}, {Count: 3, Last: "The new answer"},
 	}
 	m.answerText = "The new answer"
-	page := &navigating{fakePage: &fakePage{answer: m.eval}, site: m}
+
+	var reads int
+
+	page := &navigating{fakePage: &fakePage{answer: func(script string) (any, error) {
+		// The reads are the baseline's, the send's, then the wait's.
+		if script == chatState {
+			if reads++; reads == 3 {
+				pause()
+			}
+		}
+
+		return m.eval(script)
+	}}, site: m}
 
 	a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, deadline())
 	require.NoError(t, err)
 	assert.Equal(t, "The new answer", a.Text)
 	assert.Contains(t, page.took(), "navigate https://muse.ai/thread/"+aThread)
+}
+
+// runnerPause gives a pause of wall time, as a busy machine stops a test's
+// goroutine. Its timer runs outside any synctest bubble, so the bubble's fake
+// clock does not move while it waits.
+func runnerPause(t *testing.T, wall time.Duration) func() {
+	t.Helper()
+
+	start, done := make(chan struct{}), make(chan struct{})
+
+	go func() {
+		select {
+		case <-start:
+			time.Sleep(wall)
+			close(done)
+		case <-t.Context().Done():
+		}
+	}()
+
+	return func() {
+		close(start)
+		<-done
+	}
 }
 
 // A prompt that stays in the composer is sent once more, then fails; it
