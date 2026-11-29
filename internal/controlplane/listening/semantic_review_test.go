@@ -199,8 +199,9 @@ func TestAReadingIsKeptByTheTextTheModelWasGiven(t *testing.T) {
 	assert.Empty(t, changed.Items)
 }
 
-// Finding 4: numbers are compared whole, so "1,5 triệu" needs 1,5 in the post, not a 1 and a 5; and a reviewed
-// cluster's title is checked again on the members left once the full read dropped some.
+// Finding 4: numbers are compared whole, so "1,5 triệu" needs 1,5 in the post, not a 1 and a 5; a plan is not refused
+// for its title's number (issue #1382), and a reviewed cluster's title is checked on the members left once the full
+// read dropped some.
 func TestNumbersAreComparedWholeAndTitlesCheckedAgain(t *testing.T) {
 	t.Parallel()
 
@@ -231,8 +232,7 @@ func TestNumbersAreComparedWholeAndTitlesCheckedAgain(t *testing.T) {
 	a, err = withModel(newClock(), "", listening.ModelOff, forum("forum", items...)).
 		Search(t.Context(), p, listening.Caller{Model: titled.Model})
 	require.NoError(t, err)
-	assert.Equal(t, listening.StepFallback, a.Pass.Clusters.State)
-	assert.Contains(t, a.Pass.Clusters.Reason, "has the number 1,5")
+	assert.Equal(t, listening.StepModel, a.Pass.Clusters.State, a.Pass.Clusters.Reason)
 
 	// The only member saying 99 is dropped by its page's date: the title "99 ngày" no longer holds.
 	web := []listening.Item{
