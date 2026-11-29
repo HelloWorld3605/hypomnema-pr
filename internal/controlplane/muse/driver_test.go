@@ -536,13 +536,32 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 }
 
 // A page that hydrates slowly is waited for.
+//
+// The page pauses for 100 ms of wall time on a read in each of the two waits
+// (the router's, then the navigation's), as a loaded -race runner stops the
+// test past ready (60 ms) before the page is ready (#1435).
 func TestSlowHydrationIsWaitedFor(t *testing.T) {
 	t.Parallel()
+
+	pauses := map[int]func(){2: runnerPause(t, 100*time.Millisecond), 4: runnerPause(t, 100*time.Millisecond)}
 
 	m := site()
 	m.readyAfter = 10
 
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	var reads int
+
+	page := &fakePage{answer: func(script string) (any, error) {
+		if script == pageState {
+			reads++
+			if pause, ok := pauses[reads]; ok {
+				pause()
+			}
+		}
+
+		return m.eval(script)
+	}}
+
+	_, _, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
 	require.NoError(t, err)
 
 	m = site()
