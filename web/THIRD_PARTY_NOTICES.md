@@ -2,8 +2,9 @@
 
 Each adapted file names its source.
 
-- The chat background's opacity limit and CSS palette reading are adapted from OpenClaw's
-  `ui/src/components/session-background-opacity.ts` and `session-background-contrast.ts` at `e0cdb71ce`
+- The chat background's opacity limit, CSS palette reading and secondary text colour rule are adapted from OpenClaw's
+  `ui/src/components/session-background-opacity.ts`, `ui/src/components/session-background-contrast.ts` and
+  `ui/src/styles/session-background.css` at `e0cdb71ce`
   (MIT, Copyright (c) 2026 OpenClaw Foundation). See [OpenClaw](#openclaw).
 
 - The web client's look, parts of its chat components and the dialog's scrolling panel
