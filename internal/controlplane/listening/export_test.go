@@ -5,3 +5,11 @@ var WithoutTopic = withoutTopic
 
 // SignWBI is signWBI, for the test that checks it against the reference's values.
 var SignWBI = signWBI
+
+// RestKeyed, KeyGeneration and RestOf are the keyed backends' rests, for the test of a key replaced while a call's
+// failure is rested (review round 2 of PR #1385).
+var (
+	RestKeyed     = (*Service).restKeyed
+	KeyGeneration = (*Service).keyGeneration
+	RestOf        = (*Service).restOf
+)

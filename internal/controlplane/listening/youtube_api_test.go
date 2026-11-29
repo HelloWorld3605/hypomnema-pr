@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -488,4 +489,97 @@ func TestYouTubeDataAPIOldKeysQuotaDoesNotRestTheNewKey(t *testing.T) {
 
 	_ = one(t, s, listening.SourceYouTube, "VETC")
 	assert.Len(t, api.requests("/search"), 2, "the new key is asked: the old key's quota rests only the old key")
+}
+
+// Review round 2 of PR #1385, P1: a videos.list that answers 400 is the Data API attempt's failure: its snippets are
+// kept and the search is partial, and after Test again its backend shows that error, not a success.
+func TestReview1385DetailsFailureStatus(t *testing.T) {
+	t.Parallel()
+
+	api := &dataAPI{videosStatus: http.StatusBadRequest}
+	v := newVault()
+	v.secrets[listening.YouTubeAPISecret] = fakeKey
+	srv := api.server(t)
+	s := listening.New(listening.Config{
+		Platforms: listening.Sources(listening.Endpoints{YouTubeAPIURL: srv.URL, YtDlp: ytFixtures().run}, srv.Client()),
+		Now:       newClock().Now, Sleep: noSleep, Secrets: v, DB: migrated(t),
+	})
+
+	a := one(t, s, listening.SourceYouTube, "VETC")
+	c := coverageOf(t, a, listening.SourceYouTube)
+	assert.Equal(t, listening.StatePartial, c.State)
+	assert.Contains(t, byNative(a.Items), "v1", "the search's snippets are kept")
+
+	require.NoError(t, s.Test(t.Context(), listening.SourceYouTube, nil, true))
+
+	states, err := s.States(t.Context())
+	require.NoError(t, err)
+
+	var api1 *listening.BackendState
+
+	for _, st := range states {
+		for i, b := range st.Backends {
+			if st.Name == listening.SourceYouTube && b.Name == listening.BackendYouTubeAPI {
+				api1 = &st.Backends[i]
+			}
+		}
+	}
+
+	require.NotNil(t, api1)
+	assert.True(t, api1.LastOK.IsZero(), "the Data API's line shows no success")
+	require.NotNil(t, api1.LastError, "the Data API's line shows the statistics' error")
+	assert.Equal(t, listening.CodeBroken, api1.LastError.Code)
+	assert.Contains(t, api1.LastError.Detail, "statistics")
+}
+
+// Review round 2 of PR #1385, P2: a key saved between a call's key check and its rest is never rested by the old
+// key's failure: the check and the rest are one step.
+func TestReview1385KeyReplacedBetweenCheckAndRest(t *testing.T) {
+	t.Parallel()
+
+	v := newVault()
+	v.secrets[listening.YouTubeAPISecret] = fakeKey
+
+	var (
+		s     *listening.Service
+		armed atomic.Bool
+	)
+
+	ctx := t.Context()
+	now := func() time.Time {
+		// The owner saves a new key the first time the clock is read once armed: inside the rest of the old key's
+		// failure.
+		if armed.CompareAndSwap(true, false) {
+			_ = s.SetKey(ctx, listening.SourceYouTube, listening.BackendYouTubeAPI, "a-new-test-key")
+		}
+
+		return start
+	}
+	s = listening.New(listening.Config{
+		Platforms: listening.Sources(listening.Endpoints{}, http.DefaultClient), Now: now, Sleep: noSleep, Secrets: v,
+	})
+
+	id := listening.SourceYouTube + "/" + listening.BackendYouTubeAPI
+	key := listening.KeyGeneration(s, id)
+
+	armed.Store(true)
+
+	until := listening.RestKeyed(s, id, key, listening.Fail(listening.CodeLimitReached, "quotaExceeded"))
+	assert.True(t, until.IsZero())
+	assert.Nil(t, listening.RestOf(s, id), "the new key does not inherit the old key's rest")
+	assert.Equal(t, key+1, listening.KeyGeneration(s, id))
+}
+
+// Review round 2 of PR #1385, P2: the key is cut out of Google's reason too, should an answer ever echo it there.
+func TestReview1385KeyInTheReasonIsNeverShown(t *testing.T) {
+	t.Parallel()
+
+	api := &dataAPI{searchStatus: http.StatusBadRequest, searchReason: "keyInvalid " + fakeKey}
+	s, _ := withKey(t, newClock(), api, &ytdlp{stderr: "ERROR: yt-dlp is broken here"}, true)
+
+	a := one(t, s, listening.SourceYouTube, "VETC")
+
+	for _, tried := range coverageOf(t, a, listening.SourceYouTube).Streams[0].Tried {
+		assert.NotContains(t, tried.Detail, fakeKey)
+	}
 }
