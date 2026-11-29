@@ -1834,6 +1834,7 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   )
   const html = page.locator("html")
   await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
+  await expect(width).not.toContainText("(default)")
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page.evaluate("localStorage.setItem('chat-width', 'unknown')")
@@ -1852,9 +1853,6 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await expect(
     page.getByRole("option", { name: "Comfortable (default)", exact: true, selected: true }),
   ).toBeFocused()
-  await page.keyboard.press("Escape")
-  await expect(width).toHaveText("Comfortable")
-  await page.keyboard.press("Enter")
   await page.keyboard.press("End")
   await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
   await page.keyboard.press("Enter")

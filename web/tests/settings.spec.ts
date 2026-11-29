@@ -834,7 +834,30 @@ test("Appearance choices with icons fit at 320px", async ({ page }) => {
     if (i > 0) expect(b.l).toBeGreaterThanOrEqual(boxes[i - 1]!.r - 0.5)
   }
   expect(await fits(page)).toBe(true)
-  await top(page.getByRole("main").getByRole("region", { name: "Appearance" }))
+  const appearance = page.getByRole("region", { name: "Appearance" })
+  const width = appearance.getByRole("combobox", { name: "Chat width" })
+  await width.scrollIntoViewIfNeeded()
+  await expect(width).toBeInViewport({ ratio: 1 })
+  const subtitle = appearance.getByText(
+    "Set how wide messages and the composer can grow on large screens.",
+  )
+  await expect(subtitle).toBeVisible()
+  const descriptionBounds = (await subtitle.boundingBox())!
+  const controlBounds = (await width.boundingBox())!
+  expect(descriptionBounds.y + descriptionBounds.height).toBeLessThanOrEqual(controlBounds.y)
+  expect(
+    await appearance.evaluate((section) =>
+      [section, section.closest(".overflow-y-auto")].every(
+        (el) => !el || el.scrollWidth <= el.clientWidth,
+      ),
+    ),
+  ).toBe(true)
+  await width.click()
+  await expect(page.getByRole("option", { name: "Comfortable (default)" })).toBeInViewport({
+    ratio: 1,
+  })
+  await page.keyboard.press("Escape")
+  await top(appearance)
   await shot(page, "general-appearance-320")
 })
 
