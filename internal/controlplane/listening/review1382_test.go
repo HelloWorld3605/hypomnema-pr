@@ -243,3 +243,34 @@ func TestItemsJoinAClusterAtTheReferencesThreshold(t *testing.T) {
 	assert.Equal(t, clusterOf["where"], clusterOf["which"], "one story")
 	assert.NotEqual(t, clusterOf["store"], clusterOf["lookup"], "two stories")
 }
+
+// Review round 1 of PR #1398, P1: a reviewed cluster read from one source whose audit failed is thin evidence, its
+// evidence confidence capped (radar clustering-contract.md:29, scoring-contract.md:32), and keeps its rank score: the
+// single-source tag, last30days' first label (cluster.py:338-346), must not hide the failed audit.
+func TestAFailedAuditShowsOnASingleSourceCluster(t *testing.T) {
+	t.Parallel()
+
+	p := plan([]string{"forum"}, "VETC trừ tiền", "VETC đăng nhập")
+	p.Topic = "VETC"
+
+	scores := map[string]float64{}
+	for _, st := range vetcStories {
+		scores[st.title] = map[string]float64{"double": 90, "login": 98}[st.story]
+	}
+
+	m := &fakeModel{answer: steps(scoresBy(scores), byStory, nil)}
+	a, err := withModel(newClock(), "", listening.ModelOff, forum("forum", vetcItems()...)).
+		Search(t.Context(), p, listening.Caller{Model: m.Model})
+	require.NoError(t, err)
+	require.Equal(t, listening.StepModel, a.Pass.Clusters.State, a.Pass.Clusters.Reason)
+	require.Len(t, a.Clusters, 2)
+
+	login, double := a.Clusters[0], a.Clusters[1]
+	require.NotNil(t, login.Audit)
+	assert.Equal(t, listening.AuditFailed, login.Audit.Status)
+	assert.Equal(t, []string{"forum"}, login.Sources)
+	assert.Equal(t, listening.ThinEvidence, login.Uncertainty, "the failed audit is shown on a single-source cluster")
+	assert.Greater(t, login.Score, double.Score, "its rank keeps its score")
+	assert.Equal(t, listening.AuditPassed, double.Audit.Status)
+	assert.Equal(t, listening.SingleSource, double.Uncertainty)
+}
