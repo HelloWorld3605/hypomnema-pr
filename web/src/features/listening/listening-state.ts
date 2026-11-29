@@ -68,6 +68,7 @@ const backends: Record<string, string> = {
   rendered_page: "LinkedIn's Posts search, as your account",
   web_api: "TikTok's web API, as your account",
   yt_dlp: "yt-dlp, keyless",
+  data_api: "YouTube Data API, with your key",
   zhihu_api: "Zhihu's search API, as your account",
   zhihu_page: "Zhihu's search page, as your account",
   weibo_api: "Weibo's mobile search, as your account",
@@ -83,8 +84,17 @@ export function backendName(name: string) {
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })
 
-// backendState is a backend's badge: ready, or resting until when, for what.
+// backendState is a backend's badge: without its API key, ready, or resting until when, for what (issue #1293: a
+// keyed backend without its key is not asked, as the Web search page's keyed provider without one).
 export function backendState(b: ListeningBackend): { label: string; tone: Tone; why?: string } {
+  if (b.key && !b.key.present) {
+    return {
+      label: "No key",
+      tone: "outline",
+      why: "Not asked until its API key is added; the source's other backends serve meanwhile.",
+    }
+  }
+
   if (b.state === "resting" && b.resting_until) {
     const why = b.rest_code ? codeLabel(b.rest_code) : "Resting"
 

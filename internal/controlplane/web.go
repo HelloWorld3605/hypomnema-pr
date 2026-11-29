@@ -169,6 +169,10 @@ func (l listeningSettings) SignOut(ctx context.Context, source string) error {
 	return l.svc.SignOut(ctx, source)
 }
 
+func (l listeningSettings) SetKey(ctx context.Context, source, backend, key string) error {
+	return l.svc.SetKey(ctx, source, backend, key)
+}
+
 // agentModels are the gateway's chat models as a tool asks them for a worker or a Bot's pi, on its key.
 type agentModels struct {
 	worker modelgateway.WorkerModels

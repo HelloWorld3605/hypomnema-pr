@@ -26,6 +26,17 @@ type Backend struct {
 	Probe func(r Request) *SourceError
 	// Search reads one subquery; an error is reported by its code (AsFailure).
 	Search func(ctx context.Context, r Request) (Result, error)
+	// Key is the owner's API key it reads with, kept in the vault; nil: it needs none. Without its key it is not
+	// asked, as the web search's keyed provider without a key is not usable (websearch chain.go Link.Usable).
+	Key *APIKey
+}
+
+// APIKey is an API key a backend reads with: the vault secret it is kept in, where the owner gets one and what it
+// adds, as last30days' setup wizard names each key's page and what it unlocks (issue #1293's design table).
+type APIKey struct {
+	Secret string
+	Get    string
+	Adds   string
 }
 
 // Result is what a backend read: the items, and a note on how (which provider answered, which step failed).
@@ -117,6 +128,9 @@ type Request struct {
 	Session *Session
 	// Wait waits in a read, between two looks at a page; nil: a timer.
 	Wait func(ctx context.Context, d time.Duration) error
+	// Key opens the owner's API key kept in the vault under a secret's name, at the moment of the call, so the key
+	// is never part of what a Request prints; nil: no key can be read.
+	Key func(ctx context.Context, secret string) (string, error)
 }
 
 func (r Request) wait(ctx context.Context, d time.Duration) error {
@@ -206,6 +220,16 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 		if code, ok := stopped[b.Host]; ok {
 			skip(&SourceError{Code: code, Detail: "its site refused this search a moment ago"})
+
+			continue
+		}
+
+		// A backend without its key is not asked, nor reported, as the web search leaves a keyed provider without
+		// a key out of its chain (websearch chain.go Link.Usable); one the plan pins says why it was not asked.
+		if b.Key != nil && !s.hasKey(ctx, b.Key) {
+			if pin != "" {
+				skip(Fail(CodeBroken, "its API key is not in the vault: add it on the Social listening page"))
+			}
 
 			continue
 		}

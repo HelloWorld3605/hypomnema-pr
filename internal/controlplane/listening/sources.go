@@ -113,6 +113,8 @@ type Endpoints struct {
 	Pages *http.Client
 	// YtDlp runs yt-dlp; nil: the yt-dlp on the control plane's PATH.
 	YtDlp Command
+	// YouTubeAPIURL is the YouTube Data API v3's base (youtube_api.go).
+	YouTubeAPIURL string
 }
 
 // Sources are the sources and their backends, in order: the web and Reddit (issue #1287), then the keyless sources
@@ -140,6 +142,7 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 	def(&e.ToutiaoURL, toutiaoURL)
 	def(&e.ToutiaoHotURL, toutiaoHotURL)
 	def(&e.BilibiliURL, bilibiliURL)
+	def(&e.YouTubeAPIURL, youtubeAPIURL)
 
 	pages := e.Pages
 	if pages == nil {
@@ -161,7 +164,11 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 			Read: redditRead(e, client), LiveQuery: "VETC Vietnam",
 			Adds: "Reddit threads with their subreddit, author, date, score and number of comments.",
 		},
-		{Name: SourceYouTube, Backends: []Backend{youtubeBackend(e.YtDlp)}, LiveQuery: "VETC"},
+		// The Data API with the owner's key first, yt-dlp the fallback (issue #1293, owner, 2026-11-29).
+		{
+			Name: SourceYouTube, Backends: []Backend{youtubeAPIBackend(e, client), youtubeBackend(e.YtDlp)},
+			LiveQuery: "VETC",
+		},
 		{Name: SourceGooglePlay, Backends: []Backend{playBackend(e, client)}, LiveQuery: "VETC"},
 		{Name: SourceAppStore, Backends: []Backend{appStoreBackend(e, client)}, LiveQuery: "VETC"},
 		{Name: SourceHackerNews, Backends: []Backend{hackerNewsBackend(e, client)}, LiveQuery: "Vietnam"},

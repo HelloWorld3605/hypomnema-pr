@@ -5302,8 +5302,21 @@ writes no prose (last30days SKILL.md LAW 7).
   from the account (host `yt-dlp:tiktok.com`), so an account's refusal still leaves it asked. `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
-- The keyless sources of issue #1289, each one backend, on by default (no backend is opt-in), each in its file:
-  - `youtube` (`yt_dlp`, `youtube.go`): yt-dlp on the control plane's PATH (`broken` when it is missing), no config
+- The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
+  - `youtube` (`data_api`, `youtube_api.go`, issue #1293): first, the YouTube Data API v3 with the owner's key,
+    the vault's generic secret `youtube-data-api`, opened at each call and sent in the `X-goog-api-key` header,
+    never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
+    checks a key when it is saved (`Backend.Key`, `keys.go`). One `search.list` a stream (videos, by relevance, 8,
+    the window as `publishedAfter` and `publishedBefore`), one `videos.list` for every video's statistics and whole
+    description, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
+    the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
+    OAuth. Google's reason decides the code: `quotaExceeded` is `limit_reached` until the next midnight Pacific Time,
+    a rate limit `rate_limited`, a key not valid or not allowed `refused` with "replace it". Its host is its own
+    (`googleapis.com/youtube`), so a spent quota still leaves yt-dlp asked. Google's quota page (read 2026-11-29):
+    `search.list` has its own bucket of 100 calls a day, 1 each; the other methods 1 unit each from 10,000 a day.
+    The Social listening page shows only whether the key is kept and takes a new one in its place
+    (`PUT /gateway/listening/sources/{source}/backends/{backend}/key`), which ends the backend's rest.
+  - `youtube` (`yt_dlp`, `youtube.go`), the fallback: yt-dlp on the control plane's PATH (`broken` when it is missing), no config
     and no browser cookies: `ytsearch8:<query>` listed flat (a channel among the results is not opened whole), the
     videos read with their metadata, and with fewer than 3 in the window the results page asked again for recent
     uploads (YouTube's upload-date filter); then the top comments (top-level, not the channel's, 5 each) of the 3 most
@@ -5542,9 +5555,9 @@ writes no prose (last30days SKILL.md LAW 7).
   search. The Bot writes the report with coverage, support and counter-evidence, confidence, dated quotes,
   risks and next focus, then reviews it once. It gives the Muse sources one or two subqueries a call and keeps
   `unverified` posts out of the evidence (issue #1292).
-- Not built: the keyed and signed-in sources, the hosted job boards' APIs, and saved topics (issues #1291 to
-  #1295). yt-dlp is not on the PATH of zm's control plane user (`command -v yt-dlp`, 2026-11-28): until it is,
-  `youtube` answers `broken`.
+- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the hosted job
+  boards' APIs, and saved topics (issues #1291 to #1295). yt-dlp is not on the PATH of zm's control plane user
+  (`command -v yt-dlp`, 2026-11-28): until it is, `youtube` answers `broken` when its Data API cannot serve.
   `site:facebook.com` web search as Facebook's second backend is not built either; nor is opening a post as a
   signed-in reader: a public Facebook group's page answered a sign-in page to one who is not (2026-11-28), so
   its posts are likely to stay unverified (inferred).

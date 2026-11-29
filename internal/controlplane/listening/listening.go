@@ -624,6 +624,7 @@ func (s *Service) request(plan Plan, c Caller) Request {
 		Now:     s.now,
 		Resting: func(path string) *SourceError { return s.restOf("path:" + path) },
 		Rest:    func(path string, f *SourceError) time.Time { return s.rest("path:"+path, f) },
+		Key:     s.openKey,
 	}
 }
 

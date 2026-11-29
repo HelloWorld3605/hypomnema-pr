@@ -5700,6 +5700,8 @@ type ListeningAccountState string
 
 // ListeningBackend defines model for ListeningBackend.
 type ListeningBackend struct {
+	// Key The API key a backend reads with (issue #1293), never its value: without it the backend is not asked.
+	Key       *ListeningKey     `json:"key,omitempty"`
 	LastError *ListeningFailure `json:"last_error,omitempty"`
 	LastOkAt  *time.Time        `json:"last_ok_at,omitempty"`
 	Name      string            `json:"name"`
@@ -5751,6 +5753,26 @@ type ListeningFailure struct {
 
 // ListeningGroup working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
 type ListeningGroup string
+
+// ListeningKey The API key a backend reads with (issue #1293), never its value: without it the backend is not asked.
+type ListeningKey struct {
+	// Adds What the backend adds with it.
+	Adds string `json:"adds"`
+
+	// GetUrl Where the owner gets one.
+	GetUrl string `json:"get_url"`
+
+	// Present The vault holds it and can open it.
+	Present bool `json:"present"`
+
+	// Secret The vault secret it is kept in.
+	Secret string `json:"secret"`
+}
+
+// ListeningNewKey defines model for ListeningNewKey.
+type ListeningNewKey struct {
+	Key *string `json:"key,omitempty"`
+}
 
 // ListeningOrder defines model for ListeningOrder.
 type ListeningOrder struct {
@@ -10307,6 +10329,9 @@ type SetListeningSourceJSONRequestBody = ListeningSwitch
 // PasteListeningCookiesJSONRequestBody defines body for PasteListeningCookies for application/json ContentType.
 type PasteListeningCookiesJSONRequestBody = ListeningCookies
 
+// SetListeningKeyJSONRequestBody defines body for SetListeningKey for application/json ContentType.
+type SetListeningKeyJSONRequestBody = ListeningNewKey
+
 // SetListeningOrderJSONRequestBody defines body for SetListeningOrder for application/json ContentType.
 type SetListeningOrderJSONRequestBody = ListeningOrder
 
@@ -12039,6 +12064,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /gateway/listening/sources/{source}/account (the `PasteListeningCookies` operationId).
 	PasteListeningCookies(ctx context.Context, source string, body PasteListeningCookiesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetListeningKeyWithBody Keep the API key a source's backend reads with, in place of the one before; only the owner
+	//
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+	SetListeningKeyWithBody(ctx context.Context, source string, backend string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetListeningKey Keep the API key a source's backend reads with, in place of the one before; only the owner
+	//
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+	SetListeningKey(ctx context.Context, source string, backend string, body SetListeningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ConsentListeningSource Agree to a signed-in social listening source's consent card, and switch it on; only the owner
 	//
@@ -16994,6 +17037,44 @@ func (c *Client) PasteListeningCookiesWithBody(ctx context.Context, source strin
 // Corresponds with PUT /gateway/listening/sources/{source}/account (the `PasteListeningCookies` operationId).
 func (c *Client) PasteListeningCookies(ctx context.Context, source string, body PasteListeningCookiesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPasteListeningCookiesRequest(c.Server, source, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetListeningKeyWithBody Keep the API key a source's backend reads with, in place of the one before; only the owner
+//
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+func (c *Client) SetListeningKeyWithBody(ctx context.Context, source string, backend string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetListeningKeyRequestWithBody(c.Server, source, backend, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetListeningKey Keep the API key a source's backend reads with, in place of the one before; only the owner
+//
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+func (c *Client) SetListeningKey(ctx context.Context, source string, backend string, body SetListeningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetListeningKeyRequest(c.Server, source, backend, body)
 	if err != nil {
 		return nil, err
 	}
@@ -27491,6 +27572,60 @@ func NewPasteListeningCookiesRequestWithBody(server string, source string, conte
 	}
 
 	operationPath := fmt.Sprintf("/gateway/listening/sources/%s/account", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetListeningKeyRequest calls the generic SetListeningKey builder with application/json body
+func NewSetListeningKeyRequest(server string, source string, backend string, body SetListeningKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetListeningKeyRequestWithBody(server, source, backend, "application/json", bodyReader)
+}
+
+// NewSetListeningKeyRequestWithBody constructs an http.Request for the SetListeningKey method, with any body, and a specified content type
+func NewSetListeningKeyRequestWithBody(server string, source string, backend string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "source", source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "backend", backend, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/listening/sources/%s/backends/%s/key", pathParam0, pathParam1)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -38554,6 +38689,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /gateway/listening/sources/{source}/account (the `PasteListeningCookies` operationId).
 	PasteListeningCookiesWithResponse(ctx context.Context, source string, body PasteListeningCookiesJSONRequestBody, reqEditors ...RequestEditorFn) (*PasteListeningCookiesResponse, error)
 
+	// SetListeningKeyWithBodyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
+	//
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+	SetListeningKeyWithBodyWithResponse(ctx context.Context, source string, backend string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetListeningKeyResponse, error)
+
+	// SetListeningKeyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
+	//
+	// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+	SetListeningKeyWithResponse(ctx context.Context, source string, backend string, body SetListeningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetListeningKeyResponse, error)
+
 	// ConsentListeningSourceWithResponse Agree to a signed-in social listening source's consent card, and switch it on; only the owner
 	//
 	// A source read as one of the owner's accounts (X, LinkedIn, TikTok, Zhihu, Weibo, Douyin, Xiaohongshu; issues #1291, #1294 and #1362) is off until its card's fixed wording is agreed to, separately for each source. Agreeing switches it on; its account is then signed in.
@@ -46423,6 +46576,54 @@ func (r PasteListeningCookiesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PasteListeningCookiesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetListeningKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Listening
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetListeningKeyResponse) GetJSON200() *Listening {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetListeningKeyResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetListeningKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetListeningKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetListeningKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetListeningKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -58664,6 +58865,36 @@ func (c *ClientWithResponses) PasteListeningCookiesWithResponse(ctx context.Cont
 	return ParsePasteListeningCookiesResponse(rsp)
 }
 
+// SetListeningKeyWithBodyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
+//
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+func (c *ClientWithResponses) SetListeningKeyWithBodyWithResponse(ctx context.Context, source string, backend string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetListeningKeyResponse, error) {
+	rsp, err := c.SetListeningKeyWithBody(ctx, source, backend, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetListeningKeyResponse(rsp)
+}
+
+// SetListeningKeyWithResponse Keep the API key a source's backend reads with, in place of the one before; only the owner
+//
+// A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is not checked when saved: the next search reads with it, and the backend's rest ends.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/listening/sources/{source}/backends/{backend}/key (the `SetListeningKey` operationId).
+func (c *ClientWithResponses) SetListeningKeyWithResponse(ctx context.Context, source string, backend string, body SetListeningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetListeningKeyResponse, error) {
+	rsp, err := c.SetListeningKey(ctx, source, backend, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetListeningKeyResponse(rsp)
+}
+
 // ConsentListeningSourceWithResponse Agree to a signed-in social listening source's consent card, and switch it on; only the owner
 //
 // A source read as one of the owner's accounts (X, LinkedIn, TikTok, Zhihu, Weibo, Douyin, Xiaohongshu; issues #1291, #1294 and #1362) is off until its card's fixed wording is agreed to, separately for each source. Agreeing switches it on; its account is then signed in.
@@ -66580,6 +66811,39 @@ func ParsePasteListeningCookiesResponse(rsp *http.Response) (*PasteListeningCook
 	return response, nil
 }
 
+// ParseSetListeningKeyResponse parses an HTTP response from a SetListeningKeyWithResponse call
+func ParseSetListeningKeyResponse(rsp *http.Response) (*SetListeningKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetListeningKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Listening
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseConsentListeningSourceResponse parses an HTTP response from a ConsentListeningSourceWithResponse call
 func ParseConsentListeningSourceResponse(rsp *http.Response) (*ConsentListeningSourceResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -73771,6 +74035,9 @@ type ServerInterface interface {
 	// PasteListeningCookies Sign a source's account in with a cookie header copied from a signed-in browser; only the owner
 	// (PUT /gateway/listening/sources/{source}/account)
 	PasteListeningCookies(w http.ResponseWriter, r *http.Request, source string)
+	// SetListeningKey Keep the API key a source's backend reads with, in place of the one before; only the owner
+	// (PUT /gateway/listening/sources/{source}/backends/{backend}/key)
+	SetListeningKey(w http.ResponseWriter, r *http.Request, source string, backend string)
 	// ConsentListeningSource Agree to a signed-in social listening source's consent card, and switch it on; only the owner
 	// (POST /gateway/listening/sources/{source}/consent)
 	ConsentListeningSource(w http.ResponseWriter, r *http.Request, source string)
@@ -78024,6 +78291,41 @@ func (siw *ServerInterfaceWrapper) PasteListeningCookies(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PasteListeningCookies(w, r, source)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetListeningKey operation middleware
+func (siw *ServerInterfaceWrapper) SetListeningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "source" -------------
+	var source string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "source", r.PathValue("source"), &source, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "backend" -------------
+	var backend string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "backend", r.PathValue("backend"), &backend, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backend", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetListeningKey(w, r, source, backend)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -84957,6 +85259,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/listening/sources/{source}/sign-in/check", wrapper.CheckListeningSignIn)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/listening/sources/{source}/account", wrapper.SignOutListeningAccount)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/listening/sources/{source}/account", wrapper.PasteListeningCookies)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/listening/sources/{source}/backends/{backend}/key", wrapper.SetListeningKey)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/muse", wrapper.GetMuse)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/muse/tools", wrapper.SetMuseTools)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/muse/sign-in", wrapper.StartMuseSignIn)
@@ -89806,6 +90109,47 @@ type PasteListeningCookiesdefaultJSONResponse struct {
 }
 
 func (response PasteListeningCookiesdefaultJSONResponse) VisitPasteListeningCookiesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetListeningKeyRequestObject struct {
+	Source  string `json:"source"`
+	Backend string `json:"backend"`
+	Body    *SetListeningKeyJSONRequestBody
+}
+
+type SetListeningKeyResponseObject interface {
+	VisitSetListeningKeyResponse(w http.ResponseWriter) error
+}
+
+type SetListeningKey200JSONResponse Listening
+
+func (response SetListeningKey200JSONResponse) VisitSetListeningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetListeningKeydefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetListeningKeydefaultJSONResponse) VisitSetListeningKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -98537,6 +98881,9 @@ type StrictServerInterface interface {
 	// PasteListeningCookies Sign a source's account in with a cookie header copied from a signed-in browser; only the owner
 	// (PUT /gateway/listening/sources/{source}/account)
 	PasteListeningCookies(ctx context.Context, request PasteListeningCookiesRequestObject) (PasteListeningCookiesResponseObject, error)
+	// SetListeningKey Keep the API key a source's backend reads with, in place of the one before; only the owner
+	// (PUT /gateway/listening/sources/{source}/backends/{backend}/key)
+	SetListeningKey(ctx context.Context, request SetListeningKeyRequestObject) (SetListeningKeyResponseObject, error)
 	// ConsentListeningSource Agree to a signed-in social listening source's consent card, and switch it on; only the owner
 	// (POST /gateway/listening/sources/{source}/consent)
 	ConsentListeningSource(ctx context.Context, request ConsentListeningSourceRequestObject) (ConsentListeningSourceResponseObject, error)
@@ -102537,6 +102884,40 @@ func (sh *strictHandler) PasteListeningCookies(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PasteListeningCookiesResponseObject); ok {
 		if err := validResponse.VisitPasteListeningCookiesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetListeningKey operation middleware
+func (sh *strictHandler) SetListeningKey(w http.ResponseWriter, r *http.Request, source string, backend string) {
+	var request SetListeningKeyRequestObject
+
+	request.Source = source
+	request.Backend = backend
+
+	var body SetListeningKeyJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetListeningKey(ctx, request.(SetListeningKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetListeningKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetListeningKeyResponseObject); ok {
+		if err := validResponse.VisitSetListeningKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
