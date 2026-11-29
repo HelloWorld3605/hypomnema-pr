@@ -1,0 +1,49 @@
+import { Palette } from "lucide-react"
+
+import { SettingsSection } from "@/components/settings-page"
+import { useTheme } from "@/components/theme-provider"
+import { Field, FieldLabel, FieldTitle } from "@/components/ui/field"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+
+const themes = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+] as const
+
+type Theme = (typeof themes)[number]["value"]
+
+// AppearanceSection chooses the theme: System, Light or Dark, as OpenClaw's colour mode (a radio group of the three,
+// ui/src/pages/config/view-appearance.tsx:320-340, under its palette icon, ui/src/app-navigation.ts:426) and MemoryOS's
+// Appearance (web/src/features/identity/appearance-section.tsx) choose it (issue #1377). The choice applies at once and
+// stays in this browser, as the theme provider keeps it; the provider's state is what is shown, so the D key and a
+// choice made in another tab show here too.
+export function AppearanceSection() {
+  const { theme, setTheme } = useTheme()
+
+  return (
+    <SettingsSection
+      id="appearance"
+      icon={Palette}
+      title="Appearance"
+      note="How the app looks in this browser. System follows your device's light or dark mode."
+    >
+      <RadioGroup
+        aria-label="Theme"
+        value={theme}
+        onValueChange={(value) => setTheme(value as Theme)}
+        // Three in a row, as MemoryOS's grid-cols-3; shadcn's lint takes no class on the group, so a style sets it.
+        style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}
+      >
+        {themes.map((t) => (
+          <FieldLabel key={t.value} htmlFor={`theme-${t.value}`}>
+            <Field orientation="horizontal">
+              <RadioGroupItem id={`theme-${t.value}`} value={t.value} />
+              <FieldTitle>{t.label}</FieldTitle>
+            </Field>
+          </FieldLabel>
+        ))}
+      </RadioGroup>
+    </SettingsSection>
+  )
+}

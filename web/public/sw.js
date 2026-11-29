@@ -41,7 +41,8 @@ self.addEventListener("push", (event) => {
         tag: notification.tag,
         icon: "/icon-192x192.png",
         badge: "/favicon-32x32.png",
-        data: { url: target.pathname + target.search },
+        // The hash opens a part of the page in view, as the test push opens General at Notifications (#1377).
+        data: { url: target.pathname + target.search + target.hash },
         navigate: target.href,
       })
     }),

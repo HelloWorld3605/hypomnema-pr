@@ -1,19 +1,23 @@
-import { SettingsPage } from "@/components/settings-page"
+import { UserRound } from "lucide-react"
+
+import { SettingsSection } from "@/components/settings-page"
 
 import { MemoryEditor } from "./memory-editor"
 import { useOwnerMemory, useSetOwnerMemory } from "./use-memory"
 
-// AboutYouScreen is the memory about the owner that every worker and Bot gets (issue #21), as OpenMausBot's "About
+// AboutYouSection is the memory about the owner that every worker and Bot gets (issue #21), as OpenMausBot's "About
 // me" under its settings, which every bot reads: how he works, his language, his standing rules. Agents add to it
-// as they learn; he edits it here.
-export function AboutYouScreen() {
+// as they learn; he edits it here, on General (issue #1377).
+export function AboutYouSection() {
   const memory = useOwnerMemory()
   const save = useSetOwnerMemory()
 
   return (
-    <SettingsPage
+    <SettingsSection
+      id="about-you"
+      icon={UserRound}
       title="About you"
-      description="What every agent and Bot knows about you. They add to it as they learn; you can edit it."
+      note="What every agent and Bot knows about you. They add to it as they learn; you can edit it."
     >
       {memory.error ? (
         <p className="py-6 text-sm text-destructive">This memory could not be read.</p>
@@ -36,6 +40,6 @@ export function AboutYouScreen() {
           }}
         />
       )}
-    </SettingsPage>
+    </SettingsSection>
   )
 }

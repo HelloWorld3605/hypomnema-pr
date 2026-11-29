@@ -3,7 +3,7 @@ import { useState } from "react"
 
 import type { PushSubscription } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
-import { SettingsPage } from "@/components/settings-page"
+import { SettingsSection } from "@/components/settings-page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -32,20 +32,23 @@ type Push = ReturnType<typeof usePush>
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
 
-// NotificationsScreen is where the owner turns notifications on for the device in his hand and sees every device
+// NotificationsSection is where the owner turns notifications on for the device in his hand and sees every device
 // that gets them (issue #1047): a device he removes and one he sends a test to, as Coder's devices and test push.
-// No switch per kind: everything pushed is something waiting on him (the owner's Second Bite has none either).
-export function NotificationsScreen() {
+// No switch per kind: everything pushed is something waiting on him (the owner's Second Bite has none either). It is
+// the last section of General (issue #1377), which the chat's offer and the test push open at it.
+export function NotificationsSection() {
   const push = usePush()
 
   return (
-    <SettingsPage
+    <SettingsSection
+      id="notifications"
+      icon={Bell}
       title="Notifications"
-      description="Your devices are told when something waits on you: a question for you, an Approval, a Connection a Bot asks for, a to-do that needs you. They are told even when no Hypomnema tab is open."
+      note="Your devices are told when something waits on you: a question for you, an Approval, a Connection a Bot asks for, a to-do that needs you. They are told even when no Hypomnema tab is open."
     >
       <ThisDevice push={push} />
       <Devices push={push} />
-    </SettingsPage>
+    </SettingsSection>
   )
 }
 
@@ -177,7 +180,7 @@ function InstallSteps() {
       <li className="flex items-start gap-2">
         <span className="font-medium text-muted-foreground tabular-nums">3.</span>
         <span>
-          Open Hypomnema from the Home Screen and turn notifications on in Settings, Notifications.
+          Open Hypomnema from the Home Screen and turn notifications on in Settings, General.
         </span>
       </li>
     </ol>
@@ -192,9 +195,9 @@ function Devices({ push }: { push: Push }) {
 
   return (
     <section aria-labelledby="devices-heading" className="flex flex-col gap-2">
-      <h2 id="devices-heading" className="text-sm font-medium">
+      <h3 id="devices-heading" className="text-sm font-medium">
         Your devices
-      </h2>
+      </h3>
       {devices.isPending && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner />

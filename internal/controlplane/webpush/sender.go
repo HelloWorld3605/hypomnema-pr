@@ -217,7 +217,7 @@ func (s *Sender) send(ctx context.Context, n orchestration.PushNotice) error {
 }
 
 // Test sends a test push to one browser, as Coder's POST /users/me/webpush/test (coderd/webpush.go): the owner sees
-// at once that his device is told.
+// at once that his device is told. It opens Settings, General at its Notifications (issue #1377).
 func (s *Sender) Test(ctx context.Context, sub orchestration.PushSubscription) error {
 	if !s.Available() {
 		return ErrUnavailable
@@ -229,7 +229,7 @@ func (s *Sender) Test(ctx context.Context, sub orchestration.PushSubscription) e
 	}
 
 	msg, err := s.message("test", "Notifications work", "This device will be told when something waits on you.",
-		"/settings/notifications")
+		"/settings/general#notifications")
 	if err != nil {
 		return err
 	}
