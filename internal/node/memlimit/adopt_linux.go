@@ -51,8 +51,8 @@ var hostCgroups = cgroupOps{
 // Adopt moves a worker an earlier daemon started, the processes tree lists (its shim, everything under it, and the
 // holder that keeps its scope until its end is read, Holder), into the Dispatch's own scope in WorkerSlice, as Start
 // would have put it (issue #1313, review rounds 1 and 2): a node that updated itself while workers ran keeps them
-// under the ceiling. It returns the scope's cgroup directory. If the shim is already in the slice, adoption
-// finishes the move in its existing scope.
+// under the ceiling. It returns the scope's cgroup directory. If the shim is already in the Dispatch's own scope,
+// adoption finishes the move there.
 //
 // The scope is made for processes that already run with the manager's StartTransientUnit and its PIDs property
 // (systemd.scope(5): a scope's processes are started elsewhere and handed to it). A process the worker forked between
@@ -81,8 +81,10 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 	}
 
 	// An earlier daemon may have died with the shim already in the scope and other processes still outside.
-	// Reuse that scope and run the same freeze, move and thaw sequence (issue #1348).
-	if got, err := ops.cgroupOf(pids[0]); err == nil && inSlice(got) {
+	// Reuse that scope and run the same freeze, move and thaw sequence (issue #1348). Only this Dispatch's own scope
+	// is reused: another one in the slice, such as the scope of a worker that runs these tests, is never frozen or
+	// filled (PR #1404 review round 1).
+	if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
 		dir = got
 	} else {
 		callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -97,7 +99,7 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 
 	// The scope's job moves the processes; wait for the shim to be in it.
 	for dir == "" {
-		if got, err := ops.cgroupOf(pids[0]); err == nil && inSlice(got) {
+		if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
 			dir = got
 
 			break
@@ -153,6 +155,11 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 			return dir, nil
 		}
 	}
+}
+
+// ownScope reports whether dir is the Dispatch's own scope in WorkerSlice.
+func ownScope(dir, dispatchID string) bool {
+	return inSlice(dir) && filepath.Base(dir) == ScopeName(dispatchID)
 }
 
 // startScope is the busctl call that makes a Dispatch's scope with these processes.

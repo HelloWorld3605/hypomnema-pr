@@ -1062,6 +1062,13 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 
 	onSystemd := os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") != ""
 	var holder memlimit.Holder
+	// Without systemd the stand-in makes no scope, and adoption freezes only the Dispatch's own scope, so no real
+	// cgroup is frozen: the shim stays in this test's cgroup. A test that itself runs in a scope of that name would
+	// have it frozen, so it skips (PR #1404 review round 1).
+	self, _ := os.ReadFile("/proc/self/cgroup")
+	if !onSystemd && strings.Contains(string(self), "/hypomnema-worker-dsp_1.scope") {
+		t.Skip("this test runs in the scope it would adopt into")
+	}
 	if onSystemd {
 		limit = memlimit.Probe(t.Context())
 		require.True(t, limit.On(), limit.Reason)
