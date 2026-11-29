@@ -8615,7 +8615,7 @@ export type PutIntegrationClientError = PutIntegrationClientErrors[keyof PutInte
 
 export type PutIntegrationClientResponses = {
   /**
-   * The Integration, with its client's id.
+   * The Integration, with its client id for OAuth.
    */
   200: Integration;
 };

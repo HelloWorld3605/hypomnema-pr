@@ -1234,12 +1234,14 @@ paths:
       - $ref: "#/components/parameters/IntegrationID"
     put:
       operationId: PutIntegrationClient
-      summary: Keep the OAuth client an Integration signs in with; only the owner
+      summary: Keep the OAuth or Telegram client an Integration signs in with; only the owner
       description: >-
         The owner creates the OAuth client at the service once. Its secret goes
         into the vault and is never returned. It replaces the client the
         Integration had. An Integration of kind app is refused: each of its
-        Connections is given its own app.
+        Connections is given its own app. For Telegram, send the api_id as
+        client_id and api_hash as client_secret. Both are stored together in
+        the vault; neither is returned.
       requestBody:
         required: true
         content:
@@ -1247,7 +1249,7 @@ paths:
             schema: { $ref: "#/components/schemas/NewIntegrationClient" }
       responses:
         "200":
-          description: The Integration, with its client's id.
+          description: The Integration, with its client id for OAuth.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Integration" }
@@ -2052,8 +2054,8 @@ paths:
       summary: Read one secret's value; only the owner
       description: >-
         The one operation that returns a secret's value. A coordinator's token
-        is refused. Each read is recorded with the secret's name and the
-        token, never the value.
+        is refused. Telegram's application credentials are write-only. Each
+        read is recorded with the secret's name and the token, never the value.
       responses:
         "200":
           description: The value.

@@ -147,17 +147,15 @@ const telegramCard = async () =>
     (await screen.findByText("Telegram")).closest<HTMLElement>("[data-testid=integration-card]")!,
   )
 
-// The server's words for a Telegram whose api_id and api_hash are not in the vault yet.
-const unready =
-  "the api_id is missing: make the application at my.telegram.org and keep its api_id and api_hash in the vault as the secrets telegram-api-id and telegram-api-hash"
+// What the server says when an application credential is missing from the Vault.
+const unready = "the api_id or api_hash is missing; set up Telegram in Settings › Integrations"
 
-// Until the owner gave Hypomnema his api_id and api_hash, the card says the api_id is missing and how to give it,
-// and offers no link.
-test("Telegram says its api_id is missing until it has one", async () => {
+// The old client route could keep an OAuth client ID for Telegram without making it ready to link.
+test("Telegram offers setup when unready even with a legacy client ID", async () => {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const request = input as Request
     const path = new URL(request.url).pathname.replace("/api/v1", "")
-    if (path === "/integrations") return json({ data: [telegram({ unready })] })
+    if (path === "/integrations") return json({ data: [telegram({ unready, client_id: "fake" })] })
 
     return json({ data: [] })
   })
@@ -165,11 +163,7 @@ test("Telegram says its api_id is missing until it has one", async () => {
 
   const card = await telegramCard()
   expect(card.getByText("Not set up")).toBeInTheDocument()
-  expect(card.getByText(/api_id is missing/)).toBeInTheDocument()
-  expect(card.getByRole("link", { name: "Open the Vault" })).toHaveAttribute(
-    "href",
-    "/settings/vault",
-  )
+  expect(card.getByRole("button", { name: "Set up" })).toBeInTheDocument()
   expect(card.queryByRole("button", { name: "Link phone" })).not.toBeInTheDocument()
 })
 
@@ -313,5 +307,5 @@ test("a linked Telegram offers no link again while its api_id is missing", async
 
   const account = within(await screen.findByLabelText("Telegram account main"))
   expect(account.queryByRole("button", { name: "Link again" })).not.toBeInTheDocument()
-  expect((await telegramCard()).getByText(/api_id is missing/)).toBeInTheDocument()
+  expect((await telegramCard()).getByRole("button", { name: "Set up" })).toBeInTheDocument()
 })

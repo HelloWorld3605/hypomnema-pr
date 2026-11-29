@@ -142,8 +142,8 @@ func (s *Server) ListIntegrations(ctx context.Context, _ openapi.ListIntegration
 	return out, nil
 }
 
-// PutIntegrationClient keeps the OAuth client of an Integration. The secret
-// is not logged and is not in the answer.
+// PutIntegrationClient keeps an Integration's OAuth or Telegram client.
+// Telegram credentials and OAuth client secrets never leave the vault through this API.
 func (s *Server) PutIntegrationClient(ctx context.Context, req openapi.PutIntegrationClientRequestObject,
 ) (openapi.PutIntegrationClientResponseObject, error) {
 	if s.integrations == nil {

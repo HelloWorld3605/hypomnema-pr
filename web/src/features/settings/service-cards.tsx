@@ -31,6 +31,7 @@ import {
   completeIntegrationSignIn,
   deleteIntegrationConnection,
   patchIntegrationConnection,
+  putIntegrationClient,
   putIntegrationConnection,
 } from "@/api/generated/sdk.gen"
 import {
@@ -217,7 +218,8 @@ export function ServiceCard({ service }: { service: Integration }) {
   const device = service.kind === "device"
   // A device whose service needs more than the owner's phone (Telegram's api_id and api_hash in the vault, issue
   // #1184) is not set up until the server says nothing is missing.
-  const ready = account || app || role || (device && !service.unready) || Boolean(service.client_id)
+  const telegram = device && service.id === "telegram"
+  const ready = device ? !service.unready : account || app || role || Boolean(service.client_id)
   // The owner may sign in to an app service as himself through one of its apps (issue #468): a user Connection.
   const apps = service.connections.filter((c) => !c.app)
   const add = (
@@ -266,6 +268,17 @@ export function ServiceCard({ service }: { service: Integration }) {
             )}
             {role && <ConnectRoleDialog service={service} trigger={add} />}
             {device && ready && <LinkDeviceDialog service={service} trigger={add} />}
+            {telegram && (
+              <LinkDeviceDialog
+                service={service}
+                setup={ready ? "replace" : "setup"}
+                trigger={
+                  <Button variant={ready ? "ghost" : "outline"} size="sm">
+                    {ready ? "Replace credentials" : "Set up"}
+                  </Button>
+                }
+              />
+            )}
             {!app && !account && !role && !device && service.client_id && (
               <SignInDialog service={service} trigger={add} />
             )}
@@ -292,7 +305,9 @@ export function ServiceCard({ service }: { service: Integration }) {
       {!ready && (
         <CardContent>
           <div className="flex flex-col gap-2 border-t pt-3 text-xs text-muted-foreground">
-            {service.unready ? (
+            {telegram ? (
+              <p>Set up your Telegram API credentials to link your account.</p>
+            ) : service.unready ? (
               <p>
                 {`${service.name}: ${service.unready}. `}
                 <Link to="/settings/vault" className="text-foreground underline underline-offset-4">
@@ -1128,16 +1143,19 @@ function LinkDeviceDialog({
   service,
   connection,
   trigger,
+  setup,
 }: {
   service: Integration
   connection?: IntegrationConnection
   trigger: ReactElement
+  setup?: "setup" | "replace"
 }) {
   const formId = useId()
   const answerId = useId()
   const refresh = useRefreshServices()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const [setupMode, setSetupMode] = useState<typeof setup>()
   const [started, setStarted] = useState<SignIn | null>(null)
   // How the owner chose to link, set by the button he pressed before the form is sent.
   const flow = useRef<LinkFlow>("qr")
@@ -1234,8 +1252,28 @@ function LinkDeviceDialog({
     void link(form.state.values.label, "phone")
   }
 
+  async function saveCredentials(id: string, hash: string) {
+    const mine = attempt.current
+    await putIntegrationClient({
+      path: { integration: service.id },
+      body: { client_id: id.trim(), client_secret: hash.trim() },
+    })
+
+    void refresh()
+    if (attempt.current !== mine) return
+
+    setSetupMode(undefined)
+    // If more than one account is kept, use the link form to let the owner pick the label.
+    if (service.connections.length <= 1) {
+      const label = service.connections[0]?.label ?? "main"
+      form.setFieldValue("label", label)
+      void link(label, "qr")
+    }
+  }
+
   function change(next: boolean) {
     setOpen(next)
+    setSetupMode(next ? setup : undefined)
     if (!next) {
       attempt.current++
       setStarted(null)
@@ -1265,10 +1303,12 @@ function LinkDeviceDialog({
   const waiting = started !== null && complete.isPending
   const byPhone = phoneLinks.has(service.id)
 
-  return (
-    <Dialog open={open} onOpenChange={change}>
-      <DialogTrigger render={trigger} />
-      <DialogContent>
+  let content: ReactElement
+  if (setupMode) {
+    content = <TelegramSetup replacing={setupMode === "replace"} save={saveCredentials} />
+  } else {
+    content = (
+      <>
         <DialogHeader>
           <DialogTitle>
             {connection ? `Link ${connection.label} again` : `Link your ${service.name}`}
@@ -1416,8 +1456,107 @@ function LinkDeviceDialog({
             )
           )}
         </DialogFooter>
-      </DialogContent>
+      </>
+    )
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={change}>
+      <DialogTrigger render={trigger} />
+      <DialogContent>{content}</DialogContent>
     </Dialog>
+  )
+}
+
+const telegramClientSchema = z.object({
+  api_id: z
+    .string()
+    .trim()
+    .regex(/^[0-9]+$/, "Enter the numeric api_id.")
+    .refine(
+      (id) => Number(id) > 0 && Number(id) <= 2147483647,
+      "Enter a positive Telegram api_id.",
+    ),
+  api_hash: z
+    .string()
+    .trim()
+    .regex(/^[a-f0-9]{32}$/i, "Enter the 32-character hexadecimal api_hash."),
+})
+
+function TelegramSetup({
+  replacing,
+  save,
+}: {
+  replacing: boolean
+  save: (id: string, hash: string) => Promise<void>
+}) {
+  const formId = useId()
+  const [error, setError] = useState<unknown>(null)
+  const form = useForm({
+    defaultValues: { api_id: "", api_hash: "" },
+    validators: { onSubmit: telegramClientSchema },
+    onSubmit: async ({ value }) => {
+      setError(null)
+      try {
+        await save(value.api_id, value.api_hash)
+      } catch (error) {
+        setError(error)
+      }
+    },
+  })
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{replacing ? "Replace Telegram credentials" : "Set up Telegram"}</DialogTitle>
+        <DialogDescription>
+          Sign in at{" "}
+          <a
+            href="https://my.telegram.org/apps"
+            target="_blank"
+            rel="noreferrer"
+            className="text-foreground underline underline-offset-4"
+          >
+            my.telegram.org
+          </a>
+          , open API development tools, then create an application or open the one you already have.
+          Copy both values below. {replacing && "Link your account again after saving."}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel>
+        <form
+          id={formId}
+          autoComplete="off"
+          noValidate
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void form.handleSubmit()
+          }}
+        >
+          <FieldGroup>
+            <form.Field name="api_id">
+              {(field) => <TextField field={field} label="api_id" />}
+            </form.Field>
+            <form.Field name="api_hash">
+              {(field) => <TextField field={field} label="api_hash" secret />}
+            </form.Field>
+          </FieldGroup>
+          <ErrorAlert error={error} />
+        </form>
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button variant="outline" />}>Cancel</DialogClose>
+        <form.Subscribe selector={(state) => state.isSubmitting}>
+          {(saving) => (
+            <Button type="submit" form={formId} disabled={saving} focusableWhenDisabled={saving}>
+              {saving && <Spinner data-icon="inline-start" />}
+              Save
+            </Button>
+          )}
+        </form.Subscribe>
+      </DialogFooter>
+    </>
   )
 }
 

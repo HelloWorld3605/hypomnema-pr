@@ -1429,9 +1429,9 @@ export const waitPullRequestCiOptions = (options: Options<WaitPullRequestCiData>
 });
 
 /**
- * Keep the OAuth client an Integration signs in with; only the owner
+ * Keep the OAuth or Telegram client an Integration signs in with; only the owner
  *
- * The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+ * The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
  */
 export const putIntegrationClientMutation = (options?: Partial<Options<PutIntegrationClientData>>): UseMutationOptions<PutIntegrationClientResponse, PutIntegrationClientError, Options<PutIntegrationClientData>> => {
   const mutationOptions: UseMutationOptions<PutIntegrationClientResponse, PutIntegrationClientError, Options<PutIntegrationClientData>> = {
@@ -2136,7 +2136,7 @@ export const getSecretValueQueryKey = (options: Options<GetSecretValueData>) => 
 /**
  * Read one secret's value; only the owner
  *
- * The one operation that returns a secret's value. A coordinator's token is refused. Each read is recorded with the secret's name and the token, never the value.
+ * The one operation that returns a secret's value. A coordinator's token is refused. Telegram's application credentials are write-only. Each read is recorded with the secret's name and the token, never the value.
  */
 export const getSecretValueOptions = (options: Options<GetSecretValueData>) => queryOptions<GetSecretValueResponse, GetSecretValueError, GetSecretValueResponse, ReturnType<typeof getSecretValueQueryKey>>({
   queryFn: async ({ queryKey, signal }) => {
