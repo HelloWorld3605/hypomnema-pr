@@ -29,6 +29,11 @@ type dataAPI struct {
 	searchReason string
 	// message is Google's error message.
 	message string
+	// arrived is told when a search comes; release, when set, holds the search's answer until it is closed.
+	arrived chan struct{}
+	release chan struct{}
+	// videosStatus fails videos.list with that status.
+	videosStatus int
 }
 
 func (d *dataAPI) server(t *testing.T) *httptest.Server {
@@ -49,6 +54,14 @@ func (d *dataAPI) server(t *testing.T) *httptest.Server {
 
 		switch r.URL.Path {
 		case "/search":
+			if d.arrived != nil {
+				d.arrived <- struct{}{}
+			}
+
+			if d.release != nil {
+				<-d.release
+			}
+
 			if d.searchStatus != 0 {
 				fail(d.searchStatus, d.searchReason)
 
@@ -63,6 +76,24 @@ func (d *dataAPI) server(t *testing.T) *httptest.Server {
 				{"id": map[string]any{"kind": "youtube#channel", "channelId": "UCvetc"}},
 			}})
 		case "/videos":
+			d.mu.Lock()
+			videosStatus := d.videosStatus
+			d.mu.Unlock()
+
+			if videosStatus != 0 {
+				fail(videosStatus, "badRequest")
+
+				return
+			}
+
+			// Google's videos.list: maxResults "is not supported for use in conjunction with the id parameter"
+			// (developers.google.com/youtube/v3/docs/videos/list, read 2026-11-29).
+			if r.URL.Query().Has("id") && r.URL.Query().Has("maxResults") {
+				fail(http.StatusBadRequest, "incompatibleParameters")
+
+				return
+			}
+
 			jsonAnswer(w, map[string]any{"items": []map[string]any{
 				apiVideo("v1", 120000), apiVideo("v2", 50000), apiVideo("v3", 9000), apiVideo("v4", 10),
 			}})
@@ -339,4 +370,122 @@ func TestYouTubeDataAPIKeyIsShownAsPresentAndReplaced(t *testing.T) {
 	require.ErrorIs(t, s.SetKey(ctx, listening.SourceYouTube, listening.BackendYtDlp, fakeKey), listening.ErrInvalid)
 	require.ErrorIs(t, s.SetKey(ctx, listening.SourceYouTube, listening.BackendYouTubeAPI, " "), listening.ErrInvalid)
 	require.ErrorIs(t, s.SetKey(ctx, "nowhere", listening.BackendYouTubeAPI, fakeKey), listening.ErrNotFound)
+}
+
+// Review round 1 of PR #1385, probe 1: videos.list by id sends no maxResults (Google's videos/list reference), and a
+// videos.list that fails leaves the read partial, never ok.
+func TestYouTubeDataAPIVideosListByIDAndItsFailureIsPartial(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{}, ytFixtures()
+	s, _ := withKey(t, newClock(), api, y, true)
+
+	a := one(t, s, listening.SourceYouTube, "VETC")
+
+	videos := api.requests("/videos")
+	require.Len(t, videos, 1)
+	assert.False(t, videos[0].URL.Query().Has("maxResults"), "maxResults is not sent with id")
+	assert.Equal(t, listening.StateOK, coverageOf(t, a, listening.SourceYouTube).State)
+	assert.InDelta(t, 120000.0, byNative(a.Items)["v1"].Engagement["views"], 0)
+
+	failing := &dataAPI{}
+	fs, _ := withKey(t, newClock(), failing, ytFixtures(), true)
+	fs2 := failingVideos(t, fs, failing)
+
+	c := coverageOf(t, fs2, listening.SourceYouTube)
+	assert.Equal(t, listening.StatePartial, c.State, "the statistics not read: read in part, not ok")
+	assert.Equal(t, listening.CodeBroken, c.Code)
+}
+
+// failingVideos searches with a videos.list that answers 400, as Google answers a request it refuses.
+func failingVideos(t *testing.T, s *listening.Service, api *dataAPI) listening.Answer {
+	t.Helper()
+
+	api.mu.Lock()
+	api.videosStatus = http.StatusBadRequest
+	api.mu.Unlock()
+
+	return one(t, s, listening.SourceYouTube, "VETC")
+}
+
+// Review round 1 of PR #1385, probe 2: the page says the key is there from the vault's metadata; the key is opened,
+// decrypted, only for a call to YouTube.
+func TestYouTubeDataAPIKeyStateDoesNotOpenTheKey(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{}, ytFixtures()
+	s, v := withKey(t, newClock(), api, y, true)
+
+	states, err := s.States(t.Context())
+	require.NoError(t, err)
+
+	present := false
+
+	for _, st := range states {
+		for _, b := range st.Backends {
+			if b.Key != nil {
+				present = b.Key.Present
+			}
+		}
+	}
+
+	assert.True(t, present)
+	assert.Zero(t, v.opened(), "showing the page opens no key")
+	assert.Empty(t, api.requests(""))
+
+	_ = one(t, s, listening.SourceYouTube, "VETC")
+	assert.Equal(t, 1, v.opened(), "one search opens the key once, for its call")
+}
+
+// Review round 1 of PR #1385, probe 4: a spent quota rests until Google's reset even when the owner tests the source
+// again: no search.list before then, while yt-dlp is still tested.
+func TestYouTubeDataAPITestAgainKeepsTheQuotaRest(t *testing.T) {
+	t.Parallel()
+
+	api, y := &dataAPI{searchStatus: http.StatusForbidden, searchReason: "quotaExceeded"}, ytFixtures()
+	s, _ := withKey(t, newClock(), api, y, true)
+
+	_ = one(t, s, listening.SourceYouTube, "VETC")
+	require.Len(t, api.requests("/search"), 1)
+
+	runs := len(y.Runs(""))
+
+	require.NoError(t, s.Test(t.Context(), listening.SourceYouTube, nil, true))
+	assert.Len(t, api.requests("/search"), 1, "no search.list before the quota resets")
+	assert.Greater(t, len(y.Runs("")), runs, "yt-dlp is tested")
+}
+
+// Review round 1 of PR #1385, P2: a spent quota answered to a call made with the old key does not rest the key the
+// owner saved meanwhile.
+func TestYouTubeDataAPIOldKeysQuotaDoesNotRestTheNewKey(t *testing.T) {
+	t.Parallel()
+
+	api := &dataAPI{
+		searchStatus: http.StatusForbidden, searchReason: "quotaExceeded",
+		arrived: make(chan struct{}, 1), release: make(chan struct{}),
+	}
+	s, _ := withKey(t, newClock(), api, ytFixtures(), true)
+
+	done := make(chan struct{})
+
+	p := plan([]string{listening.SourceYouTube}, "VETC")
+	p.Topic = "VETC"
+
+	go func() {
+		defer close(done)
+
+		_, _ = s.Search(t.Context(), p, listening.Caller{})
+	}()
+
+	<-api.arrived
+	require.NoError(t, s.SetKey(t.Context(), listening.SourceYouTube, listening.BackendYouTubeAPI, "a-new-test-key"))
+	close(api.release)
+	<-done
+
+	api.mu.Lock()
+	api.searchStatus, api.arrived = 0, nil
+	api.mu.Unlock()
+
+	_ = one(t, s, listening.SourceYouTube, "VETC")
+	assert.Len(t, api.requests("/search"), 2, "the new key is asked: the old key's quota rests only the old key")
 }

@@ -496,6 +496,12 @@ test("the owner adds YouTube's API key and sees only that it is kept", async ({ 
   await expect(api.getByRole("button", { name: "Replace YouTube's API key" })).toBeVisible()
   await expect(page.locator("body")).not.toContainText("test-only-not-a-key")
   expect(calls).toEqual(["PUT /gateway/listening/sources/youtube/backends/data_api/key a key"])
+
+  // Review round 1 of PR #1385: Replace key opens on an empty field, never the key just saved.
+  await api.getByRole("button", { name: "Replace YouTube's API key" }).click()
+  await expect(dialog.getByLabel("API key")).toHaveValue("")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toHaveCount(0)
   expect(await fits(page)).toBe(true)
   await shotOf(youtube, "listening-youtube-key-kept")
 })

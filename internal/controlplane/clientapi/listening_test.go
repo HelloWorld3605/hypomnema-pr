@@ -79,6 +79,10 @@ func (noListeningSecrets) Rotate(context.Context, string, vault.Payload) (vault.
 
 func (noListeningSecrets) Delete(context.Context, string) error { return vault.ErrNotFound }
 
+func (noListeningSecrets) Get(context.Context, string) (vault.Secret, error) {
+	return vault.Secret{}, vault.ErrNotFound
+}
+
 // The signed-in sources' API (issue #1291): only the owner agrees to a consent card, which switches the source on and
 // shows when; a pasted cookie header without the login cookies is refused naming what is missing, never a value.
 func TestTheOwnerConsentsToASignedInSourceAndPastedCookiesAreChecked(t *testing.T) {
@@ -294,6 +298,17 @@ func (k *keptListeningKeys) Rotate(_ context.Context, name string, p vault.Paylo
 }
 
 func (k *keptListeningKeys) Delete(context.Context, string) error { return nil }
+
+func (k *keptListeningKeys) Get(_ context.Context, name string) (vault.Secret, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	if _, ok := k.kept[name]; !ok {
+		return vault.Secret{}, vault.ErrNotFound
+	}
+
+	return vault.Secret{Name: name, Kind: vault.KindGeneric}, nil
+}
 
 // A keyed backend's API key (issue #1293): only the owner keeps one; the page shows only that it is there, and the
 // key is in no answer.
