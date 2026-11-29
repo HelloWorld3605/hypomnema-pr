@@ -48,6 +48,9 @@ type Dispatch struct {
 	Offer      nodeproto.Offer
 	Accepted   *nodeproto.Accepted
 	ProcessRef string
+	// StartQueued says the start report was queued with ProcessRef, in one transaction; an older node wrote the
+	// reference alone first (issue #1444).
+	StartQueued bool
 }
 
 // DB is the node's state.
@@ -126,7 +129,8 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) error 
 // Start records the process reference and queues its start report in the same transaction.
 func (s *DB) Start(ctx context.Context, ref string, report nodeproto.Report) error {
 	return s.tx(ctx, func(tx *sql.Tx, now int64) error {
-		res, err := tx.ExecContext(ctx, `UPDATE dispatches SET process_ref = ?, updated_at = ? WHERE id = ?`,
+		res, err := tx.ExecContext(ctx, `UPDATE dispatches SET process_ref = ?, start_queued = 1, updated_at = ?
+			WHERE id = ?`,
 			ref, now, report.DispatchID)
 		if err != nil {
 			return fmt.Errorf("recording the start of %s: %w", report.DispatchID, err)
@@ -167,7 +171,7 @@ func (s *DB) Remove(ctx context.Context, id string) error {
 
 // Get returns one Dispatch.
 func (s *DB) Get(ctx context.Context, id string) (Dispatch, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref FROM dispatches
+	row := s.db.QueryRowContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref, start_queued FROM dispatches
 		WHERE id = ?`, id)
 
 	d, err := scanDispatch(row.Scan)
@@ -180,8 +184,8 @@ func (s *DB) Get(ctx context.Context, id string) (Dispatch, error) {
 
 // List returns every Dispatch the node holds, oldest first.
 func (s *DB) List(ctx context.Context) ([]Dispatch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref FROM dispatches
-		ORDER BY created_at, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, state, epoch, offer, accepted, process_ref, start_queued
+		FROM dispatches ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("listing dispatches: %w", err)
 	}
@@ -209,7 +213,7 @@ func scanDispatch(scan func(...any) error) (Dispatch, error) {
 		accepted, process sql.NullString
 	)
 
-	if err := scan(&d.ID, &state, &d.Epoch, &offer, &accepted, &process); err != nil {
+	if err := scan(&d.ID, &state, &d.Epoch, &offer, &accepted, &process, &d.StartQueued); err != nil {
 		return Dispatch{}, err
 	}
 
@@ -276,6 +280,20 @@ func (s *DB) Pending(ctx context.Context) ([]nodeproto.Report, error) {
 	}
 
 	return out, rows.Err()
+}
+
+// StartPending says the start report of a Dispatch waits in the outbox, unacknowledged.
+func (s *DB) StartPending(ctx context.Context, dispatchID string) (bool, error) {
+	var pending bool
+
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
+		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') = ?)`,
+		dispatchID, nodeproto.ReportStarted).Scan(&pending)
+	if err != nil {
+		return false, fmt.Errorf("reading the start of %s: %w", dispatchID, err)
+	}
+
+	return pending, nil
 }
 
 // Report returns one queued report.

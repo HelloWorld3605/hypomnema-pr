@@ -575,7 +575,7 @@ func checkAdoptedWorkerCanBeStopped(t *testing.T, fixture *rig) {
 	again := fixture.restart()
 	second := newReporter()
 	d := again.dispatch()
-	d.ProcessRef = "shim:42"
+	d.ProcessRef, d.StartQueued = "shim:42", true
 	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, d, second))
 	temp := filepath.Join(again.sup.dir("dsp_1"), "tmp")
 	assert.DirExists(t, temp)

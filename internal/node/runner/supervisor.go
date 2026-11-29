@@ -161,8 +161,11 @@ type Worker struct {
 	// adopted says an earlier daemon started the worker: its shim may run outside the workers' slice and is moved
 	// into its scope (issue #1313, review round 1).
 	adopted bool
-	// started says the journal reader has durably queued the start report, or an earlier reader did.
-	started bool
+	// started says the journal reader has durably queued the start report, or an earlier reader did; startFailure
+	// is why it could not, and stoppedUnstarted that the worker was stopped for it.
+	started          bool
+	startFailure     string
+	stoppedUnstarted bool
 
 	mu       sync.Mutex
 	pid      int
@@ -198,13 +201,21 @@ func (w *Worker) Started(ctx context.Context, session string) {
 		var err error
 		pid, err = shim.PID(w.dir)
 		if err != nil {
-			w.Report(ctx, err)
+			w.startFailed(ctx, err)
 			return
 		}
 	}
 
-	err := w.r.Started(ctx, "shim:"+strconv.Itoa(pid), session)
-	w.started = err == nil
+	if err := w.r.Started(ctx, "shim:"+strconv.Itoa(pid), session); err != nil {
+		w.startFailed(ctx, err)
+		return
+	}
+
+	w.started = true
+}
+
+func (w *Worker) startFailed(ctx context.Context, err error) {
+	w.startFailure = "the start report could not be queued: " + err.Error()
 	w.Report(ctx, err)
 }
 
@@ -467,7 +478,7 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	_, state := readCheckpoint(dir)
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
-		started: d.ProcessRef != "",
+		started: d.StartQueued,
 		adopted: true,
 	}
 
@@ -685,6 +696,13 @@ func relay(ctx context.Context, w *Worker) {
 			// A question proves the CLI ran, even if an older daemon checkpointed its start line without reporting it.
 			w.Started(ctx, "")
 			if !w.started {
+				// No question goes ahead of its start, and the worker would wait on it for ever: it is stopped,
+				// and ends start_failed with the reason (review round 1 of PR #1467).
+				if !w.stoppedUnstarted {
+					w.stoppedUnstarted = true
+					w.Report(ctx, shim.Stop(ctx, w.socketDir, w.startFailure))
+				}
+
 				return
 			}
 		}
@@ -892,10 +910,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 
 	switch {
 	case !started && (!res.Done || w.adopted):
-		summary := FirstLine(res.Failure, exit.Error, stderr(w.dir))
-		if w.adopted && (finished || res.Done) {
-			summary = "the adopted worker finished before its start report could be queued"
-		}
+		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{Class: "start_failed", Summary: summary, Exit: ex}))
 	case finished:
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{

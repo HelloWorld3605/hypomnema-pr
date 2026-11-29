@@ -163,7 +163,8 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 	}
 
 	if ack.Status == nodeproto.AckTransient {
-		time.AfterFunc(retryTransient, func() { d.sendReport(r) })
+		retry := context.WithoutCancel(ctx)
+		time.AfterFunc(retryTransient, func() { d.sendDurable(retry, r) })
 
 		return nil
 	}
@@ -178,7 +179,15 @@ func (d *Daemon) acked(ctx context.Context, ack nodeproto.ReportAck) error {
 		return err
 	}
 
-	return d.db.Done(ctx, r.ReportID)
+	if err := d.db.Done(ctx, r.ReportID); err != nil {
+		return err
+	}
+
+	if r.Kind == nodeproto.ReportStarted {
+		return d.release(ctx, r.DispatchID)
+	}
+
+	return nil
 }
 
 // applied acts on a durable report the control plane committed or rejected.
@@ -436,7 +445,7 @@ func (w *Worker) end(ctx context.Context, kind string, payload any) error {
 		return err
 	}
 
-	w.d.sendReport(r)
+	w.d.sendDurable(ctx, r)
 
 	return nil
 }

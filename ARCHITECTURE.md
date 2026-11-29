@@ -7096,9 +7096,14 @@ Node (`internal/node`):
   acknowledged. It renews each running Dispatch's lease every 30 s and passes stops and answers to its Runner.
 - Durable reports (accept, started, question, answer acknowledged, the final report, reattach) wait in a local SQLite
   outbox (`internal/node/statedb`) and are resent in order after every reconnect, ahead of new reports, until
-  acknowledged; heartbeats are not resent. The node records the process reference in the same transaction as its
-  start report. An adopted shim without that reference still needs its CLI's start reported before its question or
-  result. If the journal checkpoint is already past the start, a question or completed turn can prove it ran.
+  acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
+  waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
+  process's later reports behind an unsettled one; it is sent once the start is settled.
+- The node records the process reference and queues the start report in one transaction, and marks the row
+  (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
+  again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
+  is already past it, before its first question or its end; a start that cannot be queued stops the worker, which
+  ends `start_failed` with that reason.
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`
