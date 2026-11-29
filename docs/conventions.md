@@ -257,9 +257,16 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
   hand-written at the boundary, and tests stay plain functions.
 - Every test names the observable contract and the regression it would catch, at the smallest boundary that can
   detect it.
-- Persistence and concurrency are tested against a real SQLite file in `t.TempDir()`, opened with
-  `internal/shared/sqlite` as in production: guarded transitions, lease expiry, two claimers on one Dispatch, stale
-  epochs.
+- Persistence and concurrency are tested against a real SQLite file in `t.TempDir()`, with the settings of
+  production: guarded transitions, lease expiry, two claimers on one Dispatch, stale epochs.
+- A test opens a temporary database it made with `sqlitetest.Open`: `sqlite.Open` and all its checks, then
+  `synchronous=OFF` on that connection, so a commit waits for no disk (issue #1436, as Grafana opens its test
+  databases, `pkg/services/sqlstore/sqlutil/sqlutil.go`). A crash of the test process loses no committed data; a
+  crash of the machine may corrupt the file, which only these tests would notice, so they keep `sqlite.Open` and its
+  `synchronous=FULL`: the tests of `internal/shared/sqlite`; tests of durability, recovery after a crash, a killed
+  process, a backup or a restore (the self-update's rollback in `internal/controlplane/selfupdate`); and a database
+  the product's own start or another process opens. When unsure, keep `sqlite.Open`. Only `_test.go` files import
+  `sqlitetest`; product databases stay at `FULL`, which `sqlite.Open` reads back.
 - Runtime adapters are tested against recorded CLI output, plus a live test per runtime run on demand.
 - Node and control plane share a resilience contract: dropped connections, restarts mid-Dispatch and duplicated
   messages are tested with a fault proxy.

@@ -39,7 +39,7 @@ func tokensWorld(t *testing.T, withKey bool) (connections, *orchestration.Servic
 		cfg = vaultConfig(t, path, "k1", keygen(t, "k1"))
 	}
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

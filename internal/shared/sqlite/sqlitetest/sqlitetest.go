@@ -11,6 +11,7 @@ package sqlitetest
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,6 +103,40 @@ func (c *Chain) file(version int64) ([]byte, error) {
 	return file, nil
 }
 
+// Open opens a test's temporary database as sqlite.Open does, every setting it checks included (WAL, foreign keys,
+// one connection), then turns syncing off on its connection: PRAGMA synchronous=OFF, read back. A commit then waits
+// for no disk, which is what Grafana does for the SQLite databases of its tests
+// (pkg/services/sqlstore/sqlutil/sqlutil.go and sqlstore_testinfra.go at e09ef249; issue #1436).
+//
+// It is for a database a test makes and throws away, whose test checks nothing that syncing decides. A crash of the
+// test process loses no committed data; a crash of the operating system or a power failure may corrupt the file,
+// which only a test of durability, recovery after a crash, a backup or a restore would notice: those, and the tests
+// of package sqlite itself, open their database with sqlite.Open (docs/conventions.md).
+//
+// The setting is the connection's, not the file's. Should database/sql replace the one connection, the new one is
+// back at synchronous=FULL, as sqlite.Open sets: safe, only slower.
+func Open(ctx context.Context, cfg sqlite.Config) (*sql.DB, error) {
+	db, err := sqlite.Open(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	if _, err := db.ExecContext(ctx, "PRAGMA synchronous=OFF"); err != nil {
+		return nil, errors.Join(fmt.Errorf("turning syncing off: %w", err), db.Close())
+	}
+
+	var synchronous int
+	if err := db.QueryRowContext(ctx, "PRAGMA synchronous").Scan(&synchronous); err != nil {
+		return nil, errors.Join(fmt.Errorf("reading pragma synchronous: %w", err), db.Close())
+	}
+
+	if synchronous != 0 {
+		return nil, errors.Join(fmt.Errorf("pragma synchronous is %d, want 0", synchronous), db.Close())
+	}
+
+	return db, nil
+}
+
 // copyOf writes file to a new database file in the test's own temporary directory.
 func copyOf(t testing.TB, file []byte) string {
 	t.Helper()
@@ -134,7 +169,7 @@ func build(from []byte, migrate func(context.Context, *sql.DB) error) ([]byte, e
 		}
 	}
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	db, err := Open(ctx, sqlite.Config{Path: path})
 	if err != nil {
 		return nil, err
 	}
