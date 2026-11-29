@@ -1768,6 +1768,13 @@ test("chat background follows the account, is keyboard selectable, and rolls bac
   page,
 }) => {
   const server = await backgroundServer(page)
+  const initialRead = page.waitForResponse("**/api/v1/me/chat-background")
+  await page.goto("/")
+  await initialRead
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible()
+  await expect(backgroundImage(page)).toHaveCount(0)
+  expect([...server.images]).toEqual([])
+
   await page.goto("/settings/general")
   const picker = backgroundPicker(page)
   const none = picker.getByRole("radio", { name: "None", exact: true })
@@ -1776,6 +1783,7 @@ test("chat background follows the account, is keyboard selectable, and rolls bac
   for (const [, name] of backgrounds)
     await expect(picker.getByRole("radio", { name })).toBeVisible()
   await expect(none).toBeChecked()
+  await expect(picker).toHaveAttribute("aria-busy", "false")
   expect([...server.images]).toEqual([])
 
   await page.getByRole("combobox", { name: "Chat width" }).focus()
@@ -1784,6 +1792,7 @@ test("chat background follows the account, is keyboard selectable, and rolls bac
   await page.keyboard.press("ArrowRight")
   await page.keyboard.press("Space")
   await expect(lake).toBeChecked()
+  await expect(picker).toHaveAttribute("aria-busy", "false")
   await expect(backgroundImage(page)).toHaveCount(0)
 
   await page.reload()
@@ -1803,6 +1812,7 @@ test("chat background follows the account, is keyboard selectable, and rolls bac
   await page.goto("/settings/general")
   await none.click()
   await expect(none).toBeChecked()
+  await expect(picker).toHaveAttribute("aria-busy", "false")
   await page.goto("/")
   await expect(backgroundImage(page)).toHaveCount(0)
 
@@ -1830,6 +1840,7 @@ test("the chat stays plain with unknown or unreadable preferences, and with a br
   await page.goto("/settings/general")
   const lake = backgroundPicker(page).getByRole("radio", { name: "Misty lake" })
   await lake.click()
+  await expect(backgroundPicker(page)).toHaveAttribute("aria-busy", "false")
   await page.goto("/")
   await expect.poll(() => [...server.images]).toEqual(["/chat-backgrounds/misty-lake.webp"])
   await expect(backgroundImage(page)).toHaveCount(0)
@@ -1843,6 +1854,68 @@ test("the chat stays plain with unknown or unreadable preferences, and with a br
   await expect(backgroundImage(page)).toHaveCount(0)
 })
 
+// Measure actual palette colors independently of the optimizer, using WCAG relative luminance.
+function measureChatBackground(page: Page) {
+  return page.evaluate<{ opacity: number; minimum: number }>(`(() => {
+    const img = document.querySelector("[data-chat-background]");
+    const host = img.parentElement;
+    const opacity = Number(getComputedStyle(img).opacity);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    function rgba(css) {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    }
+    function luminance(rgb) {
+      return rgb.reduce((sum, value, i) => {
+        const x = value / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] *
+          (x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4));
+      }, 0);
+    }
+    const surface = rgba(getComputedStyle(host).backgroundColor).slice(0, 3);
+    const probe = document.createElement("span");
+    host.append(probe);
+    const minima = [
+      "text-foreground", "text-foreground/90", "text-foreground/80",
+      "text-muted-foreground", "text-secondary-label", "text-info-foreground",
+    ].flatMap((className) => {
+      probe.className = className;
+      const [red, green, blue, alpha] = rgba(getComputedStyle(probe).color);
+      return [0, 255].map((pixel) => {
+        const painted = surface.map((channel) => channel * (1 - opacity) + pixel * opacity);
+        const text = [red, green, blue].map((v, i) => v * alpha / 255 + painted[i] * (1 - alpha / 255));
+        const a = luminance(painted) + 0.05;
+        const b = luminance(text) + 0.05;
+        return Math.max(a, b) / Math.min(a, b);
+      });
+    });
+    probe.remove();
+    return { opacity, minimum: Math.min(...minima) };
+  })()`)
+}
+
+test("chat background caps opacity and applies the light factor", async ({ page }) => {
+  await backgroundServer(page, "misty-lake")
+  await page.addInitScript(() => localStorage.setItem("theme", "system"))
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.goto("/")
+  await page.addStyleTag({
+    content: `.dark { --background: black; --foreground: white; --muted-foreground: white;
+      --secondary-label: white; --info-foreground: white; }
+      .light { --background: white; --foreground: black; --muted-foreground: black;
+      --secondary-label: black; --info-foreground: black; }`,
+  })
+  await page.emulateMedia({ colorScheme: "light" })
+  await expect(backgroundImage(page)).toBeVisible()
+  await expect.poll(async () => (await measureChatBackground(page)).opacity).toBeCloseTo(0.208, 4)
+  await page.emulateMedia({ colorScheme: "dark" })
+  await expect.poll(async () => (await measureChatBackground(page)).opacity).toBeCloseTo(0.32, 4)
+})
+
 test("chat background respects display preferences and follows changes to System theme", async ({
   page,
   context,
@@ -1853,17 +1926,17 @@ test("chat background respects display preferences and follows changes to System
   await page.goto("/")
   const image = backgroundImage(page)
   await expect(image).toBeVisible()
-  const darkOpacity = await page.evaluate<string>(
-    'getComputedStyle(document.querySelector("[data-chat-background]")).opacity',
-  )
+  const dark = await measureChatBackground(page)
   await page.emulateMedia({ colorScheme: "light" })
-  await expect
-    .poll(() =>
-      page.evaluate<string>(
-        'getComputedStyle(document.querySelector("[data-chat-background]")).opacity',
-      ),
-    )
-    .not.toBe(darkOpacity)
+  await expect.poll(async () => (await measureChatBackground(page)).opacity).not.toBe(dark.opacity)
+  const light = await measureChatBackground(page)
+  for (const measured of [dark, light]) {
+    expect(measured.opacity).toBeGreaterThan(0)
+    expect(measured.opacity).toBeLessThanOrEqual(0.32)
+    expect(measured.minimum).toBeGreaterThanOrEqual(4.5)
+  }
+  test.info().annotations.push({ type: "contrast", description: JSON.stringify({ dark, light }) })
+  if (process.env.UI_CHECK) console.log("Chat contrast", { dark, light })
 
   const cdp = await context.newCDPSession(page)
   for (const [name, value] of [
@@ -1874,12 +1947,16 @@ test("chat background respects display preferences and follows changes to System
     await cdp.send("Emulation.setEmulatedMedia", { features: [{ name, value }] })
     await expect.poll(() => page.evaluate(`matchMedia("(${name}: ${value})").matches`)).toBe(true)
     await expect(image).toBeHidden()
+    await cdp.send("Emulation.setEmulatedMedia", { features: [] })
+    await expect(image).toBeVisible()
   }
-  await cdp.send("Emulation.setEmulatedMedia", { features: [] })
-  await expect(image).toBeVisible()
 })
 
-test("chat background leaves each theme choice alone and covers a long chat", async ({ page }) => {
+test("chat background leaves each theme choice alone and covers a long chat", async ({
+  page,
+  context,
+}) => {
+  if (process.env.UI_CHECK) test.setTimeout(120_000)
   await backgroundServer(page)
   const theme = page.getByRole("radiogroup", { name: "Theme" })
   const picker = backgroundPicker(page)
@@ -1894,16 +1971,60 @@ test("chat background leaves each theme choice alone and covers a long chat", as
     await choice.click()
     await picker.getByRole("radio", { name: label, exact: true }).click()
     await expect(choice).toBeChecked()
+    await expect(picker).toHaveAttribute("aria-busy", "false")
     await page.reload()
     await expect(choice).toBeChecked()
     await expect(picker.getByRole("radio", { name: label, exact: true })).toBeChecked()
   }
 
+  async function drawLongChat() {
+    await expect.poll(() => streams(page)).toBe(1)
+    await write(
+      page,
+      Array.from({ length: 20 }, (_, i) =>
+        kept(i + 1, { role: "owner", text: `Preview build check ${i + 1}` }),
+      ).join("") +
+        kept(21, fullCalls[0]!) +
+        kept(22, {
+          role: "coordinator",
+          text:
+            "The preview uses a local API and a production web build. " +
+            "Every check uses the same settings as the release job, so it can be reproduced before publishing.\n\n" +
+            "| Check | Result |\n| --- | --- |\n| Build | Passed |\n\n```sh\npnpm build\n```",
+        }),
+    )
+    await expect(page.getByRole("table")).toBeInViewport()
+    await expect(page.getByText("pnpm build", { exact: true })).toBeInViewport()
+    await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
+  }
+
   await page.goto(`/chats/${chat.id}`)
   await expect(backgroundImage(page)).toBeVisible()
+  await drawLongChat()
+  const before = await backgroundImage(page).boundingBox()
+  await page.getByText("Preview build check 1", { exact: true }).scrollIntoViewIfNeeded()
+  expect(await backgroundImage(page).boundingBox()).toEqual(before)
   const composer = page.getByRole("textbox", { name: "Message" })
   await composer.click()
-  await expect(composer).toBeInViewport()
+  await expect(composer).toBeFocused()
+  await expect(composer).toBeInViewport({ ratio: 1 })
+  if (test.info().project.name === "phone") {
+    const viewport = page.viewportSize()!
+    const cdp = await context.newCDPSession(page)
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34 } })
+    await expect
+      .poll(async () => {
+        const box = (await composer.boundingBox())!
+        return viewport.height - box.y - box.height
+      })
+      .toBeGreaterThanOrEqual(34)
+    // A smaller layout viewport exercises the focused composer with keyboard-sized space removed.
+    await page.setViewportSize({ width: viewport.width, height: viewport.height - 280 })
+    await expect(composer).toBeFocused()
+    await expect(composer).toBeInViewport({ ratio: 1 })
+    await page.setViewportSize(viewport)
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} })
+  }
 
   if (!process.env.UI_CHECK) return
   for (const mode of ["Light", "Dark"]) {
@@ -1927,21 +2048,7 @@ test("chat background leaves each theme choice alone and covers a long chat", as
       await page.goto(`/chats/${chat.id}`)
       await expect(backgroundImage(page)).toHaveAttribute("src", `/chat-backgrounds/${id}.webp`)
       await expect(backgroundImage(page)).toHaveCSS("visibility", "visible")
-      await expect.poll(() => streams(page)).toBe(1)
-      await write(
-        page,
-        kept(1, { role: "owner", text: "Summarize the preview build checks." }) +
-          kept(2, onCalls[0]!) +
-          kept(3, {
-            role: "coordinator",
-            text:
-              "The preview uses a local API and a production web build. Each check uses the same settings as the release job.\n\n".repeat(
-                10,
-              ) + "| Check | Result |\n| --- | --- |\n| Build | Passed |\n\n```sh\npnpm build\n```",
-          }),
-      )
-      await expect(page.getByRole("table")).toBeVisible()
-      await expect(page.getByText("pnpm build", { exact: true })).toBeVisible()
+      await drawLongChat()
       await shot(page, `chat-background-${id}-${mode.toLowerCase()}`)
     }
   }
