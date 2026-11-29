@@ -17,8 +17,6 @@ import (
 // that becomes able to serve after that (added, signed in again, enabled, its rest ended early) makes it stale, as
 // 9router works out the earliest wait only from the connections there are now (src/sse/services/auth.js:87-125).
 
-const codexModel = "codex-subscription/gpt-6.2-sol"
-
 // codexWaits is the gateway writing, now, that no Codex account serves the model until until; a later write
 // replaces it, as the gateway's RecordModelCooling does.
 func (w *world) codexWaits(until time.Time) {
@@ -502,4 +500,30 @@ func TestAFreedAccountLeavesASafetyRefusalBlocked(t *testing.T) {
 	}
 	assert.Equal(t, "blocked:policy_refusal", w.statuses()["work"])
 	assert.Equal(t, 1, w.dispatchCount(task.ID))
+}
+
+// Scenario (issue #1438 kept): the owner ends a Codex account's used-up limit early. #1438 ends the waits set at
+// exactly that account's time; a wait for the model the gateway stored at another time stays there, and the ended rest
+// makes it stale too: one Task asks at once.
+func TestARestEndedEarlyMakesTheOtherWaitsOfItsModelStale(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	rest := t0.Add(5 * time.Hour)
+	require.NoError(t, w.s.CoolAccount(t.Context(), "codex", "acc_gateway_codex", rest, CoolingUsageLimit, "used"))
+	w.advance(time.Second)
+	w.codexWaits(t0.Add(2 * time.Hour))
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
+	require.Empty(t, w.schedule().Created)
+	w.advance(time.Minute)
+
+	seen, ok, err := w.s.AccountCooldown(t.Context(), "codex", "acc_gateway_codex")
+	require.NoError(t, err)
+	require.True(t, ok)
+	ended, err := w.s.EndUsageCooldown(t.Context(), seen, func(string) bool { return true })
+	require.NoError(t, err)
+	assert.Empty(t, ended.Models, "the stored wait is at another time than the account's rest")
+	w.alive(w.node)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	assert.Equal(t, task.ID, w.dispatchOf(created[0]).TaskID)
 }
