@@ -28,10 +28,18 @@ func (p *placement) roleCoolingUntil(r resolved) int64 {
 	return earliest
 }
 
+// asksAlone reports whether a Task moved to an entry its chain did not have must wait for the Task that asks the
+// entry's model first (issue #1446): while a gateway Dispatch of the model has no answer, the others wait, as a stale
+// wait lets one Task ask at a time (#1424, gatewayCoolingUntil, litellm's half-open breaker). The first answer, or the
+// gateway's 429 that writes a wait for the model, ends it.
+func (p *placement) asksAlone(r resolved) bool {
+	return r.fresh && r.gateway && !p.mayAsk(r.model, 0)
+}
+
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
 	recentExpiries map[string]bool, reason string,
 ) (*DispatchSpec, resolved, string, error) {
-	if task.Runtime.Valid || task.Model.Valid || current.chainIndex+1 >= len(current.chain) {
+	if task.Runtime.Valid || task.Model.Valid || current.routingAt+1 >= len(current.routing) {
 		return nil, current, reason, nil
 	}
 	conv, open, err := openConversation(ctx, q, task.ID)
@@ -40,6 +48,9 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	}
 	started := conv.ID != ""
 	until := p.roleCoolingUntil(current)
+	if until == 0 && task.NotBefore.Int64 > p.now {
+		until = task.NotBefore.Int64 // a rate limit's not_before holds it on its entry (issue #1446)
+	}
 	if until == 0 && !(open && reason == ReasonNoAccount) {
 		return nil, current, reason, nil
 	}
@@ -56,8 +67,14 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if err != nil {
 		return nil, current, reason, err
 	}
-	for index := current.chainIndex + 1; index < len(current.chain); index++ {
-		backup, err := resolveRoleEntry(ctx, q, version, task, current.chain, index)
+	worked, err := answeredModels(ctx, q, task.ID)
+	if err != nil {
+		return nil, current, reason, err
+	}
+	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
+	// as omp moves to each fallback once.
+	for index := current.routingAt + 1; index < len(current.routing); index++ {
+		backup, err := resolveRoleEntry(ctx, q, version, task, current.routing, index)
 		if errors.Is(err, profilestore.ErrRoleEntry) {
 			reason = err.Error()
 			continue
@@ -65,6 +82,12 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		if err != nil {
 			return nil, current, reason, err
 		}
+		if worked[[2]string{backup.runtime, backup.model}] ||
+			backup.runtime == current.runtime && backup.model == current.model {
+			continue
+		}
+		backup.stored = current.stored
+		backup.fresh = len(current.stored) > 0 && entryIndex(current.stored, current.routing[index]) < 0
 		if p.roleCoolingUntil(backup) != 0 {
 			continue
 		}

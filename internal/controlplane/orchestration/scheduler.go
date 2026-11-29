@@ -236,8 +236,18 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			r = back
 		}
 	}
+	// Held on its entry, it goes down the chain as it is now when that has an entry for it its chain did not have
+	// when the wait was set (issue #1446).
 	if spec == nil && held && !stale {
-		return nil // its not_before holds it; why it waits was said when it was set
+		var down resolved
+		spec, down, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "")
+		if err != nil {
+			return err
+		}
+		if spec == nil {
+			return nil // its not_before holds it; why it waits was said when it was set
+		}
+		r = down
 	}
 
 	if spec == nil {
@@ -362,7 +372,7 @@ func runGroup(ctx context.Context, q *store.Queries, runID string) (string, int,
 // one machine; Orca and t3code keep the working directory when a session
 // moves to another agent, and here that directory is on one node (inferred).
 func placeHandoff(p *placement, conv store.Conversation, b resolved, host where) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(b) != 0 || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
 		return nil, ""
 	}
 
@@ -403,9 +413,25 @@ func mayHandOff(ctx context.Context, q *store.Queries, task store.Task) (bool, e
 		return false, err
 	}
 	if last.RoleChain != "" {
-		chain, err := dispatchRoleChain(last)
-		if err != nil || last.ChainEntry.Int64 >= int64(len(chain)) {
+		// The entries after its own in the chain as it is now, its own found by what it is, or the whole chain when
+		// the routing has it no more (issue #1446; omp, findRetryFallbackCandidates).
+		stored, err := dispatchRoleChain(last)
+		if err != nil {
 			return false, err
+		}
+		version, err := q.GetProfileVersion(ctx, last.ProfileVersionID.String)
+		if err != nil {
+			return false, notFound(err, "profile version", last.ProfileVersionID.String)
+		}
+		current, _, err := currentChain(ctx, q, task, version)
+		switch {
+		case errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) || errors.Is(err, profilestore.ErrRoleEntry):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		if entryIndex(current, stored[last.ChainEntry.Int64-1])+1 >= len(current) {
+			return false, nil
 		}
 		return handoffWithoutApprovedWrites(ctx, q, task.ID)
 	}
@@ -429,13 +455,20 @@ func handoffWithoutApprovedWrites(ctx context.Context, q *store.Queries, taskID 
 func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
 	recentExpiries map[string]bool,
 ) (*DispatchSpec, string, error) {
-	if p.gatewayCoolingUntil(r) != 0 {
+	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
 		return nil, "", nil
 	}
 
 	conv, open, err := openConversation(ctx, q, task.ID)
 	if err != nil {
 		return nil, "", err
+	}
+
+	// A Task the routing moved to another entry leaves its Conversation, which no model answered, for a new one in
+	// its worktree, as going back up its chain does (issue #1446).
+	if open && r.moved {
+		spec, reason := placeHandoff(p, conv, r, host)
+		return spec, reason, nil
 	}
 
 	if open {
@@ -484,7 +517,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 // placeNew chooses the node and the account of a Task's new Conversation.
 func placeNew(p *placement, task store.Task, r resolved, host where, recentExpiries map[string]bool,
 ) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(r) != 0 {
+	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
 		return nil, ""
 	}
 	runtime := r.runtime
@@ -695,6 +728,9 @@ func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task s
 	if FailureClass(last.FailureClass.String) != FailureRateLimited {
 		return true, false, nil
 	}
+	if r.moved {
+		return true, true, nil // the wait was for the entry the routing moved it from (issue #1446)
+	}
 	since := last.SettledAt.Int64
 	return true, r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since), nil
 }
@@ -751,6 +787,7 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		if err != nil {
 			return nil, r, err
 		}
+		earlier.stored, earlier.fresh = r.stored, len(r.stored) > 0 && entryIndex(r.stored, r.chain[index]) < 0
 		if p.roleCoolingUntil(earlier) != 0 {
 			continue
 		}
