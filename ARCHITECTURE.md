@@ -5467,7 +5467,8 @@ writes no prose (last30days SKILL.md LAW 7).
   threshold, measured on six real Vietnamese searches in issue #1382), comparing words and character 3-grams in NFKC
   with the topic's phrase and words taken out; a Chinese, Japanese or Korean run is cut into character bigrams and
   Chinese function words are stopwords (last30days `cjk.py`); up to 3 representatives by MMR; tagged
-  `single-source`, or `thin-evidence` when the best score is under 55 or a reviewed cluster failed its audit.
+  `thin-evidence` when a reviewed cluster failed its audit (whatever its sources), else `single-source`, else
+  `thin-evidence` when the best score is under 55.
   Relevance is last30days' `token_overlap_relevance`: coverage, informative-word coverage, precision and phrase bonus,
   a match on generic words only kept under 0.1. A Reddit post Arctic Shift archived under 36 hours ago has unknown
   engagement, scored as the average of the final score's other signals.
