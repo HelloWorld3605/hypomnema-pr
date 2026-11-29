@@ -53,10 +53,13 @@ export function AppearanceSection() {
       >
         {themes.map((t) => (
           <FieldLabel key={t.value} htmlFor={`theme-${t.value}`}>
-            <Field orientation="horizontal">
+            {/* flex-wrap: at 320px the radio, icon and name do not fit one line in a third of the row, so the name goes under the radio. */}
+            <Field orientation="horizontal" style={{ flexWrap: "wrap" }}>
               <RadioGroupItem id={`theme-${t.value}`} value={t.value} />
-              <t.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-              <FieldTitle>{t.label}</FieldTitle>
+              <FieldTitle>
+                <t.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                {t.label}
+              </FieldTitle>
             </Field>
           </FieldLabel>
         ))}
