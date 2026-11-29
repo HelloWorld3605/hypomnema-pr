@@ -867,8 +867,10 @@ func TestJudgmentsAreKeptForALaterSearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, m.Calls("rerank"), 1, "the scores are kept")
 	assert.Len(t, m.Calls("read"), 1, "the readings are kept")
-	assert.Len(t, m.Calls("clusters"), 1, "the same set's review is kept, by the hash of what the model was given")
-	assert.Equal(t, 2, again.Pass.Clusters.Cached)
+	// The cluster review is asked again: its cache of whole sets hit 0 of 6 real searches repeated half an hour apart
+	// (issue #1382, review round 1 of PR #1398), so it was removed.
+	assert.Len(t, m.Calls("clusters"), 2, "the review of a whole set is asked each time")
+	assert.Zero(t, again.Pass.Clusters.Cached)
 	assert.Equal(t, 2, again.Pass.Rerank.Cached)
 	assert.Equal(t, 2, again.Pass.Read.Cached)
 	assert.Zero(t, again.Pass.Rerank.Calls)
