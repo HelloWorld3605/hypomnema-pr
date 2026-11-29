@@ -112,9 +112,11 @@ func TestLanguageAndTimeZone(t *testing.T) {
 
 // fakeChrome stands for Chrome's DevTools: it answers each command with what
 // answer gives, after the events answer gives to send first, and keeps each
-// command as "<session> <method> <params>".
+// command as "<session> <method> <params>". A fake that needs the command's
+// parameters answers with withParams instead.
 type fakeChrome struct {
-	answer func(method, session string) (result string, events []string)
+	answer     func(method, session string) (result string, events []string)
+	withParams func(method, session string, params json.RawMessage) (result string, events []string)
 	// push is events Chrome sends by itself.
 	push chan string
 
@@ -171,7 +173,16 @@ func (f *fakeChrome) serve(t *testing.T) string {
 
 			// Each answered on its own, as Chrome answers a paused worker's override only once it runs.
 			go func() {
-				result, events := f.answer(m.Method, m.SessionID)
+				var (
+					result string
+					events []string
+				)
+
+				if f.withParams != nil {
+					result, events = f.withParams(m.Method, m.SessionID, m.Params)
+				} else {
+					result, events = f.answer(m.Method, m.SessionID)
+				}
 				for _, ev := range events {
 					write(ev)
 				}
@@ -352,13 +363,16 @@ func TestTheSidecarGivesEveryTargetTheIdentityBeforeItRuns(t *testing.T) {
 	chrome.push <- attach("w-1", "worker")
 
 	require.Eventually(t, func() bool {
-		return len(chrome.methods("page-2")) == 3 && len(chrome.methods("sw-1")) == 3 && len(chrome.methods("w-1")) == 2
+		return len(chrome.methods("page-2")) == 5 && len(chrome.methods("sw-1")) == 3 && len(chrome.methods("w-1")) == 2
 	}, 5*time.Second, 10*time.Millisecond)
 
-	assert.Equal(t, []string{"Emulation.setUserAgentOverride", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"},
-		chrome.methods("tab-1"))
-	assert.Equal(t, []string{"Emulation.setUserAgentOverride", "Target.setAutoAttach", "Runtime.runIfWaitingForDebugger"},
-		chrome.methods("page-2"))
+	// A page also gets the world that keeps the owner's copies (copy.go), before it runs.
+	page := []string{
+		"Emulation.setUserAgentOverride", "Page.enable", "Page.addScriptToEvaluateOnNewDocument", "Target.setAutoAttach",
+		"Runtime.runIfWaitingForDebugger",
+	}
+	assert.Equal(t, page, chrome.methods("tab-1"))
+	assert.Equal(t, page, chrome.methods("page-2"))
 	assert.Equal(t, []string{"Emulation.setUserAgentOverride", "Network.setUserAgentOverride",
 		"Runtime.runIfWaitingForDebugger"}, chrome.methods("sw-1"))
 	assert.Equal(t, []string{"Network.setUserAgentOverride", "Runtime.runIfWaitingForDebugger"}, chrome.methods("w-1"))

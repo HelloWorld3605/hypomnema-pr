@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, RotateCw } from "lucide-react"
+import { ArrowLeft, ArrowRight, RotateCw, X } from "lucide-react"
 import {
   useCallback,
   useEffect,
@@ -33,6 +33,7 @@ import {
   type Viewport,
 } from "./stream"
 import { elsewhereLine, ownerTab, useBrowser } from "./browser-state"
+import { copyText } from "./copy-text"
 import { createFramePainter, createViewClient, type ViewClient } from "./stream-client"
 
 // A zero-width space kept in the hidden input, so that a phone's Backspace has something to delete.
@@ -63,8 +64,11 @@ function usePageVisible() {
 // License 2.0): a canvas fitted with `object-contain`, pointer events mapped through the letterbox, one merged
 // move and one merged wheel a frame, a hidden text area that holds the keys' focus, Shift+Escape to leave the
 // page. The address row is T3 Code's PreviewChromeRow. The control button and what it says are OpenMausBot's
-// (ChromeRow.tsx); control is taken only by that button, as in T3 Code. Left out, since the control plane sends
-// none of it: the agent's pointer, dialogs, file choosers, downloads and the clipboard. The tab fills the pane as
+// (ChromeRow.tsx); control is taken only by that button, as in T3 Code. What the page copied after the owner's
+// copy key is written to the device's clipboard, and shown in a notice with a Copy button when the device refuses
+// it, as OpenMausBot's onClipboard and its notice do (StreamSurface.tsx), with the text shown to select as its
+// setup command is (issue #1375). Left out, since the control plane sends none of it: the agent's pointer,
+// dialogs, file choosers and downloads. The tab fills the pane as
 // T3 Code's does: the pane's size goes to the control plane as it settles, which gives the tab its shape at least
 // a desktop wide (OpenMausBot's fill), and the picture is scaled into the pane.
 export function BrowserView({ tab, label }: { tab: string; label: string }) {
@@ -81,6 +85,8 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
   const [url, setUrl] = useState("")
   const [ended, setEnded] = useState<Ended | null>(null)
   const [attempt, setAttempt] = useState(0)
+  // What the page copied that this device refused to take: shown until it is copied or closed, never kept.
+  const [refused, setRefused] = useState<string | null>(null)
 
   const pendingMove = useRef<ViewInput | null>(null)
   const pendingWheel = useRef<Extract<ViewInput, { type: "wheel" }> | null>(null)
@@ -153,6 +159,12 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
           if (who !== "you") clearInput()
         },
         onUrl: setUrl,
+        // A device may refuse a write that comes after the key press; the notice's Copy button is a fresh press.
+        onClipboard: (text) => {
+          void copyText(text).then((result) => {
+            if (result === "failed") setRefused(text)
+          })
+        },
         onGone: () => setEnded({ kind: "gone" }),
         onRefused: (message) => setEnded({ kind: "refused", message }),
       },
@@ -169,6 +181,7 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
       setConnected(false)
       setHasFrame(false)
       setController(null)
+      setRefused(null)
       clearInput()
     }
   }, [tab, attempt, watching, clearInput])
@@ -486,6 +499,17 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
             Connecting…
           </output>
         )}
+        {refused !== null && (
+          <CopyNotice
+            text={refused}
+            onCopy={() => {
+              void copyText(refused).then((result) => {
+                if (result === "copied") setRefused(null)
+              })
+            }}
+            onClose={() => setRefused(null)}
+          />
+        )}
         {ended && (
           <div
             role="alert"
@@ -508,6 +532,49 @@ export function BrowserView({ tab, label }: { tab: string; label: string }) {
         )}
       </div>
     </div>
+  )
+}
+
+// CopyNotice holds what the page copied when this device refused to take it: the text, to select, and a Copy
+// button (OpenMausBot's clipboard notice, src/components/browser/StreamSurface.tsx).
+function CopyNotice({
+  text,
+  onCopy,
+  onClose,
+}: {
+  text: string
+  onCopy: () => void
+  onClose: () => void
+}) {
+  const title = useId()
+
+  return (
+    <output
+      aria-labelledby={title}
+      className="absolute inset-x-3 bottom-3 z-10 mx-auto flex max-w-lg flex-col gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-lg"
+    >
+      <div className="flex items-start gap-2">
+        <p className="min-w-0 flex-1">
+          <span id={title} className="font-medium">
+            Copied from the page
+          </span>
+          <span className="block text-muted-foreground">
+            This device did not let the page's text onto its clipboard. Copy it here.
+          </span>
+        </p>
+        <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+      <code className="max-h-24 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all select-all">
+        {text}
+      </code>
+      <div className="flex justify-end">
+        <Button size="sm" onClick={onCopy}>
+          Copy
+        </Button>
+      </div>
+    </output>
   )
 }
 

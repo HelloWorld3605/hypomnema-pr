@@ -93,8 +93,9 @@ Each adapted file names its source.
   (apps/web/src/browser/ServerBrowserSurface.tsx) and its address row
   (apps/web/src/components/preview/PreviewChromeRow.tsx), MIT, Copyright (c) 2026 T3 Tools Inc.; and from
   OpenMausBot's copy of them, for the letterbox and the pointer's mapping as two functions, the control button
-  and its hint, and the strip of tabs (src/components/browser/StreamSurface.tsx, ChromeRow.tsx, Apache License
-  2.0, Copyright 2026 Milind Soni and OpenMausBot contributors). A tab is named as Orca's is
+  and its hint, the strip of tabs, and the copy of what the page copied to the device with its notice
+  (src/components/browser/StreamSurface.tsx, ChromeRow.tsx, src/lib/copy-text.ts, Apache License 2.0, Copyright
+  2026 Milind Soni and OpenMausBot contributors; issue #1375). A tab is named as Orca's is
   (src/renderer/src/components/tab-bar/BrowserTab.tsx, MIT).
 - The phone's view (`src/features/device`, issue #417) is adapted from t3code's Device panel: its view, controls
   rail and loading card (apps/web/src/components/device/DeviceStreamView.tsx, DeviceControlsRail.tsx,
