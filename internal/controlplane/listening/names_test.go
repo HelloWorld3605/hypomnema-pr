@@ -122,9 +122,12 @@ func TestAVozThreadIsNeverReadInFull(t *testing.T) {
 	voz.Text = "Thớt: VETC trừ tiền hai lần ở trạm Long Thành"
 	www := webPost("https://www.voz.vn/t/vetc-nap-tien.1283700/", "VETC nạp tiền chậm", "", 2)
 	www.Text = "Nạp tiền VETC mất cả ngày"
+	// A host written with its root's trailing dot is the same site (RFC 1034 §3.1; review round 1 of PR #1388).
+	dotted := webPost("https://VOZ.vn./t/vetc-hoan-tien.1283800/", "VETC hoàn tiền sau một tuần", "", 4)
+	dotted.Text = "Hoàn tiền VETC mất một tuần"
 	other := webPost("https://news.example/vetc", "VETC ra mắt thẻ dán", "", 3)
 
-	for _, it := range []*listening.Item{&voz, &www, &other} {
+	for _, it := range []*listening.Item{&voz, &www, &dotted, &other} {
 		it.URL = it.NativeID
 	}
 
@@ -144,7 +147,7 @@ func TestAVozThreadIsNeverReadInFull(t *testing.T) {
 	m := &fakeModel{answer: steps(nil, nil, readsAll(nil))}
 	p := plan([]string{listening.SourceWeb}, "VETC")
 
-	a, err := withModel(newClock(), listening.ModelOff, "", webSource(voz, www, other)).
+	a, err := withModel(newClock(), listening.ModelOff, "", webSource(voz, www, dotted, other)).
 		Search(t.Context(), p, listening.Caller{Model: m.Model, Fetch: fetch})
 	require.NoError(t, err)
 
@@ -155,7 +158,7 @@ func TestAVozThreadIsNeverReadInFull(t *testing.T) {
 		byURL[it.URL] = it
 	}
 
-	for _, it := range []listening.Item{voz, www} {
+	for _, it := range []listening.Item{voz, www, dotted} {
 		got, ok := byURL[it.URL]
 		require.True(t, ok, "%s is kept", it.URL)
 		assert.Equal(t, it.Text, got.Text, "%s keeps the search's excerpt", it.URL)
