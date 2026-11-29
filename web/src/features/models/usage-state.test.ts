@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { GatewayPerformance } from "@/api/generated/types.gen"
+import type { GatewayPerformance, GatewayUsage } from "@/api/generated/types.gen"
 
 import {
   cost,
@@ -8,6 +8,7 @@ import {
   money,
   percent,
   rate,
+  refusalRows,
   requestPeriod,
   share,
   speed,
@@ -232,5 +233,36 @@ describe("workUsage", () => {
     ).toBe(
       "$4.21+ at API prices · 1.2M in, 30k out · 3 requests · 10.2k in, 300 out as its runtime reported",
     )
+  })
+})
+
+describe("refusalRows", () => {
+  it("lists the safety refusals by day and account, the newest day first, a removed account said so", () => {
+    const usage = {
+      ledger: false,
+      refusals: [
+        { day: "2026-11-27T00:00:00Z", account_id: "acc_1", account_label: "work", runtime: "codex", count: 2 },
+        { day: "2026-11-28T00:00:00Z", account_id: "acc_1", account_label: "work", runtime: "codex", count: 1 },
+        { day: "2026-11-28T00:00:00Z", account_id: "acc_gone", count: 4 },
+      ],
+    } as GatewayUsage
+
+    const rows = refusalRows(usage)
+    expect(rows.map((r) => [r.account, r.count])).toEqual([
+      ["work", 1],
+      ["A removed account", 4],
+      ["work", 2],
+    ])
+    expect(rows[0]?.runtime).toBe("codex")
+    expect(rows.reduce((n, r) => n + r.count, 0)).toBe(7)
+  })
+
+  it("names an API provider's refusals without an account", () => {
+    const usage = {
+      ledger: true,
+      refusals: [{ day: "2026-11-28T00:00:00Z", account_id: "", count: 1 }],
+    } as GatewayUsage
+
+    expect(refusalRows(usage)[0]?.account).toBe("An API provider")
   })
 })
