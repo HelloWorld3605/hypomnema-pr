@@ -1868,8 +1868,12 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await fakeServer(page, () => ({ status: 500, body: {} }))
   await page.goto("/settings/general")
   const width = chatWidth(page)
+  await expect(width).toHaveAccessibleDescription(
+    "Set how wide messages and the composer can grow on large screens.",
+  )
   const html = page.locator("html")
   await expect(width.getByText("Comfortable", { exact: true })).toBeVisible()
+  await expect(width).not.toContainText("(default)")
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page.evaluate("localStorage.setItem('chat-width', 'unknown')")
@@ -1878,14 +1882,16 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await expect(html).toHaveCSS("--chat-content-max-width", "46rem")
 
   await page
-    .getByRole("radiogroup", { name: "Theme" })
+    .getByRole("radiogroup", { name: "Color mode" })
     .getByRole("radio", { checked: true })
     .focus()
   await page.keyboard.press("Tab")
   await expect(width).toBeFocused()
   await page.keyboard.press("Enter")
   // Base UI can defer focus into the popup until the next animation frame.
-  await expect(page.getByRole("option", { name: "Comfortable", selected: true })).toBeFocused()
+  await expect(
+    page.getByRole("option", { name: "Comfortable (default)", exact: true, selected: true }),
+  ).toBeFocused()
   await page.keyboard.press("End")
   await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
   await page.keyboard.press("Enter")
@@ -2253,7 +2259,7 @@ test("chat background leaves each theme choice alone and covers a long chat", as
   context,
 }) => {
   await backgroundServer(page)
-  const theme = page.getByRole("radiogroup", { name: "Theme" })
+  const theme = page.getByRole("radiogroup", { name: "Color mode" })
   const picker = backgroundPicker(page)
 
   await page.goto("/settings/general")

@@ -8000,12 +8000,14 @@ Node (`internal/node`):
   - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
     one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
     replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
-    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, each choice with a lucide icon before its name: Monitor, Sun, Moon; as OpenClaw's and MemoryOS's
-    colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
+    Appearance has a Color mode radio group with a note explaining System (issue #1453, after OpenClaw,
+    MemoryOS and Onyx). Each choice has a Lucide icon before its name, Monitor for System, Sun for Light and Moon
+    for Dark (`appearance-section.tsx`): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
     turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
     Chat width (issue #1378) offers Comfortable (46rem, also the fallback for unknown values), Wide (72rem) and
-    Full (100%). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
+    Full (100%). It describes the chat column limit under its label, and only the open list marks Comfortable as
+    the default (issue #1453, after t3code). `web/src/components/chat-width-provider.tsx` keeps the choice under `chat-width` in local storage,
     follows changes from other tabs and sets `data-chat-width` on the root. The CSS changes the chat column's shared
     maximum while keeping it within its pane. The Task panel has its own 46rem maximum.
     Chat background (issue #1379) offers None and five bundled landscapes in a thumbnail radio grid. Each
@@ -8189,7 +8191,8 @@ Node (`internal/node`):
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
     caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad
-    not opened from the Home Screen shows the steps to add it. A chat where something waits offers the same button
+    not opened from the Home Screen shows the steps to add it. The This device card adds a body only for steps,
+    actions or an error (issue #1453). A chat where something waits offers the same button
     once, until it is on or dismissed ("Not now", kept in local storage). Its "How to turn on", on an iPhone or iPad,
     and the test push open `/settings/general#notifications`: the router scrolls that section into view and the page
     scrolls to it again once About you, above it, is read; the service worker keeps the hash in the page a click
