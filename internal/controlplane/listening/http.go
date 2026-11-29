@@ -49,6 +49,9 @@ type call struct {
 	slowDown bool
 	// failure reads a status that is not 200 as the source means it; nil: HTTPFailure.
 	failure func(status int, header http.Header, now time.Time) *SourceError
+	// failureBody reads a failed answer with its body, for a source that names the cause there (Google's
+	// error.errors[].reason, youtube_api.go); it is asked before failure.
+	failureBody func(status int, header http.Header, body []byte, now time.Time) *SourceError
 	// follow follows redirects by hand, each hop dialed through the client's address check (websearch.PageClient).
 	follow bool
 	// redirect gives a redirect back to the caller (answer.location) for it to ask the next hop in that host's
@@ -204,6 +207,12 @@ func (c call) read(resp *http.Response, address string, r Request) (answer, erro
 	}
 
 	if resp.StatusCode != http.StatusOK {
+		if c.failureBody != nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+
+			return answer{}, c.failureBody(resp.StatusCode, resp.Header, body, r.now())
+		}
+
 		if c.failure != nil {
 			return answer{}, c.failure(resp.StatusCode, resp.Header, r.now())
 		}

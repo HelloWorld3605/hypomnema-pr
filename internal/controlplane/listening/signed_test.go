@@ -27,6 +27,8 @@ import (
 type vaultFake struct {
 	mu      sync.Mutex
 	secrets map[string]string
+	// opens counts the secrets opened, decrypted.
+	opens int
 }
 
 func newVault() *vaultFake { return &vaultFake{secrets: map[string]string{}} }
@@ -47,6 +49,8 @@ func (v *vaultFake) Create(_ context.Context, n vault.NewSecret) (vault.Secret, 
 func (v *vaultFake) Open(_ context.Context, name string) (vault.Opened, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+
+	v.opens++
 
 	raw, ok := v.secrets[name]
 	if !ok {
@@ -80,6 +84,25 @@ func (v *vaultFake) Delete(_ context.Context, name string) error {
 	delete(v.secrets, name)
 
 	return nil
+}
+
+// Get describes a secret without opening it.
+func (v *vaultFake) Get(_ context.Context, name string) (vault.Secret, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	if _, ok := v.secrets[name]; !ok {
+		return vault.Secret{}, vault.ErrNotFound
+	}
+
+	return vault.Secret{Name: name, Kind: vault.KindGeneric, Version: 1}, nil
+}
+
+func (v *vaultFake) opened() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	return v.opens
 }
 
 func (v *vaultFake) has(name string) bool {

@@ -26,6 +26,17 @@ type Backend struct {
 	Probe func(r Request) *SourceError
 	// Search reads one subquery; an error is reported by its code (AsFailure).
 	Search func(ctx context.Context, r Request) (Result, error)
+	// Key is the owner's API key it reads with, kept in the vault; nil: it needs none. Without its key it is not
+	// asked, as the web search's keyed provider without a key is not usable (websearch chain.go Link.Usable).
+	Key *APIKey
+}
+
+// APIKey is an API key a backend reads with: the vault secret it is kept in, where the owner gets one and what it
+// adds, as last30days' setup wizard names each key's page and what it unlocks (issue #1293's design table).
+type APIKey struct {
+	Secret string
+	Get    string
+	Adds   string
 }
 
 // Result is what a backend read: the items, and a note on how (which provider answered, which step failed).
@@ -117,6 +128,9 @@ type Request struct {
 	Session *Session
 	// Wait waits in a read, between two looks at a page; nil: a timer.
 	Wait func(ctx context.Context, d time.Duration) error
+	// Key opens the owner's API key kept in the vault under a secret's name, at the moment of the call, so the key
+	// is never part of what a Request prints; nil: no key can be read.
+	Key func(ctx context.Context, secret string) (string, error)
 }
 
 func (r Request) wait(ctx context.Context, d time.Duration) error {
@@ -149,6 +163,9 @@ type Attempt struct {
 	Skipped bool `json:"skipped,omitempty"`
 	// transient: one of its providers failed in a way that comes back by itself (SourceError.transient).
 	transient bool
+	// failure is the backend's own failure beside the items it served (SourceError.own): kept as its error, not its
+	// success (record).
+	failure *SourceError
 }
 
 const resultOK = "ok"
@@ -210,6 +227,16 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			continue
 		}
 
+		// A backend without its key is not asked, nor reported, as the web search leaves a keyed provider without
+		// a key out of its chain (websearch chain.go Link.Usable); one the plan pins says why it was not asked.
+		if b.Key != nil && !s.hasKey(ctx, b.Key) {
+			if pin != "" {
+				skip(Fail(CodeBroken, "its API key is not in the vault: add it on the Social listening page"))
+			}
+
+			continue
+		}
+
 		if rest := s.restOf(id); rest != nil {
 			skip(rest)
 
@@ -231,6 +258,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			return st
 		}
 
+		// The key it is asked with: a failure met with a key replaced meanwhile rests nothing (keys.go keyed).
+		key := s.keyGeneration(id)
 		res, err := b.Search(ctx, req)
 
 		// And again once it answered, before the stream is settled and the read kept: a source switched off during its
@@ -264,7 +293,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			// reddit_hydrate.py:467-492).
 			until := f.Until
 			if !f.pathRest {
-				until = s.rest(id, f)
+				until = s.restKeyed(id, key, f)
 			}
 
 			attempt.Result, attempt.Detail, attempt.transient = string(f.Code), f.Detail, f.transient
@@ -302,7 +331,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			// a block met after some output still keeps the next search away (review round 4 of PR #1321).
 			until := f.Until
 			if !f.pathRest {
-				until = s.rest(id, f)
+				until = s.restKeyed(id, key, f)
 			}
 
 			attempt.Result, attempt.Detail = string(f.Code), joinDetail(res.Detail, f.Detail)
@@ -335,9 +364,13 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			st.report.Code = f.Code
 			attempt.Detail = joinDetail(res.Detail, "part not read: "+f.Error())
 
+			if f.own {
+				attempt.failure = f
+			}
+
 			until := f.Until
 			if f.restBackend {
-				until = s.rest(id, f)
+				until = s.restKeyed(id, key, f)
 			}
 
 			if !until.IsZero() {

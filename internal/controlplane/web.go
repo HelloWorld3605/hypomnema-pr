@@ -145,6 +145,9 @@ func (l listeningSettings) SetOrder(ctx context.Context, source string, backends
 	return l.svc.SetOrder(ctx, source, backends)
 }
 
+// Test is the card's "Test again": the source's rests cleared, all but a spent daily quota's, then each of its backends
+// asked the live test's search in turn, one without its API key left out (listening.Service.Test). For YouTube that
+// is the Data API, unless it waits for its quota's reset, and then yt-dlp.
 func (l listeningSettings) Test(ctx context.Context, source string) error {
 	return l.svc.Test(ctx, source, l.search, true)
 }
@@ -167,6 +170,10 @@ func (l listeningSettings) PasteCookies(ctx context.Context, source, header, lab
 
 func (l listeningSettings) SignOut(ctx context.Context, source string) error {
 	return l.svc.SignOut(ctx, source)
+}
+
+func (l listeningSettings) SetKey(ctx context.Context, source, backend, key string) error {
+	return l.svc.SetKey(ctx, source, backend, key)
 }
 
 // agentModels are the gateway's chat models as a tool asks them for a worker or a Bot's pi, on its key.

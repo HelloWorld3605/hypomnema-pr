@@ -5331,8 +5331,25 @@ writes no prose (last30days SKILL.md LAW 7).
   from the account (host `yt-dlp:tiktok.com`), so an account's refusal still leaves it asked. `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
-- The keyless sources of issue #1289, each one backend, on by default (no backend is opt-in), each in its file:
-  - `youtube` (`yt_dlp`, `youtube.go`): the control plane's own pinned yt-dlp (`listening/ytdlp`, issue #1374:
+- The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
+  - `youtube` (`data_api`, `youtube_api.go`, issue #1293): first, the YouTube Data API v3 with the owner's key,
+    the vault's generic secret `youtube-data-api`, opened at each call and sent in the `X-goog-api-key` header,
+    never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
+    checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
+    metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing
+    (the key checked under the lock the rest is written under). A failed `videos.list` is the backend's own failure:
+    its snippets are served, the read is partial, and its line on the page shows the error, not a success. One `search.list` a stream (videos, by relevance, 8,
+    the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
+    `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
+    the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
+    OAuth. Google's reason decides the code: `quotaExceeded` is `limit_reached` until the next midnight Pacific Time,
+    a rate limit `rate_limited`, a key not valid or not allowed `refused` with "replace it". Its host is its own
+    (`googleapis.com/youtube`), so a spent quota still leaves yt-dlp asked. Google's quota page (read 2026-11-29):
+    `search.list` (and `videos.insert`) has its own bucket of 100 calls a day, 1 each; the other methods draw from
+    10,000 units a day at their own costs, `videos.list` and `commentThreads.list` 1 each.
+    The Social listening page shows only whether the key is kept and takes a new one in its place
+    (`PUT /gateway/listening/sources/{source}/backends/{backend}/key`), which ends the backend's rest.
+  - `youtube` (`yt_dlp`, `youtube.go`), the fallback: the control plane's own pinned yt-dlp (`listening/ytdlp`, issue #1374:
     yt-dlp 2026.11.23's standalone build, with the yt-dlp-ejs scripts inside, and Deno 2.9.8 as its JavaScript
     runtime, `--js-runtimes deno:<path>`, for linux/amd64 and linux/arm64), installed at start in the background,
     unless `HYPOMNEMA_YTDLP=0`, into `yt-dlp/` beside the database as ffmpeg is: each file's size and SHA-256
@@ -5554,6 +5571,8 @@ writes no prose (last30days SKILL.md LAW 7).
   passed and the latest fails, whatever the time between (Agent-Reach `regressed()`), a link to the Settings page of
   its accounts for a source that has one, and its switch. An off source keeps its last values. A broken card wears postiz's "!" and
   a press anywhere on it tests the source again; "Test again" does the same on a card read in part or not for a day.
+  A test clears the source's rests, all but a spent daily quota's (it lasts until its reset), and asks each backend
+  in turn, one still resting reported as skipped and one without its API key left out.
 - The owner's switches and backend orders are kept in `listening_sources.off` and `listening_backends.position`; a
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
@@ -5583,8 +5602,8 @@ writes no prose (last30days SKILL.md LAW 7).
   search. The Bot writes the report with coverage, support and counter-evidence, confidence, dated quotes,
   risks and next focus, then reviews it once. It gives the Muse sources one or two subqueries a call and keeps
   `unverified` posts out of the evidence (issue #1292).
-- Not built: the keyed and signed-in sources, the hosted job boards' APIs, and saved topics (issues #1291 to
-  #1295).
+- Not built: the keyed sources other than YouTube's Data API (Threads, X, xAI; issue #1293), the hosted job
+  boards' APIs, and saved topics (issues #1291 to #1295).
   `site:facebook.com` web search as Facebook's second backend is not built either; nor is opening a post as a
   signed-in reader: a public Facebook group's page answered a sign-in page to one who is not (2026-11-28), so
   its posts are likely to stay unverified (inferred).

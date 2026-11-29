@@ -108,6 +108,15 @@ type BackendState struct {
 	Resting   *SourceError
 	LastOK    time.Time
 	LastError *Failure
+	// Key is the API key it reads with and whether the vault holds it; nil for a backend that needs none.
+	Key *KeyState
+}
+
+// KeyState is a backend's API key as the page shows it: never its value, only whether the vault holds one.
+type KeyState struct {
+	APIKey
+
+	Present bool
 }
 
 // Failure is a failure as kept: its code, what happened, where and when, and the one step that fixes it.
@@ -223,7 +232,7 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 				continue
 			}
 
-			ok := a.Result == resultOK || a.Result == string(CodeNoResults) && !r.test
+			ok := a.Result == resultOK && a.failure == nil || a.Result == string(CodeNoResults) && !r.test
 			if ok {
 				if err := q.RecordListeningBackendOK(ctx, store.RecordListeningBackendOKParams{
 					Source: r.source, Backend: a.Backend, Now: now,
@@ -234,8 +243,13 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 				continue
 			}
 
+			code := a.Result
+			if a.failure != nil {
+				code = string(a.failure.Code)
+			}
+
 			if err := q.RecordListeningBackendError(ctx, store.RecordListeningBackendErrorParams{
-				Source: r.source, Backend: a.Backend, Code: a.Result, Detail: a.Detail, Now: now,
+				Source: r.source, Backend: a.Backend, Code: code, Detail: a.Detail, Now: now,
 			}); err != nil {
 				return err
 			}
@@ -365,6 +379,9 @@ func (s *Service) States(ctx context.Context) ([]SourceState, error) {
 
 		for _, b := range p.Backends {
 			bs := BackendState{Name: b.Name, OptIn: b.OptIn, Resting: s.restOf(p.Name + "/" + b.Name)}
+			if b.Key != nil {
+				bs.Key = &KeyState{APIKey: *b.Key, Present: s.hasKey(ctx, b.Key)}
+			}
 
 			row := kept.backends[p.Name+"/"+b.Name]
 			bs.LastOK = at(row.LastOkAt)
@@ -479,7 +496,8 @@ func (s *Service) kept(ctx context.Context, now time.Time) keptState {
 
 // Test reads a source with its live test, each of its backends asked in turn (Agent-Reach run_checks,
 // runtime/manage.py:143-208), and keeps what it found; again clears its rests first, the owner asking to try it now
-// (doctor.py:2945-2950). It passes when one backend reads an item (manage.py:181-185).
+// (doctor.py:2945-2950), all but a spent daily quota's, which lasts until its reset (clearRests). A backend still
+// resting is reported as skipped, one without its key is left out. It passes when one backend reads an item (manage.py:181-185).
 func (s *Service) Test(ctx context.Context, source string, web WebSearch, again bool) error {
 	platforms, on, err := s.live(ctx)
 	if err != nil {
@@ -525,7 +543,8 @@ func (s *Service) test(ctx context.Context, p Platform, web WebSearch) sourceRea
 	var failed []Code
 
 	for _, b := range p.Backends {
-		if b.OptIn {
+		// An opt-in backend, or one without its key, is not asked by a search, so not by its test either.
+		if b.OptIn || b.Key != nil && !s.hasKey(ctx, b.Key) {
 			continue
 		}
 

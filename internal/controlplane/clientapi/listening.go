@@ -28,6 +28,8 @@ type ListeningSettings interface {
 	SignInCheck(ctx context.Context, source, label string) (listening.SignIn, error)
 	PasteCookies(ctx context.Context, source, header, label string) error
 	SignOut(ctx context.Context, source string) error
+	// SetKey keeps the API key a source's backend reads with (issue #1293).
+	SetKey(ctx context.Context, source, backend, key string) error
 }
 
 // WithListening gives the API social listening's sources.
@@ -212,6 +214,30 @@ func (s *Server) SignOutListeningAccount(ctx context.Context, req openapi.SignOu
 	return openapi.SignOutListeningAccount200JSONResponse(out), nil
 }
 
+// SetListeningKey keeps a backend's API key in the vault and answers the sources; the key is in no answer, log or
+// error.
+func (s *Server) SetListeningKey(ctx context.Context, req openapi.SetListeningKeyRequestObject,
+) (openapi.SetListeningKeyResponseObject, error) {
+	if s.listening == nil {
+		return nil, errNoListening
+	}
+
+	if req.Body == nil {
+		return nil, fmt.Errorf("%w: no key was sent", orchestration.ErrInvalid)
+	}
+
+	if err := s.listening.SetKey(ctx, req.Source, req.Backend, val(req.Body.Key)); err != nil {
+		return nil, listeningError(err)
+	}
+
+	out, err := s.listeningSources(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.SetListeningKey200JSONResponse(out), nil
+}
+
 func listeningError(err error) error {
 	switch {
 	case errors.Is(err, listening.ErrInvalid):
@@ -258,6 +284,12 @@ func (s *Server) listeningSources(ctx context.Context) (openapi.Listening, error
 			backend := openapi.ListeningBackend{
 				Name: b.Name, OptIn: b.OptIn, State: openapi.ListeningBackendStateReady, LastOkAt: timePtr(b.LastOK),
 				LastError: toListeningFailure(b.LastError),
+			}
+
+			if b.Key != nil {
+				backend.Key = &openapi.ListeningKey{
+					Secret: b.Key.Secret, Present: b.Key.Present, GetUrl: b.Key.Get, Adds: b.Key.Adds,
+				}
 			}
 
 			if b.Resting != nil {

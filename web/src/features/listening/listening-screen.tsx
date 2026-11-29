@@ -32,6 +32,7 @@ import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AccountPanel, ConsentDialog } from "./listening-account"
+import { KeyLine } from "./listening-key"
 import {
   accountState,
   backendName,
@@ -448,6 +449,7 @@ function BackendList({ source }: { source: ListeningSource }) {
                   {b.last_error &&
                     ` · ${codeLabel(b.last_error.code)} ${since(b.last_error.at)}${b.last_error.detail ? `: ${b.last_error.detail}` : ""}`}
                 </span>
+                <KeyLine source={source} backend={b} />
               </span>
               {source.backends.length > 1 && (
                 <span className="relative z-20 flex items-center">
@@ -571,8 +573,12 @@ function SourceRow({ source }: { source: ListeningSource }) {
           {source.backends.map((b, i) => (
             <li key={b.name} className="whitespace-nowrap">
               <span className="text-muted-foreground">#{i + 1}</span> {backendName(b.name)}
-              {b.state === "resting" && (
-                <span className="text-needs-you"> · {backendState(b).label}</span>
+              {b.key && !b.key.present ? (
+                <span className="text-muted-foreground"> · {backendState(b).label}</span>
+              ) : (
+                b.state === "resting" && (
+                  <span className="text-needs-you"> · {backendState(b).label}</span>
+                )
               )}
             </li>
           ))}

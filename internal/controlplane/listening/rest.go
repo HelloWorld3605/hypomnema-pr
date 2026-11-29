@@ -56,7 +56,15 @@ func restFor(f *SourceError, now time.Time) time.Time {
 // never shortened (StopListeningSource, accounts.go stop; review round 2 of PR #1363; radar
 // collection-pacing-contract.md:12, "waiting longer is not permission to retry").
 func (s *Service) rest(id string, f *SourceError) time.Time {
-	until := restFor(f, s.now())
+	return s.restIf(id, f, nil)
+}
+
+// restIf is rest when may, read under the same lock as the rest is written, says it may still be kept; nil: always.
+// The clock is read before the lock is taken.
+func (s *Service) restIf(id string, f *SourceError, may func() bool) time.Time {
+	now := s.now()
+
+	until := restFor(f, now)
 	if until.IsZero() {
 		return until
 	}
@@ -64,7 +72,11 @@ func (s *Service) rest(id string, f *SourceError) time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if r, ok := s.resting[id]; ok && s.now().Before(r.Until) && waits(r.Code) && (!waits(f.Code) ||
+	if may != nil && !may() {
+		return time.Time{}
+	}
+
+	if r, ok := s.resting[id]; ok && now.Before(r.Until) && waits(r.Code) && (!waits(f.Code) ||
 		!until.After(r.Until)) {
 		return r.Until
 	}
@@ -87,19 +99,33 @@ func (s *Service) own(id, source string) {
 	s.pathOwner[id] = source
 }
 
-// clearRests ends a source's rests, its backends' and the paths its searches rested: the owner asks to try it now.
+// clearRests ends a source's rests, its backends' and the paths its searches rested: the owner asks to try it now. A
+// spent daily quota's rest is kept: the quota comes back only at its reset, and every call before it is refused and
+// still counted (Google's quota page: "All API requests, including invalid requests, incur a quota cost"; review
+// round 1 of PR #1385), as a site's stop is never shortened (rest).
 func (s *Service) clearRests(p Platform) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	end := func(id string) {
+		if r, ok := s.resting[id]; ok && r.Code == CodeLimitReached && s.now().Before(r.Until) {
+			return
+		}
+
+		delete(s.resting, id)
+	}
+
 	for _, b := range p.Backends {
-		delete(s.resting, p.Name+"/"+b.Name)
+		end(p.Name + "/" + b.Name)
 	}
 
 	for id, source := range s.pathOwner {
 		if source == p.Name {
-			delete(s.resting, id)
-			delete(s.pathOwner, id)
+			end(id)
+
+			if _, kept := s.resting[id]; !kept {
+				delete(s.pathOwner, id)
+			}
 		}
 	}
 }

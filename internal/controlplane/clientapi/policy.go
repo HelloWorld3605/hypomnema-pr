@@ -350,6 +350,7 @@ var policies = map[string]policy{
 	"CheckListeningSignIn":    {scope: scopeOwner, long: true},
 	"PasteListeningCookies":   {scope: scopeOwner, long: true},
 	"SignOutListeningAccount": {scope: scopeOwner},
+	"SetListeningKey":         {scope: scopeOwner},
 	// Muse (issue #782): only the owner sees and changes the pool; agents ask it through their tools.
 	"GetMuse":           {scope: scopeOwner},
 	"SetMuseTools":      {scope: scopeOwner},

@@ -15,7 +15,7 @@
     "name": "youtube",
     "label": "YouTube",
     "adds": "YouTube videos with their views, likes and comments, the top comments of the three most watched, and what the two most watched say from their captions.",
-    "backends": ["yt_dlp"]
+    "backends": ["data_api", "yt_dlp"]
   },
   {
     "name": "google_play",

@@ -2882,8 +2882,10 @@ paths:
       operationId: TestListeningSource
       summary: Test a social listening source now; only the owner
       description: >-
-        Clears the source's rests and asks each of its backends the live test's search, one at a time per site, then
-        answers the sources with what it found. It takes as long as the source takes to answer.
+        Clears the source's rests, all but a spent daily quota's, which lasts until its reset (YouTube's Data API:
+        midnight Pacific Time), and asks each of its backends the live test's search, one at a time per site: a
+        backend still resting is reported as skipped, one without its API key is left out. Then it answers the
+        sources with what it found. It takes as long as the source takes to answer.
       responses:
         "200":
           description: The sources after the test.
@@ -2984,6 +2986,35 @@ paths:
       responses:
         "200":
           description: The sources, without the account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Listening" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/listening/sources/{source}/backends/{backend}/key:
+    parameters:
+      - name: source
+        in: path
+        required: true
+        schema: { type: string, maxLength: 64 }
+      - name: backend
+        in: path
+        required: true
+        schema: { type: string, maxLength: 64 }
+    put:
+      operationId: SetListeningKey
+      summary: Keep the API key a source's backend reads with, in place of the one before; only the owner
+      description: >-
+        A backend that reads with the owner's API key (YouTube's Data API, issue #1293) keeps it in the vault under
+        its `key.secret`, a generic secret, made when it is not there. The key is never returned nor logged, and is
+        not checked when saved: the next search reads with it, and the backend's rest ends.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ListeningNewKey" }
+      responses:
+        "200":
+          description: The sources, the key kept.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Listening" }
@@ -7789,6 +7820,23 @@ components:
         rest_code: { $ref: "#/components/schemas/ListeningCode" }
         last_ok_at: { type: string, format: date-time }
         last_error: { $ref: "#/components/schemas/ListeningFailure" }
+        key: { $ref: "#/components/schemas/ListeningKey" }
+    ListeningKey:
+      type: object
+      description: >-
+        The API key a backend reads with (issue #1293), never its value: without it the backend is not asked.
+      required: [secret, present, get_url, adds]
+      properties:
+        secret: { type: string, description: The vault secret it is kept in. }
+        present: { type: boolean, description: The vault holds it and can open it. }
+        get_url: { type: string, description: Where the owner gets one. }
+        adds: { type: string, description: What the backend adds with it. }
+    ListeningNewKey:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
     ListeningFailure:
       type: object
       required: [code, detail, at, fix]

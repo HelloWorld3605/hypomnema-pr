@@ -108,6 +108,8 @@ type Endpoints struct {
 	// YtDlp runs yt-dlp: the control plane's pinned one (ytdlp.Installer.Run); nil, the yt-dlp on PATH (tests, live
 	// checks).
 	YtDlp Command
+	// YouTubeAPIURL is the YouTube Data API v3's base (youtube_api.go).
+	YouTubeAPIURL string
 }
 
 // Sources are the sources and their backends, in order: the web and Reddit (issue #1287), then the keyless sources
@@ -135,6 +137,7 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 	def(&e.ToutiaoURL, toutiaoURL)
 	def(&e.ToutiaoHotURL, toutiaoHotURL)
 	def(&e.BilibiliURL, bilibiliURL)
+	def(&e.YouTubeAPIURL, youtubeAPIURL)
 
 	pages := e.Pages
 	if pages == nil {
@@ -156,9 +159,11 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 			Read: redditRead(e, client), LiveQuery: "VETC Vietnam",
 			Adds: "Reddit threads with their subreddit, author, date, score and number of comments.",
 		},
-		// What each source adds, as Reddit's says it above (issue #1373).
+		// What each source adds, as Reddit's says it above (issue #1373); YouTube's Data API with the owner's key
+		// first, yt-dlp the fallback (issue #1293, owner, 2026-11-29).
 		{
-			Name: SourceYouTube, Backends: []Backend{youtubeBackend(e.YtDlp)}, LiveQuery: "VETC",
+			Name: SourceYouTube, Backends: []Backend{youtubeAPIBackend(e, client), youtubeBackend(e.YtDlp)},
+			LiveQuery: "VETC",
 			Adds: "YouTube videos with their views, likes and comments, the top comments of the three most watched, " +
 				"and what the two most watched say from their captions.",
 		},

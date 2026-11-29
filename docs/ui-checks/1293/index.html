@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YouTube Data API key on Social listening (issue #1293)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 110rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; }
+    @media (max-width: 64rem) { .screens { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Settings → Gateway → Social listening: YouTube's Data API key (issue #1293)</h1>
+    <p>Taken by <code>web/tests/listening.spec.ts</code> against a fake client API, desktop (Desktop Chrome) and phone (Pixel 7), light and dark (<code>UI_CHECK</code>, <code>UI_THEME</code>). The key typed is a made-up test value; the fake API keeps only that a key was sent.</p>
+
+    <section>
+      <h2>YouTube's Data API backend first, without a key yet: not asked, yt-dlp serves</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-youtube-no-key-desktop.png" alt="YouTube's Data API backend first, without a key yet: not asked, yt-dlp serves, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-youtube-no-key-phone.png" alt="YouTube's Data API backend first, without a key yet: not asked, yt-dlp serves, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-youtube-no-key-desktop.png" alt="YouTube's Data API backend first, without a key yet: not asked, yt-dlp serves, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-youtube-no-key-phone.png" alt="YouTube's Data API backend first, without a key yet: not asked, yt-dlp serves, phone, dark">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>Adding the key: a password field, a link to get one, kept as youtube-data-api</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-youtube-key-dialog-desktop.png" alt="Adding the key: a password field, a link to get one, kept as youtube-data-api, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-youtube-key-dialog-phone.png" alt="Adding the key: a password field, a link to get one, kept as youtube-data-api, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-youtube-key-dialog-desktop.png" alt="Adding the key: a password field, a link to get one, kept as youtube-data-api, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-youtube-key-dialog-phone.png" alt="Adding the key: a password field, a link to get one, kept as youtube-data-api, phone, dark">
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <h2>After saving: the card shows only that the vault keeps the key, and Replace key</h2>
+      <div class="screens">
+        <figure>
+          <figcaption>Desktop, light</figcaption>
+          <img src="light/listening-youtube-key-kept-desktop.png" alt="After saving: the card shows only that the vault keeps the key, and Replace key, desktop, light">
+        </figure>
+        <figure>
+          <figcaption>Phone, light</figcaption>
+          <img src="light/listening-youtube-key-kept-phone.png" alt="After saving: the card shows only that the vault keeps the key, and Replace key, phone, light">
+        </figure>
+        <figure>
+          <figcaption>Desktop, dark</figcaption>
+          <img src="dark/listening-youtube-key-kept-desktop.png" alt="After saving: the card shows only that the vault keeps the key, and Replace key, desktop, dark">
+        </figure>
+        <figure>
+          <figcaption>Phone, dark</figcaption>
+          <img src="dark/listening-youtube-key-kept-phone.png" alt="After saving: the card shows only that the vault keeps the key, and Replace key, phone, dark">
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

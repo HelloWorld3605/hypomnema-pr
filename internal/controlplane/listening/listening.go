@@ -264,6 +264,8 @@ type Service struct {
 	resting map[string]*SourceError
 	// pathOwner is the source whose search rested a path, whose test clears it.
 	pathOwner map[string]string
+	// keys counts each keyed backend's keys saved, by "<platform>/<backend>" (keys.go).
+	keys map[string]int
 	// health is each source's state after the last search that read it (health.go).
 	health map[string]*Health
 
@@ -296,6 +298,7 @@ func New(cfg Config) *Service {
 		db: cfg.DB, tell: cfg.Tell, reviewModel: cfg.ReviewModel, readModel: cfg.ReadModel,
 		scores: newMemo[scored](cfg.Now), readings: newMemo[reading](cfg.Now), plans: newMemo[clusterPlan](cfg.Now),
 		resting: map[string]*SourceError{}, pathOwner: map[string]string{}, health: map[string]*Health{},
+		keys: map[string]int{},
 		acc: accounts{
 			browser: cfg.Browser, secrets: cfg.Secrets, secretName: cfg.SecretName,
 			checking: map[string]bool{}, checked: map[string]verification{}, tabs: map[string]chan struct{}{},
@@ -624,6 +627,7 @@ func (s *Service) request(plan Plan, c Caller) Request {
 		Now:     s.now,
 		Resting: func(path string) *SourceError { return s.restOf("path:" + path) },
 		Rest:    func(path string, f *SourceError) time.Time { return s.rest("path:"+path, f) },
+		Key:     s.openKey,
 	}
 }
 

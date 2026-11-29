@@ -1191,6 +1191,33 @@ export type ListeningBackend = {
   rest_code?: ListeningCode;
   last_ok_at?: string;
   last_error?: ListeningFailure;
+  key?: ListeningKey;
+};
+
+/**
+ * The API key a backend reads with (issue #1293), never its value: without it the backend is not asked.
+ */
+export type ListeningKey = {
+  /**
+   * The vault secret it is kept in.
+   */
+  secret: string;
+  /**
+   * The vault holds it and can open it.
+   */
+  present: boolean;
+  /**
+   * Where the owner gets one.
+   */
+  get_url: string;
+  /**
+   * What the backend adds with it.
+   */
+  adds: string;
+};
+
+export type ListeningNewKey = {
+  key: string;
 };
 
 export type ListeningFailure = {
@@ -10932,6 +10959,34 @@ export type PasteListeningCookiesResponses = {
 };
 
 export type PasteListeningCookiesResponse = PasteListeningCookiesResponses[keyof PasteListeningCookiesResponses];
+
+export type SetListeningKeyData = {
+  body: ListeningNewKey;
+  path: {
+    source: string;
+    backend: string;
+  };
+  query?: never;
+  url: '/gateway/listening/sources/{source}/backends/{backend}/key';
+};
+
+export type SetListeningKeyErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetListeningKeyError = SetListeningKeyErrors[keyof SetListeningKeyErrors];
+
+export type SetListeningKeyResponses = {
+  /**
+   * The sources, the key kept.
+   */
+  200: Listening;
+};
+
+export type SetListeningKeyResponse = SetListeningKeyResponses[keyof SetListeningKeyResponses];
 
 export type GetMuseData = {
   body?: never;
