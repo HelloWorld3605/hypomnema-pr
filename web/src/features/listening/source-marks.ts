@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, Clapperboard, Globe, Network, Newspaper } from "lucide-react"
+import { BriefcaseBusiness, Clapperboard, Globe, Network, Newspaper, Users } from "lucide-react"
 import type { ComponentType } from "react"
 
 import {
@@ -7,7 +7,6 @@ import {
   BilibiliIcon,
   BlueskyIcon,
   DevToIcon,
-  FacebookIcon,
   GitHubIcon,
   GooglePlayIcon,
   InstagramIcon,
@@ -25,8 +24,10 @@ import {
 // The mark each listening source's card leads with (issue #1373), one entry a source, as postiz keys a channel's
 // icon on its platform's id (launches.component.tsx:791, /icons/platforms/<identifier>.png) and the Web search page
 // its providers' (provider-marks.tsx). A brand's mark is Simple Icons' (brand-icons.tsx). The web and careers pages
-// are no brands, so they take a lucide icon; so do the brands Simple Icons 16.39.0 has no mark of: LinkedIn,
-// Techmeme, Toutiao and Douyin. Hacker News shows Y Combinator's mark, which it wears itself.
+// are no brands, so they take a lucide icon; so do the brands Simple Icons 16.39.0 has no mark of (LinkedIn,
+// Techmeme, Toutiao and Douyin), and Facebook, whose guidelines ask for a white f on its blue circle and forbid its
+// name beside the logo, as a card's title is (https://www.meta.com/brand/resources/facebook/logo/; review round 1 of
+// PR #1388). Hacker News shows Y Combinator's mark, which it wears itself.
 
 export type SourceMark = {
   icon: ComponentType<{ className?: string }>
@@ -52,7 +53,7 @@ const marks: Record<string, SourceMark> = {
   toutiao: neutral(Newspaper),
   bilibili: brand(BilibiliIcon),
   careers: neutral(BriefcaseBusiness),
-  facebook: brand(FacebookIcon),
+  facebook: neutral(Users),
   instagram: brand(InstagramIcon),
   threads: brand(ThreadsIcon),
   x: brand(XIcon),

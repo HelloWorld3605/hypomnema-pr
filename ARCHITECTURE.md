@@ -5496,10 +5496,10 @@ writes no prose (last30days SKILL.md LAW 7).
   ./internal/controlplane/listening -run Live` with `HYPOMNEMA_LISTENING_LIVE=1` reads the real sources, and runs the
   Social listening page's live test of every source.
 - Settings → Gateway → Social listening (issue #1290; `listening/settings.go`, `health.go`, `fix.go`,
-  `clientapi/listening.go`, `web/src/features/listening/`), after Muse in the Gateway group: one card a source, each led by its mark
-  (`web/src/features/listening/source-marks.ts`: Simple Icons' marks in `brand-icons.tsx`, a lucide icon for the web,
-  careers pages and brands with no mark there) and its name (`listening.Label`, also in failure messages), as a
-  Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
+  `clientapi/listening.go`, `web/src/features/listening/`), after Muse in the Gateway group: one card a source, each
+  led by its mark (`web/src/features/listening/source-marks.ts`: Simple Icons' marks in `brand-icons.tsx`, a lucide
+  icon for the web, careers pages, brands with no mark there, and Facebook, whose guidelines forbid its name beside
+  its logo) and its name (`listening.Label`, also in failure messages), as a Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
   last30days doctor's: `working` (its last reading in the last 24 hours passed: a search read it, items or a clean
   zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours), `broken` (its last
   reading failed), `could_be_on` (switched off, never counted as broken; its card says what it would add). Every source

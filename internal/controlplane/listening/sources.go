@@ -158,8 +158,8 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 		// What each source adds, as Reddit's says it above (issue #1373).
 		{
 			Name: SourceYouTube, Backends: []Backend{youtubeBackend(e.YtDlp)}, LiveQuery: "VETC",
-			Adds: "YouTube videos with their views, likes and comments, what each video says from its captions, and " +
-				"the top comments of the most watched.",
+			Adds: "YouTube videos with their views, likes and comments, the top comments of the three most watched, " +
+				"and what the two most watched say from their captions.",
 		},
 		{
 			Name: SourceGooglePlay, Backends: []Backend{playBackend(e, client)}, LiveQuery: "VETC",
@@ -224,6 +224,9 @@ func reservedPage(address string) (string, bool) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+
+	// A fully qualified name ends with the root's dot and is the same host (RFC 1034 §3.1).
+	host = strings.TrimSuffix(host, ".")
 
 	for _, site := range referenceOnly {
 		if host == site || strings.HasSuffix(host, "."+site) {
