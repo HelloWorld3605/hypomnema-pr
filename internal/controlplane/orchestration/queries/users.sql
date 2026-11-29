@@ -34,3 +34,9 @@ UPDATE web_sessions SET revoked_at = @now, revoke_reason = @reason WHERE user_id
 
 -- name: DeleteExpiredWebSessions :exec
 DELETE FROM web_sessions WHERE expires_at <= @now;
+
+-- name: GetUserChatBackground :one
+SELECT chat_background FROM users WHERE id = @id;
+
+-- name: SetUserChatBackground :one
+UPDATE users SET chat_background = @chat_background WHERE id = @id RETURNING chat_background;

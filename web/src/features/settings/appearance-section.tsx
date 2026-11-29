@@ -13,6 +13,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 
+import { ChatBackgroundField } from "./chat-background-field"
+
 const chatWidths = [
   { value: "comfortable", label: "Comfortable" },
   { value: "wide", label: "Wide" },
@@ -40,7 +42,7 @@ export function AppearanceSection() {
       id="appearance"
       icon={Palette}
       title="Appearance"
-      note="How the app looks in this browser. System follows your device's light or dark mode."
+      note="System follows your device's light or dark mode."
     >
       <RadioGroup
         aria-label="Theme"
@@ -59,6 +61,7 @@ export function AppearanceSection() {
         ))}
       </RadioGroup>
       <ChatWidthField />
+      <ChatBackgroundField />
     </SettingsSection>
   )
 }

@@ -26,6 +26,40 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         default: { $ref: "#/components/responses/Error" }
+  /me/chat-background:
+    get:
+      operationId: GetChatBackground
+      summary: Read the signed-in user's chat background
+      description: Requires a web session. New users have the ID none.
+      responses:
+        "200":
+          description: The saved choice.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatBackground" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: PutChatBackground
+      summary: Choose the signed-in user's chat background
+      description: Requires a web session. The choice applies to all sessions of this user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  enum: [none, misty-lake, pine-forest, sand-dunes, quiet-coast, moonlit-hills]
+      responses:
+        "200":
+          description: The saved choice.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatBackground" }
+        default: { $ref: "#/components/responses/Error" }
   /session:
     post:
       operationId: CreateSession
@@ -6507,6 +6541,13 @@ components:
       properties:
         username: { type: string, minLength: 1, maxLength: 63 }
         password: { type: string, minLength: 1, maxLength: 72 }
+    ChatBackground:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: A bundled background ID or none. Clients show the plain surface for unrecognized IDs.
     Me:
       type: object
       required: [id, name, kind]
