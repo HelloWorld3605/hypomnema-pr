@@ -7979,7 +7979,7 @@ Node (`internal/node`):
   - `/settings/general` (issue #1377, `web/src/features/settings/general-screen.tsx`) is the owner's own settings on
     one page, in three sections without tabs: About you, Appearance and Notifications, in OpenClaw's order. It
     replaced the two pages About you and Notifications of the group Preferences (issue #1296), with no redirects.
-    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, as OpenClaw's and MemoryOS's
+    Appearance chooses System, Light or Dark (`appearance-section.tsx`, a radio group, each choice with a lucide icon before its name: Monitor, Sun, Moon; as OpenClaw's and MemoryOS's
     colour mode): the choice applies at once and stays in this browser under the `theme` key of local storage, which
     `web/src/components/theme-provider.tsx` keeps; with nothing chosen the app is dark (`main.tsx`). The D key still
     turns the theme over outside a text field, and the choice shows it, as it shows one made in another tab.
