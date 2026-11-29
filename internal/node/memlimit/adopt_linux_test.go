@@ -223,3 +223,31 @@ func TestAdoptThawsAScopeItFindsFrozen(t *testing.T) {
 	assert.False(t, f.frozen[scopeDir], "the scope found frozen is thawed")
 	assert.NotContains(t, f.calls, "start", "no new scope is made")
 }
+
+func TestAdoptResumesAnInterruptedMoveBeforeThawing(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCgroups{
+		in:     map[int]string{100: scopeDir, 101: daemonDir},
+		frozen: map[string]bool{scopeDir: true},
+		forks:  []int{102},
+		parent: map[int]int{102: 101},
+	}
+	ops := f.ops()
+	freeze := ops.freeze
+	ops.freeze = func(dir string, frozen bool) error {
+		if !frozen {
+			assert.Equal(t, scopeDir, f.in[101], "the child is inside before thaw")
+			assert.Equal(t, scopeDir, f.in[102], "the new grandchild is inside before thaw")
+		}
+
+		return freeze(dir, frozen)
+	}
+
+	l := Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: "busctl"}
+	dir, err := l.adopt(t.Context(), ops, "dsp_1", 0, f.tree)
+	require.NoError(t, err)
+	assert.Equal(t, scopeDir, dir)
+	assert.False(t, f.frozen[scopeDir])
+	assert.NotContains(t, f.calls, "start", "the existing scope is reused")
+}
