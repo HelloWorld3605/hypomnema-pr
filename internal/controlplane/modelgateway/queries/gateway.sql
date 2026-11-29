@@ -122,11 +122,12 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           created_at)
+                           refusal, created_at)
 VALUES (@id, @key_id, @model, @provider, @upstream_model, @stream, @attempts, @outcome, @status,
         @prompt_tokens, @completion_tokens, @cached_tokens, @reasoning_tokens, @estimated, @duration_ms,
         @account_id, @error, @cache_write_tokens, @cache_write_1h_tokens, @cost_micros, @priced_model,
-        @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code, @now);
+        @audio_ms, @characters, @web_searches, @images, @ttft_ms, @video_id, @video_rev, @cooling_code,
+        @refusal, @now);
 
 -- name: AddGatewayUsageDaily :exec
 -- One request added to the daily ledger (issue #856), in the transaction that writes its row: its UTC day, and the
@@ -135,7 +136,8 @@ INSERT INTO gateway_usage_daily (day, caller, model, provider, upstream_model, a
                                  client_gone, no_account, prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens,
                                  cache_write_tokens, web_searches, audio_ms, characters, images, cost_micros, unpriced,
                                  ok_duration_ms, ttft_ms, ttft_count, generation_ms, generation_tokens,
-                                 estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens)
+                                 estimated_requests, estimated_prompt_tokens, measured_prompt_tokens, measured_cached_tokens,
+                                 policy_refusals)
 SELECT CAST(@day AS INTEGER),
        CAST(CASE
            WHEN k.bot_id IS NOT NULL THEN k.bot_id
@@ -152,7 +154,7 @@ SELECT CAST(@day AS INTEGER),
        CAST(@generation_tokens AS INTEGER), CAST(@estimated AS INTEGER),
        CASE WHEN @estimated = 1 THEN @prompt_tokens ELSE 0 END,
        CASE WHEN @estimated = 0 THEN @prompt_tokens ELSE 0 END,
-       CASE WHEN @estimated = 0 THEN @cached_tokens ELSE 0 END
+       CASE WHEN @estimated = 0 THEN @cached_tokens ELSE 0 END, CAST(@policy_refusals AS INTEGER)
 FROM gateway_keys k WHERE k.id = CAST(@key_id AS TEXT)
 ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE SET
     requests = requests + excluded.requests, ok = ok + excluded.ok, failed = failed + excluded.failed,
@@ -170,7 +172,8 @@ ON CONFLICT (day, caller, model, provider, upstream_model, account_id) DO UPDATE
     estimated_requests = estimated_requests + excluded.estimated_requests,
     estimated_prompt_tokens = estimated_prompt_tokens + excluded.estimated_prompt_tokens,
     measured_prompt_tokens = measured_prompt_tokens + excluded.measured_prompt_tokens,
-    measured_cached_tokens = measured_cached_tokens + excluded.measured_cached_tokens;
+    measured_cached_tokens = measured_cached_tokens + excluded.measured_cached_tokens,
+    policy_refusals = policy_refusals + excluded.policy_refusals;
 
 -- name: ListGatewayUsageDaily :many
 -- The ledger's rows from a UTC day on, for the periods longer than the request rows are kept.
@@ -228,6 +231,16 @@ SELECT CAST((created_at - @origin) / @bucket_ms AS INTEGER) AS bucket,
        CAST(COALESCE(SUM(cost_micros IS NULL AND prompt_tokens + completion_tokens + web_searches + audio_ms + characters > 0), 0) AS INTEGER) AS unpriced
 FROM gateway_usage WHERE created_at >= @origin
 GROUP BY bucket ORDER BY bucket;
+
+-- name: UsageRefusals :many
+-- The requests the provider refused for its safety policy since a moment (issue #1413), by the viewer's day and the
+-- account that served them, for the owner to see repeats.
+SELECT CAST((created_at + @offset_ms) / 86400000 AS INTEGER) AS day, account_id,
+       CAST(COUNT(*) AS INTEGER) AS refusals
+FROM gateway_usage
+WHERE created_at >= @since AND refusal = 'policy_refusal'
+GROUP BY day, account_id
+ORDER BY day, account_id;
 
 -- name: UsageByModel :many
 SELECT model AS name,
