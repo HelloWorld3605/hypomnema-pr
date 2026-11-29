@@ -5522,7 +5522,7 @@ writes no prose (last30days SKILL.md LAW 7).
   with its reason (OpinionLens filters its sentiment rows so; last30days keeps the valid scores). (2) A second call
   reviews the code's clusters as a plan (radar's clustering contract): merge, split, every item assigned once with
   `fit` core, supporting or counter and a reason; a plan naming an unknown item, one twice, leaving one out, or with
-  a bad fit, reason or title (one holding a number none of its items says, numbers compared whole: `1,5` is not a 1 and a 5) is refused whole and the code's clusters
+  a bad fit, reason or title (empty, too long, Markdown or a URL) is refused whole and the code's clusters
   stand. Each reviewed cluster carries its `audit` (3 members, 2 authors, 1 direct source, 2 core; an item is
   `direct` when read from the source's own record or in full, not a search card); a failed one has its evidence
   confidence capped, so it is tagged thin evidence, while its rank keeps its score (radar `scoring-contract.md:32`); the audit is made again after the full read, a title checked again on the
