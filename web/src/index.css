@@ -369,6 +369,11 @@
   text-decoration: none;
 }
 
+/* Streamdown also renders links as buttons when it asks for confirmation. */
+.chat-background-surface .chat-markdown [data-streamdown="link"] {
+  color: var(--link);
+}
+
 .chat-markdown a:is(:hover, :focus-visible) {
   background-image: radial-gradient(circle, currentcolor 0.75px, transparent 1px);
   background-position: left bottom;
@@ -406,7 +411,17 @@
 
 .dark .chat-markdown [data-streamdown="code-block"] {
   border-color: transparent;
-  background: color-mix(in srgb, var(--input) 32%, transparent);
+  --chat-code-tint: color-mix(in srgb, var(--input) 32%, transparent);
+  background-image: linear-gradient(var(--chat-code-tint), var(--chat-code-tint));
+  background-color: transparent;
+}
+
+/* The tint over the plain chat surface gives Shiki the same backing with an image. */
+.dark
+  .chat-background-surface:has(> img[data-chat-background][data-loaded])
+  .chat-markdown
+  [data-streamdown="code-block"] {
+  background-color: var(--background);
 }
 
 .chat-markdown [data-streamdown="code-block-header"] {

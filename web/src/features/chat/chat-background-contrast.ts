@@ -9,7 +9,7 @@ const foregrounds = [
   "color-mix(in oklab, var(--foreground) 80%, transparent)",
   "var(--muted-foreground)",
   "var(--secondary-label)",
-  "var(--info-foreground)",
+  "var(--link)",
 ]
 
 export function readChatBackgroundOpacity(element: HTMLElement): number {
