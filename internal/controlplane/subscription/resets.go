@@ -150,6 +150,11 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 		return Limits{}, fmt.Errorf("%w: %s gives none", ErrNoResets, a.Runtime)
 	}
 
+	// A reset brings back no account of a deactivated workspace: it would be spent for nothing (issue #1414).
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return Limits{}, fmt.Errorf("%w: account %s", ErrWorkspaceDeactivated, a.ID)
+	}
+
 	limits, err := s.Limits(ctx, id, true)
 	if err != nil {
 		return Limits{}, err
@@ -243,6 +248,12 @@ func (s *Service) EndUsageLimit(ctx context.Context, id string) (Account, error)
 
 	if _, ok := s.vendors[a.Runtime].(LimitReader); !ok {
 		return Account{}, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
+	}
+
+	// An account of a deactivated workspace is never put back in use here: only the owner's enable does that
+	// (issue #1414).
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return Account{}, fmt.Errorf("%w: account %s", ErrWorkspaceDeactivated, a.ID)
 	}
 
 	seen, cooling, err := s.accounts.AccountCooldown(ctx, a.Runtime, a.ID)

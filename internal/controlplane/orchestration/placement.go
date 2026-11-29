@@ -839,6 +839,7 @@ func (p *placement) accountOut(a store.Account) Account {
 	}
 
 	out.Verification = verificationFromRow(a)
+	out.OffCode, out.OffReason, out.OffAt = a.OffCode.String, a.OffReason.String, optionalTime(a.OffAt)
 
 	if until, ok := p.cooling[[2]string{a.Runtime, a.ID}]; ok {
 		t := millis(until)

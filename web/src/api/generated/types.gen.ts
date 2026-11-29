@@ -3262,6 +3262,22 @@ export type Account = {
    * The provider's own words for why it rests, while it rests; rate_limited for an account a node's run cooled after a limit.
    */
   cooling_reason?: string;
+  /**
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+   */
+  off_code?: 'workspace_deactivated';
+  /**
+   * The provider's code and short message for it, without secrets, with off_code.
+   */
+  off_reason?: string;
+  /**
+   * When it was taken out of use, with off_code.
+   */
+  off_at?: string;
+  /**
+   * The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
+   */
+  workspace?: string;
   email?: string;
   plan?: string;
   /**
@@ -3865,9 +3881,9 @@ export type AccountLimits = {
    */
   read_at?: string;
   /**
-   * Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+   * Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
    */
-  unavailable?: 'not_given' | 'sign_in' | 'resting' | 'refused' | 'failed' | 'verification';
+  unavailable?: 'not_given' | 'sign_in' | 'resting' | 'refused' | 'failed' | 'verification' | 'workspace_deactivated';
   /**
    * What went wrong, in the server's words, when the call failed or was refused.
    */
@@ -5952,9 +5968,9 @@ export type TodoLink = {
 };
 
 /**
- * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+ * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
  */
-export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'gmail' | 'meeting' | 'github';
+export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'gmail' | 'meeting' | 'github' | 'account';
 
 export type TodoSource = {
   kind: TodoSourceKind;
@@ -10285,6 +10301,33 @@ export type GetAccountLimitsResponses = {
 };
 
 export type GetAccountLimitsResponse = GetAccountLimitsResponses[keyof GetAccountLimitsResponses];
+
+export type CheckAccountWorkspaceData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/workspace-check';
+};
+
+export type CheckAccountWorkspaceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CheckAccountWorkspaceError = CheckAccountWorkspaceErrors[keyof CheckAccountWorkspaceErrors];
+
+export type CheckAccountWorkspaceResponses = {
+  /**
+   * What the call said, or the last reading with why it is old.
+   */
+  200: AccountLimits;
+};
+
+export type CheckAccountWorkspaceResponse = CheckAccountWorkspaceResponses[keyof CheckAccountWorkspaceResponses];
 
 export type RedeemAccountLimitResetData = {
   body: AccountLimitReset;

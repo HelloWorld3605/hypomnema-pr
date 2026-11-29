@@ -83,3 +83,11 @@ FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
 WHERE k.dispatch_id = CAST(@dispatch_id AS TEXT) AND u.refusal = 'policy_refusal'
 ORDER BY u.created_at DESC, u.id DESC
 LIMIT 1;
+
+-- name: ListKeysThatUsedAccounts :many
+-- The gateway keys whose requests ran under any of the accounts since a moment, by name (issue #1414): what may stop
+-- working when those accounts are taken out of use.
+SELECT DISTINCT k.name
+FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+WHERE u.created_at >= @since AND u.account_id IN (sqlc.slice('accounts'))
+ORDER BY k.name;

@@ -359,3 +359,24 @@ func TestAnAnswerThatIsCutOrFails(t *testing.T) {
 	unsupported := codex.ParseFailure(http.StatusBadRequest, []byte(`{"detail":"Unsupported parameter: temperature"}`))
 	assert.Equal(t, http.StatusBadRequest, unsupported.Status)
 }
+
+// Scenario (issue #1414): ChatGPT refuses a call 402 because the account's workspace was deactivated, with its code
+// under detail, as the report in OpenAI's Codex repository shows it (openai/codex#19756). The code and the message
+// are read from there, as sub2api reads detail.code (backend/internal/service/ratelimit_service.go:557-563); a
+// detail that is only a string stays the message.
+func TestADeactivatedWorkspaceKeepsItsCodeFromDetail(t *testing.T) {
+	t.Parallel()
+
+	failure := codex.ParseFailure(http.StatusPaymentRequired,
+		[]byte(`{"detail":{"code":"deactivated_workspace","message":"This workspace was deactivated."}}`))
+	assert.Equal(t, http.StatusPaymentRequired, failure.Status)
+	assert.Equal(t, "deactivated_workspace", failure.Code)
+	assert.Equal(t, "This workspace was deactivated.", failure.Message)
+
+	bare := codex.ParseFailure(http.StatusPaymentRequired, []byte(`{"detail":{"code":"deactivated_workspace"}}`))
+	assert.Equal(t, "deactivated_workspace", bare.Code)
+
+	words := codex.ParseFailure(http.StatusPaymentRequired,
+		[]byte(`{"detail":"something about deactivated_workspace"}`))
+	assert.Empty(t, words.Code, "words alone name no code")
+}

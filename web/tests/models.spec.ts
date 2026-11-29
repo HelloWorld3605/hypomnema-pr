@@ -441,6 +441,13 @@ async function fakeServer(page: Page, start?: Account[]) {
       return json(reading)
     }
 
+    // "Check again" on an account of a deactivated workspace (issue #1414): one limits call, nothing turned on.
+    if (kind === "accounts" && id && action === "workspace-check") {
+      calls.push(call)
+
+      return json({ windows: [], unavailable: "workspace_deactivated" })
+    }
+
     if (kind === "accounts" && id && action === "limits") {
       const fresh = new URL(request.url()).searchParams.get("fresh") === "true"
       if (fresh) calls.push(`${call}?fresh`)
@@ -468,6 +475,12 @@ async function fakeServer(page: Page, start?: Account[]) {
       }
 
       account.status = action === "enable" ? "active" : "disabled"
+      // The owner's enable ends why the control plane took it off (issue #1414).
+      if (action === "enable") {
+        delete account.off_code
+        delete account.off_reason
+        delete account.off_at
+      }
 
       return json(account)
     }
@@ -1339,6 +1352,109 @@ test("the owner edits a gateway model", async ({ page }) => {
   await dialog.getByRole("button", { name: "Save" }).click()
   await expect(dialog).toHaveCount(0)
   await expect(sol).toContainText("272K context")
+})
+
+// Scenario (issue #1414): ChatGPT deactivated a workspace, and its two Codex accounts are off together. They are one
+// group that says so and what the owner can do, with their limits as last read and when; neither "Add credits" nor a
+// limit reset is offered. "Check again" makes one call and turns nothing on; the owner's own switch turns one on. A
+// Claude account refused 402 with nothing about credits says "Payment or workspace problem", not "Add credits".
+test("a deactivated workspace's accounts are one group without Add credits or a reset", async ({
+  page,
+}) => {
+  const off = (id: string, label: string, position: number): Account => ({
+    id,
+    runtime: "codex",
+    label,
+    status: "disabled",
+    position,
+    email: `${label}@example.com`,
+    plan: "team",
+    sign_in: "active",
+    off_code: "workspace_deactivated",
+    off_reason: "deactivated_workspace",
+    off_at: iso(now - 50 * 60_000),
+    workspace: "ws-team",
+  })
+  limits.acc_team_a = {
+    windows: [{ name: "5 hours", used_percent: 37, resets_at: iso(now + 3600_000) }],
+    read_at: iso(now - 55 * 60_000),
+    unavailable: "workspace_deactivated",
+    resets: { available: 1, grants: [{ id: "grant", available: 1, clears: ["5 hours"] }] },
+  }
+  const calls = await fakeServer(page, [
+    off("acc_team_a", "team-a", 1),
+    off("acc_team_b", "team-b", 2),
+    {
+      id: "acc_solo",
+      runtime: "codex",
+      label: "solo",
+      status: "active",
+      position: 3,
+      sign_in: "active",
+    },
+    {
+      id: "acc_paid",
+      runtime: "claude",
+      label: "paid",
+      status: "active",
+      position: 1,
+      sign_in: "active",
+      cooling_until: iso(now + 3600_000),
+      cooling_code: "billing",
+      cooling_reason: "Payment Required",
+    },
+  ])
+  await page.goto("/settings/models")
+
+  const codex = await card(page, "Codex")
+  const group = codex.getByTestId("workspace-group")
+  await expect(group).toContainText("Workspace deactivated by OpenAI")
+  await expect(group).toContainText("Ask the workspace owner to check OpenAI's email and billing")
+  await expect(group.getByLabel(/Codex account team-/)).toHaveCount(2)
+  await expect(codex.getByLabel("Codex account solo")).toBeVisible()
+  await expect(group.getByLabel(/Codex account solo/)).toHaveCount(0)
+
+  const first = group.getByLabel("Codex account team-a")
+  await expect(first.getByTestId("limits")).toContainText(/read \d+m ago/)
+  await expect(first.getByTestId("limits-stale")).toContainText("Its workspace was deactivated")
+  await expect(codex.getByText("Add credits")).toHaveCount(0)
+  await expect(codex.getByTestId("limit-resets")).toHaveCount(0)
+  await expect(codex.getByRole("button", { name: /Use .* of team-a/ })).toHaveCount(0)
+  await expect(first.getByRole("button", { name: /Read the limits of team-a again/ })).toHaveCount(
+    0,
+  )
+
+  const claude = await card(page, "Claude")
+  await expect(claude.getByLabel("Claude account paid")).toContainText(
+    "Payment or workspace problem",
+  )
+  await expect(claude.getByText("Add credits")).toHaveCount(0)
+
+  expect(await fits(page)).toBe(true)
+  await group.scrollIntoViewIfNeeded()
+  await shot(page, "models-workspace-deactivated")
+
+  await group.getByRole("button", { name: "Check again" }).click()
+  await expect(group.getByTestId("workspace-check")).toHaveText(
+    "ChatGPT still refuses this workspace.",
+  )
+  expect(calls.filter((c) => c.endsWith("/workspace-check"))).toEqual([
+    "POST /accounts/acc_team_a/workspace-check",
+  ])
+  expect(calls.filter((c) => c.endsWith("/enable"))).toEqual([])
+  await shot(page, "models-workspace-check-again")
+
+  if (process.env.UI_CHECK) {
+    await page.evaluate(() => localStorage.setItem("theme", "light"))
+    await page.reload()
+    const again = await card(page, "Codex")
+    await expect(again.getByTestId("workspace-group")).toBeVisible()
+    await again.getByTestId("workspace-group").scrollIntoViewIfNeeded()
+    await shot(page, "models-workspace-deactivated-light")
+  }
+
+  await (await card(page, "Codex")).getByLabel("Codex account team-a").getByRole("switch").click()
+  expect(calls).toContain("POST /accounts/acc_team_a/enable")
 })
 
 // Scenario (issue #1401): the page opens with one short row per provider. Closed, a row names its account or how

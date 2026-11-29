@@ -36,6 +36,16 @@ func (f *Failure) UsageLimit() bool {
 	return f.Type == "usage_limit_reached" || f.Code == "usage_limit_reached"
 }
 
+// CodeDeactivatedWorkspace is ChatGPT's code for a refusal because the account's workspace was deactivated
+// (openai/codex#19756; issue #1414).
+const CodeDeactivatedWorkspace = "deactivated_workspace"
+
+// WorkspaceDeactivated says ChatGPT refused the account because its workspace was deactivated: its exact code, never
+// its words (issue #1414, row 2).
+func (f *Failure) WorkspaceDeactivated() bool {
+	return f.Code == CodeDeactivatedWorkspace
+}
+
 // Usage counts the tokens of one answer, in the chat format's names.
 type Usage struct {
 	PromptTokens        int64          `json:"prompt_tokens"`
@@ -438,14 +448,23 @@ func (s *Stream) Completion() []byte {
 
 // ParseFailure reads the body of a refused request as the error it carries.
 // status is the HTTP status it came with.
+// A body with no error but an object under detail is read from detail, its code and message: ChatGPT answers so
+// for a deactivated workspace (402 {"detail":{"code":"deactivated_workspace"}}, openai/codex#19756), which sub2api
+// reads as detail.code (backend/internal/service/ratelimit_service.go:557-563; issue #1414).
 func ParseFailure(status int, body []byte) *Failure {
 	var envelope struct {
-		Error json.RawMessage `json:"error"`
+		Error  json.RawMessage `json:"error"`
+		Detail json.RawMessage `json:"detail"`
 	}
 
 	raw := json.RawMessage(body)
-	if json.Unmarshal(body, &envelope) == nil && len(envelope.Error) > 0 {
-		raw = envelope.Error
+	if json.Unmarshal(body, &envelope) == nil {
+		switch {
+		case len(envelope.Error) > 0:
+			raw = envelope.Error
+		case len(envelope.Detail) > 0 && envelope.Detail[0] == '{':
+			raw = envelope.Detail
+		}
 	}
 
 	f := failureOf(raw)

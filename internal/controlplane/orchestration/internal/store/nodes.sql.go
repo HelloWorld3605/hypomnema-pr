@@ -295,7 +295,7 @@ func (q *Queries) DeleteNode(ctx context.Context, arg DeleteNodeParams) (int64, 
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at FROM accounts WHERE id = ?1
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts WHERE id = ?1
 `
 
 func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
@@ -324,12 +324,15 @@ func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
 		&i.VerifyRetryAt,
 		&i.VerifyLoginVersion,
 		&i.FreedAt,
+		&i.OffCode,
+		&i.OffReason,
+		&i.OffAt,
 	)
 	return i, err
 }
 
 const getAccountByExternalID = `-- name: GetAccountByExternalID :one
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at FROM accounts
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts
 WHERE runtime = ?1 AND external_id = ?2 AND lower(coalesce(email, '')) = lower(?3)
 `
 
@@ -365,6 +368,9 @@ func (q *Queries) GetAccountByExternalID(ctx context.Context, arg GetAccountByEx
 		&i.VerifyRetryAt,
 		&i.VerifyLoginVersion,
 		&i.FreedAt,
+		&i.OffCode,
+		&i.OffReason,
+		&i.OffAt,
 	)
 	return i, err
 }
@@ -638,7 +644,7 @@ func (q *Queries) ListAccountLabelsBySecretRef(ctx context.Context, secretRef sq
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at FROM accounts ORDER BY runtime, position, id
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts ORDER BY runtime, position, id
 `
 
 func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
@@ -673,7 +679,53 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 			&i.VerifyRetryAt,
 			&i.VerifyLoginVersion,
 			&i.FreedAt,
+			&i.OffCode,
+			&i.OffReason,
+			&i.OffAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountsOff = `-- name: ListAccountsOff :many
+SELECT id, label, off_at FROM accounts
+WHERE runtime = ?1 AND off_code IS NOT NULL
+  AND (id = ?2 OR (CAST(?3 AS TEXT) <> '' AND external_id = CAST(?3 AS TEXT)))
+ORDER BY position, id
+`
+
+type ListAccountsOffParams struct {
+	Runtime    string
+	ID         string
+	ExternalID string
+}
+
+type ListAccountsOffRow struct {
+	ID    string
+	Label string
+	OffAt sql.NullInt64
+}
+
+// The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
+func (q *Queries) ListAccountsOff(ctx context.Context, arg ListAccountsOffParams) ([]ListAccountsOffRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAccountsOff, arg.Runtime, arg.ID, arg.ExternalID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountsOffRow{}
+	for rows.Next() {
+		var i ListAccountsOffRow
+		if err := rows.Scan(&i.ID, &i.Label, &i.OffAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1249,7 +1301,10 @@ func (q *Queries) SetAccountRefresh(ctx context.Context, arg SetAccountRefreshPa
 const setAccountStatus = `-- name: SetAccountStatus :execrows
 UPDATE accounts
 SET updated_at = ?1, status = ?2,
-    freed_at = CASE WHEN ?2 = 'active' AND status <> 'active' THEN ?1 ELSE freed_at END
+    freed_at = CASE WHEN ?2 = 'active' AND status <> 'active' THEN ?1 ELSE freed_at END,
+    off_code = CASE WHEN ?2 = 'active' THEN NULL ELSE off_code END,
+    off_reason = CASE WHEN ?2 = 'active' THEN NULL ELSE off_reason END,
+    off_at = CASE WHEN ?2 = 'active' THEN NULL ELSE off_at END
 WHERE id = ?3
 `
 
@@ -1259,7 +1314,8 @@ type SetAccountStatusParams struct {
 	ID     string
 }
 
-// An account enabled again may serve again from now (freed_at, issue #1424).
+// The owner's switch. Turning an account on also ends what took it off for a cause only he ends (off_code, issue
+// #1414); turning it off keeps that. An account enabled again may serve again from now (freed_at, issue #1424).
 func (q *Queries) SetAccountStatus(ctx context.Context, arg SetAccountStatusParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setAccountStatus, arg.Now, arg.Status, arg.ID)
 	if err != nil {
@@ -1515,6 +1571,56 @@ func (q *Queries) SetVerificationLogin(ctx context.Context, arg SetVerificationL
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const takeWorkspaceOff = `-- name: TakeWorkspaceOff :many
+UPDATE accounts
+SET updated_at = ?1, status = 'disabled', off_code = ?2, off_reason = ?3, off_at = ?1
+WHERE runtime = ?4 AND off_code IS NULL
+  AND (id = ?5 OR (CAST(?6 AS TEXT) <> '' AND external_id = CAST(?6 AS TEXT)))
+RETURNING id
+`
+
+type TakeWorkspaceOffParams struct {
+	Now        int64
+	OffCode    sql.NullString
+	OffReason  sql.NullString
+	Runtime    string
+	ID         string
+	ExternalID string
+}
+
+// ChatGPT deactivated a workspace (issue #1414): every account of the runtime with the vendor's id, not already taken
+// off for a cause, is taken out of use with why, in one write, as sub2api stops every account of one
+// chatgpt_account_id at once (openai_team_linked_error.go). Those it took off are returned.
+func (q *Queries) TakeWorkspaceOff(ctx context.Context, arg TakeWorkspaceOffParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, takeWorkspaceOff,
+		arg.Now,
+		arg.OffCode,
+		arg.OffReason,
+		arg.Runtime,
+		arg.ID,
+		arg.ExternalID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const touchNode = `-- name: TouchNode :exec

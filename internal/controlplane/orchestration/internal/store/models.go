@@ -31,6 +31,9 @@ type Account struct {
 	VerifyRetryAt      sql.NullInt64
 	VerifyLoginVersion int64
 	FreedAt            sql.NullInt64
+	OffCode            sql.NullString
+	OffReason          sql.NullString
+	OffAt              sql.NullInt64
 }
 
 type AccountCooldown struct {
