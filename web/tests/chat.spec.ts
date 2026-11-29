@@ -1593,6 +1593,8 @@ test("Chat width defaults to Comfortable and can be chosen using only the keyboa
   await page.keyboard.press("Tab")
   await expect(width).toBeFocused()
   await page.keyboard.press("Enter")
+  // Base UI can defer focus into the popup until the next animation frame.
+  await expect(page.getByRole("option", { name: "Comfortable", selected: true })).toBeFocused()
   await page.keyboard.press("End")
   await expect(page.getByRole("option", { name: "Full" })).toBeFocused()
   await page.keyboard.press("Enter")
