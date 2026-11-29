@@ -185,6 +185,9 @@ type Item struct {
 	// rerank is the model's relevance, 0-100, when Provenance is llm; outside says it is dated outside the window.
 	rerank  float64
 	outside bool
+	// scorePending: a Reddit post's score was withheld, archived under 36 hours old (sources.go pendingScore), so its
+	// engagement is unknown, not zero (last30days reddit_refs.score_pending).
+	scorePending bool
 	// body is the text as the source gave it, before it was cut, for the full read.
 	body string
 }
@@ -623,7 +626,7 @@ func (s *Service) check(plan Plan, on map[string]bool) (Plan, error) {
 // request is what a backend is asked for this plan and caller, its query and window aside.
 func (s *Service) request(plan Plan, c Caller) Request {
 	return Request{
-		Topic: plan.topic(), Web: c.Web, Fetch: c.Fetch, Pace: s.pacer.Wait, Read: s.pacer.Read, Wait: s.pacer.sleep,
+		Topic: plan.topic(), Depth: plan.Depth, Web: c.Web, Fetch: c.Fetch, Pace: s.pacer.Wait, Read: s.pacer.Read, Wait: s.pacer.sleep,
 		Now:     s.now,
 		Resting: func(path string) *SourceError { return s.restOf("path:" + path) },
 		Rest:    func(path string, f *SourceError) time.Time { return s.rest("path:"+path, f) },

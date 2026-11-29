@@ -19,9 +19,12 @@ import (
 // valid, or a title holding a number none of its items says, is refused whole, and the code's clusters stand
 // (audit_clusters.py:43-57, 99-101). A cluster of the plan passes its audit with three members or more, two authors
 // or more, one direct source or more and two core members or more (audit_clusters.py:58-74; owner, 2026-11-28; its
-// task-transition and subject-bridge checks need fields these items do not have); one that fails has its score capped
-// at 54, under thin evidence's 55, and keeps its uncapped score (references/scoring-contract.md:32). The audit is
-// made again after the full read, which can make an item direct and drop one dated outside the window.
+// task-transition and subject-bridge checks need fields these items do not have). One that fails has its evidence
+// confidence capped at 54, under thin evidence's 55, so it is tagged thin-evidence, while its rank keeps its score:
+// radar caps "topic evidence confidence", not observed heat, and keeps the cap's reason (references/
+// clustering-contract.md:29, scoring-contract.md:32); here the reason is the audit's Failed list. A failed cluster
+// cannot back a finding (clustering-contract.md:33; the listen_search tool's text). The audit is made again after the
+// full read, which can make an item direct and drop one dated outside the window.
 
 // clusterPrompt is the version of the cluster review's prompt: a kept plan is kept for its version only.
 const clusterPrompt = "clusters-1"
@@ -44,8 +47,6 @@ type Audit struct {
 	Authors int `json:"authors"`
 	Direct  int `json:"direct"`
 	Core    int `json:"core"`
-	// UncappedScore is the cluster's score before a failed audit capped it.
-	UncappedScore *float64 `json:"uncapped_score,omitempty"`
 }
 
 // The audit's thresholds and cap.
@@ -57,7 +58,6 @@ const (
 	auditAuthors = 2
 	auditDirect  = 1
 	auditCore    = 2
-	auditCap     = 54
 	// maxClusterTitle is the longest title (audit_clusters.py:45).
 	maxClusterTitle = 120
 )
@@ -255,8 +255,8 @@ type group struct {
 	codeTitle bool
 }
 
-// finishClusters makes the groups clusters: a reviewed one with its title and its audit, a failed audit capping its
-// score; the code's with its best item's title. They are ordered best first, numbered in that order, and each item
+// finishClusters makes the groups clusters: a reviewed one with its title and its audit, a failed audit making its
+// evidence thin; the code's with its best item's title. They are ordered best first, numbered in that order, and each item
 // marked with its cluster.
 func finishClusters(groups []group, items []Item, topic string) []Cluster {
 	alike := alikeIn(items, topic)
@@ -277,11 +277,6 @@ func finishClusters(groups []group, items []Item, topic string) []Cluster {
 
 		if g.reviewed {
 			cl.Audit = audit(g.members, items)
-
-			if cl.Audit.Status == AuditFailed && cl.Score > auditCap {
-				cl.Audit.UncappedScore = new(cl.Score)
-				cl.Score = auditCap
-			}
 		}
 
 		cl.tag()

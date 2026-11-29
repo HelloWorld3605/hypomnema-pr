@@ -123,12 +123,13 @@ func makeCluster(id string, group []int, items []Item, alike func(i, j int) floa
 	return c
 }
 
-// tag sets the cluster's uncertainty from its sources and score.
+// tag sets the cluster's uncertainty from its sources, its score and its audit: a failed audit caps its evidence
+// confidence under thinEvidence (clusterplan.go).
 func (c *Cluster) tag() {
 	switch {
 	case len(c.Sources) == 1:
 		c.Uncertainty = SingleSource
-	case c.Score < thinEvidence:
+	case c.Score < thinEvidence || c.Audit != nil && c.Audit.Status == AuditFailed:
 		c.Uncertainty = ThinEvidence
 	default:
 		c.Uncertainty = ""

@@ -56,8 +56,11 @@ const (
 const (
 	// Fresh is how long a reading counts: Agent-Reach CHECK_FRESH_SECONDS (runtime/manage.py:27).
 	Fresh = 24 * time.Hour
-	// TestEvery is how often the sources are looked at for one not read in the last day: the hour doctor keeps a
-	// run's report fresh for (DEFAULT_REPORT_CACHE_TTL_SECONDS, doctor.py:1341).
+	// TestEvery is how often the sources are looked at for one not read in the last day. No reference schedules a
+	// live test: Agent-Reach checks a channel when asked and trusts a check for a day (runtime/manage.py:27, 101), and
+	// last30days' doctor runs when asked. Kept on evidence, no reference (owner, 2026-11-29): on 2026-11-29 it found
+	// six sources failing after a release, every one a real failure (issue #1374, PR #1386). The hour has no source
+	// and keeps its value.
 	TestEvery = time.Hour
 	// testQuery and testLimit are the live test's search: Agent-Reach's for Reddit (channels/reddit.py:50).
 	testQuery = "python"
