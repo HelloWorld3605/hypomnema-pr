@@ -3875,6 +3875,10 @@ export type GatewayModel = {
    */
   name: string;
   /**
+   * The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+   */
+  hidden: boolean;
+  /**
    * Where it is served from, tried in order.
    */
   targets: Array<GatewayModelTarget>;
@@ -4777,6 +4781,10 @@ export type Provider = {
    */
   api_key_ref?: string;
   models: Array<string>;
+  /**
+   * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+   */
+  hidden_models: Array<string>;
   source: string;
   updated_at: string;
 };
@@ -4789,6 +4797,10 @@ export type Model = {
   provider: string;
   name: string;
   kind: string;
+  /**
+   * The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+   */
+  hidden: boolean;
 };
 
 /**
@@ -13733,6 +13745,68 @@ export type ApplyProviderResponses = {
 };
 
 export type ApplyProviderResponse = ApplyProviderResponses[keyof ApplyProviderResponses];
+
+export type ShowProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type ShowProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ShowProviderModelError = ShowProviderModelErrors[keyof ShowProviderModelErrors];
+
+export type ShowProviderModelResponses = {
+  /**
+   * The provider, the model no longer among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type ShowProviderModelResponse = ShowProviderModelResponses[keyof ShowProviderModelResponses];
+
+export type HideProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type HideProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type HideProviderModelError = HideProviderModelErrors[keyof HideProviderModelErrors];
+
+export type HideProviderModelResponses = {
+  /**
+   * The provider, the model among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type HideProviderModelResponse = HideProviderModelResponses[keyof HideProviderModelResponses];
 
 export type ListModelsData = {
   body?: never;

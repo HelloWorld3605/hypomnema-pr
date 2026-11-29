@@ -642,6 +642,11 @@ type GithubDelivery struct {
 	ReceivedAt int64
 }
 
+type HiddenModel struct {
+	Provider string
+	Model    string
+}
+
 type InboxChatRead struct {
 	Integration string
 	Label       string

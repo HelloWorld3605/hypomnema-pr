@@ -7946,19 +7946,42 @@ Node (`internal/node`):
   - `/settings/models` (under Gateway, [issue #199](https://github.com/kl3inIT/hypomnema/issues/199), step 1;
     [research](docs/research/2026-11-12-model-gateway-pages.md)) shows where models come from
     (`web/src/features/models/`).
-    - A subscription (a provider of kind `claude_subscription`, `codex_subscription` or
-      `antigravity_subscription`) is a card with the accounts of its runtime as rows, in the order the gateway tries
-      them, after 9router's provider page, OpenClaw's model providers and Orca's accounts pane. A row shows the
-      account's label, e-mail and plan, whether it was signed in on the control plane or on a machine, and the one
-      thing wrong with it: off, needing a sign-in, or resting until a time.
-    - A switch takes an account out of use and puts it back; the card's switch does so for all its accounts at
-      once, as 9router's card toggle. An account signed in on the control plane can be removed, after a
-      confirmation. Signing in, the order, the limits and the routes are not changed here yet.
-    - A provider reached with a key shows its address and where its key is kept.
-    - The gateway's models (issue #367) are rows under "Gateway models": each with where it is served from, its
-      context window, largest output, inputs, reasoning with its effort levels and its price, a value the model
-      sets marked "set". "Edit" opens a dialog that sets them (`PUT /gateway/models/{model}/attributes`); an empty
-      field shows models.dev's value and takes it.
+    - Each provider, a subscription (Claude, Codex, Antigravity, OpenCode Go, OpenCode Zen) under "Subscriptions"
+      or one reached with a key under "API providers", is one row, closed by default (issue #1401, after OpenClaw's
+      `ProviderRow`). Closed, it shows its mark, its name, its one account's label or how many accounts it has (a
+      key provider: where its key is kept), how many models, with how many of them are hidden, and one status
+      (Serving, Resting, Off, No account, Needs sign-in, Needs verification). A row starts open when an account in
+      use needs the owner to fix its credential (a sign-in refused or missing, Google's verification, a key
+      refused); a rest that ends by itself does not open it, a click always wins, and a row opened for a fix stays
+      open once fixed until the owner closes it. Its detail is mounted only while open, so a closed row reads no
+      limits.
+    - Open, a subscription's row shows its accounts first, in the order the gateway tries them (after 9router's
+      provider page, OpenClaw's model providers and Orca's accounts pane): each with its label, e-mail and plan,
+      whether it was signed in on the control plane or on a machine, and the one thing wrong with it: off, needing
+      a sign-in, or resting until a time. A switch takes an account out of use and puts it back; the row's own
+      switch does so for all its accounts at once, as 9router's card toggle. An account signed in on the control
+      plane can be removed, after a confirmation. A key provider's row shows its address and where its key is kept.
+    - Then come its models, each listed once on the page: first those made in the gateway's table whose first
+      target is this provider (marked "custom", with their whole route, as 9router lists custom models first),
+      then the vendor's in its order, the hidden ones last, dimmed, under "Hidden from the pickers" (t3code's
+      `ProviderModelsSection`). Each shows the name a client calls it and what the gateway tells a client of it
+      (issue #367): its context window, largest output, inputs, reasoning with its effort levels and its price, a
+      value the model sets marked "set". A table model has "Edit", a dialog that sets them
+      (`PUT /gateway/models/{model}/attributes`, an empty field takes models.dev's value), and no hide; a vendor's
+      model has a switch that hides it from the pickers and shows it again. More than eight models get a filter.
+      The section "Gateway models" listed the subscriptions' models a second time until issue #1401.
+    - Hiding a model (issue #1401): `PUT /providers/{name}/hidden-models/{model}` hides one of a provider's models
+      and `DELETE` shows it again, the owner's only; each answers the provider. The names are kept per provider in
+      `hidden_models`, apart from the provider's YAML and its `models` rows, as 9router's disabled models are, so
+      reading the vendor's list again (`AddProviderModels`, `SetProviderModels`) or applying the provider's YAML
+      does not bring a model back; deleting the provider removes them. `GET /providers` gives each provider's
+      `hidden_models`, and `GET /models` and `GET /gateway/models` mark each model `hidden` without leaving it out,
+      since profile, Bot and key checks and pi's `models.json` read the whole list. The gateway's `GET /v1/models`
+      (`ModelsFor`, also the Codex catalog and Connect a tool's files) leaves a hidden model out; a name made in the
+      gateway's table is never hidden. Routing reads none of this: a request that names a hidden model is served,
+      so the keys, Bots and profiles that use it keep working. The web pickers (a profile's and a Bot's model and
+      fallbacks, the chat's model, meetings' notes model, a gateway key's models) leave a hidden model out unless it
+      is the one already chosen.
     - The client API behind it: `GET /accounts` gives each account's e-mail, plan and the state of its sign-in
       (`sign_in`: `active`, `login_required`, `no_tokens`; absent for an account signed in on a node);
       `POST /accounts/{id}/enable` and `/disable` and `DELETE /accounts/{id}` are the owner's;
@@ -7980,7 +8003,7 @@ Node (`internal/node`):
       a confirmation; `POST /accounts/{id}/limits/reset` `{request_id, grant_id}` is the owner's and
       answers the limits after it, 409 when the vendor refuses. The request's id is the page's, one a dialog,
       so a retry uses no second reset.
-    - Signing in and the order (step 2 of the issue): "Add account" on a subscription's card and "Sign in again"
+    - Signing in and the order (step 2 of the issue): "Add account" in a subscription's open row and "Sign in again"
       on an account open a dialog with the two sign-ins `accounts login` has, after 9router's dialog on a remote
       host and CLIProxyAPI's management API. `POST /account-sign-ins` begins one at the vendor and answers with a
       link, and either `paste` (the owner pastes the address the browser ends on) or a `user_code` to enter at

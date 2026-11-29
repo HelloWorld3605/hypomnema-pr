@@ -90,6 +90,10 @@ type Model struct {
 	Source    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// Hidden says the owner hid a subscription's model from the lists offered to clients (issue #1401): GET
+	// /v1/models leaves it out, and a request that names it is still served. A name made in the table is never
+	// hidden.
+	Hidden bool
 }
 
 // Key is a gateway key without its secret.
@@ -169,6 +173,8 @@ type ProviderInfo struct {
 	APIKeyRef string
 	// Models are the names the provider offers.
 	Models []string
+	// Hidden are the names of Models the owner hid from the lists offered to clients (issue #1401).
+	Hidden []string
 	// Admits says whether the provider takes a model its vendor lists, past its version floor (min_versions, issue
 	// #642); nil takes every model.
 	Admits func(model string) bool
@@ -440,7 +446,7 @@ func (s *Service) GetModel(ctx context.Context, name string) (Model, error) {
 }
 
 // ListModels returns every model, by name: the gateway's table and, when the gateway was given its list of
-// providers, every model of every subscription (issue #549).
+// providers, every model of every subscription (issue #549), those the owner hid marked (issue #1401).
 func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 	out, err := s.tableModels(ctx)
 	if err != nil {
@@ -469,6 +475,7 @@ func (s *Service) ListModels(ctx context.Context) ([]Model, error) {
 
 		for _, m := range p.Models {
 			if sub := subscriptionModelOf(p, m); !inTable[sub.Name] {
+				sub.Hidden = slices.Contains(p.Hidden, m)
 				out = append(out, sub)
 			}
 		}
@@ -1111,7 +1118,8 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (Key, error) 
 }
 
 // ModelsFor returns the models a key may use, by name: what GET /v1/models
-// answers.
+// answers. A model the owner hid is left out (issue #1401), as 9router leaves a disabled model out of its
+// /v1/models (src/app/api/v1/models/route.js); the key may still call it by name.
 func (s *Service) ModelsFor(ctx context.Context, k Key) ([]Model, error) {
 	ctx = keyContext(ctx, k)
 
@@ -1120,7 +1128,9 @@ func (s *Service) ModelsFor(ctx context.Context, k Key) ([]Model, error) {
 		return nil, err
 	}
 
-	return slices.DeleteFunc(all, func(m Model) bool { return !k.Allows(m.Name) || !s.KeyServes(ctx, k, m) }), nil
+	return slices.DeleteFunc(all, func(m Model) bool {
+		return m.Hidden || !k.Allows(m.Name) || !s.KeyServes(ctx, k, m)
+	}), nil
 }
 
 func keyFromRow(r store.GatewayKey) (Key, error) {

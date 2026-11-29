@@ -301,7 +301,7 @@ func (s *Server) SetGatewayModelAttributes(ctx context.Context, req openapi.SetG
 
 func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.GatewayModel {
 	out := openapi.GatewayModel{
-		Name: m.Name, UpdatedAt: m.UpdatedAt, Targets: []openapi.GatewayModelTarget{},
+		Name: m.Name, UpdatedAt: m.UpdatedAt, Targets: []openapi.GatewayModelTarget{}, Hidden: m.Hidden,
 		Attributes: openapi.GatewayModelAttributes{
 			ContextWindow: openapi.GatewayModelTokens{
 				Value: r.ContextWindow.Value, Source: openapi.GatewayModelSource(r.ContextWindow.Source),

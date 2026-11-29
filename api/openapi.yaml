@@ -4711,6 +4711,39 @@ paths:
       responses:
         "204": { description: The provider is removed. }
         default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/hidden-models/{model}:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+      - name: model
+        in: path
+        required: true
+        description: One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    put:
+      operationId: HideProviderModel
+      summary: Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+      description: >-
+        The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models.
+        A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the
+        provider's list of models, so reading the vendor's list again does not show it again (issue #1401).
+        Hiding a hidden model changes nothing.
+      responses:
+        "200":
+          description: The provider, the model among its hidden ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: ShowProviderModel
+      summary: Show a hidden model of a provider again; only the owner
+      responses:
+        "200":
+          description: The provider, the model no longer among its hidden ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
   /models:
     get:
       operationId: ListModels
@@ -10651,11 +10684,16 @@ components:
         upstream_model: { type: string }
     GatewayModel:
       type: object
-      required: [name, targets, attributes, updated_at]
+      required: [name, targets, attributes, updated_at, hidden]
       properties:
         name:
           type: string
           description: What a client calls the model.
+        hidden:
+          type: boolean
+          description: >-
+            The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and
+            a request that names it is still served. A name made in the gateway's table is never hidden.
         targets:
           type: array
           description: Where it is served from, tried in order.
@@ -11688,7 +11726,7 @@ components:
           items: { $ref: "#/components/schemas/Profile" }
     Provider:
       type: object
-      required: [name, kind, models, source, updated_at]
+      required: [name, kind, models, hidden_models, source, updated_at]
       properties:
         name: { type: string }
         kind:
@@ -11709,6 +11747,12 @@ components:
         models:
           type: array
           items: { type: string }
+        hidden_models:
+          type: array
+          description: >-
+            The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from
+            `models`: a name the vendor no longer lists stays here.
+          items: { type: string }
         source: { type: string }
         updated_at: { type: string, format: date-time }
     ProviderList:
@@ -11720,11 +11764,16 @@ components:
           items: { $ref: "#/components/schemas/Provider" }
     Model:
       type: object
-      required: [provider, name, kind]
+      required: [provider, name, kind, hidden]
       properties:
         provider: { type: string }
         name: { type: string }
         kind: { type: string }
+        hidden:
+          type: boolean
+          description: >-
+            The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It
+            is still served.
     ToolPreset:
       type: string
       enum: [full, report]
