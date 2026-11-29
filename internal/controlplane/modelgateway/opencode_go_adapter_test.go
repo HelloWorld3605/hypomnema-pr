@@ -91,10 +91,7 @@ func newGoGatewayPriced(
 	require.NoError(t, err, "the migration seeds the provider")
 	assert.Equal(t, profilestore.ProviderOpenCodeGo, seeded.Kind)
 
-	models := []string{"glm-5.3", "minimax-m3", "gpt-6-luna"}
-	for _, name := range slices.Sorted(maps.Keys(free)) {
-		models = append(models, name)
-	}
+	models := append([]string{"glm-5.3", "minimax-m3", "gpt-6-luna"}, slices.Sorted(maps.Keys(free))...)
 
 	_, err = orch.Profiles().ApplyProvider(t.Context(), "",
 		"name: opencode-go\nkind: opencode_go\nmodels: ["+strings.Join(models, ", ")+"]\n")

@@ -10,8 +10,8 @@ While trying omp, Sonnet leads the `quick` implementer and explorer chains. For 
 five explicitly pinned omp/DeepSeek Tasks with these roles before moving it to the head. If the provider no longer
 offers a model, or no worker advertises the runtime, leave that entry unavailable and report the reason. The
 model catalog, not the mapping, says which models a provider can serve.
-The current OpenCode Go adapter cools accounts across all its models, so both of its entries wait when the
-shared account pool cools.
+When an OpenCode Go key uses up its allowance, only its paid models wait: Go's free models are still served, so a
+free Go model in a chain stays usable (issue #1424). A refused key still makes every Go entry wait.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).

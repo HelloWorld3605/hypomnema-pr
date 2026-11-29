@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"regexp"
@@ -237,7 +238,7 @@ func (s *Server) openCodeChatAsMessages(
 						}
 					}
 
-					s.openCodeCool(ctx, p, token, failure.Status, []byte(failure.Message), failure.ResetsAt)
+					s.openCodeCool(ctx, p, token, call.upstream.Model, failure.Status, []byte(failure.Message), failure.ResetsAt)
 
 					return claudeRefusal(failure, now)
 				},
@@ -278,7 +279,7 @@ func (s *Server) openCodeChatAsResponses(
 						}
 					}
 
-					s.openCodeCool(ctx, p, token, failure.Status, []byte(failure.Message), failure.ResetsAt)
+					s.openCodeCool(ctx, p, token, call.upstream.Model, failure.Status, []byte(failure.Message), failure.ResetsAt)
 
 					return codexRefusal(failure, now)
 				},
@@ -306,14 +307,30 @@ func (s *Server) underOpenCode(
 	ctx context.Context, p openCodeProvider, model, session, wire string, body []byte, accept string,
 	answer func(AccountToken, *http.Response) *http.Response,
 ) (*http.Response, error) {
+	// A model Go gives free is served under a key resting on its used-up allowance, and its own rest on a key is
+	// that model's alone (issue #1424).
+	free := s.svc.openCodeFree(ctx, p, model)
+
+	var modelReset func(string) Rest
+	if free {
+		ctx = withFreeModel(ctx, model)
+		modelReset = s.modelReset(model)
+	}
+
 	attempt := func(token AccountToken) (*http.Response, error) {
+		if free {
+			if resting := s.openCodeModelResting(p, token, model); resting != nil {
+				return resting, nil
+			}
+		}
+
 		resp, err := s.openCodePost(ctx, p, token, session, wire, body, accept)
 		if err != nil {
 			return nil, err
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			return s.openCodeRefused(ctx, p, token, resp), nil
+			return s.openCodeRefused(ctx, p, token, model, resp), nil
 		}
 
 		s.accountState.served(token.AccountID)
@@ -329,7 +346,34 @@ func (s *Server) underOpenCode(
 		accountsFor = listedModel(model)
 	}
 
-	return s.underModelAccounts(ctx, p.runtime, accountsFor, session, nil, nil, attempt)
+	return s.underModelAccounts(ctx, p.runtime, accountsFor, session, nil, modelReset, attempt)
+}
+
+// openCodeFree says OpenCode Go gives a model free: its list prices it 0 in and out (issue #1424; Service.free). A
+// model of no price is not free, and Zen serves no free model (issue #965).
+func (s *Service) openCodeFree(ctx context.Context, p openCodeProvider, model string) bool {
+	return !p.zen && s.free != nil && s.free(ctx, p.kind, model)
+}
+
+// openCodeModelResting is the answer of a key whose free model rests (openCodeCool): a 429 Go is not asked for, so
+// the request goes on to the next key, as a Codex model that rests answers (codexResting); nil when it does not rest.
+func (s *Server) openCodeModelResting(p openCodeProvider, token AccountToken, model string) *http.Response {
+	now := s.svc.clock.Now()
+
+	until := s.accountState.restsUntil(token.AccountID, model, now)
+	if until.IsZero() {
+		return nil
+	}
+
+	return openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+		fmt.Sprintf("the %s key rests for model %s after %s refused it", p.name, model, p.name), until.Sub(now))
+}
+
+// modelReset is until when model rests on an account, and why, for FirstFree (accountState.rest).
+func (s *Server) modelReset(model string) func(string) Rest {
+	return func(account string) Rest {
+		return s.accountState.modelRest(account, model, s.svc.clock.Now())
+	}
 }
 
 // openCodePost sends a body to an OpenCode provider on a wire under a key.
@@ -368,14 +412,14 @@ func (s *Server) openCodePost(
 // openCodeRefused passes on a request OpenCode refused, its status and its
 // body, and rests the key for as long as the refusal calls for (openCodeCool).
 func (s *Server) openCodeRefused(
-	ctx context.Context, p openCodeProvider, token AccountToken, resp *http.Response,
+	ctx context.Context, p openCodeProvider, token AccountToken, model string, resp *http.Response,
 ) *http.Response {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
 
 	now := s.svc.clock.Now()
 
-	until := s.openCodeCool(ctx, p, token, resp.StatusCode, body, providerReset(resp.Header, body, now))
+	until := s.openCodeCool(ctx, p, token, model, resp.StatusCode, body, providerReset(resp.Header, body, now))
 
 	out := &http.Response{
 		StatusCode: resp.StatusCode, Header: http.Header{"Content-Type": {resp.Header.Get("Content-Type")}},
@@ -407,8 +451,18 @@ func (s *Server) openCodeRefused(
 // whatever Retry-After says (zenQuotaUsedUp); anything else as every
 // built-in provider's account rests (cool). The key keeps why
 // (classifyFailure) beside OpenCode's own words (issue #1305).
+//
+// Go's allowance is its paid models' alone (issue #1424; opencode
+// console/go.mdx "Usage limits"): the key's rest on it is always labeled
+// usage_limit, which a request for a free model passes (withFreeModel). A free
+// model's own refusal rests that model of the key only, as OmniRoute locks one
+// model of a connection (open-sse/services/accountFallback.ts lockModel) and
+// LiteLLM cools one deployment, a model under a key
+// (router_utils/cooldown_cache.py add_deployment_to_cooldown); a refused key or
+// spent credits (ownersToFix) still rest the whole key.
 func (s *Server) openCodeCool(
-	ctx context.Context, p openCodeProvider, token AccountToken, status int, body []byte, reset time.Time,
+	ctx context.Context, p openCodeProvider, token AccountToken, model string, status int, body []byte,
+	reset time.Time,
 ) time.Time {
 	now := s.svc.clock.Now()
 	code := classifyFailure(status, providerCodes(body), string(body))
@@ -432,10 +486,19 @@ func (s *Server) openCodeCool(
 
 	// Any of Go's windows used up, 5-hour, weekly or monthly: its typed GoUsageLimitError, or a 429 whose words say a
 	// usage limit (opencode provider-error.ts:152 QUOTA_TEXT; issue #1305).
-	// A GoUsageLimitError on a 402 is labeled billing (a 402 always is) but keeps the used-up allowance's wait, an
-	// hour when Go names no reset, as before #1305: a spent key is not asked again every two minutes (9router-go
-	// internal/providers/errorclassify.go:73-79 QuotaExhaustedCooldownMs for a spent budget).
+	// A GoUsageLimitError on a 402 is labeled usage_limit, not billing as a 402 otherwise is, and keeps the used-up
+	// allowance's wait, an hour when Go names no reset: a spent key is not asked again every two minutes (9router-go
+	// internal/providers/errorclassify.go:73-79 QuotaExhaustedCooldownMs for a spent budget), and its free models are
+	// still served (issue #1424).
 	usedUp := code == CoolingUsageLimit || hasCode(providerCodes(body), usageCodes)
+	if usedUp {
+		code = CoolingUsageLimit
+	}
+
+	if s.svc.openCodeFree(ctx, p, model) && !ownersToFix(code) {
+		return s.restFreeModel(ctx, token, model, status, usedUp, reset, code)
+	}
+
 	if usedUp && reset.After(now) {
 		s.park(ctx, p.runtime, token, reset, code, message)
 
@@ -445,6 +508,29 @@ func (s *Server) openCodeCool(
 	s.cool(ctx, p.runtime, token, status, usedUp, reset, code, message)
 
 	return reset
+}
+
+// restFreeModel rests a free Go model of a key after its own refusal, for as long as a key would rest for it
+// (openCodeCool, cool): until the reset Go names for a used-up limit, else as coolingUntil says. A refusal that costs
+// a key nothing, such as one of the request's content, rests nothing (issue #1413).
+func (s *Server) restFreeModel(
+	ctx context.Context, token AccountToken, model string, status int, usedUp bool, reset time.Time, code CoolingCode,
+) time.Time {
+	until, ok := reset, usedUp && reset.After(s.svc.clock.Now())
+	if !ok {
+		until, ok = s.coolingUntil(token, status, usedUp, reset, code)
+	}
+
+	if !ok {
+		return reset
+	}
+
+	s.accountState.rest(token.AccountID, model, until, code)
+	s.logger.WarnContext(ctx, "a model of an account rests",
+		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
+		slog.String("model", model), slog.Time("until", until), slog.String("code", string(code)))
+
+	return until
 }
 
 // zenCodeLabel is the `[code]` OpenCode keeps at the start of a message whose

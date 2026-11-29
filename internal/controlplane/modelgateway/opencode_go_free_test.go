@@ -17,9 +17,10 @@ import (
 // (opencode console/go.mdx "Usage limits": "If you reach a limit, you can use a free model"). A model is free when Go's
 // own list prices it 0 in and out; one it gives no price is not.
 
-// goPricing is the models of the tests' provider beyond newGoGateway's: two free, one priced. hungerg-free is left
-// out, so Go's list gives it no price, as the gateway's price book gives none (prices.json has no row for it).
-var goPricing = map[string]bool{"beam-free": true, "hy4-flash-free": true, "kimi-k3": false}
+// goPricing is the models of the tests' provider beyond newGoGateway's: two free, two not. hungerg-free stands for a
+// model whose price is not known, whatever its name says, as the gateway's price book gives none (prices.json has no
+// row for it); how Go's list is read for prices is subscription's (TestGoSaysWhichOfItsModelsAreFree).
+var goPricing = map[string]bool{"beam-free": true, "hy4-flash-free": true, "kimi-k3": false, "hungerg-free": false}
 
 const (
 	goUsedUp = `{"type":"error","error":{"type":"GoUsageLimitError","message":"OpenCode Go usage limit reached ` +
