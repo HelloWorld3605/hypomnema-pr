@@ -68,8 +68,8 @@ const profile = (name: string, m: Partial<Profile> = {}): Profile => ({
 })
 
 const models: Model[] = [
-  { provider: "claude-subscription", name: "claude-opus-5-5", kind: "claude_subscription" },
-  { provider: "gateway", name: "gpt-sol", kind: "model_gateway" },
+  { provider: "claude-subscription", name: "claude-opus-5-5", kind: "claude_subscription", hidden: false },
+  { provider: "gateway", name: "gpt-sol", kind: "model_gateway", hidden: false },
 ]
 
 // The server: the profiles, their versions and the models, and one answer per PUT; it keeps what was applied.

@@ -425,3 +425,80 @@ func TestAnUnreadableDocumentIsRefusedWithTheSameText(t *testing.T) {
 		assert.EqualError(t, c.err, prefix+c.want, name)
 	}
 }
+
+// Scenario (issue #1401): the owner hides gemini-2.5-pro of an Antigravity provider. It stays in the provider's list,
+// marked, and the profile that names it is still applied. Reading Antigravity's roster again, without it and then with
+// it, the owner's YAML applied again, or a model added, do not bring it back; shown again, it is not hidden. A
+// provider removed takes its hidden names with it.
+func TestAHiddenModelStaysHiddenUntilShown(t *testing.T) {
+	t.Parallel()
+
+	s := newStore(t)
+	ctx := t.Context()
+
+	_, err := s.ApplyProvider(ctx, "",
+		"name: ag\nkind: antigravity_subscription\nmodels: [gemini-3-flash, gemini-2.5-pro, claude-sonnet-4-6]\n")
+	require.NoError(t, err)
+
+	hidden := func() []string {
+		t.Helper()
+
+		p, err := s.GetProvider(ctx, "ag")
+		require.NoError(t, err)
+
+		return p.HiddenModels
+	}
+
+	p, err := s.HideModel(ctx, "ag", "gemini-2.5-pro")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-2.5-pro"}, p.HiddenModels)
+	assert.Contains(t, p.Models, "gemini-2.5-pro", "a hidden model stays listed")
+
+	_, err = s.HideModel(ctx, "ag", "gemini-2.5-pro")
+	require.NoError(t, err, "hiding it again changes nothing")
+	assert.Equal(t, []string{"gemini-2.5-pro"}, hidden())
+
+	models, err := s.ListModels(ctx)
+	require.NoError(t, err)
+
+	for _, m := range models {
+		if m.Provider == "ag" {
+			assert.Equal(t, m.Name == "gemini-2.5-pro", m.Hidden, m.Name)
+		}
+	}
+
+	_, _, err = s.ApplyProfile(ctx, "",
+		"name: z\ndescription: d\nruntime: claude\nmodel: {provider: ag, name: gemini-2.5-pro}\n")
+	require.NoError(t, err, "a hidden model can still be named")
+	require.NoError(t, s.DeleteProfile(ctx, "z"))
+
+	_, _, err = s.SetProviderModels(ctx, "ag", []string{"gemini-3-flash", "claude-sonnet-4-6"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-2.5-pro"}, hidden(), "kept while the vendor does not list it")
+
+	_, _, err = s.SetProviderModels(ctx, "ag", []string{"gemini-3-flash", "gemini-2.5-pro", "claude-sonnet-4-6"})
+	require.NoError(t, err)
+	_, err = s.AddProviderModels(ctx, "ag", []string{"gemini-3.8-flash-high"})
+	require.NoError(t, err)
+	_, err = s.ApplyProvider(ctx, "", "name: ag\nkind: antigravity_subscription\nmodels: [gemini-2.5-pro]\n")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-2.5-pro"}, hidden(), "the vendor's list and the owner's YAML leave it hidden")
+
+	p, err = s.ShowModel(ctx, "ag", "gemini-2.5-pro")
+	require.NoError(t, err)
+	assert.Empty(t, p.HiddenModels)
+
+	_, err = s.HideModel(ctx, "nobody", "m")
+	require.ErrorIs(t, err, storeerr.ErrNotFound)
+	_, err = s.ShowModel(ctx, "nobody", "m")
+	require.ErrorIs(t, err, storeerr.ErrNotFound)
+	_, err = s.HideModel(ctx, "ag", " ")
+	require.ErrorIs(t, err, storeerr.ErrInvalid)
+
+	_, err = s.HideModel(ctx, "ag", "gemini-2.5-pro")
+	require.NoError(t, err)
+	require.NoError(t, s.DeleteProvider(ctx, "ag"))
+	_, err = s.ApplyProvider(ctx, "", "name: ag\nkind: antigravity_subscription\nmodels: [gemini-2.5-pro]\n")
+	require.NoError(t, err)
+	assert.Empty(t, hidden(), "a provider made again under the name starts with nothing hidden")
+}

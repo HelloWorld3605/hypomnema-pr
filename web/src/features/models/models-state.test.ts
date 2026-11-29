@@ -4,8 +4,10 @@ import type { Account, Provider } from "@/api/generated/types.gen"
 
 import {
   accountState,
+  credentialLine,
   inUse,
   limitsWhy,
+  needsFix,
   restLabel,
   subscriptionState,
   subscriptionsOf,
@@ -31,6 +33,7 @@ const provider = (name: string, kind: Provider["kind"], models: string[] = []): 
   name,
   kind,
   models,
+  hidden_models: [],
   source: "",
   updated_at: later,
 })
@@ -206,5 +209,36 @@ describe("why an account's limits are not fresh", () => {
     expect(limitsWhy({ windows: [], unavailable: "failed" }, now)).toBe(
       "Its limits could not be read.",
     )
+  })
+})
+
+describe("a provider's row (issue #1401)", () => {
+  it("starts open on a credential only the owner can fix, not on a rest that ends by itself", () => {
+    const verification = { asked_at: earlier, next_try_at: later }
+    const fix = [
+      account("a", { sign_in: "login_required" }),
+      account("b", { sign_in: "no_tokens" }),
+      account("c", { verification }),
+      account("d", { cooling_until: later, cooling_code: "auth" }),
+    ]
+    for (const broken of fix) expect(needsFix([account("ok"), broken], now)).toBe(true)
+
+    const passing = [
+      account("e", { cooling_until: later, cooling_code: "usage_limit" }),
+      account("f", { cooling_until: later, cooling_code: "rate_limit" }),
+      account("g", { cooling_until: later, cooling_code: "billing" }),
+      // An account the owner took out of use is not the owner's to fix now.
+      account("h", { status: "disabled", sign_in: "login_required" }),
+      // A refused key's rest that is over is not either.
+      account("i", { cooling_until: earlier, cooling_code: "auth" }),
+    ]
+    for (const fine of passing) expect(needsFix([fine], now)).toBe(false)
+    expect(needsFix([], now)).toBe(false)
+  })
+
+  it("names its one account, or says how many", () => {
+    expect(credentialLine([account("work")])).toBe("work")
+    expect(credentialLine([account("work"), account("spare")])).toBe("2 accounts")
+    expect(credentialLine([])).toBeUndefined()
   })
 })

@@ -12,6 +12,7 @@ const provider = (name: string, kind: string, models: string[], more: object = {
   name,
   kind,
   models,
+  hidden_models: [] as string[],
   source: "",
   updated_at: iso(now),
   ...more,
@@ -52,11 +53,18 @@ const unknown = { source: "unknown" as const }
 
 // What the server answers of each model (issue #367): from models.dev for the model of its first target, the
 // effort levels those the gateway gives that provider.
-const models: { name: string; targets: object[]; updated_at: string; attributes: Attributes }[] = [
+const models: {
+  name: string
+  targets: object[]
+  updated_at: string
+  hidden: boolean
+  attributes: Attributes
+}[] = [
   {
     name: "gpt-6.1-sol",
     targets: [{ provider: "codex-subscription", upstream_model: "gpt-6.1-sol" }],
     updated_at: iso(now),
+    hidden: false,
     attributes: {
       // A Codex subscription's window is Codex's own, not the API's that models.dev gives.
       context_window: { value: 272000, source: "codex", models_dev: 1050000 },
@@ -74,6 +82,7 @@ const models: { name: string; targets: object[]; updated_at: string; attributes:
       { provider: "openrouter", upstream_model: "deepseek-v4" },
     ],
     updated_at: iso(now),
+    hidden: false,
     attributes: {
       context_window: seeded(1000000),
       max_output: seeded(128000),
@@ -87,6 +96,7 @@ const models: { name: string; targets: object[]; updated_at: string; attributes:
     name: "deepseek",
     targets: [{ provider: "openrouter", upstream_model: "deepseek-v4" }],
     updated_at: iso(now),
+    hidden: false,
     attributes: {
       context_window: unknown,
       max_output: unknown,
@@ -95,6 +105,24 @@ const models: { name: string; targets: object[]; updated_at: string; attributes:
       efforts: unknown,
     },
   },
+  // The subscriptions' own models, as the gateway serves them with no row of its table (issue #549).
+  ...providers
+    .filter((p) => p.kind.endsWith("_subscription"))
+    .flatMap((p) =>
+      p.models.map((m) => ({
+        name: `${p.name}/${m}`,
+        targets: [{ provider: p.name, upstream_model: m }],
+        updated_at: iso(now),
+        hidden: false,
+        attributes: {
+          context_window: seeded(200000),
+          max_output: seeded(64000),
+          input: seeded(["text", "image"]),
+          reasoning: seeded(true),
+          efforts: seeded(["low", "medium", "high"]),
+        },
+      })),
+    ),
 ]
 
 // defaults are each model's attributes before the owner sets any.
@@ -444,6 +472,25 @@ async function fakeServer(page: Page, start?: Account[]) {
       return json(account)
     }
 
+    // Hiding a model of a provider, or showing it again (issue #1401): the provider's hidden names change, and the
+    // gateway marks the model it serves under the provider's name.
+    if (kind === "providers" && id && action === "hidden-models") {
+      const model = path.split("/")[4]!
+      const hidden = request.method() === "PUT"
+      calls.push(call)
+
+      const owner = providers.find((p) => p.name === id)
+      if (!owner) return json({ code: "not_found", message: `not found: provider ${id}` }, 404)
+
+      owner.hidden_models = hidden
+        ? [...new Set([...owner.hidden_models, model])]
+        : owner.hidden_models.filter((m) => m !== model)
+      const served = models.find((m) => m.name === `${id}/${model}`)
+      if (served) served.hidden = hidden
+
+      return json(owner)
+    }
+
     if (kind === "gateway" && id === "models" && request.method() === "PUT") {
       const name = path.split("/")[3]
       const model = models.find((m) => m.name === name)
@@ -480,8 +527,26 @@ async function fakeServer(page: Page, start?: Account[]) {
 const fits = (page: Page) =>
   page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
-const card = (page: Page, name: string) =>
-  page.getByTestId("subscription-card").filter({ has: page.getByText(name, { exact: true }) })
+// row is a provider's row on the page, found by its name (issue #1401).
+const row = (page: Page, name: string) =>
+  page.getByTestId("provider-row").filter({ has: page.getByText(name, { exact: true }) })
+
+// card is a provider's row, opened: a closed one is clicked open.
+async function card(page: Page, name: string) {
+  const it = row(page, name)
+  const head = it.locator('[data-slot="collapsible-trigger"]')
+  await expect(head).toBeVisible()
+  if ((await head.getAttribute("aria-expanded")) !== "true") await head.click()
+  await expect(head).toHaveAttribute("aria-expanded", "true")
+
+  return it
+}
+
+// The page is dark unless the owner chose light; UI_THEME takes the pictures in either (gateway-keys.spec.ts).
+test.beforeEach(async ({ page }) => {
+  const theme = process.env.UI_THEME
+  if (theme) await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+})
 
 for (const theme of ["light", "dark"] as const) {
   test(`OpenCode Go shows its provider and model marks in ${theme}`, async ({ page }) => {
@@ -505,10 +570,12 @@ for (const theme of ["light", "dark"] as const) {
     if (theme === "dark") await expect(page.locator("html")).toHaveClass(/dark/)
     else await expect(page.locator("html")).not.toHaveClass(/dark/)
 
-    const go = card(page, "OpenCode Go")
-    await expect(go.locator('[data-slot="card-title"] svg:not(.lucide)')).toBeVisible()
+    const go = await card(page, "OpenCode Go")
+    await expect(
+      go.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
+    ).toBeVisible()
     for (const name of names) {
-      await expect(go.getByTitle(name, { exact: true }).locator("svg:not(.lucide)")).toBeVisible()
+      await expect(go.getByLabel(`Model ${name}`).locator("svg:not(.lucide)")).toBeVisible()
     }
     expect(await fits(page)).toBe(true)
     await go.scrollIntoViewIfNeeded()
@@ -569,7 +636,7 @@ for (const theme of ["light", "dark"] as const) {
     )
     await page.goto("/settings/models")
 
-    const go = card(page, "OpenCode Go")
+    const go = await card(page, "OpenCode Go")
     await expect(go).toContainText("Resting")
     for (const [label, , words, shown] of rests) {
       const badge = go.getByLabel(`OpenCode Go account ${label}`).getByTitle(words)
@@ -629,7 +696,7 @@ test("an account that only the owner can bring back says what to do", async ({ p
   ])
   await page.goto("/settings/models")
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   const refused = claude.getByLabel("Claude account refused")
   await expect(refused.getByTestId("rest-action")).toContainText("Sign in again")
   await expect(claude.getByLabel("Claude account spent").getByTestId("rest-action")).toContainText(
@@ -653,9 +720,8 @@ test("an account that only the owner can bring back says what to do", async ({ p
   }
 })
 
-// Scenario: the owner opens Models from Settings. Each subscription shows whether it serves now and its accounts
-// in the order the gateway tries them, each with the one thing wrong with it; the gateway's models show where
-// each is served from, in order, and which an agent may name.
+// Scenario: the owner opens Models from Settings. Each subscription shows whether it serves now and, open, its
+// accounts in the order the gateway tries them, each with the one thing wrong with it, and then its models.
 test("the owner sees where models come from", async ({ page }) => {
   await fakeServer(page)
   await page.goto("/settings")
@@ -663,7 +729,7 @@ test("the owner sees where models come from", async ({ page }) => {
 
   await expect(page.getByRole("heading", { name: "Models", level: 1 })).toBeVisible()
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   await expect(claude).toContainText("Claude subscription")
 
   // An account signed in here shows how much of each window is used and when it starts again.
@@ -682,7 +748,7 @@ test("the owner sees where models come from", async ({ page }) => {
   await expect(claude.getByLabel("Claude account spare")).toContainText("Resting until")
   await expect(claude).toContainText("Claude Opus 5.5")
 
-  const codex = card(page, "Codex")
+  const codex = await card(page, "Codex")
   await expect(codex.getByLabel("Codex account old")).toContainText("Needs sign-in")
   await expect(codex.getByLabel("Codex account kdlstc-dev")).toContainText("Signed in on a machine")
   // A machine's account cannot be asked for its limits from here.
@@ -690,7 +756,7 @@ test("the owner sees where models come from", async ({ page }) => {
   // An account that was signed in on a machine is not removed from here.
   await expect(codex.getByRole("button", { name: "Remove kdlstc-dev" })).toHaveCount(0)
 
-  const google = card(page, "Antigravity")
+  const google = await card(page, "Antigravity")
   await expect(google).toContainText("Off")
   // An account named by its e-mail shows the e-mail once.
   await expect(google.getByText("owner@example.com")).toHaveCount(1)
@@ -700,12 +766,16 @@ test("the owner sees where models come from", async ({ page }) => {
   await expect(
     trial.getByRole("meter", { name: "5 hours (Gemini) used by owner@example.com" }),
   ).toHaveAttribute("aria-valuenow", "100")
-  await expect(page.getByTestId("api-provider-card")).toContainText("vault:openrouter-key")
+  const openrouter = row(page, "openrouter")
+  await expect(openrouter).toContainText("vault:openrouter-key")
+  await (await card(page, "openrouter")).scrollIntoViewIfNeeded()
+  await expect(openrouter).toContainText("OpenAI-compatible API · https://openrouter.ai/api/v1")
 
   expect(await fits(page)).toBe(true)
+  await claude.scrollIntoViewIfNeeded()
   await shot(page, "models")
 
-  await page.getByTestId("api-provider-card").scrollIntoViewIfNeeded()
+  await openrouter.scrollIntoViewIfNeeded()
   await shot(page, "models-api-providers")
 
   await trial.scrollIntoViewIfNeeded()
@@ -738,7 +808,7 @@ test("an account whose limits could not be read again says why beside its last r
   })
   await page.goto("/settings/models")
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   const work = claude.getByLabel("Claude account work")
   await expect(work.getByRole("meter", { name: "5 hours used by work" })).toBeVisible()
   await expect(work.getByTestId("limits")).toContainText(/Used, read 15\s?h/)
@@ -752,7 +822,7 @@ test("an account whose limits could not be read again says why beside its last r
   )
   await expect(spare.getByRole("meter", { name: "5 hours used by spare" })).toBeVisible()
 
-  const main = card(page, "Codex").getByLabel("Codex account main")
+  const main = (await card(page, "Codex")).getByLabel("Codex account main")
   await expect(main.getByTestId("limits-stale")).toContainText("Reading them again failed.")
   await expect(main.getByTestId("limits-stale")).toHaveAttribute("title", /deadline exceeded/)
   await expect(main.getByRole("button", { name: "Read the limits of main again" })).toBeVisible()
@@ -771,7 +841,7 @@ test("the owner sees an Antigravity account Google wants verified", async ({ pag
   await fakeServer(page)
   await page.goto("/settings/models")
 
-  const google = card(page, "Antigravity")
+  const google = await card(page, "Antigravity")
   const row = google.getByLabel("Antigravity account second@gmail.example")
   await expect(row).toContainText("Needs verification")
   await expect(google).toContainText("Needs verification")
@@ -826,7 +896,9 @@ test("an earlier manual limits read cannot restore a Verify link after sign-in",
 
   try {
     await page.goto("/settings/models")
-    const row = card(page, "Antigravity").getByLabel("Antigravity account second@gmail.example")
+    const row = (await card(page, "Antigravity")).getByLabel(
+      "Antigravity account second@gmail.example",
+    )
     const read = row.getByRole("button", { name: "Read the limits of second@gmail.example again" })
     const oldRequest = page.waitForRequest("**/api/v1/accounts/acc_verify/limits?fresh=true")
     await read.click()
@@ -871,7 +943,9 @@ test("signing Antigravity in again drops the old Verify link without waiting for
   await oldLimits
 
   try {
-    const row = card(page, "Antigravity").getByLabel("Antigravity account second@gmail.example")
+    const row = (await card(page, "Antigravity")).getByLabel(
+      "Antigravity account second@gmail.example",
+    )
     const verify = row.getByRole("button", { name: "Verify second@gmail.example with Google" })
     await expect(verify).toBeVisible()
     await row.getByRole("button", { name: "Sign second@gmail.example in again" }).click()
@@ -896,7 +970,7 @@ test("the owner turns accounts off and removes one", async ({ page }) => {
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const codex = card(page, "Codex")
+  const codex = await card(page, "Codex")
   const main = codex.getByLabel("Codex account main")
 
   // The button beside the bars asks the vendor now.
@@ -952,7 +1026,7 @@ test("the owner signs accounts in from the page", async ({ page }) => {
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   await claude.getByRole("button", { name: "Add account" }).click()
 
   // A toast is a dialog too; the sign-in dialog is found by its title.
@@ -979,7 +1053,7 @@ test("the owner signs accounts in from the page", async ({ page }) => {
   await expect(claude.getByLabel("Claude account owner@example.com")).toBeVisible()
   await expect(page.getByText("Claude account owner@example.com is signed in")).toBeVisible()
 
-  const codex = card(page, "Codex")
+  const codex = await card(page, "Codex")
   await codex.getByRole("button", { name: "Sign old in again" }).click()
   await expect(dialog).toContainText("copy the whole address")
   await dialog
@@ -998,7 +1072,7 @@ test("the owner adds a Claude account by pasting a token", async ({ page }) => {
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   await claude.getByRole("button", { name: "Add account" }).click()
 
   const dialog = page.getByRole("dialog", { name: /^(Add a .* account|Sign .* in again)$/ })
@@ -1026,7 +1100,7 @@ test("the owner imports a Claude account from Claude Code's credentials file", a
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   await claude.getByRole("button", { name: "Add account" }).click()
 
   const dialog = page.getByRole("dialog", { name: /^(Add a .* account|Sign .* in again)$/ })
@@ -1061,7 +1135,7 @@ test("the owner moves an account up", async ({ page }) => {
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const claude = card(page, "Claude")
+  const claude = await card(page, "Claude")
   const rows = claude.locator('[data-slot="item"]')
 
   await expect(claude.getByRole("button", { name: "Move work up" })).toBeDisabled()
@@ -1080,7 +1154,7 @@ test("the owner uses a limit reset", async ({ page }) => {
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const spare = card(page, "Claude").getByLabel("Claude account spare")
+  const spare = (await card(page, "Claude")).getByLabel("Claude account spare")
   await expect(spare.getByTestId("limit-resets")).toContainText("3 limit resets left")
   const grants = spare.getByTestId("reset-grant")
   await expect(grants).toHaveCount(2)
@@ -1088,7 +1162,7 @@ test("the owner uses a limit reset", async ({ page }) => {
   await expect(grants.last()).toContainText("Limit reset · 2 left · starts 5 hours, Week again")
   // An account with none says nothing of resets.
   await expect(
-    card(page, "Claude").getByLabel("Claude account work").getByTestId("limit-resets"),
+    (await card(page, "Claude")).getByLabel("Claude account work").getByTestId("limit-resets"),
   ).toHaveCount(0)
   await shot(page, "models-resets")
 
@@ -1111,25 +1185,31 @@ test("the owner uses a limit reset", async ({ page }) => {
   await shot(page, "models-reset-used")
 })
 
-// Scenario: the owner looks at the gateway's models (issue #367): each says where it is served from and what a
-// client is told of it, as chips; the Codex model's window is Codex's own; one models.dev does not know asks for
-// its window. The owner opens the Codex model, sees the default where the field is empty, sets a smaller window
-// and text only, and the row then shows them as set. Put back with Default, the window is Codex's again.
+// Scenario: the owner looks at the gateway's models (issue #367), each inside the provider of its first target
+// (issue #1401): each says where it is served from and what a client is told of it, as chips; the Codex model's
+// window is Codex's own; one models.dev does not know asks for its window. The owner opens the Codex model, sees the
+// default where the field is empty, sets a smaller window and text only, and the row then shows them as set. Put
+// back with Default, the window is Codex's again.
 test("the owner edits a gateway model", async ({ page }) => {
   const calls = await fakeServer(page)
   await page.goto("/settings/models")
 
-  const section = page.getByTestId("gateway-models")
-  const sol = section.getByLabel("Gateway model gpt-6.1-sol")
+  const codex = await card(page, "Codex")
+  const sol = codex.getByLabel("Model gpt-6.1-sol")
   await expect(sol).toContainText("codex-subscription · gpt-6.1-sol")
+  await expect(sol).toContainText("custom")
   await expect(sol).toContainText("272K context")
   await expect(sol.locator('[data-source="codex"]')).toHaveCount(1)
   await expect(sol).toContainText("Text and image")
   await expect(sol).toContainText("Reasons: low, medium, high, xhigh")
-  await expect(section.getByLabel("Gateway model deepseek")).toContainText(
-    "Context not known, set it",
+  // A model with two targets is under its first and shows the whole route.
+  await expect((await card(page, "Claude")).getByLabel("Model claude-sonnet-5-5")).toContainText(
+    "claude-subscription · claude-sonnet-5-5, then openrouter · deepseek-v4",
   )
-  await section.scrollIntoViewIfNeeded()
+  const deepseek = (await card(page, "openrouter")).getByLabel("Model deepseek", { exact: true })
+  await expect(deepseek).toContainText("Context not known, set it")
+  await expect(deepseek.getByRole("button", { name: "Edit deepseek" })).toBeVisible()
+  await sol.scrollIntoViewIfNeeded()
   expect(await fits(page)).toBe(true)
   await shot(page, "models-gateway")
 
@@ -1167,4 +1247,132 @@ test("the owner edits a gateway model", async ({ page }) => {
   await dialog.getByRole("button", { name: "Save" }).click()
   await expect(dialog).toHaveCount(0)
   await expect(sol).toContainText("272K context")
+})
+
+// Scenario (issue #1401): the page opens with one short row per provider. Closed, a row names its account or how
+// many, its number of models and one status; the rows whose credential needs the owner, Codex's refused sign-in and
+// Antigravity's verification, are open. A click opens and closes any row.
+test("each provider is one row, open where a credential needs a fix", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/models")
+
+  const head = (name: string) => row(page, name).locator('[data-slot="collapsible-trigger"]')
+  await expect(head("Claude")).toHaveAttribute("aria-expanded", "false")
+  await expect(head("Claude")).toContainText("3 accounts · 5 models")
+  await expect(head("Claude")).toContainText("Serving")
+  await expect(head("openrouter")).toHaveAttribute("aria-expanded", "false")
+  await expect(head("openrouter")).toContainText("vault:openrouter-key · 2 models")
+  await expect(head("Codex")).toHaveAttribute("aria-expanded", "true")
+  await expect(head("Antigravity")).toHaveAttribute("aria-expanded", "true")
+  // A closed row reads nothing of its accounts.
+  await expect(page.getByLabel("Claude account work")).toHaveCount(0)
+  expect(await fits(page)).toBe(true)
+  await shot(page, "models-rows")
+
+  await head("Codex").click()
+  await head("Antigravity").click()
+  await expect(head("Codex")).toHaveAttribute("aria-expanded", "false")
+  await expect(head("Antigravity")).toHaveAttribute("aria-expanded", "false")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "models-closed")
+
+  await head("Codex").click()
+  const codex = row(page, "Codex")
+  await expect(codex.getByLabel("Codex account old")).toContainText("Needs sign-in")
+  await codex.getByLabel("Codex account old").scrollIntoViewIfNeeded()
+  await shot(page, "models-needs-fix")
+
+  const claude = await card(page, "Claude")
+  await expect(claude.getByLabel("Claude account work")).toBeVisible()
+  await expect(claude.getByTestId("provider-models")).toContainText("5 models")
+  expect(await fits(page)).toBe(true)
+  await claude.getByTestId("provider-models").scrollIntoViewIfNeeded()
+  await shot(page, "models-open")
+})
+
+// Scenario (issue #1401): every model the gateway serves is listed once, inside the provider of its first target,
+// with its facts; the section "Gateway models" is gone.
+test("every model the gateway serves is listed once, inside its provider", async ({ page }) => {
+  await fakeServer(page)
+  await page.goto("/settings/models")
+
+  for (const name of ["Claude", "Codex", "Antigravity", "openrouter"]) await card(page, name)
+
+  await expect(page.getByTestId("gateway-models")).toHaveCount(0)
+  for (const model of models) {
+    await expect(page.getByLabel(`Model ${model.name}`, { exact: true })).toHaveCount(1)
+  }
+  const opus = row(page, "Claude").getByLabel("Model claude-subscription/claude-opus-5-5")
+  await expect(opus).toContainText("Claude Opus 5.5")
+  await expect(opus).toContainText("200K context")
+  // A subscription's own model has no Edit: its attributes are its provider's.
+  await expect(opus.getByRole("button", { name: /^Edit/ })).toHaveCount(0)
+})
+
+// Scenario (issue #1401): the owner hides Claude Haiku. It stays in Claude's list, dimmed, and after the page is
+// opened again it is last, under "Hidden from the pickers"; the closed row counts it. Shown again, it is not.
+// A model made in the gateway's table has no switch.
+test("the owner hides a model from the pickers and shows it again", async ({ page }) => {
+  const calls = await fakeServer(page)
+  await page.goto("/settings/models")
+
+  let claude = await card(page, "Claude")
+  const haiku = () => claude.getByLabel("Model claude-subscription/claude-haiku-5-5")
+  const show = () => haiku().getByRole("switch", { name: "Show Claude Haiku 5.5 in the pickers" })
+  await expect(claude.getByLabel("Model claude-sonnet-5-5").getByRole("switch")).toHaveCount(0)
+  await expect(show()).toBeChecked()
+
+  await show().click()
+  await expect(page.getByText("Claude Haiku 5.5 is hidden from the pickers")).toBeVisible()
+  expect(calls).toContain("PUT /providers/claude-subscription/hidden-models/claude-haiku-5-5")
+  await expect(show()).not.toBeChecked()
+  await expect(haiku().locator("xpath=..")).toHaveAttribute("data-hidden", "true")
+
+  await page.reload()
+  await expect(row(page, "Claude").locator('[data-slot="collapsible-trigger"]')).toContainText(
+    "5 models · 1 hidden",
+  )
+  claude = await card(page, "Claude")
+  const rows = claude.getByTestId("provider-models").locator('[data-slot="item"]')
+  await expect(rows.last()).toHaveAttribute(
+    "aria-label",
+    "Model claude-subscription/claude-haiku-5-5",
+  )
+  await expect(claude.getByText("Hidden from the pickers")).toBeVisible()
+  expect(await fits(page)).toBe(true)
+  await haiku().scrollIntoViewIfNeeded()
+  await shot(page, "models-hidden")
+
+  await show().click()
+  await expect(page.getByText("Claude Haiku 5.5 is shown in the pickers")).toBeVisible()
+  expect(calls).toContain("DELETE /providers/claude-subscription/hidden-models/claude-haiku-5-5")
+  await expect(show()).toBeChecked()
+})
+
+// Scenario (issue #1401): a provider with more than eight models has a filter, as t3code's; Escape clears it.
+test("a long list of models has a filter", async ({ page }) => {
+  const names = Array.from({ length: 10 }, (_, i) => `glm-5.${i}`).concat(["kimi-k3"])
+  await fakeServer(page)
+  await page.route("**/api/v1/providers", (route) =>
+    route.fulfill({
+      json: { data: [provider("opencode-go", "opencode_go", names), ...providers] },
+    }),
+  )
+  await page.goto("/settings/models")
+
+  const go = await card(page, "OpenCode Go")
+  const filter = go.getByRole("textbox", { name: "Filter opencode-go's models" })
+  await filter.fill("kimi")
+  await expect(go.getByTestId("provider-models").locator('[data-slot="item"]')).toHaveCount(1)
+  await expect(go.getByLabel("Model kimi-k3")).toBeVisible()
+  await shot(page, "models-filter")
+
+  await filter.press("Escape")
+  await expect(filter).toHaveValue("")
+  await expect(go.getByTestId("provider-models").locator('[data-slot="item"]')).toHaveCount(11)
+
+  // Only a long list has one.
+  await expect((await card(page, "Claude")).getByRole("textbox", { name: /^Filter/ })).toHaveCount(
+    0,
+  )
 })
