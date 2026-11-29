@@ -15,8 +15,13 @@ import (
 
 // A company's careers page (issue #1289): what it hires for hints at what it builds. As last30days' jobs lane reads it
 // (jobs.py), cut to the tiers a Vietnamese company's own page has: the page found by a web search for its careers
-// (_search_for_careers_url), its roles read from the schema.org JobPosting the page or its role pages carry
-// (extract_jsonld_jobs, jsonld_role_text; most careers pages emit it for Google Jobs, jobs.py:16-18). The hosted
+// (_search_for_careers_url), its roles read from the schema.org JobPosting the page carries (extract_jsonld_jobs,
+// jobs.py:963; most careers pages emit it for Google Jobs, jobs.py:16-18), else from the role pages it links.
+// Following the role links is no reference's: last30days follows a careers page's links only to find its board
+// (_board_page, jobs.py:1943-1983) and reads a role page's JobPosting for a role a board already listed
+// (jsonld_role_text, jobs.py:3109). No reference; kept on evidence (owner, 2026-11-29): on 15 Vietnamese companies'
+// careers pages and 12 of their own pages none carried a JobPosting, and every role found (8) came from a role page
+// it linked (issue #1382's pull request). The hosted
 // boards' APIs (Greenhouse, Lever, Workday…), the job sitemaps and the guessed domains are left out: none of the
 // owner's companies (VETC, Cốc Cốc) uses one, checked 2026-11-28, so they wait for one that does.
 
@@ -27,15 +32,17 @@ const (
 )
 
 var (
-	// careersWords mark a careers page's address (last30days jobs._search_for_careers_url), with Vietnam's
-	// "tuyển dụng" (recruitment) added (inferred: no reference reads a Vietnamese site).
+	// careersWords mark a careers page's address (last30days jobs._search_for_careers_url, jobs.py:2063-2068). The
+	// Vietnamese "tuyen-dung"/"tuyendung" once added were dropped on evidence (issue #1382, 15 companies,
+	// 2026-11-29): they changed the page picked for 3 companies and found no role there, where these words found 3.
 	careersWords = []string{
 		"career", "/jobs", "ashbyhq", "greenhouse", "lever.co", "workable", "smartrecruiters", "myworkdayjobs",
-		"tuyen-dung", "tuyendung",
 	}
-	// roleLink marks a link to a role's page (last30days jobs._JOBS_LINK_WORDS, with "tuyen-dung" and "viec-lam",
-	// job, inferred for Vietnamese sites).
-	roleLink = regexp.MustCompile(`(?i)job|position|opening|vacanc|role|career|tuyen-dung|viec-lam`)
+	// roleLink marks a link to a role's page. last30days' words (jobs._JOBS_LINK_WORDS, jobs.py:1935) find a link to
+	// a jobs board, not to a role, and "career" is its careers page's word (jobs.py:2063). The Vietnamese
+	// "tuyen-dung"/"viec-lam" once added were dropped on evidence (issue #1382): on 12 companies' own careers pages
+	// they led to 26 category, city and paging pages and no role.
+	roleLink = regexp.MustCompile(`(?i)job|position|opening|vacanc|role|career`)
 	href     = regexp.MustCompile(`(?i)<a\b[^>]*\bhref\s*=\s*["']([^"'#]+)["']`)
 	jsonLD   = regexp.MustCompile(`(?is)<script[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>`)
 )

@@ -21,11 +21,11 @@ const (
 )
 
 var (
-	// leadershipTerms are last30days LEADERSHIP_TERMS, with Vietnamese's "giám đốc" (director) and "trưởng phòng"
-	// (head of department) (inferred: no reference reads Vietnamese titles).
+	// leadershipTerms are last30days LEADERSHIP_TERMS (hiring_signals.py). The Vietnamese "giám đốc" and "trưởng
+	// phòng" once added were dropped on evidence (issue #1382): they flagged none of the 8 roles read from 15
+	// Vietnamese companies' careers pages.
 	leadershipTerms = []string{
 		"head of", "chief", "global head", "svp", "vp of", "vp,", "director of", "general manager", "vice president",
-		"giám đốc", "trưởng phòng",
 	}
 	firstWord   = regexp.MustCompile(`\bfirst\b`)
 	gmWord      = regexp.MustCompile(`\bgm\b`)
