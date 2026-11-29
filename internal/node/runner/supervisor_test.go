@@ -326,6 +326,7 @@ type reporter struct {
 	asks     []nodeproto.Ask
 	received []string
 	finished []nodeproto.Finished
+	kinds    []string
 	exited   int
 	stopped  int
 	done     chan struct{}
@@ -343,6 +344,7 @@ func (r *reporter) Started(_ context.Context, _, session string) error {
 	defer r.mu.Unlock()
 
 	r.started = append(r.started, session)
+	r.kinds = append(r.kinds, nodeproto.ReportStarted)
 
 	return nil
 }
@@ -359,6 +361,7 @@ func (r *reporter) Ask(_ context.Context, a nodeproto.Ask) (string, error) {
 	defer r.mu.Unlock()
 
 	r.asks = append(r.asks, a)
+	r.kinds = append(r.kinds, nodeproto.ReportQuestion)
 
 	return "rep_q", nil
 }
@@ -384,6 +387,7 @@ func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error
 func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	r.mu.Lock()
 	r.finished = append(r.finished, f)
+	r.kinds = append(r.kinds, nodeproto.ReportFinished)
 	r.mu.Unlock()
 	r.end()
 
@@ -466,6 +470,32 @@ func (g *rig) restart() *rig {
 		t: g.t, worktree: g.worktree, rt: &fake{exe: g.rt.exe, mode: g.rt.mode},
 		sup: &Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: g.sup.Logger},
 	}
+}
+
+func TestAdoptionReportsUnreadStartBeforeQuestionAndFinish(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	d := g.dispatch()
+	dir := g.sup.dir(d.ID)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	// The shim kept running while the daemon went away before reading the CLI's start.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte("42"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.JournalFile),
+		[]byte("{\"type\":\"started\",\"session\":\"ses_fake\"}\n"), 0o600))
+	_, err := bridge.Ask(bridge.Dir(dir), nodeproto.Ask{Text: "Continue?", To: "owner"})
+	require.NoError(t, err)
+	require.NoError(t, bridge.Finish(bridge.Dir(dir), bridge.Final{Summary: "review complete"}))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+	report := newReporter()
+	require.NoError(t, g.sup.Adopt(t.Context(), g.rt, d, report))
+	report.wait(t)
+
+	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportQuestion, nodeproto.ReportFinished}, report.kinds)
+	assert.Equal(t, []string{"ses_fake"}, report.started)
+	require.Len(t, report.finished, 1)
+	assert.Equal(t, "review complete", report.finished[0].Summary)
 }
 
 // Scenario: the daemon restarts while the worker waits. A new Supervisor
