@@ -1722,3 +1722,227 @@ test("Chat width updates the whole chat across tabs and reloads while keeping ea
     }
   }
 })
+
+const backgrounds = [
+  ["misty-lake", "Misty lake"],
+  ["pine-forest", "Pine forest"],
+  ["sand-dunes", "Sand dunes"],
+  ["quiet-coast", "Quiet coast"],
+  ["moonlit-hills", "Moonlit hills"],
+] as const
+
+async function backgroundServer(page: Page, id = "none") {
+  await fakeServer(page, () => ({ status: 500, body: {} }))
+  let refuse = false
+  let cannotRead = false
+  const images = new Set<string>()
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (/^\/chat-backgrounds\/[^/]+\.webp$/.test(path)) images.add(path)
+  })
+  await page.route("**/api/v1/me/chat-background", async (route) => {
+    if (route.request().method() === "PUT") {
+      if (refuse) return route.fulfill({ status: 503, json: { message: "Unavailable" } })
+      id = (route.request().postDataJSON() as { id: string }).id
+    } else if (cannotRead) {
+      return route.fulfill({ status: 503, json: { message: "Unavailable" } })
+    }
+    return route.fulfill({ json: { id } })
+  })
+
+  return {
+    images,
+    refuse: () => {
+      refuse = true
+    },
+    cannotRead: () => {
+      cannotRead = true
+    },
+  }
+}
+
+const backgroundPicker = (page: Page) => page.getByRole("radiogroup", { name: "Chat background" })
+const backgroundImage = (page: Page) => page.locator("img[data-chat-background]")
+
+test("chat background follows the account, is keyboard selectable, and rolls back on failure", async ({
+  page,
+}) => {
+  const server = await backgroundServer(page)
+  await page.goto("/settings/general")
+  const picker = backgroundPicker(page)
+  const none = picker.getByRole("radio", { name: "None", exact: true })
+  const lake = picker.getByRole("radio", { name: "Misty lake" })
+  await expect(picker.getByRole("radio")).toHaveCount(6)
+  for (const [, name] of backgrounds)
+    await expect(picker.getByRole("radio", { name })).toBeVisible()
+  await expect(none).toBeChecked()
+  expect([...server.images]).toEqual([])
+
+  await page.getByRole("combobox", { name: "Chat width" }).focus()
+  await page.keyboard.press("Tab")
+  await expect(none).toBeFocused()
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("Space")
+  await expect(lake).toBeChecked()
+  await expect(backgroundImage(page)).toHaveCount(0)
+
+  await page.reload()
+  await expect(lake).toBeChecked()
+  expect([...server.images]).toEqual([])
+  await page.goto(`/chats/${chat.id}`)
+  await expect(backgroundImage(page)).toBeVisible()
+  await expect(backgroundImage(page)).toHaveAttribute("aria-hidden", "true")
+  await expect(backgroundImage(page)).toHaveCSS("pointer-events", "none")
+  expect([...server.images]).toEqual(["/chat-backgrounds/misty-lake.webp"])
+
+  await page.goto("/inbox")
+  await expect(backgroundImage(page)).toHaveCount(0)
+  await page.goto("/")
+  await expect(backgroundImage(page)).toBeVisible()
+
+  await page.goto("/settings/general")
+  await none.click()
+  await expect(none).toBeChecked()
+  await page.goto("/")
+  await expect(backgroundImage(page)).toHaveCount(0)
+
+  server.refuse()
+  await page.goto("/settings/general")
+  await expect(lake).toBeEnabled()
+  await lake.click()
+  await expect(page.getByText("Could not save chat background.")).toBeVisible()
+  await expect(none).toBeChecked()
+})
+
+test("the chat stays plain with unknown or unreadable preferences, and with a broken image", async ({
+  page,
+}) => {
+  const server = await backgroundServer(page, "retired")
+  await page.goto("/settings/general")
+  await expect(
+    backgroundPicker(page).getByRole("radio", { name: "None", exact: true }),
+  ).toBeChecked()
+  await page.goto("/")
+  await expect(backgroundImage(page)).toHaveCount(0)
+  expect([...server.images]).toEqual([])
+
+  await page.route("**/chat-backgrounds/misty-lake.webp", (route) => route.abort())
+  await page.goto("/settings/general")
+  const lake = backgroundPicker(page).getByRole("radio", { name: "Misty lake" })
+  await lake.click()
+  await page.goto("/")
+  await expect.poll(() => [...server.images]).toEqual(["/chat-backgrounds/misty-lake.webp"])
+  await expect(backgroundImage(page)).toHaveCount(0)
+  await page.goto("/settings/general")
+  await expect(lake).toBeChecked()
+  server.cannotRead()
+  const read = page.waitForResponse("**/api/v1/me/chat-background")
+  await page.goto("/")
+  await read
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeVisible()
+  await expect(backgroundImage(page)).toHaveCount(0)
+})
+
+test("chat background respects display preferences and follows changes to System theme", async ({
+  page,
+  context,
+}) => {
+  await backgroundServer(page, "misty-lake")
+  await page.addInitScript(() => localStorage.setItem("theme", "system"))
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.goto("/")
+  const image = backgroundImage(page)
+  await expect(image).toBeVisible()
+  const darkOpacity = await page.evaluate<string>(
+    'getComputedStyle(document.querySelector("[data-chat-background]")).opacity',
+  )
+  await page.emulateMedia({ colorScheme: "light" })
+  await expect
+    .poll(() =>
+      page.evaluate<string>(
+        'getComputedStyle(document.querySelector("[data-chat-background]")).opacity',
+      ),
+    )
+    .not.toBe(darkOpacity)
+
+  const cdp = await context.newCDPSession(page)
+  for (const [name, value] of [
+    ["forced-colors", "active"],
+    ["prefers-contrast", "more"],
+    ["prefers-reduced-transparency", "reduce"],
+  ]) {
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name, value }] })
+    await expect.poll(() => page.evaluate(`matchMedia("(${name}: ${value})").matches`)).toBe(true)
+    await expect(image).toBeHidden()
+  }
+  await cdp.send("Emulation.setEmulatedMedia", { features: [] })
+  await expect(image).toBeVisible()
+})
+
+test("chat background leaves each theme choice alone and covers a long chat", async ({ page }) => {
+  await backgroundServer(page)
+  const theme = page.getByRole("radiogroup", { name: "Theme" })
+  const picker = backgroundPicker(page)
+
+  await page.goto("/settings/general")
+  for (const [mode, label] of [
+    ["System", "Misty lake"],
+    ["Light", "Pine forest"],
+    ["Dark", "Quiet coast"],
+  ]) {
+    const choice = theme.getByRole("radio", { name: mode, exact: true })
+    await choice.click()
+    await picker.getByRole("radio", { name: label, exact: true }).click()
+    await expect(choice).toBeChecked()
+    await page.reload()
+    await expect(choice).toBeChecked()
+    await expect(picker.getByRole("radio", { name: label, exact: true })).toBeChecked()
+  }
+
+  await page.goto(`/chats/${chat.id}`)
+  await expect(backgroundImage(page)).toBeVisible()
+  const composer = page.getByRole("textbox", { name: "Message" })
+  await composer.click()
+  await expect(composer).toBeInViewport()
+
+  if (!process.env.UI_CHECK) return
+  for (const mode of ["Light", "Dark"]) {
+    await page.goto("/settings/general")
+    await theme.getByRole("radio", { name: mode, exact: true }).click()
+    await picker.scrollIntoViewIfNeeded()
+    await shot(page, `chat-background-picker-${mode.toLowerCase()}`)
+
+    for (const [id, label] of backgrounds) {
+      await page.goto("/settings/general")
+      const choice = picker.getByRole("radio", { name: label, exact: true })
+      await expect(choice).toBeEnabled()
+      if (!(await choice.isChecked())) {
+        const saved = page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/me/chat-background") && response.request().method() === "PUT",
+        )
+        await choice.click()
+        await saved
+      }
+      await page.goto(`/chats/${chat.id}`)
+      await expect(backgroundImage(page)).toHaveAttribute("src", `/chat-backgrounds/${id}.webp`)
+      await expect(backgroundImage(page)).toHaveCSS("visibility", "visible")
+      await expect.poll(() => streams(page)).toBe(1)
+      await write(
+        page,
+        kept(1, { role: "owner", text: "Summarize the preview build checks." }) +
+          kept(2, onCalls[0]!) +
+          kept(3, {
+            role: "coordinator",
+            text:
+              "The preview uses a local API and a production web build. Each check uses the same settings as the release job.\n\n".repeat(
+                10,
+              ) + "| Check | Result |\n| --- | --- |\n| Build | Passed |\n\n```sh\npnpm build\n```",
+          }),
+      )
+      await expect(page.getByRole("table")).toBeVisible()
+      await expect(page.getByText("pnpm build", { exact: true })).toBeVisible()
+      await shot(page, `chat-background-${id}-${mode.toLowerCase()}`)
+    }
+  }
+})
