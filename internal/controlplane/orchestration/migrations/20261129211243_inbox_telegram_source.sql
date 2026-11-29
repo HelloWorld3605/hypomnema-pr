@@ -2,14 +2,14 @@
 -- telegram, keyed by the owner's Connection and the chat, with a telegram_message as its source_ref; and a chat whose
 -- item the owner put in a department teaches it, as any other chat does (todo_chat_departments, 00187).
 --
--- SQLite cannot change a column's check in place: todos is rebuilt from its definition now, 00197's (its Up) with
--- not_passed (00201) last, in the same order; its events, and the review limits reached that name an item
--- (review_stall_todos, 00193), are kept aside and put back as 00197 keeps them, since dropping todos deletes them
--- (ON DELETE CASCADE). todo_chat_departments is rebuilt with its rows. No other table has a foreign key to todos, and
--- neither table has a trigger.
+-- SQLite cannot change a column's check in place: todos is rebuilt from its definition now, that of the migration
+-- workspace_deactivated (issue #1414; its Up, with every source kind it allows, account included), in the same
+-- order; its events, and the review limits reached that name an item (review_stall_todos, 00193), are kept aside and
+-- put back as 00197 keeps them, since dropping todos deletes them (ON DELETE CASCADE). todo_chat_departments is
+-- rebuilt with its rows; it never held account. No other table has a foreign key to todos, and neither table has a
+-- trigger. Down puts back that same definition, account included, and drops only what Telegram added.
 
 -- +goose Up
-
 
 PRAGMA defer_foreign_keys = ON;
 
@@ -54,10 +54,12 @@ CREATE TABLE todos (
     -- meeting and source_ref, when the action has one, its line (meeting_line). source_account is the owner's
     -- Connection the chat or thread is in: set for zalo, whatsapp, telegram and gmail; optional for lark; never for a
     -- meeting, which is the control plane's own. github: a call of the owner's GitHub App on an issue or pull request
-    -- (issue #1232), source_id its owner/name#number in lower case and source_ref the first call (url).
+    -- (issue #1232), source_id its owner/name#number in lower case and source_ref the first call (url). account: a
+    -- problem the control plane found with the owner's subscription accounts (issue #1414), source_id what it is
+    -- about, such as a ChatGPT workspace (codex:<external_id>).
     source_kind      TEXT    NOT NULL
         CHECK (source_kind IN ('owner', 'chat', 'routine', 'lark', 'zalo', 'whatsapp', 'telegram', 'gmail', 'meeting',
-            'github')),
+                               'github', 'account')),
     source_id        TEXT    NOT NULL DEFAULT '',
     source_account   TEXT    NOT NULL DEFAULT '',
     source_quote     TEXT    NOT NULL DEFAULT '' CHECK (length(source_quote) <= 2000),
@@ -180,7 +182,7 @@ DROP TABLE todo_chat_departments_kept;
 
 -- +goose Down
 -- The items read in Telegram go with their events, and so do items marked their duplicates, and the departments its
--- chats taught: the tables before have no source for them.
+-- chats taught: the tables before have no source for them. Every other kind, account included, stays.
 
 
 PRAGMA defer_foreign_keys = ON;
@@ -228,9 +230,12 @@ CREATE TABLE todos (
     -- action has one, its line (meeting_line). source_account is the owner's Connection the chat or thread is in: set
     -- for zalo, whatsapp and gmail; optional for lark; never for a meeting, which is the control plane's own. github: a
     -- call of the owner's GitHub App on an issue or pull request (issue #1232), source_id its owner/name#number in
-    -- lower case and source_ref the first call (url).
+    -- lower case and source_ref the first call (url). account: a problem the control plane found with the owner's
+    -- subscription accounts (issue #1414), source_id what it is about, such as a ChatGPT workspace
+    -- (codex:<external_id>).
     source_kind      TEXT    NOT NULL
-        CHECK (source_kind IN ('owner', 'chat', 'routine', 'lark', 'zalo', 'whatsapp', 'gmail', 'meeting', 'github')),
+        CHECK (source_kind IN ('owner', 'chat', 'routine', 'lark', 'zalo', 'whatsapp', 'gmail', 'meeting', 'github',
+                               'account')),
     source_id        TEXT    NOT NULL DEFAULT '',
     source_account   TEXT    NOT NULL DEFAULT '',
     source_quote     TEXT    NOT NULL DEFAULT '' CHECK (length(source_quote) <= 2000),
