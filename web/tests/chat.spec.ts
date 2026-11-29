@@ -2486,115 +2486,133 @@ async function statusContrast(page: Page, label: Locator) {
   }
 }
 
-for (const mode of ["light", "dark"] as const) {
-  test(`chat background preserves status text contrast in ${mode}`, async ({ page }) => {
-    await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
-    await backgroundServer(page, "misty-lake", {
-      runs: [
-        {
-          ...openRun("run_1", "Review the release", [
-            task("tsk_1", 1, "Review the release PR", "succeeded"),
-          ]),
-          review_stall: {
-            task_id: "tsk_1",
-            pull_request: "https://github.com/owner/repo/pull/841",
-            verdict: "incorrect",
-            merge_state: "BLOCKED",
-            mergeable: "MERGEABLE",
-            checks: "PASSING",
-            waiting_for_owner: true,
+for (const mode of ["light", "dark"] as const)
+  for (const [id] of backgrounds) {
+    test(`chat background preserves status text contrast in ${mode} over ${id}`, async ({
+      page,
+    }) => {
+      // Screenshots of one image are enough; the ratios are measured over every image.
+      const snap = (name: string) => (id === "misty-lake" ? shot(page, name) : Promise.resolve())
+      await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
+      await backgroundServer(page, id, {
+        runs: [
+          {
+            ...openRun("run_1", "Review the release", [
+              task("tsk_1", 1, "Review the release PR", "succeeded"),
+            ]),
+            review_stall: {
+              task_id: "tsk_1",
+              pull_request: "https://github.com/owner/repo/pull/841",
+              verdict: "incorrect",
+              merge_state: "BLOCKED",
+              mergeable: "MERGEABLE",
+              checks: "PASSING",
+              waiting_for_owner: true,
+            },
           },
-        },
-        openRun("run_2", "Write the release notes", [task("tsk_2", 1, "Draft notes", "running")]),
-        openRun("run_3", "Check the backups", [task("tsk_3", 1, "Read the logs", "failed")]),
-        openRun("run_4", "Translate the settings", [task("tsk_4", 1, "Translate labels", "ready")]),
-      ],
-      questions: [],
-    })
-    await open(page)
-    await expect(backgroundImage(page)).toBeVisible()
-    await write(page, state(false) + kept(1, { role: "owner", text: "How is the release going?" }))
-    await page.addStyleTag({ content: "* { transition: none !important; }" })
-
-    const fold = page.getByRole("button", { name: "4 Runs, 1 needs you, 1 failed" })
-    await shot(page, `chat-status-folded-${mode}`)
-    await fold.click()
-    const dock = page.getByRole("list", { name: "Runs of this chat" })
-    await expect(dock).toBeVisible()
-    await page.mouse.move(0, 0)
-    await shot(page, `chat-status-open-${mode}`)
-
-    const contrast: Record<string, number> = {}
-    const review = dock.getByRole("button", { name: /^Review the release: Waiting for you/ })
-    for (const [name, label] of [
-      ["review", review.getByText("Waiting for you", { exact: true })],
-      ["working", dock.getByText("Working", { exact: true })],
-      ["failed", dock.getByText("Failed", { exact: true })],
-      ["queued", dock.getByText("Queued", { exact: true })],
-    ] as const) {
-      contrast[name] = await statusContrast(page, label)
-    }
-    if (test.info().project.name === "desktop") {
-      await review.hover()
-      contrast.hovered = await statusContrast(
+          openRun("run_2", "Write the release notes", [task("tsk_2", 1, "Draft notes", "running")]),
+          openRun("run_3", "Check the backups", [task("tsk_3", 1, "Read the logs", "failed")]),
+          openRun("run_4", "Translate the settings", [
+            task("tsk_4", 1, "Translate labels", "ready"),
+          ]),
+        ],
+        questions: [],
+      })
+      await open(page)
+      await expect(backgroundImage(page)).toBeVisible()
+      await write(
         page,
-        review.getByText("Waiting for you", { exact: true }),
+        state(false) + kept(1, { role: "owner", text: "How is the release going?" }),
       )
-    }
-    await review.click()
-    contrast.done = await statusContrast(
-      page,
-      dock.getByRole("list", { name: "Tasks" }).getByText("Done", { exact: true }),
-    )
-    if (process.env.UI_CHECK) console.log("Dock contrast", mode, test.info().project.name, contrast)
-    for (const [label, ratio] of Object.entries(contrast)) {
-      expect.soft(ratio, label).toBeGreaterThanOrEqual(4.5)
-    }
+      await page.addStyleTag({ content: "* { transition: none !important; }" })
 
-    await fold.click()
-    await page.mouse.move(0, 0)
-    await write(
-      page,
-      ["blocked", "failed", "succeeded"]
-        .map((status, index) =>
-          kept(index + 2, {
-            role: "system",
-            kind: "wake",
-            event_seq: index + 2,
-            wake: { event: "task.status", status },
-          }),
+      const fold = page.getByRole("button", { name: "4 Runs, 1 needs you, 1 failed" })
+      await snap(`chat-status-folded-${mode}`)
+      await fold.click()
+      const dock = page.getByRole("list", { name: "Runs of this chat" })
+      await expect(dock).toBeVisible()
+      await page.mouse.move(0, 0)
+      await snap(`chat-status-open-${mode}`)
+
+      const contrast: Record<string, number> = {}
+      const review = dock.getByRole("button", { name: /^Review the release: Waiting for you/ })
+      for (const [name, label] of [
+        ["review", review.getByText("Waiting for you", { exact: true })],
+        ["working", dock.getByText("Working", { exact: true })],
+        ["failed", dock.getByText("Failed", { exact: true })],
+        ["queued", dock.getByText("Queued", { exact: true })],
+      ] as const) {
+        contrast[name] = await statusContrast(page, label)
+      }
+      if (test.info().project.name === "desktop") {
+        await review.hover()
+        contrast.hovered = await statusContrast(
+          page,
+          review.getByText("Waiting for you", { exact: true }),
         )
-        .join("") +
-        ["approved", "rejected"]
+      }
+      await review.click()
+      contrast.done = await statusContrast(
+        page,
+        dock.getByRole("list", { name: "Tasks" }).getByText("Done", { exact: true }),
+      )
+      if (process.env.UI_CHECK)
+        console.log("Dock contrast", mode, id, test.info().project.name, contrast)
+      for (const [label, ratio] of Object.entries(contrast)) {
+        expect
+          .soft(ratio, `${label} (dock ${JSON.stringify(contrast)})`)
+          .toBeGreaterThanOrEqual(4.5)
+      }
+
+      await fold.click()
+      await page.mouse.move(0, 0)
+      await write(
+        page,
+        ["blocked", "failed", "succeeded"]
           .map((status, index) =>
-            kept(index + 5, {
+            kept(index + 2, {
               role: "system",
-              kind: "approval",
-              approval: { title: "Send the report", action_name: "Send mail", status },
+              kind: "wake",
+              event_seq: index + 2,
+              wake: { event: "task.status", status },
             }),
           )
-          .join(""),
-    )
-    const log = page.getByRole("log")
-    const noticeStatus = ["blocked", "failed", "done", "Approved", "Denied"]
-    const measured: Record<string, number> = {}
-    await expect(log.getByText("Denied", { exact: true })).toBeVisible()
-    await shot(page, `chat-status-timeline-${mode}`)
-    for (const text of noticeStatus) {
-      measured[text] = await statusContrast(page, log.getByText(text, { exact: true }))
-    }
+          .join("") +
+          ["approved", "rejected"]
+            .map((status, index) =>
+              kept(index + 5, {
+                role: "system",
+                kind: "approval",
+                approval: { title: "Send the report", action_name: "Send mail", status },
+              }),
+            )
+            .join(""),
+      )
+      const log = page.getByRole("log")
+      const noticeStatus = ["blocked", "failed", "done", "Approved", "Denied"]
+      const measured: Record<string, number> = {}
+      await expect(log.getByText("Denied", { exact: true })).toBeVisible()
+      await snap(`chat-status-timeline-${mode}`)
+      for (const text of noticeStatus) {
+        measured[text] = await statusContrast(page, log.getByText(text, { exact: true }))
+      }
 
-    // Some status colours predate the image and are already under AA on the plain surface.
-    // Keep their existing contrast by comparing the same text with the photo paint disabled.
-    await page.addStyleTag({ content: "img[data-chat-background] { opacity: 0 !important; }" })
-    for (const text of noticeStatus) {
-      const plain = await statusContrast(page, log.getByText(text, { exact: true }))
-      expect.soft(measured[text]!, text).toBeGreaterThanOrEqual(Math.min(plain, 4.5))
-    }
-    if (process.env.UI_CHECK)
-      console.log("Timeline contrast", mode, test.info().project.name, measured)
-  })
-}
+      // Some status colours predate the image and are already under AA on the plain surface.
+      // Keep their existing contrast by comparing the same text with the photo paint disabled.
+      await page.addStyleTag({ content: "img[data-chat-background] { opacity: 0 !important; }" })
+      const plain: Record<string, number> = {}
+      for (const text of noticeStatus) {
+        plain[text] = await statusContrast(page, log.getByText(text, { exact: true }))
+      }
+      if (process.env.UI_CHECK)
+        console.log("Timeline contrast", mode, id, test.info().project.name, { measured, plain })
+      for (const text of noticeStatus) {
+        expect
+          .soft(measured[text]!, `${text} (image ${measured[text]}, plain ${plain[text]})`)
+          .toBeGreaterThanOrEqual(Math.min(plain[text]!, 4.5))
+      }
+    })
+  }
 
 const transcriptContrastTargets = JSON.stringify([
   ["link", '[data-streamdown="link"]', "build guide"],
