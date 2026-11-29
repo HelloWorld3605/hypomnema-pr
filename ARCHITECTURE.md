@@ -5317,8 +5317,9 @@ writes no prose (last30days SKILL.md LAW 7).
     stream's limit or a review older than the window; an error on any page fails the stream, Play's gateway error is
     `rate_limited`, a review's date is Play's epoch in UTC, TLS verified.
   - `app_store` (`rss_reviews`): the app named by its id, else the first of Apple's search in Vietnam's store; its
-    public reviews feed (JSON, the first page's four spellings, one answering 400 or 404 passed for the next), at most
-    10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
+    public reviews feed (the first page's four spellings, each as XML then JSON as obsei asks it, since Apple serves
+    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next; the
+    live test reads Grab, issue #1374), at most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
     address carries its id (`reviewId=`) and two reviews never fold into one. A review's `engagement` holds its
     `rating` (and Play's `thumbs_up`), which no score is made of.
   - `hackernews` (`algolia`, `apis.go`), `github` (`issues_search`), `arxiv` (`arxiv_api`), `techmeme`
