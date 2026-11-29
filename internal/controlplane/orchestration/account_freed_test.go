@@ -479,3 +479,27 @@ func TestReviewsWaitingForCodexKeepTheirTimeWhenTheAccountHasNoFreedTime(t *test
 		})
 	}
 }
+
+// Scenario (issue #1413 kept): a review's worker meets a provider's safety refusal while Codex rests. A Codex account
+// added afterwards neither makes the Task ready nor moves it to another account or entry: it stays blocked.
+func TestAFreedAccountLeavesASafetyRefusalBlocked(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	w.codexWaits(t0.Add(2 * time.Hour))
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailurePolicyRefusal,
+		Result: Result{Summary: "refused for safety"}}))
+	require.Equal(t, "blocked:policy_refusal", w.statuses()["work"])
+
+	w.advance(time.Minute)
+	w.signIn("codex", "new")
+	for range 3 {
+		w.alive(w.node)
+		assert.Empty(t, w.schedule().Created)
+		w.advance(time.Minute)
+	}
+	assert.Equal(t, "blocked:policy_refusal", w.statuses()["work"])
+	assert.Equal(t, 1, w.dispatchCount(task.ID))
+}
