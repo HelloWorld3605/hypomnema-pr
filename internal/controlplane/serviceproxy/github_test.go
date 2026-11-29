@@ -183,7 +183,7 @@ func TestABotReadsGitHubWithTheHostsTokenAndACommentAsks(t *testing.T) {
 	w := newWorld(t, time.Minute)
 	ctx := t.Context()
 
-	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default")
+	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(ctx, serviceproxy.GitHubID, "default", true)
@@ -427,7 +427,7 @@ func TestAGraphQLRequestIsGovernedByItsStrictestAnswer(t *testing.T) {
 	w := newWorld(t, time.Minute)
 	ctx := t.Context()
 
-	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default")
+	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(ctx, serviceproxy.GitHubID, "default", true)
@@ -475,7 +475,7 @@ func TestASessionGrantOfACommentDoesNotCarryAMerge(t *testing.T) {
 	w := newWorld(t, time.Minute)
 	ctx := t.Context()
 
-	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default")
+	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(ctx, serviceproxy.GitHubID, "default", true)
@@ -573,7 +573,7 @@ func TestACommentGrantedWhileARequestIsDecidedDoesNotCarryItsMerge(t *testing.T)
 	}, nil)
 	ctx := t.Context()
 
-	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default")
+	_, err := w.svc.SetConnection(ctx, serviceproxy.GitHubID, "default", "", "conn-github-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(ctx, serviceproxy.GitHubID, "default", true)
@@ -665,7 +665,7 @@ func (w *world) openGitHub() *tool {
 	w.t.Helper()
 
 	t := w.t
-	_, err := w.svc.SetConnection(t.Context(), serviceproxy.GitHubID, "default", "", "conn-github-com-default")
+	_, err := w.svc.SetConnection(t.Context(), serviceproxy.GitHubID, "default", "", "conn-github-com-default", nil)
 	require.NoError(t, err)
 
 	_, err = w.svc.SetConnectionChats(t.Context(), serviceproxy.GitHubID, "default", true)

@@ -106,7 +106,7 @@ func TestLarksMissingScopeCodeReadsTheAccountAgain(t *testing.T) {
 	//nolint:gosec // A made-up name of a vault secret, not a credential.
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "work", Account: "Hypomnema", Secret: "conn-lark-work",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "lark", "work", true)
 	require.NoError(t, err)

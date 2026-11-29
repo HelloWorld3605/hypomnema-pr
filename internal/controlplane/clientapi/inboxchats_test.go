@@ -115,7 +115,7 @@ func newSecretaryChatsWorldWith(t *testing.T, files botFolder, closed *atomic.Bo
 		{Integration: "lark", Label: "me", Secret: "test-lark", AppLabel: "work"},
 		{Integration: "lark", Label: "helper", Secret: "test-lark-helper"},
 	} {
-		_, err := w.svc.SaveServiceConnection(ctx, c)
+		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 	}
 

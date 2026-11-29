@@ -5597,7 +5597,7 @@ type IntegrationConnection struct {
 	// Cannot The actions the account cannot do at the service, as last read, in the order they are listed. A request for one is refused before it is sent. Empty when it can do all, or nothing was read.
 	Cannot []ConnectionCannot `json:"cannot"`
 
-	// Chats Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+	// Chats Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
 	Chats     bool      `json:"chats"`
 	CreatedAt time.Time `json:"created_at"`
 
@@ -6444,6 +6444,9 @@ type NewAccountConnection struct {
 	AppId     *string `json:"app_id,omitempty"`
 	AppSecret *string `json:"app_secret,omitempty"`
 
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
+
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.
 	DialAddress *string `json:"dial_address,omitempty"`
 
@@ -6562,6 +6565,9 @@ type NewGitHost struct {
 
 // NewGitHostToken defines model for NewGitHostToken.
 type NewGitHostToken struct {
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
+
 	// Token An access token of the host that can push branches and open pull requests.
 	Token *string `json:"token,omitempty"`
 }
@@ -6672,6 +6678,9 @@ type NewSecretValue struct {
 type NewSignIn struct {
 	// App For an app Integration: the label of the app Connection the owner signs in as himself through, by device code.
 	App *string `json:"app,omitempty"`
+
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
 
 	// Flow For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
 	Flow  *NewSignInFlow `json:"flow,omitempty"`
@@ -12890,7 +12899,7 @@ type ClientInterface interface {
 
 	// PatchIntegrationConnectionWithBody Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12899,7 +12908,7 @@ type ClientInterface interface {
 
 	// PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -18866,7 +18875,7 @@ func (c *Client) DeleteIntegrationConnection(ctx context.Context, integration In
 
 // PatchIntegrationConnectionWithBody Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18885,7 +18894,7 @@ func (c *Client) PatchIntegrationConnectionWithBody(ctx context.Context, integra
 
 // PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39783,7 +39792,7 @@ type ClientWithResponsesInterface interface {
 
 	// PatchIntegrationConnectionWithBodyWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39792,7 +39801,7 @@ type ClientWithResponsesInterface interface {
 
 	// PatchIntegrationConnectionWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60717,7 +60726,7 @@ func (c *ClientWithResponses) DeleteIntegrationConnectionWithResponse(ctx contex
 
 // PatchIntegrationConnectionWithBodyWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60732,7 +60741,7 @@ func (c *ClientWithResponses) PatchIntegrationConnectionWithBodyWithResponse(ctx
 
 // PatchIntegrationConnectionWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

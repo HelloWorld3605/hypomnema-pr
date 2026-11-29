@@ -39,6 +39,9 @@ type appAnswer struct {
 type App struct {
 	ID     string
 	Secret string
+	// Chats is the owner's choice of "Use in chats" while connecting (issue #1412); nil keeps a label's own, and a
+	// new label starts as its kind does.
+	Chats *bool
 }
 
 // Connect records an app of an Integration as a Connection under a label,
@@ -66,7 +69,7 @@ func (s *Service) Connect(ctx context.Context, integration, label string, app Ap
 
 	app.ID, app.Secret = strings.TrimSpace(app.ID), strings.TrimSpace(app.Secret)
 	if app.ID == "" && app.Secret == "" {
-		return s.checkApp(ctx, d, label)
+		return s.checkApp(ctx, d, label, app.Chats)
 	}
 
 	if app.ID == "" || app.Secret == "" || len(app.ID) > maxClientBytes || len(app.Secret) > maxClientBytes ||
@@ -110,7 +113,7 @@ func (s *Service) Connect(ctx context.Context, integration, label string, app Ap
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: name, Secret: secret, AppID: app.ID,
-	})
+	}, app.Chats)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -128,7 +131,7 @@ func (s *Service) Connect(ctx context.Context, integration, label string, app Ap
 }
 
 // checkApp checks a Connection's own app again and takes the app's name.
-func (s *Service) checkApp(ctx context.Context, d Definition, label string) (Connection, error) {
+func (s *Service) checkApp(ctx context.Context, d Definition, label string, chats *bool) (Connection, error) {
 	conn, err := s.store.ConnectionOf(ctx, d.ID, label)
 	if errors.Is(err, orchestration.ErrNotFound) {
 		return Connection{}, fmt.Errorf("%w: give the app's App ID and App Secret: "+
@@ -160,7 +163,7 @@ func (s *Service) checkApp(ctx context.Context, d Definition, label string) (Con
 
 	conn.Account = name
 
-	saved, err := s.store.SaveServiceConnection(ctx, conn)
+	saved, err := s.store.SaveServiceConnection(ctx, conn, chats)
 	if err != nil {
 		return Connection{}, err
 	}

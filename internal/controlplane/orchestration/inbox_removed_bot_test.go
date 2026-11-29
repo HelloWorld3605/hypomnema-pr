@@ -24,7 +24,7 @@ func TestARemovedBotsOpenItemsPassToTheMainBot(t *testing.T) {
 
 	_, err := w.s.SaveServiceConnection(ctx, Connection{
 		Integration: "whatsapp", Label: "main", Secret: "conn-whatsapp-main",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	thuKy, err := w.s.PutBot(ctx, Bot{Name: "thu-ky"})

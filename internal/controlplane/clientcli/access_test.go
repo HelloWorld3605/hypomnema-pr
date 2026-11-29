@@ -31,7 +31,7 @@ func TestTheActionsSayWhatTheAccountCanDo(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "google", Label: "work", Account: "owner@example.com", Secret: "conn-google-work",
-	})
+	}, nil)
 	require.NoError(t, err)
 	require.NoError(t, w.svc.SetConnectionAccess(ctx, "google", "work", serviceproxy.Assess(integration.Holdings{
 		Integration: integration.GoogleID, Grants: []integration.Grant{{Service: "gmail", ReadOnly: true}},

@@ -33,6 +33,9 @@ type deviceLink struct {
 	ctx    context.Context //nolint:containedctx // The linking's own lifetime, which a disconnect ends.
 	cancel context.CancelFunc
 	done   chan struct{}
+	// chats is the owner's choice of "Use in chats" made as he started it (issue #1412); nil when he made none. A
+	// linking given up keeps nothing, its choice included.
+	chats *bool
 
 	mu      sync.Mutex
 	code    string
@@ -101,25 +104,23 @@ func deviceKey(integration, label string) string { return integration + ":" + la
 
 // beginLink starts linking an account under a label and answers its first code. A label that has an account is
 // linked again: the new device replaces the old one once the phone scanned a code.
-func (s *Service) beginLink(ctx context.Context, d Definition, label string) (SignIn, error) {
-	return s.startLink(ctx, d, label, func(svc messaging.Service, linkCtx context.Context) (<-chan messaging.LinkStep,
-		error,
-	) {
+func (s *Service) beginLink(ctx context.Context, d Definition, label string, chats *bool) (SignIn, error) {
+	return s.startLink(ctx, d, label, chats, func(svc messaging.Service, linkCtx context.Context,
+	) (<-chan messaging.LinkStep, error) {
 		return svc.Link(linkCtx)
 	})
 }
 
 // LinkByPhone starts linking an account of a service that also links by phone number (Telegram, issue #1184), when
-// its QR code cannot be scanned: its first step asks for the number, which Answer gives.
-func (s *Service) LinkByPhone(ctx context.Context, integration, label string) (SignIn, error) {
+// its QR code cannot be scanned: its first step asks for the number, which Answer gives. chats is as Begin's.
+func (s *Service) LinkByPhone(ctx context.Context, integration, label string, chats *bool) (SignIn, error) {
 	d, err := s.definition(integration)
 	if err != nil {
 		return SignIn{}, err
 	}
 
-	return s.startLink(ctx, d, label, func(svc messaging.Service, linkCtx context.Context) (<-chan messaging.LinkStep,
-		error,
-	) {
+	return s.startLink(ctx, d, label, chats, func(svc messaging.Service, linkCtx context.Context,
+	) (<-chan messaging.LinkStep, error) {
 		byPhone, ok := svc.(messaging.PhoneLinker)
 		if !ok {
 			return nil, fmt.Errorf("%w: %s links by its QR code only", ErrInvalid, d.Name)
@@ -130,7 +131,7 @@ func (s *Service) LinkByPhone(ctx context.Context, integration, label string) (S
 }
 
 // startLink starts a linking with start and answers its first step: a code to show, or a question.
-func (s *Service) startLink(ctx context.Context, d Definition, label string,
+func (s *Service) startLink(ctx context.Context, d Definition, label string, chats *bool,
 	start func(svc messaging.Service, linkCtx context.Context) (<-chan messaging.LinkStep, error),
 ) (SignIn, error) {
 	if !d.IsDevice() {
@@ -203,7 +204,7 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 	}
 
 	link := &deviceLink{
-		label: label, ctx: linkCtx, cancel: cancel, done: make(chan struct{}), moved: make(chan struct{}),
+		label: label, ctx: linkCtx, cancel: cancel, done: make(chan struct{}), moved: make(chan struct{}), chats: chats,
 	}
 	link.show(first)
 
@@ -378,7 +379,7 @@ func (s *Service) saveDevice(ctx context.Context, d Definition, label string, li
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: acc.Name(), Secret: name,
-	})
+	}, link.chats)
 	if err != nil {
 		s.dropLinked(ctx, d, acc)
 

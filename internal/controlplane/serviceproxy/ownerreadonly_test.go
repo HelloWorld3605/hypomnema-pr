@@ -25,7 +25,7 @@ func TestABotThatReadsTheOwnersAccountsNeverWritesThroughThem(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "me", Secret: "conn-lark-me", AppLabel: "app",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "lark", "me", true)
 	require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestAnApprovalAnsweredAfterTheBotWasMadeToReadOnlyDoesNotWrite(t *testing.T
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "me", Account: "+999 66 1 0001", Secret: "conn-whatsapp-me",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	bot, err := w.svc.PutBot(ctx, orchestration.Bot{

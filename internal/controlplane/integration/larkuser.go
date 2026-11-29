@@ -67,8 +67,10 @@ func errUserLabel(d Definition, label string) error {
 // BeginAsUser starts the owner's own sign-in to an app Integration through
 // the app of the Connection appLabel, as a user Connection under label. The
 // owner opens the link on any device and enters the code; Complete then waits
-// for it. A label that is his sign-in already is signed in again.
-func (s *Service) BeginAsUser(ctx context.Context, integration, label, appLabel string) (SignIn, error) {
+// for it. A label that is his sign-in already is signed in again. chats is the owner's choice of "Use in chats"
+// (issue #1412), kept with the sign-in until it completes; nil keeps a label's own, and a new one starts on.
+func (s *Service) BeginAsUser(ctx context.Context, integration, label, appLabel string, chats *bool,
+) (SignIn, error) {
 	d, err := s.definition(integration)
 	if err != nil {
 		return SignIn{}, err
@@ -112,7 +114,7 @@ func (s *Service) BeginAsUser(ctx context.Context, integration, label, appLabel 
 	}
 
 	pending := &signIn{
-		def: d, label: label, started: s.clock.Now(),
+		def: d, label: label, started: s.clock.Now(), chats: chats,
 		device: &deviceSignIn{
 			app: app, deviceCode: code.DeviceCode, every: code.every(), expires: min(code.lifetime(), signInTimeout),
 		},
@@ -250,7 +252,7 @@ func (s *Service) completeDevice(ctx context.Context, id string, pending *signIn
 		return Connection{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
 	}
 
-	return s.saveUser(ctx, d, pending.label, account, dev.app, vault.Refreshed{
+	return s.saveUser(ctx, d, pending.label, account, dev.app, pending.chats, vault.Refreshed{
 		Payload: withScope(vault.Payload{
 			vault.KeyAccessToken: tokens.AccessToken, vault.KeyRefreshToken: tokens.RefreshToken,
 		}, tokens.Scope),
@@ -368,7 +370,7 @@ func (s *Service) person(ctx context.Context, d Definition, accessToken string) 
 // saveUser keeps a user Connection's tokens as its vault secret and records it, naming the app it signed in
 // with and that app's id.
 func (s *Service) saveUser(ctx context.Context, d Definition, label, account string, app orchestration.Connection,
-	login vault.Refreshed,
+	chats *bool, login vault.Refreshed,
 ) (Connection, error) {
 	name := connectionSecretName(d.ID, label)
 
@@ -394,7 +396,7 @@ func (s *Service) saveUser(ctx context.Context, d Definition, label, account str
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: account, Secret: name, AppID: app.AppID, AppLabel: app.Label,
-	})
+	}, chats)
 	if err != nil {
 		return Connection{}, err
 	}

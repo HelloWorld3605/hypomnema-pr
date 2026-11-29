@@ -22,7 +22,12 @@ func integrationsConnectRole(ctx context.Context, e *env, fs *flag.FlagSet, id s
 			"--key-file the first time that key is used (%s)", id)
 	}
 
-	body := openapi.NewAccountConnection{RoleArn: &role, Key: &key}
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	body := openapi.NewAccountConnection{RoleArn: &role, Key: &key, Chats: chats}
 
 	if file := str(fs, "key-file"); file != "" {
 		raw, err := e.read(file)
@@ -52,6 +57,7 @@ func integrationsConnectRole(ctx context.Context, e *env, fs *flag.FlagSet, id s
 	return e.print(fs, c, func() {
 		e.printf("%s:%s is the role %s of account %s, assumed with key %s\n", id, c.Label, val(c.RoleArn), c.Account,
 			val(c.Key))
+		printChats(ctx, e, id, c.Label, c.Chats)
 	})
 }
 

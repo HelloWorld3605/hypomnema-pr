@@ -306,7 +306,7 @@ func TestAnAppIsConnectedWithoutASignInAndForgottenWithItsSecret(t *testing.T) {
 
 	require.NoError(t, w.svc.SetClient(t.Context(), integration.GoogleID, clientID, clientSecret))
 
-	_, err := w.svc.Begin(t.Context(), integration.LarkID, "work", nil)
+	_, err := w.svc.Begin(t.Context(), integration.LarkID, "work", nil, nil)
 	require.ErrorIs(t, err, integration.ErrInvalid)
 
 	_, err = w.svc.Connect(t.Context(), integration.GoogleID, "work", integration.App{ID: appID, Secret: appSecret})
@@ -352,7 +352,7 @@ func TestAConnectionMovedFromTheIntegrationsAppKeepsWorking(t *testing.T) {
 	for _, label := range []string{"work", "team"} {
 		_, err = w.orch.SaveServiceConnection(t.Context(), orchestration.Connection{
 			Integration: integration.LarkID, Label: label, Account: appName, Secret: shared, AppID: appID,
-		})
+		}, nil)
 		require.NoError(t, err)
 
 		token, err := w.svc.Token(t.Context(), integration.LarkID, label)

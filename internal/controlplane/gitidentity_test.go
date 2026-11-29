@@ -142,7 +142,7 @@ func TestADispatchCommitsAsItsTokensAccount(t *testing.T) {
 	octo := githost.Identity{Name: "octo", Email: "1+octo@users.noreply.github.com"}
 	hubot := githost.Identity{Name: "hubot", Email: "2+hubot@users.noreply.github.com"}
 
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
 	eventually(t, tokens, githost.GitHubHost, octo, "the account is read as the token is given")
 
 	cred, ok := tokens.Credential(ctx, githost.GitHubHost, "kl3inIT/hypomnema")
@@ -164,7 +164,7 @@ func TestADispatchCommitsAsItsTokensAccount(t *testing.T) {
 	assert.Len(t, hosts.askedSoFar(), 1)
 
 	require.NoError(t, tokens.Disconnect(ctx, githost.GitHubHost, "default"))
-	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_hubot"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitHubHost, "default", "ghp_hubot", nil))
 	eventually(t, tokens, githost.GitHubHost, hubot, "a token connected again is read again")
 
 	// The owner replaces the value of the Connection's secret itself, on the Secrets page: no Connect reads it, so
@@ -217,17 +217,17 @@ func TestAnAccountThatCannotBeReadGivesNoIdentity(t *testing.T) {
 	tokens, log := withIdentities(plain, hosts)
 
 	// A Connection whose secret is gone, and one whose secret is a token set without a token.
-	_, err := svc.SetConnection(ctx, broken, "default", "", "conn-gone")
+	_, err := svc.SetConnection(ctx, broken, "default", "", "conn-gone", nil)
 	require.NoError(t, err)
 	_, err = tokens.vault.Create(ctx, vault.NewSecret{
 		Name: "conn-oauth", Kind: vault.KindOAuthTokenSet, Payload: vault.Payload{vault.KeyRefreshToken: "r"},
 	})
 	require.NoError(t, err)
-	_, err = svc.SetConnection(ctx, oauth, "default", "", "conn-oauth")
+	_, err = svc.SetConnection(ctx, oauth, "default", "", "conn-oauth", nil)
 	require.NoError(t, err)
 
-	require.NoError(t, tokens.Connect(ctx, githost.GitLabHost, "default", "glpat-reads-user"))
-	require.NoError(t, tokens.Connect(ctx, company, "default", "glpat-repository-only"))
+	require.NoError(t, tokens.Connect(ctx, githost.GitLabHost, "default", "glpat-reads-user", nil))
+	require.NoError(t, tokens.Connect(ctx, company, "default", "glpat-repository-only", nil))
 
 	eventually(t, tokens, githost.GitLabHost, githost.Identity{Name: "dat", Email: "dat@company.example"},
 		"GitLab's username and commit address")

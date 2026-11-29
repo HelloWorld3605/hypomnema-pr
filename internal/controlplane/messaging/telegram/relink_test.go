@@ -110,7 +110,7 @@ func TestALinkAgainGivenUpAfterTheQRWasAcceptedKeepsTheConnection(t *testing.T) 
 	svc, dev, _ := relinkWorld(t)
 	ctx := t.Context()
 
-	first, err := svc.Begin(ctx, integration.TelegramID, "main", nil)
+	first, err := svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
 	require.NoError(t, err)
 	dev.accept(t, newFakeTelegram(), `{"Version":1}`)
 	_, err = svc.Complete(ctx, integration.TelegramID, first.ID, "")
@@ -119,10 +119,10 @@ func TestALinkAgainGivenUpAfterTheQRWasAcceptedKeepsTheConnection(t *testing.T) 
 	require.NoError(t, dev.svc.store.keepChat(ctx, "42",
 		chatInfo{id: "user:7", kind: kindDirect, name: "Mai", listed: true}))
 
-	again, err := svc.Begin(ctx, integration.TelegramID, "main", nil)
+	again, err := svc.Begin(ctx, integration.TelegramID, "main", nil, nil)
 	require.NoError(t, err)
 
-	byPhone, err := svc.LinkByPhone(ctx, integration.TelegramID, "main")
+	byPhone, err := svc.LinkByPhone(ctx, integration.TelegramID, "main", nil)
 	require.NoError(t, err)
 	require.NotNil(t, byPhone.Ask)
 

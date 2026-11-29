@@ -37,8 +37,13 @@ const telegram = (over: Partial<Integration> = {}): Integration => ({
 
 // linking plays the control plane's Telegram linking: each answer the owner gives moves it to the step script says
 // comes next, and completing waits until a step links the account.
-function linking(script: (flow: string, answer: string) => SignInAsk | "linked") {
-  let services = [telegram()]
+function linking(
+  script: (flow: string, answer: string) => SignInAsk | "linked",
+  start: Integration = telegram(),
+) {
+  let services = [start]
+  // The owner's choice of "Use in chats" the linking started with (issue #1412).
+  let chats: boolean | undefined
   let step: SignIn = { id: "signin-1", url: "", expires_in_seconds: 900 }
   let flow = "qr"
   let linked: () => void = () => {}
@@ -56,7 +61,8 @@ function linking(script: (flow: string, answer: string) => SignInAsk | "linked")
             account: "+999 66 1 2345",
             services: [],
             sign_in_required: false,
-            chats: false,
+            // As the control plane decides it: the choice, else what the label had, else on for his own account.
+            chats: chats ?? start.connections[0]?.chats ?? true,
             cannot: [],
             session: { state: "connected" },
             created_at: now,
@@ -75,6 +81,19 @@ function linking(script: (flow: string, answer: string) => SignInAsk | "linked")
     const call = `${request.method} ${path}`
     if (call === "GET /integrations") return json({ data: services })
     if (call === "GET /integrations/telegram/sign-ins/signin-1") return json(step)
+    if (call === "GET /bots") {
+      return json({
+        data: [
+          { id: "bot_main", name: "Hypo", main: true, connections: { limited: false, names: [] } },
+          {
+            id: "bot_report",
+            name: "Report",
+            main: false,
+            connections: { limited: true, names: [] },
+          },
+        ],
+      })
+    }
     if (request.method === "GET") return json({ data: [] })
 
     const body = (await request
@@ -85,6 +104,7 @@ function linking(script: (flow: string, answer: string) => SignInAsk | "linked")
 
     if (call === "POST /integrations/telegram/sign-ins") {
       flow = body?.flow ?? "qr"
+      chats = (body as { chats?: boolean } | undefined)?.chats
       step =
         flow === "phone"
           ? { ...step, ask: { field: "phone", again: false } }
@@ -308,4 +328,71 @@ test("a linked Telegram offers no link again while its api_id is missing", async
   const account = within(await screen.findByLabelText("Telegram account main"))
   expect(account.queryByRole("button", { name: "Link again" })).not.toBeInTheDocument()
   expect((await telegramCard()).getByRole("button", { name: "Set up" })).toBeInTheDocument()
+})
+
+// Scenario (issue #1412): the owner links his Telegram, his own account. Before the code shows, the dialog has "Use in
+// chats" on and names Hypo, the Bot with no limit on its Connections, which then uses it when he asks it himself.
+// Left as it is, nothing of it is sent: the control plane starts it on.
+test("linking Telegram shows Use in chats on, naming the Bot that may use it", async () => {
+  const user = userEvent.setup()
+  const server = linking(() => "linked")
+  await open()
+
+  await user.click((await telegramCard()).getByRole("button", { name: "Link phone" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  expect(dialog.getByRole("switch", { name: "Use in chats" })).toBeChecked()
+  expect(
+    await dialog.findByText(
+      "Hypo may use it, only when you ask it yourself. A Bot with a limited list also needs it on that list.",
+    ),
+  ).toBeInTheDocument()
+  await user.click(dialog.getByRole("button", { name: "Show the code" }))
+  expect(await dialog.findByAltText("QR code to link Telegram")).toBeInTheDocument()
+  expect(dialog.queryByRole("switch", { name: "Use in chats" })).not.toBeInTheDocument()
+  expect(server.requests[0]).toEqual({
+    call: "POST /integrations/telegram/sign-ins",
+    body: { label: "main" },
+  })
+})
+
+// Linking a Telegram switched off again: the dialog shows the switch off, as kept, and turning it on there sends the
+// choice with the new linking.
+test("linking Telegram again shows the switch it kept and sends a change", async () => {
+  const user = userEvent.setup()
+  const now = new Date().toISOString()
+  const server = linking(
+    () => "linked",
+    telegram({
+      connections: [
+        {
+          integration: "telegram",
+          label: "main",
+          account: "+999 66 1 2345",
+          services: [],
+          sign_in_required: false,
+          chats: false,
+          cannot: [],
+          session: { state: "connected" },
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+    }),
+  )
+  await open()
+
+  const account = within(await screen.findByLabelText("Telegram account main"))
+  await user.click(account.getByRole("button", { name: "Link again" }))
+  const dialog = within(await screen.findByRole("dialog"))
+  const chats = dialog.getByRole("switch", { name: "Use in chats" })
+  expect(chats).not.toBeChecked()
+  expect(dialog.getByText("No Bot may use it until you switch it on.")).toBeInTheDocument()
+
+  await user.click(chats)
+  await user.click(dialog.getByRole("button", { name: "Show the code" }))
+  expect(await dialog.findByAltText("QR code to link Telegram")).toBeInTheDocument()
+  expect(server.requests[0]).toEqual({
+    call: "POST /integrations/telegram/sign-ins",
+    body: { label: "main", chats: true },
+  })
 })
