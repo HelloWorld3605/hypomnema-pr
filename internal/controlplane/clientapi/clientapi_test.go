@@ -100,7 +100,8 @@ func newWorldAt(t *testing.T, clock platform.Clock) *world {
 	}
 
 	return &world{
-		t: t, svc: svc, secrets: secrets, exec: exec, srv: srv, url: hs.URL, mux: mux, stop: stop, workers: map[string]*worker{}, pi: pi,
+		t: t, svc: svc, secrets: secrets, exec: exec, srv: srv, url: hs.URL, mux: mux, stop: stop,
+		workers: map[string]*worker{}, pi: pi,
 	}
 }
 

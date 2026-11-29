@@ -167,7 +167,7 @@ func (o *owner) secretsRotate(ctx context.Context, name string, args []string) e
 // read is recorded as it is through the API, by "host": this command runs on
 // the control plane host with no token.
 func (o *owner) secretsShow(ctx context.Context, name string) error {
-	opened, err := o.vault.Open(ctx, name)
+	opened, err := openOwnerSecret(ctx, o.vault, name)
 	if err != nil {
 		return err
 	}

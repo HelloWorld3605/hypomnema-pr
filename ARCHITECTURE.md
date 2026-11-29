@@ -3529,7 +3529,10 @@ flowchart LR
     - **The client**: `github.com/gotd/td` in the control plane's process, with `gotd/contrib`'s flood-wait
       middleware and a rate limit of 10 requests a second (burst 5), as gotd's `examples/userbot`. The owner's
       `api_id` and `api_hash` are the vault's generic secrets `telegram-api-id` and `telegram-api-hash`; without
-      them `Ready` answers that the `api_id` is missing and a kept account opens `disconnected`, saying so.
+      them `Ready` reports missing credentials and a kept account opens `disconnected`. The owner-only
+      `PUT /integrations/telegram/client` ([issue #1380](https://github.com/kl3inIT/hypomnema/issues/1380)) creates
+      or rotates both secrets in one vault transaction. Telegram reads both version pointers in one snapshot.
+      Both values are write-only, including on the Vault API and the host's `secrets show` command.
     - **`telegram.db`** beside the control plane's database (private): gotd's session (`tg_sessions`, keyed by the
       owner's Telegram user id), the update state (`tg_state`, `tg_channel_state`) and access hashes
       (`tg_access_hashes`) as mautrix/telegram keeps them, the people's names (`tg_users`), and the mirror
@@ -3558,8 +3561,8 @@ flowchart LR
       broadcast channel or a gigagroup is `broadcast`. A deleted account and a chat left or lost are not listed;
       their messages stay.
     - **What it lacks**: a device's service may say what is missing before it links (`messaging.Readier`); the
-      Integration then has `unready` (Telegram: the `api_id` until both secrets are in the vault), the Integrations
-      page shows it with a link to the Vault and no Link button, and a link is refused.
+      Integration then has `unready` and refuses a link. The Telegram card on the Integrations page shows **Set up**
+      until ready and **Replace credentials** thereafter. Saving continues in the device link dialog.
     - **The link**: QR first (`POST /integrations/telegram/sign-ins`), Telegram's login link (`tg://login?token=…`,
       gotd's `qrlogin`, a new one as each expires) as the `qr_code`; once the phone accepted it, an account with a
       two-step password is asked for it (`qrlogin`'s `Options.Password`, again while wrong as gotd's
@@ -3954,7 +3957,8 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   secret or a new version, which whatever uses the secret then gets; a token set is replaced with its complete
   set, as in Omnara's edit; `DELETE` is refused while something uses it. All four are owner-only by the policy table; a coordinator's token is
   refused, and nothing on a node has such an operation. The control plane's own wiring
-  (`internal/controlplane/ownersecrets.go`) stands between the API and the vault.
+  (`internal/controlplane/ownersecrets.go`) stands between the API and the vault. For Telegram's write-only
+  credentials, see "Telegram" above.
 - Each read of a value is a row of `secret_reads` (the secret's name and the token, or `host`; never the value). It
   is not in the event log, which every token reads. Nothing shows these rows yet.
 - `hypomnema secrets show <name>` on the control plane host prints a value and records the read.

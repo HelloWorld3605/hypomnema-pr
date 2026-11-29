@@ -751,9 +751,9 @@ export const waitPullRequestCi = <ThrowOnError extends boolean = true>(options: 
 });
 
 /**
- * Keep the OAuth client an Integration signs in with; only the owner
+ * Keep the OAuth or Telegram client an Integration signs in with; only the owner
  *
- * The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app.
+ * The owner creates the OAuth client at the service once. Its secret goes into the vault and is never returned. It replaces the client the Integration had. An Integration of kind app is refused: each of its Connections is given its own app. For Telegram, send the api_id as client_id and api_hash as client_secret. Both are stored together in the vault; neither is returned.
  */
 export const putIntegrationClient = <ThrowOnError extends boolean = true>(options: Options<PutIntegrationClientData, ThrowOnError>): RequestResult<PutIntegrationClientResponses, PutIntegrationClientErrors, ThrowOnError> => (options.client ?? client).put<PutIntegrationClientResponses, PutIntegrationClientErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],
@@ -1190,7 +1190,7 @@ export const putSecret = <ThrowOnError extends boolean = true>(options: Options<
 /**
  * Read one secret's value; only the owner
  *
- * The one operation that returns a secret's value. A coordinator's token is refused. Each read is recorded with the secret's name and the token, never the value.
+ * The one operation that returns a secret's value. A coordinator's token is refused. Telegram's application credentials are write-only. Each read is recorded with the secret's name and the token, never the value.
  */
 export const getSecretValue = <ThrowOnError extends boolean = true>(options: Options<GetSecretValueData, ThrowOnError>): RequestResult<GetSecretValueResponses, GetSecretValueErrors, ThrowOnError> => (options.client ?? client).get<GetSecretValueResponses, GetSecretValueErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

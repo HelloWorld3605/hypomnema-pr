@@ -19,9 +19,25 @@ import (
 )
 
 func TestTelegramClientSetup(t *testing.T) {
+	const fakeID, fakeHash = "12345678", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const nextID, nextHash = "87654321", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	checkRedacted := func(body []byte) {
+		t.Helper()
+
+		for _, value := range []string{fakeID, fakeHash, nextID, nextHash, "fake-invalid-hash"} {
+			assert.NotContains(t, string(body), value)
+		}
+	}
+
+	var logs bytes.Buffer
+	// Read logs after newWorld has closed the HTTP server and its handlers.
+	t.Cleanup(func() {
+		assert.Contains(t, logs.String(), "test refused the hash write")
+		checkRedacted(logs.Bytes())
+	})
+
 	w := newWorld(t)
 	ctx := t.Context()
-	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w.srv.logger = logger
 	device, err := telegram.Open(ctx, filepath.Join(t.TempDir(), "telegram.db"), w.secrets, logger)
@@ -32,15 +48,6 @@ func TestTelegramClientSetup(t *testing.T) {
 	owner, _ := w.token("owner", bearertoken.Owner)
 	coordinator, _ := w.token("coordinator", bearertoken.Coordinator)
 
-	const fakeID, fakeHash = "12345678", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	const nextID, nextHash = "87654321", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	checkRedacted := func(body []byte) {
-		t.Helper()
-
-		for _, value := range []string{fakeID, fakeHash, nextID, nextHash, "fake-invalid-hash"} {
-			assert.NotContains(t, string(body), value)
-		}
-	}
 	put := func(client *openapi.ClientWithResponses, id, hash string, status int) {
 		t.Helper()
 
@@ -81,9 +88,10 @@ func TestTelegramClientSetup(t *testing.T) {
 
 	// SQLite rejects the second secret's write. This exercises the production transaction
 	// during both first setup and replacement, without calling Telegram.
-	w.exec(`CREATE TRIGGER refuse_hash BEFORE INSERT ON secret_versions
+	const refuseHash = `CREATE TRIGGER refuse_hash BEFORE INSERT ON secret_versions
 		WHEN (SELECT name FROM secrets WHERE id = NEW.secret_id) = 'telegram-api-hash'
-		BEGIN SELECT RAISE(ABORT, 'test refused the hash write'); END`)
+		BEGIN SELECT RAISE(ABORT, 'test refused the hash write'); END`
+	w.exec(refuseHash)
 	put(owner, fakeID, fakeHash, http.StatusInternalServerError)
 	_, err = w.secrets.Get(ctx, telegram.APIIDSecret)
 	require.ErrorIs(t, err, vault.ErrNotFound)
@@ -95,9 +103,7 @@ func TestTelegramClientSetup(t *testing.T) {
 	value(telegram.APIHashSecret, fakeHash, 1)
 	ready(true)
 
-	w.exec(`CREATE TRIGGER refuse_hash BEFORE INSERT ON secret_versions
-		WHEN (SELECT name FROM secrets WHERE id = NEW.secret_id) = 'telegram-api-hash'
-		BEGIN SELECT RAISE(ABORT, 'test refused the hash write'); END`)
+	w.exec(refuseHash)
 	put(owner, nextID, nextHash, http.StatusInternalServerError)
 	value(telegram.APIIDSecret, fakeID, 1)
 	value(telegram.APIHashSecret, fakeHash, 1)
@@ -113,6 +119,4 @@ func TestTelegramClientSetup(t *testing.T) {
 	put(owner, nextID, nextHash, http.StatusOK)
 	value(telegram.APIIDSecret, nextID, 3)
 	value(telegram.APIHashSecret, nextHash, 3)
-	assert.Contains(t, logs.String(), "test refused the hash write")
-	checkRedacted(logs.Bytes())
 }

@@ -77,6 +77,26 @@ func (s *Service) WithDevices(integration string, svc messaging.Service) *Servic
 	return s
 }
 
+// setDeviceClient delegates to the device that owns the credentials and knows how to validate them.
+func (s *Service) setDeviceClient(ctx context.Context, d Definition, id, secret string) error {
+	s.mu.Lock()
+	device := s.devices[d.ID]
+	s.mu.Unlock()
+
+	client, ok := device.(interface {
+		SetClient(context.Context, string, string) error
+	})
+	if !ok {
+		return fmt.Errorf("%w: this control plane does not set up %s accounts", orchestration.ErrUnavailable, d.Name)
+	}
+
+	if err := client.SetClient(ctx, id, secret); err != nil {
+		return vaultError(err)
+	}
+
+	return nil
+}
+
 func deviceKey(integration, label string) string { return integration + ":" + label }
 
 // beginLink starts linking an account under a label and answers its first code. A label that has an account is
