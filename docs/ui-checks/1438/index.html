@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Issue #1438: use an account again whose quota came back</title>
+<style>body{font-family:sans-serif;margin:2rem}figure{display:inline-block;margin:0 1rem 2rem 0;vertical-align:top}img{max-height:640px;border:1px solid #ccc}</style>
+<h1>Issue #1438: "Use again now" on an account resting on a used-up limit</h1>
+<p>Made-up accounts from web/tests/models.spec.ts, against a fake API.</p>
+<h2>The action, shown only during a usage_limit rest</h2>
+<figure><img src="models-use-again-desktop.png"><figcaption>desktop</figcaption></figure>
+<figure><img src="models-use-again-phone.png"><figcaption>phone</figcaption></figure>
+<h2>The fresh reading still has a window used up: nothing changes, and the row says why</h2>
+<figure><img src="models-use-again-refused-desktop.png"><figcaption>desktop</figcaption></figure>
+<figure><img src="models-use-again-refused-phone.png"><figcaption>phone</figcaption></figure>
+<h2>The quota is back: the account is in use again</h2>
+<figure><img src="models-use-again-done-desktop.png"><figcaption>desktop</figcaption></figure>
+<figure><img src="models-use-again-done-phone.png"><figcaption>phone</figcaption></figure>

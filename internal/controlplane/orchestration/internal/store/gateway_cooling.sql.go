@@ -9,6 +9,35 @@ import (
 	"context"
 )
 
+const deleteGatewayModelCoolingUntil = `-- name: DeleteGatewayModelCoolingUntil :execrows
+DELETE FROM gateway_model_cooling WHERE route = ?1 AND model = ?2 AND resets_at = ?3
+`
+
+type DeleteGatewayModelCoolingUntilParams struct {
+	Route    string
+	Model    string
+	ResetsAt int64
+}
+
+func (q *Queries) DeleteGatewayModelCoolingUntil(ctx context.Context, arg DeleteGatewayModelCoolingUntilParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteGatewayModelCoolingUntil, arg.Route, arg.Model, arg.ResetsAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const gatewayModelExists = `-- name: GatewayModelExists :one
+SELECT count(*) FROM gateway_models WHERE name = ?1
+`
+
+func (q *Queries) GatewayModelExists(ctx context.Context, name string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, gatewayModelExists, name)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getGatewayModelCooling = `-- name: GetGatewayModelCooling :one
 SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE route = ?1 AND model = ?2
 `
@@ -49,6 +78,72 @@ func (q *Queries) ListGatewayModelCooling(ctx context.Context, now int64) ([]Gat
 			&i.ObservedAt,
 			&i.ResetsAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGatewayModelCoolingUntil = `-- name: ListGatewayModelCoolingUntil :many
+SELECT route, model, observed_at, resets_at FROM gateway_model_cooling WHERE resets_at = ?1 ORDER BY route, model
+`
+
+func (q *Queries) ListGatewayModelCoolingUntil(ctx context.Context, resetsAt int64) ([]GatewayModelCooling, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayModelCoolingUntil, resetsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GatewayModelCooling{}
+	for rows.Next() {
+		var i GatewayModelCooling
+		if err := rows.Scan(
+			&i.Route,
+			&i.Model,
+			&i.ObservedAt,
+			&i.ResetsAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGatewayModelTargetKinds = `-- name: ListGatewayModelTargetKinds :many
+SELECT t.upstream_model, p.kind FROM gateway_model_targets t JOIN providers p ON p.name = t.provider
+WHERE t.model = ?1 ORDER BY t.position
+`
+
+type ListGatewayModelTargetKindsRow struct {
+	UpstreamModel string
+	Kind          string
+}
+
+// The targets of a model of the gateway's own table, with the kind of each one's provider.
+func (q *Queries) ListGatewayModelTargetKinds(ctx context.Context, model string) ([]ListGatewayModelTargetKindsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayModelTargetKinds, model)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListGatewayModelTargetKindsRow{}
+	for rows.Next() {
+		var i ListGatewayModelTargetKindsRow
+		if err := rows.Scan(&i.UpstreamModel, &i.Kind); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

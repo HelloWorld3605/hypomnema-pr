@@ -2423,6 +2423,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountLimits" }
         default: { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/limits/back:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: EndAccountUsageLimit
+      summary: Use an account again now that rests on a used-up limit whose quota came back; only the owner
+      description: >-
+        For a quota that came back another way than a reset used here, such as
+        one used on the vendor's site (issue #1438). The account's limits are
+        read again first, and it is put back in use only when that reading is
+        made now, has windows and every window has quota left; the gateway's
+        and the Tasks' waits that its rest caused end with it. No reset is
+        used. An account that does not rest on a used-up limit, whose reading
+        does not show its quota back, that met a limit again meanwhile, or
+        whose vendor does not say its limits is 409, with why.
+      responses:
+        "200":
+          description: The account, in use again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/models:
     get:
       operationId: ListGatewayModels
