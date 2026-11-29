@@ -57,7 +57,8 @@ const (
 // topics, where last30days defaults to en,es,pt and Agent-Reach to zh-Hans,zh,en).
 const youtubeLangs = "vi-orig,en-orig,vi,en"
 
-// runYtDlp is the yt-dlp on the control plane's PATH.
+// runYtDlp is the yt-dlp on PATH, for tests and live checks; the control plane gives its own pinned one (ytdlp.Installer,
+// Endpoints.YtDlp).
 func runYtDlp(ctx context.Context, args ...string) ([]byte, string, error) {
 	path, err := exec.LookPath("yt-dlp")
 	if err != nil {
@@ -75,7 +76,8 @@ func runYtDlp(ctx context.Context, args ...string) ([]byte, string, error) {
 
 // ytFailure is a failed yt-dlp run as a code: a bot check is a refusal (Agent-Reach youtube._run_ytdlp,
 // PLATFORM_BLOCKED), a 429 a rate limit, a sign-in wall for an age-gated video a sign-in, a missing video not found,
-// a timeout a timeout, yt-dlp missing broken (last30days classify_run_failure).
+// a timeout a timeout (last30days classify_run_failure); yt-dlp missing is a setup the control plane owes, with why
+// (last30days' ytdlp_missing, prescriptions.py:278-282; issue #1374).
 func ytFailure(ctx context.Context, stderr string, err error) *SourceError {
 	return ytFailureAt(ctx, "YouTube", stderr, err)
 }
@@ -87,7 +89,7 @@ func ytFailureAt(ctx context.Context, site, stderr string, err error) *SourceErr
 
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
-		return Fail(CodeBroken, "yt-dlp is not installed on the control plane")
+		return Fail(CodeNeedSetup, "yt-dlp is missing on the control plane: %s", oneLine(err.Error()))
 	case ctx.Err() != nil:
 		return Fail(CodeTimeout, "yt-dlp did not finish in time")
 	case strings.Contains(text, "not a bot"):

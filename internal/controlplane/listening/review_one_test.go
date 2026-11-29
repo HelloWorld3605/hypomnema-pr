@@ -30,6 +30,8 @@ func TestReviewOneAppStoreReviewsKeepTheirOwnIdentity(t *testing.T) {
 			jsonAnswer(w, map[string]any{"results": []map[string]any{{"trackId": 42, "trackName": "VETC"}}})
 		case strings.Contains(r.URL.Path, "/page=1/"):
 			http.NotFound(w, r)
+		case strings.HasSuffix(r.URL.Path, "/xml"):
+			emptyAppStoreXML(w)
 		case strings.Contains(r.URL.Path, "/id=42/sortby=mostrecent/"):
 			entry := func(id, body string) map[string]any {
 				e := appStoreEntry(id, "user-"+id, "Tiêu đề "+id, body, "2", "2026-11-26T10:00:00-07:00")

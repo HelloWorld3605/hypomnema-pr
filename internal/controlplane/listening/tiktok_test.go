@@ -532,8 +532,8 @@ func TestTikTokWithoutYtDlpTheWebSearchCardsServe(t *testing.T) {
 	cov := coverageOf(t, a, listening.SourceTikTok)
 	require.Len(t, cov.Streams[0].Tried, 3)
 	assert.Equal(t, string(listening.CodeNeedLogin), cov.Streams[0].Tried[0].Result, "no account is signed in")
-	assert.Equal(t, string(listening.CodeBroken), cov.Streams[0].Tried[1].Result)
-	assert.Contains(t, cov.Streams[0].Tried[1].Detail, "yt-dlp is not installed")
+	assert.Equal(t, string(listening.CodeNeedSetup), cov.Streams[0].Tried[1].Result)
+	assert.Contains(t, cov.Streams[0].Tried[1].Detail, "yt-dlp is missing on the control plane")
 	assert.Equal(t, listening.BackendSiteSearch, cov.Streams[0].ServedBy)
 	assert.Equal(t, []string{"site:tiktok.com VETC", "site:tiktok.com VETC"}, rig.webAsks)
 

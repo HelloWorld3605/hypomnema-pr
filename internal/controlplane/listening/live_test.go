@@ -11,8 +11,22 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
+	ytdlpinstall "github.com/kl3inIT/hypomnema/internal/controlplane/listening/ytdlp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
+
+// liveYtDlp is the pinned yt-dlp and Deno the control plane installs and runs (issue #1374), installed into
+// HYPOMNEMA_YTDLP_DIR when set, so a second run does not fetch them again, else into a temporary folder.
+func liveYtDlp(t *testing.T) listening.Command {
+	t.Helper()
+
+	dir := os.Getenv("HYPOMNEMA_YTDLP_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+
+	return ytdlpinstall.New(ytdlpinstall.Config{Dir: dir}).Run
+}
 
 // TestLiveRedditAndWeb reads the real Reddit, Arctic Shift and the web search's keyless providers, and logs what each
 // backend answered. It never runs in CI: set HYPOMNEMA_LISTENING_LIVE=1 (issue #1287, the pull request's
@@ -82,8 +96,9 @@ func TestLiveSourcesTest(t *testing.T) {
 	}
 
 	web := websearch.New(websearch.Config{})
-	s := listening.New(listening.Config{DB: migrated(t), Platforms: listening.Sources(listening.Endpoints{},
-		&http.Client{Timeout: 20 * time.Second})})
+	s := listening.New(listening.Config{DB: migrated(t), Platforms: listening.Sources(listening.Endpoints{
+		YtDlp: liveYtDlp(t),
+	}, &http.Client{Timeout: 20 * time.Second})})
 	search := func(ctx context.Context, query string, limit int) (websearch.Answer, error) {
 		return web.Search(ctx, query, limit, "")
 	}
@@ -120,14 +135,15 @@ func TestLiveSourcesTest(t *testing.T) {
 
 // TestLiveEverySource is every source's live test (issue #1289: "it has a daily live test"; Agent-Reach `check` runs
 // each action's live_test): each source reads its LiveQuery from the real site, and one not read fails. It never runs
-// in CI: set HYPOMNEMA_LISTENING_LIVE=1; YouTube needs yt-dlp on PATH. One source at a time, as a daily check would.
+// in CI: set HYPOMNEMA_LISTENING_LIVE=1; YouTube installs the control plane's pinned yt-dlp (issue #1374). One
+// source at a time, as a daily check would.
 func TestLiveEverySource(t *testing.T) {
 	if os.Getenv("HYPOMNEMA_LISTENING_LIVE") == "" {
 		t.Skip("live check: set HYPOMNEMA_LISTENING_LIVE=1 to read the real sources")
 	}
 
 	web := websearch.New(websearch.Config{})
-	platforms := listening.Sources(listening.Endpoints{}, &http.Client{Timeout: 60 * time.Second})
+	platforms := listening.Sources(listening.Endpoints{YtDlp: liveYtDlp(t)}, &http.Client{Timeout: 60 * time.Second})
 	s := listening.New(listening.Config{Platforms: platforms})
 	search := func(ctx context.Context, query string, limit int) (websearch.Answer, error) {
 		return web.Search(ctx, query, limit, "")

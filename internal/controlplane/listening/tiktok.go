@@ -772,7 +772,7 @@ func tiktokYtDlpBackend(run Command) Backend {
 
 				// yt-dlp missing, or TikTok refusing this network: nothing else is read (last30days enrich_urls
 				// skips the whole read without yt-dlp, shortform_oss.py:603-605).
-				if f.Code == CodeBroken && strings.Contains(f.Detail, "not installed") {
+				if f.Code == CodeNeedSetup {
 					return Result{}, f
 				}
 

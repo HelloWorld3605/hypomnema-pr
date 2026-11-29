@@ -187,7 +187,7 @@ func TestTheAppStoreFeedIsAskedAsXMLThenJSON(t *testing.T) {
 				`<link rel="related" href="https://itunes.apple.com/vn/review?id=959841449&amp;type=Purple%20Software"/>` +
 				`<content type="html">&lt;table&gt;</content></entry></feed>`))
 		case strings.HasSuffix(r.URL.Path, "/xml"):
-			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>`))
+			emptyAppStoreXML(w)
 		default:
 			jsonAnswer(w, map[string]any{"feed": map[string]any{}})
 		}
@@ -218,4 +218,9 @@ func TestTheAppStoreFeedIsAskedAsXMLThenJSON(t *testing.T) {
 	assert.Equal(t, "https://itunes.apple.com/vn/review?id=959841449&type=Purple%20Software&reviewId=14844156779", it.URL)
 	require.NotNil(t, it.PublishedAt)
 	assert.Equal(t, time.Date(2026, 11, 27, 6, 24, 56, 0, time.UTC), *it.PublishedAt)
+}
+
+// emptyAppStoreXML is the feed's XML form with no review, as Apple answers a spelling it serves empty.
+func emptyAppStoreXML(w http.ResponseWriter) {
+	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"></feed>`))
 }
