@@ -3216,6 +3216,36 @@ func (e GetSupersetChartDataParamsFormat) Valid() bool {
 	}
 }
 
+// Defines values for PutChatBackgroundJSONBodyId.
+const (
+	PutChatBackgroundJSONBodyIdMistyLake    PutChatBackgroundJSONBodyId = "misty-lake"
+	PutChatBackgroundJSONBodyIdMoonlitHills PutChatBackgroundJSONBodyId = "moonlit-hills"
+	PutChatBackgroundJSONBodyIdNone         PutChatBackgroundJSONBodyId = "none"
+	PutChatBackgroundJSONBodyIdPineForest   PutChatBackgroundJSONBodyId = "pine-forest"
+	PutChatBackgroundJSONBodyIdQuietCoast   PutChatBackgroundJSONBodyId = "quiet-coast"
+	PutChatBackgroundJSONBodyIdSandDunes    PutChatBackgroundJSONBodyId = "sand-dunes"
+)
+
+// Valid indicates whether the value is a known member of the PutChatBackgroundJSONBodyId enum.
+func (e PutChatBackgroundJSONBodyId) Valid() bool {
+	switch e {
+	case PutChatBackgroundJSONBodyIdMistyLake:
+		return true
+	case PutChatBackgroundJSONBodyIdMoonlitHills:
+		return true
+	case PutChatBackgroundJSONBodyIdNone:
+		return true
+	case PutChatBackgroundJSONBodyIdPineForest:
+		return true
+	case PutChatBackgroundJSONBodyIdQuietCoast:
+		return true
+	case PutChatBackgroundJSONBodyIdSandDunes:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMeetingActionsParamsState.
 const (
 	ListMeetingActionsParamsStateAll  ListMeetingActionsParamsState = "all"
@@ -4213,6 +4243,12 @@ type ChatAttachment struct {
 
 	// Type Its media type, when the browser named one.
 	Type *string `json:"type,omitempty"`
+}
+
+// ChatBackground defines model for ChatBackground.
+type ChatBackground struct {
+	// Id A bundled background ID or none. Clients show the plain surface for unrecognized IDs.
+	Id string `json:"id"`
 }
 
 // ChatChange A change of the model and effort a chat runs with; a field left out stays as it is.
@@ -9929,6 +9965,14 @@ type ListMessagingMessagesParams struct {
 	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// PutChatBackgroundJSONBody defines parameters for PutChatBackground.
+type PutChatBackgroundJSONBody struct {
+	Id PutChatBackgroundJSONBodyId `json:"id"`
+}
+
+// PutChatBackgroundJSONBodyId defines parameters for PutChatBackground.
+type PutChatBackgroundJSONBodyId string
+
 // ListMeetingActionsParams defines parameters for ListMeetingActions.
 type ListMeetingActionsParams struct {
 	// Who Only this person's, by the name shown.
@@ -10456,6 +10500,9 @@ type CompleteIntegrationSignInJSONRequestBody = SignInCallback
 
 // AnswerIntegrationSignInJSONRequestBody defines body for AnswerIntegrationSignIn for application/json ContentType.
 type AnswerIntegrationSignInJSONRequestBody = SignInAnswer
+
+// PutChatBackgroundJSONRequestBody defines body for PutChatBackground for application/json ContentType.
+type PutChatBackgroundJSONRequestBody PutChatBackgroundJSONBody
 
 // SetMeetingSettingsJSONRequestBody defines body for SetMeetingSettings for application/json ContentType.
 type SetMeetingSettingsJSONRequestBody = MeetingSettingsUpdate
@@ -13000,6 +13047,31 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetChatBackground Read the signed-in user's chat background
+	//
+	// Requires a web session. New users have the ID none.
+	//
+	// Corresponds with GET /me/chat-background (the `GetChatBackground` operationId).
+	GetChatBackground(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutChatBackgroundWithBody Choose the signed-in user's chat background
+	//
+	// Requires a web session. The choice applies to all sessions of this user.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+	PutChatBackgroundWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutChatBackground Choose the signed-in user's chat background
+	//
+	// Requires a web session. The choice applies to all sessions of this user.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+	PutChatBackground(ctx context.Context, body PutChatBackgroundJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	//
@@ -19165,6 +19237,61 @@ func (c *Client) ListMachineProviders(ctx context.Context, reqEditors ...Request
 // Corresponds with GET /me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetChatBackground Read the signed-in user's chat background
+//
+// Requires a web session. New users have the ID none.
+//
+// Corresponds with GET /me/chat-background (the `GetChatBackground` operationId).
+func (c *Client) GetChatBackground(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetChatBackgroundRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutChatBackgroundWithBody Choose the signed-in user's chat background
+//
+// Requires a web session. The choice applies to all sessions of this user.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+func (c *Client) PutChatBackgroundWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutChatBackgroundRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutChatBackground Choose the signed-in user's chat background
+//
+// Requires a web session. The choice applies to all sessions of this user.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+func (c *Client) PutChatBackground(ctx context.Context, body PutChatBackgroundJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutChatBackgroundRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31554,6 +31681,73 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetChatBackgroundRequest constructs an http.Request for the GetChatBackground method
+func NewGetChatBackgroundRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/chat-background")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutChatBackgroundRequest calls the generic PutChatBackground builder with application/json body
+func NewPutChatBackgroundRequest(server string, body PutChatBackgroundJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutChatBackgroundRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewPutChatBackgroundRequestWithBody constructs an http.Request for the PutChatBackground method, with any body, and a specified content type
+func NewPutChatBackgroundRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/me/chat-background")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListMeetingActionsRequest constructs an http.Request for the ListMeetingActions method
 func NewListMeetingActionsRequest(server string, params *ListMeetingActionsParams) (*http.Request, error) {
 	var err error
@@ -39826,6 +40020,33 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// GetChatBackgroundWithResponse Read the signed-in user's chat background
+	//
+	// Requires a web session. New users have the ID none.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /me/chat-background (the `GetChatBackground` operationId).
+	GetChatBackgroundWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetChatBackgroundResponse, error)
+
+	// PutChatBackgroundWithBodyWithResponse Choose the signed-in user's chat background
+	//
+	// Requires a web session. The choice applies to all sessions of this user.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+	PutChatBackgroundWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutChatBackgroundResponse, error)
+
+	// PutChatBackgroundWithResponse Choose the signed-in user's chat background
+	//
+	// Requires a web session. The choice applies to all sessions of this user.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+	PutChatBackgroundWithResponse(ctx context.Context, body PutChatBackgroundJSONRequestBody, reqEditors ...RequestEditorFn) (*PutChatBackgroundResponse, error)
 
 	// ListMeetingActionsWithResponse The actions of every meeting, the newest meeting first
 	//
@@ -50440,6 +50661,102 @@ func (r GetMeResponse) ContentType() string {
 	return ""
 }
 
+type GetChatBackgroundResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChatBackground
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetChatBackgroundResponse) GetJSON200() *ChatBackground {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetChatBackgroundResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetChatBackgroundResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetChatBackgroundResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetChatBackgroundResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetChatBackgroundResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutChatBackgroundResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ChatBackground
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutChatBackgroundResponse) GetJSON200() *ChatBackground {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PutChatBackgroundResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutChatBackgroundResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutChatBackgroundResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutChatBackgroundResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutChatBackgroundResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListMeetingActionsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -60823,6 +61140,51 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 	return ParseGetMeResponse(rsp)
 }
 
+// GetChatBackgroundWithResponse Read the signed-in user's chat background
+//
+// Requires a web session. New users have the ID none.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /me/chat-background (the `GetChatBackground` operationId).
+func (c *ClientWithResponses) GetChatBackgroundWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetChatBackgroundResponse, error) {
+	rsp, err := c.GetChatBackground(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetChatBackgroundResponse(rsp)
+}
+
+// PutChatBackgroundWithBodyWithResponse Choose the signed-in user's chat background
+//
+// Requires a web session. The choice applies to all sessions of this user.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+func (c *ClientWithResponses) PutChatBackgroundWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutChatBackgroundResponse, error) {
+	rsp, err := c.PutChatBackgroundWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutChatBackgroundResponse(rsp)
+}
+
+// PutChatBackgroundWithResponse Choose the signed-in user's chat background
+//
+// Requires a web session. The choice applies to all sessions of this user.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /me/chat-background (the `PutChatBackground` operationId).
+func (c *ClientWithResponses) PutChatBackgroundWithResponse(ctx context.Context, body PutChatBackgroundJSONRequestBody, reqEditors ...RequestEditorFn) (*PutChatBackgroundResponse, error) {
+	rsp, err := c.PutChatBackground(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutChatBackgroundResponse(rsp)
+}
+
 // ListMeetingActionsWithResponse The actions of every meeting, the newest meeting first
 //
 // Returns a wrapper object for the known response body format(s).
@@ -69638,6 +70000,72 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	return response, nil
 }
 
+// ParseGetChatBackgroundResponse parses an HTTP response from a GetChatBackgroundWithResponse call
+func ParseGetChatBackgroundResponse(rsp *http.Response) (*GetChatBackgroundResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetChatBackgroundResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ChatBackground
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePutChatBackgroundResponse parses an HTTP response from a PutChatBackgroundWithResponse call
+func ParsePutChatBackgroundResponse(rsp *http.Response) (*PutChatBackgroundResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutChatBackgroundResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ChatBackground
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListMeetingActionsResponse parses an HTTP response from a ListMeetingActionsWithResponse call
 func ParseListMeetingActionsResponse(rsp *http.Response) (*ListMeetingActionsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -74609,6 +75037,12 @@ type ServerInterface interface {
 	// GetMe The token making the request
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// GetChatBackground Read the signed-in user's chat background
+	// (GET /me/chat-background)
+	GetChatBackground(w http.ResponseWriter, r *http.Request)
+	// PutChatBackground Choose the signed-in user's chat background
+	// (PUT /me/chat-background)
+	PutChatBackground(w http.ResponseWriter, r *http.Request)
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(w http.ResponseWriter, r *http.Request, params ListMeetingActionsParams)
@@ -81341,6 +81775,34 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// GetChatBackground operation middleware
+func (siw *ServerInterfaceWrapper) GetChatBackground(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetChatBackground(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutChatBackground operation middleware
+func (siw *ServerInterfaceWrapper) PutChatBackground(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutChatBackground(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListMeetingActions operation middleware
 func (siw *ServerInterfaceWrapper) ListMeetingActions(w http.ResponseWriter, r *http.Request) {
 
@@ -85525,6 +85987,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me", wrapper.GetMe)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/chat-background", wrapper.GetChatBackground)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/me/chat-background", wrapper.PutChatBackground)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/session", wrapper.DeleteSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/session", wrapper.CreateSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/runs", wrapper.ListRuns)
@@ -93640,6 +94104,83 @@ func (response GetMedefaultJSONResponse) VisitGetMeResponse(w http.ResponseWrite
 	return err
 }
 
+type GetChatBackgroundRequestObject struct {
+}
+
+type GetChatBackgroundResponseObject interface {
+	VisitGetChatBackgroundResponse(w http.ResponseWriter) error
+}
+
+type GetChatBackground200JSONResponse ChatBackground
+
+func (response GetChatBackground200JSONResponse) VisitGetChatBackgroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChatBackgrounddefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetChatBackgrounddefaultJSONResponse) VisitGetChatBackgroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutChatBackgroundRequestObject struct {
+	Body *PutChatBackgroundJSONRequestBody
+}
+
+type PutChatBackgroundResponseObject interface {
+	VisitPutChatBackgroundResponse(w http.ResponseWriter) error
+}
+
+type PutChatBackground200JSONResponse ChatBackground
+
+func (response PutChatBackground200JSONResponse) VisitPutChatBackgroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutChatBackgrounddefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response PutChatBackgrounddefaultJSONResponse) VisitPutChatBackgroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMeetingActionsRequestObject struct {
 	Params ListMeetingActionsParams
 }
@@ -99613,6 +100154,12 @@ type StrictServerInterface interface {
 	// GetMe The token making the request
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// GetChatBackground Read the signed-in user's chat background
+	// (GET /me/chat-background)
+	GetChatBackground(ctx context.Context, request GetChatBackgroundRequestObject) (GetChatBackgroundResponseObject, error)
+	// PutChatBackground Choose the signed-in user's chat background
+	// (PUT /me/chat-background)
+	PutChatBackground(ctx context.Context, request PutChatBackgroundRequestObject) (PutChatBackgroundResponseObject, error)
 	// ListMeetingActions The actions of every meeting, the newest meeting first
 	// (GET /meeting-actions)
 	ListMeetingActions(ctx context.Context, request ListMeetingActionsRequestObject) (ListMeetingActionsResponseObject, error)
@@ -105704,6 +106251,61 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetChatBackground operation middleware
+func (sh *strictHandler) GetChatBackground(w http.ResponseWriter, r *http.Request) {
+	var request GetChatBackgroundRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetChatBackground(ctx, request.(GetChatBackgroundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetChatBackground")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetChatBackgroundResponseObject); ok {
+		if err := validResponse.VisitGetChatBackgroundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutChatBackground operation middleware
+func (sh *strictHandler) PutChatBackground(w http.ResponseWriter, r *http.Request) {
+	var request PutChatBackgroundRequestObject
+
+	var body PutChatBackgroundJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutChatBackground(ctx, request.(PutChatBackgroundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutChatBackground")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutChatBackgroundResponseObject); ok {
+		if err := validResponse.VisitPutChatBackgroundResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

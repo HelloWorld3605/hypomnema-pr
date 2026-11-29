@@ -222,7 +222,7 @@ function Notice({ message }: { message: ChatMessage }) {
       )}
     >
       <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-      <span className="flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
+      <span className="chat-plain-surface flex min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full px-2 py-1">
         <Icon className="size-3 shrink-0" />
         <span className="font-medium">{label}</span>
         {detail && <span className="max-w-80 truncate opacity-70">·&nbsp;{detail}</span>}
@@ -406,7 +406,11 @@ function ToolRow({ step }: { step: Extract<Step, { kind: "tool" }> }) {
 
   const label = (
     <span
-      className={cn("block truncate", !r && "live-tool-shine", failedCall && "text-destructive")}
+      className={cn(
+        "block truncate",
+        !r && "live-tool-shine",
+        failedCall && "chat-plain-surface text-destructive",
+      )}
     >
       {verb && (
         <span className={cn("font-medium", !failedCall && "text-foreground/80")}>{verb}</span>
@@ -492,7 +496,7 @@ function ToolDetail({
         aria-label="Output"
         className={cn(
           "max-h-64 cursor-text overflow-auto font-mono text-2xs leading-relaxed break-words whitespace-pre-wrap select-text",
-          error ? "text-destructive" : "text-secondary-label",
+          error ? "chat-plain-surface text-destructive" : "text-secondary-label",
         )}
       >
         {shown.text || "(no output)"}
@@ -503,7 +507,7 @@ function ToolDetail({
         <button
           type="button"
           onClick={() => setAll(true)}
-          className="self-start text-xs font-medium text-primary hover:underline"
+          className="chat-plain-surface self-start text-xs font-medium text-primary hover:underline"
         >
           Show all ({(output ?? "").length.toLocaleString("en")} characters)
         </button>

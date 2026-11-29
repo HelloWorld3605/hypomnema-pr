@@ -18,6 +18,13 @@ export type Credentials = {
   password: string;
 };
 
+export type ChatBackground = {
+  /**
+   * A bundled background ID or none. Clients show the plain surface for unrecognized IDs.
+   */
+  id: string;
+};
+
 export type Me = {
   id: string;
   name: string;
@@ -6660,6 +6667,58 @@ export type GetMeResponses = {
 };
 
 export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
+
+export type GetChatBackgroundData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/me/chat-background';
+};
+
+export type GetChatBackgroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetChatBackgroundError = GetChatBackgroundErrors[keyof GetChatBackgroundErrors];
+
+export type GetChatBackgroundResponses = {
+  /**
+   * The saved choice.
+   */
+  200: ChatBackground;
+};
+
+export type GetChatBackgroundResponse = GetChatBackgroundResponses[keyof GetChatBackgroundResponses];
+
+export type PutChatBackgroundData = {
+  body: {
+    id: 'none' | 'misty-lake' | 'pine-forest' | 'sand-dunes' | 'quiet-coast' | 'moonlit-hills';
+  };
+  path?: never;
+  query?: never;
+  url: '/me/chat-background';
+};
+
+export type PutChatBackgroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type PutChatBackgroundError = PutChatBackgroundErrors[keyof PutChatBackgroundErrors];
+
+export type PutChatBackgroundResponses = {
+  /**
+   * The saved choice.
+   */
+  200: ChatBackground;
+};
+
+export type PutChatBackgroundResponse = PutChatBackgroundResponses[keyof PutChatBackgroundResponses];
 
 export type DeleteSessionData = {
   body?: never;

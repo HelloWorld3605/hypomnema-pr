@@ -44,6 +44,8 @@ type policy struct {
 
 var policies = map[string]policy{
 	"GetMe":                      {},
+	"GetChatBackground":          {scope: scopeOwner},
+	"PutChatBackground":          {scope: scopeOwner},
 	"GetGitHubApp":               {scope: scopeOwner},
 	"SyncGitHubAppInstallations": {scope: scopeOwner},
 	"TestGitHubAppDelivery":      {scope: scopeOwner},

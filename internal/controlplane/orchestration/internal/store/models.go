@@ -1351,11 +1351,12 @@ type TodoGithubCall struct {
 }
 
 type User struct {
-	ID           string
-	Name         string
-	PasswordHash string
-	CreatedAt    int64
-	UpdatedAt    int64
+	ID             string
+	Name           string
+	PasswordHash   string
+	CreatedAt      int64
+	UpdatedAt      int64
+	ChatBackground string
 }
 
 type Video struct {
