@@ -2326,6 +2326,9 @@ async function drawLongChat(page: Page) {
       }),
   )
   await expect(page.getByRole("table")).toBeInViewport()
+  // Streamdown's fallback renders whole lines while Shiki loads. Wait for the
+  // standalone keyword so the contrast check measures the highlighted tokens.
+  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible()
   await expect(commentToken(page)).toBeInViewport()
   await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
 }
@@ -2432,7 +2435,8 @@ for (const mode of ["light", "dark"] as const) {
     for (const [id, contrast] of Object.entries(results)) {
       expect(Object.keys(contrast).sort()).toEqual([...classes].sort())
       for (const kind of classes) {
-        const minimum = kind === "link" ? 4.5 : Math.min(4.5, baseline[kind]!)
+        const minimum =
+          kind === "link" || kind === "code comment" ? 4.5 : Math.min(4.5, baseline[kind]!)
         expect
           .soft(contrast[kind]!, `${id} ${kind} (None: ${baseline[kind]})`)
           .toBeGreaterThanOrEqual(minimum - 0.000001)
