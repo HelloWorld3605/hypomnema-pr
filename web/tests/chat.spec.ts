@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises"
 
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 
 import { openMenu } from "./menu.js"
 import { pasteImage } from "./paste-image.js"
@@ -2432,6 +2432,18 @@ async function renderedChatContrast(page: Page, targets: string) {
   return { contrast, colors: Object.fromEntries(samples.map(({ kind, color }) => [kind, color])) }
 }
 
+async function statusContrast(page: Page, label: Locator) {
+  await label.scrollIntoViewIfNeeded()
+  await label.evaluate((element) => element.setAttribute("data-status-sample", ""))
+  try {
+    const sampled = await renderedChatContrast(page, '[["status", "[data-status-sample]", null]]')
+    expect(sampled.contrast.status).toBeDefined()
+    return sampled.contrast.status!
+  } finally {
+    await label.evaluate((element) => element.removeAttribute("data-status-sample"))
+  }
+}
+
 for (const mode of ["light", "dark"] as const) {
   test(`chat background preserves status text contrast in ${mode}`, async ({ page }) => {
     await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
@@ -2478,28 +2490,67 @@ for (const mode of ["light", "dark"] as const) {
       ["failed", dock.getByText("Failed", { exact: true })],
       ["queued", dock.getByText("Queued", { exact: true })],
     ] as const) {
-      await label.scrollIntoViewIfNeeded()
-      await label.evaluate((element) => element.setAttribute("data-status-sample", ""))
-      const sampled = await renderedChatContrast(
+      contrast[name] = await statusContrast(page, label)
+    }
+    if (test.info().project.name === "desktop") {
+      await review.hover()
+      contrast.hovered = await statusContrast(
         page,
-        JSON.stringify([[name, "[data-status-sample]", null]]),
+        review.getByText("Waiting for you", { exact: true }),
       )
-      await label.evaluate((element) => element.removeAttribute("data-status-sample"))
-      contrast[name] = sampled.contrast[name]!
     }
     await review.click()
-    const done = dock.getByRole("list", { name: "Tasks" }).getByText("Done", { exact: true })
-    await done.scrollIntoViewIfNeeded()
-    await done.evaluate((element) => element.setAttribute("data-status-sample", ""))
-    const taskContrast = await renderedChatContrast(
+    contrast.done = await statusContrast(
       page,
-      JSON.stringify([["done", "[data-status-sample]", "Done"]]),
+      dock.getByRole("list", { name: "Tasks" }).getByText("Done", { exact: true }),
     )
-    contrast.done = taskContrast.contrast.done!
     if (process.env.UI_CHECK) console.log("Dock contrast", mode, test.info().project.name, contrast)
     for (const [label, ratio] of Object.entries(contrast)) {
       expect.soft(ratio, label).toBeGreaterThanOrEqual(4.5)
     }
+
+    await fold.click()
+    await page.mouse.move(0, 0)
+    await write(
+      page,
+      ["blocked", "failed", "succeeded"]
+        .map((status, index) =>
+          kept(index + 2, {
+            role: "system",
+            kind: "wake",
+            event_seq: index + 2,
+            wake: { event: "task.status", status },
+          }),
+        )
+        .join("") +
+        ["approved", "rejected"]
+          .map((status, index) =>
+            kept(index + 5, {
+              role: "system",
+              kind: "approval",
+              approval: { title: "Send the report", action_name: "Send mail", status },
+            }),
+          )
+          .join(""),
+    )
+    const log = page.getByRole("log")
+    const noticeStatus = ["blocked", "failed", "done", "Approved", "Denied"]
+    const measured: Record<string, number> = {}
+    await expect(log.getByText("Denied", { exact: true })).toBeVisible()
+    await shot(page, `chat-status-timeline-${mode}`)
+    for (const text of noticeStatus) {
+      measured[text] = await statusContrast(page, log.getByText(text, { exact: true }))
+    }
+
+    // Some status colours predate the image and are already under AA on the plain surface.
+    // Keep their existing contrast by comparing the same text with the photo paint disabled.
+    await page.addStyleTag({ content: "img[data-chat-background] { opacity: 0 !important; }" })
+    for (const text of noticeStatus) {
+      const plain = await statusContrast(page, log.getByText(text, { exact: true }))
+      expect.soft(measured[text]!, text).toBeGreaterThanOrEqual(Math.min(plain, 4.5))
+    }
+    if (process.env.UI_CHECK)
+      console.log("Timeline contrast", mode, test.info().project.name, measured)
   })
 }
 

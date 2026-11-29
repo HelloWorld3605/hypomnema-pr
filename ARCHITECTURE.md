@@ -7998,6 +7998,7 @@ Node (`internal/node`):
     (issue #1450). OpenClaw's contrast calculation reads that palette, limits the image to 0.32 opacity (scaled by
     0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
     failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
+    Docked Run strips and the status text on wake-ups and answered approvals retain a plain surface over the image.
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
