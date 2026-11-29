@@ -69,3 +69,47 @@ func TestAChainGivesEachVersionFromTheNearestBelow(t *testing.T) {
 
 	assert.Equal(t, []string{"0→3", "0→1", "1→2"}, ran)
 }
+
+// Scenario: a test opens its database with Open (issue #1436). Its connection does not sync commits, and keeps every
+// other setting sqlite.Open checks; the file itself keeps no such setting, so the product, opening the same file
+// with sqlite.Open, syncs every commit again.
+func TestOpenTurnsSyncingOffForTheTestsConnectionOnly(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	path := sqlitetest.Migrated(t, func(ctx context.Context, db *sql.DB) error {
+		_, err := db.ExecContext(ctx, `CREATE TABLE note (body TEXT)`)
+
+		return err
+	})
+	pragma := func(db *sql.DB, name string) string {
+		t.Helper()
+
+		var value string
+		require.NoError(t, db.QueryRowContext(ctx, "PRAGMA "+name).Scan(&value))
+
+		return value
+	}
+
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
+	require.NoError(t, err)
+	assert.Equal(t, "0", pragma(db, "synchronous"), "OFF")
+	assert.Equal(t, "wal", pragma(db, "journal_mode"))
+	assert.Equal(t, "1", pragma(db, "foreign_keys"))
+	assert.Equal(t, 1, db.Stats().MaxOpenConnections)
+
+	_, err = db.ExecContext(ctx, `INSERT INTO note VALUES ('kept')`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	product, err := sqlite.Open(ctx, sqlite.Config{Path: path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = product.Close() })
+	assert.Equal(t, "2", pragma(product, "synchronous"), "FULL")
+	assert.Equal(t, "kept", func() string {
+		var body string
+		require.NoError(t, product.QueryRowContext(ctx, `SELECT body FROM note`).Scan(&body))
+
+		return body
+	}())
+}
