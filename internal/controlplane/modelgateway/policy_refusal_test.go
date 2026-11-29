@@ -253,3 +253,45 @@ func TestTheUsagePageCountsRefusalsByAccountAndDay(t *testing.T) {
 		assert.Equal(t, int64(3), report.Totals.Requests, period)
 	}
 }
+
+// Scenario (review round 1 of PR #1423): the backend refuses with only a code, no message, which Codex accepts
+// (codex-rs/codex-api/src/sse/responses.rs, cyber_policy_error_uses_fallback_for_empty_message), inside the stream
+// before any output and after some. The usage row and the day's count record the refusal from the parsed event,
+// on both routes, with the account that served it.
+func TestARefusalWithOnlyACodeIsCounted(t *testing.T) {
+	t.Parallel()
+
+	codeOnly := `{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"cyber_policy"}}}`
+
+	for name, frames := range map[string][]string{
+		"first event": {event(`{"type":"response.created","response":{"id":"resp_1"}}`), event(codeOnly)},
+		"after output": {
+			event(`{"type":"response.created","response":{"id":"resp_1"}}`),
+			event(`{"type":"response.output_text.delta","item_id":"msg_1","delta":"hel"}`),
+			event(codeOnly),
+		},
+	} {
+		for _, route := range []string{"responses", "chat"} {
+			t.Run(name+", "+route, func(t *testing.T) {
+				t.Parallel()
+
+				g, subs, codexCalls, otherCalls, key := refusalGateway(t, stream(frames...))
+
+				_, body := ask(t, g, key, route)
+				assert.Contains(t, body, "cyber_policy", "the client gets the code")
+				assert.Equal(t, 1, codexCalls.calls())
+				assert.Zero(t, otherCalls.calls())
+				assert.Empty(t, subs.waited("acc_1"))
+
+				usage := g.lastUsage(t)
+				assert.Equal(t, modelgateway.RefusalPolicy, usage.Refusal, usage.Error)
+				assert.Equal(t, "acc_1", usage.AccountID)
+
+				report, err := g.svc.Usage(t.Context(), "90d", 0)
+				require.NoError(t, err)
+				require.Len(t, report.Refusals, 1, "the daily ledger counts it")
+				assert.Equal(t, int64(1), report.Refusals[0].Count)
+			})
+		}
+	}
+}

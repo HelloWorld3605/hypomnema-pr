@@ -240,3 +240,49 @@ func TestThePolicyRefusalMigrationGoesDownAndUpKeepingTheRows(t *testing.T) {
 	w.refuse(w.tasks(NewTask{Ref: "c", Spec: "c"})[0].ID)
 	assert.Equal(t, "blocked:policy_refusal", w.statuses()["c"])
 }
+
+// Scenario (review round 1 of PR #1423): the provider refuses a Codex worker's request with a typed code the gateway
+// read and recorded, and the Codex CLI prints only the provider's message, which names no code, as it prints a
+// response.failed with cyber_policy (codex-rs/codex-api/src/sse/responses.rs, cyber_policy_error_is_fatal). The node
+// reports the worker's failure; the Dispatch still settles as a refusal from the gateway's record, so the Task is
+// blocked, not counted and not retried. The same failure on a Dispatch the gateway recorded no refusal for is the
+// worker's failure, retried as before.
+func TestTheGatewaysRecordOfARefusalSettlesTheDispatch(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(NewTask{Ref: "a", Spec: "refused"}, NewTask{Ref: "b", Spec: "failed"})
+	printed := Outcome{Class: FailureWorkerError, Result: Result{
+		Summary: "stopped without finish: This request was flagged for cyber policy.",
+	}}
+
+	refused, c := w.start(tasks[0].ID)
+	w.gatewayKey("gwk_coded", refused.ID)
+	w.gatewayRequest("usage_coded", "gwk_coded", false)
+	_, err := w.db.ExecContext(t.Context(), `UPDATE gateway_usage SET outcome = 'truncated', account_id = 'acc_1',
+		error = 'cyber_policy: This request was flagged for cyber policy.', refusal = 'policy_refusal'
+		WHERE id = 'usage_coded'`)
+	require.NoError(t, err)
+	require.NoError(t, w.finish(c, printed))
+
+	assert.Equal(t, "blocked:policy_refusal", w.statuses()["refused"])
+	assert.Equal(t, FailurePolicyRefusal, w.dispatchOf(refused.ID).FailureClass)
+	assert.Zero(t, w.task(tasks[0].ID).FailureCount)
+	require.NoError(t, w.finish(c, printed), "the node's repeat of its report is the same report")
+
+	var told []string
+	for _, e := range w.taskEvents(tasks[0].ID) {
+		if text := wakeText(e); text != "" {
+			told = append(told, text)
+		}
+	}
+	require.Len(t, told, 1)
+	assert.Contains(t, told[0], "This request was flagged for cyber policy.")
+	assert.Contains(t, told[0], "acc_1")
+	assert.Contains(t, told[0], "https://chatgpt.com/cyber")
+
+	_, c = w.start(tasks[1].ID)
+	require.NoError(t, w.finish(c, printed))
+	assert.Equal(t, "ready:", w.statuses()["failed"])
+	assert.Equal(t, 1, w.task(tasks[1].ID).FailureCount)
+}
