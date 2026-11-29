@@ -527,8 +527,9 @@ func byStory(call modelCall) (string, error) {
 }
 
 // Design row "2. Cheap model", the clusters: the model merges what one story says in other words, the code audits
-// each cluster (3 members, 2 authors, 2 core: radar audit_clusters.py), a failed one is capped at 54 and so thin
-// evidence, keeping its uncapped score, and each item says its fit.
+// each cluster (3 members, 2 authors, 2 core: radar audit_clusters.py), a failed one has its evidence confidence
+// capped, so thin evidence, while its rank keeps its score (radar references/clustering-contract.md:29,
+// scoring-contract.md:32; issue #1382), and each item says its fit.
 func TestTheReviewJoinsOneStoryToldInOtherWordsAndIsAudited(t *testing.T) {
 	t.Parallel()
 
@@ -566,28 +567,26 @@ func TestTheReviewJoinsOneStoryToldInOtherWordsAndIsAudited(t *testing.T) {
 	require.Len(t, a.Clusters, 2)
 	assert.Contains(t, a.Pass.Clusters.Detail, "1 passed the audit")
 
-	double, login := a.Clusters[0], a.Clusters[1]
+	login, double := a.Clusters[0], a.Clusters[1]
 	assert.Equal(t, "Bị trừ phí hai lần", double.Title, "the model's title is the cluster's")
 	assert.Len(t, double.Items, 3)
 	assert.Equal(t, []string{"board", "forum"}, double.Sources)
 	assert.Equal(t, &listening.Audit{Status: listening.AuditPassed, Members: 3, Authors: 3, Direct: 3, Core: 3},
 		double.Audit)
-	assert.Equal(t, "c1", double.ID)
+	assert.Equal(t, "c2", double.ID)
 
 	require.NotNil(t, login.Audit)
 	assert.Equal(t, listening.AuditFailed, login.Audit.Status)
 	assert.Equal(t, []string{"member_count"}, login.Audit.Failed)
-	require.NotNil(t, login.Audit.UncappedScore, "the model's best items made it the best cluster before the cap")
-	assert.Greater(t, *login.Audit.UncappedScore, double.Score)
-	assert.InDelta(t, 54.0, login.Score, 1e-9)
-	assert.Equal(t, "c2", login.ID, "capped, it falls behind the cluster that passed")
+	assert.Greater(t, login.Score, double.Score, "a failed audit does not cap the rank")
+	assert.Equal(t, "c1", login.ID, "its best items keep it the best cluster")
 
 	assert.Equal(t, listening.ThinEvidence, login.Uncertainty, "a failed audit is thin evidence")
 
 	for _, it := range a.Items {
-		want := "c1"
+		want := "c2"
 		if storyOf(it.Title) == "login" {
-			want = "c2"
+			want = "c1"
 		}
 
 		assert.Equal(t, want, it.Cluster)
@@ -675,7 +674,7 @@ func TestARefusedPlanKeepsTheCodesClusters(t *testing.T) {
 
 	for _, cl := range a.Clusters {
 		assert.Equal(t, listening.AuditFailed, cl.Audit.Status)
-		assert.LessOrEqual(t, cl.Score, 54.0)
+		assert.NotEmpty(t, cl.Uncertainty, "a failed audit is weak evidence")
 	}
 }
 
