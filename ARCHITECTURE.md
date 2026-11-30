@@ -4726,6 +4726,13 @@ capabilities do not exist yet.
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
     Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
     wait, or the `Retry-After` it names, never the window's reset that every answer carries.
+  - A call of the in-process `Complete` that its caller ends, by its own deadline or cancel, is no failure of the
+    account (issue #1620): when the read of the answer fails because the caller's context ended, the account rests
+    neither whole nor for the model, its failures in a row are neither cleared nor counted, no other account or target
+    is tried, and the call returns the context's error, recorded `client_gone` with no provider error. A failure or an
+    end the provider sent before still counts and rests as above, and so do the gateway's own limits. The HTTP routes
+    keep their behavior: a Codex answer whose client leaves after the headers and before any text, streamed or not,
+    still rests the account (CLIProxyAPI `isConnectionLifecycleError`, Bifrost `newBifrostCtxDoneError`).
   - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
     under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
     not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
