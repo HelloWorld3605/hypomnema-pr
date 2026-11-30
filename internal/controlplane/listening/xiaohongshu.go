@@ -580,9 +580,10 @@ func (f xiaohongshuFeed) item() (Item, bool) {
 
 	n := f.NoteCard
 
+	// The search gives a note's title, never its text: a search card (issue #1610).
 	return Item{
 		NativeID: f.ID, URL: xiaohongshuNoteURL(f.ID, f.XsecToken), Title: strings.TrimSpace(n.DisplayTitle),
-		Author: cmpOr(n.User.Nickname, n.User.NickName), Direct: true, Engagement: map[string]float64{
+		Author: cmpOr(n.User.Nickname, n.User.NickName), Evidence: EvidenceSearchCard, Engagement: map[string]float64{
 			"likes": float64(n.InteractInfo.LikedCount), "collects": float64(n.InteractInfo.CollectedCount),
 			"comments": float64(n.InteractInfo.CommentCount), "shares": float64(n.InteractInfo.SharedCount),
 		},

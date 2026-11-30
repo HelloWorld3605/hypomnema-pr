@@ -549,7 +549,7 @@ func (v tiktokVideo) item(now time.Time) (Item, bool) {
 
 	it := Item{
 		NativeID: v.ID, URL: tiktokURL + "/@" + author + "/video/" + v.ID, Author: author, Text: strings.TrimSpace(v.Desc),
-		Direct: true, Engagement: map[string]float64{},
+		Evidence: EvidenceDirectPost, Engagement: map[string]float64{},
 	}
 
 	if name != "" && name != author {
@@ -620,7 +620,7 @@ func tiktokCommentsOf(ctx context.Context, r Request, page Page, v Item) ([]Item
 		// (_normalize_comments, tiktok.py:740-781).
 		it := Item{
 			NativeID: c.CID, URL: v.URL, Author: c.User.UniqueID, Text: text,
-			Parent: v.NativeID, Container: tiktokCaptionLine(v.Text), parentsURL: true,
+			Parent: v.NativeID, Container: tiktokCaptionLine(v.Text), parentsURL: true, Evidence: EvidenceDirectPost,
 		}
 
 		if handle, owner := strings.ToLower(strings.TrimPrefix(c.User.UniqueID, "@")),
@@ -934,7 +934,8 @@ func tiktokYtDlp(ctx context.Context, run Command, r Request, address string) (I
 
 	it := Item{
 		NativeID: v.ID, URL: address, Author: cmp.Or(v.Uploader, v.Channel, v.Creator),
-		Text: strings.TrimSpace(cmp.Or(v.Description, v.Title)), Direct: true, Engagement: map[string]float64{},
+		Text: strings.TrimSpace(cmp.Or(v.Description, v.Title)), Evidence: EvidenceDirectPost,
+		Engagement: map[string]float64{},
 	}
 
 	if u, err := url.Parse(v.WebpageURL); err == nil {

@@ -184,12 +184,9 @@ type Item struct {
 	// (trend-opportunity-radar cluster-plan.json assignments).
 	Fit       string `json:"fit,omitempty"`
 	FitReason string `json:"fit_reason,omitempty"`
-	// Direct says it was read from the post itself, the source's own record or the full read, not from a search
-	// result's card (trend-opportunity-radar's direct_post and detail_captured against search_card,
-	// references/scoring-contract.md:32).
-	Direct bool `json:"direct,omitempty"`
-	// Evidence says where the text was read: direct_post, archive_record, verified or search_card. Every item has
-	// one but an unverified lead, which has none.
+	// Evidence says where its text was read: direct_post, archive_record, verified or search_card (the Evidence
+	// labels). Every item has one; a lead in Unverified has none, being no evidence. It replaces the flag `direct`
+	// (issue #1610), so that two fields cannot disagree.
 	Evidence string `json:"evidence,omitempty"`
 	// Quotes are verbatim passages of the post or its comments, checked to be in what was read in full; Claims what
 	// it says about the topic, kept only beside a checked quote (semantic pass, layer 2b).

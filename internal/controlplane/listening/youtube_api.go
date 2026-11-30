@@ -221,7 +221,7 @@ func (a youtubeAPI) search(ctx context.Context, query string) ([]apiVideo, error
 		v := Item{
 			NativeID: id, URL: "https://www.youtube.com/watch?v=" + id, Title: html.UnescapeString(it.Snippet.Title),
 			Text: html.UnescapeString(it.Snippet.Description), Author: html.UnescapeString(it.Snippet.ChannelTitle),
-			Engagement: map[string]float64{},
+			Engagement: map[string]float64{}, Evidence: EvidenceSearchCard,
 		}
 
 		if t, err := time.Parse(time.RFC3339, it.Snippet.PublishedAt); err == nil {
@@ -278,6 +278,8 @@ func (a youtubeAPI) details(ctx context.Context, videos []apiVideo) error {
 		v := &videos[i].item
 		v.Title = cmp.Or(d.Snippet.Title, v.Title)
 		v.Text = cmp.Or(d.Snippet.Description, v.Text)
+		// The video's own details were read: no longer the search's card (issue #1610).
+		v.Evidence = EvidenceDirectPost
 
 		for name, n := range map[string]string{
 			"views": d.Statistics.Views, "likes": d.Statistics.Likes, "comments": d.Statistics.Comments,
@@ -349,6 +351,7 @@ func (a youtubeAPI) comments(ctx context.Context, v Item, channel string) ([]Ite
 		it := Item{
 			NativeID: c.ID, URL: v.URL + "&lc=" + c.ID, Author: c.Snippet.AuthorName, Text: text, Parent: v.NativeID,
 			Container: v.Title, Engagement: map[string]float64{"likes": c.Snippet.LikeCount},
+			Evidence: EvidenceDirectPost,
 		}
 
 		if at, err := time.Parse(time.RFC3339, c.Snippet.PublishedAt); err == nil {

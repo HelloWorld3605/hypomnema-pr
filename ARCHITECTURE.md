@@ -5624,7 +5624,7 @@ writes no prose (last30days SKILL.md LAW 7).
     The check is scoped to this web-source read. See [option A's research note](docs/research/2026-11-30-listening-web-page-reads.md)
     (issue #1540).
   - The same full read never sends Jina a page whose final direct answer, after any redirect, is 401, 403 or 429
-    (`webNoReader`): the item stays a search card with its excerpt and link, not direct, and the read note gives
+    (`webNoReader`): the item stays a `search_card` with its excerpt and link, and the read note gives
     the code `HTTPFailure` gives the status (`need_login`, `refused`, `rate_limited`) and says Jina was not asked.
     The code is the page's: it changes no account, tells no one to sign in, rests no site or source, adds no retry
     and fails no search. A 5xx and a page with nothing readable still go to Jina; a 404, a 410 and a failed
@@ -5684,8 +5684,17 @@ writes no prose (last30days SKILL.md LAW 7).
   container (subreddit, site), date with its confidence (`high` for the source's own date in the window, `low`
   without one; an item dated outside the window, compared by day, is dropped, a careers role excepted), text (400 characters), engagement and its 0-100 score
   on the source's log scale (Reddit's only; a web page has none), parent, the subqueries that found it, fetch time,
-  score and cluster. Duplicates are folded: (source, native id), then the normalized address across sources (a
-  Reddit thread by its id), then text within a source at Jaccard 0.7. Ranking: each stream ordered by relevance,
+  score and cluster, and `evidence`, where its text was read (issue #1610, [research](docs/research/2026-11-30-listening-evidence-labels.md)):
+  `direct_post` (the post, comment, review or job posting from the site's own API or page, or a web page read in
+  full), `archive_record` (a Reddit post Arctic Shift filled in), `verified` (a Muse post whose link passed the
+  check) or `search_card` (a search result, listing or headline: web results, every `site_search`, Reddit threads
+  only a search showed, Xiaohongshu, Zhihu, Bilibili, Toutiao, Techmeme, DEV.to, a YouTube video whose details
+  were not read). It is never a score and never says the text is complete; an item is never dropped for it; an
+  unverified lead has none. Duplicates are folded: (source, native id), then the normalized address across sources (a
+  Reddit thread by its id), then text within a source at Jaccard 0.7. Two copies of one post (one native id or
+  address, in the dedupe and in the fusion of streams) take their text, the text kept for the full read and their
+  label from one copy: the first label in `direct_post`, `verified`, `archive_record`, `search_card`, then the longer
+  text; a near-duplicate keeps its own text and label. Ranking: each stream ordered by relevance,
   freshness and engagement, streams fused by weighted reciprocal rank (k 60), each item scored by relevance, fused
   rank, freshness and engagement (last30days' local score, multiplied by 0.35 for any out-of-window survivor,
   whichever step scored it), at most 3 items an author; the best of the depth's pool are answered and the rest counted
@@ -5763,13 +5772,13 @@ writes no prose (last30days SKILL.md LAW 7).
   reviews the code's clusters as a plan (radar's clustering contract): merge, split, every item assigned once with
   `fit` core, supporting or counter and a reason; a plan naming an unknown item, one twice, leaving one out, or with
   a bad fit, reason or title (empty, too long, Markdown or a URL) is refused whole and the code's clusters
-  stand. Each reviewed cluster carries its `audit` (3 members, 2 authors, 1 direct source, 2 core; an item is
-  `direct` when read from the source's own record or in full, not a search card); a failed one has its evidence
+  stand. Each reviewed cluster carries its `audit` (3 members, 2 authors, 1 direct source, 2 core; a direct source
+  is an item whose `evidence` is `direct_post`, `archive_record` or `verified`, never `search_card`); a failed one has its evidence
   confidence capped, so it is tagged thin evidence, while its rank keeps its score (radar `scoring-contract.md:32`); the audit is made again after the full read, a title checked again on the
   members left (one that lost its number gives way to the best member's title), and none passing is reported as
   "nothing solid". The cluster review is asked each search; no plan is kept. (3) The clusters' representatives are read in full, a web page through the caller's web fetch,
   a Reddit thread as the source gave it (one only a search showed, from Arctic Shift's `/api/posts/ids`, with its
-  own title and date; when that fails the thread was not read and stays a search card, never direct and with no quote checked on
+  own title and date, which makes it an `archive_record`; when that fails the thread was not read and stays a `search_card`, with no quote checked on
   its snippet) with its 10 top comments by score from Arctic Shift's keyless `/api/comments/tree`, each cut at 20,000
   characters; one call to a long-context model extracts up to 5 verbatim `quotes` and 5 `claims` an item; a quote
   counts only when it is in what was read (NFKC, spaces evened), a claim only beside a checked quote and only when

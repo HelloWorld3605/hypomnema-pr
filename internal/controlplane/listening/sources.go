@@ -303,7 +303,8 @@ func readWebPage(ctx context.Context, r Request, it Item) (Document, error) {
 		return Document{}, Fail(CodeBroken, "%s", err.Error())
 	}
 
-	return Document{Text: page.Content, Published: page.Published}, nil
+	// A page read in full is the post itself, also when Jina Reader read it (issue #1610).
+	return Document{Text: page.Content, Published: page.Published, Evidence: EvidenceDirectPost}, nil
 }
 
 // arcticComment is a comment of Arctic Shift's comment tree, its replies beneath it (last30days
@@ -333,7 +334,9 @@ func redditRead(e Endpoints, client *http.Client) func(ctx context.Context, r Re
 
 		title, body := it.Title, it.body
 
-		if !it.Direct {
+		// Only a search's card is fetched from the archive: a post Reddit gave and an archive copy are read as they
+		// are, their comments from the archive (issue #1610).
+		if it.Evidence == EvidenceSearchCard {
 			var archived struct {
 				Data []redditPost `json:"data"`
 			}
@@ -352,7 +355,7 @@ func redditRead(e Endpoints, client *http.Client) func(ctx context.Context, r Re
 			// The post as the archive has it, its own title included: the search's title is not the post's.
 			p := archived.Data[0].item(r.now(), true)
 			title, body, doc.Published = p.Title, p.Text, p.PublishedAt
-			doc.Title = title
+			doc.Title, doc.Evidence = title, p.Evidence
 		}
 
 		post := strings.TrimSpace(title + "\n\n" + body)
@@ -457,7 +460,7 @@ func webBackend() Backend {
 			for _, res := range a.Results {
 				items = append(items, Item{
 					NativeID: NormalizeURL(res.URL), URL: res.URL, Title: res.Title, Text: res.Snippet,
-					Container: hostOf(res.URL), PublishedAt: parseDate(res.PublishedAt),
+					Container: hostOf(res.URL), PublishedAt: parseDate(res.PublishedAt), Evidence: EvidenceSearchCard,
 				})
 			}
 
@@ -614,7 +617,8 @@ type redditPost struct {
 	UpvoteRatio *float64 `json:"upvote_ratio"`
 }
 
-// item is the post as an item; archived, a score younger than pendingScore is left out, not read as 0.
+// item is the post as an item: Reddit's own, or archived, Arctic Shift's copy, whose score younger than pendingScore is
+// left out, not read as 0.
 func (p redditPost) item(now time.Time, archived bool) Item {
 	id := strings.TrimPrefix(strings.ToLower(p.ID), "t3_")
 	link := p.Permalink
@@ -628,7 +632,12 @@ func (p redditPost) item(now time.Time, archived bool) Item {
 	}
 
 	it := Item{
-		NativeID: id, URL: link, Title: p.Title, Text: p.Selftext, Engagement: map[string]float64{}, Direct: true,
+		NativeID: id, URL: link, Title: p.Title, Text: p.Selftext, Engagement: map[string]float64{},
+		Evidence: EvidenceDirectPost,
+	}
+
+	if archived {
+		it.Evidence = EvidenceArchiveRecord
 	}
 
 	if p.Author != "" && p.Author != "[deleted]" && p.Author != "[removed]" {
@@ -797,7 +806,7 @@ func webThreads(a websearch.Answer) []Item {
 		seen[id] = true
 		it := Item{
 			NativeID: id, URL: res.URL, Title: redditTitle(res.Title), Text: res.Snippet,
-			PublishedAt: parseDate(res.PublishedAt),
+			PublishedAt: parseDate(res.PublishedAt), Evidence: EvidenceSearchCard,
 		}
 
 		if sub != "" {

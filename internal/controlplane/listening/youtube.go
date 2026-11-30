@@ -474,7 +474,7 @@ func watched(it Item) float64 {
 func (v ytVideo) item() Item {
 	it := Item{
 		NativeID: v.ID, URL: "https://www.youtube.com/watch?v=" + v.ID, Title: v.Title, Text: v.Description,
-		Author: cmp.Or(v.Channel, v.Uploader), Engagement: map[string]float64{},
+		Author: cmp.Or(v.Channel, v.Uploader), Engagement: map[string]float64{}, Evidence: EvidenceDirectPost,
 	}
 
 	if t, err := time.Parse("20060102", v.UploadDate); err == nil {
@@ -531,7 +531,7 @@ func youtubeCommentsOf(ctx context.Context, run Command, r Request, v Item) ([]I
 
 		it := Item{
 			NativeID: c.ID, URL: v.URL + "&lc=" + c.ID, Author: c.Author, Text: c.Text, Parent: v.NativeID,
-			Container: v.Title,
+			Container: v.Title, Evidence: EvidenceDirectPost,
 		}
 
 		if c.Likes != nil {

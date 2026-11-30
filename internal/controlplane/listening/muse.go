@@ -592,6 +592,7 @@ func (st *museStream) add(ctx context.Context, got museList) {
 
 		it, ok, observed := st.reader.check(ctx, st.req, st.lane, p)
 		if ok {
+			it.Evidence = EvidenceVerified
 			st.verified = append(st.verified, it)
 		} else {
 			st.unverified = append(st.unverified, it)

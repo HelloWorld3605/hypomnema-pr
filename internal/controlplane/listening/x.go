@@ -656,7 +656,7 @@ func (t xTweet) item() (Item, bool) {
 
 	return Item{
 		NativeID: t.RestID, URL: xURL + "/" + user + "/status/" + t.RestID, Author: user, Text: text,
-		PublishedAt: &published, Direct: true, Parent: t.Legacy.InReplyToStatusID,
+		PublishedAt: &published, Evidence: EvidenceDirectPost, Parent: t.Legacy.InReplyToStatusID,
 		Engagement: map[string]float64{
 			"likes": t.Legacy.FavoriteCount, "reposts": t.Legacy.RetweetCount, "replies": t.Legacy.ReplyCount,
 			"quotes": t.Legacy.QuoteCount,

@@ -18,14 +18,14 @@ func Dedupe(items []Item) []Item {
 
 	for _, it := range items {
 		if i, ok := byID[it.Source+"\x1f"+it.NativeID]; ok {
-			kept[i] = merge(kept[i], it)
+			kept[i] = merge(kept[i], it, true)
 
 			continue
 		}
 
 		key := identity(it)
 		if i, ok := byURL[key]; ok && key != "" {
-			kept[i] = merge(kept[i], it)
+			kept[i] = merge(kept[i], it, true)
 
 			continue
 		}
@@ -49,7 +49,7 @@ func Dedupe(items []Item) []Item {
 
 		for i, o := range out {
 			if o.Source == it.Source && len(p.words) > 0 && p.similarity(texts[i]) >= nearDuplicate {
-				out[i] = merge(o, it)
+				out[i] = merge(o, it, false)
 				duplicate = true
 
 				break
@@ -81,10 +81,12 @@ func itemText(it Item) string {
 	return it.Title + " " + it.Text + " " + it.Author + " " + it.Container
 }
 
-// merge folds a later copy into the one kept: the larger of each count, the longer text, what the kept copy lacks,
-// the subqueries of both, and the copy's source when another source found it (last30days merge_source_items,
-// lib/fusion.py:314-422).
-func merge(kept, later Item) Item {
+// merge folds a later copy into the one kept: the larger of each count, what the kept copy lacks, the subqueries of
+// both, and the copy's source when another source found it (last30days merge_source_items, lib/fusion.py:314-422).
+// Of two copies of the same post (same: one native id or address), the text, the text kept for the full read and the
+// label all come from the copy read better (betterRead), so the label describes the text shown; a near-duplicate,
+// which may be another post, never gives the kept item its words or its label (issue #1610).
+func merge(kept, later Item, same bool) Item {
 	for _, label := range later.Subqueries {
 		if !slices.Contains(kept.Subqueries, label) {
 			kept.Subqueries = append(slices.Clone(kept.Subqueries), label)
@@ -112,20 +114,14 @@ func merge(kept, later Item) Item {
 		kept.Engagement = eng
 	}
 
-	if len([]rune(later.Text)) > len([]rune(kept.Text)) {
-		kept.Text = later.Text
+	if same && betterRead(later, kept) {
+		kept.Text, kept.body, kept.Evidence = later.Text, later.body, later.Evidence
 	}
-
-	kept.Direct = kept.Direct || later.Direct
 
 	// A Reddit thread's engagement is pending only while every Reddit copy of it is (last30days
 	// rerank._engagement_pending, lib/rerank.py:1228-1232).
 	if kept.Source == SourceReddit && later.Source == SourceReddit {
 		kept.scorePending = kept.scorePending && later.scorePending
-	}
-
-	if len(later.body) > len(kept.body) {
-		kept.body = later.body
 	}
 
 	if kept.Title == "" {
@@ -145,4 +141,31 @@ func merge(kept, later Item) Item {
 	}
 
 	return kept
+}
+
+// evidenceOrder ranks the labels, the post itself first and a search's card last (issue #1610, an inference: radar
+// only puts direct posts before search cards).
+var evidenceOrder = []string{EvidenceDirectPost, EvidenceVerified, EvidenceArchiveRecord, EvidenceSearchCard}
+
+// betterRead says copy a of a post was read better than copy b: its label ranks first, then its text is longer, then
+// the text it keeps for the full read.
+func betterRead(a, b Item) bool {
+	if ra, rb := evidenceRank(a.Evidence), evidenceRank(b.Evidence); ra != rb {
+		return ra < rb
+	}
+
+	if la, lb := len([]rune(a.Text)), len([]rune(b.Text)); la != lb {
+		return la > lb
+	}
+
+	return len([]rune(a.body)) > len([]rune(b.body))
+}
+
+// evidenceRank is a label's place in evidenceOrder; an item without a label ranks after every label.
+func evidenceRank(evidence string) int {
+	if i := slices.Index(evidenceOrder, evidence); i >= 0 {
+		return i
+	}
+
+	return len(evidenceOrder)
 }

@@ -41,7 +41,8 @@ type Audit struct {
 	// core_members.
 	Status string   `json:"status"`
 	Failed []string `json:"failed,omitempty"`
-	// Members, Authors, Direct and Core are what was counted.
+	// Members, Authors, Direct and Core are what was counted; Direct counts the members whose evidence is direct_post,
+	// archive_record or verified (countsDirect), and keeps its name.
 	Members int `json:"members"`
 	Authors int `json:"authors"`
 	Direct  int `json:"direct"`
@@ -381,8 +382,7 @@ func numberNotIn(words, text string) string {
 }
 
 // audit is radar's check of one cluster: members, distinct authors (case folded; an item without one counts none),
-// direct sources (radar's detail_captured or direct_post: the source's own record or a post read in full, not a search
-// card) and core members.
+// direct sources (countsDirect) and core members.
 func audit(members []int, items []Item) *Audit {
 	a := &Audit{Members: len(members)}
 	authors := map[string]bool{}
@@ -392,7 +392,7 @@ func audit(members []int, items []Item) *Audit {
 			authors[author] = true
 		}
 
-		if items[i].Direct {
+		if countsDirect(items[i].Evidence) {
 			a.Direct++
 		}
 
@@ -425,4 +425,17 @@ func audit(members []int, items []Item) *Audit {
 	}
 
 	return a
+}
+
+// countsDirect says an item counts as a direct source in the audit: direct_post, archive_record or verified, never a
+// search_card (issue #1610). Radar counts a captured detail, a direct_post or an exported_item
+// (scripts/audit_clusters.py:63); an archive copy counted before as a read post; a verified Muse post counts because its
+// check opened the post's own link (an inference: no reference has Muse).
+func countsDirect(evidence string) bool {
+	switch evidence {
+	case EvidenceDirectPost, EvidenceArchiveRecord, EvidenceVerified:
+		return true
+	default:
+		return false
+	}
 }

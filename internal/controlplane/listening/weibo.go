@@ -282,7 +282,7 @@ func (m *weiboMblog) item(now time.Time) (Item, bool) {
 
 	it := Item{
 		NativeID: mid, URL: "https://weibo.com/" + string(m.User.ID) + "/" + cmpOr(m.Bid, mid), Text: text,
-		Author: m.User.ScreenName, Direct: true, Engagement: map[string]float64{
+		Author: m.User.ScreenName, Evidence: EvidenceDirectPost, Engagement: map[string]float64{
 			"reposts": float64(m.Reposts), "comments": float64(m.Comments), "likes": float64(m.Likes),
 		},
 	}

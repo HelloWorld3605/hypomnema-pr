@@ -31,8 +31,8 @@ var evidenceLabels = []string{
 	listening.EvidenceSearchCard,
 }
 
-// labelled checks that every answered item has one of the four labels and that no unverified lead has any.
-func labelled(t *testing.T, a listening.Answer) {
+// hasLabels checks that every answered item has one of the four labels and that no unverified lead has any.
+func hasLabels(t *testing.T, a listening.Answer) {
 	t.Helper()
 
 	for _, it := range a.Items {
@@ -719,7 +719,7 @@ func TestEveryRouteSaysWhereItsTextWasRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := row.run(t)
 			require.NotEmpty(t, a.Items, "the route answered items")
-			labelled(t, a)
+			hasLabels(t, a)
 
 			for _, it := range a.Items {
 				assert.Equal(t, row.want(it), it.Evidence, "%s/%s %s", it.Source, it.Backend, it.NativeID)
@@ -816,7 +816,7 @@ func TestAFullReadLabelsOnlyWhatItRead(t *testing.T) {
 		Search(t.Context(), p, listening.Caller{Model: m.Model, Fetch: web.fetch})
 	require.NoError(t, err)
 	require.Equal(t, listening.StepModel, a.Pass.Read.State, a.Pass.Read.Reason)
-	labelled(t, a)
+	hasLabels(t, a)
 
 	for title, want := range map[string]string{
 		"Thẻ dán VETC bong ra":         listening.EvidenceArchiveRecord,
@@ -895,6 +895,8 @@ func TestMergedCopiesKeepTheirTextWithItsLabel(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			for _, order := range [][]listening.Item{tc.copies, {tc.copies[1], tc.copies[0]}} {
 				out := listening.Dedupe(slices.Clone(order))
 				require.Len(t, out, 1)
@@ -906,6 +908,8 @@ func TestMergedCopiesKeepTheirTextWithItsLabel(t *testing.T) {
 	}
 
 	t.Run("near-duplicates by different authors", func(t *testing.T) {
+		t.Parallel()
+
 		card := evCopy(listening.SourceWeb, "https://a.example/1", "https://a.example/1",
 			"VETC trừ tiền hai lần ở trạm Long Thành hôm qua lúc chiều tối", listening.EvidenceSearchCard)
 		card.Author = "lan"
