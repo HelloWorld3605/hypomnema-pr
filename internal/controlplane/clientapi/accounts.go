@@ -319,13 +319,17 @@ func (s *Server) ListGatewayModels(ctx context.Context, _ openapi.ListGatewayMod
 		return nil, err
 	}
 
-	for _, m := range models {
-		resolved, err := s.gatewayModels.Resolve(ctx, m)
-		if err != nil {
-			return nil, err
-		}
+	// Each model's attributes may read what its accounts are served: they read the accounts once for the whole list
+	// (issue #1582).
+	ctx = subscription.WithAccountsRead(ctx)
 
-		out.Data = append(out.Data, toGatewayModel(m, resolved))
+	resolved, err := s.gatewayModels.ResolveAll(ctx, models)
+	if err != nil {
+		return nil, err
+	}
+
+	for i, m := range models {
+		out.Data = append(out.Data, toGatewayModel(m, resolved[i]))
 	}
 
 	return out, nil

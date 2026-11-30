@@ -185,12 +185,48 @@ func listOf(l []string) *[]string {
 // the model of its first target, under the vendor of that target's provider.
 // A provider that is gone resolves as one of unknown kind.
 func (s *Service) Resolve(ctx context.Context, m Model) (Resolved, error) {
+	return s.resolve(ctx, m, s.providers)
+}
+
+// ResolveAll is Resolve of each model, in their order, reading each provider once for them all (issue #1582): a list
+// of a hundred models names a handful of providers.
+func (s *Service) ResolveAll(ctx context.Context, models []Model) ([]Resolved, error) {
+	type read struct {
+		p   ProviderInfo
+		err error
+	}
+
+	known := map[string]read{}
+	providers := func(ctx context.Context, name string) (ProviderInfo, error) {
+		r, ok := known[name]
+		if !ok {
+			r.p, r.err = s.providers(ctx, name)
+			known[name] = r
+		}
+
+		return r.p, r.err
+	}
+
+	out := make([]Resolved, 0, len(models))
+	for _, m := range models {
+		r, err := s.resolve(ctx, m, providers)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, r)
+	}
+
+	return out, nil
+}
+
+func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Resolved, error) {
 	var kind, upstream string
 
 	if len(m.Targets) > 0 {
 		upstream = m.Targets[0].UpstreamModel
 
-		p, err := s.providers(ctx, m.Targets[0].Provider)
+		p, err := providers(ctx, m.Targets[0].Provider)
 
 		switch {
 		case err == nil:
