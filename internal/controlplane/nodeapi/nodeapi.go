@@ -430,6 +430,15 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 
 	connected, err := s.svc.NodeConnect(r.Context(), n.ID, hello, claims)
+	if connected.Rebooted {
+		// A Warning event, as the kubelet's NodeRebooted (pkg/kubelet/nodestatus/setters.go:251), recorded as this
+		// control plane records what happens to a node: in its log (issue #1608). The boot ID stays in the node's
+		// record. It is logged before the error is answered: a hello whose Dispatch step failed has saved the new ID,
+		// so the node's retry finds no reboot to log.
+		s.logger.WarnContext(r.Context(), "a node's machine rebooted since its last hello",
+			slog.String("event", "nodeapi.node_rebooted"), slog.String("node_id", n.ID))
+	}
+
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, orchestration.ErrInvalid) {
@@ -463,14 +472,6 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, d := range connected.Dispositions {
 		resp.Dispositions = append(resp.Dispositions, nodeproto.Disposition{DispatchID: d.DispatchID, Kind: string(d.Kind)})
-	}
-
-	if connected.Rebooted {
-		// A Warning event, as the kubelet's NodeRebooted (pkg/kubelet/nodestatus/setters.go:251), recorded as this
-		// control plane records what happens to a node: in its log (issue #1608). The boot ID stays in the node's
-		// record.
-		s.logger.WarnContext(r.Context(), "a node's machine rebooted since its last hello",
-			slog.String("event", "nodeapi.node_rebooted"), slog.String("node_id", n.ID))
 	}
 
 	s.logger.InfoContext(r.Context(), "node connected",
