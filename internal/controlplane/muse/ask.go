@@ -330,7 +330,13 @@ func (s *Service) askWith(
 
 	_ = s.store.setState(ctx, a.ID, StateSignedIn, note, "", s.cfg.Clock.Now())
 
-	got, sent, err := d.ask(ctx, q.Prompt, q.Thread, deadline)
+	var last string
+	if q.Thread != "" {
+		// What the thread's page shows once its history has loaded (issue #1351); unknown, nothing is waited for.
+		last, _ = s.store.lastPrompt(ctx, q.Thread)
+	}
+
+	got, sent, err := d.ask(ctx, q.Prompt, q.Thread, last, deadline)
 	if got.Thread != "" {
 		res.Thread = got.Thread
 	}
