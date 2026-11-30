@@ -5556,7 +5556,7 @@ writes no prose (last30days SKILL.md LAW 7).
   missing: yt-dlp, issue #1374), `refused` (403, a page where JSON was asked), `rate_limited` (429,
   Arctic Shift's 422), `limit_reached` (402), `not_found` (404, 410), `timeout`, `broken`, and `no_results`, the only
   clean zero. Rests, in memory: a wait the source or the chain named, else refused 6 hours, rate limited what the source said (`Retry-After` in
-  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; a value past 10^8 is a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
+  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; `Retry-After`'s number always seconds, a reset header's value past 10^8 a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
 - Pacing: one call at a time per host, Reddit's at least 1 s apart, Arctic Shift's 400 ms (`Pacer`), whoever asks.
   The web searches a plan makes wait in the chain for their route's turn, one call at a time per key or keyless
   provider and 1 s apart (`websearch.WithPace`); a provider's rest is stored before its turn ends, and a route that

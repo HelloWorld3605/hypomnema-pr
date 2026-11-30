@@ -2,6 +2,9 @@ package listening_test
 
 import (
 	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,4 +58,41 @@ func TestADateQuoteThatCutsANumberShortIsNoDate(t *testing.T) {
 	a := read("Published November 22, 20190 · first posted November 22, 2019", "November 22, 2019")
 	assert.Equal(t, 1, a.Pass.Read.OutsideWindow, "the quote is on the page whole too")
 	assert.Empty(t, a.Items)
+}
+
+// Issue #1346: a Retry-After in seconds is seconds however many (RFC 9110 §10.2.3, delay-seconds), never a Unix time;
+// only the reset headers' large values are times (last30days _EPOCH_RESET_THRESHOLD).
+func TestALongRetryAfterIsSecondsNotUnixTime(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+	f := listening.HTTPFailure(http.StatusTooManyRequests, http.Header{"Retry-After": {"100000000"}}, now)
+	assert.Equal(t, now.Add(100_000_000*time.Second), f.Until, "more than three years, as the header says")
+
+	reset := now.Add(time.Hour).Unix()
+	f = listening.HTTPFailure(http.StatusTooManyRequests,
+		http.Header{"X-Ratelimit-Reset": {strconv.FormatInt(reset, 10)}}, now)
+	assert.WithinDuration(t, time.Unix(reset, 0), f.Until, 0, "a reset header's Unix time is still a time")
+
+	f = listening.HTTPFailure(http.StatusTooManyRequests, http.Header{"Retry-After": {"10000000000"}}, now)
+	assert.True(t, f.Until.After(now.AddDate(200, 0, 0)), "317 years, past a Duration's range, still wait: %s", f.Until)
+}
+
+// Issue #1346: a YouTube video yt-dlp read outside the window is counted where it is dropped, as Reddit's threads
+// are (sources.go), so the coverage says outside_window=1, not 0.
+func TestYouTubeCountsTheVideosItDropsByDate(t *testing.T) {
+	t.Parallel()
+
+	y := &ytdlp{search: video("old1", "VETC 2026", 60, 900, 10, 2)}
+	a := one(t, keyless(newClock(), listening.Endpoints{YtDlp: y.run}), listening.SourceYouTube, "VETC")
+	assert.Empty(t, a.Items)
+	assert.Equal(t, 1, coverageOf(t, a, listening.SourceYouTube).Dropped.OutsideWindow)
+
+	y = &ytdlp{search: strings.Join([]string{
+		video("old1", "VETC 2026", 60, 900, 10, 2), video("new1", "VETC tháng này", 3, 500, 10, 2),
+	}, "\n")}
+	a = one(t, keyless(newClock(), listening.Endpoints{YtDlp: y.run}), listening.SourceYouTube, "VETC")
+	assert.Contains(t, byNative(a.Items), "new1")
+	assert.Equal(t, 1, coverageOf(t, a, listening.SourceYouTube).Dropped.OutsideWindow)
 }
