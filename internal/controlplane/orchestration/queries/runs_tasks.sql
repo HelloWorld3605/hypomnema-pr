@@ -177,7 +177,8 @@ LIMIT 1;
 SELECT * FROM task_follow_ups WHERE id = @id;
 
 -- name: SucceededTasksOfOpenRuns :many
--- The Tasks whose pull request the control plane may follow after they succeeded (issue #1053).
-SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id
+-- The Tasks whose pull request the control plane may follow after they succeeded (issue #1053). From the open Runs to
+-- their succeeded Tasks by tasks_run_status; CROSS JOIN keeps that order, where SQLite read all of tasks (issue #1619).
+SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position;
