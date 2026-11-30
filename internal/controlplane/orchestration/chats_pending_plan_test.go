@@ -126,3 +126,19 @@ func TestChatsWithUndeliveredFindsTheChatsThatWait(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, found)
 }
+
+// Scenario: issue #1586. The scheduler reads a ready Task's latest Conversation on every pass, for each ready Task.
+// Without an index of a Task's Conversations by time, each read went through all of conversations and sorted them.
+func TestLatestConversationOfTaskReadsItsTasksConversations(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openMigrated(t)
+
+	recorder := &queryRecorder{DB: db}
+	_, err := store.New(recorder).LatestConversationOfTask(ctx, "tsk_x")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+
+	plan := queryPlan(ctx, t, db, recorder.query, recorder.args...)
+	assert.Equal(t, "SEARCH conversations USING INDEX conversations_task_created (task_id=?)", plan)
+}
