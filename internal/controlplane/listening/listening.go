@@ -118,6 +118,24 @@ type Subquery struct {
 	Weight float64 `json:"weight,omitempty"`
 }
 
+// The labels of an item's Evidence: where its text was read, never a score, and never a claim that the text is
+// complete or true (issue #1610). direct_post and search_card are trend-opportunity-radar's
+// (references/scoring-contract.md:32); archive_record and verified adapt its split to Arctic Shift's copies and to
+// Muse's checked posts. Agent-Reach keeps where a text came from apart from whether it is complete
+// (runtime/public_web.py:79-85, completeness_verified false).
+const (
+	// EvidenceDirectPost is the post, comment, review or job posting itself, from the site's own API or page, or a
+	// web page read in full.
+	EvidenceDirectPost = "direct_post"
+	// EvidenceArchiveRecord is a copy of the post in an archive, Arctic Shift's.
+	EvidenceArchiveRecord = "archive_record"
+	// EvidenceVerified is a post Muse found whose link passed the checks its Check names (verify.go).
+	EvidenceVerified = "verified"
+	// EvidenceSearchCard is only a search result, a listing or a headline: a title, an excerpt or a snippet, whatever
+	// author, date or counts it has.
+	EvidenceSearchCard = "search_card"
+)
+
 // Item is one thing someone said: the item of last30days' SourceItem (lib/schema.py:83-106), obsei's Record and
 // harken's Mention.
 type Item struct {
@@ -170,6 +188,9 @@ type Item struct {
 	// result's card (trend-opportunity-radar's direct_post and detail_captured against search_card,
 	// references/scoring-contract.md:32).
 	Direct bool `json:"direct,omitempty"`
+	// Evidence says where the text was read: direct_post, archive_record, verified or search_card. Every item has
+	// one but an unverified lead, which has none.
+	Evidence string `json:"evidence,omitempty"`
 	// Quotes are verbatim passages of the post or its comments, checked to be in what was read in full; Claims what
 	// it says about the topic, kept only beside a checked quote (semantic pass, layer 2b).
 	Quotes []string `json:"quotes,omitempty"`
