@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/idna"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/signin"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
@@ -58,8 +60,10 @@ const (
 )
 
 const (
-	redditURL = "https://www.reddit.com"
-	arcticURL = "https://arctic-shift.photon-reddit.com"
+	redditDomain      = "reddit.com"
+	redditShortDomain = "redd.it"
+	redditURL         = "https://www." + redditDomain
+	arcticURL         = "https://arctic-shift.photon-reddit.com"
 	// redditUserAgent is in the form Reddit's API rules ask, <platform>:<app id>:<version> (<contact>), which its
 	// keyless feeds serve when they refuse a browser's or a library's (openmagpie connectors/reddit/connector.py:39-60).
 	redditUserAgent = "linux:hypomnema:v1 (+https://github.com/kl3inIT/hypomnema)"
@@ -223,35 +227,44 @@ func Sources(e Endpoints, client *http.Client) []Platform {
 	return out
 }
 
-// referenceOnly are the sites whose pages are never read in full, only the search's excerpt and link kept: voz.vn's
-// robots.txt says `use=reference` (read 2026-11-28). No reference; the owner decided it on 2026-11-29 (issue #1373).
-var referenceOnly = []string{"voz.vn"}
+// Other reference-only sites for the web source. Facebook and Instagram aliases follow Agent-Reach; Threads and
+// its alias are part of the owner's approved list. Voz's robots.txt says use=reference (issue #1373).
+var (
+	facebookDomains  = []string{"facebook.com", "fb.com", "fb.watch"}
+	instagramDomains = []string{"instagram.com", "instagr.am"}
+	threadsDomains   = []string{"threads.com", "threads.net"}
+)
 
-// reservedPage says an address is on a site of referenceOnly, or on one of its subdomains.
-func reservedPage(address string) (string, bool) {
-	host := hostOf(address)
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
+// webReferenceSites reuses each source's domains and the sign-in host matcher. Only the web source's full read
+// uses this list (issue #1540, option A). Host-based routing follows Agent-Reach's can_handle; skipping the read
+// and keeping a search card follows the Voz rule.
+var webReferenceSites = signin.Site{Domains: slices.Concat(
+	xSite.Domains, linkedInSite.Domains, tiktokSite.Domains, zhihuSite.Domains, weiboSite.Domains,
+	douyinSite.Domains, xiaohongshuSite.Domains, redditDomains, youtubeDomains,
+	facebookDomains, instagramDomains, threadsDomains, []string{"voz.vn"},
+)}
+
+func checkWebPageHost(host string) error {
+	// Match the DNS spelling that net/http uses for a non-ASCII host (idnaASCII in request.go).
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = ascii
 	}
-
 	// A fully qualified name ends with the root's dot and is the same host (RFC 1034 §3.1).
-	host = strings.TrimSuffix(host, ".")
-
-	for _, site := range referenceOnly {
-		if host == site || strings.HasSuffix(host, "."+site) {
-			return site, true
-		}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if webReferenceSites.Owns(host) {
+		return fmt.Errorf("%s is reserved for reference use: its excerpt and link are kept", host)
 	}
 
-	return "", false
+	return nil
 }
 
-// readWebPage reads a web item's page through the web fetch, one page at a time per site, webGap apart (pace.go), with
-// the date its metadata gives; a page of a referenceOnly site is never asked.
+// readWebPage reads a web item's page one page at a time per site, webGap apart, with the date its metadata gives.
+// A reference-only host is skipped before pacing, and the same check travels through the metered fetch for redirects.
 func readWebPage(ctx context.Context, r Request, it Item) (Document, error) {
-	if site, ok := reservedPage(it.URL); ok {
-		return Document{}, Fail(CodeRefused, "%s reserves its pages to reference use: its excerpt and link are kept",
-			site)
+	if target, err := url.Parse(strings.TrimSpace(it.URL)); err == nil {
+		if err := checkWebPageHost(target.Hostname()); err != nil {
+			return Document{}, err
+		}
 	}
 
 	if r.Fetch == nil {
@@ -267,7 +280,7 @@ func readWebPage(ctx context.Context, r Request, it Item) (Document, error) {
 		defer done()
 	}
 
-	page, err := r.Fetch(ctx, it.URL)
+	page, err := r.Fetch(websearch.WithPageCheck(ctx, checkWebPageHost), it.URL)
 	if err != nil {
 		return Document{}, Fail(CodeBroken, "%s", err.Error())
 	}

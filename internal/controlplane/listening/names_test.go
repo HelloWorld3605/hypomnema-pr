@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -166,6 +167,46 @@ func TestAVozThreadIsNeverReadInFull(t *testing.T) {
 
 	assert.NotEmpty(t, byURL[other.URL].Quotes, "the other page was read in full")
 	assert.Contains(t, a.Pass.Read.Detail, "reference use")
+}
+
+// Each reserved social site keeps the search card, even when the hostname is written differently.
+func TestSocialWebCardsAreNeverReadInFull(t *testing.T) {
+	t.Parallel()
+
+	hosts := []string{"ｘ。ｃｏｍ", "posts.x.com"}
+	for _, domain := range []string{
+		"x.com", "twitter.com", "linkedin.com", "tiktok.com", "zhihu.com", "weibo.com", "weibo.cn",
+		"douyin.com", "xiaohongshu.com", "facebook.com", "fb.com", "fb.watch", "instagram.com", "instagr.am",
+		"threads.com", "threads.net", "reddit.com", "redd.it", "youtube.com", "youtu.be",
+	} {
+		hosts = append(hosts, domain, strings.ToUpper("posts."+domain)+".:8443")
+	}
+	for _, host := range hosts {
+		t.Run(host, func(t *testing.T) {
+			t.Parallel()
+
+			address := "https://" + host + "/post/1"
+			it := webPost(address, "VETC trừ tiền hai lần", "", 1)
+			it.URL, it.Text = address, "Thớt: VETC trừ tiền hai lần ở trạm Long Thành"
+			m := &fakeModel{answer: steps(nil, nil, readsAll(nil))}
+			fetch := func(context.Context, string) (websearch.Page, error) {
+				t.Error("the social site's page was sent to the fetcher")
+
+				return websearch.Page{Content: "This is the full page."}, nil
+			}
+
+			a, err := withModel(newClock(), listening.ModelOff, "", webSource(it)).
+				Search(t.Context(), plan([]string{listening.SourceWeb}, "VETC"),
+					listening.Caller{Model: m.Model, Fetch: fetch})
+			require.NoError(t, err)
+			require.Len(t, a.Items, 1)
+			assert.Equal(t, address, a.Items[0].URL)
+			assert.Equal(t, it.Text, a.Items[0].Text)
+			assert.False(t, a.Items[0].Direct)
+			assert.Empty(t, a.Items[0].Quotes)
+			assert.Contains(t, a.Pass.Read.Detail, "excerpt and link are kept")
+		})
+	}
 }
 
 // A removed source's stored switch and backends are left out of the page, and break nothing.

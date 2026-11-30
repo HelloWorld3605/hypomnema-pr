@@ -5591,9 +5591,14 @@ writes no prose (last30days SKILL.md LAW 7).
   - The Vietnamese forums (Voz, Tinhte, Otofun) are no sources of their own: their threads come through `web`, and
     the social-listening skill and the tool's text ask for a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or
     `site:otofun.net.vn` when forum opinion matters (issue #1373; they were sources with a thread reader from #1289
-    until then). A web item on voz.vn (or a subdomain) is never read in full: the full read refuses it before any fetch
-    (`referenceOnly`, `readWebPage`), and it keeps the search's excerpt and link, as voz.vn's robots.txt says
-    `use=reference` (owner, 2026-11-29). Migration `listening_drop_forums` dropped their stored rows.
+    until then). Migration `listening_drop_forums` dropped their stored rows.
+  - The web source's full read keeps only the search excerpt and link for Voz (`use=reference` in its robots.txt),
+    X, LinkedIn, TikTok, Zhihu, Weibo, Douyin, Xiaohongshu, Facebook, Instagram, Threads, Reddit and YouTube.
+    It checks the initial host and each redirect against `webReferenceSites`, including subdomains and listed
+    aliases. A skip leaves the item as a search card and adds a read note. The reserved page receives no request,
+    its URL stays out of Jina, and no site rest is set. Fetch calls that enter the metered path still record usage.
+    The check is scoped to this web-source read. See [option A's research note](docs/research/2026-11-30-listening-web-page-reads.md)
+    (issue #1540).
   - A page a search named (a careers page, a role) is read through the web fetch's client
     (`websearch.PageClient`: public addresses only, each redirect followed by hand), as `hypomnema/1 (+…)`. A refusal
     or a rate limit rests that host's pages (`Retry-After` kept), so the next search sends nothing there.
