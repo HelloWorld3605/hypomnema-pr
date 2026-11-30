@@ -29,6 +29,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/ciwait"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // The node binary's subcommands the scripts and git run.
@@ -87,17 +88,9 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 	}, nil
 }
 
-// WriteExecutable writes a script the node runs at once. A child the node forks meanwhile, for another Dispatch,
-// inherits the descriptor the file is written through until it execs, and running the file in that time fails with
-// "text file busy" (golang/go#22315, issue #1411). Writing to a temporary file and renaming it does not help: the
-// child's descriptor is of the same file. The file is written holding syscall.ForkLock for reading, which a fork
-// takes for writing (syscall/exec_unix.go, forkpipe2.go), so no child of this process holds it, as
-// internal/controlplane/coordinator/box_linux_test.go's write does. A fork waits for the write of a few bytes.
+// WriteExecutable writes a helper script before the node runs it alongside other Dispatches.
 func WriteExecutable(path, body string) error {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-
-	return os.WriteFile(path, []byte(body), 0o700) //nolint:gosec // G306: a script, run by its owner only
+	return platform.WriteExecutable(path, body)
 }
 
 // quote quotes s for a POSIX shell.

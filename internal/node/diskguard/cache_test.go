@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 func TestMain(tests *testing.M) {
@@ -92,7 +93,7 @@ func TestPnpmRejectsStoreSymlinkAndLeavesDefaultDLXCacheAlone(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dir, 0o700))
 	}
 	require.NoError(t, os.WriteFile(dlx, nil, 0o600))
-	script := []byte(`#!/bin/sh
+	script := `#!/bin/sh
 if [ "$4" = path ]; then
   printf '%s/v11\n' "$2"
 elif [ "$4" = prune ]; then
@@ -103,8 +104,8 @@ elif [ "$4" = prune ]; then
 else
   exit 4
 fi
-`)
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "pnpm"), script, 0o700)) //nolint:gosec // executable fixture
+`
+	require.NoError(t, platform.WriteExecutable(filepath.Join(bin, "pnpm"), script))
 	caches := Caches{UserHome: home, WorkerPath: func() string { return bin }}
 	link := filepath.Join(version, "files")
 	require.NoError(t, os.Symlink(outside, link))
