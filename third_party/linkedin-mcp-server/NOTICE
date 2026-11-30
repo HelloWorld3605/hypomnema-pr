@@ -12,3 +12,7 @@ account-restriction routes (core/auth.py) and the throttling statuses 429 and 99
 script runs on the search page and returns the page's address, navigation status and empty state with the posts;
 the recording of each response's status by the call that sent its request (core/throttle.py) is rewritten as a
 browser context's record of its tab's requests (internal/controlplane/browser/contexts.go).
+
+The paste key named while the owner has control of a sign-in's view (issue #1536, web/src/features/browser/
+sign-in-state.ts, pasteHint), from linkedin_mcp_server/login_app/viewer.html (PASTE_HINT and MAC). Changed: shown in
+the shared browser's sign-in dialog beside its one line.

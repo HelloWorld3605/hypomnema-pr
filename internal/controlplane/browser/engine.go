@@ -159,6 +159,8 @@ type session struct {
 	views int
 	// size is the size the owner's view last gave the tab, zero while it has agent-browser's own (fill.go).
 	size Size
+	// asked are the sizes the owner's open views give the tab, the newest last (fill.go). Guarded by the engine's mu.
+	asked []asked
 	// filming is set while the tab is filmed for a take (film.go): it keeps the take's size.
 	filming bool
 }

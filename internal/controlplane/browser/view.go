@@ -116,6 +116,9 @@ type Action struct {
 	// Width and Height are the pane's size in CSS pixels, for `resize`.
 	Width  float64 `json:"width"`
 	Height float64 `json:"height"`
+	// Own asks, for `resize`, that the owner's own tab take the pane's own size, not its fill (fill.go): a sign-in
+	// dialog's view sets it (issue #1536). An agent's tab ignores it.
+	Own bool `json:"own"`
 }
 
 // streamMessage is what a session's stream sends that a view uses.
@@ -475,10 +478,19 @@ func (v *View) Do(ctx context.Context, a Action) error {
 	case "resize":
 		// The tab fills the pane whoever drives (fill.go): its size is the page's
 		// shape, at least a desktop wide, which an agent's work does not depend on.
+		// A sign-in's view of the owner's own tab gives it the pane's own size.
+		own := a.Own && v.tab == OwnerTab
+
 		size, ok := fillPage(a.Width, a.Height)
+		if own {
+			size, ok = ownPage(a.Width, a.Height)
+		}
+
 		if !ok {
 			return nil
 		}
+
+		v.e.ask(v, size, own)
 
 		// A size not set leaves the tab scaled into the pane, as before: the view goes on.
 		if err := v.e.resize(ctx, v.s, size); err != nil {
@@ -782,6 +794,7 @@ func (v *View) Close(ctx context.Context) {
 		_ = v.conn.Close(websocket.StatusNormalClosure, "")
 
 		v.e.unviewed(v.s)
+		v.e.refill(ctx, v)
 		v.e.unwatched(ctx, v.s)
 
 		v.e.holds.closed(v.hold, v.e.cfg.Clock.Now())
