@@ -15,14 +15,12 @@ import (
 // wall needs an account (Agent-Reach "needs_login", manage.py:233-235), a missing program is the control plane's to
 // provide (last30days' ytdlp_missing fix, prescriptions.py:278-282; Agent-Reach "needs_setup", manage.py:225), and
 // anything else is tested again, then
-// reported (Agent-Reach docs/troubleshooting.md:18). until is when its rest ends, zero when it does not rest.
+// reported (Agent-Reach docs/troubleshooting.md:18). until is when its rest ends, zero when it does not rest. A signed
+// source's refusal is its account's; TikTok's yt-dlp refused on its own, its route without the account, has its own
+// step instead (tiktokRouteFix, chosen by tiktokRefusal and Service.keptFix, issue #1600).
 func Fix(source string, code Code, until time.Time) string {
 	name := Label(source)
-	at := ""
-
-	if !until.IsZero() {
-		at = " at " + until.UTC().Format("15:04 UTC, Jan 2")
-	}
+	at := atTime(until)
 
 	signed := slices.Contains([]string{
 		SourceX, SourceLinkedIn, SourceTikTok, SourceZhihu, SourceWeibo, SourceDouyin, SourceXiaohongshu,
@@ -84,6 +82,72 @@ func Fix(source string, code Code, until time.Time) string {
 	default:
 		return ""
 	}
+}
+
+// tiktokRouteFix is the step for TikTok's yt-dlp refused on its own (a login redirect, a 403 or a challenge it could
+// not pass, #1538 and #1583; or its web search refused), which is no refusal of the account: it says that yt-dlp, the
+// route without the account, was refused and when it is asked again, in the words of a refusal without an account
+// above, and asks no one to sign in nor says the account works (owner, 2026-11-30, issue #1600). No reference separates
+// a route's refusal from an account's, so the words are inference.
+func tiktokRouteFix(until time.Time) string {
+	at := atTime(until)
+	if at == "" {
+		at = " after its rest"
+	}
+
+	return "yt-dlp, " + Label(SourceTikTok) + "'s route without the account, was refused. It is asked again" + at +
+		"; test it again on the Social listening page to try it now. Its other backends serve meanwhile."
+}
+
+// tiktokRefusal reads a TikTok refusal's cause from the attempts of a reading (issue #1600): the attempt that names it,
+// whether it is yt-dlp's own refusal, and when yt-dlp is asked again. An attempt refused is one whose result is the
+// refusal, or the one that served a stream in part beside it (Result.Failed). It is yt-dlp's own only when every
+// attempt refused is yt-dlp's and none was the account's state shared with it (#1571's skip); any other is the
+// account's, and wins, a person having to act (inference: no reference has both). ok is false when none refused.
+func tiktokRefusal(streams []Stream) (cause Attempt, route bool, until time.Time, ok bool) {
+	var own, other *Attempt
+
+	for _, st := range streams {
+		for i := range st.Tried {
+			a := &st.Tried[i]
+			served := st.Code == CodeRefused && a.Result == resultOK && a.Backend == st.ServedBy && i == len(st.Tried)-1
+
+			switch {
+			case a.Result != string(CodeRefused) && !served:
+				continue
+			case a.Backend != BackendYtDlp || a.account:
+				if other == nil {
+					other = a
+				}
+			default:
+				if own == nil {
+					own = a
+				}
+
+				if t, err := time.Parse(time.RFC3339, a.Until); err == nil && until.IsZero() {
+					until = t
+				}
+			}
+		}
+	}
+
+	switch {
+	case other != nil:
+		return *other, false, time.Time{}, true
+	case own != nil:
+		return *own, true, until, true
+	default:
+		return Attempt{}, false, time.Time{}, false
+	}
+}
+
+// atTime is a rest's end as a Fix says it; empty when it does not rest.
+func atTime(until time.Time) string {
+	if until.IsZero() {
+		return ""
+	}
+
+	return " at " + until.UTC().Format("15:04 UTC, Jan 2")
 }
 
 // labels are the sources' names as a person reads them, each brand's own spelling, as last30days names its sources
