@@ -182,6 +182,15 @@ func ask(say func(line)) int {
 			break
 		}
 
+		// The worker's ask ends on a refusal, as the tools server's does (issue #1518).
+		if reason, refused := bridge.Refused(dir, seq); refused {
+			_ = os.WriteFile("refused.txt", []byte(reason), 0o600) //nolint:gosec // a fixed name in the cwd
+			_ = bridge.Finish(dir, bridge.Final{Summary: "the question was refused"})
+			say(line{Type: "result"})
+
+			return 0
+		}
+
 		time.Sleep(20 * time.Millisecond)
 	}
 
@@ -890,6 +899,32 @@ func TestAskIsRelayedAndAnswered(t *testing.T) {
 	require.Len(t, r.finished, 1)
 	assert.Equal(t, "added the button", r.finished[0].Summary, "the outcome is the finish tool's report")
 	assert.Equal(t, 1, r.asked(), "a question is asked once")
+}
+
+// Scenario: issue #1518. The control plane refuses the worker's question for
+// good. Its refusal reaches the worker's waiting ask with the reason, even when
+// it lands before the relay has marked the question with its report id (the
+// order of issue #1506), and the question is not asked again.
+func TestARefusedQuestionEndsTheWorkersAsk(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "ask")
+	d := g.dispatch()
+	reason := "invalid request: a question needs a text of at most 4000 characters"
+
+	r := &ackedBeforeReturn{reporter: newReporter(), ack: func(reportID string) {
+		g.sup.Refused(d.ID, reportID, reason)
+	}}
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
+	r.wait(t)
+
+	refused, err := os.ReadFile(filepath.Join(g.worktree, "refused.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, reason, string(refused))
+	assert.NoFileExists(t, filepath.Join(g.worktree, "answer.txt"))
+	require.Len(t, r.finished, 1)
+	assert.Equal(t, "the question was refused", r.finished[0].Summary)
+	assert.Equal(t, 1, r.asked(), "a refused question is not asked again")
 }
 
 // ackedBeforeReturn is a reporter whose question is acknowledged by the

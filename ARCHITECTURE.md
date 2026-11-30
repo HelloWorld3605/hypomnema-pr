@@ -482,6 +482,16 @@ sequenceDiagram
   on the page that open to the whole, then each decision under its header with each option's description under
   its label, sent as one answer (Paperclip's card); the Task's panel, which shows the summary under it, leaves it
   out. `hypomnema answer` takes one quoted answer for each decision.
+  A question's bounds (a decision's text and each option's description at most 4,000 characters, counted in
+  runes of the trimmed text; 3 decisions; a 30-character header; 10 options) are declared once, in `nodeproto`,
+  for the control plane that enforces them and the worker's tools that check them before asking (issue #1518,
+  after Omnara's `ask_question`, which checks its input with the parser its store uses): a longer question fails
+  the worker's `ask` at once, saying the bound and to shorten, split, or put the long part in a file. A question
+  the control plane still refuses for good (`permanent_reject`, for whatever reason: an older node, a Dispatch
+  that already waits, a stale epoch) ends the worker's waiting `ask` with the reason: the daemon passes the
+  refusal to the runner, which keeps it in the bridge by report id (`acks/<report>.refused`) beside the question
+  ids of issue #1506, and the tool returns it as an error. A `transient_error` or a lost connection never does:
+  the question is sent again, as before.
 
 - Events: every change writes its events in the same transaction to one log with an increasing `seq`: Runs,
   Tasks and Dispatches with the status they left, Conversations closed, questions opened, answered, forwarded or

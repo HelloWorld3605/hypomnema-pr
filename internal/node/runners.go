@@ -102,6 +102,10 @@ func (rs runners) Asked(id, reportID, questionID string) {
 	rs.supervisor.Asked(id, reportID, questionID)
 }
 
+func (rs runners) Refused(id, reportID, reason string) {
+	rs.supervisor.Refused(id, reportID, reason)
+}
+
 func (rs runners) ItemsAcked(ack nodeproto.ItemsAck) {
 	if rs.transcripts != nil {
 		rs.transcripts.ItemsAcked(ack)
