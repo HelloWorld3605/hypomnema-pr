@@ -313,6 +313,8 @@ func TestReadRunLauncherMountsPrivateNotesAndNoShell(t *testing.T) {
 	w := newBoxWorld(t, bwrapPath)
 	seen, stderr, err := w.start(t, "hyp_bot_v1_mine\n{}\n", "--read-run")
 	require.NoError(t, err, stderr)
+	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"],
+		"a read-only Run gets the same Bot prompt as a direct chat")
 	assert.Contains(t, seen["args"], "--no-approve --no-extensions")
 	assert.Contains(t, seen["args"], "--extension builtin:mcp --extension builtin:codemode ")
 	assert.Contains(t, seen["args"], "--tools routine_read,routine_write,routine_edit,codemode,mcp__hypomnema__*")
