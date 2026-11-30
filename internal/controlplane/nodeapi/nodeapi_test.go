@@ -58,6 +58,8 @@ type plane struct {
 	memoryBytes int64
 	// managedCLIs is what the node says at hello: it keeps its own copies of the agent CLIs (issue #919).
 	managedCLIs bool
+	// exec runs a statement on the control plane's database, to break a step in a test.
+	exec func(query string)
 }
 
 func newPlane(t *testing.T) *plane {
@@ -94,7 +96,12 @@ func newLoggedPlane(t *testing.T, logger *slog.Logger) *plane {
 	n, token, err := svc.AddNode(t.Context(), "node_a", 2)
 	require.NoError(t, err)
 
-	return &plane{t: t, svc: svc, api: api, srv: srv, node: n, token: token}
+	exec := func(query string) {
+		_, err := db.ExecContext(t.Context(), query)
+		require.NoError(t, err)
+	}
+
+	return &plane{t: t, svc: svc, api: api, srv: srv, node: n, token: token, exec: exec}
 }
 
 func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.HelloResponse) {
@@ -1730,4 +1737,32 @@ func TestHelloLogsARebootWhenTheBootIDChanges(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logged.String(), "event=nodeapi.node_rebooted"))
 	assert.Contains(t, logged.String(), "event=nodeapi.node_rebooted node_id="+p.node.ID)
 	assert.NotContains(t, logged.String(), "boot-")
+}
+
+// Scenario (issue #1608, review of PR #1613): a hello brings a new boot ID and its transaction commits it, but the
+// Dispatch step after it fails (here its table is gone for a moment; a request cut there fails it the same way). The
+// hello is refused, and the reboot is still logged, once: the node's retry brings the same ID, which is no reboot.
+func TestHelloLogsARebootWhenTheDispatchStepFails(t *testing.T) {
+	t.Parallel()
+
+	var logged logBuffer
+
+	p := newLoggedPlane(t, slog.New(slog.NewTextHandler(&logged, nil)))
+	connect := func(boot string) int {
+		t.Helper()
+
+		return p.rawHello(map[string]any{"instance_id": "inst_1", "daemon_version": "test", "worktree_root": "/srv/wt",
+			"runtimes": []any{}, "claims": []any{}, "held": []any{}, "lists_held": true, "boot_id": boot})
+	}
+
+	require.Equal(t, http.StatusOK, connect("boot-1"))
+
+	p.exec("ALTER TABLE dispatches RENAME TO dispatches_cut")
+	assert.Equal(t, http.StatusInternalServerError, connect("boot-2"), "the Dispatch step failed")
+	p.exec("ALTER TABLE dispatches_cut RENAME TO dispatches")
+
+	require.Equal(t, http.StatusOK, connect("boot-2"), "the node's retry")
+
+	assert.Equal(t, 1, strings.Count(logged.String(), "event=nodeapi.node_rebooted"))
+	assert.Contains(t, logged.String(), "event=nodeapi.node_rebooted node_id="+p.node.ID)
 }

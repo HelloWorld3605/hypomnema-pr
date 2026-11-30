@@ -1,12 +1,16 @@
 package orchestration
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // bootHello says hello as a connecting node (it lists what it holds) with the given boot ID.
@@ -197,4 +201,49 @@ func TestANodeFromBeforeTheBootIDMigrationFindsNoRebootAtItsFirstHello(t *testin
 
 	assert.False(t, w.bootHello("boot-1", []string{}).Rebooted)
 	assert.Equal(t, "boot-1", w.savedBootID())
+}
+
+// cutClock cancels a hello's context when the hello's second transaction, the Dispatch step, asks the time: after
+// the first, which saved the boot ID, committed. A node's request cut there ends the same way.
+type cutClock struct {
+	platform.Clock
+
+	calls  atomic.Int32
+	cancel context.CancelFunc
+}
+
+func (c *cutClock) Now() time.Time {
+	if c.calls.Add(1) == 2 {
+		c.cancel()
+	}
+
+	return c.Clock.Now()
+}
+
+// Scenario (issue #1608, review of PR #1613): the node's request is cut after the hello's transaction saved a new
+// boot ID and before the Dispatch step commits. The hello still says the reboot it found, with the error, so it is
+// recorded once: the node's retry brings the same ID, which is no reboot.
+func TestARebootIsSaidWhenTheDispatchStepIsCut(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.bootHello("boot-1", []string{})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	clock := w.s.clock
+	w.s.clock = &cutClock{Clock: clock, cancel: cancel}
+
+	got, err := w.s.NodeConnect(ctx, w.node.ID, Hello{
+		WorktreeRoot: "/srv/wt", Runtimes: []RuntimeInfo{{Runtime: "claude"}}, Held: []string{}, ListsHeld: true,
+		BootID: "boot-2",
+	}, nil)
+	require.Error(t, err, "the Dispatch step was cut")
+	assert.True(t, got.Rebooted, "the reboot the committed hello found")
+	assert.Empty(t, got.Dispositions)
+	assert.Equal(t, "boot-2", w.savedBootID(), "the hello's own transaction committed")
+
+	w.s.clock = clock
+	assert.False(t, w.bootHello("boot-2", []string{}).Rebooted, "the node's retry with the same ID")
 }
