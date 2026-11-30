@@ -7,6 +7,7 @@ package coordinator
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,7 +26,8 @@ import (
 const promptly = time.Second
 
 // heldStarts is a launcher whose start of a chat's pi waits while the chat is held, as a slow `hypomnema
-// pi-models` does, and then runs the fake pi.
+// pi-models` does, and then runs the fake pi. A chat made slow to exit keeps its launcher, and so pi's output, open a
+// while after pi exits, as a wedged launcher does.
 type heldStarts struct {
 	dir string
 }
@@ -44,6 +46,11 @@ if [ -e "$d/hold-$1" ]; then
   while [ -e "$d/hold-$1" ]; do sleep 0.02; done
 fi
 echo "$1" >> "$d/launched"
+if [ -e "$d/slow-exit-$1" ]; then
+  "$0" fake-pi "$@"
+  sleep 2
+  exit 0
+fi
 exec "$0" fake-pi "$@"`
 
 	return []string{"sh", "-c", script, os.Args[0]}
@@ -55,6 +62,13 @@ func (h *heldStarts) hold(t *testing.T, chatID string) {
 
 	require.NoError(t, os.WriteFile(h.hold0(chatID), nil, 0o600))
 	t.Cleanup(func() { h.release(chatID) })
+}
+
+// slowExit makes the chat's pi take two seconds to be seen to exit once stopped.
+func (h *heldStarts) slowExit(t *testing.T, chatID string) {
+	t.Helper()
+
+	require.NoError(t, os.WriteFile(filepath.Join(h.dir, "slow-exit-"+chatID), nil, 0o600))
 }
 
 func (h *heldStarts) hold0(chatID string) string { return filepath.Join(h.dir, "hold-"+chatID) }
@@ -356,6 +370,63 @@ func TestAnUpdateDuringAStartEndsThatPiBeforeItIsGivenAnything(t *testing.T) {
 	token := "hyp_bot_v1_1_" + chat.ID + "_" + orchestration.DefaultBotID
 	require.Eventually(t, func() bool { return keys.ended("gwk_1") && tokens.ended(token) },
 		10*time.Second, 10*time.Millisecond, "its key and token end")
+}
+
+// Scenario (review of PR #1541, P2-1): an update drops a pi that was starting, and the chat is deleted while that pi
+// is being stopped. Stop returns only once that pi has exited and its key and token have ended, so the chat's files
+// are never removed under a pi that still runs.
+func TestStopWaitsForAPiAnUpdateDropped(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := newStore(t)
+	ctx := t.Context()
+	h := newHeldStarts(t)
+	keys, tokens := &fakeKeys{}, &fakeTokens{}
+	log := &lockedBuffer{}
+
+	var updating atomic.Bool
+
+	sup := New(svc, Config{
+		Command: h.command(), Keys: keys, Tokens: tokens, Updating: updating.Load,
+		Logger: slog.New(slog.NewTextHandler(log, nil)),
+	})
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	h.hold(t, chat.ID)
+	h.slowExit(t, chat.ID)
+
+	started := make(chan error, 1)
+
+	go func() {
+		_, err := sup.procFor(ctx, chat.ID)
+		started <- err
+	}()
+
+	h.waitHeld(t, 1)
+	require.NoError(t, sup.BeginUpdate(func() error {
+		updating.Store(true)
+
+		return nil
+	}))
+	h.release(chat.ID)
+
+	// The install found the update and is stopping the pi, which takes two seconds to exit.
+	require.Eventually(t, func() bool { return strings.Contains(log.String(), "event=coordinator.start_dropped") },
+		10*time.Second, 5*time.Millisecond)
+
+	sup.Stop(chat.ID)
+
+	select {
+	case err := <-started:
+		require.ErrorIs(t, err, errUpdating)
+	default:
+		t.Fatal("Stop returned while the pi the update dropped was still being stopped")
+	}
+
+	token := "hyp_bot_v1_1_" + chat.ID + "_" + orchestration.DefaultBotID
+	assert.True(t, keys.ended("gwk_1"), "its key ended before Stop returned")
+	assert.True(t, tokens.ended(token), "its token ended before Stop returned")
 }
 
 // Scenario: pi asks for its gateway key (`hypomnema model-key`) while its start is in progress; it is answered with
