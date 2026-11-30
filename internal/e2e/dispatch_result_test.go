@@ -270,16 +270,17 @@ func TestAReattachQueuedBeforeARestartIsNotSentTwice(t *testing.T) {
 		held, err := view.Get(t.Context(), h.ID)
 		require.NoError(t, err)
 
-		return held.Epoch == 2 && held.State == statedb.StateAccepted
-	}, wait, 5*time.Millisecond, "the node holds the Dispatch at the reattach's epoch")
+		pending, err := view.Pending(t.Context())
+		require.NoError(t, err)
+
+		// The answer is applied, then its report removed: both are waited for. A second reattach would be queued
+		// before the first is sent, so an empty outbox means none was.
+		return held.Epoch == 2 && held.State == statedb.StateAccepted && len(pending) == 0
+	}, wait, 5*time.Millisecond, "the node holds the Dispatch at the reattach's epoch, with no reattach left queued")
 
 	d := w.dispatch(h.ID)
 	assert.Equal(t, orchestration.DispatchRunning, d.Status, "reattached")
 	assert.Equal(t, 2, d.Epoch)
-
-	pending, err := view.Pending(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, pending, "no second reattach is queued")
 	assert.Equal(t, []string{h.ID}, second.snapshot().adopted)
 	assert.Empty(t, second.snapshot().released, "the running worker is never released")
 
