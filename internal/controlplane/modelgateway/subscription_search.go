@@ -261,7 +261,7 @@ func (s *Server) claudeSearch(
 		req.Header.Set("X-App", claudeApp)
 		req.Header.Set("X-Stainless-Retry-Count", "0")
 
-		return s.claudeDo(token, req)
+		return s.claudeDo(token, req, s.client)
 	}
 
 	resp, err := send(token)

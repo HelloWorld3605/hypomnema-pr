@@ -78,6 +78,8 @@ type Server struct {
 	accountState *accountState
 	// web serves the web's search and pages; nil when the control plane gave none.
 	web *websearch.Service
+	// wholeChatClient gives a non-streaming generation longer to send response headers.
+	wholeChatClient *http.Client
 	// imageClient waits longer for an answer than chat's client: an image
 	// answers once it is made (images.go); imageRests are the image models
 	// of accounts that rest.
@@ -100,6 +102,9 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 	//nolint:forcetypeassert // the standard library's own type
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
+
+	wholeChatTransport := transport.Clone()
+	wholeChatTransport.ResponseHeaderTimeout = wholeChatHeaderTimeout
 
 	imageTransport := transport.Clone()
 	imageTransport.ResponseHeaderTimeout = imageHeaderTimeout
@@ -128,17 +133,18 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		chatFallbacks: cfg.ChatFallbacks,
 		svc:           svc, logger: logger, client: &http.Client{Transport: transport}, idleTimeout: cfg.StreamIdleTimeout,
 		accounts: cfg.Subscriptions, codexURL: strings.TrimRight(cfg.CodexBaseURL, "/"),
-		claudeURL:      strings.TrimRight(cfg.ClaudeBaseURL, "/"),
-		antigravityURL: strings.TrimRight(cfg.AntigravityBaseURL, "/"),
-		antigravity:    newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
-		goURL:          strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		zenURL:         strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
-		accountState:   newAccountState(),
-		web:            cfg.Web,
-		imageClient:    &http.Client{Transport: imageTransport},
-		imageRests:     newImageRests(),
-		overflows:      newOverflows(),
-		speech:         cfg.Speech,
+		claudeURL:       strings.TrimRight(cfg.ClaudeBaseURL, "/"),
+		antigravityURL:  strings.TrimRight(cfg.AntigravityBaseURL, "/"),
+		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
+		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
+		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
+		accountState:    newAccountState(),
+		web:             cfg.Web,
+		wholeChatClient: &http.Client{Transport: wholeChatTransport},
+		imageClient:     &http.Client{Transport: imageTransport},
+		imageRests:      newImageRests(),
+		overflows:       newOverflows(),
+		speech:          cfg.Speech,
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // ClassifyFailure reads why a refusal rests an account as every adapter does, for tests.
@@ -21,9 +22,11 @@ var ZenQuotaUsedUp = zenQuotaUsedUp
 func (s *Server) DialProviders(t testing.TB, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
 	t.Helper()
 
-	transport := s.client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
-	transport.DialContext = dial
-	t.Cleanup(transport.CloseIdleConnections)
+	for _, client := range []*http.Client{s.client, s.wholeChatClient} {
+		transport := client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+		transport.DialContext = dial
+		t.Cleanup(transport.CloseIdleConnections)
+	}
 }
 
 // TokenWithoutModel asks for a token of a runtime's accounts as a request that names no model would.
@@ -36,4 +39,12 @@ func (s *Server) TokenWithoutModel(ctx context.Context, runtime string) error {
 	}
 
 	return err
+}
+
+// ShortenProviderHeaderTimeouts uses short deadlines with an in-memory fake provider.
+func (s *Server) ShortenProviderHeaderTimeouts(stream, whole time.Duration) {
+	transport := s.client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+	transport.ResponseHeaderTimeout = stream
+	wholeTransport := s.wholeChatClient.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+	wholeTransport.ResponseHeaderTimeout = whole
 }

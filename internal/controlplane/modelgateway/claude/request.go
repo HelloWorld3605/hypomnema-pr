@@ -80,6 +80,7 @@ type chatBody struct {
 	TopP              *float64          `json:"top_p"`
 	Stop              json.RawMessage   `json:"stop"`
 	ReasoningEffort   string            `json:"reasoning_effort"`
+	ResponseFormat    json.RawMessage   `json:"response_format"`
 	OutputConfig      item              `json:"output_config"`
 	System            json.RawMessage   `json:"system"`
 }
@@ -119,6 +120,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	applyThinking(body, opt.Model, in.ReasoningEffort, in.OutputConfig, in.Temperature != nil || in.TopP != nil)
+	applyResponseFormat(body, opt.Model, in.ResponseFormat, in.OutputConfig)
 
 	if in.Temperature != nil {
 		if _, pinned := body["temperature"]; !pinned {
@@ -169,6 +171,57 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 	}
 
 	return Request{Body: encoded, Names: names, Session: opt.Session}, nil
+}
+
+// SupportsJSONSchema identifies Anthropic model IDs with native structured outputs.
+// The capability is per model, as in LiteLLM's supports_response_schema catalog.
+func SupportsJSONSchema(model string) bool {
+	switch model {
+	case "claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-haiku-5-5",
+		"claude-sonnet-4-5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6",
+		"claude-sonnet-5", "claude-sonnet-5-5",
+		"claude-opus-4-5", "claude-opus-4-5-20251101", "claude-opus-4-6", "claude-opus-4-6-20260205",
+		"claude-opus-4-7", "claude-opus-4-7-20260416", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5",
+		"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2":
+		return true
+	default:
+		return false
+	}
+}
+
+// applyResponseFormat sets Claude's native format beside effort (CLIProxyAPI's chat translator).
+// Keeping the schema raw preserves its property order.
+func applyResponseFormat(body item, model string, raw json.RawMessage, requested item) {
+	if len(raw) == 0 || !SupportsJSONSchema(model) {
+		return
+	}
+
+	var format struct {
+		Type       string
+		JSONSchema struct {
+			Schema json.RawMessage
+		} `json:"json_schema"`
+	}
+
+	if json.Unmarshal(raw, &format) != nil || format.Type != "json_schema" {
+		return
+	}
+
+	schema := bytes.TrimSpace(format.JSONSchema.Schema)
+	if len(schema) == 0 || schema[0] != '{' {
+		return
+	}
+
+	config, _ := body["output_config"].(item)
+	if config == nil {
+		config = requested
+		if config == nil {
+			config = item{}
+		}
+	}
+
+	config["format"] = item{"type": "json_schema", "schema": json.RawMessage(schema)}
+	body["output_config"] = config
 }
 
 // probeWords are the trivial one-word messages Claude Code sends to check a

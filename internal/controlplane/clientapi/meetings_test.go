@@ -43,7 +43,7 @@ func (twoVoices) Live(context.Context, speech.LiveRequest, speech.LiveListener) 
 // noModel stands for a gateway with no chat model asked: the notes are not this test's.
 type noModel struct{}
 
-func (noModel) Complete(context.Context, string, []byte) ([]byte, error) {
+func (noModel) CompleteWithOptionalSchema(context.Context, string, []byte) ([]byte, error) {
 	return nil, &modelgateway.CompletionError{Message: "no model"}
 }
 
