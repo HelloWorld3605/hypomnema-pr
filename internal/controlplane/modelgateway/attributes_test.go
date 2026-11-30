@@ -279,8 +279,6 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 		{zen, "glm-5.3", []string{""}, 1000000, 131072, snapshotSource},
 		{zen, "kimi-k3", []string{""}, 1048576, 1048576, snapshotSource},
 		{zen, "minimax-m3", []string{""}, 512000, 128000, snapshotSource},
-		{antigravity, "tab_flash_lite_preview", []string{""}, 0, 0, unknown},
-		{antigravity, "tab_jump_flash_lite_preview", []string{""}, 0, 0, unknown},
 		{antigravity, "gemini-4-neon-unlisted-low", []string{""}, 0, 0, unknown},
 	} {
 		for _, variant := range family.variants {

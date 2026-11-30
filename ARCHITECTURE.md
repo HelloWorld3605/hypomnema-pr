@@ -4197,7 +4197,8 @@ capabilities do not exist yet.
   (neither reads Anthropic's list per account; OpenCode Go's and Zen's wires are read the same way),
   Codex (`GET chatgpt.com/backend-api/codex/models`, the models it lists in its picker), Anthropic
   (`GET api.anthropic.com/v1/models` with the OAuth token), Antigravity (`fetchAvailableModels`, without internal
-  or disabled ones and omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`) and OpenCode Go
+  or disabled ones, omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`, and names starting with `tab_`
+  as in 9router-go and 9router, issue #1491) and OpenCode Go
   (`GET opencode.ai/inference/go/v1/models`, its chat models on a wire the gateway calls, each with its wire, window
   and largest output; issue #854) and OpenCode Zen (each key's Console list above, unioned as Codex's; issue #965).
   OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
@@ -4235,8 +4236,8 @@ capabilities do not exist yet.
   output as Google serves them, `maxTokens` and `maxOutputTokens` of `fetchAvailableModels` under the first active
   account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from
   CLIProxyAPI's registry at `dbe641f2` (issues #399, #1491). Claude 5.5, Gemini 3.8 Flash and Gemini 4 effort names
-  without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name. The two
-  `tab_*` models have no source for the fallback. OpenCode Zen takes its live Console limits first, then the
+  without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name.
+  OpenCode Zen takes its live Console limits first, then the
   models.dev `opencode` catalog. Effort levels are only those the gateway gives the first target's provider as
   levels of their own: Codex none to xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is
   low's), Antigravity's Gemini low,
@@ -6850,7 +6851,8 @@ The owner's commands:
     address; `accounts list` shows each with the state of its tokens; `accounts models <account>` asks the vendor which
     models it serves the account, with what is left of each quota (Antigravity only), and with `--all` prints every
     row of an Antigravity account's list with its `isInternal`, `disabled` and `denied` marks, the rows the gateway
-    leaves out among them, and no token (issue #814); `accounts limits <account>`
+    leaves out among them, and no token (issue #814). Antigravity's `tab_*` entries appear with the `denied` mark
+    (issue #1491). `accounts limits <account>`
     prints what is left of each window of a Claude or Codex subscription, 5 hours, week and a model's own week,
     with its reset (issue #199, step 3, after 9router-go, Orca and OpenMausBot): one call with the account's
     token to `api.anthropic.com/api/oauth/usage` or `chatgpt.com/backend-api/wham/usage`, neither a published
