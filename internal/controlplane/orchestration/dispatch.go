@@ -556,7 +556,8 @@ func (s *Service) settleStopped(ctx context.Context, q *store.Queries, now int64
 
 // reportable lists, per Dispatch status, the outcomes a final report may carry.
 // A report from the proven epoch outranks an unknown outcome (Orca's
-// worker-report-admission.ts); a report during a stop is refused.
+// worker-report-admission.ts); during a stop it confirms the stop instead
+// (ReportFinished).
 var reportable = map[DispatchStatus][]FailureClass{
 	// Never executed: the launch failed, or the account was refused before the CLI ran.
 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
@@ -568,8 +569,8 @@ var reportable = map[DispatchStatus][]FailureClass{
 
 // ReportFinished is the worker's final report, relayed by the node. With a
 // Gate, the worker ended to wait for a decision: the Dispatch ends gated and
-// the Task waits for the answer. A settled Dispatch accepts only an identical
-// repeat.
+// the Task waits for the answer. During a stop it confirms the stop. A
+// settled Dispatch accepts only an identical repeat.
 func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) error {
 	if err := validOutcome(o); err != nil {
 		return err
@@ -610,6 +611,13 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			}
 
 			return fmt.Errorf("%w: dispatch %s already ended as %s", ErrConflict, d.ID, d.Status)
+		}
+
+		// A stop in flight mutes the worker's report, and the worker having ended confirms the stop, as an exit
+		// does (ReportExited; Orca's workerReportRefusal and observeWorkerEnd's settleWorkerStop): the Task is
+		// canceled, or fails with the loop guard's reason and runs again by the breaker's rules (issue #1496).
+		if st == DispatchStopping {
+			return s.settleStopped(ctx, q, now, d)
 		}
 
 		if !slices.Contains(reportable[st], o.Class) {

@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -152,6 +153,102 @@ func TestAFinishQueuedBeforeAReattachsAnswerIsSavedAtTheNewEpoch(t *testing.T) {
 	view := w.nodeDB()
 	require.Eventually(t, func() bool { return !heldBy(t, view, h.ID) }, wait, 5*time.Millisecond,
 		"the node forgets the Dispatch once its final report is taken")
+}
+
+// loops sends StalledErrors identical failing tool calls, as a worker that repeats one error does.
+func (w *world) loops(d orchestration.Dispatch) {
+	w.t.Helper()
+
+	items := make([]orchestration.Item, 0, 2*orchestration.StalledErrors)
+	for i := range orchestration.StalledErrors {
+		id := fmt.Sprintf("call_%d", i)
+		items = append(items,
+			orchestration.Item{Seq: int64(2*i + 1), Kind: orchestration.ItemToolCall, CallID: id, Tool: "Bash",
+				Input: json.RawMessage(`{"command":"make test"}`)},
+			orchestration.Item{Seq: int64(2*i + 2), Kind: orchestration.ItemToolResult, CallID: id,
+				Text: "no rule to make target", Failed: true})
+	}
+
+	_, err := w.svc.AddItems(w.t.Context(), d.NodeID, d.ID, items)
+	require.NoError(w.t, err)
+}
+
+// Scenario: issue #1496 (#1464's finding 1), the loop guard's stop. The worker's last tool calls failed alike, so
+// the control plane stops it, and the worker calls finish before the node hears of the stop. The final report
+// confirms the stop: the Dispatch fails with the loop guard's reason, and the Task runs again after its back-off,
+// by the breaker's rules, never blocked waiting for an abandon.
+func TestAFinishDuringALoopStopConfirmsTheStopAndTheTaskRunsAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	r := newFakeRunner()
+	w.leaseEvery = 200 * time.Millisecond
+	w.startNode(r, w.token)
+	task := w.task()
+	worker := r.worker(t)
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	w.startRecorded(worker.ID())
+
+	w.loops(w.dispatch(worker.ID()))
+	require.Equal(t, orchestration.DispatchStopping, w.dispatch(worker.ID()).Status)
+
+	require.NoError(t, worker.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskReady)
+
+	d := w.dispatch(worker.ID())
+	assert.Equal(t, orchestration.DispatchFailed, d.Status, "the final report confirmed the stop")
+	assert.Equal(t, orchestration.FailureWorkerError, d.FailureClass)
+	require.NotNil(t, d.Result)
+	assert.NotEmpty(t, d.Result.Summary, "the loop guard's reason is the clear reason")
+	assert.Equal(t, d.StalledReason, d.Result.Summary)
+
+	view := w.nodeDB()
+	require.Eventually(t, func() bool { return !heldBy(t, view, worker.ID()) }, wait, 5*time.Millisecond,
+		"the node forgets the Dispatch once its final report is taken")
+
+	// The Task really runs again: after the back-off the scheduler places it, and the node starts a new worker.
+	// One failure: a back-off of BackoffBase at most +BackoffJitter. The node, which holds no Dispatch now, is seen
+	// again at its next heartbeat after the clock's jump, so the scheduler is asked until it places the Task.
+	w.clock.advance(time.Duration(float64(orchestration.BackoffBase)*(1+orchestration.BackoffJitter)) + time.Second)
+
+	var s orchestration.Scheduled
+
+	require.Eventually(t, func() bool {
+		var err error
+		s, err = w.svc.Schedule(t.Context())
+		require.NoError(t, err)
+
+		return len(s.Created) == 1
+	}, 2*nodeproto.HeartbeatEvery, 10*time.Millisecond, "the Task is placed again")
+	require.Eventually(t, func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+
+		_, ok := r.workers[s.Created[0]]
+
+		return ok
+	}, wait, 5*time.Millisecond, "the node starts the second Dispatch's worker")
+	assert.NotEqual(t, worker.ID(), s.Created[0])
+}
+
+// Scenario: issue #1496 with the owner's cancel. The owner cancels a running Task and the worker calls finish before
+// the node hears of the stop: the final report confirms the stop and the Task ends canceled, never blocked.
+func TestAFinishDuringACancelEndsTheTaskCanceled(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	worker, task := w.running()
+
+	require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
+	require.Equal(t, orchestration.DispatchStopping, w.dispatch(worker.ID()).Status)
+
+	require.NoError(t, worker.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskCanceled)
+	assert.Equal(t, orchestration.DispatchCanceled, w.dispatch(worker.ID()).Status)
+
+	// Nothing is left for a sweep to block.
+	_ = w.leaseRunsOut()
+	assert.Equal(t, orchestration.TaskCanceled, w.status(task.ID))
 }
 
 func mustMarshal(t *testing.T, v any) json.RawMessage {

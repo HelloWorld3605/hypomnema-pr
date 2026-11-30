@@ -414,7 +414,9 @@ sequenceDiagram
   the hello renews the lease, or offers the reattach once the Dispatch was marked unknown; it sends no heartbeat for
   a Dispatch whose reattach is still queued. Nothing else ends an unknown Dispatch: no timer
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
-  the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
+  the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
+  is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
+  with its reason and the Task is retried by the breaker. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
   that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
   (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
