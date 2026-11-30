@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query"
 import {
   Box,
   Brain,
+  ChevronDown,
   CircleAlert,
   CircleDollarSign,
   Image,
@@ -19,6 +20,7 @@ import { setGatewayModelAttributes } from "@/api/generated/sdk.gen"
 import type { GatewayModel, GatewayModelSource, Provider } from "@/api/generated/types.gen"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
   Dialog,
   DialogClose,
@@ -68,7 +70,8 @@ import {
 import { FILTER_THRESHOLD, matchesFilter, modelsText, type ModelRow } from "./provider-models-state"
 import { useHideModel, useRefreshGatewayModels } from "./use-models"
 
-// ProviderModels are the models a provider's row lists once it is open (issue #1401): each with what a client is told
+// ProviderModels keeps a model count visible with the provider's details, as OpenClaw does (issue #1491).
+// The owner can open the list (issue #1401) to see what a client is told
 // of it, its window, largest output, inputs, reasoning and price, as the section "Gateway models" showed them
 // (issue #367) and as 9router's provider page shows a model's capabilities (ModelRow.js `caps`). A model made in the
 // gateway's table keeps its route and its Edit; one its vendor lists has a switch that hides it from the pickers, as
@@ -83,6 +86,7 @@ export function ProviderModels({ provider, rows }: { provider: Provider; rows: M
 
   if (rows.length === 0) return null
 
+  const summary = modelsText(rows)
   const placedHidden = (row: ModelRow) => held.get(row.name) ?? row.hidden
   const shown = [
     ...rows.filter((row) => !placedHidden(row)),
@@ -105,57 +109,71 @@ export function ProviderModels({ provider, rows }: { provider: Provider; rows: M
   }
 
   return (
-    <div className="flex flex-col gap-2" data-testid="provider-models">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <span className="inline-flex items-center gap-1 text-xs font-medium">
-          <Box className="size-3.5" aria-hidden />
-          Models
-          <span className="font-normal text-muted-foreground">· {modelsText(rows)}</span>
-        </span>
-        {rows.length > FILTER_THRESHOLD && (
-          <div className="w-56 max-w-full">
-            <Input
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || !filter) return
-                event.stopPropagation()
-                setFilter("")
-              }}
-              placeholder="Filter models"
-              aria-label={`Filter ${provider.name}'s models`}
-              spellCheck={false}
-            />
-          </div>
-        )}
-      </div>
-      <ErrorAlert error={hide.error} />
-      {shown.length === 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">No models match.</p>
-      ) : (
-        <ItemGroup>
-          {shown.map((row, index) => {
-            const firstHidden =
-              placedHidden(row) && (index === 0 || !placedHidden(shown[index - 1]!))
+    <Collapsible defaultOpen={false} data-testid="provider-models">
+      <CollapsibleTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`Models · ${summary}`}
+            className="group/models flex w-full flex-wrap items-center gap-1 rounded-md px-1 py-1.5 text-start text-xs font-medium outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        <Box className="size-3.5 shrink-0" aria-hidden />
+        Models
+        <span className="font-normal text-muted-foreground">· {summary}</span>
+        <ChevronDown
+          className="ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[panel-open]/models:rotate-180"
+          aria-hidden
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="flex flex-col gap-2 pt-2">
+          {rows.length > FILTER_THRESHOLD && (
+            <div className="w-56 max-w-full">
+              <Input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Escape" || !filter) return
+                  event.stopPropagation()
+                  setFilter("")
+                }}
+                placeholder="Filter models"
+                aria-label={`Filter ${provider.name}'s models`}
+                spellCheck={false}
+              />
+            </div>
+          )}
+          <ErrorAlert error={hide.error} />
+          {shown.length === 0 ? (
+            <p className="px-1 text-xs text-muted-foreground">No models match.</p>
+          ) : (
+            <ItemGroup>
+              {shown.map((row, index) => {
+                const firstHidden =
+                  placedHidden(row) && (index === 0 || !placedHidden(shown[index - 1]!))
 
-            return (
-              <div key={row.name} className="flex flex-col gap-1">
-                {firstHidden && (
-                  <p className="px-1 pt-2 text-2xs text-muted-foreground">
-                    Hidden from the pickers
-                  </p>
-                )}
-                <ModelRowItem
-                  row={row}
-                  pending={hide.isPending && hide.variables?.model === row.upstream}
-                  onHide={(hidden) => toggle(row, hidden)}
-                />
-              </div>
-            )
-          })}
-        </ItemGroup>
-      )}
-    </div>
+                return (
+                  <div key={row.name} className="flex flex-col gap-1">
+                    {firstHidden && (
+                      <p className="px-1 pt-2 text-2xs text-muted-foreground">
+                        Hidden from the pickers
+                      </p>
+                    )}
+                    <ModelRowItem
+                      row={row}
+                      pending={hide.isPending && hide.variables?.model === row.upstream}
+                      onHide={(hidden) => toggle(row, hidden)}
+                    />
+                  </div>
+                )
+              })}
+            </ItemGroup>
+          )}
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

@@ -31,7 +31,7 @@ const providers = [
     "gemini-3-flash",
   ]),
   provider("openrouter", "openai_compatible", ["deepseek-v4"], {
-    base_url: "https://openrouter.ai/api/v1",
+    base_url: "https://router.example/api/v1",
     api_key_ref: "vault:openrouter-key",
   }),
   provider("model-gateway", "model_gateway", ["gpt-6.1-sol", "claude-sonnet-5-5"]),
@@ -256,7 +256,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       plan: "plus",
       sign_in: "login_required",
     },
-    { id: "acc_node", runtime: "codex", label: "kdlstc-dev", status: "active", position: 3 },
+    { id: "acc_node", runtime: "codex", label: "example-laptop", status: "active", position: 3 },
     {
       id: "acc_kept",
       runtime: "claude",
@@ -859,15 +859,20 @@ test("the owner sees where models come from", async ({ page }) => {
   ).toContainText("could not be read")
   await expect(claude).toContainText("Serving")
   await expect(claude.getByLabel("Claude account spare")).toContainText("Resting until")
+  await openModels(claude)
   await expect(claude).toContainText("Claude Opus 5.5")
 
   const codex = await card(page, "Codex")
   await expect(codex.getByLabel("Codex account old")).toContainText("Needs sign-in")
-  await expect(codex.getByLabel("Codex account kdlstc-dev")).toContainText("Signed in on a machine")
+  await expect(codex.getByLabel("Codex account example-laptop")).toContainText(
+    "Signed in on a machine",
+  )
   // A machine's account cannot be asked for its limits from here.
-  await expect(codex.getByLabel("Codex account kdlstc-dev").getByTestId("limits")).toHaveCount(0)
+  await expect(codex.getByLabel("Codex account example-laptop").getByTestId("limits")).toHaveCount(
+    0,
+  )
   // An account that was signed in on a machine is not removed from here.
-  await expect(codex.getByRole("button", { name: "Remove kdlstc-dev" })).toHaveCount(0)
+  await expect(codex.getByRole("button", { name: "Remove example-laptop" })).toHaveCount(0)
 
   const google = await card(page, "Antigravity")
   await expect(google).toContainText("Off")
@@ -882,7 +887,7 @@ test("the owner sees where models come from", async ({ page }) => {
   const openrouter = row(page, "openrouter")
   await expect(openrouter).toContainText("vault:openrouter-key")
   await (await card(page, "openrouter")).scrollIntoViewIfNeeded()
-  await expect(openrouter).toContainText("OpenAI-compatible API · https://openrouter.ai/api/v1")
+  await expect(openrouter).toContainText("OpenAI-compatible API · https://router.example/api/v1")
 
   expect(await fits(page)).toBe(true)
   await claude.scrollIntoViewIfNeeded()
@@ -1557,7 +1562,7 @@ test("the owner hides a model from the pickers and shows it again", async ({ pag
     "5 models · 1 hidden",
   )
   claude = await card(page, "Claude")
-  await expect(modelsHeading(claude)).toHaveText("Models · 5 models · 1 hidden")
+  await expect(modelsHeading(claude)).toHaveAccessibleName("Models · 5 models · 1 hidden")
   await openModels(claude)
   const rows = claude.getByTestId("provider-models").locator('[data-slot="item"]')
   await expect(rows.last()).toHaveAttribute(
@@ -1630,14 +1635,15 @@ for (const theme of ["light", "dark"] as const) {
     const heading = modelsHeading(api)
     const custom = api.getByLabel("Model deepseek", { exact: true })
     await expect(custom).toBeHidden()
-    await expect(heading).toHaveText("Models · 2 models")
+    await expect(heading).toHaveAccessibleName("Models · 2 models")
     await expect(heading).toHaveAttribute("aria-expanded", "false")
-    await heading.scrollIntoViewIfNeeded()
+    await api.scrollIntoViewIfNeeded()
     await shot(page, `model-list-closed-${theme}`)
 
     await heading.click()
     await expect(custom.getByRole("button", { name: "Edit deepseek" })).toBeVisible()
     expect(await fits(page)).toBe(true)
+    await api.scrollIntoViewIfNeeded()
     await shot(page, `model-list-open-${theme}`)
   })
 }

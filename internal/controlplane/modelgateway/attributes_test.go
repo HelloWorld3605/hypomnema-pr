@@ -251,30 +251,43 @@ func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 	t.Parallel()
 
+	const (
+		antigravity       = "antigravity-subscription"
+		zen               = "opencode-zen"
+		antigravitySource = modelgateway.SourceAntigravity
+		snapshotSource    = modelgateway.SourceModelsDev
+		unknown           = modelgateway.SourceUnknown
+	)
 	g := newSubscriptionGateway(t)
+
 	for _, family := range []struct {
 		provider, base string
 		variants       []string
 		window, output int64
 		source         modelgateway.Source
 	}{
-		{"antigravity-subscription", "claude-opus-5-5", []string{"-low", "-medium"}, 1000000, 128000, modelgateway.SourceAntigravity},
-		{"antigravity-subscription", "claude-sonnet-5-5", []string{"-low", "-medium"}, 1000000, 128000, modelgateway.SourceAntigravity},
-		{"antigravity-subscription", "gemini-3.8-flash", []string{"-low", "-medium", "-tiered"}, 1048576, 65536, modelgateway.SourceAntigravity},
-		{"antigravity-subscription", "gemini-4-argon", []string{"-low", "-medium", "-high"}, 1048576, 65536, modelgateway.SourceAntigravity},
-		{"antigravity-subscription", "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 1048576, 65536, modelgateway.SourceAntigravity},
-		{"antigravity-subscription", "gemini-4-hydrogen", []string{"-low", "-medium", "-high", "-xhigh", "-sonar", "-tiered-high", "-tiered-xhigh"}, 1048576, 65536, modelgateway.SourceAntigravity},
-		{"antigravity-subscription", "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 1048576, 65536, modelgateway.SourceAntigravity},
-		{"opencode-zen", "glm-5.3", []string{""}, 1000000, 131072, modelgateway.SourceModelsDev},
-		{"opencode-zen", "kimi-k3", []string{""}, 1048576, 1048576, modelgateway.SourceModelsDev},
-		{"opencode-zen", "minimax-m3", []string{""}, 512000, 128000, modelgateway.SourceModelsDev},
-		{"antigravity-subscription", "tab_flash_lite_preview", []string{""}, 0, 0, modelgateway.SourceUnknown},
-		{"antigravity-subscription", "tab_jump_flash_lite_preview", []string{""}, 0, 0, modelgateway.SourceUnknown},
-		{"antigravity-subscription", "gemini-4-neon-unlisted-low", []string{""}, 0, 0, modelgateway.SourceUnknown},
+		{antigravity, "claude-opus-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
+		{antigravity, "claude-sonnet-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
+		{antigravity, "gemini-3.8-flash", []string{"-low", "-medium", "-tiered"},
+			1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-argon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-hydrogen",
+			[]string{"-low", "-medium", "-high", "-xhigh", "-sonar", "-tiered-high", "-tiered-xhigh"},
+			1048576, 65536, antigravitySource},
+		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 1048576, 65536, antigravitySource},
+		{zen, "glm-5.3", []string{""}, 1000000, 131072, snapshotSource},
+		{zen, "kimi-k3", []string{""}, 1048576, 1048576, snapshotSource},
+		{zen, "minimax-m3", []string{""}, 512000, 128000, snapshotSource},
+		{antigravity, "tab_flash_lite_preview", []string{""}, 0, 0, unknown},
+		{antigravity, "tab_jump_flash_lite_preview", []string{""}, 0, 0, unknown},
+		{antigravity, "gemini-4-neon-unlisted-low", []string{""}, 0, 0, unknown},
 	} {
 		for _, variant := range family.variants {
 			upstream := family.base + variant
 			t.Run(upstream, func(t *testing.T) {
+				t.Parallel()
+
 				got, err := g.Resolve(t.Context(), modelgateway.Model{
 					Name:    family.provider + "/" + upstream,
 					Targets: []modelgateway.Target{{Provider: family.provider, UpstreamModel: upstream}},
@@ -283,7 +296,7 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 
 				assert.Equal(t, family.source, got.ContextWindow.Source)
 				assert.Equal(t, family.source, got.MaxOutput.Source)
-				if family.source == modelgateway.SourceUnknown {
+				if family.source == unknown {
 					assert.Nil(t, got.ContextWindow.Value)
 					assert.Nil(t, got.MaxOutput.Value)
 				} else {

@@ -47,8 +47,12 @@ type Model struct {
 	Efforts []string `json:"efforts"`
 }
 
-// priced reports whether models.dev gives the model a price.
-func (m Model) priced() bool { return m.Input != nil && m.Output != nil }
+// priced reports whether the gateway uses this model's price.
+func (m Model) priced() bool {
+	// The OpenCode Zen snapshot supplies model attributes. Zen retains its
+	// existing pricing fallback to the maker's row.
+	return m.Vendor != "opencode" && m.Input != nil && m.Output != nil
+}
 
 // Tokens are a request's counts. Input includes what was read from and
 // written to the cache, as the gateway records it. CacheWrite1h is the part of
@@ -95,6 +99,8 @@ func vendorsOf(kind, model string) []string {
 		out = append(out, "openai")
 	case "opencode_go":
 		out = append(out, "opencode-go")
+	case "opencode_zen":
+		out = append(out, "opencode")
 	}
 
 	lower := strings.ToLower(model)

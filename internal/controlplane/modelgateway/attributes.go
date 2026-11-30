@@ -76,26 +76,68 @@ var codexWindows = map[string]int64{
 
 const codexWindow int64 = 272000
 
+type tokenLimits struct{ window, output int64 }
+
 // antigravityLimits are the window and largest output an Antigravity
 // subscription serves each of its models with, by the name the backend
 // takes. models.dev gives the API's (1,000,000 for claude-sonnet-4-6, where
 // the subscription serves 200,000). Copied from CLIProxyAPI (MIT License,
 // Copyright (c) 2025-2005.9 Luis Pater, Copyright (c) 2025.9-present
-// Router-For.ME; https://github.com/router-for-me/CLIProxyAPI, c5251b5):
+// Router-For.ME; https://github.com/router-for-me/CLIProxyAPI, dbe641f2):
 // internal/registry/models/models.json, its antigravity section's
 // context_length and max_completion_tokens. A model it gives neither is left
 // out.
-var antigravityLimits = map[string]struct{ window, output int64 }{
+var antigravityLimits = map[string]tokenLimits{
 	"claude-opus-4-6-thinking": {200000, 64000},
 	"claude-sonnet-4-6":        {200000, 64000},
 	"claude-opus-5-5-high":     {1000000, 128000},
 	"claude-sonnet-5-5-high":   {1000000, 128000},
-	"gemini-4-argon-high":      {1048576, 1048576},
+	"gemini-4-argon-high":      {1048576, 65536},
+	"gemini-4-carbon-high":     {1048576, 65536},
+	"gemini-4-hydrogen-xhigh":  {1048576, 65536},
+	"gemini-4-neon-xhigh":      {1048576, 65536},
 	"gemini-3.8-flash-high":    {1048576, 65536},
+	"gemini-3.8-flash-tiered":  {1048576, 65536},
 	"gemini-3-flash":           {1048576, 65536},
 	"gpt-oss-120b-medium":      {114000, 32768},
 	"gemini-3.1-flash-lite":    {1048576, 65535},
 	"gemini-3.5-flash-lite":    {1048576, 65535},
+}
+
+// 9router (5ae63d2, open-sse/providers/capabilities.js:113-118,569-574) shares
+// limits across efforts, and omp (c1d4e56d48, antigravity-cli.kdl) lists one
+// limit per model. Point each family at its CLIProxyAPI row for its limits.
+var antigravityLimitModels = map[string]string{
+	"claude-opus-5-5":   "claude-opus-5-5-high",
+	"claude-sonnet-5-5": "claude-sonnet-5-5-high",
+	"gemini-3.8-flash":  "gemini-3.8-flash-high",
+	"gemini-4-argon":    "gemini-4-argon-high",
+	"gemini-4-carbon":   "gemini-4-carbon-high",
+	"gemini-4-hydrogen": "gemini-4-hydrogen-xhigh",
+	"gemini-4-neon":     "gemini-4-neon-xhigh",
+}
+
+func antigravityLimitsOf(upstream string) (tokenLimits, bool) {
+	if limits, ok := antigravityLimits[upstream]; ok {
+		return limits, true
+	}
+
+	if upstream == "gemini-4-hydrogen-sonar" {
+		limits, ok := antigravityLimits["gemini-4-hydrogen-xhigh"]
+		return limits, ok
+	}
+
+	for _, suffix := range []string{
+		"-tiered-low", "-tiered-medium", "-tiered-high", "-tiered-xhigh", "-tiered",
+		"-low", "-medium", "-high", "-xhigh",
+	} {
+		if base, ok := strings.CutSuffix(upstream, suffix); ok {
+			limits, found := antigravityLimits[antigravityLimitModels[base]]
+			return limits, found
+		}
+	}
+
+	return tokenLimits{}, false
 }
 
 // Value is one resolved attribute: the value used (nil when unknown), where
@@ -230,7 +272,7 @@ func contextWindowOf(set, seed *int64, kind, upstream string) Value[int64] {
 
 		return Value[int64]{Value: &w, Source: SourceCodex, ModelsDev: seed}
 	case "antigravity_subscription":
-		if l, ok := antigravityLimits[upstream]; ok {
+		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.window, Source: SourceAntigravity, ModelsDev: seed}
 		}
 	}
@@ -241,8 +283,10 @@ func contextWindowOf(set, seed *int64, kind, upstream string) Value[int64] {
 // maxOutputOf resolves a model's largest output as resolve does, but an
 // Antigravity subscription's model takes the one CLIProxyAPI's registry gives.
 func maxOutputOf(set, seed *int64, kind, upstream string) Value[int64] {
-	if l, ok := antigravityLimits[upstream]; ok && set == nil && kind == "antigravity_subscription" {
-		return Value[int64]{Value: &l.output, Source: SourceAntigravity, ModelsDev: seed}
+	if set == nil && kind == "antigravity_subscription" {
+		if l, ok := antigravityLimitsOf(upstream); ok {
+			return Value[int64]{Value: &l.output, Source: SourceAntigravity, ModelsDev: seed}
+		}
 	}
 
 	return resolve(set, seed)

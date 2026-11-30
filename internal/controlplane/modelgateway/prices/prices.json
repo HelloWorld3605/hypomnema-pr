@@ -393,21 +393,6 @@
   },
   {
     "vendor": "google",
-    "model": "gemini-2.5-computer-use-preview-10-2025",
-    "input": 1250000,
-    "output": 10000000,
-    "cache_read": null,
-    "cache_write": null,
-    "context": 128000,
-    "max_output": 64000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true
-  },
-  {
-    "vendor": "google",
     "model": "gemini-2.5-flash",
     "input": 300000,
     "output": 2500000,
@@ -425,10 +410,10 @@
     "vendor": "google",
     "model": "gemini-2.5-flash-image",
     "input": 300000,
-    "output": 30000000,
-    "cache_read": 75000,
+    "output": 2500000,
+    "cache_read": null,
     "cache_write": null,
-    "context": 32768,
+    "context": 65536,
     "max_output": 32768,
     "inputs": [
       "text",
@@ -519,7 +504,7 @@
     "vendor": "google",
     "model": "gemini-3-pro-image",
     "input": 2000000,
-    "output": 120000000,
+    "output": 12000000,
     "cache_read": null,
     "cache_write": null,
     "context": 65536,
@@ -538,7 +523,7 @@
     "vendor": "google",
     "model": "gemini-3.1-flash-image",
     "input": 500000,
-    "output": 60000000,
+    "output": 3000000,
     "cache_read": null,
     "cache_write": null,
     "context": 131072,
@@ -578,7 +563,7 @@
     "vendor": "google",
     "model": "gemini-3.1-flash-lite-image",
     "input": 250000,
-    "output": 30000000,
+    "output": 1500000,
     "cache_read": null,
     "cache_write": null,
     "context": 65536,
@@ -590,27 +575,6 @@
     "reasoning": true,
     "efforts": [
       "minimal",
-      "high"
-    ]
-  },
-  {
-    "vendor": "google",
-    "model": "gemini-3.1-flash-lite-preview",
-    "input": 250000,
-    "output": 1500000,
-    "cache_read": 25000,
-    "cache_write": null,
-    "context": 1048576,
-    "max_output": 65536,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "minimal",
-      "low",
-      "medium",
       "high"
     ]
   },
@@ -739,7 +703,7 @@
     "cache_read": null,
     "cache_write": null,
     "context": 16384,
-    "max_output": 32768,
+    "max_output": 16384,
     "reasoning": false
   },
   {
@@ -849,6 +813,27 @@
     "input": 1500000,
     "output": 7500000,
     "cache_read": 75000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "google",
+    "model": "gemini-4-neon",
+    "input": 3000000,
+    "output": 15000000,
+    "cache_read": 150000,
     "cache_write": null,
     "context": 1048576,
     "max_output": 65536,
@@ -987,11 +972,11 @@
   {
     "vendor": "google",
     "model": "lyria-3-clip-preview",
-    "input": 0,
-    "output": 0,
+    "input": null,
+    "output": null,
     "cache_read": null,
     "cache_write": null,
-    "context": 1048576,
+    "context": 131072,
     "max_output": 65536,
     "inputs": [
       "text",
@@ -1002,11 +987,11 @@
   {
     "vendor": "google",
     "model": "lyria-3-pro-preview",
-    "input": 0,
-    "output": 0,
+    "input": null,
+    "output": null,
     "cache_read": null,
     "cache_write": null,
-    "context": 1048576,
+    "context": 131072,
     "max_output": 65536,
     "inputs": [
       "text",
@@ -1021,49 +1006,6 @@
     "output": 10000000,
     "cache_read": 1250000,
     "cache_write": null,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-3.5-turbo",
-    "input": 500000,
-    "output": 1500000,
-    "cache_read": 0,
-    "cache_write": null,
-    "context": 16385,
-    "max_output": 4096,
-    "inputs": [
-      "text"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-4",
-    "input": 30000000,
-    "output": 60000000,
-    "cache_read": null,
-    "cache_write": null,
-    "context": 8192,
-    "max_output": 8192,
-    "inputs": [
-      "text"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-4-turbo",
-    "input": 10000000,
-    "output": 30000000,
-    "cache_read": null,
-    "cache_write": null,
-    "context": 128000,
-    "max_output": 4096,
     "inputs": [
       "text",
       "image"
@@ -1102,21 +1044,6 @@
   },
   {
     "vendor": "openai",
-    "model": "gpt-4.1-nano",
-    "input": 100000,
-    "output": 400000,
-    "cache_read": 25000,
-    "cache_write": null,
-    "context": 1047576,
-    "max_output": 32768,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
     "model": "gpt-4o",
     "input": 2500000,
     "output": 10000000,
@@ -1124,21 +1051,6 @@
     "cache_write": null,
     "context": 128000,
     "max_output": 16384,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-4o-2024-05-13",
-    "input": 5000000,
-    "output": 15000000,
-    "cache_read": null,
-    "cache_write": null,
-    "context": 128000,
-    "max_output": 4096,
     "inputs": [
       "text",
       "image"
@@ -1343,28 +1255,6 @@
     "cache_write": null,
     "context": 400000,
     "max_output": 128000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "none",
-      "low",
-      "medium",
-      "high",
-      "xhigh"
-    ]
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-5.3-codex-spark",
-    "input": 1750000,
-    "output": 14000000,
-    "cache_read": 175000,
-    "cache_write": null,
-    "context": 128000,
-    "max_output": 32000,
     "inputs": [
       "text",
       "image"
@@ -1622,6 +1512,28 @@
   },
   {
     "vendor": "openai",
+    "model": "gpt-6-astra-healthcare",
+    "input": 10000000,
+    "output": 50000000,
+    "cache_read": 1000000,
+    "cache_write": null,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "openai",
     "model": "gpt-6-luna",
     "input": 100000,
     "output": 500000,
@@ -1690,6 +1602,28 @@
   },
   {
     "vendor": "openai",
+    "model": "gpt-6.1-sol-healthcare",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "openai",
     "model": "gpt-6.1-terra",
     "input": 1000000,
     "output": 5000000,
@@ -1735,7 +1669,51 @@
   },
   {
     "vendor": "openai",
+    "model": "gpt-6.2-astra-healthcare",
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "openai",
     "model": "gpt-6.2-sol",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "openai",
+    "model": "gpt-6.2-sol-healthcare",
     "input": 2000000,
     "output": 10000000,
     "cache_read": 100000,
@@ -1816,81 +1794,6 @@
   },
   {
     "vendor": "openai",
-    "model": "gpt-image-2",
-    "input": 5000000,
-    "output": 30000000,
-    "cache_read": 1250000,
-    "cache_write": null,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": false
-  },
-  {
-    "vendor": "openai",
-    "model": "gpt-realtime-2.1",
-    "input": 4000000,
-    "output": 24000000,
-    "cache_read": 400000,
-    "cache_write": null,
-    "context": 128000,
-    "max_output": 32000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "minimal",
-      "low",
-      "medium",
-      "high",
-      "xhigh"
-    ]
-  },
-  {
-    "vendor": "openai",
-    "model": "o1",
-    "input": 15000000,
-    "output": 60000000,
-    "cache_read": 7500000,
-    "cache_write": null,
-    "context": 200000,
-    "max_output": 100000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ]
-  },
-  {
-    "vendor": "openai",
-    "model": "o1-pro",
-    "input": 150000000,
-    "output": 600000000,
-    "cache_read": null,
-    "cache_write": null,
-    "context": 200000,
-    "max_output": 100000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ]
-  },
-  {
-    "vendor": "openai",
     "model": "o3",
     "input": 2000000,
     "output": 8000000,
@@ -1911,49 +1814,10 @@
   },
   {
     "vendor": "openai",
-    "model": "o3-mini",
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 550000,
-    "cache_write": null,
-    "context": 200000,
-    "max_output": 100000,
-    "inputs": [
-      "text"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ]
-  },
-  {
-    "vendor": "openai",
     "model": "o3-pro",
     "input": 20000000,
     "output": 80000000,
     "cache_read": null,
-    "cache_write": null,
-    "context": 200000,
-    "max_output": 100000,
-    "inputs": [
-      "text",
-      "image"
-    ],
-    "reasoning": true,
-    "efforts": [
-      "low",
-      "medium",
-      "high"
-    ]
-  },
-  {
-    "vendor": "openai",
-    "model": "o4-mini",
-    "input": 1100000,
-    "output": 4400000,
-    "cache_read": 275000,
     "cache_write": null,
     "context": 200000,
     "max_output": 100000,
@@ -2009,6 +1873,2754 @@
       "text"
     ],
     "reasoning": false
+  },
+  {
+    "vendor": "opencode",
+    "model": "beam-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "big-pickle",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "cat-jam-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-3-5-haiku",
+    "input": 800000,
+    "output": 4000000,
+    "cache_read": 80000,
+    "cache_write": 1000000,
+    "context": 200000,
+    "max_output": 8192,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": false
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-fable-5",
+    "input": 10000000,
+    "output": 50000000,
+    "cache_read": 1000000,
+    "cache_write": 12500000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-fable-5-1",
+    "input": 10000000,
+    "output": 50000000,
+    "cache_read": 250000,
+    "cache_write": 12500000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-fable-5-2",
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 200000,
+    "cache_write": 10000000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-haiku-4-5",
+    "input": 1000000,
+    "output": 5000000,
+    "cache_read": 100000,
+    "cache_write": 1250000,
+    "context": 200000,
+    "max_output": 64000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-haiku-5-5",
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 10000,
+    "cache_write": 125000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-4-1",
+    "input": 15000000,
+    "output": 75000000,
+    "cache_read": 1500000,
+    "cache_write": 18750000,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-4-5",
+    "input": 5000000,
+    "output": 25000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
+    "context": 200000,
+    "max_output": 64000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-4-6",
+    "input": 5000000,
+    "output": 25000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-4-7",
+    "input": 5000000,
+    "output": 25000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-4-8",
+    "input": 5000000,
+    "output": 25000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-5",
+    "input": 5000000,
+    "output": 25000000,
+    "cache_read": 500000,
+    "cache_write": 6250000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-opus-5-5",
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": 5000000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-sonnet-4",
+    "input": 3000000,
+    "output": 15000000,
+    "cache_read": 300000,
+    "cache_write": 3750000,
+    "context": 1000000,
+    "max_output": 64000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-sonnet-4-5",
+    "input": 3000000,
+    "output": 15000000,
+    "cache_read": 300000,
+    "cache_write": 3750000,
+    "context": 1000000,
+    "max_output": 64000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-sonnet-4-6",
+    "input": 3000000,
+    "output": 15000000,
+    "cache_read": 300000,
+    "cache_write": 3750000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-sonnet-5",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 200000,
+    "cache_write": 2500000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "claude-sonnet-5-5",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "crouton-alpha-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 270000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "deepseek-v4-flash",
+    "input": 140000,
+    "output": 280000,
+    "cache_read": 28000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 384000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "deepseek-v4-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 200000,
+    "max_output": 128000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "deepseek-v4-flash-vision-exp",
+    "input": 140000,
+    "output": 280000,
+    "cache_read": 28000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 384000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "deepseek-v4-pro",
+    "input": 1740000,
+    "output": 3480000,
+    "cache_read": 145000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 384000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "deepseek-v4.1-flash",
+    "input": 120000,
+    "output": 480000,
+    "cache_read": 2400,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 384000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "deepseek-v4.1-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "exo-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "fledge-alpha-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "flint-40b-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3-flash",
+    "input": 500000,
+    "output": 3000000,
+    "cache_read": 50000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3-pro",
+    "input": 2000000,
+    "output": 12000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3.1-pro",
+    "input": 2000000,
+    "output": 12000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3.5-flash",
+    "input": 1500000,
+    "output": 9000000,
+    "cache_read": 150000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3.5-flash-lite",
+    "input": 300000,
+    "output": 2500000,
+    "cache_read": 30000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3.6-flash",
+    "input": 750000,
+    "output": 3750000,
+    "cache_read": 75000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3.7-flash",
+    "input": 750000,
+    "output": 3750000,
+    "cache_read": 75000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-3.8-flash",
+    "input": 750000,
+    "output": 3750000,
+    "cache_read": 75000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-4-argon",
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-4-carbon",
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-4-hydrogen",
+    "input": 1500000,
+    "output": 7500000,
+    "cache_read": 75000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gemini-4-neon",
+    "input": 3000000,
+    "output": 15000000,
+    "cache_read": 150000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-4.6",
+    "input": 600000,
+    "output": 2200000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-4.7",
+    "input": 600000,
+    "output": 2200000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-4.7-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5",
+    "input": 1000000,
+    "output": 3200000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5.1",
+    "input": 1400000,
+    "output": 4400000,
+    "cache_read": 260000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5.2",
+    "input": 1400000,
+    "output": 4400000,
+    "cache_read": 260000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5.3",
+    "input": 560000,
+    "output": 1760000,
+    "cache_read": 104000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5.3-flash",
+    "input": 150000,
+    "output": 500000,
+    "cache_read": 30000,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "glm-5.3-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5",
+    "input": 1070000,
+    "output": 8500000,
+    "cache_read": 107000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5-codex",
+    "input": 1070000,
+    "output": 8500000,
+    "cache_read": 107000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5-nano",
+    "input": 50000,
+    "output": 400000,
+    "cache_read": 5000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.1",
+    "input": 1070000,
+    "output": 8500000,
+    "cache_read": 107000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.1-codex",
+    "input": 1070000,
+    "output": 8500000,
+    "cache_read": 107000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.1-codex-max",
+    "input": 1250000,
+    "output": 10000000,
+    "cache_read": 125000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.1-codex-mini",
+    "input": 250000,
+    "output": 2000000,
+    "cache_read": 25000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.2",
+    "input": 1750000,
+    "output": 14000000,
+    "cache_read": 175000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.2-codex",
+    "input": 1750000,
+    "output": 14000000,
+    "cache_read": 175000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.3-codex",
+    "input": 1750000,
+    "output": 14000000,
+    "cache_read": 175000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.3-codex-spark",
+    "input": 1750000,
+    "output": 14000000,
+    "cache_read": 175000,
+    "cache_write": null,
+    "context": 128000,
+    "max_output": 128000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.4",
+    "input": 2500000,
+    "output": 15000000,
+    "cache_read": 250000,
+    "cache_write": null,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.4-mini",
+    "input": 750000,
+    "output": 4500000,
+    "cache_read": 75000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.4-nano",
+    "input": 200000,
+    "output": 1250000,
+    "cache_read": 20000,
+    "cache_write": null,
+    "context": 400000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.4-pro",
+    "input": 30000000,
+    "output": 180000000,
+    "cache_read": 30000000,
+    "cache_write": null,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.5",
+    "input": 5000000,
+    "output": 30000000,
+    "cache_read": 500000,
+    "cache_write": null,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.5-pro",
+    "input": 30000000,
+    "output": 180000000,
+    "cache_read": 30000000,
+    "cache_write": null,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.6-luna",
+    "input": 200000,
+    "output": 1200000,
+    "cache_read": 20000,
+    "cache_write": 250000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.6-sol",
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 400000,
+    "cache_write": 5000000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-5.6-terra",
+    "input": 2000000,
+    "output": 12000000,
+    "cache_read": 200000,
+    "cache_write": 2500000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-6-astra",
+    "input": 10000000,
+    "output": 50000000,
+    "cache_read": 1000000,
+    "cache_write": 12500000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-6-luna",
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 10000,
+    "cache_write": 125000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-6-sol",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 200000,
+    "cache_write": 2500000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-6.1-sol",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-6.2-astra",
+    "input": 8000000,
+    "output": 40000000,
+    "cache_read": 400000,
+    "cache_write": 10000000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "gpt-6.2-sol",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 100000,
+    "cache_write": 2500000,
+    "context": 1050000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "grok-4.5",
+    "input": 2000000,
+    "output": 6000000,
+    "cache_read": 300000,
+    "cache_write": null,
+    "context": 500000,
+    "max_output": 500000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "grok-4.6",
+    "input": 2000000,
+    "output": 6000000,
+    "cache_read": 500000,
+    "cache_write": null,
+    "context": 500000,
+    "max_output": 500000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "grok-4.7",
+    "input": 2000000,
+    "output": 6000000,
+    "cache_read": 500000,
+    "cache_write": null,
+    "context": 500000,
+    "max_output": 500000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "grok-build-0.1",
+    "input": 1000000,
+    "output": 2000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 256000,
+    "max_output": 256000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "grok-code",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "context": 256000,
+    "max_output": 256000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "hy3-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 190000,
+    "max_output": 64000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "hy3-preview-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 256000,
+    "max_output": 64000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "hy4-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "iceman-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "inkling-2-small-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k2",
+    "input": 400000,
+    "output": 2500000,
+    "cache_read": 400000,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 262144,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": false
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k2-thinking",
+    "input": 400000,
+    "output": 2500000,
+    "cache_read": 400000,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 262144,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k2.5",
+    "input": 600000,
+    "output": 3000000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k2.5-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 262144,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k2.6",
+    "input": 950000,
+    "output": 4000000,
+    "cache_read": 160000,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k2.7-code",
+    "input": 950000,
+    "output": 4000000,
+    "cache_read": 190000,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 262144,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k3",
+    "input": 3000000,
+    "output": 15000000,
+    "cache_read": 300000,
+    "cache_write": 3000000,
+    "context": 1048576,
+    "max_output": 1048576,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "kimi-k3.1-pro",
+    "input": 2000000,
+    "output": 10000000,
+    "cache_read": 200000,
+    "cache_write": 2000000,
+    "context": 1048576,
+    "max_output": 1048576,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "laguna-s-2.1-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 256000,
+    "max_output": 32000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "ling-2.6-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 262100,
+    "max_output": 32800,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": false
+  },
+  {
+    "vendor": "opencode",
+    "model": "ling-3.0-flash-fin-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 32768,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "ling-3.0-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 32768,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "ling-3.0-tiny-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 32768,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "ling-3.1-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 32768,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "ll-alpha-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "longcat-2.0-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "longcat-2.5-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 262144,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "longcat-2.5-preview-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "mimo-v2-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "mimo-v2-omni-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 64000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "mimo-v2-pro-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 64000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "mimo-v2.5-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "mimo-v2.6-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m2.1",
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 100000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m2.1-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m2.5",
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 60000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m2.5-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m2.7",
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 60000,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m3",
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 60000,
+    "cache_write": null,
+    "context": 512000,
+    "max_output": 128000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m3-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 200000,
+    "max_output": 32000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "minimax-m3.1-flash-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 512000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "mistral-large-4",
+    "input": 680000,
+    "output": 2090000,
+    "cache_read": 70000,
+    "cache_write": null,
+    "context": 524288,
+    "max_output": 262144,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "muse-ember-1.0",
+    "input": 100000,
+    "output": 500000,
+    "cache_read": 4000,
+    "cache_write": 0,
+    "context": 1048576,
+    "max_output": 270000,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "muse-spark-1.2",
+    "input": 1250000,
+    "output": 4250000,
+    "cache_read": 150000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "muse-spark-1.2-contributor-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "muse-spark-1.3",
+    "input": 1250000,
+    "output": 4250000,
+    "cache_read": 150000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "muse-spark-1.3-contributor-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "muse-wonder-1.0",
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "nemotron-3-super-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 204800,
+    "max_output": 128000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "nemotron-3-ultra-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 128000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "nemotron-3.5-lightning-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 262144,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "nemotron-3.5-super-vl-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "north-mini-code-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 256000,
+    "max_output": 64000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "none",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "pulse-alpha-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen3-coder",
+    "input": 450000,
+    "output": 1800000,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": false
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen3.5-plus",
+    "input": 200000,
+    "output": 1200000,
+    "cache_read": 20000,
+    "cache_write": 250000,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen3.6-plus",
+    "input": 500000,
+    "output": 3000000,
+    "cache_read": 50000,
+    "cache_write": 625000,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen3.6-plus-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 262144,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen3.8-flash",
+    "input": 150000,
+    "output": 470000,
+    "cache_read": 16000,
+    "cache_write": 200000,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen3.8-max",
+    "input": 2000000,
+    "output": 6000000,
+    "cache_read": 250000,
+    "cache_write": 2500000,
+    "context": 262144,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "qwen4-max-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "context": 1000000,
+    "max_output": 262144,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "xhigh"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "ring-2.6-1t-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 262000,
+    "max_output": 66000,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode",
+    "model": "seaglass-alpha-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "space-bunny-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": 0,
+    "context": 1048576,
+    "max_output": 524288,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "step-5-preview-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "medium",
+      "high"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "tidepool-alpha-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1048576,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ]
+  },
+  {
+    "vendor": "opencode",
+    "model": "trinity-large-preview-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "cache_write": null,
+    "context": 131072,
+    "max_output": 131072,
+    "inputs": [
+      "text"
+    ],
+    "reasoning": false
+  },
+  {
+    "vendor": "opencode",
+    "model": "x-preview-f-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 131072,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true,
+    "efforts": [
+      "low",
+      "high",
+      "max"
+    ]
   },
   {
     "vendor": "opencode-go",
@@ -2138,9 +4750,9 @@
   {
     "vendor": "opencode-go",
     "model": "gemini-4-argon",
-    "input": 2000000,
-    "output": 10000000,
-    "cache_read": 100000,
+    "input": 4000000,
+    "output": 20000000,
+    "cache_read": 200000,
     "cache_write": null,
     "context": 1048576,
     "max_output": 65536,
@@ -2301,6 +4913,21 @@
   },
   {
     "vendor": "opencode-go",
+    "model": "hungerg-free",
+    "input": 0,
+    "output": 0,
+    "cache_read": 0,
+    "cache_write": null,
+    "context": 1000000,
+    "max_output": 65536,
+    "inputs": [
+      "text",
+      "image"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode-go",
     "model": "hy3",
     "input": 140000,
     "output": 580000,
@@ -2363,8 +4990,8 @@
     "output": 2501000,
     "cache_read": 42000,
     "cache_write": null,
-    "context": 1024000,
-    "max_output": 64000,
+    "context": 1048576,
+    "max_output": 65536,
     "inputs": [
       "text"
     ],
@@ -2452,6 +5079,21 @@
     "max_output": 131072,
     "inputs": [
       "text"
+    ],
+    "reasoning": true
+  },
+  {
+    "vendor": "opencode-go",
+    "model": "longcat-2.5",
+    "input": 300000,
+    "output": 1200000,
+    "cache_read": 6000,
+    "cache_write": 0,
+    "context": 1000000,
+    "max_output": 262144,
+    "inputs": [
+      "text",
+      "image"
     ],
     "reasoning": true
   },
