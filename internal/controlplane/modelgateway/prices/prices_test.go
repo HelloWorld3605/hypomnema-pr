@@ -111,7 +111,9 @@ func TestAntigravityEffortPricesFallBackToTheBasePrice(t *testing.T) {
 		{"gemini-3.8-flash", []string{"low", "medium", "high", "tiered"}},
 		{"gemini-4-argon", []string{"low", "medium", "high"}},
 		{"gemini-4-carbon", []string{"low", "medium", "high"}},
-		{"gemini-4-hydrogen", []string{"low", "medium", "high", "xhigh", "tiered-high", "tiered-xhigh", "tiered-low", "tiered-medium"}},
+		{"gemini-4-hydrogen", []string{
+			"low", "medium", "high", "xhigh", "tiered-high", "tiered-xhigh", "tiered-low", "tiered-medium",
+		}},
 		{"gemini-4-neon", []string{"low", "medium", "high", "xhigh"}},
 		{"claude-opus-5-5", []string{"low", "medium", "high"}},
 		{"claude-sonnet-5-5", []string{"low", "medium", "high"}},
@@ -122,6 +124,8 @@ func TestAntigravityEffortPricesFallBackToTheBasePrice(t *testing.T) {
 		for _, suffix := range tt.suffixes {
 			model := tt.base + "-" + suffix
 			t.Run(model, func(t *testing.T) {
+				t.Parallel()
+
 				got, ok := prices.Lookup("antigravity_subscription", "antigravity-subscription/"+model, model)
 				require.True(t, ok)
 				assert.Equal(t, base, got)

@@ -125,15 +125,52 @@ func Lookup(kind string, models ...string) (Price, bool) {
 	m, ok := find(kind, Model.priced, models)
 	if !ok && kind == "antigravity_subscription" {
 		for _, model := range models {
-			switch model {
-			case "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low":
-				m, ok = find(kind, Model.priced, []string{"gemini-3.8-flash"})
-				return m.Price, ok
+			if base, isEffort := antigravityEffortBase(model); isEffort {
+				if m, ok = find(kind, Model.priced, []string{base}); ok {
+					return m.Price, true
+				}
 			}
 		}
 	}
 
 	return m.Price, ok
+}
+
+// antigravityBases are the Antigravity models whose effort names take the
+// base model's price when the book has none for the name itself (issue
+// #1502, after #972's Gemini 3.8 Flash efforts). 9router prices Opus 5.5's
+// efforts and Gemini 4's names alike (open-sse/providers/pricing.js:54-56,
+// 356-357), 9router-go Argon's and Hydrogen's efforts at their base's
+// (internal/pricing/tables.go:91-99); the price is our book's base row.
+var antigravityBases = []string{
+	"gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon",
+	"claude-opus-5-5", "claude-sonnet-5-5",
+}
+
+// antigravityEfforts are the effort suffixes an Antigravity name may carry,
+// alone or after "tiered-".
+var antigravityEfforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true}
+
+// antigravityEffortBase gives the base model of an Antigravity effort name:
+// a base followed by -<effort>, -tiered or -tiered-<effort>. Any other name
+// has none, so an unknown model stays without a price.
+func antigravityEffortBase(model string) (string, bool) {
+	for _, base := range antigravityBases {
+		suffix, ok := strings.CutPrefix(model, base+"-")
+		if !ok {
+			continue
+		}
+
+		if suffix == "tiered" || antigravityEfforts[suffix] {
+			return base, true
+		}
+
+		if effort, ok := strings.CutPrefix(suffix, "tiered-"); ok && antigravityEfforts[effort] {
+			return base, true
+		}
+	}
+
+	return "", false
 }
 
 // Find returns the first model's metadata under the provider's vendors.

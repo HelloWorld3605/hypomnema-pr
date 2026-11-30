@@ -247,7 +247,7 @@ func TestAnAntigravityModelHasTheSubscriptionsWindow(t *testing.T) {
 }
 
 // With no live list, subscription models use their route's published limits.
-// Antigravity's effort names share limits without inheriting the base model's price.
+// Antigravity's effort names share limits and take the base model's price (#1502); -sonar has no price yet (#1402).
 func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 	t.Parallel()
 
@@ -303,11 +303,13 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 				}
 
 				switch upstream {
-				case "gemini-4-neon-low", "gemini-3.8-flash-tiered":
+				case "gemini-4-hydrogen-sonar", "gemini-4-neon-unlisted-low":
 					assert.Nil(t, got.Price)
-				case "gemini-3.8-flash-low":
-					require.NotNil(t, got.Price)
-					assert.Equal(t, "gemini-3.8-flash", got.Price.Model)
+				default:
+					if family.provider == antigravity {
+						require.NotNil(t, got.Price)
+						assert.Equal(t, family.base, got.Price.Model)
+					}
 				}
 			})
 		}
