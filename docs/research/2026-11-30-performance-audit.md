@@ -10,6 +10,13 @@ that is the coordinator test binary). Another worker's `orchestration.test` was 
 and the re-runs; treat latencies as noisy by that much and see the A/A rows. The later runs give their base and
 conditions in the relevant areas.
 
+**Corrected on 2026-11-30** with the reviewed results of two follow-up investigations: the six lost Dispatches
+([#1605](https://github.com/kl3inIT/hypomnema/issues/1605#issuecomment-7280996168)) and the 30 s `client_gone` rows
+([#1606](https://github.com/kl3inIT/hypomnema/issues/1606#issuecomment-7281008488)). Both results were checked by a
+model from another vendor. Each corrected passage is marked "Corrected 2026-11-30"; the original numbers and how they
+were measured are kept beside it, so the two can be compared. Affected: area 7.1, the limits of areas 7 and 8, 9.1,
+9.4, 10.2, 10.4 and the ranking.
+
 ## Part 1: how references measure
 
 The issue named commits; I cloned the current default branch of each, so I give both.
@@ -273,8 +280,28 @@ read-only; the model name is stored as `provider/model`):
   (deepseek-v4.1-flash 51, hy4-flash-free 17), and R6 says all come from worker (Dispatch) keys, plus 1 from
   `listening-eval`; 12 of them had no first token. Who sets a 30 s limit is **unknown**: the repository sets none on the
   gateway call (grep of `internal/node` finds only unrelated 30 s values: lease, stop grace, upload); the runtime
-  (opencode) is not read. This is a real cost: deepseek's calls over 20 s are 166 of 2,480 (6.7%), so a 30 s client
-  limit cuts the ones that would have succeeded.
+  (opencode) is not read.
+
+  **Corrected 2026-11-30 ([#1606](https://github.com/kl3inIT/hypomnema/issues/1606#issuecomment-7281008488)).**
+  The cut comes from the omp CLI, not from the gateway and not from opencode: every opencode-go worker call in #1606's
+  window came from omp. omp 18.18.6 compresses each skill's description in the background with a hard 30 s timer on the
+  whole call (`packages/coding-agent/src/extensibility/skill-descriptions.ts:129`, `AbortSignal.timeout(30_000)`,
+  `maxTokens: 1024`, 4 at a time); the call uses omp's `smol` role, which falls back to the worker's own model. On
+  failure omp keeps a 100-character preview of the description. The main turns are not cut at 30 s.
+  - #1606 counted again on zm over a **different window** (72 h from 13:42 UTC on 27 Nov, rows of 29–31 s): 57 rows,
+    56 from workers (deepseek-v4.1-flash 42, hy4-flash-free 14) and 1 from `listening-eval`; 17 had no first token.
+    The 68 above and these 57 come from different windows, so neither replaces the other; whether the eval row is among
+    the 68 is inferred.
+  - All 56 worker rows are small omp calls (prompt under 500 tokens). About 2% of small calls were cut (56 against about
+    2,626 `ok`); calls of 500 tokens or more on the same models ran past 31 s and succeeded 342 times.
+  - The mechanism is **reproduced**: with one skill installed, omp closed the request at about 30 s, and through a real
+    gateway server the gateway recorded `client_gone` at 29,905 ms while the main call ended `ok` at 40 s. That each of
+    the 56 rows has this cause is only **likely**, not proved row by row.
+  - The `listening-eval` row's cause is **unknown**: the 30 s review deadline in `listening/semantic.go` first shipped in
+    v0.9.147 (29 Nov), after that row (28 Nov).
+  - A sentence that ended this bullet, which drew a cost from deepseek's calls over 20 s (166 of 2,480, table above),
+    is **removed**: these rows are omp's own deadline on a background call, not main turns. Cost per #1606: small (no
+    gateway retry, omp keeps a preview, no failed turn seen).
 - **Other long rows:** `client_gone` of 601 s (gpt-6-luna, MemoryOS-class, out of scope) and 367 s (opus, 6 rows total,
   2 over 30 s); causes not checked.
 
@@ -409,7 +436,8 @@ previous call on the key used another account; `within 5 min` = same account.
 #### Limits of areas 7 and 8
 
 Whole Bot turn breakdown and the split of first tokens by prompt size (a read, not done); effort per call (not
-recorded); the runtime behind the 30 s client limit; in-run worker failures; real providers; chains of images, search
+recorded); the runtime behind the 30 s client limit (**corrected 2026-11-30**: found in #1606, omp's skill-description
+timer, 7.1); in-run worker failures; real providers; chains of images, search
 and audio were read in code, not run. The one-Claude-account tests use the repository's `accounts` mock, so cooldown
 lengths in the table come from the code constants, not from timing.
 
@@ -435,7 +463,7 @@ new), failed 114 (same as the issue). Marked: **[measured]** = read from records
 | start_failed: "the shim did not start" (exit −1) | 7 | dsp_gikyidixzfp4xuwu4w7ityafve | avg 50 s | cause not read (needs node log) |
 | start_failed: "the branch hyp/… does not exist on the repository" | 3 | dsp_4bm3zbm7knj2kzpidukqh5l57e | 2 s | a Task started from a branch not pushed |
 | start_failed: "asking the control plane for the GitHub App's token" | 1 | dsp_mw7zjppatrfal3oty6hbw3rxci | 11 s | control plane call failed |
-| lost: "the node reconnected without this Dispatch (local_process_missing_after_node_reconnect)" | 6 | dsp_gjh4cfzuleoky5nlgxq7ljep5e | settled after avg 21,396 s | see 9.4 |
+| lost: "the node reconnected without this Dispatch (local_process_missing_after_node_reconnect)" | 6 | dsp_gjh4cfzuleoky5nlgxq7ljep5e | settled after avg 21,396 s (start to settlement, mostly waiting: see the correction below) | see 9.4 (corrected 2026-11-30: host stops and refused final reports, #1605) |
 | needs_auth: "401 unknown or revoked gateway key" | 4 | dsp_6gjlux4ra733mf2ngyx3f52vxy | 36 s | same key problem as the 9 worker_error 401 → 13 Dispatches in all |
 
 Totals check: 78 + 15 + 11 + 6 + 4 = 114. Not failures but also not "succeeded": canceled 53 (avg 923 s), gated 21,
@@ -443,6 +471,11 @@ running 5.
 Work done again: failed attempts per succeeded Task: reviewer 0.2, implementer-narrow 0.29, implementer-broad 0.02
 (query 3). Run time of failed rate_limited attempts ≈ 78 × 352 s = 7.6 h; worker_error ≈ 0.9 h; lost ≈ 35.7 h
 (see 9.4 for the reconnect records).
+**Corrected 2026-11-30 ([#1605](https://github.com/kl3inIT/hypomnema/issues/1605#issuecomment-7280996168)):** the
+35.7 h is the time from start until the six were marked lost (`settled_at - started_at`, Q9/Q22), not work really
+lost. Most of it was waiting after the work had already stopped. Counted from start to the last sign of activity, the
+work affected is about **1.75 h** in all (an estimate of time with activity), and not all of it had to be redone: three
+of the Tasks ran again and succeeded, three were canceled. Each one's cause and fix are in 9.4.
 Check: the same account hit again? **Not measured** (account id is not on `dispatches`).
 
 #### 9.2 One Task from start to merge
@@ -556,6 +589,33 @@ finding.
   30 Nov 04:03 have no matching listed restart, and the other times lack the precision to confirm a match.
   Why the six Dispatches were lost after reconnect remains open.
 
+  **Corrected 2026-11-30 ([#1605](https://github.com/kl3inIT/hypomnema/issues/1605#issuecomment-7280996168)).** The
+  four times above are when the Dispatches were settled `lost` (Q9/Q22 order by `settled_at`), and the spans ("ran
+  12.5 h", "541 min", "59 min", "7–9 min") are start to settlement. Neither is when or how long the work ran: C and D
+  stopped working on **27 Nov** (listed above under 28 Nov) and E on **29 Nov** (listed under 30 Nov), and the 12.5 h
+  and 541 min were mostly waiting after the work had stopped. In each case the node had already dropped its local
+  record before the hello that settled it (a final
+  report the control plane accepted or refused removes the record, `internal/node/daemon/handle.go` `applied`), and
+  `settleMissing` (`internal/controlplane/orchestration/connect.go`) then settled any live Dispatch the hello did not
+  list. The causes were host stops and refused final reports, so matching the settlement times to control-plane
+  restarts, as above, was not a test that could find them (inferred). Nodes are numbered 1–3 and Dispatches A–F as in
+  #1605:
+
+  | | Node | Last activity (UTC) | Work affected | Cause | Fixed in |
+  |---|---|---|---|---|---|
+  | A | 1 | 28 Nov 03:40 | ~9 min (Task re-ran and succeeded) | host hard-reset (no shutdown record); the node's accepted `exited` report left it `unknown`, then the next hello settled it | n/a |
+  | B | 1 | 28 Nov 03:41 | ~0 (re-ran, succeeded) | host rebooted; then #1497 (`exited` at epoch 1 refused as stale) | v0.9.152 |
+  | C | 2 | 27 Nov 15:29 | ~22 min (Task canceled) | host stopped uncleanly, down ~12 h; then #1497 | v0.9.152 |
+  | D | 2 | 27 Nov 15:28 | ~40 s (Task canceled) | same as C | v0.9.152 |
+  | E | 3 | 29 Nov 18:26 | ~15 min (Task canceled) | #1444: the adopted worker's start was never reported, so its reports were refused; it stayed `unknown` 8.7 h until a hello settled it | v0.9.150 |
+  | F | 3 | 30 Nov 04:01 | up to ~57 min (re-ran, succeeded) | the upgrade window of #1444: a worker started under v0.9.149 reads `start_queued=0` after the update, so when the CLI exited with code 1 the node reported `start_failed`, which the control plane refused for a running Dispatch | a gap remains for workers started before v0.9.150 |
+
+  Work affected in all: about 1.75 h (an estimate of time with activity; not all of it had to be redone), against the
+  35.7 h of start to settlement. Evidence (#1605): node journals (`node.report_rejected` with the stale epoch for B, C,
+  D; "is starting, not running" for E; "cannot end as start_failed" for F), control-plane events, wtmp for the host
+  stops, a reproduction of F's case on `main`, and `git tag --contains` for the releases. Not proved: why the two hosts
+  stopped, out-of-memory on node 3, F's deleted local row and why its CLI exited with code 1.
+
 #### 9.5 References for area 9
 
 (read by me at the shown commits unless marked)
@@ -600,7 +660,8 @@ stop→start pairs in 5.5 days (v0.9.131→v0.9.151, one release each) + 1 `star
 (killed, not stopped: inferred). The explorer listed 19 of the 22 stop→start gaps (s): 15, 5, 7, 14, 8, 13, 26, 23,
 16, 17 (27 Nov 17:06), 17, 25, 21, 33, 11, 9.5, 5, 15, 18. Reported median 15 s, slowest 33 s (28 Nov 06:17).
 Reconnect: see 9.4 (all nodes back 6.3 s after start;
-chat Bots back 41–47 s after stop). The cause of the six lost Dispatches remains open.
+chat Bots back 41–47 s after stop). The cause of the six lost Dispatches remains open (**corrected 2026-11-30**: found
+in #1605; host stops and refused final reports, fixed in v0.9.150 and v0.9.152 except the host stops; see 9.4).
 
 **Why the gap exists** [code]: before stopping the service, `waitTurns` waits for active Bot turns, tools and renders
 for up to 5 min by default (`internal/controlplane/selfupdate/update_unix.go:130-132`, `selfupdate.go:69-72`,
@@ -672,7 +733,7 @@ Which measurements would have shown the problems found, and what exists now [mea
 | Problem found | Measurement that shows it | Exists today? | Proposed (no code now) |
 |---|---|---|---|
 | Quota waits 53.8 h/week; 78 rate_limited | failed Dispatch count by class per day | yes: `dispatches.failure_class`; no dashboard | a daily saved read-only query (query 2 above) |
-| Lost Dispatches after node reconnect | `failure_class='lost'` by hour next to `platform.server.started` | both exist; the listed times do not establish a match | daily lost counts and correlation with node hello and shim recovery records |
+| Lost Dispatches after node reconnect | `failure_class='lost'` by hour next to `platform.server.started` | both exist; the listed times do not establish a match (**corrected 2026-11-30**: the causes were host stops and refused final reports, #1605, so control-plane restarts are not what shows them) | daily lost counts and correlation with node hello and shim recovery records; after #1605 the owner approved recording the node's boot ID in its hello (#1608) |
 | Slow follow-up/review loop | gap between settled and next created, p50/p90 | derivable (query 4) | same |
 | Task wall split (CI, review) | stage timestamps: CI done, review verdict, merge | partly: `review_verdicts.created_at`, `pull_request_ci.updated_at`; merge time not stored | add a "merged_at" only if the owner wants CI/review split; not before |
 | Restart length | stop→started, migrate time, nodes-back time | log lines only; migrate time not logged | log `migrate_ms` and `ready_ms` in the existing `server started` line |
@@ -710,22 +771,26 @@ units. The measured recurring Task costs come first, then other repeated costs, 
 and work already tracked. Rows without comparable frequency use the explorers' ordering within each group.
 Area 9.2 reports the owner follow-up estimate separately from coordinator follow-ups and gate waits. New findings are proposals for review.
 
+**Ranking corrected 2026-11-30.** The lost Dispatches row was third, on 35.7 h of run time; with about 1.75 h of work
+affected and its causes found and mostly fixed (#1605), it moves down among the smaller Dispatch failures, after the
+failed starts. The 30 s `client_gone` row moves from the open area 7 proposals to the rows with no change, since its
+cause is found and the owner chose no timeout change (#1606). No other row moves, and no new proposal is added.
+
 | Area | Finding and scope | Cost and noise | Evidence | Proposed change and check | From | Risk | Status |
 |---|---|---|---|---|---|---|---|
 | 9 | Follow-up/review/CI gap after a succeeded Dispatch | ~202 h before coordinator follow-ups; ~31 h before owner follow-ups [separate estimates from Q5/Q6]. Q4 measured 234.8 h/week across all gaps; mean 55.3 min, max 953 min (n=255) | Q4–Q6 | First record CI/review/merge stage times; split the gap into CI, review and coordinator time | Coder `docs/admin/integrations/prometheus.md:313` | None for recording | Proposal; stage times need design |
 | 9 | Quota resets hold Tasks | 53.8 h/week; p90 6,640 s ready wait; 78 failed Dispatches, 7.6 h run lost [measured] | `dsp_6x65c3xpiblykxaqkakmy6rx2q`, Q4 and Q7 | For these waits, measure how often an eligible existing role/profile fallback could have started before reset, and how much wait it could have saved | omp `findRetryFallbackCandidates` and our `scheduler.go:260-277,415-417` (area 7.3) | Count only compatible candidates allowed by the recorded Task and route | No issue yet; proposal |
-| 9 | Six Dispatches marked lost after node reconnect despite worker shims | 6 lost in 7 d, 35.7 h of run time; two ran 12.5 h; four reported times [measured] | 9.4; Q9/Q22; `dsp_mfqcbgbo…`, `dsp_gjh4cfzu…`, `local_process_missing_after_node_reconnect` | Find why the six were lost anyway: compare each Dispatch's last known process reference with node hello and shim recovery records | Omnara reconcile (9.5); our `internal/node/update.go:29-30` | Cause unknown | Proposal to investigate |
 | 3, 5, 8 | Account lookup N+1, high read rate and caches | 76 queries / 15.9 ms per Claude call, 134 / 20.1 ms per Codex call; 1,921 calls/h → 31–39 s/h (#1512); prompt cache 95–98% | #1512 rows 4, 7, 10; areas 5, 8.2 and 8.3 | Fix N+1 first and keep the prompt cache | Bifrost and LiteLLM (area 8.2) | Cache consistency across writers | #1512 part 2 in progress; no new cache |
 | 9 | Zalo media warning repeats | 59% of log lines, 7,151 messages × 2.36, bursts 160–370/h after the fix [measured] | Bounded `serve.log` tails, `media.go:313-327` | Carry the evidence into #1372/#1472; count warnings per day after a restart | — | Low | Evidence for #1372/#1472 |
 | 10 | Update window = stop + DB copy + migrate | Median 15 s, slowest 33 s; chat Bots back 41–47 s after stop (22 restarts/5 d) [measured]; copy 1.4→2.8→14 s at 1×/2×/5× [isolated, A/A ≤43%] | `selfupdate/update_unix.go:132-159` | Log `migrate_ms`/`ready_ms` first; measure restart gaps before considering copy before stop | Hermes `gateway/run.py:886` | Low | Proposal; needs design |
 | 10 | Five pre-update DB copies | 3.9 GB = 52% of data folder; ~20 GB at 5× [measured/inferred] | `du` of `predeploy-*`, `update_unix.go:183` | Consider compression or retaining fewer copies; measure free GB | OpenClaw `docs/cli/backup.md:3` | Low | Tracked in #1472; needs design |
 | 5, 10 | `serve.log` never rotated | 202 MB, +9.6 MB/day [measured]; disk 83% full | `setup-controlplane.sh:45-46`, logrotate rules | Consider rotation under #1472; measure size/day | — | Low | Tracked in #1472 |
 | 9 | Failed starts and revoked gateway keys | 11 start_failed (7 "shim did not start"), 13 with 401 revoked gateway key [measured] | Dispatch examples in 9.1 | Read node logs for shim starts and find the cause of revocations; compare next 7 d counts | — | — | Proposal to investigate |
+| 9 | Six Dispatches marked lost after node reconnect despite worker shims (**corrected 2026-11-30**, #1605) | Originally: 6 lost in 7 d, 35.7 h of run time; two ran 12.5 h; four reported times [measured]. Corrected: the 35.7 h is start to settlement; work affected ≈1.75 h (estimate of time with activity; three Tasks re-ran and succeeded, three were canceled) | 9.4; Q9/Q22; #1605 (node journals, control-plane events, wtmp, reproduction on `main`) | None proposed here. After #1605 the owner approved recording the node's boot ID in its hello (#1608) | #1605: Kubelet NodeSystemInfo.BootID for #1608 | Host stops remain possible; the #1444 upgrade gap remains for workers started before v0.9.150 | Causes found: host stops (A–D), #1497 fixed in v0.9.152 (B–D), #1444 fixed in v0.9.150 (E), #1444's upgrade window (F, not fixed for workers started before v0.9.150) |
 | 7 | A Bot's last target fails by connection refused or no headers: no Bot fallback | 502 after up to 2 min per turn; 0 occurrences in 3 days; test noise 1–2 ms | B.1; `chat.go:378-379,469-481`; pi retry off `proc.go:127` | Treat a transport error and a header timeout on the last target as `exhausted`; rerun B.1 for `backupCalls=1` | Bifrost `docs/features/retries-and-fallbacks.mdx`, `core/bifrost.go:5871-5912` | One wait before switch; repeats if not rested | #1550; owner decides |
 | 7 | A subscription account that hangs or errs by transport is neither rested nor rotated | Each request loses the whole timeout again (2 min) while it lasts; 0 seen | B.2 header-timeout row; `accounts.go:238` | Rest the account briefly and try the next one; rerun B.2 | OpenClaw `failover-policy.ts:12-24`; LiteLLM `cooldown_time` `router.py:105,158`; Bifrost keeps the same key for `transient` | Double sends if the provider got the request | Proposal related to #1550 |
 | 7 | Translated adapters lack an idle timer before the first event | Unbounded in theory; max seen 177 s; 0 stalls seen | `translated.go:63-83,115`; B.2 silent row | Apply the Codex responses opening's idle bound; run B.2 with idle 300 ms | `codex_opening.go:34,55` (ours); Bifrost `core/bifrost.go:6404-6411` | Cuts slow successful calls; see 7.4 | Proposal; needs design |
 | 7 | No per-attempt record | Cannot tell which account or step lost time | `usage.go:54-100` | Record time, reason and candidate for each attempt | Bifrost `docs/features/retries-and-fallbacks.mdx`, `fail_reason` per attempt | One more write per attempt | Proposal; needs design |
-| 7 | 68 `client_gone` at 30 s on opencode-go worker keys | 166 of 2,480 deepseek calls (6.7%) took >20 s; cause of client limit unknown | R2, R6 | Find who sets 30 s; repeat the read after identifying the cause | — | — | Proposal to investigate |
 | 10 | Host short of swap/CPU from other services | Swap full, CPU PSI 47%, steal 7–30% in one busy sample [measured] | 10.1 | Note as a noise source; take a quiet-hour sample for comparison | — | — | No repo change proposed |
 | 10 | Table-rebuild migration scales badly | `dispatch_items` rebuild 10 s → 38 s → 305 s at 1×/2×/5× [isolated, 1 run] | C.2 | Consider avoiding full rebuilds for large tables where ADD COLUMN works; check migration time in CI | goose practice (explorer) | Low | Proposal; needs design |
 | 1 | Cold chat first paint on the phone profile; long-chat first load re-measured | 6 messages: FCP 5,064/5,080 ms across A/B medians, settles 6,804/6,684 ms; 600 messages: 1,748 DOM nodes and ~1.0 s desktop, ~7.3 s phone; A/A settle noise ≤6% in original runs; reviewer saw 9.3% on cold desktop short chat | Area 1; B.5 | Use the cursor fake for future comparisons. Bundle attribution via a visualizer remains a proposal; paged-back and long-open chats still unmeasured | t3code A/A and bounded windows; Coder `site/vite.config.mts:7,42` | A profile change can swamp small effects | Re-measured; no long-chat regression established |
@@ -734,6 +799,7 @@ Area 9.2 reports the owner follow-up estimate separately from coordinator follow
 | 3 | Gateway adds a fixed cost per call | 1.4–1.7 ms per request, ≈7 µs per event, ≈5.5–6.5 ms for a 1 MiB prompt, CPU 3.7× direct at 128 streams; A/A under 15 µs, two runs agree within 20% | A.1; CPU profile usage write 8%, SQLite prepare 8.4% (synthetic) | Re-run A.1 if load grows; changing usage-write timing could lose a row on crash | Bifrost `ssestream_bench_test.go:3-13`; LiteLLM `tests/benchmarks/test_inference_benchmarks.py:1-9` | Usage loss if deferred | No change proposed now |
 | 4 | Offer/report path and reattach | Offer to Start 11 ms; report to result 6 ms; reconnect cost in 9.4 | A.3, Q9/Q22 | Keep the measured protocol path; question epoch after reattach tracked separately | Omnara reconcile (`daemon.go:34-54`) | — | Reattach question issue #1553 |
 | 6 | Public path | 38 ms total, 36 ms TLS; one sample per path | Area 6 | No change proposed | — | — | #581 remains fixed in the recorded sample |
+| 7 | 68 `client_gone` at 30 s on opencode-go worker keys (**corrected 2026-11-30**, #1606) | Originally: cause of client limit unknown; 166 of 2,480 deepseek calls (6.7%) took >20 s. Corrected: 56 worker rows in #1606's different window, all small omp calls (prompt under 500 tokens), about 2% of small calls; omp keeps a preview, no failed turn seen; the 68 and the 56 are from different windows | R2, R6; #1606 count and reproduction | No timeout change (owner, 2026-11-30) | omp 18.18.6 `skill-descriptions.ts:129` | — | Mechanism reproduced (omp's 30 s skill-description timer); each row's cause likely; the `listening-eval` row's cause unknown |
 | 7, 9 | Related search and Muse findings | No added timing or frequency measurement here | Issue reports | Review TikTok sign-in/IP blocks, web refetch after stops, and Muse history wait under the filed issues | #1538, #1540, #1542 | — | #1538, #1540, #1542 open |
 | 9 | CI skips two PR checks | No CI duration split in this audit | #1556 | Review PR coverage for `format:check` and `knip` in the filed issue | #1556 | — | #1556 open |
 
