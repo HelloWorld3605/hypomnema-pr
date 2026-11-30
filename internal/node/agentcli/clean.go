@@ -33,6 +33,8 @@ func (m *Manager) clean(ctx context.Context, name string) {
 		return
 	}
 
+	recoverReplaced(dir, m.logger())
+
 	st, err := readState(dir)
 	if err != nil {
 		return
@@ -45,7 +47,7 @@ func (m *Manager) clean(ctx context.Context, name string) {
 
 	for _, entry := range entries {
 		folder := filepath.Join(dir, entry.Name())
-		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !m.removable(st, entry.Name()) {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !m.removable(st, dir, entry.Name()) {
 			continue
 		}
 
@@ -70,18 +72,23 @@ func (m *Manager) clean(ctx context.Context, name string) {
 	}
 }
 
-// removable says a folder of a CLI's may go when nothing uses it: a leftover download or a moved-aside version, or
-// a version that is neither current nor previous once the node has a copy of its own.
-func (m *Manager) removable(st state, name string) bool {
-	if strings.HasPrefix(name, stagingPrefix) || strings.HasPrefix(name, replacedPrefix) {
+// removable says a folder of a CLI's may go when nothing uses it: a leftover download; a moved-aside version whose
+// place holds another copy (one whose place is empty is the copy that worked, put back by recoverReplaced); or a
+// version that is neither current nor previous once the node has a copy of its own.
+func (m *Manager) removable(st state, dir, name string) bool {
+	switch {
+	case strings.HasPrefix(name, stagingPrefix):
 		return true
+	case strings.HasPrefix(name, replacedPrefix):
+		return len(stranded(dir, filepath.Join(dir, name))) == 0
 	}
 
 	return st.Current != "" && versionPattern.MatchString(name) && name != st.Current && name != st.Previous
 }
 
-// held are the arguments of every worker the node holds: its shim's spec, kept in run/<dispatch>/ until the
-// Dispatch is released, names the CLI's command, under bubblewrap too.
+// held are the arguments of every worker whose shim has not started it yet: its spec in run/<dispatch>/ names the
+// CLI's command, under bubblewrap too. The shim removes the spec, which holds credentials, before it starts the
+// worker (shim.Main); a worker that runs is found by InUse.
 func (m *Manager) held() []string {
 	specs, _ := filepath.Glob(filepath.Join(m.Home, "run", "*", shim.SpecFile))
 

@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -122,13 +123,17 @@ func (m *Manager) logger() *slog.Logger {
 	return m.Logger
 }
 
-// Current is the command of the version of a CLI new Dispatches use, and true; "" and false when the node has no
-// whole copy of its own, which leaves the CLI to its PATH. A current version whose folder is no longer whole gives
-// way to the previous one.
+// Current is the command of the version of a CLI new Dispatches use, and whether the node has a copy of its own.
+// A current version whose folder is no longer whole gives way to the previous one. Once the node has a copy of its
+// own, the CLI is that copy or unavailable, "" and true, never the one on the PATH (review of #1579, P2-1): a record
+// that names a current version, or one that cannot be read beside a whole version's folder. "" and false leave the
+// CLI to an older node's copy or the PATH.
 func Current(home, name string) (string, bool) {
-	st, err := readState(root(home, name))
+	dir := root(home, name)
+
+	st, err := readState(dir)
 	if err != nil {
-		return "", false
+		return "", anyWhole(dir)
 	}
 
 	for _, version := range []string{st.Current, st.Previous} {
@@ -136,13 +141,84 @@ func Current(home, name string) (string, bool) {
 			continue
 		}
 
-		folder := filepath.Join(root(home, name), version)
+		folder := filepath.Join(dir, version)
 		if r, ok := readReceipt(folder); ok && r.Version == version && r.whole(folder) {
 			return filepath.Join(folder, filepath.FromSlash(r.Command)), true
 		}
 	}
 
-	return "", false
+	return "", st.Current != ""
+}
+
+// anyWhole says a CLI's folder holds a version this package published whole.
+func anyWhole(dir string) bool {
+	entries, _ := os.ReadDir(dir)
+
+	for _, entry := range entries {
+		folder := filepath.Join(dir, entry.Name())
+		if r, ok := readReceipt(folder); ok && r.Version == entry.Name() && r.whole(folder) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Recover puts back every version folder an install moved aside to publish another copy in its place, when the
+// node stopped before the new copy was renamed in (review of #1579, P2-1). The node runs it at its start, before it
+// finds its CLIs; an install and the cleanup run it too.
+func Recover(home string, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+
+	for name := range kinds {
+		recoverReplaced(root(home, name), logger)
+	}
+}
+
+// recoverReplaced renames a moved-aside version folder back to its place when that place is empty, and removes the
+// folder it was moved into once it is empty.
+func recoverReplaced(dir string, logger *slog.Logger) {
+	asides, _ := filepath.Glob(filepath.Join(dir, replacedPrefix+"*"))
+
+	for _, aside := range asides {
+		if info, err := os.Lstat(aside); err != nil || !info.IsDir() {
+			continue
+		}
+
+		for _, version := range stranded(dir, aside) {
+			if err := os.Rename(filepath.Join(aside, version), filepath.Join(dir, version)); err != nil {
+				logger.Warn("an agent CLI's version moved aside was not put back", slog.String("folder", aside),
+					slog.Any("error", err))
+			}
+		}
+
+		_ = os.Remove(aside) // only when empty
+	}
+}
+
+// stranded are the versions in a moved-aside folder whose own place is empty: an install stopped between its two
+// renames, so the copy aside is the one that worked.
+func stranded(dir, aside string) []string {
+	entries, err := os.ReadDir(aside)
+	if err != nil {
+		return nil
+	}
+
+	var out []string
+
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || !versionPattern.MatchString(entry.Name()) {
+			continue
+		}
+
+		if _, err := os.Lstat(filepath.Join(dir, entry.Name())); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, entry.Name())
+		}
+	}
+
+	return out
 }
 
 // Install has the release on this node and makes it the version new Dispatches use, and says what the node has.
@@ -159,6 +235,8 @@ func (m *Manager) Install(ctx context.Context, tool nodeproto.Tool) nodeproto.To
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nodeproto.ToolState{Name: tool.Name, Wanted: tool.Version, Error: err.Error()}
 	}
+
+	recoverReplaced(dir, m.logger())
 
 	st, err := readState(dir)
 	if err != nil {

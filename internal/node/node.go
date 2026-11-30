@@ -210,6 +210,9 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		return fmt.Errorf("finding the node binary: %w", err)
 	}
 
+	// A CLI's version an install moved aside when the node stopped is put back before the CLIs are found (#919).
+	agentcli.Recover(home, logger)
+
 	runtimes := FindRuntimes(ctx, home, pinnedRuntimes())
 
 	paths, managed := runtimePaths(runtimes)
@@ -462,12 +465,17 @@ func FindRuntimes(ctx context.Context, home string, installed []nodeproto.ToolSt
 	out := []nodeproto.RuntimeInfo{}
 
 	for _, name := range knownRuntimes {
-		if path, ok := agentcli.Current(home, name); ok && home != "" {
-			out = append(out, nodeproto.RuntimeInfo{
-				Runtime: name, Path: path, Version: cliVersion(ctx, path), Managed: true,
-			})
+		// A copy of its own that is not whole leaves the CLI unavailable, never the PATH's (review of #1579, P2-1).
+		if home != "" {
+			if path, managed := agentcli.Current(home, name); managed {
+				if path != "" {
+					out = append(out, nodeproto.RuntimeInfo{
+						Runtime: name, Path: path, Version: cliVersion(ctx, path), Managed: true,
+					})
+				}
 
-			continue
+				continue
+			}
 		}
 
 		path, err := exec.LookPath(name)
