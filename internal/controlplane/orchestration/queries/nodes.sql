@@ -24,6 +24,12 @@ SET updated_at = @now, last_seen_at = @now, worktree_root = @worktree_root, runt
     machine_power = CASE WHEN machine_power = 'starting' THEN NULL ELSE machine_power END
 WHERE id = @id AND status <> 'deleted';
 
+-- name: GetNodeBootID :one
+SELECT boot_id FROM nodes WHERE id = @id;
+
+-- name: SetNodeBootID :exec
+UPDATE nodes SET boot_id = @boot_id WHERE id = @id;
+
 -- name: TouchNode :exec
 UPDATE nodes SET last_seen_at = CAST(@now AS INTEGER) WHERE id = @id;
 

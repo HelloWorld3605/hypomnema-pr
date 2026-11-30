@@ -6828,6 +6828,17 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   unknown while it was away) or `release`. It also lists every Dispatch it holds, those whose accept or final
   report is still queued included (`held`, `lists_held`); the control plane ends as lost one of its Dispatches that
   may still run and is on neither list (issue #590). A hello that checks an install lists nothing and ends nothing.
+- A connecting node also says its machine's boot ID (`boot_id`, issue #1608, as the kubelet's
+  `NodeSystemInfo.BootID`): the shim's reader, `/proc/sys/kernel/random/boot_id` on Linux and none elsewhere, read
+  once as the node starts and logged in `node.starting`. A hello that checks an install says none, and one that
+  cannot be read is left out with a warning (`node.boot_id_failed`) and stops nothing. The control plane keeps the
+  last one said in `nodes.boot_id`, compared and saved in the hello's own transaction; a different one, when one
+  was saved, is a reboot of the machine, logged once as the warning `nodeapi.node_rebooted` with the node's id
+  (the kubelet's `Rebooted` event, `pkg/kubelet/nodestatus/setters.go:244-255`), also when the Dispatch step after
+  that transaction fails, since the node's retry brings the ID already saved. The same ID (a restart or update
+  of the node service, a reconnect) and a hello without one (an older node, a system without one) record nothing,
+  and the latter keeps the saved ID. The boot ID decides nothing about Dispatches and is not in the client API,
+  the web client or the metrics.
 - It then holds one WebSocket at `/node/v1/socket` with JSON `{type, payload}` frames of at most 1 MiB.
 - Installing a node (after Omnara's `GET /install/omnarad.sh` and `omnarad install`): the control plane serves a
   shell script at `GET /install/node.sh`, which holds no secret. It names the control plane (`HYPOMNEMA_PUBLIC_URL`,

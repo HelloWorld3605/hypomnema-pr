@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,9 +58,18 @@ type plane struct {
 	memoryBytes int64
 	// managedCLIs is what the node says at hello: it keeps its own copies of the agent CLIs (issue #919).
 	managedCLIs bool
+	// exec runs a statement on the control plane's database, to break a step in a test.
+	exec func(query string)
 }
 
 func newPlane(t *testing.T) *plane {
+	t.Helper()
+
+	return newLoggedPlane(t, slog.New(slog.DiscardHandler))
+}
+
+// newLoggedPlane is a plane whose node API writes its log to logger.
+func newLoggedPlane(t *testing.T, logger *slog.Logger) *plane {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -77,7 +87,7 @@ func newPlane(t *testing.T) *plane {
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
-	api := New(svc, slog.New(slog.DiscardHandler))
+	api := New(svc, logger)
 	api.Register(mux)
 
 	srv := httptest.NewServer(mux)
@@ -86,7 +96,12 @@ func newPlane(t *testing.T) *plane {
 	n, token, err := svc.AddNode(t.Context(), "node_a", 2)
 	require.NoError(t, err)
 
-	return &plane{t: t, svc: svc, api: api, srv: srv, node: n, token: token}
+	exec := func(query string) {
+		_, err := db.ExecContext(t.Context(), query)
+		require.NoError(t, err)
+	}
+
+	return &plane{t: t, svc: svc, api: api, srv: srv, node: n, token: token, exec: exec}
 }
 
 func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.HelloResponse) {
@@ -1648,4 +1663,118 @@ func TestDiskAlertsOfANodeWaitAsItsLatestStateOnly(t *testing.T) {
 			assert.Equal(t, tc.told, told)
 		})
 	}
+}
+
+// rawHello posts a hello whose body is given as it goes on the wire, and returns the HTTP status.
+func (p *plane) rawHello(body map[string]any) int {
+	p.t.Helper()
+
+	raw, err := json.Marshal(body)
+	require.NoError(p.t, err)
+
+	req, err := http.NewRequestWithContext(p.t.Context(), http.MethodPost, p.srv.URL+nodeproto.PathHello,
+		bytes.NewReader(raw))
+	require.NoError(p.t, err)
+	req.Header.Set("Authorization", "Bearer "+p.token)
+
+	resp, err := p.srv.Client().Do(req)
+	require.NoError(p.t, err)
+
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+
+	return resp.StatusCode
+}
+
+// logBuffer is a log the node API writes while a test reads it.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// Scenario (issue #1608): a node of this release says its machine's boot ID at each connect; when it differs from
+// the one it said before, the machine rebooted, and the control plane's log has one warning that names the node,
+// without the boot ID. A node of an earlier release says none and connects as before; and the hello's decoder, as
+// in every earlier control plane, skips a field it does not know, so a node of this release connects to an older
+// control plane too.
+func TestHelloLogsARebootWhenTheBootIDChanges(t *testing.T) {
+	t.Parallel()
+
+	var logged logBuffer
+
+	p := newLoggedPlane(t, slog.New(slog.NewTextHandler(&logged, nil)))
+	connect := func(extra map[string]any) {
+		t.Helper()
+
+		body := map[string]any{"instance_id": "inst_1", "daemon_version": "test", "worktree_root": "/srv/wt",
+			"runtimes": []any{}, "claims": []any{}, "held": []any{}, "lists_held": true}
+		maps.Copy(body, extra)
+		require.Equal(t, http.StatusOK, p.rawHello(body))
+	}
+
+	connect(nil)
+	connect(map[string]any{"boot_id": "boot-1"})
+	connect(map[string]any{"boot_id": "boot-1"})
+	assert.NotContains(t, logged.String(), "nodeapi.node_rebooted")
+
+	connect(map[string]any{"boot_id": "boot-2", "a_field_of_a_later_release": true})
+	connect(map[string]any{"boot_id": "boot-2"})
+
+	assert.Equal(t, 1, strings.Count(logged.String(), "event=nodeapi.node_rebooted"))
+	assert.Contains(t, logged.String(), "event=nodeapi.node_rebooted node_id="+p.node.ID)
+	assert.NotContains(t, logged.String(), "boot-")
+}
+
+// Scenario (issue #1608, review of PR #1613): a hello brings a new boot ID and its transaction commits it, but the
+// Dispatch step after it fails: renewing the lease of the Dispatch the node claims is refused for a moment (a request
+// cut there fails the step the same way). The hello is refused, and the reboot is still logged, once: the node's
+// retry brings the same ID, which is no reboot.
+func TestHelloLogsARebootWhenTheDispatchStepFails(t *testing.T) {
+	t.Parallel()
+
+	var logged logBuffer
+
+	p := newLoggedPlane(t, slog.New(slog.NewTextHandler(&logged, nil)))
+	conn := p.connect()
+	p.task()
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	require.Equal(t, nodeproto.AckCommitted,
+		p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+
+	connect := func(boot string) int {
+		t.Helper()
+
+		return p.rawHello(map[string]any{"instance_id": "inst_1", "daemon_version": "test", "worktree_root": "/srv/wt",
+			"runtimes": []any{}, "held": []any{offer.DispatchID}, "lists_held": true, "boot_id": boot,
+			"claims": []any{map[string]any{"dispatch_id": offer.DispatchID, "epoch": 1}}})
+	}
+
+	require.Equal(t, http.StatusOK, connect("boot-1"))
+
+	// Only the Dispatch step writes dispatches: the hello's own transaction writes the node.
+	p.exec(`CREATE TRIGGER cut_dispatch_step BEFORE UPDATE ON dispatches
+		BEGIN SELECT RAISE(ABORT, 'the Dispatch step is cut'); END`)
+	assert.Equal(t, http.StatusInternalServerError, connect("boot-2"), "the Dispatch step failed")
+	p.exec("DROP TRIGGER cut_dispatch_step")
+
+	require.Equal(t, http.StatusOK, connect("boot-2"), "the node's retry")
+
+	assert.Equal(t, 1, strings.Count(logged.String(), "event=nodeapi.node_rebooted"))
+	assert.Contains(t, logged.String(), "event=nodeapi.node_rebooted node_id="+p.node.ID)
 }

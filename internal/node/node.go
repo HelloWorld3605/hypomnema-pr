@@ -31,6 +31,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/nodeexec"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/skills"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/tempns"
@@ -224,8 +225,11 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 	defer db.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
 
+	// The machine's boot ID, said at each connect so the control plane can tell a reboot (issue #1608).
+	boot := machineBootID(ctx, logger, shim.BootID)
+
 	logger.InfoContext(ctx, "node starting", slog.String("event", "node.starting"), slog.String("url", cfg.URL),
-		slog.Int("runtimes", len(runtimes)))
+		slog.Int("runtimes", len(runtimes)), slog.String("boot_id", boot))
 
 	// The shells the owner opens from the web end with the node.
 	var terminals *terminal.Manager
@@ -361,7 +365,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		Terminal: terminals, Commands: commands,
 		Device: cfg.Device, KVM: CanUseKVM, Phone: phoneSays, WatchPhone: watchPhone, Takes: takes,
 		TempIsolation: isolation.Hello(),
-		MemoryLimit:   memory.Hello(), WorkerMemoryMax: ceiling.Apply,
+		MemoryLimit:   memory.Hello(), WorkerMemoryMax: ceiling.Apply, BootID: boot,
 	}, db, all, logger)
 
 	transcripts.Send = d.SendItems

@@ -68,6 +68,10 @@ type Hello struct {
 	// ended.
 	Held      []string
 	ListsHeld bool
+	// BootID is the machine's boot ID, as the kubelet reports NodeSystemInfo.BootID (issue #1608): empty when the
+	// node does not say one. A hello with ListsHeld whose BootID differs from the saved one, when that is not empty,
+	// records that the machine rebooted. It decides nothing about Dispatches.
+	BootID string
 }
 
 // DeviceAndroid is a node that holds an Android emulator (issue #417).
@@ -636,22 +640,30 @@ func nodeTokenOut(r store.NodeToken) NodeToken {
 // NodeHello records what a node found when it connected. It also clears an
 // unavailable mark: the node has restarted.
 func (s *Service) NodeHello(ctx context.Context, nodeID string, h Hello) error {
+	_, err := s.nodeHello(ctx, nodeID, h)
+
+	return err
+}
+
+// nodeHello is NodeHello that says whether the hello found the node's machine rebooted (saveBootID).
+func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, error) {
 	for _, r := range h.Runtimes {
 		if r.Runtime == "" {
-			return fmt.Errorf("%w: a runtime needs a name", ErrInvalid)
+			return false, fmt.Errorf("%w: a runtime needs a name", ErrInvalid)
 		}
 	}
 
 	if h.Device != "" && h.Device != DeviceAndroid {
-		return fmt.Errorf("%w: a node holds no device %q", ErrInvalid, h.Device)
+		return false, fmt.Errorf("%w: a node holds no device %q", ErrInvalid, h.Device)
 	}
 
 	runtimes, err := json.Marshal(nonNil(h.Runtimes))
 	if err != nil {
-		return fmt.Errorf("encoding runtimes: %w", err)
+		return false, fmt.Errorf("encoding runtimes: %w", err)
 	}
 
-	return s.write(ctx, func(q *store.Queries, now int64) error {
+	rebooted := false
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		var terminal, kvm int64
 		if h.Terminal {
 			terminal = 1
@@ -681,9 +693,44 @@ func (s *Service) NodeHello(ctx context.Context, nodeID string, h Hello) error {
 			MemoryBytes: nullPositive(h.System.MemoryBytes), DiskBytes: nullPositive(h.System.DiskBytes),
 			Terminal: terminal, Device: h.Device, Kvm: kvm, ID: nodeID,
 		})
+		if err := oneRow(n, err, "node", nodeID); err != nil {
+			return err
+		}
 
-		return oneRow(n, err, "node", nodeID)
+		rebooted, err = saveBootID(ctx, q, nodeID, h)
+
+		return err
 	})
+
+	return rebooted && err == nil, err
+}
+
+// saveBootID keeps the boot ID a connecting node said, and says the machine rebooted when the ID differs from a saved
+// one, as the kubelet's MachineInfo setter does (pkg/kubelet/nodestatus/setters.go:244-255). It runs in the hello's
+// own transaction, which begins with the write lock, so of hellos that come together with the same new ID one finds
+// the reboot (Nomad's upsertNodeTxn compares and saves in one transaction, state_store.go:951-1000; the kubelet,
+// which cannot, emits its event once per process for that, kubernetes PR #129151). A hello that only checks an
+// install, or says no ID, saves nothing and keeps the saved ID (Omnara keeps an observed platform a heartbeat leaves
+// empty, machine_daemon.sql UpdateMachineObservation). It decides nothing about Dispatches (issue #1608).
+func saveBootID(ctx context.Context, q *store.Queries, nodeID string, h Hello) (bool, error) {
+	if !h.ListsHeld || h.BootID == "" {
+		return false, nil
+	}
+
+	saved, err := q.GetNodeBootID(ctx, nodeID)
+	if err != nil {
+		return false, fmt.Errorf("reading the boot ID of node %s: %w", nodeID, err)
+	}
+
+	if saved == h.BootID {
+		return false, nil
+	}
+
+	if err := q.SetNodeBootID(ctx, store.SetNodeBootIDParams{BootID: h.BootID, ID: nodeID}); err != nil {
+		return false, fmt.Errorf("saving the boot ID of node %s: %w", nodeID, err)
+	}
+
+	return saved != "", nil
 }
 
 // NodeRuntimes records the agent CLIs a node has now, which it says in a

@@ -57,17 +57,31 @@ const (
 	summaryNotStarted = "The worker never started before its outcome became unknown (execution_not_started)."
 )
 
+// Connected is what a node's hello found.
+type Connected struct {
+	// Dispositions answer each Dispatch the node claims.
+	Dispositions []Disposition
+	// Rebooted says the hello brought a boot ID other than the one saved, so the node's machine booted again since
+	// its last hello that said one (issue #1608). Of hellos that come together with the same new ID, one says it.
+	// It is said with the error too when the hello's own transaction committed and the Dispatch step after it
+	// failed: the saved ID is the new one, so the node's retry finds no reboot to say.
+	Rebooted bool
+}
+
 // NodeConnect records a node's hello and answers each Dispatch it claims.
 // A node that lists every Dispatch it holds (Hello.ListsHeld) also ends the
-// ones it no longer holds (issue #590).
-func (s *Service) NodeConnect(ctx context.Context, nodeID string, h Hello, claims []Claim) ([]Disposition, error) {
-	if err := s.NodeHello(ctx, nodeID, h); err != nil {
-		return nil, err
+// ones it no longer holds (issue #590). The boot ID the hello says changes
+// none of the answers.
+func (s *Service) NodeConnect(ctx context.Context, nodeID string, h Hello, claims []Claim) (Connected, error) {
+	rebooted, err := s.nodeHello(ctx, nodeID, h)
+	if err != nil {
+		return Connected{}, err
 	}
 
 	out := make([]Disposition, 0, len(claims))
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	// The hello's transaction committed; what it found stays said if the Dispatch step fails.
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		out = out[:0]
 
 		if h.ListsHeld {
@@ -88,10 +102,10 @@ func (s *Service) NodeConnect(ctx context.Context, nodeID string, h Hello, claim
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return Connected{Rebooted: rebooted}, err
 	}
 
-	return out, nil
+	return Connected{Dispositions: out, Rebooted: rebooted}, nil
 }
 
 // settleMissing ends, as lost, every Dispatch whose worker may run on the
