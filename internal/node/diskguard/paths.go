@@ -192,14 +192,49 @@ func RemoveManagedTree(ctx context.Context, path, home, allowed string, stopped 
 func removeAt(ctx context.Context, parent *os.Root, name string, mount mountID, expected os.FileInfo,
 	protected []os.FileInfo,
 ) error {
-	return removalWalk{mount: mount, protected: protected}.visit(ctx, parent, name, expected)
+	return removalWalk{mount: mount, protected: protected, writable: true}.visit(ctx, parent, name, expected)
+}
+
+// MakeTreeWritable gives the owner's write bit to every directory of the tree at path that lacks it, through the
+// same checks and pinned handles as RemoveManagedTree and without removing anything: for a tree another program
+// removes next, as `git worktree remove` does, which unlinks without making a read-only directory writable (issue
+// #1472).
+func MakeTreeWritable(ctx context.Context, path, home, allowed string) error {
+	root, err := OpenRealDir(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck // closing a directory
+	name := filepath.Base(path)
+	before, err := root.Lstat(name)
+	if err != nil {
+		return fmt.Errorf("cannot identify directory %s: %w", path, err)
+	}
+	if !before.IsDir() {
+		return fmt.Errorf("not a real directory: %s", path)
+	}
+	protected, err := deletionProtection(ctx, path, home, allowed)
+	if err != nil {
+		return err
+	}
+	mount, err := volumeAt(root, ".")
+	if err != nil {
+		return err
+	}
+	walk := removalWalk{mount: mount, protected: protected, writable: true, inspect: true}
+	return walk.visit(ctx, root, name, before)
 }
 
 type removalWalk struct {
 	mount     mountID
 	protected []os.FileInfo
 	guard     func(os.FileInfo) error
-	inspect   bool
+	// inspect walks the tree with every check and removes nothing.
+	inspect bool
+	// writable gives each directory the walk opened, through its pinned handle, its owner's write bit before its
+	// entries go, as Go's own RemoveAll does for the read-only module cache (cmd/go/internal/modfetch/
+	// fetch.go:527-541; issue #1472). A symlink is never followed, so nothing outside the tree changes.
+	writable bool
 }
 
 func (walk removalWalk) visit(ctx context.Context, parent *os.Root, name string, expected os.FileInfo) error {
@@ -239,6 +274,11 @@ func (walk removalWalk) visit(ctx context.Context, parent *os.Root, name string,
 		if err := checkMountAt(dir, ".", walk.mount); err != nil {
 			return err
 		}
+		if walk.writable && opened.Mode().Perm()&0o200 == 0 {
+			if err := ownerWritable(dir, opened); err != nil {
+				return err
+			}
+		}
 		entries, err := fs.ReadDir(dir.FS(), ".")
 		if err != nil {
 			return err
@@ -260,6 +300,21 @@ func (walk removalWalk) visit(ctx context.Context, parent *os.Root, name string,
 		return fmt.Errorf("entry changed: %s", name)
 	}
 	return parent.Remove(name)
+}
+
+// ownerWritable adds the owner's write bit to the directory dir holds open, on its own descriptor (fchmod), after
+// checking it is still the directory the walk identified.
+func ownerWritable(dir *os.Root, expected os.FileInfo) error {
+	file, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer file.Close() //nolint:errcheck // directory handle
+	info, err := file.Stat()
+	if err != nil || !info.IsDir() || !os.SameFile(info, expected) {
+		return fmt.Errorf("directory changed: %s", dir.Name())
+	}
+	return file.Chmod(info.Mode().Perm() | 0o200)
 }
 
 func checkMountAt(root *os.Root, name string, expected mountID) error {

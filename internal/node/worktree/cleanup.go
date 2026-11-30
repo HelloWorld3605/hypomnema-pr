@@ -116,6 +116,11 @@ func (m Maker) clean(
 			return fmt.Errorf("the cleanup directory changed: %s", dir)
 		}
 	}
+	// Git unlinks without making a read-only directory writable, so an ignored Go module cache would stop it half
+	// way, after the .git file went (issue #1472).
+	if err := diskguard.MakeTreeWritable(ctx, path, m.Root, allowed); err != nil {
+		return err
+	}
 	lock, err := m.lockMirror(ctx, mirror)
 	if err != nil {
 		return err
