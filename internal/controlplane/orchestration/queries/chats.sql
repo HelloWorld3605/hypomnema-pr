@@ -216,6 +216,9 @@ WHERE chat_id = @chat_id AND delivered_at IS NULL AND (role = 'owner' OR event_s
 ORDER BY seq;
 
 -- name: ChatsWithUndelivered :many
+-- Reads the partial index chat_messages_pending, whose condition is this WHERE word for word: change both or the
+-- query reads all of chat_messages again on every wake of the coordinator (issue #1521;
+-- TestChatsWithUndeliveredReadOnlyTheWaitingMessages).
 SELECT DISTINCT chat_id FROM chat_messages
 WHERE delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1);
 

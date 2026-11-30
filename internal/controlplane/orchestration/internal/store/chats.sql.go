@@ -154,6 +154,9 @@ SELECT DISTINCT chat_id FROM chat_messages
 WHERE delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
 `
 
+// Reads the partial index chat_messages_pending, whose condition is this WHERE word for word: change both or the
+// query reads all of chat_messages again on every wake of the coordinator (issue #1521;
+// TestChatsWithUndeliveredReadOnlyTheWaitingMessages).
 func (q *Queries) ChatsWithUndelivered(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, chatsWithUndelivered)
 	if err != nil {
