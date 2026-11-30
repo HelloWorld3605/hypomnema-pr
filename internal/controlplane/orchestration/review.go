@@ -315,6 +315,10 @@ func activeReviewStall(ctx context.Context, q *store.Queries, runID string) (*Re
 		return nil, fmt.Errorf("reading run review stall: %w", err)
 	}
 
+	return reviewStallFromPayload(payload)
+}
+
+func reviewStallFromPayload(payload string) (*ReviewStall, error) {
 	var event struct {
 		Review *ReviewStall `json:"review"`
 	}

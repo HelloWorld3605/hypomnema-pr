@@ -486,6 +486,51 @@ func (q *Queries) ListFollowUpsOfTask(ctx context.Context, taskID string) ([]Tas
 	return items, nil
 }
 
+const listFollowUpsOfTasks = `-- name: ListFollowUpsOfTasks :many
+SELECT id, task_id, note, asked_by, created_at FROM task_follow_ups
+WHERE task_id IN (/*SLICE:task_ids*/?)
+ORDER BY task_id, created_at, rowid
+`
+
+func (q *Queries) ListFollowUpsOfTasks(ctx context.Context, taskIds []string) ([]TaskFollowUp, error) {
+	query := listFollowUpsOfTasks
+	var queryParams []interface{}
+	if len(taskIds) > 0 {
+		for _, v := range taskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(taskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskFollowUp{}
+	for rows.Next() {
+		var i TaskFollowUp
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.Note,
+			&i.AskedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
 SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, runs.routed_by, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
 FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
@@ -529,6 +574,68 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]ListRunsR
 	items := []ListRunsRow{}
 	for rows.Next() {
 		var i ListRunsRow
+		if err := rows.Scan(
+			&i.Run.ID,
+			&i.Run.Objective,
+			&i.Run.Status,
+			&i.Run.CreatedBy,
+			&i.Run.CreatedAt,
+			&i.Run.UpdatedAt,
+			&i.Run.FinishedAt,
+			&i.Run.Repo,
+			&i.Run.Base,
+			&i.Run.CoordinatorTokenID,
+			&i.Run.ChatID,
+			&i.Run.RepoHost,
+			&i.Run.Uses,
+			&i.Run.BotID,
+			&i.Run.WakeAfter,
+			&i.Run.RoutedBy,
+			&i.Bot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsWithBotByID = `-- name: ListRunsWithBotByID :many
+SELECT runs.id, runs.objective, runs.status, runs.created_by, runs.created_at, runs.updated_at, runs.finished_at, runs.repo, runs.base, runs.coordinator_token_id, runs.chat_id, runs.repo_host, runs.uses, runs.bot_id, runs.wake_after, runs.routed_by, CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
+FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
+WHERE runs.id IN (/*SLICE:run_ids*/?)
+`
+
+type ListRunsWithBotByIDRow struct {
+	Run Run
+	Bot string
+}
+
+func (q *Queries) ListRunsWithBotByID(ctx context.Context, runIds []string) ([]ListRunsWithBotByIDRow, error) {
+	query := listRunsWithBotByID
+	var queryParams []interface{}
+	if len(runIds) > 0 {
+		for _, v := range runIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(runIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunsWithBotByIDRow{}
+	for rows.Next() {
+		var i ListRunsWithBotByIDRow
 		if err := rows.Scan(
 			&i.Run.ID,
 			&i.Run.Objective,
