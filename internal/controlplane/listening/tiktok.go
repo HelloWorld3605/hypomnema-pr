@@ -800,8 +800,8 @@ func tiktokYtDlpBackend(run Command) Backend {
 			}
 
 			// Nothing read and every read failed: the failure, never a clean zero (last30days "yt-dlp extracted 0
-			// posts", shortform_oss.py:747-749). It is the videos', each one's own (a video gone answers "Video
-			// unavailable", ytFailureAt's not_found), not the question's, so it is kept as the part not read and the
+			// posts", shortform_oss.py:747-749). Each failure belongs to its video (for example, ytFailureAt's
+			// not_found for a private video or status 10204), so it is kept as the part not read and the
 			// source's next route is still asked, where an error with not_found would end the source's chain
 			// (registry.go; review round 1 of PR #1363); last30days likewise drops a post yt-dlp cannot read and
 			// goes on (enrich_urls, --ignore-errors, shortform_oss.py:560-571 and 617-637).
