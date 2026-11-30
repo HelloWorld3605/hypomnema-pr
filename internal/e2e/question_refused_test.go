@@ -178,3 +178,7 @@ func TestAQuestionRefusedAfterARestartReachesTheAsk(t *testing.T) {
 	assert.Contains(t, reason, "at most 4000 characters")
 	assert.Empty(t, w.questions(task.ID))
 }
+
+// Refused is the daemon's word that a question was refused for good, which the
+// tests of other scenarios do not follow.
+func (r *fakeRunner) Refused(string, string, string) {}

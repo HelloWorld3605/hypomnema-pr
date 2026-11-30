@@ -843,6 +843,22 @@ type Effect struct {
 	Payload string `json:"payload,omitempty"`
 }
 
+// The bounds of a question the control plane keeps, counted in characters
+// (runes) of the trimmed text, declared here once for the control plane that
+// enforces them and the worker's tools that check them before asking (issue
+// #1518), as Omnara's ask_question tool checks its input with the
+// interactionform package its store parses with (internal/harness/tools/
+// interaction_tools.go:26-28 at 2ef7f95). MaxQuestionText bounds a decision's
+// text and each option's description; MaxMoreQuestions the decisions after
+// the first; MaxQuestionHeader a decision's header; MaxOptions a decision's
+// options, "Other" included.
+const (
+	MaxQuestionText   = 4000
+	MaxMoreQuestions  = 2
+	MaxQuestionHeader = 30
+	MaxOptions        = 10
+)
+
 // Option is one choice of a question. Description, one sentence on what
 // choosing it changes, came with issue #1219; a node or a control plane
 // before it leaves it out.

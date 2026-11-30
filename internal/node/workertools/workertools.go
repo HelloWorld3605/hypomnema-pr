@@ -408,7 +408,7 @@ func (o *option) UnmarshalJSON(b []byte) error {
 const otherLabel = "Other"
 
 // maxOptions is the control plane's MaxOptions, "Other" included.
-const maxOptions = 10
+const maxOptions = nodeproto.MaxOptions
 
 // options keeps the options that have a label, each with its AllowsText, and
 // ends them with "Other", which takes text (issue #714, decision 8): added
@@ -440,8 +440,8 @@ func options(given []option) ([]nodeproto.Option, error) {
 // maxQuestions and maxHeader are the control plane's MaxMoreQuestions + 1
 // and MaxQuestionHeader (issue #1219).
 const (
-	maxQuestions = 3
-	maxHeader    = 30
+	maxQuestions = nodeproto.MaxMoreQuestions + 1
+	maxHeader    = nodeproto.MaxQuestionHeader
 )
 
 // question is one decision as the worker gives it, as Codex's
@@ -479,12 +479,7 @@ func (a asked) ask(to string, parts bool) (nodeproto.Ask, error) {
 			return nodeproto.Ask{}, err
 		}
 
-		out := nodeproto.Ask{Text: strings.TrimSpace(a.Question), Options: opts, To: to}
-		if !parts {
-			out = out.OneQuestion()
-		}
-
-		return out, nil
+		return fitting(nodeproto.Ask{Text: strings.TrimSpace(a.Question), Options: opts, To: to}, parts)
 	}
 
 	if !parts && len(a.Questions) > 1 {
@@ -522,11 +517,60 @@ func (a asked) ask(to string, parts bool) (nodeproto.Ask, error) {
 		out.More = append(out.More, nodeproto.Part{Header: header, Text: text, Options: opts})
 	}
 
-	if !parts {
-		out = out.OneQuestion()
+	return fitting(out, parts)
+}
+
+// fitting is the question as the control plane is sent it, written into one
+// question's text for a control plane that keeps one (parts false), once its
+// texts fit the control plane's bounds, counted in characters as it counts
+// them (nodeproto.MaxQuestionText, issue #1518). A longer one is refused here,
+// saying the bound, so the worker shortens or splits it at once, rather than
+// waiting while the control plane refuses it (Omnara checks the ask_question
+// tool's input with the parser its store uses, internal/harness/tools/
+// interaction_tools.go:26-28 at 2ef7f95).
+func fitting(a nodeproto.Ask, parts bool) (nodeproto.Ask, error) {
+	decisions := append([]nodeproto.Part{{Header: a.Header, Text: a.Text, Options: a.Options}}, a.More...)
+
+	for i, p := range decisions {
+		which := "the question"
+		if len(decisions) > 1 {
+			which = fmt.Sprintf("question %d", i+1)
+		}
+
+		if err := fits(which+"'s text", p.Text); err != nil {
+			return nodeproto.Ask{}, err
+		}
+
+		for _, o := range p.Options {
+			if err := fits(fmt.Sprintf("%s: the description of option %q", which, o.Label), o.Description); err != nil {
+				return nodeproto.Ask{}, err
+			}
+		}
 	}
 
-	return out, nil
+	if parts {
+		return a, nil
+	}
+
+	one := a.OneQuestion()
+	if err := fits("the question, with its header and options' descriptions written into it for this control plane,",
+		one.Text); err != nil {
+		return nodeproto.Ask{}, err
+	}
+
+	return one, nil
+}
+
+// fits says what is too long, by how much, and what to do instead.
+func fits(what, text string) error {
+	n := utf8.RuneCountInString(strings.TrimSpace(text))
+	if n <= nodeproto.MaxQuestionText {
+		return nil
+	}
+
+	return fmt.Errorf("%s has %d characters, and a question's text is at most %d characters: shorten it, "+
+		"split it into several questions, or put the long part (a script, a log, a list) in a file and give its path",
+		what, n, nodeproto.MaxQuestionText)
 }
 
 func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int, message string),
@@ -571,6 +615,13 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 			return toolsmcp.Text("The answer: "+answer, false), nil
 		}
 
+		// A question the control plane refused for good is never answered: the ask ends with its reason, as
+		// Orca rejects a waiting call with the error its server answered (src/main/computer/sidecar-transport/
+		// sidecar-client.ts:263-273 at 4f37295). A lost connection is not a refusal: the node sends it again.
+		if reason, refused := bridge.Refused(s.dir, seq); refused {
+			return toolsmcp.Text(refusal(reason), true), nil
+		}
+
 		select {
 		case <-ctx.Done():
 			return toolsmcp.Text("The question was withdrawn.", true), nil
@@ -581,6 +632,18 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 		case <-poll.C:
 		}
 	}
+}
+
+// refusal is what an ask the control plane refused returns: its reason, and
+// that nothing waits for an answer, so the worker asks again, changed as the
+// reason says.
+func refusal(reason string) string {
+	if reason = strings.TrimSpace(reason); reason == "" {
+		reason = "no reason given"
+	}
+
+	return "The question was refused and not asked (" + reason + "). " +
+		"Nobody will answer it: ask again, changed as the reason says."
 }
 
 func (s *server) finish(raw json.RawMessage) (map[string]any, error) {

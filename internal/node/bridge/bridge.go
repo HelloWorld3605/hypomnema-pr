@@ -2,7 +2,8 @@
 // daemon (issue #32): a directory beside the worker's journal, as
 // Omnigent's `serve-mcp --bridge-dir` (omnigent/harnesses/claude_native/
 // bridge.py at cf1021e). The worker's MCP server writes a question to
-// asks/<n>.json and waits for answers/<n>.json; it writes its final report
+// asks/<n>.json and waits for answers/<n>.json, or for the control plane's
+// refusal of the question (issue #1518); it writes its final report
 // to finish.json. Files survive a daemon restart, so a question asked
 // before the restart is still answered after it.
 package bridge
@@ -182,6 +183,50 @@ func Acknowledged(dir, reportID string) (string, bool) {
 	}
 
 	raw, err := os.ReadFile(filepath.Join(acks(dir), reportID)) //nolint:gosec // a local file name, checked above
+	if err != nil {
+		return "", false
+	}
+
+	return string(raw), true
+}
+
+// refusedSuffix names the file Reject keeps a refusal in, beside the
+// acknowledgements of acks/.
+const refusedSuffix = ".refused"
+
+// Reject records that the control plane refused for good the question sent
+// with a report id, and its reason (issue #1518). It is kept by report id, as
+// Acknowledge keeps an id, so it does not matter whether the sender has marked
+// the question with that report id yet: Refused reads it after the mark.
+func Reject(dir, reportID, reason string) error {
+	if !filepath.IsLocal(reportID) || filepath.Base(reportID) != reportID {
+		return fmt.Errorf("report id %q is not a file name", reportID)
+	}
+
+	if err := os.MkdirAll(acks(dir), 0o700); err != nil {
+		return err
+	}
+
+	tmp := filepath.Join(acks(dir), "."+reportID+refusedSuffix+".tmp")
+	if err := os.WriteFile(tmp, []byte(reason), 0o600); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp, filepath.Join(acks(dir), reportID+refusedSuffix))
+}
+
+// Refused returns the control plane's reason for refusing a question, once
+// the question was sent and refused: the waiting ask then ends with it rather
+// than waiting for an answer that cannot come (issue #1518).
+func Refused(dir string, seq int) (string, bool) {
+	reportID, sent := Marked(dir, seq, "report")
+	if !sent || !filepath.IsLocal(reportID) || filepath.Base(reportID) != reportID {
+		return "", false
+	}
+
+	name := filepath.Join(acks(dir), reportID+refusedSuffix)
+
+	raw, err := os.ReadFile(name) //nolint:gosec // a local file name, checked above
 	if err != nil {
 		return "", false
 	}

@@ -85,6 +85,9 @@ type Runner interface {
 	Answer(id string, q nodeproto.Question)
 	// Asked tells the worker the id of the question it asked with reportID.
 	Asked(id, reportID, questionID string)
+	// Refused tells the worker the control plane refused for good the question it asked with reportID, and why
+	// (issue #1518); a failure that may pass is never one: the question is sent again.
+	Refused(id, reportID, reason string)
 	// ItemsAcked passes on the control plane's answer to a transcript batch sent with SendItems.
 	ItemsAcked(ack nodeproto.ItemsAck)
 }

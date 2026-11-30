@@ -236,6 +236,10 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		return nil
 	case nodeproto.ReportQuestion:
 		if !committed {
+			// The worker's ask waits for this question: it ends with the reason, whatever it is, rather than
+			// waiting for an answer that cannot come (issue #1518).
+			d.runner.Refused(r.DispatchID, r.ReportID, ack.Error)
+
 			return nil
 		}
 

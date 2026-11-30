@@ -598,6 +598,20 @@ func (s *Supervisor) Asked(id, reportID, questionID string) {
 	}
 }
 
+// Refused records that the control plane refused for good the question the
+// worker asked with reportID, and why: the worker's waiting ask ends with that
+// reason (issue #1518), as Omnara fails a waiting call whose report was
+// rejected for good (client_socket.go:1322-1366 at 2ef7f95). It is kept by
+// report id, as Asked keeps an id, so it holds whether or not the relay has
+// marked the question yet.
+func (s *Supervisor) Refused(id, reportID, reason string) {
+	if err := bridge.Reject(bridge.Dir(s.dir(id)), reportID, reason); err != nil {
+		s.Logger.Warn("recording a question's refusal",
+			slog.String("event", "node.question_refusal_failed"), slog.String("dispatch_id", id),
+			slog.String("error", err.Error()))
+	}
+}
+
 // Answer passes an answer to the waiting ask and acknowledges it. An answer
 // for a question not yet known here is ignored; it comes again until
 // acknowledged.

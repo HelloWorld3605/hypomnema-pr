@@ -137,3 +137,54 @@ func TestAQuestionOverTheLimitFailsTheAskAtOnce(t *testing.T) {
 	assert.False(t, isError)
 	assert.Equal(t, "The answer: đồng ý", reply)
 }
+
+// Scenario: issue #1518. The control plane refuses a question for good, for
+// whatever reason; its refusal may be recorded before the relay marks the
+// question as sent (issue #1506). The waiting ask ends with the reason, as an
+// error, and a later question is asked and answered as before.
+func TestARefusedQuestionEndsTheAskWithItsReason(t *testing.T) {
+	t.Parallel()
+
+	c := newClient(t)
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": "ask", "arguments": map[string]any{"question": "deploy now?"},
+	}})
+
+	var qs []bridge.Question
+
+	require.Eventually(t, func() bool {
+		qs, _ = bridge.Questions(c.dir)
+
+		return len(qs) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+
+	reason := "conflict: dispatch dsp_1 already waits for an answer"
+	require.NoError(t, bridge.Reject(c.dir, "rep_1", reason))
+	require.NoError(t, bridge.Mark(c.dir, qs[0].Seq, "report", "rep_1"))
+
+	reply, isError := c.reply(1, 5*time.Second)
+	assert.True(t, isError)
+	assert.Contains(t, reply, reason)
+	assert.Contains(t, reply, "ask again")
+
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{
+		"name": "ask", "arguments": map[string]any{"question": "deploy after the review?"},
+	}})
+	require.Eventually(t, func() bool {
+		qs, _ = bridge.Questions(c.dir)
+
+		return len(qs) == 2
+	}, 5*time.Second, 10*time.Millisecond)
+
+	later := qs[0]
+	if later.Ask.Text != "deploy after the review?" {
+		later = qs[1]
+	}
+
+	require.NoError(t, bridge.Mark(c.dir, later.Seq, "report", "rep_2"))
+	require.NoError(t, bridge.Answer(c.dir, later.Seq, "yes"))
+
+	reply, isError = c.reply(2, 5*time.Second)
+	assert.False(t, isError)
+	assert.Equal(t, "The answer: yes", reply)
+}
