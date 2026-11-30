@@ -7185,6 +7185,9 @@ Node (`internal/node`):
   acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
   waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
   process's later reports behind an unsettled one; it is sent once the start is settled.
+- A final report carries the epoch the node holds as the worker ends, read in the transaction that queues it. A
+  reattach answered after the worker ended records the new epoch, keeps the Dispatch ended, and queues its final
+  report again at that epoch, in one transaction, so it is not refused as stale (issue #1497).
 - The node records the process reference and queues the start report in one transaction, and marks the row
   (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
   again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
