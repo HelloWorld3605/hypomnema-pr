@@ -38,6 +38,9 @@ type Result struct {
 	Account    string `json:"account"`
 	// AccountLabel is the account's name for the owner.
 	AccountLabel string `json:"account_label"`
+	// Quota says the account is out of quota and now rests (row 9): the pool's own signal, set only when Muse's
+	// final word was a quota hint (driver ErrQuota), never read from Note's words (issue #1351).
+	Quota bool `json:"quota,omitempty"`
 	// Note says what happened when the outcome is not an answer.
 	Note string    `json:"note,omitempty"`
 	At   time.Time `json:"at"`
@@ -327,7 +330,13 @@ func (s *Service) askWith(
 
 	_ = s.store.setState(ctx, a.ID, StateSignedIn, note, "", s.cfg.Clock.Now())
 
-	got, sent, err := d.ask(ctx, q.Prompt, q.Thread, deadline)
+	var last string
+	if q.Thread != "" {
+		// What the thread's page shows once its history has loaded (issue #1351); unknown, nothing is waited for.
+		last, _ = s.store.lastPrompt(ctx, q.Thread)
+	}
+
+	got, sent, err := d.ask(ctx, q.Prompt, q.Thread, last, deadline)
 	if got.Thread != "" {
 		res.Thread = got.Thread
 	}
@@ -385,7 +394,7 @@ func (s *Service) outcome(ctx context.Context, a orchestration.Account, res *Res
 		res.Unverified = len(got.Links) == 0
 	case errors.Is(err, ErrQuota):
 		// Out of quota: the account rests until a Usage read shows room (row 9).
-		res.Outcome, res.Answer = OutcomeError, got.Text
+		res.Outcome, res.Answer, res.Quota = OutcomeError, got.Text, true
 		res.Note = fmt.Sprintf("Muse account %s is out of quota and rests until its Usage shows room.", a.Label)
 		_ = s.store.rest(ctx, a.ID, true, err.Error())
 

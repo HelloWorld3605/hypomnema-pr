@@ -502,6 +502,7 @@ func TestQuotaRestsAnAccountUntilUsageShowsRoom(t *testing.T) {
 
 	res := p.ask(t, "")
 	assert.Equal(t, OutcomeError, res.Outcome)
+	assert.True(t, res.Quota, "the pool signals the quota itself")
 	assert.Contains(t, res.Note, "out of quota")
 
 	views, err := p.Accounts(t.Context())
@@ -983,4 +984,22 @@ func TestABadQuestionIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoAccount)
 	assert.Contains(t, err.Error(), "no Muse account was added")
 	assert.NotErrorIs(t, err, ErrInvalid)
+}
+
+// A continued thread waits for its history to show the thread's last answered prompt, which muse.db keeps, before
+// it takes its baseline; a history that never shows sends nothing (issue #1351).
+func TestAContinuedThreadWaitsForItsLastPrompt(t *testing.T) {
+	t.Parallel()
+
+	p := newPool(t, "first")
+	first := p.ask(t, "")
+	require.Equal(t, OutcomeAnswered, first.Outcome)
+
+	site := p.browser.site("acc_1")
+	site.sent, site.shown, site.historyAfter = false, 0, 1<<30
+
+	_, err := p.Ask(t.Context(), Question{Prompt: "And then?", Thread: aThread, Agent: "worker"})
+	require.ErrorContains(t, err, "the thread's history did not load")
+	assert.Positive(t, site.historyReads, "the page was asked for the thread's last prompt")
+	assert.False(t, site.sent, "nothing was sent")
 }

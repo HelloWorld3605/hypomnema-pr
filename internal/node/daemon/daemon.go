@@ -433,6 +433,11 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		kinds[x.DispatchID] = x.Kind
 	}
 
+	reattaching, err := d.reattaching(ctx)
+	if err != nil {
+		return err
+	}
+
 	for _, h := range held {
 		switch kinds[h.ID] {
 		case nodeproto.DispositionRelease:
@@ -444,11 +449,16 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 				return err
 			}
 		case nodeproto.DispositionReattach:
-			if err := d.submit(ctx, nodeproto.Report{
-				Kind: nodeproto.ReportReattach, DispatchID: h.ID, Epoch: h.Epoch,
-				Payload: mustJSON(nodeproto.Reattach{ProcessRef: h.ProcessRef}),
-			}); err != nil {
-				return err
+			// A reattach still queued, from before a restart, is the one sent: a second would be refused once the
+			// first is taken, and its refusal would release the worker the first kept (issue #1498; Omnara keeps one
+			// report per slot, statedb reportBySlotTx).
+			if !reattaching[h.ID] {
+				if err := d.submit(ctx, nodeproto.Report{
+					Kind: nodeproto.ReportReattach, DispatchID: h.ID, Epoch: h.Epoch,
+					Payload: mustJSON(nodeproto.Reattach{ProcessRef: h.ProcessRef}),
+				}); err != nil {
+					return err
+				}
 			}
 
 			if err := d.adopt(ctx, h); err != nil {
@@ -666,16 +676,9 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
-	pending, err := d.db.Pending(ctx)
+	reattaching, err := d.reattaching(ctx)
 	if err != nil {
 		return err
-	}
-
-	reattaching := map[string]bool{}
-	for _, r := range pending {
-		if r.Kind == nodeproto.ReportReattach {
-			reattaching[r.DispatchID] = true
-		}
 	}
 
 	for _, h := range held {
@@ -685,6 +688,23 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// reattaching lists the Dispatches whose reattach waits in the outbox.
+func (d *Daemon) reattaching(ctx context.Context) (map[string]bool, error) {
+	pending, err := d.db.Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := map[string]bool{}
+	for _, r := range pending {
+		if r.Kind == nodeproto.ReportReattach {
+			out[r.DispatchID] = true
+		}
+	}
+
+	return out, nil
 }
 
 func (d *Daemon) closeOut() {

@@ -210,25 +210,27 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		if err := json.Unmarshal(ack.Response, &a); err != nil {
 			return fmt.Errorf("decoding the accept of %s: %w", r.DispatchID, err)
 		}
-		previous, err := d.db.Get(ctx, r.DispatchID)
+		again, err := d.db.Accept(ctx, r.DispatchID, a)
 		if err != nil {
 			return err
-		}
-		if previous.State == statedb.StateEnded {
-			return nil
-		}
-
-		if err := d.db.Accept(ctx, r.DispatchID, a); err != nil {
-			return err
-		}
-
-		if r.Kind == nodeproto.ReportReattach || !d.remember(r.DispatchID) {
-			return nil
 		}
 
 		h, err := d.db.Get(ctx, r.DispatchID)
 		if err != nil {
 			return err
+		}
+
+		if h.State == statedb.StateEnded {
+			// The worker ended before the answer came: its final report goes at the new epoch (issue #1497).
+			for _, final := range again {
+				d.sendDurable(ctx, final)
+			}
+
+			return nil
+		}
+
+		if r.Kind == nodeproto.ReportReattach || !d.remember(r.DispatchID) {
+			return nil
 		}
 
 		d.start(h) //nolint:contextcheck // under Run's context, not the session's: a reconnect must not cut a setup short
@@ -434,18 +436,15 @@ func (w *Worker) Exited(ctx context.Context) error { return w.end(ctx, nodeproto
 // Stopped confirms a requested stop.
 func (w *Worker) Stopped(ctx context.Context) error { return w.end(ctx, nodeproto.ReportStopped, nil) }
 
+// end queues the final report; End stamps it with the epoch held as the worker ends.
 func (w *Worker) end(ctx context.Context, kind string, payload any) error {
-	h, err := w.d.db.Get(ctx, w.id)
-	if err != nil {
-		return err
-	}
-
-	r := nodeproto.Report{ReportID: w.d.newID("rep"), Kind: kind, DispatchID: w.id, Epoch: h.Epoch}
+	r := nodeproto.Report{ReportID: w.d.newID("rep"), Kind: kind, DispatchID: w.id}
 	if payload != nil {
 		r.Payload = mustJSON(payload)
 	}
 
-	if err := w.d.db.End(ctx, w.id, r); err != nil {
+	r, err := w.d.db.End(ctx, w.id, r)
+	if err != nil {
 		return err
 	}
 

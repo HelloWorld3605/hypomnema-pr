@@ -572,8 +572,8 @@ func TestProcessThatExitsWithoutAReportIsUnknown(t *testing.T) {
 }
 
 // Scenario: the owner cancels while the worker runs. The Task stays running
-// until the node confirms the stop; a final report during the stop is
-// refused; the confirmation cancels the Task and blocks its dependents.
+// until the node confirms the stop; the confirmation cancels the Task and
+// blocks its dependents.
 func TestCancelWaitsForTheConfirmedStop(t *testing.T) {
 	t.Parallel()
 
@@ -592,7 +592,6 @@ func TestCancelWaitsForTheConfirmedStop(t *testing.T) {
 	require.ErrorIs(t, err, ErrConflict, "no second worker while the first may push")
 
 	assert.True(t, w.heartbeat(c).StopRequested)
-	require.ErrorIs(t, w.finish(c, success("done anyway")), ErrConflict)
 
 	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
 	assert.Equal(t, DispatchCanceled, w.dispatchOf(d.ID).Status)
@@ -615,6 +614,31 @@ func TestExitDuringAStopConfirmsIt(t *testing.T) {
 	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
 	require.NoError(t, w.s.ReportExited(t.Context(), w.again(c)), "an exit during a stop confirms it")
 	assert.Equal(t, map[string]string{"a": "canceled:", "b": "blocked:dependency_failed"}, w.statuses())
+}
+
+// Scenario: issue #1496. The worker finishes before the node hears of the
+// owner's cancel: the final report, which says the worker ended, confirms the
+// stop as an exit does, and the Task ends canceled; the worker's own outcome
+// is muted (Orca's workerReportRefusal during a stop). The node's stop
+// confirmation that may follow is a harmless repeat.
+func TestAFinishDuringAStopConfirmsIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(
+		NewTask{Ref: "a", Profile: "implementer", Spec: "a"},
+		NewTask{Ref: "b", Profile: "reviewer", Spec: "b", DependsOn: []string{"a"}},
+	)
+	d, c := w.start(tasks[0].ID)
+
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[0].ID))
+	require.NoError(t, w.finish(c, success("done anyway")), "a finish during a stop confirms it")
+
+	got := w.dispatchOf(d.ID)
+	assert.Equal(t, DispatchCanceled, got.Status)
+	assert.Nil(t, got.Result, "a stop in flight mutes the worker's outcome")
+	assert.Equal(t, map[string]string{"a": "canceled:", "b": "blocked:dependency_failed"}, w.statuses())
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)), "a later stop confirmation is harmless")
 }
 
 // Scenario: the stop is never confirmed, because the worker ignores it or the

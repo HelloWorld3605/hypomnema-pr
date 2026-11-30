@@ -412,9 +412,12 @@ sequenceDiagram
   `machine_daemon_runtime_store.go:218-233`). A node whose lease heartbeat is refused ends its session and says
   hello again, as Omnara's daemon registers again when its heartbeat is refused (`machinedaemon/client.go:147-170`):
   the hello renews the lease, or offers the reattach once the Dispatch was marked unknown; it sends no heartbeat for
-  a Dispatch whose reattach is still queued. Nothing else ends an unknown Dispatch: no timer
+  a Dispatch whose reattach is still queued, and queues no second reattach while one is (issue #1498: a node that
+  restarted before its reattach was answered would have its second refused and release the worker the first kept). Nothing else ends an unknown Dispatch: no timer
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
-  the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
+  the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
+  is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
+  with its reason and the Task is retried by the breaker. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
   that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
   (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
@@ -5331,8 +5334,10 @@ not checked against the live site in the change that wrote them.
   `hypomnema muse accounts` and logs WARN `muse.usage_unread` when the reason changes. A successful read clears it.
 - A question (`driver.go`): a new thread through the page's router (`window.next.router.push('/thread/new')`, a
   navigation when it did not land within 30 s), ready when the path is `/thread/new`, the thread empty, the page
-  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address. The
-  answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
+  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address, then, once
+  ready, until the page's text shows the first 80 characters of the thread's last answered prompt that `muse.db`
+  keeps (its history has loaded; not shown within 30 s, the page is not ready and nothing is sent: issue #1351,
+  www's `_live_continuation`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
   and `change` (`Input.insertText` when that took nothing), and Send clicked inside the composer (Enter when it is
   not there within 3 s); sent when the composer empties or Stop shows; Send once more at 25 s; failed at 60 s. The
   wait counts only what follows the baseline: busy while Stop shows, done when not busy and unchanged for 1.2 s;
@@ -5627,8 +5632,9 @@ writes no prose (last30days SKILL.md LAW 7).
   FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
   minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
   (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
-  address it writes, else the answer's next link to a post of the platform, unwrapped from `l.meta.ai/?u=`; a block
-  with no such link is left out and counted. A post is known by the platform's id: a Facebook reel, Page post, group
+  address it writes, else the answer's next link to a post of the platform that no block writes, unwrapped from
+  `l.meta.ai/?u=`; a block with no quote, link or author takes none; a block with no such link is left out and
+  counted. A post is known by the platform's id: a Facebook reel, Page post, group
   post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
 - Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
   after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
@@ -5661,7 +5667,7 @@ writes no prose (last30days SKILL.md LAW 7).
   with less than 30 s to that end, no
   page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
   is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
-  spent quota `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
+  spent quota (the pool's `quota` flag, never an error's words: issue #1351) `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
   "Muse was not asked: context deadline exceeded") `timeout`, other errors `broken`; a question cut by the deadline
   keeps why the answers before it were not taken. `HYPOMNEMA_LISTENING_LIVE=1
   go test ./internal/controlplane/listening -run LiveMuse` checks the ten posts of the 2026-11-27 probe against the
@@ -7217,6 +7223,9 @@ Node (`internal/node`):
   acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
   waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
   process's later reports behind an unsettled one; it is sent once the start is settled.
+- A final report carries the epoch the node holds as the worker ends, read in the transaction that queues it. A
+  reattach answered after the worker ended records the new epoch, keeps the Dispatch ended, and queues its final
+  report again at that epoch, in one transaction, so it is not refused as stale (issue #1497).
 - The node records the process reference and queues the start report in one transaction, and marks the row
   (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
   again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint

@@ -30,7 +30,8 @@ func TestAFinishWaitsForItsStartToBeAcknowledged(t *testing.T) {
 	added, err := db.AddOffer(ctx, offer, accept)
 	require.NoError(t, err)
 	require.True(t, added)
-	require.NoError(t, db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1}))
+	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1})
+	require.NoError(t, err)
 	require.NoError(t, db.Done(ctx, accept.ReportID))
 
 	out, err := d.openOut(ctx)
@@ -97,7 +98,8 @@ func TestAQuestionIsFoldedForAControlPlaneThatKeepsOne(t *testing.T) {
 	added, err := db.AddOffer(ctx, offer, accept)
 	require.NoError(t, err)
 	require.True(t, added)
-	require.NoError(t, db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1}))
+	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1})
+	require.NoError(t, err)
 	require.NoError(t, db.Done(ctx, accept.ReportID))
 
 	options := []nodeproto.Option{{Label: "Yes", Description: "Do it now."}, {Label: "Other", AllowsText: true}}

@@ -12,6 +12,7 @@ package muse
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // Selectors, Muse-Chat-MCP's (muse-driver.mjs:32-45) and www's (dom.py:16-22).
@@ -60,6 +61,25 @@ var pageState = fmt.Sprintf(`(() => {
     login: !ta && %[6]s.some(h => body.toLowerCase().includes(h)),
   };
 })()`, q(selComposer), q(selHydration), q(selMessage), q(selBubble), q(connectingHit), jsList(loginHints))
+
+// shownPrefix is how much of a prompt the page must show: www's _live_continuation looks for the last user turn's
+// first 80 characters (drivers/browser/driver.py:672-687).
+const shownPrefix = 80
+
+// shows says whether the page's text holds text's start, white space folded on both sides (www's
+// _live_continuation, drivers/browser/driver.py:682-684, compares the text as given; the folding is ours, as a
+// prompt's line breaks may render as spaces).
+func shows(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if r := []rune(text); len(r) > shownPrefix {
+		text = strings.TrimSpace(string(r[:shownPrefix]))
+	}
+
+	return fmt.Sprintf(`(() => {
+  const body = document.body ? document.body.innerText : '';
+  return body.replace(/\s+/g, ' ').includes(%s);
+})()`, q(text))
+}
 
 // softNewThread opens a blank thread with the page's own router (www's
 // SOFT_NEW_THREAD): a full navigation reloads the app and its workspace's
