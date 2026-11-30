@@ -71,7 +71,7 @@ func (h *heldStarts) releaseAll() {
 
 // lines are the chats written to the file name, a line a start.
 func (h *heldStarts) lines(name string) []string {
-	b, err := os.ReadFile(filepath.Join(h.dir, name))
+	b, err := os.ReadFile(filepath.Join(h.dir, name)) //nolint:gosec // the test's own directory
 	if err != nil {
 		return nil
 	}

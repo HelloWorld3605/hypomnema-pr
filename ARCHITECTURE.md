@@ -138,7 +138,7 @@ not read goes again as the owner's next turn; one a pi that exited never read go
 whole queue as a `queue` frame when it opens and whenever it changes. The supervisor makes a pass (wake the chats
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
-scheduler's `Loop`: a pass waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
@@ -171,11 +171,22 @@ message of their own. Each cut turn is logged (`event=coordinator.cut_turn`) wit
 and `age_from`, which says whether the age runs from the cut (`cut`) or from the turn's start (`start`). A start that finds marks is recorded (`restart_boots`); when it is the third of starts no
 more than 5 minutes apart (Hermes's restart-loop guard, `gateway/restart_loop_guard.py`), nothing is continued, the
 marks stay and every undelivered `continued` line is voided. The supervisor lists the chats whose pi works on a
-turn (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
+turn or starts (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
 (`selfupdate.Updating`, below) it starts no pi and gives an idle pi no new turn (compactions included); a running
-turn goes on, and what is written waits for the update to end. A pi start holds the supervisor's lock from its last look for
-the update until pi has its token, and the update is marked under that same lock (`BeginUpdate`, below): a start
-that looked before the update began finishes first, and none starts after. Whether the control plane stops is read from `Run`'s context, not the one pi
+turn goes on, and what is written waits for the update to end. A pi start never holds the supervisor's lock while
+it runs (issue #1520, after Coder's `agent/x/agentmcp/manager.go` reload): the chat is claimed by a pending start
+under the lock, the key, the token and pi (the launcher and `set_auto_retry`) are made outside it, and pi is
+installed under the lock again, where the update is marked too (`BeginUpdate`, below). A second caller for the chat
+waits for that start, bounded by its own context, so one chat never starts two pis. A start that an update, a stop
+of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is stopped at its install, before it is
+given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
+`event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
+until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
+of its own, one at a time per chat and at most 8 chats at once (OpenClaw's session lanes of 1 under a `main` lane of
+at least 8, `src/process/command-queue.state.ts`, `src/config/agent-limits.ts`); a chat whose delivery runs is
+skipped and gets a pass when it ends, so a slow start holds up neither other chats nor the rest of the pass.
+Measured on a test machine with pi 1.5.2 and a fake provider: one start peaks at about 180 to 210 MiB RSS (pi about
+110, its `hypomnema mcp` about 56), 8 at once at about 1.36 GiB. Whether the control plane stops is read from `Run`'s context, not the one pi
 reads with (a pi a compaction started reads with its own). An owner message may carry files (issue #343): each is kept on the
 message (`chat_messages.attachments`, a JSON array of name, path, size and type; migration 64) and must be a file of
 `attachments/<chat id>/` in the Bot's folder. pi gets the text and a line a file with that path, relative to the Bot's
