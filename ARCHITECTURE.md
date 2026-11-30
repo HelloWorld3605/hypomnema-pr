@@ -5622,14 +5622,18 @@ writes no prose (last30days SKILL.md LAW 7).
   after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
   checkpoint, read in the page's title and visible text, stops the search's reads of that site: its later links are
   `not checked`. A post counts only when the page is that post (its `og:url`, else where it landed; a sign-in page by
-  its path, or a gone post, fails), the quote is the caption's and is found in one caption field (`og:description`,
+  its path, or a gone post, fails; a Facebook `pfbid` link, whose page names it by a numeric id, needs all three of:
+  where it landed keeps the same `pfbid`, `og:url` names a Facebook post by a numeric id, after a slug or not, with no
+  fallback when it is missing, and the page holds a story whose `post_id` is that id beside its `creation_time`, since
+  a changed `pfbid` also answers 200 at its own address, #1406), the quote is the caption's and is found in one caption field (`og:description`,
   the description; on Instagram only the quoted caption inside its title or description, never its counts, account
   or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
   date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
   else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
   Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
-  embedded story whose `post_id` is the link's numeric id, never another story's; with no such story, stories that
-  disagree, or a pfbid link, it stays undated and unverified (the owner, 2026-11-29, on measured evidence).
+  embedded story whose `post_id` is the link's numeric id, or a `pfbid` link's `og:url` id, never another story's;
+  with no such story or stories that disagree, it stays undated and unverified (the owner, 2026-11-29 and
+  2026-11-30, on measured evidence).
   Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
   read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
   that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
