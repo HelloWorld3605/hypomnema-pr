@@ -52,7 +52,7 @@ func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte,
 	}
 
 	record := Usage{KeyID: keyID, Model: model.Name}
-	ctx = context.WithValue(ctx, servedKey{}, &served{})
+	ctx = withCaller(context.WithValue(ctx, servedKey{}, &served{}))
 
 	call := chatCall{req: req, keyID: keyID, model: model.Name, optionalSchema: optionalSchema}
 	answer, err := s.complete(ctx, call, model, &record)
@@ -110,10 +110,15 @@ func (e *CompletionError) Error() string {
 	return "the model answered " + strconv.Itoa(e.Status) + ": " + e.Message
 }
 
-// complete is serveChat without a client to relay to.
+// complete is serveChat without a client to relay to. Once the caller has left, nothing more is tried, and the call
+// is recorded as client_gone with the caller's context error, as serveChat records a client that left (issue #1620).
 func (s *Server) complete(ctx context.Context, call chatCall, model Model, record *Usage) ([]byte, error) {
 	var cooling modelCooling
 	for i, target := range model.Targets {
+		if i > 0 && ctx.Err() != nil {
+			return nil, callerGone(ctx, record)
+		}
+
 		last := i == len(model.Targets)-1
 		noteServed(ctx, "")
 		record.Attempts, record.Provider, record.UpstreamModel = i+1, target.Provider, target.UpstreamModel
@@ -122,9 +127,7 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 		resp, err := s.send(ctx, call, target)
 		if err != nil {
 			if ctx.Err() != nil {
-				record.Outcome = OutcomeClientGone
-
-				return nil, ctx.Err()
+				return nil, callerGone(ctx, record)
 			}
 			if cooling.add(err) {
 				// The code of a target whose accounts all rest is kept as a move's (issue #1335, row 6).
@@ -157,6 +160,11 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 		_ = resp.Body.Close()
 
 		if err != nil {
+			// A read the caller's leaving ended is not the provider's failure (issue #1620).
+			if ctx.Err() != nil {
+				return nil, callerGone(ctx, record)
+			}
+
 			record.Outcome = OutcomeTransportError
 
 			return nil, &CompletionError{Message: "reading the model's answer: " + err.Error()}
@@ -190,6 +198,14 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 	record.Outcome = OutcomeTransportError
 
 	return nil, &CompletionError{Message: fmt.Sprintf("no provider of model %q could be reached", model.Name)}
+}
+
+// callerGone records a call of Complete whose caller left, as serveChat does (chat.go): client_gone, no provider
+// error; it returns the caller's context error.
+func callerGone(ctx context.Context, record *Usage) error {
+	record.Outcome, record.Error = OutcomeClientGone, ""
+
+	return ctx.Err()
 }
 
 // meetingsKeyName names the key a meeting's speech and notes are recorded on.

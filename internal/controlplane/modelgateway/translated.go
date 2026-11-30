@@ -33,6 +33,9 @@ type translation struct {
 	refusal func() *http.Response
 	// release is called once the answer is over, however it ends; may be nil.
 	release func()
+	// opened is called once the provider's 200 is its own answer: at once for a client's request, and for Complete
+	// once the read ended other than by its caller leaving (issue #1620), before a refusal; may be nil.
+	opened func()
 	// succeeded is called once the provider has ended the answer with no error
 	// in it; may be nil.
 	succeeded func()
@@ -41,8 +44,11 @@ type translation struct {
 // translated turns a provider's event stream into the answer. Nothing is
 // promised to the client before the provider has sent something to show: an
 // error that comes first becomes an error status, so the model's next target
-// can still be tried.
-func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Response, t translation) *http.Response {
+// can still be tried. For Complete, a read its caller ends is no answer: the
+// caller's context error, with nothing rested (issue #1620).
+func (s *Server) translated(
+	ctx context.Context, call chatCall, resp *http.Response, t translation,
+) (*http.Response, error) {
 	release := func() {
 		if t.release != nil {
 			t.release()
@@ -53,6 +59,18 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 		if t.succeeded != nil && t.finished() && !t.failed() {
 			t.succeeded()
 		}
+	}
+
+	opened := func() {
+		if t.opened != nil {
+			t.opened()
+		}
+	}
+
+	// Complete's caller may leave before the answer is read: until then, the account's failures in a row are kept.
+	whole := inProcess(ctx) && !call.req.stream
+	if !whole {
+		opened()
 	}
 
 	events := bufio.NewScanner(resp.Body)
@@ -82,12 +100,12 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 		return nil
 	}
 
-	fail := func() *http.Response {
+	fail := func() (*http.Response, error) {
 		_ = resp.Body.Close()
 
 		release()
 
-		return t.refusal()
+		return t.refusal(), nil
 	}
 
 	if !call.req.stream {
@@ -95,6 +113,20 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 			if chunks := next(); len(chunks) == 0 && !t.failed() {
 				break // The provider closed the stream.
 			}
+		}
+
+		if whole {
+			// What ended the read decides: a failure or an end the provider sent stops the read with no error, and
+			// stays the provider's even when the caller leaves right after (issue #1620).
+			if callerLeft(ctx, events.Err()) {
+				_ = resp.Body.Close()
+
+				release()
+
+				return nil, ctx.Err()
+			}
+
+			opened()
 		}
 
 		if !t.finished() {
@@ -109,7 +141,7 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 		return &http.Response{
 			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 			Body: io.NopCloser(bytes.NewReader(t.completion())),
-		}
+		}, nil
 	}
 
 	first := next()
@@ -176,7 +208,7 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 	return &http.Response{
 		StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
 		Body: &pipedBody{PipeReader: reader, upstream: resp.Body},
-	}
+	}, nil
 }
 
 // policyRefusalFrame is the error body of a translated refusal when it is one for the provider's safety policy (issue
