@@ -292,7 +292,7 @@ func TestDryRunIsAnsweredByTheSessionsLoop(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, dry.DryRun)
-	require.Len(t, dry.Removed, 1)
+	require.Len(t, dry.Removed, 1, "kept %+v failed %+v not looked at %+v", dry.Kept, dry.Failed, dry.NotLookedAt)
 	assert.Equal(t, ClassConversationTemp, dry.Removed[0].Class, "what the next pass would remove")
 	assert.DirExists(t, filepath.Join(w.freeConv, "codex", ".tmp"))
 }
