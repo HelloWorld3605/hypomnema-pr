@@ -17,10 +17,36 @@ import (
 // (opencode console/go.mdx "Usage limits": "If you reach a limit, you can use a free model"). A model is free when Go's
 // own list prices it 0 in and out; one it gives no price is not.
 
-// goPricing is the models of the tests' provider beyond newGoGateway's: two free, two not. hungerg-free stands for a
-// model whose price is not known, whatever its name says, as the gateway's price book gives none (prices.json has no
-// row for it); how Go's list is read for prices is subscription's (TestGoSaysWhichOfItsModelsAreFree).
+// goPricing is the models of the tests' provider beyond newGoGateway's: two free in Go's live list, two not.
+// hungerg-free exercises the case where the live list does not mark a model free even though the Usage price book
+// gives it a $0 price. How Go's list is read is subscription's (TestGoSaysWhichOfItsModelsAreFree).
 var goPricing = map[string]bool{"beam-free": true, "hy4-flash-free": true, "kimi-k3": false, "hungerg-free": false}
+
+func TestHungergFreeCountsAsPricedAtZero(t *testing.T) {
+	t.Parallel()
+
+	backend := newGoBackend(t, stream(
+		event(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`),
+		event(`{"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":10,"total_tokens":40}}`),
+		event("[DONE]"),
+	))
+	g := newGoGatewayPriced(t, backend, &accounts{}, goPricing)
+
+	status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, "hungerg-free"))
+	require.Equal(t, http.StatusOK, status, body)
+
+	u := g.lastUsage(t)
+	assert.EqualValues(t, 30, u.Tokens.Prompt)
+	assert.EqualValues(t, 10, u.Tokens.Completion)
+	assert.Equal(t, "hungerg-free", u.PricedModel)
+	require.NotNil(t, u.CostMicros)
+	assert.Zero(t, *u.CostMicros)
+
+	report, err := g.svc.Usage(t.Context(), "24h", 0)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, report.Totals.Requests)
+	assert.Zero(t, report.Totals.Unpriced)
+}
 
 const (
 	goUsedUp = `{"type":"error","error":{"type":"GoUsageLimitError","message":"OpenCode Go usage limit reached ` +

@@ -101,23 +101,60 @@ func TestOpenCodeGoListPricesAreProviderSpecific(t *testing.T) {
 	assert.False(t, ok, "Go's price rows do not seed the model catalog")
 }
 
-func TestAntigravityFlashEffortPricesFallBackToTheBasePrice(t *testing.T) {
+func TestAntigravityEffortPricesFallBackToTheBasePrice(t *testing.T) {
 	t.Parallel()
 
-	base, ok := prices.Lookup("antigravity_subscription", "gemini-3.8-flash")
-	require.True(t, ok)
+	for _, tt := range []struct {
+		base     string
+		suffixes []string
+	}{
+		{"gemini-3.8-flash", []string{"low", "medium", "high", "tiered"}},
+		{"gemini-4-argon", []string{"low", "medium", "high"}},
+		{"gemini-4-carbon", []string{"low", "medium", "high"}},
+		{"gemini-4-hydrogen", []string{"low", "medium", "high", "xhigh", "tiered-high", "tiered-xhigh", "tiered-low", "tiered-medium"}},
+		{"gemini-4-neon", []string{"low", "medium", "high", "xhigh"}},
+		{"claude-opus-5-5", []string{"low", "medium", "high"}},
+		{"claude-sonnet-5-5", []string{"low", "medium", "high"}},
+	} {
+		base, ok := prices.Lookup("antigravity_subscription", tt.base)
+		require.True(t, ok, tt.base)
 
-	for _, model := range []string{"gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low"} {
-		got, ok := prices.Lookup("antigravity_subscription", "flash", model)
-		require.True(t, ok, model)
-		assert.Equal(t, base, got)
-
-		_, ok = prices.Lookup("openai_compatible", model)
-		assert.False(t, ok, model)
+		for _, suffix := range tt.suffixes {
+			model := tt.base + "-" + suffix
+			t.Run(model, func(t *testing.T) {
+				got, ok := prices.Lookup("antigravity_subscription", "antigravity-subscription/"+model, model)
+				require.True(t, ok)
+				assert.Equal(t, base, got)
+			})
+		}
 	}
+}
 
-	_, ok = prices.Lookup("antigravity_subscription", "gemini-3.8-flash-unknown")
-	assert.False(t, ok)
+func TestAntigravityEffortFallbackPreservesExactPrices(t *testing.T) {
+	t.Parallel()
+
+	got, ok := prices.Lookup("antigravity_subscription", "gemini-4-hydrogen-low", "gemini-4-neon")
+	require.True(t, ok)
+	assert.Equal(t, "gemini-4-neon", got.Model)
+}
+
+func TestEffortNamesOutsideAntigravityFallbackStayUnpriced(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct{ kind, model string }{
+		{"openai_compatible", "gemini-3.8-flash-low"},
+		{"openai_compatible", "gemini-4-hydrogen-low"},
+		{"claude_subscription", "claude-opus-5-5-high"},
+		{"antigravity_subscription", "gemini-3.7-flash-low"},
+		{"antigravity_subscription", "gemini-4-unknown-high"},
+		{"antigravity_subscription", "gemini-4-hydrogen-sonar"},
+		{"antigravity_subscription", "gemini-4-hydrogen-tiered-unknown"},
+		{"antigravity_subscription", "gemini-4-hydrogen-high-low"},
+		{"antigravity_subscription", "gpt-oss-120b-medium"},
+	} {
+		_, ok := prices.Lookup(tt.kind, tt.model)
+		assert.False(t, ok, "%s/%s", tt.kind, tt.model)
+	}
 }
 
 // What models.dev says of a model is found as its price is: a Codex model
