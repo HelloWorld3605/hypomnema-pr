@@ -391,8 +391,8 @@ func TestListRunsPages(t *testing.T) {
 }
 
 // Scenario: a board asks for the work in flight. It gets every Task of an
-// open Run, and a canceled Run's Tasks only while they are recent, each Run
-// once.
+// open Run, and a canceled Run's Tasks only while they are recent, with the
+// same details as opening each Task and Run individually.
 func TestListTasksFillsABoard(t *testing.T) {
 	t.Parallel()
 
@@ -415,11 +415,60 @@ func TestListTasksFillsABoard(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, cancel.StatusCode(), string(cancel.Body))
 
+	// Interleave Runs in the page, and give two attempts and notes the same millisecond.
+	w.exec(`
+		UPDATE tasks SET updated_at = unixepoch() * 1000 + CASE spec
+			WHEN 'open a' THEN 4 WHEN 'closed a' THEN 3 WHEN 'open b' THEN 2 ELSE 1 END;
+		INSERT INTO conversations (id, task_id, node_id, worktree, runtime, account_ref, status, created_at, updated_at)
+			SELECT 'board-conversation', id, 'board-node', '/work', 'claude', 'gateway', 'open', 1, 1
+			FROM tasks WHERE spec = 'open a';
+		INSERT INTO dispatches (id, task_id, conversation_id, node_id, status, created_at, updated_at)
+			SELECT 'first-attempt', task_id, id, node_id, 'succeeded', 1, 1 FROM conversations
+			UNION ALL
+			SELECT 'retry-attempt', task_id, id, node_id, 'succeeded', 1, 1 FROM conversations;
+		INSERT INTO task_follow_ups (id, task_id, note, asked_by, created_at)
+			SELECT 'first-note', id, 'First note', 'owner', 1 FROM tasks WHERE spec = 'open a'
+			UNION ALL
+			SELECT 'second-note', id, 'Second note', 'coordinator', 1 FROM tasks WHERE spec = 'open a';
+		INSERT INTO events (kind, run_id, task_id, payload, created_at)
+			SELECT 'task.status', run_id, id, json_object('review', json_object('task_id', id)), 1
+			FROM tasks WHERE spec IN ('open a', 'closed a');
+		INSERT INTO events (kind, run_id, task_id, payload, created_at)
+			SELECT 'dispatch.status', run_id, id, '{}', 1 FROM tasks WHERE spec = 'open a';
+	`)
+
 	board, err := c.ListTasksWithResponse(ctx, &openapi.ListTasksParams{})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, board.StatusCode(), string(board.Body))
-	assert.Len(t, board.JSON200.Data, 4, "a canceled Run's Tasks show while they are recent")
-	assert.ElementsMatch(t, []string{"open", "closed"}, objectives(board.JSON200.Runs), "each Run once")
+	require.Len(t, board.JSON200.Data, 4, "a canceled Run's Tasks show while they are recent")
+	require.Len(t, board.JSON200.Runs, 2, "each Run once")
+	for i, spec := range []string{"open a", "closed a", "open b", "closed b"} {
+		task := board.JSON200.Data[i]
+		assert.Equal(t, spec, task.Spec)
+		detail, err := c.GetTaskWithResponse(ctx, task.Id)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, detail.StatusCode(), string(detail.Body))
+		want := *detail.JSON200
+		want.Usage = nil // Only the single-Task endpoint includes usage.
+		assert.Equal(t, want, task)
+	}
+	first := board.JSON200.Data[0]
+	require.NotNil(t, first.LatestDispatch)
+	assert.Equal(t, "retry-attempt", first.LatestDispatch.Id)
+	require.NotNil(t, first.FollowUps)
+	require.Len(t, *first.FollowUps, 2)
+	assert.Equal(t, "first-note", (*first.FollowUps)[0].Id)
+	assert.Equal(t, "second-note", (*first.FollowUps)[1].Id)
+	assert.Equal(t, []string{"open", "closed"}, objectives(board.JSON200.Runs))
+	for _, run := range board.JSON200.Runs {
+		detail, err := c.GetRunWithResponse(ctx, run.Id)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, detail.StatusCode(), string(detail.Body))
+		assert.Equal(t, detail.JSON200.ReviewStall, run.ReviewStall)
+	}
+	require.NotNil(t, board.JSON200.Runs[0].ReviewStall)
+	assert.Equal(t, first.Id, board.JSON200.Runs[0].ReviewStall.TaskId)
+	assert.Nil(t, board.JSON200.Runs[1].ReviewStall)
 
 	events, err := c.ListEventsWithResponse(ctx, &openapi.ListEventsParams{After: &board.JSON200.After})
 	require.NoError(t, err)

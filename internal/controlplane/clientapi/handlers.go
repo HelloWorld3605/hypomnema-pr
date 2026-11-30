@@ -297,35 +297,19 @@ func (s *Server) ListTasks(ctx context.Context, req openapi.ListTasksRequestObje
 		return nil, err
 	}
 
-	tasks, err := s.svc.ListBoardTasks(ctx, since, val(req.Params.Limit))
+	tasks, runs, err := s.svc.ListBoardTasks(ctx, since, val(req.Params.Limit))
 	if err != nil {
 		return nil, err
 	}
 
 	out := openapi.ListTasks200JSONResponse{
-		Data: make([]openapi.TaskDetail, 0, len(tasks)), Runs: []openapi.Run{}, After: after,
+		Data: make([]openapi.TaskDetail, 0, len(tasks)), Runs: make([]openapi.Run, 0, len(runs)), After: after,
 	}
-	seen := map[string]bool{}
 
 	for _, t := range tasks {
-		detail, err := s.taskDetail(ctx, t)
-		if err != nil {
-			return nil, err
-		}
-
-		out.Data = append(out.Data, detail)
-
-		if seen[t.RunID] {
-			continue
-		}
-
-		seen[t.RunID] = true
-
-		run, err := s.svc.GetRun(ctx, t.RunID)
-		if err != nil {
-			return nil, err
-		}
-
+		out.Data = append(out.Data, toTaskDetail(t.Task, t.LatestDispatch, t.FollowUps))
+	}
+	for _, run := range runs {
 		out.Runs = append(out.Runs, toRun(run))
 	}
 

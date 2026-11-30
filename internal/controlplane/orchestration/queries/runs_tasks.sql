@@ -37,6 +37,11 @@ SELECT sqlc.embed(runs), CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
 FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
 WHERE runs.id = @id;
 
+-- name: ListRunsWithBotByID :many
+SELECT sqlc.embed(runs), CAST(coalesce(chats.bot_id, '') AS TEXT) AS bot
+FROM runs LEFT JOIN chats ON chats.id = runs.chat_id
+WHERE runs.id IN (sqlc.slice('run_ids'));
+
 -- name: ListRuns :many
 -- Newest first, after the cursor (created_at, id) of the previous page when one is given; each with the Bot of its
 -- chat, empty for a Run without a chat. Empty filters match everything.
@@ -154,6 +159,11 @@ VALUES (@id, @task_id, @note, @asked_by, @now);
 -- name: ListFollowUpsOfTask :many
 -- Oldest first.
 SELECT * FROM task_follow_ups WHERE task_id = @task_id ORDER BY created_at, rowid;
+
+-- name: ListFollowUpsOfTasks :many
+SELECT * FROM task_follow_ups
+WHERE task_id IN (sqlc.slice('task_ids'))
+ORDER BY task_id, created_at, rowid;
 
 -- name: PendingFollowUpOfTask :one
 -- The newest note that no Dispatch which gave it to the worker has yet ended succeeded.
