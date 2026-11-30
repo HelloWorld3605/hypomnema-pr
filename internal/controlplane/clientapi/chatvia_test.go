@@ -20,8 +20,6 @@ import (
 // Issue #1563: the credential that authenticated the request sets via.
 // The credential still grants the same owner's turn as an unmarked message.
 func TestChatViaFollowsTheCredentialThatAuthenticated(t *testing.T) {
-	t.Parallel()
-
 	w := newWorld(t)
 	ctx := t.Context()
 	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: w.dbPath})
@@ -60,7 +58,7 @@ func TestChatViaFollowsTheCredentialThatAuthenticated(t *testing.T) {
 
 			editor := func(_ context.Context, req *http.Request) error {
 				if tc.cookie != "" {
-					req.AddCookie(&http.Cookie{Name: sessionCookie, Value: tc.cookie})
+					req.Header.Set("Cookie", sessionCookie+"="+tc.cookie)
 				}
 
 				return nil

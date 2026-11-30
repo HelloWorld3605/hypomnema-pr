@@ -36,12 +36,21 @@ func TestChatViaMigrationKeepsOldRowsAndSearch(t *testing.T) {
 		assert.Equal(t, "waiting tangerine", text)
 	}
 	checkOldRows()
-	for _, table := range []string{"chat_messages", "chat_queue"} {
+	for _, tc := range []struct {
+		table   string
+		readVia string
+		badVia  string
+	}{
+		{"chat_messages", "SELECT via FROM chat_messages WHERE chat_id = ?",
+			"UPDATE chat_messages SET via = 'other' WHERE chat_id = ?"},
+		{"chat_queue", "SELECT via FROM chat_queue WHERE chat_id = ?",
+			"UPDATE chat_queue SET via = 'other' WHERE chat_id = ?"},
+	} {
 		var via *string
-		require.NoError(t, db.QueryRowContext(ctx, "SELECT via FROM "+table+" WHERE chat_id = ?", "cht_via").Scan(&via))
-		assert.Nil(t, via, table)
+		require.NoError(t, db.QueryRowContext(ctx, tc.readVia, "cht_via").Scan(&via))
+		assert.Nil(t, via, tc.table)
 
-		_, err := db.ExecContext(ctx, "UPDATE "+table+" SET via = 'other' WHERE chat_id = ?", "cht_via")
+		_, err := db.ExecContext(ctx, tc.badVia, "cht_via")
 		require.ErrorContains(t, err, "CHECK constraint failed")
 	}
 

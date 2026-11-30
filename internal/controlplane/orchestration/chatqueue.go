@@ -84,7 +84,8 @@ func (s *Service) QueueChatMessage(ctx context.Context, chatID string, m NewChat
 		senderID, senderName := senderColumns(m.Sender)
 
 		row, err := q.InsertChatQueued(ctx, store.InsertChatQueuedParams{
-			ChatID: chatID, Text: m.Text, Attachments: files, SenderID: senderID, SenderName: senderName, Now: now,
+			ChatID: chatID, Text: m.Text, Attachments: files, SenderID: senderID, SenderName: senderName,
+			Via: nullString(string(m.Via)), Now: now,
 		})
 		if err != nil {
 			return fmt.Errorf("queueing a message: %w", err)
@@ -209,11 +210,11 @@ func (s *Service) TakeChatQueue(ctx context.Context, chatID string) (int, error)
 	return n, nil
 }
 
-// unqueueTx moves one queued row into the chat as a person's message pi has not had yet, with its sender.
+// unqueueTx moves one queued row into the chat as a person's message pi has not had yet, with its sender and source.
 func unqueueTx(ctx context.Context, q *store.Queries, r store.ChatQueue, now int64) (int64, error) {
 	seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
 		ChatID: r.ChatID, Role: string(ChatOwner), Text: r.Text, Attachments: r.Attachments,
-		SenderID: r.SenderID, SenderName: r.SenderName, Now: now,
+		SenderID: r.SenderID, SenderName: r.SenderName, Via: r.Via, Now: now,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("inserting a queued message: %w", err)

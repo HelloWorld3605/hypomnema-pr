@@ -293,6 +293,7 @@ type ChatMessage struct {
 	Recall        sql.NullString
 	WakeBy        sql.NullString
 	WakeTodo      sql.NullString
+	Via           sql.NullString
 }
 
 type ChatMessagesFt struct {
@@ -307,6 +308,7 @@ type ChatQueue struct {
 	CreatedAt   int64
 	SenderID    sql.NullString
 	SenderName  sql.NullString
+	Via         sql.NullString
 }
 
 type ClientToken struct {
