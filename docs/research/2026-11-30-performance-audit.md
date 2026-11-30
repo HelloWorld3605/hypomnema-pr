@@ -299,10 +299,13 @@ read-only; the model name is stored as `provider/model`):
     the 56 rows has this cause is only **likely**, not proved row by row.
   - The `listening-eval` row's cause is **unknown**: the 30 s review deadline in `listening/semantic.go` first shipped in
     v0.9.147 (29 Nov), after that row (28 Nov).
-  - A sentence that ended this bullet, which drew a cost from deepseek's calls over 20 s (166 of 2,480, table above),
-    is **removed**: these rows are likely omp's own deadline on a background call, not main turns (the mechanism is
-    reproduced; the cause of each row is not proved, and the count is from #1606's window, not the 68's). Cost per
-    #1606: small (no gateway retry, omp keeps a preview, no failed turn seen).
+  - A sentence that ended this bullet is **removed**. It drew a cost for the 30 s cuts from the 166 of 2,480
+    deepseek-v4.1-flash calls over 20 s in the table above; those are R1 rows, successful streams (`outcome='ok'`)
+    measured to their first token, not `client_gone` rows, so they say nothing about calls that were cut.
+  - Of the `client_gone` rows, only #1606's 56 worker rows are matched to the mechanism, and only as **likely** omp's
+    own deadline on a background call rather than main turns: the mechanism is reproduced, the cause of each row is not
+    proved, and they are counted in #1606's window, not the 68's. Cost per #1606: small (no gateway retry, omp keeps a
+    preview, no failed turn seen).
 - **Other long rows:** `client_gone` of 601 s (gpt-6-luna, MemoryOS-class, out of scope) and 367 s (opus, 6 rows total,
   2 over 30 s); causes not checked.
 
@@ -741,7 +744,7 @@ Which measurements would have shown the problems found, and what exists now [mea
 | Problem found | Measurement that shows it | Exists today? | Proposed (no code now) |
 |---|---|---|---|
 | Quota waits 53.8 h/week; 78 rate_limited | failed Dispatch count by class per day | yes: `dispatches.failure_class`; no dashboard | a daily saved read-only query (query 2 above) |
-| Lost Dispatches after node reconnect | `failure_class='lost'` with the node's hello and shim recovery records and its `node.report_rejected` journal lines (**corrected 2026-11-30**, #1605; first written as "by hour next to `platform.server.started`") | the original pair exists, and the listed times do not establish a match (**corrected 2026-11-30**: the causes were host stops and refused final reports, #1605, so control-plane restarts are not what shows them; #1605 read node journals, control-plane events and wtmp) | daily lost counts and correlation with node hello and shim recovery records; after #1605 the owner approved recording the node's boot ID in its hello (#1608) |
+| Lost Dispatches after node reconnect | `failure_class='lost'` with the node's hello and shim recovery records, its `node.report_rejected` journal lines and, for a host that stopped or rebooted (A–D in 9.4; A has no refused report), the host's `wtmp` boot and shutdown records (**corrected 2026-11-30**, #1605; first written as "by hour next to `platform.server.started`") | the original pair exists, and the listed times do not establish a match (**corrected 2026-11-30**: the causes were host stops and refused final reports, #1605, so control-plane restarts are not what shows them; #1605 read node journals, control-plane events and wtmp) | daily lost counts and correlation with node hello and shim recovery records; after #1605 the owner approved recording the node's boot ID in its hello (#1608) |
 | Slow follow-up/review loop | gap between settled and next created, p50/p90 | derivable (query 4) | same |
 | Task wall split (CI, review) | stage timestamps: CI done, review verdict, merge | partly: `review_verdicts.created_at`, `pull_request_ci.updated_at`; merge time not stored | add a "merged_at" only if the owner wants CI/review split; not before |
 | Restart length | stop→started, migrate time, nodes-back time | log lines only; migrate time not logged | log `migrate_ms` and `ready_ms` in the existing `server started` line |
