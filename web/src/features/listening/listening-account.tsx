@@ -30,7 +30,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { BrowserView } from "@/features/browser/browser-view"
+import { BrowserSignInDialog } from "@/features/browser/browser-sign-in-dialog"
 import { said } from "@/lib/said"
 import { since } from "@/lib/time"
 
@@ -176,8 +176,10 @@ export function ConsentDialog({
   )
 }
 
-// SignInDialog opens the site's sign-in page in the owner's tab, shown here, and waits until its session is verified
-// by a real search and kept (muse-screen.tsx AddAccountDialog).
+// SignInDialog opens the site's sign-in page in the owner's tab, shown in the shared sign-in dialog
+// (browser-sign-in-dialog.tsx, as Muse's), and checks the session once each time the owner says he signed in. The
+// check reads the shared profile's cookies, which needs no control back: the owner keeps his tab until the dialog
+// closes (issue #1536).
 function SignInDialog({ source, again }: { source: ListeningSource; again: boolean }) {
   const queryClient = useQueryClient()
   const labelId = useId()
@@ -229,69 +231,54 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
   }
 
   return (
-    <Dialog open={open} onOpenChange={change}>
-      <Button variant="outline" size="sm" onClick={() => change(true)}>
-        <LogIn data-icon="inline-start" />
-        {again ? "Sign in again" : "Sign in"}
-      </Button>
-      <DialogContent size="lg">
-        <DialogHeader>
-          <DialogTitle>Sign {source.label}'s account in</DialogTitle>
-          <DialogDescription>
-            Sign in to {source.label} in the shared browser below: take control, sign in with the
-            secondary account, give control back, and press I've signed in. One search then checks
-            the session; its cookies go to the vault and leave the shared browser.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="flex flex-col gap-3">
-            {!opened && (
-              <div className="flex flex-col gap-1.5 text-sm">
-                <label htmlFor={labelId} className="font-medium">
-                  Name
-                </label>
-                <Input
-                  id={labelId}
-                  value={label}
-                  maxLength={80}
-                  placeholder="secondary"
-                  onChange={(event) => setLabel(event.target.value)}
-                />
-                <span className="text-xs text-muted-foreground">
-                  What you call this account here.
-                </span>
-              </div>
-            )}
-            {opened && (
-              <div className="h-[55vh] min-h-80 overflow-hidden rounded-lg border">
-                <BrowserView tab="owner" label="Your tab" />
-              </div>
-            )}
-            {opened && (
-              <output className="flex items-center gap-2 text-sm text-muted-foreground">
-                {done ? (
-                  <>
-                    <Check className="size-4 text-primary" aria-hidden />
-                    Signed in
-                  </>
-                ) : check.isPending ? (
-                  <>
-                    <Spinner />
-                    Checking the session…
-                  </>
-                ) : (
-                  (waiting ?? "Sign in, then press I've signed in.")
-                )}
-              </output>
-            )}
-            <ErrorAlert error={start.error ?? check.error} />
-          </div>
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>
-            {done ? "Close" : "Cancel"}
-          </DialogClose>
-          {opened && !done && (
+    <BrowserSignInDialog
+      open={open}
+      onOpenChange={change}
+      trigger={
+        <Button variant="outline" size="sm" onClick={() => change(true)}>
+          <LogIn data-icon="inline-start" />
+          {again ? "Sign in again" : "Sign in"}
+        </Button>
+      }
+      title={`Sign ${source.label}'s account in`}
+      line="Sign in with the secondary account, then press I've signed in."
+      about={`${source.label} opens in your own tab of the shared browser. One search then checks the session; its cookies go to the vault and leave the shared browser.`}
+      opened={opened}
+      fields={
+        <div className="flex flex-col gap-1.5 text-sm">
+          <label htmlFor={labelId} className="font-medium">
+            Name
+          </label>
+          <Input
+            id={labelId}
+            value={label}
+            maxLength={80}
+            placeholder="secondary"
+            onChange={(event) => setLabel(event.target.value)}
+          />
+          <span className="text-xs text-muted-foreground">What you call this account here.</span>
+        </div>
+      }
+      status={
+        done ? (
+          <>
+            <Check className="size-4 text-primary" aria-hidden />
+            Signed in
+          </>
+        ) : check.isPending ? (
+          <>
+            <Spinner />
+            Checking the session…
+          </>
+        ) : (
+          waiting
+        )
+      }
+      error={start.error ?? check.error}
+      done={done}
+      actions={
+        opened ? (
+          !done && (
             <Button onClick={() => check.mutate()} disabled={check.isPending}>
               {check.isPending ? (
                 <Spinner data-icon="inline-start" />
@@ -300,20 +287,19 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
               )}
               I've signed in
             </Button>
-          )}
-          {!opened && (
-            <Button onClick={() => start.mutate()} disabled={start.isPending}>
-              {start.isPending ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <LogIn data-icon="inline-start" />
-              )}
-              Open {source.label}
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          )
+        ) : (
+          <Button onClick={() => start.mutate()} disabled={start.isPending}>
+            {start.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <LogIn data-icon="inline-start" />
+            )}
+            Open {source.label}
+          </Button>
+        )
+      }
+    />
   )
 }
 

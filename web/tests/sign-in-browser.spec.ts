@@ -60,7 +60,11 @@ async function fakeServer(page: Page, options: { refuse?: boolean } = {}) {
     const key = `${size.width}x${size.height}`
     let jpeg = frames.get(key)
     if (!jpeg) {
-      const tab = await page.context().browser()!.newPage({ viewport: size })
+      // The control plane's frames are in CSS pixels (film.go), whatever the device's pixel ratio.
+      const tab = await page
+        .context()
+        .browser()!
+        .newPage({ viewport: size, deviceScaleFactor: 1, isMobile: false })
       await tab.setContent(testPage)
       jpeg = await tab.screenshot({ type: "jpeg", quality: 85 })
       await tab.close()
@@ -254,6 +258,35 @@ const box = async (page: Page) => {
   return { width: Math.round(rect.width), height: Math.round(rect.height) }
 }
 
+// settled waits until the view's last resize asked for the box's own size, as the dialog's layout settles, and
+// returns that size.
+async function settled(page: Page, server: { of: (type: string) => Record<string, unknown>[] }) {
+  // The dialog grows to the window in a transition of its own.
+  await page.waitForFunction(
+    `document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity)`,
+  )
+  await expect
+    .poll(async () => {
+      const last = server.of("resize").at(-1)
+      const now = await box(page)
+
+      const drawn = await page.evaluate<number[]>(
+        "(() => { const c = document.querySelector('[role=dialog] canvas'); return [c.width, c.height] })()",
+      )
+
+      return (
+        last?.own === true &&
+        last.width === now.width &&
+        last.height === now.height &&
+        drawn[0] === now.width &&
+        drawn[1] === now.height
+      )
+    })
+    .toBe(true)
+
+  return box(page)
+}
+
 // Scenario: the owner signs X's account in. Nothing is watched or taken before he opens X; then the dialog takes
 // almost the whole window, the tab takes the box's own size, so the page shows at its real size, and control is
 // taken once, with the paste key named beside the line. His keys reach the page, Escape included, and the dialog's
@@ -275,6 +308,7 @@ test("a sign-in shows the owner's tab at its own size and takes control once", a
   expect(server.of("takeControl")).toHaveLength(1)
 
   // Almost the whole window: a small margin on a desktop, none on a phone. Only the browser scrolls.
+  const own = await settled(page, server)
   const window = page.viewportSize()!
   const margin = window.width < 640 ? 0 : 16
   const rect = (await dialog.boundingBox())!
@@ -293,8 +327,6 @@ test("a sign-in shows the owner's tab at its own size and takes control once", a
   expect(await fillsItsBox(page)).toBe(true)
 
   // The tab is the box's own size, and its frame is drawn at its real size.
-  const own = { type: "resize", ...(await box(page)), own: true }
-  await expect.poll(() => server.of("resize").at(-1)).toEqual(own)
   await expect
     .poll(() => page.evaluate<number>("document.querySelector('[role=dialog] canvas').width"))
     .toBe(own.width)
@@ -412,9 +444,7 @@ test("Muse's sign-in uses the same dialog and still closes by itself", async ({ 
   await painted(page)
   await expect(dialog).toContainText(pasteHint)
   expect(server.of("takeControl")).toHaveLength(1)
-  await expect
-    .poll(() => server.of("resize").at(-1))
-    .toEqual({ type: "resize", ...(await box(page)), own: true })
+  await settled(page, server)
 
   await dialog.getByRole("button", { name: "About this sign-in" }).click()
   await expect(page.getByText("sign Facebook out in that tab first")).toBeVisible()
@@ -448,10 +478,7 @@ for (const size of [
     await dialog.getByRole("button", { name: "Open X" }).click()
     await painted(page)
     await expect(dialog).toContainText(pasteHint)
-    const own = await box(page)
-    await expect
-      .poll(() => server.of("resize").at(-1))
-      .toEqual({ type: "resize", ...own, own: true })
+    const own = await settled(page, server)
     await expect
       .poll(() => page.evaluate<number>("document.querySelector('[role=dialog] canvas').width"))
       .toBe(own.width)
@@ -466,6 +493,7 @@ for (const size of [
 
     server.lose()
     await expect(controlNote(page)).toContainText("You no longer have control")
+    await settled(page, server)
     await shot(page, `sign-in-x-lost-${name}`)
     await controlNote(page).getByRole("button", { name: "Take control" }).click()
     await expect(dialog).toContainText(pasteHint)
@@ -487,6 +515,7 @@ for (const size of [
     await expect(muse).toContainText(pasteHint)
     await expect(picture(page)).toBeInViewport({ ratio: 1 })
     expect(await fillsItsBox(page)).toBe(true)
+    await settled(page, server)
     await shot(page, `sign-in-muse-live-${name}`)
     await expect(muse).toContainText("waiting for its session")
     await shot(page, `sign-in-muse-not-done-${name}`)

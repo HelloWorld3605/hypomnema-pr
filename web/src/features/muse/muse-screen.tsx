@@ -31,21 +31,11 @@ import { SettingsPage, SettingsSection } from "@/components/settings-page"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { BrowserView } from "@/features/browser/browser-view"
+import { BrowserSignInDialog } from "@/features/browser/browser-sign-in-dialog"
 import { said } from "@/lib/said"
 
 import { museState, usageLine } from "./muse-state"
@@ -290,9 +280,9 @@ function ToolsSwitch({ on }: { on: boolean }) {
 }
 
 // AddAccountDialog signs a Muse account in (row 6): it opens muse.ai in the owner's own tab of the shared browser,
-// shown here with its control button as on the Browser page (browser-view.tsx), and waits, as the linking dialog
-// waits for a phone (service-cards.tsx, LinkDeviceDialog); once muse.ai takes the session it ticks and closes. With
-// again, it signs that account in again.
+// shown in the shared sign-in dialog (browser-sign-in-dialog.tsx, as a listening source's; issue #1536), and waits,
+// as the linking dialog waits for a phone (service-cards.tsx, LinkDeviceDialog); once muse.ai takes the session it
+// ticks and closes. With again, it signs that account in again.
 function AddAccountDialog({ again }: { again?: MuseAccount }) {
   const queryClient = useQueryClient()
   const labelId = useId()
@@ -357,87 +347,75 @@ function AddAccountDialog({ again }: { again?: MuseAccount }) {
   }
 
   return (
-    <Dialog open={open} onOpenChange={change}>
-      {again ? (
-        <Button variant="ghost" size="sm" onClick={() => change(true)}>
-          <LogIn data-icon="inline-start" />
-          Sign in again
-        </Button>
-      ) : (
-        <Button variant="outline" size="sm" onClick={() => change(true)}>
-          <Plus data-icon="inline-start" />
-          Add account
-        </Button>
-      )}
-      <DialogContent size="lg">
-        <DialogHeader>
-          <DialogTitle>{again ? `Sign ${again.label} in again` : "Add a Muse account"}</DialogTitle>
-          <DialogDescription>
-            Sign in to muse.ai in the shared browser below: take control, sign in, and this closes
-            once Muse takes the session. Muse's cookies then go to this account alone and leave the
-            shared browser; Meta's own sign-in cookies stay there. To add another account, sign
-            Facebook out in that tab first, else muse.ai may reuse the Facebook already signed in.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel>
-          <div className="flex flex-col gap-3">
-            {!again && !opened && (
-              <div className="flex flex-col gap-1.5 text-sm">
-                <label htmlFor={labelId} className="font-medium">
-                  Name
-                </label>
-                <Input
-                  id={labelId}
-                  value={label}
-                  maxLength={80}
-                  placeholder="research"
-                  onChange={(event) => setLabel(event.target.value)}
-                />
-                <span className="text-xs text-muted-foreground">
-                  What you call this account here; its Muse id when left empty.
-                </span>
-              </div>
-            )}
-            {opened && (
-              <div className="h-[55vh] min-h-80 overflow-hidden rounded-lg border">
-                <BrowserView tab="owner" label="Your tab" />
-              </div>
-            )}
-            {opened && (
-              <output className="flex items-center gap-2 text-sm text-muted-foreground">
-                {done ? (
-                  <>
-                    <Check className="size-4 text-primary" aria-hidden />
-                    Signed in
-                  </>
-                ) : (
-                  <>
-                    <Spinner />
-                    {waiting ?? "Waiting for the sign-in"}
-                  </>
-                )}
-              </output>
-            )}
-            <ErrorAlert error={start.error ?? failed} />
+    <BrowserSignInDialog
+      open={open}
+      onOpenChange={change}
+      trigger={
+        again ? (
+          <Button variant="ghost" size="sm" onClick={() => change(true)}>
+            <LogIn data-icon="inline-start" />
+            Sign in again
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => change(true)}>
+            <Plus data-icon="inline-start" />
+            Add account
+          </Button>
+        )
+      }
+      title={again ? `Sign ${again.label} in again` : "Add a Muse account"}
+      line="Sign in to muse.ai; this closes once Muse takes the session."
+      about="Muse's cookies then go to this account alone and leave the shared browser; Meta's own sign-in cookies stay there. To add another account, sign Facebook out in that tab first, else muse.ai may reuse the Facebook already signed in."
+      opened={opened}
+      fields={
+        !again && (
+          <div className="flex flex-col gap-1.5 text-sm">
+            <label htmlFor={labelId} className="font-medium">
+              Name
+            </label>
+            <Input
+              id={labelId}
+              value={label}
+              maxLength={80}
+              placeholder="research"
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            <span className="text-xs text-muted-foreground">
+              What you call this account here; its Muse id when left empty.
+            </span>
           </div>
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>
-            {done ? "Close" : "Cancel"}
-          </DialogClose>
-          {!opened && (
-            <Button onClick={() => start.mutate()} disabled={start.isPending}>
-              {start.isPending ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <LogIn data-icon="inline-start" />
-              )}
-              Open muse.ai
-            </Button>
-          )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        )
+      }
+      status={
+        done ? (
+          <>
+            <Check className="size-4 text-primary" aria-hidden />
+            Signed in
+          </>
+        ) : (
+          waiting && (
+            <>
+              <Spinner />
+              {waiting}
+            </>
+          )
+        )
+      }
+      error={start.error ?? failed}
+      done={done}
+      actions={
+        !opened && (
+          <Button onClick={() => start.mutate()} disabled={start.isPending}>
+            {start.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <LogIn data-icon="inline-start" />
+            )}
+            Open muse.ai
+          </Button>
+        )
+      }
+    />
   )
 }
 

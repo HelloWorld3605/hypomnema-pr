@@ -17,7 +17,8 @@ export type MouseButton = "left" | "middle" | "right" | "none"
 export type ViewInput =
   | { type: "takeControl" }
   | { type: "releaseControl" }
-  | { type: "resize"; width: number; height: number }
+  // own: the owner's own tab takes the pane's own size, not its fill (a sign-in dialog's view, issue #1536).
+  | { type: "resize"; width: number; height: number; own?: boolean }
   | {
       type: "mouse"
       action: "move" | "down" | "up"

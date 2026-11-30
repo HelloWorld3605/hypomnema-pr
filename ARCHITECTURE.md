@@ -716,7 +716,11 @@ sequenceDiagram
     `mouse`, `wheel`, `key`, `navigate`, `history` and `reload`. The tab fills the pane it is watched in
     (`fill.go`, OpenMausBot's fill): `resize` gives it the pane's shape, at least 1280 CSS pixels wide and at most
     twice as tall as wide, through agent-browser's `agent_browser_set_viewport`, whoever drives; the last pane to
-    change wins, and a tab nobody watches goes back to agent-browser's 1280×720. Mouse, wheel and keys go to the stream as agent-browser's
+    change wins, and a tab nobody watches goes back to agent-browser's 1280×720. A sign-in dialog's view of the
+    owner's own tab sends `resize` with `own` (issue #1536): the tab takes the box's own size, as T3 Code's does,
+    so a site shows at its real size and a phone gets its narrow layout; an agent's tab ignores `own`. When that
+    view closes, the tab takes the size of the newest view of it left that fills its pane, or 1280×720 when none is
+    open; a tab filmed for a take keeps the take's size meanwhile. Mouse, wheel and keys go to the stream as agent-browser's
     `input_mouse` and `input_keyboard`, navigation runs as the session's own command, and all of them need
     control: without it they are dropped and the page is told again who controls. At most 4 views are open; a
     tab that is watched is not closed as idle. Every tab is in one window of Chrome, which paints only the tab in
@@ -781,6 +785,15 @@ sequenceDiagram
     on a DevTools connection of its own (issue #798): it is the control plane's step there, refused with `ErrHeld`
     while the owner holds his tab, and `ErrNoSuchTab` with no owner's tab. The Muse pool is their one caller;
     no agent reaches a context, and none is listed as a tab.
+  - A sign-in in the owner's tab, a listening source's or a Muse account's, uses one dialog
+    (`web/src/features/browser/browser-sign-in-dialog.tsx`, issue #1536): once the owner opens the site it takes
+    the whole window less a 16 px margin, all of it on a phone (OpenMausBot's maximized browser panel), with a
+    one-line header, the browser, one line of what to do and the footer. Its view asks for the box's own size and
+    takes control once it is connected, never before the owner opened the site and never for an agent's tab
+    (OpenMausBot's sign-in take, `BrowserPanel.tsx`); a take refused or control lost is said, with Take control; a
+    reconnect takes nothing again. While the owner has control the line names the paste key (Ctrl+V, ⌘V on a Mac;
+    linkedin-mcp-server's `PASTE_HINT`), and closing the dialog gives control back. The Browser pane still fills
+    its pane and takes control only by its button.
   - In the web client (issue #226; `web/src/features/browser`) a tab of the browser is opened in a chat's pane
     from its "+" (issue #235, step 2, below), not from a page of its own: the owner's own tab, and the tabs of
     `GET /api/v1/browser`, read again every five seconds, whose `chat_id` is a chat of the pane, its Bot's and its
@@ -5288,7 +5301,8 @@ not checked against the live site in the change that wrote them.
 - One Muse tab at a time: a question, a sign-in capture, a Usage read and a cookie save each hold the pool's one
   turn, so two accounts' questions do not run at once either.
 - Sign-in: the Muse page opens muse.ai in the owner's tab (`POST /gateway/muse/sign-in`) and shows it with its
-  control button; the dialog polls `POST /gateway/muse/sign-in/check` every two seconds. Once the shared profile
+  control button, in the shared sign-in dialog (above); the dialog polls `POST /gateway/muse/sign-in/check` every
+  two seconds, and the check needs control given back (Hand back). Once the shared profile
   holds muse.ai's two required cookies and muse.ai's `POST /api/auth/check`, fetched from inside the owner's
   muse.ai tab (`EvaluateOwnerTab`; Muse-Chat-MCP's `checkAuth()` and `login()`, `muse-driver.mjs:162-224`),
   answers `ok` with a `viewer_id`, they are kept as a new account (named, or "Muse" and the end of its id) or as
@@ -5411,8 +5425,9 @@ writes no prose (last30days SKILL.md LAW 7).
   `refused`; login, authwall `need_login`), and zero posts a clean zero only beside LinkedIn's empty state. API, only
   the owner's: `POST /gateway/listening/sources/{source}/consent`, `POST …/sign-in`, `POST …/sign-in/check`
   `{label?}`, `PUT …/account` `{cookies, label?}`, `DELETE …/account`. The Social listening card shows the consent
-  card, then Sign in (the owner's tab shown in the dialog, the session checked once each time he presses "I've signed
-  in", as Agent-Reach waits for the user to say so) or Paste cookies, then the account's state with Sign in again and
+  card, then Sign in (the owner's tab shown in the shared sign-in dialog, the session checked once each time he presses
+  "I've signed in", as Agent-Reach waits for the user to say so, while he keeps control: the check reads the shared
+  profile's cookies) or Paste cookies, then the account's state with Sign in again and
   Sign out. For a site whose visitors have its login cookie too (Weibo's `SUB`, Xiaohongshu's
   `web_session`; `Signed.VisitorCookie`), the sign-in memo keys on the login cookie only, so the site's other cookies
   changing send no new search; for the others it keys on the whole jar.

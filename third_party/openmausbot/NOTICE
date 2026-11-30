@@ -56,6 +56,16 @@ src/components/browser/StreamSurface.tsx. Changed: written in Go on the
 identity's sidecar beside agent-browser, the script's names, and text only on
 the web with the copied text shown in the notice.
 
+The sign-in dialog of the shared browser (issue #1536): the dialog over almost
+the whole window (web/src/features/browser/browser-sign-in-dialog.tsx and the
+dialog's `full` size), from its maximized browser panel at c175749a8
+(src/components/BrowserPanel.tsx and src/components/browser/ChromeRow.tsx),
+and the control taken once for each sign-in as its view connects, with a take
+refused or a hold lost said (web/src/features/browser/browser-view.tsx and
+sign-in-state.ts), from BrowserPanel.tsx's sign-in nonce and its take status.
+Changed: a dialog rather than a panel, a margin on a desktop, one tab's hold
+rather than a profile's, and the words.
+
 From OpenMausBot's own NOTICE, for that code:
 
 The egress gate for the bots' browser (server/browser/egress/) adapts T3 Code's
