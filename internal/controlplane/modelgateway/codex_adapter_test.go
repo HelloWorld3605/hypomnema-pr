@@ -59,6 +59,9 @@ type accounts struct {
 	// off are the accounts whose workspace was taken out of use (issue #1414), and offReasons why, in order.
 	off        []string
 	offReasons []string
+	// onAnswer, when given, is called once the gateway has an answer's headers (NoteAnswer), such as for its caller
+	// to leave then (issue #1620).
+	onAnswer func()
 }
 
 // TakeWorkspaceOff records an account whose workspace the vendor deactivated (issue #1414).
@@ -216,6 +219,10 @@ func (a *accounts) Quota(_ context.Context, id string) (map[string]float64, erro
 
 // NoteAnswer keeps the 5-hour window an answer's headers named, by account.
 func (a *accounts) NoteAnswer(runtime, id string, h http.Header) {
+	if a.onAnswer != nil {
+		a.onAnswer()
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 

@@ -222,13 +222,13 @@ func (s *Server) openCodeChatAsMessages(
 	}
 
 	return s.underOpenCode(ctx, p, call.upstream.Model, session, goWireMessages, built.Body, "text/event-stream",
-		func(token AccountToken, resp *http.Response) *http.Response {
+		func(token AccountToken, resp *http.Response, opened func()) (*http.Response, error) {
 			now := s.svc.clock.Now()
 			stream := claude.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
 
 			return s.translated(ctx, call, resp, translation{
 				event: stream.Event, finished: stream.Finished, completion: stream.Completion,
-				failed: func() bool { return stream.Failed() != nil },
+				failed: func() bool { return stream.Failed() != nil }, opened: opened,
 				refusal: func() *http.Response {
 					failure := stream.Failed()
 					if failure == nil {
@@ -263,13 +263,13 @@ func (s *Server) openCodeChatAsResponses(
 	}
 
 	return s.underOpenCode(ctx, p, call.upstream.Model, session, goWireResponses, built.Body, "text/event-stream",
-		func(token AccountToken, resp *http.Response) *http.Response {
+		func(token AccountToken, resp *http.Response, opened func()) (*http.Response, error) {
 			now := s.svc.clock.Now()
 			stream := codex.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
 
 			return s.translated(ctx, call, resp, translation{
 				event: stream.Event, finished: stream.Finished, completion: stream.Completion,
-				failed: func() bool { return stream.Failed() != nil },
+				failed: func() bool { return stream.Failed() != nil }, opened: opened,
 				refusal: func() *http.Response {
 					failure := stream.Failed()
 					if failure == nil {
@@ -297,15 +297,16 @@ var goPaths = map[string]string{
 
 // underOpenCode sends a body to an OpenCode provider on a wire under its keys
 // in turn: a key it refuses rests and the next is tried (underAccounts).
-// answer, when given, turns a 200 into the answer; without it the 200 is the
-// answer. A Zen key goes only to a model its own workspace's Console list
+// answer, when given, turns a 200 into the answer and calls opened, which
+// forgets the key's failures in a row, as translated does; without it the 200
+// is the answer (whenOpened). A Zen key goes only to a model its own workspace's Console list
 // names, as Codex and Antigravity accounts do (issue #814): the list is the
 // workspace's (opencode console/api/models.mdx "Every provider and model the
 // caller can use"), and two keys may be of two workspaces. Go's list is the
 // same for every key.
 func (s *Server) underOpenCode(
 	ctx context.Context, p openCodeProvider, model, session, wire string, body []byte, accept string,
-	answer func(AccountToken, *http.Response) *http.Response,
+	answer func(token AccountToken, resp *http.Response, opened func()) (*http.Response, error),
 ) (*http.Response, error) {
 	// A model Go gives free is served under a key resting on its used-up allowance, and its own rest on a key is
 	// that model's alone (issue #1424).
@@ -333,13 +334,12 @@ func (s *Server) underOpenCode(
 			return s.openCodeRefused(ctx, p, token, model, resp), nil
 		}
 
-		s.accountState.served(token.AccountID)
-
+		opened := func() { s.accountState.served(token.AccountID) }
 		if answer == nil {
-			return resp, nil
+			return whenOpened(ctx, resp, opened), nil
 		}
 
-		return answer(token, resp), nil
+		return answer(token, resp, opened)
 	}
 	accountsFor := forModel{}
 	if p.zen {
