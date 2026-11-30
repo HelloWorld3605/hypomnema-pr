@@ -6665,6 +6665,10 @@ flowchart LR
   `GET /v1/bots/{id}/tools`. It holds no date and nothing of a task or chat, so a worker and a Bot with the same
   families get the same block and the start of the prompt stays the same for the provider's cache (#672). MCP
   `instructions` are not used: pi leaves them out for its `direct` tools.
+- Before the persona, direct chats, group chats and read-only Runs get the same file search rule (issue #1562),
+  just after the Tools block when present. It prefers pi's `grep` tool when available, as Hermes's
+  `search_files` does, and `rg` or `rg --files` when searching from a shell, with a fallback when `rg` is
+  missing, as in Codex's prompt.
 - Each tool description of `internal/controlplane/agentapi` follows one template (issue #789, decision 4): what
   the tool does and returns, then "Use it" for when, then what to use instead, then its limits and rules, as
   Hermes's `memory` (WHEN, SKIP) and `web_extract`, and OpenMausBot's `attach_file` and `send_voice_note` say what

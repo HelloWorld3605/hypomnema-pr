@@ -309,23 +309,24 @@ func TestABotsPromptOpensWithItsToolGuidance(t *testing.T) {
 	pi := &world{svc: w.svc, url: w.url, home: filepath.Join(t.TempDir(), "coordinator")}
 	pi.login(t, bearertoken.Coordinator)
 
+	chats := []struct {
+		name, nextSection string
+		flags             []string
+	}{
+		{name: "direct", nextSection: "## Who is speaking"},
+		{name: "group", nextSection: "## Conversation", flags: []string{"--group"}},
+	}
 	for _, bot := range bots {
-		t.Run(bot.name, func(t *testing.T) {
-			for _, chat := range []struct {
-				name, nextSection string
-				flags             []string
-			}{
-				{name: "direct", nextSection: "## Who is speaking"},
-				{name: "group", nextSection: "## Conversation", flags: []string{"--group"}},
-			} {
-				t.Run(chat.name, func(t *testing.T) {
-					args := append([]string{"bots", "prompt"}, chat.flags...)
-					out, err := pi.cmd(t, append(args, bot.name)...)
-					require.NoError(t, err)
-					assert.True(t, strings.HasPrefix(out, bot.guide+rule+"\n\n"+bot.persona+"\n\n"+chat.nextSection), out)
-					assert.Equal(t, 1, strings.Count(out, rule))
-				})
-			}
-		})
+		for _, chat := range chats {
+			t.Run(bot.name+"/"+chat.name, func(t *testing.T) {
+				t.Parallel()
+
+				args := append([]string{"bots", "prompt"}, chat.flags...)
+				out, err := pi.cmd(t, append(args, bot.name)...)
+				require.NoError(t, err)
+				assert.True(t, strings.HasPrefix(out, bot.guide+rule+"\n\n"+bot.persona+"\n\n"+chat.nextSection), out)
+				assert.Equal(t, 1, strings.Count(out, rule))
+			})
+		}
 	}
 }

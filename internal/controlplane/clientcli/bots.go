@@ -545,6 +545,10 @@ func botsRemove(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, map[string]bool{"removed": true}, func() { e.printf("bot %s is removed\n", name) })
 }
 
+const botFileSearchRule = "To search file contents, use the `grep` tool when you have it. " +
+	"When you search from a shell (bash or `node_exec`), prefer `rg`, or `rg --files` to find files. " +
+	"If `rg` is not found, use another command."
+
 // botsPrompt prints what pi is given about its Bot when it starts for a chat:
 // the instructions, then what every agent knows about the owner, then the Bot's
 // memory and how to change both. The launcher appends it to pi's system
@@ -556,8 +560,8 @@ func botsRemove(ctx context.Context, e *env, fs *flag.FlagSet) error {
 // It opens with the "Tools" block (issue #723, decisions 2.2 to 2.4), built
 // from the tools the Bot's pi gets as a worker's is from its offer's
 // (agenttool.ToolGuide): it is the same for every Bot with the same tools,
-// so it comes before the instructions, and the start of the prompt stays the same
-// for the provider's cache.
+// so it comes before the instructions, followed by the shared file search rule
+// (issue #1562). The start of the prompt stays the same for the provider's cache.
 func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	b, err := getBot(ctx, e, fs.Arg(0))
 	if err != nil {
@@ -576,6 +580,8 @@ func botsPrompt(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	if guide := agenttool.ToolGuide(tools.JSON200.Data); guide != "" {
 		e.printf("%s\n", guide)
 	}
+
+	e.printf("%s\n\n", botFileSearchRule)
 
 	if boolean(fs, "group") {
 		e.printf("%s", groupPrompt(*b))
