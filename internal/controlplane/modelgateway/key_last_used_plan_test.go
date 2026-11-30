@@ -3,7 +3,6 @@ package modelgateway_test
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -60,6 +59,33 @@ func queryPlan(t *testing.T, db *sql.DB, r *lastQuery) string {
 	return strings.Join(plan, "\n")
 }
 
+// lastUseInTable reads each key's last use from the requests' rows themselves, by no index.
+func lastUseInTable(t *testing.T, db *sql.DB) map[string]int64 {
+	t.Helper()
+
+	rows, err := db.QueryContext(t.Context(),
+		"SELECT key_id, MAX(created_at) FROM gateway_usage NOT INDEXED GROUP BY key_id")
+	require.NoError(t, err)
+
+	defer func() { _ = rows.Close() }()
+
+	out := map[string]int64{}
+
+	for rows.Next() {
+		var (
+			key  string
+			last int64
+		)
+
+		require.NoError(t, rows.Scan(&key, &last))
+		out[key] = last
+	}
+
+	require.NoError(t, rows.Err())
+
+	return out
+}
+
 // Scenario: issue #1592, part of #1512. Every list of the gateway keys, a meeting's transcription and a video's
 // audio among them, reads when each key was last used. With the index on key_id alone that read looked every request
 // up in its table, 516 MiB at zm's 131k requests; the index now holds created_at too, so the read takes the index
@@ -84,22 +110,7 @@ func TestKeysLastUsedReadTheIndexAlone(t *testing.T) {
 		    1000 + (i * 7919) % 997 FROM n`)
 	require.NoError(t, err)
 
-	want := map[string]int64{}
-	rows, err := db.QueryContext(ctx, "SELECT key_id, MAX(created_at) FROM gateway_usage NOT INDEXED GROUP BY key_id")
-	require.NoError(t, err)
-
-	for rows.Next() {
-		var (
-			key  string
-			last int64
-		)
-
-		require.NoError(t, rows.Scan(&key, &last))
-		want[key] = last
-	}
-
-	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
+	want := lastUseInTable(t, db)
 	require.Len(t, want, 4)
 
 	r := &lastQuery{DB: db}
@@ -122,7 +133,7 @@ func TestKeysLastUsedReadTheIndexAlone(t *testing.T) {
 	for key, last := range want {
 		one, err := q.GatewayKeyLastUsed(ctx, key)
 		require.NoError(t, err)
-		assert.Equal(t, last, one, fmt.Sprintf("the last use of %s", key))
+		assert.Equal(t, last, one, "the last use of %s", key)
 	}
 
 	plan = queryPlan(t, db, r)
