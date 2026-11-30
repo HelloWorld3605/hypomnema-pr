@@ -28,7 +28,7 @@ Per area (the issue asks 3–4 references): web = t3code, Coder, Hermes (three; 
 t3code (two; searched `docs/` and `scripts/` of Hermes and LiteLLM for first-token or session-start measurement, found
 none beyond LiteLLM's SDK benchmarks); gateway = Bifrost, LiteLLM, OpenClaw (mock provider), t3code (A/A); nodes/workers
 and background = t3code (`--soak`, and `scaling` to split per-thread cost from fixed cost,
-`docs/internals/16...:42-46`); public path = no reference has a method; I took plain `curl -w` timing. Start from what
+`docs/internals/16_performance-regressions.md:52-54`); public path = no reference has a method; I took plain `curl -w` timing. Start from what
 most do: mock provider, alternate A and B, A/A first, record cold or warm.
 
 ## Measurement method
@@ -100,8 +100,9 @@ throttle and 170 ms / 9 Mbit/s (an emulation).
 | Chat, 600 messages | desktop | 1,029/1,178 | 1,006/1,090 | 2.3% | 723/761 | 720/729 | 0.4% | 468/444 | 1,043 / 18 KB | 26 | 1,748 |
 | Chat, 600 messages | phone | 7,341/7,889 | 7,330/7,484 | 0.2% | 3,188/3,400 | 3,024/3,095 | 5.4% | 5,028/5,012 | 1,044 / 18 KB | 26–31 | 1,748 |
 
-- **Noise (A/A) is at most 6%** on the settle times and 0% on transfer, JS (2.5–2.6 MB, 98–103 files), requests and DOM.
-  A change smaller than about 6% on one page is not real.
+- In the explorer's A/A runs, settle medians varied by at most 6%, and transfer, JS (2.5–2.6 MB, 98–103 files),
+  requests and DOM reported 0% noise. The independent review measured 9.3% on the cold desktop short chat
+  (929 / 1,015 ms). Use an A/A run for the page and profile being compared.
 - Against the earlier note (no A/A), the differences are far above that noise, so the earlier absolute numbers were
   load-dependent, or came from the other fake: short chat phone revisit 3.8 s then vs 2.2–2.3 s now; new-chat desktop
   first 0.74 s then vs 0.47 s now; 600-message chat desktop 2.3 s then vs 1.0 s now, phone first 14.2 s then vs 7.3 s
@@ -181,7 +182,7 @@ The coordinator's single GETs from zm, 2026-11-30.
 | `/` | TLS 36.5, TTFB 38.2 ms, 893 B | 0.56 / 0.61 ms |
 
 From the coordinator's host, 3 GETs of `/healthz`: TTFB 49–130 ms. `server: openresty`, HTTP/2,
-`cache-control: no-cache` on `/`. `ARCHITECTURE.md:8370-8376` says the address is served by the machine's Nginx Proxy
+`cache-control: no-cache` on `/`. `ARCHITECTURE.md:8392-8396` says the address is served by the machine's Nginx Proxy
 Manager (OpenResty) with Let's Encrypt, 130 MiB bodies, 720 s timeouts, and reached the control plane at
 `172.17.0.1:18990`; it records 0.25 s per request through the domain and 1.5–14 s through Funnel (#581). So #581 is
 still fixed (now 38 ms total from zm against 0.25 s recorded). The time is the TLS handshake and the proxy, not our
@@ -306,7 +307,7 @@ next request.
 | 503 | account 2 | 0 ms / 2 ms | 2 s doubling | skips acc1 |
 | 500, 529 | **no account rotation** (`movesOn` lists 401, 402, 403, 429, 502, 503, 504 only, `accounts.go:70-78`); target-level, code `overloaded` moves on to the next target or the Bot fallback | 500: status 500 returned to the caller of this target at once (2 ms) | rests 30 s (`transientCooldown`) | acc2 serves |
 | no response headers (2 min in prod) | **none** | the whole timeout, then 502 | **not rested** | asks acc1 again |
-| 200, silent before the first event (Claude) | moves to acc2 only when the provider closes the stream; no idle timer (7.0 item 2) | 3.003 s = the fake's hang | not rested | acc2 |
+| 200, silent before the first event (Claude) | moves to acc2 only when the provider closes the stream; no idle timer (7.0 item 2) | 3.003 s = the fake's hang | rest observed in B.2 after req 2 (`cooledUntil_zero=false`) | acc2 |
 | stream closes before first text | acc2 | 0 ms / 2 ms | per the code | acc2 |
 | stream stops after first text | nothing (correct: text already sent), `truncated` | n/a | **not rested** | asks acc1 again |
 | 20 requests at once, acc1 429 after 50 ms | each of the 20 asks acc1 once before it is rested, then acc2 | slowest 70 ms, total 71 ms; 20 wasted calls to acc1, 20 served by acc2 | rested | acc2 |
@@ -398,8 +399,9 @@ previous call on the key used another account; `within 5 min` = same account.
   misses are 5.4% of 5,100 calls, and none comes after 5 min.
 - **Account change** 201 (31 chat, 169 worker): the pin is in memory (restart loses it) and a resting account moves a
   conversation; causes not separated (**not enough data**).
-- The tokens lost are small: 979 misses × at least 20k tokens ≈ 20M+ of 6,871M (opus, 3 days), under 0.5% (inferred,
-  prompt size of misses not read).
+- The 979 misses cover at least 19.58M prompt tokens (979 × 20,000), of which more than 9.79M were uncached by
+  the miss definition. Exact missed prompt sizes were not read. The 6,871M total is for opus over 3 days, so these
+  lower bounds across the Claude subscription calls do not establish an upper bound on the lost share.
 - **Worth changing: no.** One check left, a cheap read: split the 293 `within 5 min` misses by whether the prompt shrank
   (a compaction) against the previous call.
 - Out of scope as told: `gpt-6-luna`, `gpt-6.1-sol`; the 7-day numbers of the issue were not re-read.
@@ -439,8 +441,8 @@ new), failed 114 (same as the issue). Marked: **[measured]** = read from records
 Totals check: 78 + 15 + 11 + 6 + 4 = 114. Not failures but also not "succeeded": canceled 53 (avg 923 s), gated 21,
 running 5.
 Work done again: failed attempts per succeeded Task: reviewer 0.2, implementer-narrow 0.29, implementer-broad 0.02
-(query 3). Run time of failed rate_limited attempts ≈ 78 × 352 s = 7.6 h; worker_error ≈ 0.9 h; lost ≈ 35.7 h (but 3 of
-the 6 were long-running Dispatches cut by a restart, see 9.4).
+(query 3). Run time of failed rate_limited attempts ≈ 78 × 352 s = 7.6 h; worker_error ≈ 0.9 h; lost ≈ 35.7 h
+(see 9.4 for the reconnect records).
 Check: the same account hit again? **Not measured** (account id is not on `dispatches`).
 
 #### 9.2 One Task from start to merge
@@ -465,7 +467,7 @@ Dispatches) [measured gaps, query 4, all Dispatches created in 7 days]:
 
 | What came before the gap | n | avg gap (min) | max (min) | total (h) | Who waits |
 |---|---|---|---|---|---|
-| previous Dispatch succeeded, Task got another (a follow-up: coordinator review round, CI fix, more work) | 255 | 55.3 | 953.2 | **234.8** | the Task's owner; mixed system and coordinator time |
+| previous Dispatch succeeded, Task got another (a follow-up: coordinator review round, CI fix, more work) | 255 | 55.3 | 953.2 | **234.8** | the Task's owner; includes time before owner follow-ups |
 | failed rate_limited | 75 | 43.0 | 190.1 | **53.8** | system: waiting for the quota reset |
 | gated (a question to the owner/coordinator) | 21 | 146.3 | 885.4 | 51.2 | **the owner/coordinator: not system time** |
 | failed needs_auth | 1 | 149.0 | 149.0 | 2.5 | owner (login) |
@@ -481,9 +483,11 @@ Back-off ready→Dispatch (task.status events, query 7, `running→ready` after 
 max 11,403 s, 35 over 60 s = quota resets. `succeeded→ready` n=256 p50 0.033 s.
 Dispatch start (created→started, avg): succeeded 6 s, rate_limited 7 s, canceled 13 s, worker_error 31 s, needs_auth 31
 s (area 4 splits this further).
-**What makes the owner wait (system time only, see the ranking below)**: 1 follow-up/review/CI gaps 234.8 h; 2 quota resets 53.8 h;
-3 lost Dispatches (35.7 h of dead run time, 6 events); 4 restarts (9.4); owner's own waits (gates 51.2 h; owner
-follow-ups) are listed separately.
+**Owner waiting and system costs**: Q4 measured 234.8 h of total gaps after succeeded Dispatches. In the separate
+Q5/Q6 follow-up cohort, the time before the owner asked for more work was about 31 h (10 × 185.7 min), and the time
+before coordinator requests was about 202 h (252 × 48.1 min, including review and CI). These are estimates for
+different cohorts, so Q4 has no exact owner/system split. The ranking uses the coordinator estimate for comparison.
+The 51.2 h of gate waits is separate from the owner follow-up estimate.
 
 #### 9.3 Tools
 
@@ -502,7 +506,7 @@ follow-ups) are listed separately.
 | write / Write / Edit / edit / apply_patch / grep / eval / Monitor / ToolSearch / finish | small | ≤1.0 | eval 30 | ≤7 K | | |
 
 Findings: result sizes are small (mean 0.1–8 K); the largest recorded are at the node's cap `MaxItemBytes = 64 KiB`
-(internal/shared/nodeproto/nodeproto.go:1081; 62,839 B seen), so what the model really got is not in this table
+(internal/shared/nodeproto/nodeproto.go:1065; 62,839 B seen), so what the model really got is not in this table
 (node_exec returns the first and last 32 KB, internal/controlplane/agentapi/nodes.go:~140). `node_exec` foreground
 timeout default 60 s, max 300 s, longer goes to background (internal/shared/nodeproto/nodeproto.go:93-94); its 133 s
 mean therefore includes background commands. `node_process` (574 s) and `ask` (914 s) are **waiting**, not work: do not
@@ -543,10 +547,14 @@ finding.
   said hello within 1.6 s (05:26:18.3–19.9); each node said hello **again** 4–25 s later with a new `instance_id` (node
   updated to the new release and restarted: inferred from the node_exec tool text "It ends if the node restarts, as when
   it updates", agentapi/nodes.go); pi of chat 1 restarted 05:26:36.5 (+40.7 s after stop), chat 2 05:26:43.2 (+47.4 s).
-  Running worker processes on a node that restarts are lost: the 6 "lost" Dispatches are 3 such events — 28 Nov ≈03:49
-  (2 on one node, ran 7–9 min), 28 Nov 03:54 (2 on another node, ran 12.5 h each), 30 Nov 03:11 (1 on a third node, 541
-  min) + 04:03 (1, 59 min), each within 30 s of a `server stopping`/`started` (29/30 Nov restarts: 03:11:22 and
-  05:25:55; 28 Nov 03:27, 03:54).
+  The node keeps workers across daemon restarts through their shims (`internal/node/update.go:29-30`;
+  `internal/node/node.go:411-423`). Six Dispatches were marked `local_process_missing_after_node_reconnect`
+  (`internal/controlplane/orchestration/connect.go:50-55`) at four
+  reported times: 28 Nov ≈03:49 (2 on one node, ran 7–9 min), 28 Nov 03:54 (2 on another node, ran 12.5 h each),
+  30 Nov 03:11 (1 on a third node, 541 min) and 04:03 (1, 59 min). Listed control-plane restarts: 29/30 Nov 03:11:22
+  and 05:25:55, and 28 Nov 03:27 and 03:54. The records shown establish no match within 30 s: 28 Nov ≈03:49 and
+  30 Nov 04:03 have no matching listed restart, and the other times lack the precision to confirm a match.
+  Why the six Dispatches were lost after reconnect remains open.
 
 #### 9.5 References for area 9
 
@@ -557,8 +565,8 @@ finding.
 | Task time split | Coder c… `6993824` | docs/admin/integrations/prometheus.md:313,326,330 (`coderd_provisionerd_job_timings_seconds`, `coderd_workspace_builds_total`, `coderd_workspace_latest_build_status`) | job time as a histogram by status, builds by status | same idea: keep stage times, not only the end |
 | | OpenClaw (issue list, `e0cdb71ce`, not re-read) | docs/reference/session-start-measurement.md:8-58 | ACK, first request, first text, first tool, p50–p95 | stage timestamps |
 | | t3code `0fbd32628` (issue list, not re-read) | docs/internals/16_performance-regressions.md:3-63 | A/A noise, alternate runs | method used here for A/A |
-| Restart that cuts a turn | Hermes `4c7beadc` | gateway/restart_when_idle.py:182-219; gateway/run.py:886-931 | restart waits for idle with a drain budget; boot drain before inbound opens | compare: our update stops at once (selfupdate/update_unix.go:132) |
-| Tool latency/size | Coder `6993824` | coderd/prometheusmetrics/prometheusmetrics.go:347 (`agents_execution_seconds`) | per-agent execution time as a metric | tool time by name |
+| Restart that cuts a turn | Hermes `4c7beadc` | gateway/restart_when_idle.py:182-219; gateway/run.py:886-931 | restart waits for idle with a drain budget; boot drain before inbound opens | our `waitTurns` gives active work up to 5 min before stop; see 10.2 |
+| Metrics collection cost | Coder `6993824` | coderd/prometheusmetrics/prometheusmetrics.go:347–375 (`agents_execution_seconds`) | wall time of the agent metrics collector | Area 9.3 derives tool time from our tool call and result timestamps |
 | Retries after reconnect | Omnara (cited in internal/node/daemon/daemon.go:34-54, not re-read) | client.go L154-159, internal/machinedaemon/client.go:147-170 | backoff and reconcile | already followed |
 
 Fewer than 3 references measure channel delay: none found in Hermes/OpenClaw/Coder by grep on "latency" in channel code
@@ -589,14 +597,18 @@ sample, per-process disk wait.
 
 **Real restarts** [measured, serve.log `platform.server.stopping/started`, tails of 60 MB and 25 MB (reach 25 Nov)]: 22
 stop→start pairs in 5.5 days (v0.9.131→v0.9.151, one release each) + 1 `started` with no `stopping` at 30 Nov 04:34
-(killed, not stopped: inferred). Stop→start gaps (s): 15, 5, 7, 14, 8, 13, 26, 23, 16, 17(27 Nov 17:06), 17, 25, 21, 33,
-11, 9.5, 5, 15, 18 → median 15 s, slowest 33 s (28 Nov 06:17). Reconnect: see 9.4 (all nodes back 6.3 s after start;
-chat Bots back 41–47 s after stop; Dispatches on updated nodes lost: 6).
+(killed, not stopped: inferred). The explorer listed 19 of the 22 stop→start gaps (s): 15, 5, 7, 14, 8, 13, 26, 23,
+16, 17 (27 Nov 17:06), 17, 25, 21, 33, 11, 9.5, 5, 15, 18. Reported median 15 s, slowest 33 s (28 Nov 06:17).
+Reconnect: see 9.4 (all nodes back 6.3 s after start;
+chat Bots back 41–47 s after stop). The cause of the six lost Dispatches remains open.
 
-**Why the gap exists** [code]: an update does `systemctl stop` → copy of the DB to `data/predeploy-*` (synced) →
-`pruneBackups` (keep 5, update_unix.go:183-185) → `hypomnema migrate` → `systemctl start`
-(internal/controlplane/selfupdate/update_unix.go:132-159, backup_unix.go:131,226). `serve` itself only checks the schema
-(internal/controlplane/orchestration/migrate.go:54-77), so migrations are inside the stop window.
+**Why the gap exists** [code]: before stopping the service, `waitTurns` waits for active Bot turns, tools and renders
+for up to 5 min by default (`internal/controlplane/selfupdate/update_unix.go:130-132`, `selfupdate.go:69-72`,
+`layout_unix.go:70-85`). The measured stop→start gap begins after that wait. It includes `systemctl stop`, the synced
+DB copy to `data/predeploy-*`, `hypomnema migrate` and `systemctl start` (`update_unix.go:132-159`,
+`backup_unix.go:131,226`). The updater defers pruning to the newest 5 copies once a backup is published
+(`update_unix.go:136-145,183-185`). `serve` checks the schema at startup
+(`internal/controlplane/orchestration/migrate.go:54-77`). Node daemon restarts preserve worker shims (9.4).
 
 **Isolated copy** [measured; scratch build of `main` at 5741d53e, `go build -p 2`; node with 4 vCPU/16 GB, other load
 unknown; no network: `unshare -rn`; made-up rows sized to zm's: dispatch_items 236,893, gateway_usage 136,973,
@@ -620,7 +632,7 @@ migration, **inferred** (migration time is not logged: see 10.4).
 References: Hermes `4c7beadc` gateway/restart_when_idle.py:182-219 (waits for idle, drain budget),
 gateway/run.py:886-931 (restore drain before accepting input); OpenClaw `c79473bf3` docs/cli/backup.md:3 (SQLite
 snapshots, schedules); Omnara reconcile (client.go, via our daemon.go:54); t3code `0fbd32628` startup profile (issue
-list, not re-read). All four keep serving or draining around a restart; our update stops first.
+list, not re-read). Our bounded pre-stop wait follows OpenClaw and Hermes, as cited in `layout_unix.go:70-76`.
 
 #### 10.3 Growth at 1×, 2×, 5× today's data
 
@@ -637,12 +649,12 @@ different moments).
 
 | Item | 1× (today) | 2× | 5× | Bounded by |
 |---|---|---|---|---|
-| DB file | 0.93 GB | 1.9 GB | 4.6 GB | retention: `dispatch_items` 30 d (limits.go:60, dispatch.go:1228), `gateway_usage` 31 d (modelgateway/purge.go:16,33), receipts 30 d/10,000; **no limit** on events, chat_messages, dispatches, tasks, runs (grep of DELETE/purge) → the two big tables plateau after day 30, the rest grows without bound |
+| DB file | 0.93 GB | 1.9 GB | 4.6 GB | retention: `dispatch_items` 30 d (limits.go:56, dispatch.go:1220-1222), `gateway_usage` 31 d (modelgateway/purge.go:16,33), receipts 30 d/10,000; **no limit** on events, chat_messages, dispatches, tasks, runs (grep of DELETE/purge) → the two big tables plateau after day 30, the rest grows without bound |
 | `predeploy-*` backups (5 kept) | 3.9 GB (689–855 MB each, 52% of the data folder) | 7.8 GB | 19–23 GB | `backupsKept = 5` (update_unix.go:183-185): scales with DB and with updates (22/5 days) |
 | `serve.log` (never rotated: no logrotate rule names it; systemd `StandardOutput=append:`, deploy/controlplane/setup-controlplane.sh:45-46) | 202 MB, +3.5 GB/yr | +7 GB/yr | +17 GB/yr | nothing; 59% of lines are one Zalo warning |
 | Backup/restore time (copy + sync, isolated) | 1.4–2.0 s | 2.5–2.9 s | 12–15 s | disk and page cache |
 | Dispatch/chat flows | stage times independent of size at 0.31 s ready | | | not load-tested (not done on zm) |
-| **First limit reached** | **disk**: 34 GB free; backups alone reach ~20 GB at 5× (before logs, other projects) → ~2.5× of today's DB with the same update rate fills the free space together with the 160 GB already used; next: update window (backup copy 15 s, rebuild migrations minutes) at 5×; then page cache (DB 4.6 GB vs ≈4.5 GB buff/cache and swap full). CPU/memory of the control plane itself is not the limit (RSS 191 MB). | | | |
+| **First limit reached** | **disk**: 34 GB free; backups alone reach ~20 GB at 5× (before logs, other projects). At about 5.6 GB of additional DB and backup space per 1× of data growth, 34 GB free is used at about 7× total data (1 + 34/5.6), assuming other disk usage stays fixed; next: update window (backup copy 15 s, rebuild migrations minutes) at 5×; then page cache (DB 4.6 GB vs ≈4.5 GB buff/cache and swap full). CPU/memory of the control plane itself is not the limit (RSS 191 MB). | | | |
 
 Backup/clean-up exists? **Yes, two**: the pre-update copy with prune (above) and retention deletes in `reapHousekeeping`
 (orchestration/dispatch.go:1215-1233) and `Purge` (modelgateway/purge.go). **No** scheduled DB backup
@@ -660,7 +672,7 @@ Which measurements would have shown the problems found, and what exists now [mea
 | Problem found | Measurement that shows it | Exists today? | Proposed (no code now) |
 |---|---|---|---|
 | Quota waits 53.8 h/week; 78 rate_limited | failed Dispatch count by class per day | yes: `dispatches.failure_class`; no dashboard | a daily saved read-only query (query 2 above) |
-| Lost Dispatches after node restart | `failure_class='lost'` by hour next to `platform.server.started` | both exist, never joined | same daily query + the restart list |
+| Lost Dispatches after node reconnect | `failure_class='lost'` by hour next to `platform.server.started` | both exist; the listed times do not establish a match | daily lost counts and correlation with node hello and shim recovery records |
 | Slow follow-up/review loop | gap between settled and next created, p50/p90 | derivable (query 4) | same |
 | Task wall split (CI, review) | stage timestamps: CI done, review verdict, merge | partly: `review_verdicts.created_at`, `pull_request_ci.updated_at`; merge time not stored | add a "merged_at" only if the owner wants CI/review split; not before |
 | Restart length | stop→started, migrate time, nodes-back time | log lines only; migrate time not logged | log `migrate_ms` and `ready_ms` in the existing `server started` line |
@@ -696,13 +708,13 @@ free memory stayed ≥ 9 GB available of 15 GB (never under 20%); one package at
 Ranked by time or resources lost × how often. Task gaps, run time lost, disk growth and latency have different
 units. The measured recurring Task costs come first, then other repeated costs, then rare or unmeasured cases
 and work already tracked. Rows without comparable frequency use the explorers' ordering within each group.
-Area 9.2 separates the owner's own waits from the system's time. New findings are proposals for review.
+Area 9.2 reports the owner follow-up estimate separately from coordinator follow-ups and gate waits. New findings are proposals for review.
 
 | Area | Finding and scope | Cost and noise | Evidence | Proposed change and check | From | Risk | Status |
 |---|---|---|---|---|---|---|---|
-| 9 | Follow-up/review/CI gap after a succeeded Dispatch | 234.8 h/week; mean 55.3 min; max 953 min (n=255) [measured] | Q4–Q6 | First record CI/review/merge stage times; split the gap into CI, review and coordinator time | Coder `docs/admin/integrations/prometheus.md:313` | None for recording | Proposal; stage times need design |
-| 9 | Quota resets hold Tasks | 53.8 h/week; p90 6,640 s ready wait; 78 failed Dispatches, 7.6 h run lost [measured] | `dsp_6x65c3xpiblykxaqkakmy6rx2q`, Q4 and Q7 | Existing cooldowns and fallbacks, areas 7–8 | — | — | Tracked in #856; no new fix |
-| 9 | Node restart on update kills running Dispatches | 6 lost in 7 d, 35.7 h of run time; two ran 12.5 h; 3 events [measured] | `dsp_mfqcbgbo…`, `dsp_gjh4cfzu…`, `local_process_missing_after_node_reconnect` | Compare waiting for idle with keeping workers across restart; count lost Dispatches per week | Hermes `gateway/restart_when_idle.py:182-219` (idle restart) | Medium | Proposal; needs design |
+| 9 | Follow-up/review/CI gap after a succeeded Dispatch | ~202 h before coordinator follow-ups; ~31 h before owner follow-ups [separate estimates from Q5/Q6]. Q4 measured 234.8 h/week across all gaps; mean 55.3 min, max 953 min (n=255) | Q4–Q6 | First record CI/review/merge stage times; split the gap into CI, review and coordinator time | Coder `docs/admin/integrations/prometheus.md:313` | None for recording | Proposal; stage times need design |
+| 9 | Quota resets hold Tasks | 53.8 h/week; p90 6,640 s ready wait; 78 failed Dispatches, 7.6 h run lost [measured] | `dsp_6x65c3xpiblykxaqkakmy6rx2q`, Q4 and Q7 | For these waits, measure how often an eligible existing role/profile fallback could have started before reset, and how much wait it could have saved | omp `findRetryFallbackCandidates` and our `scheduler.go:260-277,415-417` (area 7.3) | Count only compatible candidates allowed by the recorded Task and route | No issue yet; proposal |
+| 9 | Six Dispatches marked lost after node reconnect despite worker shims | 6 lost in 7 d, 35.7 h of run time; two ran 12.5 h; four reported times [measured] | 9.4; Q9/Q22; `dsp_mfqcbgbo…`, `dsp_gjh4cfzu…`, `local_process_missing_after_node_reconnect` | Find why the six were lost anyway: compare each Dispatch's last known process reference with node hello and shim recovery records | Omnara reconcile (9.5); our `internal/node/update.go:29-30` | Cause unknown | Proposal to investigate |
 | 3, 5, 8 | Account lookup N+1, high read rate and caches | 76 queries / 15.9 ms per Claude call, 134 / 20.1 ms per Codex call; 1,921 calls/h → 31–39 s/h (#1512); prompt cache 95–98% | #1512 rows 4, 7, 10; areas 5, 8.2 and 8.3 | Fix N+1 first and keep the prompt cache | Bifrost and LiteLLM (area 8.2) | Cache consistency across writers | #1512 part 2 in progress; no new cache |
 | 9 | Zalo media warning repeats | 59% of log lines, 7,151 messages × 2.36, bursts 160–370/h after the fix [measured] | Bounded `serve.log` tails, `media.go:313-327` | Carry the evidence into #1372/#1472; count warnings per day after a restart | — | Low | Evidence for #1372/#1472 |
 | 10 | Update window = stop + DB copy + migrate | Median 15 s, slowest 33 s; chat Bots back 41–47 s after stop (22 restarts/5 d) [measured]; copy 1.4→2.8→14 s at 1×/2×/5× [isolated, A/A ≤43%] | `selfupdate/update_unix.go:132-159` | Log `migrate_ms`/`ready_ms` first; measure restart gaps before considering copy before stop | Hermes `gateway/run.py:886` | Low | Proposal; needs design |
@@ -716,7 +728,7 @@ Area 9.2 separates the owner's own waits from the system's time. New findings ar
 | 7 | 68 `client_gone` at 30 s on opencode-go worker keys | 166 of 2,480 deepseek calls (6.7%) took >20 s; cause of client limit unknown | R2, R6 | Find who sets 30 s; repeat the read after identifying the cause | — | — | Proposal to investigate |
 | 10 | Host short of swap/CPU from other services | Swap full, CPU PSI 47%, steal 7–30% in one busy sample [measured] | 10.1 | Note as a noise source; take a quiet-hour sample for comparison | — | — | No repo change proposed |
 | 10 | Table-rebuild migration scales badly | `dispatch_items` rebuild 10 s → 38 s → 305 s at 1×/2×/5× [isolated, 1 run] | C.2 | Consider avoiding full rebuilds for large tables where ADD COLUMN works; check migration time in CI | goose practice (explorer) | Low | Proposal; needs design |
-| 1 | Cold chat first paint on the phone profile; long-chat first load re-measured | 6 messages: FCP 5,064/5,080 ms across A/B medians, settles 6,804/6,684 ms; 600 messages: 1,748 DOM nodes and ~1.0 s desktop, ~7.3 s phone; A/A settle noise ≤6% | Area 1; B.5 | Use the cursor fake for future comparisons. Bundle attribution via a visualizer remains a proposal; paged-back and long-open chats still unmeasured | t3code A/A and bounded windows; Coder `site/vite.config.mts:7,42` | A profile change can swamp small effects | Re-measured; no long-chat regression established |
+| 1 | Cold chat first paint on the phone profile; long-chat first load re-measured | 6 messages: FCP 5,064/5,080 ms across A/B medians, settles 6,804/6,684 ms; 600 messages: 1,748 DOM nodes and ~1.0 s desktop, ~7.3 s phone; A/A settle noise ≤6% in original runs; reviewer saw 9.3% on cold desktop short chat | Area 1; B.5 | Use the cursor fake for future comparisons. Bundle attribution via a visualizer remains a proposal; paged-back and long-open chats still unmeasured | t3code A/A and bounded windows; Coder `site/vite.config.mts:7,42` | A profile change can swamp small effects | Re-measured; no long-chat regression established |
 | 2 | New chats start one after another | ≈100–130 ms per chat, linear; 16 chats → 2.0 s; repeat 2.1 / 1.96 s | `procFor` holds `s.mu` through `start` (`coordinator.go:525-596`) | Repeat A.2 after the lock change | OpenClaw session-start stages | — | Lock issue #1520 |
 | 2 | Coordinator wake scans `chat_messages` | Tracked DB cost; this audit did not re-measure it | #1521 | Partial index for `ChatsWithUndelivered` | #1521 | — | #1521 merged |
 | 3 | Gateway adds a fixed cost per call | 1.4–1.7 ms per request, ≈7 µs per event, ≈5.5–6.5 ms for a 1 MiB prompt, CPU 3.7× direct at 128 streams; A/A under 15 µs, two runs agree within 20% | A.1; CPU profile usage write 8%, SQLite prepare 8.4% (synthetic) | Re-run A.1 if load grows; changing usage-write timing could lose a row on crash | Bifrost `ssestream_bench_test.go:3-13`; LiteLLM `tests/benchmarks/test_inference_benchmarks.py:1-9` | Usage loss if deferred | No change proposed now |
