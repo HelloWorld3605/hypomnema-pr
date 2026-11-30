@@ -4094,6 +4094,12 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   refuses with 403 to other clients, even with a key; omniroute tells them by their price). There is no limits
   call: Zen spends the workspace's balance, and no balance or usage is read. The gateway's OpenCode Zen provider runs
   under these accounts (below).
+- While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
+  background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
+  percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
+  two-second tolerance for reset times. It compares against committed rows, including after restart. The writer
+  drops failed writes and readings it cannot queue, with rate-limited warnings. The gateway's daily purge keeps 31
+  days of history. Account and model selection do not read the table.
 - A login makes an account, or gives new tokens to the account that already has the vendor's id (Codex: the
   ChatGPT account id, read with the email and the plan from the id token; Antigravity: Google's id of the user, with
   the tier as the plan and the project) and the same email, case aside. The email is asked too since issue #326:

@@ -233,6 +233,8 @@ type Service struct {
 	// limitsMu guards it.
 	limits   map[string]limitsEntry
 	limitsMu sync.Mutex
+	// limitHistory is set before the service starts serving requests.
+	limitHistory *limitHistory
 	// pins is the account each conversation is on (rank.go); pinsMu guards it.
 	pins   map[string]pin
 	pinsMu sync.Mutex

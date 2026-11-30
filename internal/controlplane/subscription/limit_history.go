@@ -1,0 +1,95 @@
+package subscription
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"time"
+)
+
+const (
+	limitHistoryQueue   = 128
+	limitHistoryTimeout = time.Second
+	limitHistoryLogGap  = time.Minute
+)
+
+type limitReading struct {
+	accountID string
+	windows   []Window
+	readAt    time.Time
+}
+
+// LimitReadingWriter persists a single parsed window from an account's limits.
+type LimitReadingWriter func(ctx context.Context, accountID, windowName string, usedPercent float64,
+	resetsAt, readAt time.Time) error
+
+type limitHistory struct {
+	readings chan limitReading
+	dropped  chan struct{}
+}
+
+// StartLimitHistory starts the best-effort recorder. Call it once before serving requests.
+// The returned channel closes when the recorder stops.
+func (s *Service) StartLimitHistory(ctx context.Context, write LimitReadingWriter) <-chan struct{} {
+	history := &limitHistory{
+		readings: make(chan limitReading, limitHistoryQueue),
+		dropped:  make(chan struct{}, 1),
+	}
+	s.limitHistory = history
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		history.run(ctx, s.logger, write)
+	}()
+
+	return done
+}
+
+func (s *Service) noteLimitReading(accountID string, windows []Window, readAt time.Time) {
+	history := s.limitHistory
+	if history == nil || len(windows) == 0 {
+		return
+	}
+
+	// The limits response can still be used by callers after this returns.
+	reading := limitReading{accountID: accountID, windows: slices.Clone(windows), readAt: readAt}
+	select {
+	case history.readings <- reading:
+	default:
+		select {
+		case history.dropped <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write LimitReadingWriter) {
+	var nextFailureLog, nextDropLog time.Time
+
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case reading := <-h.readings:
+			for _, w := range reading.windows {
+				// Each window has its own deadline, so a slow write does not skip the others.
+				writeCtx, cancel := context.WithTimeout(ctx, limitHistoryTimeout)
+				err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
+				cancel()
+				if now := time.Now(); err != nil && ctx.Err() == nil && !now.Before(nextFailureLog) {
+					logger.WarnContext(ctx, "subscription limit history write failed",
+						slog.String("event", "subscription.limit_history_write_failed"),
+						slog.String("account", reading.accountID), slog.String("error", err.Error()))
+					nextFailureLog = now.Add(limitHistoryLogGap)
+				}
+			}
+		case <-h.dropped:
+			if now := time.Now(); !now.Before(nextDropLog) {
+				logger.WarnContext(ctx, "subscription limit history queue full, readings dropped",
+					slog.String("event", "subscription.limit_history_queue_full"))
+				nextDropLog = now.Add(limitHistoryLogGap)
+			}
+		}
+	}
+}

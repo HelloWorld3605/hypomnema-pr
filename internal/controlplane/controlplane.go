@@ -427,6 +427,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
+	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
@@ -901,7 +902,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		vendor.Loop(ctx)
 	}()
 
-	// Old requests and the revoked keys no request names are deleted once a day (issue #628).
+	// Old requests, unused revoked keys and old limit readings are deleted once a day.
 	purgeDone := make(chan struct{})
 
 	go func() {
@@ -1041,6 +1042,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	<-vendorModelsDone
 	<-keysDone
 	<-purgeDone
+	<-limitHistoryDone
 	<-supDone
 	<-shareViewsDone
 	<-pullRequestsDone

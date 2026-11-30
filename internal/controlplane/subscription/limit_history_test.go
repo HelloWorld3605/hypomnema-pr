@@ -1,0 +1,230 @@
+package subscription_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
+)
+
+func TestSubscriptionLimitHistoryRecordsChangesFromBothSources(t *testing.T) {
+	w := newClaudeWorld(t)
+	ids := w.loginN(2)
+	accountID := w.account("history-session")
+	other := ids[0]
+	if other == accountID {
+		other = ids[1]
+	}
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	gateway := modelgateway.New(db, w.clock, platform.NewID, nil, nil)
+	startLimitHistory(t, w.subs, gateway.RecordLimitReading)
+
+	var calls atomic.Int32
+	var used atomic.Int32
+	used.Store(10)
+	w.oauth.answerUsage(func(rw http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = fmt.Fprintf(rw, `{"five_hour":{"utilization":%d},"seven_day":{"utilization":10},
+			"email":"private@example.test","token":"private-token","ignored":"raw-response-only"}`, used.Load())
+	})
+	for _, value := range []int32{10, 10, 25} {
+		used.Store(value)
+		_, err = w.subs.Limits(t.Context(), accountID, true)
+		require.NoError(t, err)
+		w.clock.advance(time.Second)
+	}
+	_, err = w.subs.Limits(t.Context(), accountID, false)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, calls.Load(), "history does not ask the vendor or record cache hits")
+
+	reset := w.clock.Now().Add(time.Hour)
+	answer := http.Header{"Authorization": {"Bearer private-token"}, "X-Raw-Answer": {"raw-response-only"}}
+	for _, reading := range []struct {
+		accountID string
+		part      string
+		resetAt   time.Time
+	}{
+		{accountID, "0.5", reset},
+		{accountID, "0.5", reset},
+		{accountID, "0.5", reset.Add(time.Second)},
+		{accountID, "0.5", reset.Add(time.Hour)},
+		{accountID, "0.99", reset.Add(time.Hour)},
+		{other, "0.99", reset.Add(time.Hour)},
+	} {
+		answer.Set("Anthropic-Ratelimit-Unified-5h-Utilization", reading.part)
+		answer.Set("Anthropic-Ratelimit-Unified-5h-Reset", strconv.FormatInt(reading.resetAt.Unix(), 10))
+		w.subs.NoteAnswer("claude", reading.accountID, answer)
+		w.clock.advance(time.Second)
+	}
+
+	type row struct {
+		account, window string
+		percent         float64
+		reset, read     int64
+	}
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		rows, err := db.QueryContext(t.Context(), `SELECT * FROM subscription_limit_readings ORDER BY rowid`)
+		if !assert.NoError(c, err) {
+			return
+		}
+		defer func() { _ = rows.Close() }()
+
+		var got []row
+		for rows.Next() {
+			var r row
+			var resetAt *int64
+			if !assert.NoError(c, rows.Scan(&r.account, &r.window, &r.percent, &resetAt, &r.read)) {
+				return
+			}
+			if resetAt != nil {
+				r.reset = *resetAt
+			}
+			got = append(got, r)
+		}
+		assert.NoError(c, rows.Err())
+		assert.Equal(c, []row{
+			{accountID, "5 hours", 10, 0, t0.UnixMilli()},
+			{accountID, "week", 10, 0, t0.UnixMilli()},
+			{accountID, "5 hours", 25, 0, t0.Add(2 * time.Second).UnixMilli()},
+			{accountID, "5 hours", 50, reset.UnixMilli(), t0.Add(3 * time.Second).UnixMilli()},
+			{accountID, "5 hours", 50, reset.Add(time.Hour).UnixMilli(), t0.Add(6 * time.Second).UnixMilli()},
+			{accountID, "5 hours", 99, reset.Add(time.Hour).UnixMilli(), t0.Add(7 * time.Second).UnixMilli()},
+			{other, "5 hours", 99, reset.Add(time.Hour).UnixMilli(), t0.Add(8 * time.Second).UnixMilli()},
+		}, got)
+	}, 2*time.Second, 10*time.Millisecond)
+
+	assert.Equal(t, accountID, w.account("history-session"), "history does not put the home account in reserve")
+}
+
+func TestSubscriptionLimitsReturnWhileHistoryWriteIsBlockedAndCanRetry(t *testing.T) {
+	w := newClaudeWorld(t)
+	account, err := w.login()
+	require.NoError(t, err)
+	w.oauth.answerUsage(func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = rw.Write([]byte(`{"five_hour":{"utilization":10}}`))
+	})
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var unblock sync.Once
+	defer unblock.Do(func() { close(release) })
+	retried := make(chan subscription.Window, 2)
+	var attempts int
+	startLimitHistory(t, w.subs, func(_ context.Context, _, name string, used float64, reset, _ time.Time) error {
+		attempts++
+		if attempts == 1 {
+			close(started)
+			<-release
+
+			return errors.New("history unavailable")
+		}
+
+		retried <- subscription.Window{Name: name, UsedPercent: used, ResetsAt: reset}
+
+		return nil
+	})
+
+	for i := range 2 {
+		result := make(chan error, 1)
+		go func() {
+			_, err := w.subs.Limits(t.Context(), account.ID, true)
+			result <- err
+		}()
+		select {
+		case err := <-result:
+			require.NoError(t, err, "limits call %d", i+1)
+		case <-time.After(time.Second):
+			t.Fatalf("limits call %d waited on the store", i+1)
+		}
+		if i == 0 {
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("the first write never started")
+			}
+		}
+	}
+	unblock.Do(func() { close(release) })
+
+	select {
+	case window := <-retried:
+		assert.Equal(t, subscription.Window{Name: "5 hours", UsedPercent: 10}, window)
+	case <-time.After(time.Second):
+		t.Fatal("the failed value was never retried")
+	}
+	assert.Len(t, w.logs.events("subscription.limit_history_write_failed"), 1)
+}
+
+func TestSubscriptionLimitHistoryDropsReadingsWhenItsQueueIsFull(t *testing.T) {
+	w := newClaudeWorld(t)
+	account, err := w.login()
+	require.NoError(t, err)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once, unblock sync.Once
+	defer unblock.Do(func() { close(release) })
+	startLimitHistory(t, w.subs, func(context.Context, string, string, float64, time.Time, time.Time) error {
+		once.Do(func() { close(started) })
+		<-release
+
+		return nil
+	})
+
+	answer := http.Header{}
+	answer.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.5")
+	w.subs.NoteAnswer("claude", account.ID, answer)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("the first write never started")
+	}
+
+	// The writer is held, so the queue fills and the rest must be dropped without waiting.
+	noted := make(chan struct{})
+	go func() {
+		defer close(noted)
+		for range 500 {
+			w.subs.NoteAnswer("claude", account.ID, answer)
+		}
+	}()
+	select {
+	case <-noted:
+	case <-time.After(time.Second):
+		t.Fatal("an answer waited on a full history queue")
+	}
+	unblock.Do(func() { close(release) })
+
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Len(c, w.logs.events("subscription.limit_history_queue_full"), 1, "drops are logged once a minute")
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+func startLimitHistory(t *testing.T, s *subscription.Service, write subscription.LimitReadingWriter) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := s.StartLimitHistory(ctx, write)
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
