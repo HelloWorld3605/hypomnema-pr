@@ -25,9 +25,28 @@ const json = (body: unknown, status = 200) =>
 
 // The owner's accounts and chats, every name and id made up.
 const sources: InboxChatSource[] = [
-  { integration: "zalo", label: "main", account: "Đạt" },
+  { integration: "zalo", label: "main", account: "Alex Demo" },
   { integration: "lark", label: "me", account: "" },
+  { integration: "telegram", label: "main", account: "+999 66 1 2345" },
 ]
+
+const telegram: InboxChat[] = [
+  { id: "user:5001", name: "Mira Okafor", kind: "direct", reads: false, set_by: "default" },
+  { id: "user:5002", name: "Shop Deals Bot", kind: "bot", reads: false, set_by: "default" },
+]
+
+// The defaults as the control plane gives them since issue #1532: each source's own, and Telegram reads none.
+const kindDefaults = { direct: true, group: true, bot: false }
+const defaults = {
+  ...kindDefaults,
+  bot_patterns: ["\\bOA\\b"],
+  sources: {
+    zalo: kindDefaults,
+    whatsapp: kindDefaults,
+    lark: kindDefaults,
+    telegram: { direct: false, group: false, bot: false },
+  },
+}
 
 const zalo: InboxChat[] = [
   { id: "1001", name: "Lan Anh", kind: "direct", reads: true, set_by: "default" },
@@ -60,9 +79,9 @@ function server() {
       return json({
         data: sources.map((s) => ({
           ...s,
-          counts: countOf(s.integration === "zalo" ? chats : []),
+          counts: countOf(s.integration === "zalo" ? chats : s.integration === "telegram" ? telegram : []),
         })),
-        defaults: { direct: true, group: true, bot: false, bot_patterns: ["\\bOA\\b"] },
+        defaults,
       })
     }
     if (path === "/inbox/chat-sources/zalo/main" && request.method === "GET") {
@@ -80,6 +99,9 @@ function server() {
         ...(q ? { search_counts: countOf(searched) } : {}),
         matched: kept.length,
       })
+    }
+    if (path === "/inbox/chat-sources/telegram/main") {
+      return json({ data: telegram, counts: countOf(telegram), matched: telegram.length })
     }
     if (path === "/inbox/chat-sources/lark/me") {
       return json({ data: [], counts: countOf([]), matched: 0 })
@@ -191,6 +213,26 @@ test("the search and the filters ask the server", async () => {
   await waitFor(() => expect(calls.asked).toContain("?kind=bot&state=skipped"))
 })
 
+// Scenario: issue #1532. On the Telegram tab, the line about new chats says they are skipped until the owner switches
+// them on, and a chat he never set, a bot's too, is skipped by its source's default; back on Zalo, the line is Zalo's.
+test("each tab says the default of its own source", async () => {
+  server()
+  await open()
+
+  await userEvent.click(await screen.findByRole("tab", { name: /Telegram\s*2/ }))
+  expect(screen.getByTestId("chat-defaults")).toHaveTextContent(
+    "New chats are skipped until you switch them on.",
+  )
+  expect(await row("Mira Okafor")).toHaveTextContent("Direct · Skipped · Default")
+  expect(await row("Shop Deals Bot")).toHaveTextContent("Bot · Skipped · Default")
+  expect(within(await row("Mira Okafor")).getByRole("switch")).not.toBeChecked()
+
+  await userEvent.click(screen.getByRole("tab", { name: /Zalo/ }))
+  expect(screen.getByTestId("chat-defaults")).toHaveTextContent(
+    "New chats: direct chats and groups are read; bots and official accounts are skipped.",
+  )
+})
+
 test("why a chat is in its state, and the defaults, are said in words", () => {
   expect(why({ id: "1", name: "x", kind: "bot", reads: false, set_by: "default" })).toBe(
     "Default for bots",
@@ -206,6 +248,15 @@ test("why a chat is in its state, and the defaults, are said in words", () => {
       set_at: "2026-11-27T10:00:00Z",
     }),
   ).toMatch(/^Set by you, /)
+  expect(
+    why(
+      { id: "1", name: "x", kind: "bot", reads: false, set_by: "default" },
+      defaults.sources.telegram,
+    ),
+  ).toBe("Default")
+  expect(defaultsLine(defaults.sources.telegram)).toBe(
+    "New chats are skipped until you switch them on.",
+  )
   expect(defaultsLine({ direct: true, group: false, bot: false })).toBe(
     "New chats: direct chats are read; groups and bots and official accounts are skipped.",
   )

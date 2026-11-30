@@ -14,20 +14,31 @@ type Chat = {
   name: string
   kind: "direct" | "group" | "bot"
   reads: boolean
-  set_by: "default"
+  set_by: "default" | "owner"
+  set_at?: string
 }
 
+// Issue #1532: a Telegram chat the owner never set is skipped, whatever its kind; he switched two on.
 const telegramChats: Chat[] = [
-  { id: "user:5001", name: "Minh Anh", kind: "direct", reads: true, set_by: "default" },
-  { id: "chat:6001", name: "Gia đình", kind: "group", reads: true, set_by: "default" },
-  { id: "channel:7001", name: "Platform Team", kind: "group", reads: true, set_by: "default" },
-  // An ordinary group whose name the Zalo/WhatsApp patterns would take for a newsletter: read, by Telegram's flags.
+  {
+    id: "user:5001",
+    name: "Minh Anh",
+    kind: "direct",
+    reads: true,
+    set_by: "owner",
+    set_at: "2026-11-28T08:00:00Z",
+  },
+  { id: "chat:6001", name: "Gia đình", kind: "group", reads: false, set_by: "default" },
+  { id: "channel:7001", name: "Platform Team", kind: "group", reads: false, set_by: "default" },
+  // An ordinary group whose name the Zalo/WhatsApp patterns would take for a newsletter: its kind is a group, by
+  // Telegram's flags.
   {
     id: "channel:7003",
     name: "Engineering Newsletter",
     kind: "group",
     reads: true,
-    set_by: "default",
+    set_by: "owner",
+    set_at: "2026-11-28T08:00:00Z",
   },
   { id: "user:5002", name: "BotFather", kind: "bot", reads: false, set_by: "default" },
   { id: "user:777000", name: "Telegram", kind: "bot", reads: false, set_by: "default" },
@@ -126,7 +137,18 @@ async function serve(
               counts: countOf(telegramChats),
             },
           ],
-          defaults: { direct: true, group: true, bot: false, bot_patterns: ["\\bOA\\b"] },
+          defaults: {
+            direct: true,
+            group: true,
+            bot: false,
+            bot_patterns: ["\\bOA\\b"],
+            sources: {
+              zalo: { direct: true, group: true, bot: false },
+              whatsapp: { direct: true, group: true, bot: false },
+              lark: { direct: true, group: true, bot: false },
+              telegram: { direct: false, group: false, bot: false },
+            },
+          },
         })
       case "GET /inbox/chat-sources/telegram/main":
         return json({
@@ -264,8 +286,8 @@ for (const theme of ["light", "dark"] as const) {
       await shot(page, `telegram-link-code-again-${theme}`)
     })
 
-    // The Inbox's chats page: a Telegram tab with its counts; a person and the groups are read, bots and channels
-    // skipped.
+    // The Inbox's chats page: a Telegram tab with its counts; only the chats the owner switched on are read, and a
+    // chat he never set is skipped whatever its kind (issue #1532).
     test(`the Inbox's chats page has a Telegram tab (${theme})`, async ({ page, isMobile }) => {
       await serve(page, true)
       await page.goto("/inbox/chats")
@@ -273,11 +295,15 @@ for (const theme of ["light", "dark"] as const) {
 
       await expect(page.getByRole("tab", { name: /Telegram\s*7/ })).toBeVisible()
       const row = (name: string) => page.getByTestId("secretary-chat").filter({ hasText: name })
-      await expect(row("Minh Anh")).toContainText("Direct · Read · Default")
-      await expect(row("Platform Team")).toContainText("Group · Read · Default")
-      await expect(row("Engineering Newsletter")).toContainText("Group · Read · Default")
-      await expect(row("BotFather")).toContainText("Bot · Skipped · Default for bots")
-      await expect(row("Tech News")).toContainText("Bot · Skipped · Default for bots")
+      await expect(page.getByTestId("chat-defaults")).toHaveText(
+        "New chats are skipped until you switch them on.",
+      )
+      await expect(row("Minh Anh")).toContainText("Direct · Read · Set by you")
+      await expect(row("Platform Team")).toContainText("Group · Skipped · Default")
+      await expect(row("Engineering Newsletter")).toContainText("Group · Read · Set by you")
+      await expect(row("BotFather")).toContainText("Bot · Skipped · Default")
+      await expect(row("BotFather")).not.toContainText("Default for bots")
+      await expect(row("Tech News")).toContainText("Bot · Skipped · Default")
       await shot(page, `telegram-chats-${theme}`)
     })
   })

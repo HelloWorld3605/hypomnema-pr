@@ -3681,7 +3681,7 @@ export const getInboxNeedsYou = <ThrowOnError extends boolean = true>(options?: 
 /**
  * The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
  *
- * Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+ * Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, by its source (issue #1532: on Telegram none is read).
  */
 export const listInboxChatSources = <ThrowOnError extends boolean = true>(options?: Options<ListInboxChatSourcesData, ThrowOnError>): RequestResult<ListInboxChatSourcesResponses, ListInboxChatSourcesErrors, ThrowOnError> => (options?.client ?? client).get<ListInboxChatSourcesResponses, ListInboxChatSourcesErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

@@ -35,9 +35,13 @@ func (s *Server) SetInboxChatsBulk(ctx context.Context, req openapi.SetInboxChat
 		return nil, err
 	}
 
+	// A chat's state without a choice is its source's default (issue #1532): a Telegram chat he never set is off, so
+	// reading it saves his choice.
 	targets := make([]inboxstore.ChatReadTarget, 0, len(selected))
 	for _, ch := range selected {
-		targets = append(targets, inboxstore.ChatReadTarget{Chat: ch.ID, DefaultReads: inboxstore.DefaultReads(ch.Kind)})
+		targets = append(targets, inboxstore.ChatReadTarget{
+			Chat: ch.ID, DefaultReads: inboxstore.DefaultReads(req.Integration, ch.Kind),
+		})
 	}
 
 	changes, err := s.svc.Inbox().SetChatReads(ctx, req.Integration, req.Label, targets, req.Body.Reads)

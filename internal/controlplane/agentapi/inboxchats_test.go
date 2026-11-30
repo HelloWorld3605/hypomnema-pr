@@ -60,7 +60,7 @@ func TestTheCheckReadsWhichChatsTheOwnerSwitchedOffAndABotStillReadsThem(t *test
 		"whatsapp": {Direct: true, Group: true},
 		"lark":     {Direct: true, Group: true},
 		"telegram": {},
-	}, map[string]struct{ Direct, Group, Bot bool }(got.Defaults.Sources),
+	}, got.Defaults.Sources,
 		"issue #1532: a Telegram chat he never set is skipped, whatever its kind")
 	assert.ElementsMatch(t, []struct {
 		Account, Chat string
@@ -102,7 +102,7 @@ func TestTheInstalledCheckStillReadsTheChoicesAnswer(t *testing.T) {
 	require.False(t, failed, text)
 
 	var raw struct {
-		Defaults map[string]json.RawMessage `json:"defaults"`
+		Defaults map[string]json.RawMessage   `json:"defaults"`
 		Chats    []map[string]json.RawMessage `json:"chats"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(text), &raw), text)

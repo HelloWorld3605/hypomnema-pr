@@ -15,9 +15,9 @@ import (
 // Which of the owner's chats the secretary reads (issue #1270; owner, 2026-11-27): a flag per chat of a Connection
 // (integration:label), "the secretary reads it", which the triage's check reads before any model, as inbox-zero
 // keeps an include or exclude item per account in its database (apps/web/prisma/schema.prisma, GroupItem.exclude).
-// A chat the owner never set takes its kind's default, the same for every source: a direct chat and a group are read,
-// a bot's or an official account's is not. A chat switched off is still kept and read on request; only the triage's
-// check skips it.
+// A chat the owner never set takes its source's default (DefaultReads): on Zalo, WhatsApp and Lark by its kind, a
+// direct chat and a group read, a bot's or an official account's not; on Telegram none, whatever its kind (issue
+// #1532). A chat switched off is still kept and read on request; only the triage's check skips it.
 
 // The kinds of chat, as the secretary sorts them.
 const (
@@ -86,9 +86,34 @@ func TelegramIDKind(id string) string {
 	return ChatDirect
 }
 
-// DefaultReads says whether the secretary reads a chat of that kind the owner never set: direct chats and groups
-// yes, bots and official accounts no (owner, 2026-11-27: "the same for every source, I configure it later").
-func DefaultReads(kind string) bool { return kind != ChatBot }
+// ChatSources are the services whose chats the secretary reads: the owner's Zalo, WhatsApp and Telegram accounts and
+// his own Lark sign-ins.
+var ChatSources = []string{"zalo", "whatsapp", "telegram", "lark"}
+
+// DefaultReads says whether the secretary reads a chat of that kind and source (integration) the owner never set. On
+// Telegram, none: only the chats he switched on are read (owner, 2026-11-30, issue #1532; OpenClaw's group
+// allowlist, chigwell telegram-mcp's TELEGRAM_ALLOWED_CHAT_IDS). On the others, direct chats and groups yes, bots and
+// official accounts no (owner, 2026-11-27).
+func DefaultReads(integration, kind string) bool {
+	if integration == "telegram" {
+		return false
+	}
+
+	return kind != ChatBot
+}
+
+// Defaults are whether the secretary reads a chat the owner never set, of each kind.
+type Defaults struct {
+	Direct, Group, Bot bool
+}
+
+// DefaultsOf are a source's Defaults; of "", those of a source with no rule of its own (Zalo's, WhatsApp's, Lark's).
+func DefaultsOf(integration string) Defaults {
+	return Defaults{
+		Direct: DefaultReads(integration, ChatDirect), Group: DefaultReads(integration, ChatGroup),
+		Bot: DefaultReads(integration, ChatBot),
+	}
+}
 
 // ChatRead is the owner's choice for one chat of a Connection, and when he made it.
 type ChatRead struct {

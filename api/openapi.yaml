@@ -5998,7 +5998,7 @@ paths:
       description: >-
         Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read,
         skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a
-        chat he never set takes, the same for every source.
+        chat he never set takes, by its source (issue #1532: on Telegram none is read).
       responses:
         "200":
           description: The sources.
@@ -13171,16 +13171,30 @@ components:
     InboxChatDefaults:
       type: object
       description: >-
-        Whether a chat the owner never set is read, by its kind, the same for every source; bot_patterns name a
-        bot's or an official account's chat by its name or id (regular expressions, in any case).
-      required: [direct, group, bot, bot_patterns]
+        Whether a chat the owner never set is read: by its source and kind in sources (issue #1532), and by its kind
+        alone on Zalo, WhatsApp and Lark in direct, group and bot, which clients released before sources read;
+        bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any
+        case).
+      required: [direct, group, bot, bot_patterns, sources]
+      properties:
+        direct: { type: boolean, description: "Zalo's, WhatsApp's and Lark's; a source's own is in sources." }
+        group: { type: boolean, description: "Zalo's, WhatsApp's and Lark's; a source's own is in sources." }
+        bot: { type: boolean, description: "Zalo's, WhatsApp's and Lark's; a source's own is in sources." }
+        bot_patterns:
+          type: array
+          items: { type: string }
+        sources:
+          type: object
+          description: Each source's defaults, by its integration (zalo, whatsapp, telegram, lark).
+          additionalProperties: { $ref: "#/components/schemas/InboxChatSourceDefaults" }
+    InboxChatSourceDefaults:
+      type: object
+      description: Whether a chat of one source the owner never set is read, by its kind.
+      required: [direct, group, bot]
       properties:
         direct: { type: boolean }
         group: { type: boolean }
         bot: { type: boolean }
-        bot_patterns:
-          type: array
-          items: { type: string }
     InboxChatSource:
       type: object
       required: [integration, label, account]

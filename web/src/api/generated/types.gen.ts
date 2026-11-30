@@ -6158,13 +6158,37 @@ export type InboxChatCounts = {
 };
 
 /**
- * Whether a chat the owner never set is read, by its kind, the same for every source; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
+ * Whether a chat the owner never set is read: by its source and kind in sources (issue #1532), and by its kind alone on Zalo, WhatsApp and Lark in direct, group and bot, which clients released before sources read; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
  */
 export type InboxChatDefaults = {
+  /**
+   * Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+   */
+  direct: boolean;
+  /**
+   * Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+   */
+  group: boolean;
+  /**
+   * Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+   */
+  bot: boolean;
+  bot_patterns: Array<string>;
+  /**
+   * Each source's defaults, by its integration (zalo, whatsapp, telegram, lark).
+   */
+  sources: {
+    [key: string]: InboxChatSourceDefaults;
+  };
+};
+
+/**
+ * Whether a chat of one source the owner never set is read, by its kind.
+ */
+export type InboxChatSourceDefaults = {
   direct: boolean;
   group: boolean;
   bot: boolean;
-  bot_patterns: Array<string>;
 };
 
 export type InboxChatSource = {

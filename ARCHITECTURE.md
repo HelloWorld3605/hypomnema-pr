@@ -6399,30 +6399,38 @@ its client API, its CLI and the Bots' tools.
     [research](docs/research/2026-11-27-chats-the-secretary-reads.md)): a flag per chat of each of the owner's
     Zalo, WhatsApp, Telegram and own Lark Connections (`integration:label`), kept by `inboxstore` in `inbox_chat_reads` (a row
     is the owner's choice, with when he made it; inbox-zero's per-account exclude items). A chat without a row takes
-    its kind's default, the same for every source (owner, 2026-11-27): direct chats and groups are read, a bot's or an
-    official account's is not. For Zalo and WhatsApp, that means a broadcast list or a chat whose name or id
-    matches `inboxstore.BotPatterns` (the check's former `dropChats` defaults); for Telegram, a chat of kind `bot` or
-    `broadcast` (a bot, an account Telegram marks verified, support, scam or fake, a channel; issue #1184), by its
-    flags alone (`inboxstore.FlagKind`: no name pattern). A Telegram chat the owner set and then left is listed
+    its source's default for its kind (`inboxstore.DefaultReads`). On Telegram that is skipped, whatever the kind:
+    only the chats he switched on are read ([issue #1532](https://github.com/kl3inIT/hypomnema/issues/1532),
+    [research](docs/research/2026-11-30-telegram-chats-nobody-chose.md); owner, 2026-11-30). On Zalo, WhatsApp
+    and Lark (owner, 2026-11-27), direct chats and groups are read, a bot's or an official account's is not: for
+    Zalo and WhatsApp, a broadcast list or a chat whose name or id matches `inboxstore.BotPatterns` (the check's
+    former `dropChats` defaults). A Telegram chat's kind still comes from its flags alone (`bot` or `broadcast`: a
+    bot, an account Telegram marks verified, support, scam or fake, a channel; issue #1184; `inboxstore.FlagKind`,
+    no name pattern), for the list's filters and the check's ranking. A Telegram chat the owner set and then left is listed
     with the kind and name its account still keeps (`channel:<id>` is a supergroup or a broadcast channel alike),
     and only one no account keeps is sorted by its id (issue #1360). The triage check `new-messages.mjs` reads Zalo,
-    WhatsApp, Telegram (issue #1410: its kinds from `telegram_chats`, read before any message is counted, never a
-    name; one its list lacks by its id), Lark, Gmail and meetings. Lark uses
+    WhatsApp, Telegram (issue #1410; since #1532 it reads only the Telegram chats he switched on, by account and
+    exact id, and uses `telegram_chats`' kinds only to rank direct chats first, never to skip one), Lark, Gmail and
+    meetings. Lark uses
     the chat list's bot mode or a P2P peer type of app or bot. The list recomputes the kind and default on each read,
     then applies the owner's stored choice. The triage check uses the same Lark metadata before reading a chat's
     history. `internal/controlplane/inbox` (`Chats`)
     lists a Connection's chats with their state: Zalo's, WhatsApp's and Telegram's kept chats (up to `messaging.MaxChats`,
     20,000; the API and the tools still page at most 500) and the Lark sign-in's (`GET /open-apis/im/v1/chats`, up to
     100 pages). The owner's API, his token only: `GET /inbox/chat-sources` (his accounts with counts read, skipped
-    and by kind, and the defaults), `GET /inbox/chat-sources/{integration}/{label}` (`q` on the name or id in any
+    and by kind, and the defaults: each source's in `sources`, and Zalo's, WhatsApp's and Lark's also in `direct`,
+    `group` and `bot` for older clients), `GET /inbox/chat-sources/{integration}/{label}` (`q` on the name or id in any
     case, `kind`, `state`, `limit`; the account's counts, the counts for `q` alone and how many match all filters),
     `PUT …/{chat}` (`reads`), and `POST
     /inbox/chat-sources/moves` (the one-time move below); the CLI's `inbox chats`, `inbox chats set` and `inbox
     chats move`. A Bot's pi and its Routine's check get `inbox_chats` (family `inbox`, allowed in a read run): the
-    owner's choices of the accounts the Bot may read and the defaults with their patterns. The check reads it once a
-    run and skips a chat he switched off before any model; when it cannot be read or the run lacks it, none of his
-    chats is read that run. The conversations a run carried get the next run's choices before anything is printed: a
-    chat switched off is dropped, and one whose choice cannot be read is held, unprinted, waking nobody. A carried
+    owner's choices of the accounts the Bot may read and the defaults with their patterns, each source's in
+    `defaults.sources`; `defaults.direct`, `group`, `bot` and `bot_patterns` keep what they said before #1532, which
+    the check installed before it reads until `setup.sh` is run again. The check reads it once a run and skips a chat
+    he switched off before any model, and a Telegram chat he never set unless Telegram's default reads every kind (an
+    answer without it reads none); when it cannot be read or the run lacks it, none of his chats is read that run.
+    The conversations a run carried get the next run's choices before anything is printed: a chat switched off, or a
+    Telegram one never switched on, is dropped, and one whose choice cannot be read is held, unprinted, waking nobody. A carried
     line of an earlier check is read by its fixed start and end, its chat's id apart from the name (which may hold a
     line feed); a line that is no known chat, mail thread or meeting is held unprinted.
     A chat switched off is still synced, kept and read by a Bot when he asks. The move reads `dropChats` of a Bot's
