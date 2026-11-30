@@ -14,6 +14,60 @@ import { errorText } from "@/lib/server-error"
 import { closedBecause, retryIn, socketUrl, type TerminalStatus } from "./terminal-state"
 import { useMachines } from "./use-machines"
 
+const altArrow = new Map([
+  ["ArrowUp", "\x1b[1;5A"],
+  ["ArrowDown", "\x1b[1;5B"],
+  ["ArrowRight", "\x1b[1;5C"],
+  ["ArrowLeft", "\x1b[1;5D"],
+])
+const macAltArrow = new Map([
+  ["ArrowRight", "\x1bf"],
+  ["ArrowLeft", "\x1bb"],
+])
+
+// xterm 6.0.0 lost touch scrolling when it replaced the viewport (xtermjs/xterm.js#5489).
+function bindTouchScroll(host: HTMLElement, terminal: Terminal) {
+  const listeners = new AbortController()
+  let previousY: number | undefined
+  let rowHeight = 0
+
+  host.addEventListener(
+    "touchstart",
+    (event) => {
+      previousY = event.touches.length === 1 ? event.touches[0]?.clientY : undefined
+      rowHeight = (terminal.element?.clientHeight ?? 0) / terminal.rows
+    },
+    { passive: true, signal: listeners.signal },
+  )
+  host.addEventListener(
+    "touchmove",
+    (event) => {
+      const touch = event.touches.length === 1 ? event.touches[0] : undefined
+      if (!touch) previousY = undefined
+      if (
+        !touch ||
+        previousY === undefined ||
+        !rowHeight ||
+        terminal.modes.mouseTrackingMode !== "none"
+      )
+        return
+
+      const delta = previousY - touch.clientY
+      if (delta === 0) return
+
+      event.preventDefault()
+      const lines = Math.trunc(delta / rowHeight)
+      if (lines !== 0) {
+        previousY -= lines * rowHeight
+        terminal.scrollLines(lines)
+      }
+    },
+    { passive: false, signal: listeners.signal },
+  )
+
+  return listeners
+}
+
 // TerminalScreen is a shell on a machine (issue #116): a page that is only the terminal, as Coder's TerminalPage
 // (behaviour followed, code not copied), drawn with xterm.js. The session's id is in the address, so a reload or a
 // dropped connection comes back to the same shell, which the node keeps for five minutes with nobody watching. A
@@ -34,7 +88,8 @@ export function TerminalScreen({
   const name = useMachines().data?.find((n) => n.id === nodeId)?.name ?? nodeId
 
   useEffect(() => {
-    if (!host.current) return
+    const element = host.current
+    if (!element) return
 
     const terminal = new Terminal({
       cursorBlink: true,
@@ -43,15 +98,39 @@ export function TerminalScreen({
       scrollback: 5000,
       // The terminal takes the page's own colours, which are the dark theme's here.
       theme: {
-        background: getComputedStyle(host.current).backgroundColor,
-        foreground: getComputedStyle(host.current).color,
+        background: getComputedStyle(element).backgroundColor,
+        foreground: getComputedStyle(element).color,
       },
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     terminal.loadAddon(new WebLinksAddon())
-    terminal.open(host.current)
+    terminal.open(element)
     fit.fit()
+    const touchScroll = bindTouchScroll(element, terminal)
+
+    // Preserve the shell input xterm 5 generated for Alt+arrows (xtermjs/xterm.js#5346).
+    const arrows = navigator.platform.startsWith("Mac") ? macAltArrow : altArrow
+    terminal.attachCustomKeyEventHandler((event) => {
+      if (
+        event.type !== "keydown" ||
+        !event.altKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.metaKey ||
+        event.isComposing
+      ) {
+        return true
+      }
+      const data = arrows.get(event.key)
+      if (!data) return true
+
+      event.preventDefault()
+      event.stopPropagation()
+      terminal.input(data)
+
+      return false
+    })
 
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -64,7 +143,7 @@ export function TerminalScreen({
     const typed = terminal.onData((data) => send({ data }))
     const resized = terminal.onResize(({ rows, cols }) => send({ height: rows, width: cols }))
     const observer = new ResizeObserver(() => fit.fit())
-    observer.observe(host.current)
+    observer.observe(element)
 
     async function connect() {
       setStatus({ kind: "connecting" })
@@ -116,6 +195,7 @@ export function TerminalScreen({
       clearTimeout(retry)
       socket?.close()
       observer.disconnect()
+      touchScroll.abort()
       typed.dispose()
       resized.dispose()
       terminal.dispose()
