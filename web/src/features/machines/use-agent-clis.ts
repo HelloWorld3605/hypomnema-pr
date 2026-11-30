@@ -9,9 +9,13 @@ import { chooseAgentCli, retryAgentCli, setAgentCliUpdates } from "@/api/generat
 import type { AgentCli, AgentClis } from "@/api/generated/types.gen"
 
 // useAgentClis reads the fleet's agent CLIs (GET /agent-clis), which only the owner may: another token's page
-// leaves the section out.
+// leaves the section out, and does not ask again while its read is refused.
 export function useAgentClis() {
-  return useQuery({ ...getAgentClisOptions(), retry: false, refetchInterval: 60_000 })
+  return useQuery({
+    ...getAgentClisOptions(),
+    retry: false,
+    refetchInterval: (query) => (query.state.error ? false : 60_000),
+  })
 }
 
 // useAgentCliChange sends one change and keeps the fleet the server answers with.

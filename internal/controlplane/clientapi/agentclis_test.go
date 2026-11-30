@@ -50,13 +50,14 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 	assert.Equal(t, openapi.AgentCLIName("claude"), listed.JSON200.Clis[0].Name)
 	assert.Nil(t, listed.JSON200.Clis[0].Target, "no Claude Code is named while off")
 	assert.Equal(t, "18.18.6", val(listed.JSON200.Clis[2].Target), "omp stays at the pin")
-	assert.Contains(t, listed.JSON200.Clis[2].Downloads,
-		openapi.AgentCLIDownload{System: "linux/amd64", Bytes: 286021808})
+	assert.Empty(t, listed.JSON200.Clis[2].Downloads, "nothing is downloaded while off")
 
 	on, err := owner.SetAgentCLIUpdatesWithResponse(ctx, openapi.AgentCLIUpdates{On: true})
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, on.StatusCode(), string(on.Body))
 	assert.True(t, on.JSON200.On)
+	assert.Contains(t, on.JSON200.Clis[2].Downloads, openapi.AgentCLIDownload{System: "linux/amd64", Bytes: 286021808},
+		"on, a machine without the pin downloads it")
 
 	fixed, err := owner.ChooseAgentCLIWithResponse(ctx, "omp", openapi.AgentCLIChoice{Version: "18.18.6"})
 	require.NoError(t, err)

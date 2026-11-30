@@ -225,7 +225,7 @@ func (s *Service) Tools(ctx context.Context, os, arch string, managed bool) []no
 
 	on, err := q.FleetOn(ctx)
 	if err == nil && on == 0 {
-		return pins
+		return s.withRetries(ctx, q, pins)
 	}
 
 	var targets []store.AgentCLITargetsRow
@@ -262,6 +262,29 @@ func (s *Service) Tools(ctx context.Context, os, arch string, managed bool) []no
 			pin := pins[j]
 			pin.Retry = int(target.Retry)
 			out = append(out, pin)
+		}
+	}
+
+	return out
+}
+
+// withRetries gives a node that keeps its own copies each pin with its CLI's count of retries, also while off: the
+// count a node is told for a release only grows (#1591), and turning updates off names the release a CLI may have
+// been held at with the count it had. A count that cannot be read leaves the pins as they are.
+func (s *Service) withRetries(ctx context.Context, q *store.Queries, pins []nodeproto.Tool) []nodeproto.Tool {
+	rows, err := q.ListAgentCLIs(ctx)
+	if err != nil {
+		s.logger.WarnContext(ctx, "reading the agent CLIs' retries", slog.String("event", "agentclis.read_failed"),
+			slog.String("error", err.Error()))
+
+		return pins
+	}
+
+	out := slices.Clone(pins)
+
+	for i, pin := range out {
+		if j := slices.IndexFunc(rows, func(r store.ListAgentCLIsRow) bool { return r.Name == pin.Name }); j >= 0 {
+			out[i].Retry = int(rows[j].Retry)
 		}
 	}
 
@@ -448,7 +471,13 @@ func (s *Service) Fleet(ctx context.Context) (Fleet, error) {
 		}
 
 		if c.Target == "" {
-			c.Target, c.Downloads = pinOf(name)
+			// The pin: while off nothing is downloaded, as the machines have it already.
+			var pinSizes map[string]int64
+
+			c.Target, pinSizes = pinOf(name)
+			if f.On {
+				c.Downloads = pinSizes
+			}
 		}
 
 		f.CLIs = append(f.CLIs, c)

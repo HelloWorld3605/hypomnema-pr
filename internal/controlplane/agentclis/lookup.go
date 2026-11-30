@@ -37,6 +37,8 @@ var (
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	codexTag  = regexp.MustCompile(`^rust-v(\d+\.\d+\.\d+)$`)
 	ompTag    = regexp.MustCompile(`^v(\d+\.\d+\.\d+)$`)
+	// contentRange is a ranged answer's total for the first byte (Orca's /^bytes 0-0\/(\d+)$/).
+	contentRange = regexp.MustCompile(`^bytes 0-0/(\d+)$`)
 )
 
 // Start looks the CLIs' releases up now and then whenever one is due, an hour after its last lookup, until ctx
@@ -453,26 +455,71 @@ func npmSHA512(integrity string) (string, bool) {
 	return hex.EncodeToString(raw), true
 }
 
-// size is a file's size as its server says to a HEAD request.
+// size is a file's size: the length its server gives a HEAD, else the total a ranged GET of its first byte reports,
+// as npm's registry answers a HEAD without a length (Orca's runtimeDownloadBytes, runtime-download-size.ts:16-35).
+// A size that neither gives fails the lookup.
 func (s *Service) size(ctx context.Context, url string) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	head, err := s.answer(ctx, http.MethodHead, url, nil)
 	if err != nil {
 		return 0, err
+	}
+
+	if head.status != http.StatusOK {
+		return 0, fmt.Errorf("the size of %s: %s answered %d", url, http.MethodHead, head.status)
+	}
+
+	encoding := head.header.Get("Content-Encoding")
+	if head.length > 0 && (encoding == "" || encoding == "identity") {
+		return head.length, nil
+	}
+
+	ranged, err := s.answer(ctx, http.MethodGet, url, map[string]string{
+		"Range": "bytes=0-0", "Accept-Encoding": "identity",
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	m := contentRange.FindStringSubmatch(ranged.header.Get("Content-Range"))
+
+	var total int64
+	if m != nil {
+		total, _ = strconv.ParseInt(m[1], 10, 64)
+	}
+
+	if ranged.status != http.StatusPartialContent || total <= 0 {
+		return 0, fmt.Errorf("the size of %s is not given (status %d)", url, ranged.status)
+	}
+
+	return total, nil
+}
+
+// heading is an answer's status and headers, its body left unread.
+type heading struct {
+	status int
+	header http.Header
+	length int64
+}
+
+// answer sends one request and keeps only its answer's status and headers.
+func (s *Service) answer(ctx context.Context, method, url string, headers map[string]string) (heading, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	if err != nil {
+		return heading{}, err
+	}
+
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return 0, err
+		return heading{}, err
 	}
 
 	_ = resp.Body.Close()
 
-	n, err := strconv.ParseInt(resp.Header.Get("Content-Length"), 10, 64)
-	if resp.StatusCode != http.StatusOK || err != nil || n <= 0 {
-		return 0, fmt.Errorf("the size of %s is not given (status %d)", url, resp.StatusCode)
-	}
-
-	return n, nil
+	return heading{status: resp.StatusCode, header: resp.Header, length: resp.ContentLength}, nil
 }
 
 func (s *Service) getJSON(ctx context.Context, url string, v any) error {

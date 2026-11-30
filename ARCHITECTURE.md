@@ -7273,7 +7273,8 @@ Node (`internal/node`):
   `bin/codex-code-mode-host`, `codex-path/rg` and on Linux `codex-resources/bwrap` required beside `bin/codex`;
   omp's GitHub release `vX.Y.Z` and `SHA256SUMS.txt`; opencode's `@opencode/cli` `latest` on npm and each
   system's `@opencode/cli-<target>` package, its `dist.integrity` SHA-512 as hex and the tarball's size from a
-  HEAD. A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
+  HEAD, else from a ranged GET's `Content-Range` (npm answers a HEAD without a length; Orca's
+  `runtime-download-size.ts`). A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
   with GitHub's own asset digest fails the lookup. A failed or slow lookup keeps the last good release and records
   why (`agent_clis.lookup_error`). Each release found is kept in `agent_cli_releases` with its files by system, and
   this release's own pins of omp and opencode are kept there at start. Nodes are told, at hello and in each
@@ -7281,7 +7282,9 @@ Node (`internal/node`):
   while the fleet's switch (`agent_cli_fleet.enabled`) is off, which it is after the migration, the same for every
   node, so merging or releasing this changes no CLI on a node; once the owner turns it on, a node that keeps its own
   copies is told each CLI's fixed version, else its latest release, else the pin (Claude Code and Codex: nothing,
-  and the node keeps what it has), with `Tool.Retry` the count of a person's retries, which only grows. A version
+  and the node keeps what it has), with `Tool.Retry` the count of a person's retries, which only grows: a node that keeps its own copies
+  is told it with the pins while off too, so turning updates off never lowers it for the release a CLI was held at
+  (#1591). While off, the fleet's view names the pins with no download sizes. A version
   a node that keeps its own copies says it uses (its heartbeat's `tools[].version`) is marked used
   (`agent_cli_releases.passed_at`), and only such a version may be fixed: new Dispatches then go back to it, even
   when older, and lookups do not move it; Automatic follows the latest again. The heartbeat's `wanted`, `tries`
