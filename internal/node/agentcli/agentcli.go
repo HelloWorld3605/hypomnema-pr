@@ -273,11 +273,15 @@ func (m *Manager) Install(ctx context.Context, tool nodeproto.Tool) nodeproto.To
 		}
 	}
 
+	// Waiting for disk is not a try, also when an older node's copy failed its checks and a download would replace
+	// it (review of #1579, P2-2). Taking that copy over needs no room, so it is still tried, and not counted.
 	adopt := m.adoptable(tool, folder)
-	if !adopt {
-		if err := m.room(ctx, dir, tool); err != nil {
-			return st.report(tool, err.Error())
+	if err := m.room(ctx, dir, tool); err != nil {
+		if adopt && m.adopt(ctx, tool, folder) == nil {
+			return m.use(ctx, dir, &st, tool)
 		}
+
+		return st.report(tool, err.Error())
 	}
 
 	// A try is counted on disk before it starts, so a record that cannot be written stops the tries rather than
@@ -301,10 +305,6 @@ func (m *Manager) Install(ctx context.Context, tool nodeproto.Tool) nodeproto.To
 		} else {
 			m.logger().WarnContext(ctx, "an agent CLI an older node installed did not pass the checks",
 				slog.String("cli", tool.Name), slog.String("version", tool.Version), slog.Any("error", err))
-		}
-
-		if err := m.room(ctx, dir, tool); err != nil {
-			return m.failed(ctx, dir, &st, tool, err)
 		}
 	}
 
