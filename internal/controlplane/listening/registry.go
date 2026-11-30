@@ -330,6 +330,12 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 		items := s.inWindow(res, p.Name, b.Name, sq.Label, req, &st.report.dropped)
 		if f := res.Failed; f != nil && len(items) == 0 {
+			if f.resting {
+				skip(f)
+
+				continue
+			}
+
 			// Nothing left beside the failure: it is the stream's, rested as the failure path above rests one, so
 			// a block met after some output still keeps the next search away (review round 4 of PR #1321).
 			until := f.Until

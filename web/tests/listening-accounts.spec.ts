@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import { expect, test, type Page } from "@playwright/test"
 
 import type { Listening, ListeningSource } from "../src/api/generated/types.gen.js"
@@ -42,12 +44,16 @@ const tiktokConsent =
 
 // tiktok is TikTok's card before its consent (issue #1294): its three backends, the account's first.
 function tiktok(): ListeningSource {
+  const sources = JSON.parse(
+    readFileSync(new URL("../src/features/listening/sources.json", import.meta.url), "utf8"),
+  ) as { name: string; adds: string }[]
+  const description = sources.find((source) => source.name === "tiktok")
+  if (!description) throw new Error("TikTok is missing from the source catalog")
+
   return {
     name: "tiktok",
     label: "TikTok",
-    adds:
-      "TikTok videos with their author, date, views, likes, comments and shares, and the top comments of the most " +
-      "watched, searched as your account; without one, the TikTok videos the web search finds, read with yt-dlp.",
+    adds: description.adds,
     on: false,
     group: "could_be_on",
     regressed: false,
@@ -484,6 +490,9 @@ test("TikTok's consent card says its own risks and its sign-in needs msToken", a
 
   const tt = card(page, "TikTok")
   await expect(tt).toContainText("Could be on")
+  await expect(tt).toContainText(
+    "While the account is refused or waiting, only web search cards are available.",
+  )
   await expect(tt.getByRole("list", { name: "TikTok's backends" })).toContainText(
     "TikTok's web API, as your account",
   )
@@ -510,5 +519,7 @@ test("TikTok's consent card says its own risks and its sign-in needs msToken", a
   await paste.getByRole("button", { name: "Check and keep" }).click()
   await expect(paste).toHaveCount(0)
   await expect(tt.getByRole("region", { name: "TikTok's account" })).toContainText("Signed in")
+  await tt.scrollIntoViewIfNeeded()
+  await shot(page, "listening-tiktok-signed-in")
   expect(calls).toContain("PUT /gateway/listening/sources/tiktok/account")
 })

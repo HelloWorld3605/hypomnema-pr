@@ -5502,21 +5502,25 @@ writes no prose (last30days SKILL.md LAW 7).
   kept and marked `is_uploader` (last30days), each comment's address its video's, told apart in the dedupe by its own
   id. One request at a time, 12 s apart and 30 s more after every five
   (trend-opportunity-radar's TikTok pace). An empty body `refused` (TikTok taking the session for a bot), 401 or a
-  landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), kept as
-  `web_api`'s rest before TikTok's turn ends and read inside the turn by every later read and by a sign-in's check,
+  landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), and 402 a
+  spent quota until midnight UTC. A refusal is saved on the account before TikTok's turn ends. The waits are kept
+  as `web_api`'s in-memory rest before the turn ends and read inside the turn by later reads and by sign-in checks,
   so the owner's tab sends nothing meanwhile (no other call's failure shortens or replaces a rest in force after a rate
   limit or a spent quota, any source's, and a TikTok read stopped while it waits for TikTok's turn sent nothing and
   records no rest); a 404, or an answer that is not JSON, has a non-zero `status_code` or no `item_list` (unless its
   `has_more` is 0, TikTok's empty answer), `broken` (a 404 is the endpoint's, so the next backend is still asked); a failure of a comment list after the videos keeps them as
-  a part read. `yt_dlp`, while the account cannot be read: `site:tiktok.com <query>` through the web search, the
+  a part read. `yt_dlp` uses `site:tiktok.com <query>` through the web search, the
   videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
   run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
   pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
   `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
   and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
   `not_found` for that video. The backend continues without resting, and if it reads none it reports the
-  failure and still asks `site_search`. The route rests separately from the account (host `yt-dlp:tiktok.com`),
-  so an account's refusal still leaves it available. `site_search`: the same web search's
+  failure and still asks `site_search`. The route has its own host label (`yt-dlp:tiktok.com`) and checks
+  `Session.Ready` in its probe, at search start and again in TikTok's turn before each video (#1571). It can run
+  with no account or an expired session. A refusal, an active account wait or an unreadable account state skips
+  yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
+  deadline and keeps any videos already read. `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
 - The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:

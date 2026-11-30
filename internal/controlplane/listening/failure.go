@@ -71,9 +71,10 @@ type SourceError struct {
 	Until time.Time
 	// resting: the call was not made, its path resting; the attempt is reported as skipped.
 	resting bool
-	// pathRest: the failure is a path's, already resting on its own (Request.Rest); the backend is not rested for
-	// it, so its other paths serve the next stream.
+	// pathRest: the rest was handled during the call (by Request.Rest for a path, or in TikTok's account turn).
 	pathRest bool
+	// accountMet: the account's stop was handled during its turn. sessionBackend must not apply it again.
+	accountMet bool
 	// transient: a provider behind the backend failed in a way that comes back by itself (a timeout, a rate limit,
 	// a spent quota), whatever the code the failure takes; it is kept up to whether the owner is told (health.go).
 	transient bool
