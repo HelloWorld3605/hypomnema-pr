@@ -167,6 +167,7 @@ func (y *ytDlpFake) Asked() []string {
 
 type tiktokRig struct {
 	svc     *listening.Service
+	cfg     listening.Config
 	vault   *vaultFake
 	browser *browserFake
 	told    *told
@@ -210,7 +211,7 @@ func newTikTokRig(t *testing.T) *tiktokRig {
 		}}, nil
 	}
 
-	rig.svc = listening.New(listening.Config{
+	rig.cfg = listening.Config{
 		Platforms: listening.SignedSources(listening.Endpoints{YtDlp: rig.yt.run}, siteClient),
 		Now:       rig.clock.Now, Sleep: func(ctx context.Context, d time.Duration) error {
 			if rig.sleep != nil {
@@ -220,7 +221,8 @@ func newTikTokRig(t *testing.T) *tiktokRig {
 			return nil
 		}, DB: migrated(t), Tell: rig.told.tell, Browser: tabs,
 		Secrets: rig.vault,
-	})
+	}
+	rig.svc = listening.New(rig.cfg)
 
 	return rig
 }
@@ -421,66 +423,128 @@ func cookieValue(jar []browser.Cookie, name string) string {
 	return ""
 }
 
-func TestTikTokEmptyBodyRefusesTheAccountTellsOnceAndYtDlpServesMeanwhile(t *testing.T) {
-	rig := newTikTokRig(t)
-	rig.signIn(t)
+func TestTikTokRefusalStopsYtDlpUntilTheAccountChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+	}{
+		{"empty body", 200},
+		{"HTTP 403", 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig, urls := tiktokYtDlpSearchRig(t)
+			rig.signIn(t)
 
-	rig.tab.answer = func(string) map[string]any { return map[string]any{"status": 200, "body": "  "} }
+			refuse := func(string) map[string]any { return map[string]any{"status": tc.status, "body": "  "} }
+			rig.tab.answer = refuse
 
-	found := "https://www.tiktok.com/@viewer.one/video/" + tiktokID(start.Add(-72*time.Hour), 7)
-	rig.yt.videos[found] = map[string]any{
-		"id": tiktokID(start.Add(-72*time.Hour), 7), "description": "VETC trừ tiền hai lần", "uploader": "viewer.one",
-		"timestamp": start.Add(-72 * time.Hour).Unix(), "webpage_url": found, "view_count": 4000, "like_count": 80,
-		"comment_count": 12, "repost_count": 3,
+			for _, phase := range []string{"same search", "later search", "after restart"} {
+				t.Run(phase, func(t *testing.T) {
+					if phase == "after restart" {
+						rig.svc = listening.New(rig.cfg)
+					}
+
+					st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+					assert.Equal(t, listening.BackendSiteSearch, st.ServedBy)
+					require.Len(t, st.Tried, 3)
+					assert.Equal(t, string(listening.CodeRefused), st.Tried[0].Result)
+					skippedTikTokYtDlp(t, st.Tried[1], listening.CodeRefused, "")
+					assert.Empty(t, rig.yt.Asked())
+					assert.Len(t, rig.tab.fetched(), 1)
+					assert.Equal(t, listening.AccountRefused, stateOf(t, rig.svc, listening.SourceTikTok).Signed.Account.State)
+					assert.Equal(t, 1, rig.told.Count())
+				})
+			}
+
+			rig.check.answer = refuse
+			require.Error(t, rig.svc.PasteCookies(t.Context(), listening.SourceTikTok,
+				"sessionid=failed; msToken=failed", "failed"))
+			assert.Equal(t, listening.AccountRefused, stateOf(t, rig.svc, listening.SourceTikTok).Signed.Account.State)
+
+			rig.check.answer = nil
+			rig.tab.answer = nil
+			rig.signIn(t)
+			st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+			assert.Equal(t, listening.BackendYtDlp, st.ServedBy)
+			assert.False(t, st.Tried[0].Skipped, "the new account was asked")
+			assert.Equal(t, urls, rig.yt.Asked())
+
+			rig.tab.answer = refuse
+			rig.search(t)
+			require.NoError(t, rig.svc.SignOut(t.Context(), listening.SourceTikTok))
+			st = coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+			assert.Equal(t, listening.BackendYtDlp, st.ServedBy)
+			assert.Equal(t, slices.Concat(urls, urls), rig.yt.Asked())
+			assert.Equal(t, 2, rig.told.Count(), "only the two real account refusals tell the owner")
+		})
 	}
-
-	a := rig.search(t)
-
-	cov := coverageOf(t, a, listening.SourceTikTok)
-	assert.Equal(t, listening.BackendYtDlp, cov.Streams[0].ServedBy, "the next free backend serves meanwhile")
-	assert.Equal(t, string(listening.CodeRefused), cov.Streams[0].Tried[0].Result)
-	require.Len(t, a.Items, 1)
-	assert.Equal(t, found, a.Items[0].URL)
-	assert.InDelta(t, 4000, a.Items[0].Engagement["views"], 0)
-	assert.Equal(t, []string{found}, rig.yt.Asked(), "a video the web search dates outside the window is not read")
-
-	st := stateOf(t, rig.svc, listening.SourceTikTok)
-	assert.Equal(t, listening.AccountRefused, st.Signed.Account.State)
-	require.Equal(t, 1, rig.told.Count())
-
-	asked := len(rig.tab.fetched())
-	_ = rig.search(t)
-	assert.Len(t, rig.tab.fetched(), asked, "a refused account is not asked again until a new sign-in")
-	assert.Equal(t, 1, rig.told.Count(), "the owner is told once")
 }
 
-func TestTikTokRateLimitOnCommentsKeepsTheVideosAsAPartRead(t *testing.T) {
-	rig := newTikTokRig(t)
-	rig.signIn(t)
+func skippedTikTokYtDlp(t *testing.T, a listening.Attempt, code listening.Code, until string) {
+	t.Helper()
 
-	recent := start.Add(-24 * time.Hour)
-	id := tiktokID(recent, 1)
+	assert.Equal(t, listening.BackendYtDlp, a.Backend)
+	assert.True(t, a.Skipped)
+	assert.Equal(t, string(code), a.Result)
+	assert.Contains(t, a.Detail, "account")
+	assert.Equal(t, until, a.Until)
+}
 
-	rig.tab.answer = func(address string) map[string]any {
-		if strings.Contains(address, "/api/comment/list/") {
-			return map[string]any{"status": 429, "retry_after": "120", "body": ""}
+func TestTikTokAccountWaitStopsYtDlpUntilItEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   listening.Code
+		until  time.Time
+	}{
+		{"rate limit", 429, listening.CodeRateLimited, start.Add(2 * time.Minute)},
+		{"spent quota", 402, listening.CodeLimitReached, start.Truncate(24 * time.Hour).Add(24 * time.Hour)},
+	} {
+		for _, endpoint := range []string{"search", "comments"} {
+			t.Run(tc.name+"/"+endpoint, func(t *testing.T) {
+				rig, urls := tiktokYtDlpSearchRig(t)
+				rig.signIn(t)
+
+				recent := start.Add(-24 * time.Hour)
+				rig.tab.answer = func(address string) map[string]any {
+					if endpoint == "search" || strings.Contains(address, "/api/comment/list/") {
+						return map[string]any{"status": tc.status, "retry_after": "120", "body": ""}
+					}
+
+					return tiktokBody(map[string]any{"status_code": 0, "item_list": []any{
+						tiktokVideo(tiktokID(recent, 1), "top.one", "VETC thu phí sai", recent, "100"),
+						tiktokVideo(tiktokID(recent, 2), "two.one", "VETC lần nữa", recent, "50"),
+					}})
+				}
+
+				a := rig.search(t)
+				if endpoint == "comments" {
+					cov := coverageOf(t, a, listening.SourceTikTok)
+					assert.Equal(t, listening.BackendWebAPI, cov.Streams[0].ServedBy)
+					assert.Equal(t, tc.code, cov.Code, "the wait after the videos makes the read partial")
+					assert.Len(t, a.Items, 2)
+					assert.Len(t, rig.tab.fetched(), 2, "no other comment list is asked")
+				} else {
+					st := coverageOf(t, a, listening.SourceTikTok).Streams[0]
+					skippedTikTokYtDlp(t, st.Tried[1], tc.code, tc.until.Format(time.RFC3339))
+				}
+
+				assert.Equal(t, listening.AccountSignedIn, stateOf(t, rig.svc, listening.SourceTikTok).Signed.Account.State)
+				rig.clock.Advance(tc.until.Sub(start) - time.Second)
+				st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+				skippedTikTokYtDlp(t, st.Tried[1], tc.code, tc.until.Format(time.RFC3339))
+				assert.Equal(t, listening.BackendSiteSearch, st.ServedBy)
+				assert.Empty(t, rig.yt.Asked())
+				assert.Zero(t, rig.told.Count())
+
+				rig.clock.Advance(time.Second)
+				rig.tab.answer = nil
+				st = coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+				assert.Equal(t, listening.BackendYtDlp, st.ServedBy)
+				assert.Equal(t, urls, rig.yt.Asked())
+			})
 		}
-
-		return tiktokBody(map[string]any{"status_code": 0, "item_list": []any{
-			tiktokVideo(id, "top.one", "VETC thu phí sai", recent, "100"),
-			tiktokVideo(tiktokID(recent, 2), "two.one", "VETC lần nữa", recent, "50"),
-		}})
 	}
-
-	a := rig.search(t)
-
-	cov := coverageOf(t, a, listening.SourceTikTok)
-	assert.Equal(t, listening.BackendWebAPI, cov.Streams[0].ServedBy)
-	assert.Equal(t, listening.CodeRateLimited, cov.Code, "a rate limit after the videos makes the read partial")
-	assert.Len(t, a.Items, 2)
-	assert.Len(t, rig.tab.fetched(), 2, "no other comment list is asked after the rate limit")
-	assert.Equal(t, listening.AccountSignedIn, stateOf(t, rig.svc, listening.SourceTikTok).Signed.Account.State,
-		"a rate limit is no refusal of the account")
 }
 
 func TestTikTokBarriersAndBrokenAnswersAreNotZeros(t *testing.T) {
@@ -493,7 +557,7 @@ func TestTikTokBarriersAndBrokenAnswersAreNotZeros(t *testing.T) {
 		{name: "sign-in page", land: "https://www.tiktok.com/login?redirect_url=x", code: listening.CodeNeedLogin},
 		{name: "another site", land: "https://example.com/", code: listening.CodeBroken},
 		{name: "401", answer: map[string]any{"status": 401, "body": ""}, code: listening.CodeNeedLogin},
-		{name: "403", answer: map[string]any{"status": 403, "body": "denied"}, code: listening.CodeRefused},
+		{name: "408", answer: map[string]any{"status": 408, "body": ""}, code: listening.CodeTimeout},
 		{name: "not JSON", answer: map[string]any{"status": 200, "body": "<html>"}, code: listening.CodeBroken},
 		{name: "status code", answer: tiktokBody(map[string]any{"status_code": 10201, "status_msg": "x"}),
 			code: listening.CodeBroken},
@@ -505,7 +569,7 @@ func TestTikTokBarriersAndBrokenAnswersAreNotZeros(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rig := newTikTokRig(t)
+			rig, urls := tiktokYtDlpSearchRig(t)
 			rig.signIn(t)
 
 			if c.land != "" {
@@ -518,6 +582,8 @@ func TestTikTokBarriersAndBrokenAnswersAreNotZeros(t *testing.T) {
 			a := rig.search(t)
 			cov := coverageOf(t, a, listening.SourceTikTok)
 			assert.Equal(t, string(c.code), cov.Streams[0].Tried[0].Result)
+			assert.Equal(t, listening.BackendYtDlp, cov.Streams[0].ServedBy)
+			assert.Equal(t, urls, rig.yt.Asked())
 		})
 	}
 }
@@ -649,4 +715,243 @@ func TestTikTokYtDlpVideoFailuresDoNotRestTheRoute(t *testing.T) {
 			assert.Equal(t, slices.Concat(urls, urls), rig.yt.Asked())
 		})
 	}
+}
+
+func TestTikTokAccountGateCoversPinnedAndHealthReads(t *testing.T) {
+	t.Run("refusal", func(t *testing.T) {
+		rig, _ := tiktokYtDlpSearchRig(t)
+		rig.signIn(t)
+		rig.tab.answer = func(string) map[string]any { return map[string]any{"status": 403} }
+		rig.search(t)
+
+		p := tiktokPinned(listening.BackendYtDlp)
+		a, err := rig.svc.Search(t.Context(), p, listening.Caller{Web: rig.web})
+		require.NoError(t, err)
+		skippedTikTokYtDlp(t, coverageOf(t, a, listening.SourceTikTok).Streams[0].Tried[0], listening.CodeRefused, "")
+
+		rig.clock.Advance(listening.Fresh + time.Minute)
+		rig.svc.TestStale(t.Context(), rig.web)
+		assert.Equal(t, rig.clock.Now(), stateOf(t, rig.svc, listening.SourceTikTok).CheckedAt)
+		assert.Empty(t, rig.yt.Asked(), "the daily test skipped yt-dlp")
+
+		require.NoError(t, rig.svc.Test(t.Context(), listening.SourceTikTok, rig.web, true))
+		assert.Empty(t, rig.yt.Asked(), "test again skipped yt-dlp")
+		assert.Len(t, rig.tab.fetched(), 1)
+		assert.Equal(t, 1, rig.told.Count())
+	})
+
+	t.Run("rate limit", func(t *testing.T) {
+		rig, urls := tiktokYtDlpSearchRig(t)
+		rig.signIn(t)
+		throttle := func(string) map[string]any { return map[string]any{"status": 429, "retry_after": "120"} }
+		rig.tab.answer = throttle
+		rig.search(t)
+
+		rig.tab.answer = nil
+		require.NoError(t, rig.svc.Test(t.Context(), listening.SourceTikTok, rig.web, true))
+		assert.Equal(t, urls, rig.yt.Asked(), "clearing the rest allows both backends")
+		assert.Len(t, rig.tab.fetched(), 2)
+
+		rig.tab.answer = throttle
+		require.NoError(t, rig.svc.Test(t.Context(), listening.SourceTikTok, rig.web, true))
+		assert.Equal(t, urls, rig.yt.Asked(), "a fresh 429 stops yt-dlp within test again")
+		assert.Len(t, rig.tab.fetched(), 3)
+		assert.Zero(t, rig.told.Count())
+	})
+}
+
+func tiktokPinned(backend string) listening.Plan {
+	p := plan([]string{listening.SourceTikTok}, "VETC")
+	p.WindowDays = 30
+	p.Backends = map[string]string{listening.SourceTikTok: backend}
+
+	return p
+}
+
+func (r *tiktokRig) wrapSearch(backend string, wrap func(listening.Request) listening.Request) {
+	for _, p := range r.cfg.Platforms {
+		if p.Name != listening.SourceTikTok {
+			continue
+		}
+
+		for i, b := range p.Backends {
+			if b.Name == backend {
+				p.Backends[i].Search = func(ctx context.Context, req listening.Request) (listening.Result, error) {
+					return b.Search(ctx, wrap(req))
+				}
+			}
+		}
+	}
+
+	r.svc = listening.New(r.cfg)
+}
+
+func TestTikTokQueuedYtDlpSeesAccountStopBeforeTheTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   listening.Code
+		until  string
+	}{
+		{"refused", 403, listening.CodeRefused, ""},
+		{"rate limited", 429, listening.CodeRateLimited, start.Add(2 * time.Minute).Format(time.RFC3339)},
+		{"limit reached", 402, listening.CodeLimitReached,
+			start.Truncate(24 * time.Hour).Add(24 * time.Hour).Format(time.RFC3339)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig, _ := tiktokYtDlpSearchRig(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			reading, queued, ytDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			rig.wrapSearch(listening.BackendWebAPI, func(r listening.Request) listening.Request {
+				if r.Session.Verifying() {
+					return r
+				}
+
+				read := r.Read
+				r.Read = func(ctx context.Context, host string, cadence listening.Cadence) (func(), error) {
+					end, err := read(ctx, host, cadence)
+					if err != nil {
+						return nil, err
+					}
+
+					return func() {
+						end()
+						// The queued search gets its turn before the account backend can return its result.
+						select {
+						case <-ytDone:
+						case <-ctx.Done():
+						}
+					}, nil
+				}
+
+				return r
+			})
+			rig.wrapSearch(listening.BackendYtDlp, func(r listening.Request) listening.Request {
+				pace := r.Pace
+				signal := sync.OnceFunc(func() { close(queued) })
+				r.Pace = func(ctx context.Context, host string, gap time.Duration) (func(), error) {
+					signal()
+
+					return pace(ctx, host, gap)
+				}
+
+				return r
+			})
+			rig.signIn(t)
+			rig.tab.answer = func(string) map[string]any {
+				close(reading)
+				select {
+				case <-queued:
+				case <-ctx.Done():
+				}
+
+				return map[string]any{"status": tc.status, "retry_after": "120"}
+			}
+
+			account := make(chan error, 1)
+			go func() {
+				_, err := rig.svc.Search(ctx, tiktokPinned(listening.BackendWebAPI), listening.Caller{Web: rig.web})
+				account <- err
+			}()
+
+			select {
+			case <-reading:
+			case <-ctx.Done():
+				t.Fatal("the account did not get TikTok's turn")
+			}
+
+			a, err := rig.svc.Search(ctx, tiktokPinned(listening.BackendYtDlp), listening.Caller{Web: rig.web})
+			close(ytDone)
+			require.NoError(t, err)
+			require.NoError(t, <-account)
+			require.NoError(t, ctx.Err())
+			skippedTikTokYtDlp(t, coverageOf(t, a, listening.SourceTikTok).Streams[0].Tried[0], tc.code, tc.until)
+			assert.Empty(t, rig.yt.Asked())
+		})
+	}
+}
+
+func TestTikTokYtDlpKeepsTheVideoReadBeforeTheAccountStop(t *testing.T) {
+	for _, filtered := range []bool{false, true} {
+		name := "video in window"
+		if filtered {
+			name = "video filtered out"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			checkTikTokYtDlpPartial(t, filtered)
+		})
+	}
+}
+
+func checkTikTokYtDlpPartial(t *testing.T, filtered bool) {
+	t.Helper()
+
+	rig, urls := tiktokYtDlpSearchRig(t)
+	if filtered {
+		rig.yt.videos[urls[0]]["timestamp"] = start.AddDate(0, -6, 0).Unix()
+	}
+
+	rig.wrapSearch(listening.BackendYtDlp, func(r listening.Request) listening.Request {
+		pace := r.Pace
+		turns := 0
+		r.Pace = func(ctx context.Context, host string, gap time.Duration) (func(), error) {
+			turns++
+			if turns == 2 {
+				_, err := rig.svc.Search(ctx, tiktokPinned(listening.BackendWebAPI), listening.Caller{Web: rig.web})
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			return pace(ctx, host, gap)
+		}
+
+		return r
+	})
+	rig.signIn(t)
+	rig.tab.answer = func(string) map[string]any { return map[string]any{"status": 403} }
+
+	a, err := rig.svc.Search(t.Context(), tiktokPinned(listening.BackendYtDlp), listening.Caller{Web: rig.web})
+	require.NoError(t, err)
+	cov := coverageOf(t, a, listening.SourceTikTok)
+	assert.Equal(t, listening.CodeRefused, cov.Code)
+
+	if filtered {
+		assert.Empty(t, a.Items)
+		skippedTikTokYtDlp(t, cov.Streams[0].Tried[0], listening.CodeRefused, "")
+	} else {
+		assert.Equal(t, listening.StatePartial, cov.State)
+		assert.Contains(t, cov.Streams[0].Tried[0].Detail, "account")
+		require.Len(t, a.Items, 1)
+		assert.Equal(t, urls[0], a.Items[0].URL)
+	}
+
+	assert.Equal(t, urls[:1], rig.yt.Asked())
+	assert.Nil(t, stateOf(t, rig.svc, listening.SourceTikTok).Backends[1].Resting)
+	assert.Equal(t, 1, rig.told.Count())
+}
+
+func TestTikTokYtDlpSkipsWhenAccountStateCannotBeReadAfterProbe(t *testing.T) {
+	rig, _ := tiktokYtDlpSearchRig(t)
+	rig.wrapSearch(listening.BackendYtDlp, func(r listening.Request) listening.Request {
+		// The registry has already probed the backend. Break the account read before Search runs.
+		_, err := rig.cfg.DB.ExecContext(t.Context(), "ALTER TABLE listening_accounts RENAME TO unavailable_accounts")
+		assert.NoError(t, err)
+
+		return r
+	})
+
+	web := func(ctx context.Context, query string, limit int) (websearch.Answer, error) {
+		t.Error("yt-dlp started discovery with unreadable account state")
+
+		return rig.web(ctx, query, limit)
+	}
+	a, err := rig.svc.Search(t.Context(), tiktokPinned(listening.BackendYtDlp), listening.Caller{Web: web})
+	require.NoError(t, err)
+	skippedTikTokYtDlp(t, coverageOf(t, a, listening.SourceTikTok).Streams[0].Tried[0], listening.CodeBroken, "")
+	assert.Empty(t, rig.yt.Asked())
+	assert.Zero(t, rig.told.Count())
 }
