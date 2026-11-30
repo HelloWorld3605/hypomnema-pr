@@ -155,6 +155,9 @@ type Phone interface {
 type Daemon struct {
 	diskWorkers sync.RWMutex
 	maintenance chan struct{}
+	// dryRuns are the requests of `hypomnema-node cleanup --dry-run`, which the maintenance loop of the session
+	// answers between its passes (issue #1472).
+	dryRuns chan chan<- CleanupReport
 	// diskBlocked says the last trim of the caches left the worktree volume below its floor (issue #1017).
 	// diskRecoveries counts the heartbeats that found it at or above the floor again, each of which clears
 	// diskBlocked, so that a trim that began before one does not set it. diskMu guards both, so a heartbeat never
@@ -223,7 +226,8 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 		ephemeral: map[string]nodeproto.Report{}, known: map[string]bool{},
 		starts: map[string]context.CancelFunc{}, stops: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
-		hellos: make(chan struct{}, 1), uploadNow: make(chan struct{}, 1),
+		dryRuns: make(chan chan<- CleanupReport),
+		hellos:  make(chan struct{}, 1), uploadNow: make(chan struct{}, 1),
 	}
 }
 

@@ -52,7 +52,7 @@ import (
 
 var errUsage = errors.New("usage: hypomnema-node install --url URL [--home DIR] [--worktree-root DIR] " +
 	"[--no-start] [--device android] | init --url URL --token-file FILE [--home DIR] " +
-	"[--worktree-root DIR] | check | run | service | version")
+	"[--worktree-root DIR] | check | run | service | cleanup [--dry-run] [--home DIR] | version")
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -159,6 +159,23 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 
 			return err
 		}
+	case "cleanup":
+		// The record of the node's last cleanup pass, or a pass of the running node that removes nothing (issue
+		// #1472).
+		fs := flag.NewFlagSet("cleanup", flag.ContinueOnError)
+		home := fs.String("home", "", "the node's home (default ~/.hypomnema-node)")
+		dryRun := fs.Bool("dry-run", false, "run every check of a pass on the running node and remove nothing")
+
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+			return errUsage
+		}
+
+		dir, err := homeDir(*home)
+		if err != nil {
+			return err
+		}
+
+		return node.Cleanup(ctx, dir, *dryRun, stdout)
 	case "tool":
 		// What the script named after a tool runs for a worker (issue #103): the tool, with a fresh token of an
 		// account the worker's Run was given. The worker's environment says where and with which key.

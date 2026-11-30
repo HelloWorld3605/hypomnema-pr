@@ -28,6 +28,12 @@ type Maintenance struct {
 	CleanWorktree func(ctx context.Context, path string, hasRepo bool, stopped func() bool) error
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
 	TrimCaches func(ctx context.Context, whileIdle func(func())) (blocked bool)
+	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
+	// dry run (issue #1472, section 6).
+	CacheAges func(ctx context.Context) *diskguard.CacheAges
+	// ProcessesUsing says whether a process uses a directory, and whether that could be known; processesUsing
+	// when nil.
+	ProcessesUsing func(dir string) (inUse, known bool)
 }
 
 func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
@@ -42,31 +48,54 @@ func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, ack
 	defer ticker.Stop()
 
 	for ctx.Err() == nil {
-		d.cleanWorktrees(ctx, out, acks)
-		ack, err := d.requestCleanup(ctx, out, acks, nil)
-		if err == nil {
-			var guarded context.Context
-			guarded, err = d.cleanupProtection(ctx, ack)
-			if err == nil {
-				d.cleanTemps(guarded)
-				d.trimCaches(guarded)
-			}
-		}
-		if err != nil {
-			d.cleanupWarning(ctx, d.cfg.WorktreeRoot, err)
-		}
+		d.saveReport(ctx, d.cleanupPass(ctx, out, acks))
 
 		select {
 		case <-ctx.Done():
 			return
+		case reply := <-d.dryRuns:
+			reply <- d.cleanupPass(diskguard.WithDryRun(ctx), out, acks)
 		case <-ticker.C:
 		}
 	}
 }
 
+// cleanupPass is one pass of the node's cleanup, and its record. A dry run runs every check, the control plane's
+// included, and removes nothing (Hermes' `worktree prune --dry-run`, t3code's manual run, Orca's preview; issue
+// #1472, section 7); it trims no cache, since a trim's decisions are what each removal leaves free.
+func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
+) CleanupReport {
+	r := CleanupReport{At: time.Now().UTC(), DryRun: diskguard.DryRun(ctx)}
+	d.cleanWorktrees(ctx, out, acks, &r)
+	ack, err := d.requestCleanup(ctx, out, acks, nil)
+	if err == nil {
+		var guarded context.Context
+		guarded, err = d.cleanupProtection(ctx, ack)
+		if err == nil {
+			d.cleanTemps(guarded, &r)
+			d.cleanConversationTemps(guarded, &r)
+			if r.DryRun {
+				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
+			} else {
+				r.Blocked = d.trimCaches(guarded)
+			}
+		}
+	}
+	if err != nil {
+		d.cleanupWarning(ctx, d.cfg.WorktreeRoot, err)
+		r.notLookedAt(ClassDispatchTemp, "no protections from the control plane")
+		r.notLookedAt(ClassConversationTemp, "no protections from the control plane")
+		r.notLookedAt(ClassGoCache, "no protections from the control plane")
+	}
+	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
+		r.GoCache = d.cfg.Maintenance.CacheAges(ctx)
+	}
+	return r
+}
+
 // trimCaches trims the caches and keeps whether the volume is still below its floor. A recovery a heartbeat saw while
 // the trim ran clears what it says: a later drop is reported blocked only by a trim that ran after it (issue #1017).
-func (d *Daemon) trimCaches(ctx context.Context) {
+func (d *Daemon) trimCaches(ctx context.Context) bool {
 	d.diskMu.Lock()
 	before := d.diskRecoveries
 	d.diskMu.Unlock()
@@ -76,9 +105,12 @@ func (d *Daemon) trimCaches(ctx context.Context) {
 	d.diskMu.Lock()
 	d.diskBlocked = blocked && d.diskRecoveries == before
 	d.diskMu.Unlock()
+	return blocked
 }
 
-func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
+func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
+	r *CleanupReport,
+) {
 	root := d.worktreeScanRoot()
 	if !diskguard.RealDir(root) {
 		return
@@ -96,8 +128,9 @@ func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Messag
 				RunID: run, TaskID: task, Path: filepath.Join(d.cfg.WorktreeRoot, run, task),
 			})
 			if len(batch) == nodeproto.CleanupBatchSize {
-				if err := d.cleanBatch(ctx, out, acks, batch); err != nil {
+				if err := d.cleanBatch(ctx, out, acks, batch, r); err != nil {
 					d.cleanupWarning(ctx, root, err)
+					r.notLookedAt(ClassWorktree, "no answer from the control plane")
 					return
 				}
 				batch = batch[:0]
@@ -106,8 +139,9 @@ func (d *Daemon) cleanWorktrees(ctx context.Context, out chan<- nodeproto.Messag
 	}
 
 	if len(batch) > 0 {
-		if err := d.cleanBatch(ctx, out, acks, batch); err != nil {
+		if err := d.cleanBatch(ctx, out, acks, batch, r); err != nil {
 			d.cleanupWarning(ctx, root, err)
+			r.notLookedAt(ClassWorktree, "no answer from the control plane")
 		}
 	}
 }
@@ -123,7 +157,7 @@ func (d *Daemon) worktreeScanRoot() string {
 }
 
 func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck,
-	paths []nodeproto.WorktreePath,
+	paths []nodeproto.WorktreePath, r *CleanupReport,
 ) error {
 	if len(paths) == 0 {
 		return nil
@@ -135,10 +169,13 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 	if ack.Split {
 		if len(paths) == 1 {
 			d.cleanupWarning(ctx, paths[0].Path, errors.New("the cleanup confirmation exceeds the node message limit"))
+			r.Failed = append(r.Failed, ReportItem{Class: ClassWorktree, ID: worktreeID(paths[0]),
+				Reason: "the cleanup confirmation exceeds the node message limit"})
 			return nil
 		}
 		middle := len(paths) / 2
-		return errors.Join(d.cleanBatch(ctx, out, acks, paths[:middle]), d.cleanBatch(ctx, out, acks, paths[middle:]))
+		return errors.Join(d.cleanBatch(ctx, out, acks, paths[:middle], r),
+			d.cleanBatch(ctx, out, acks, paths[middle:], r))
 	}
 	ctx, err = d.cleanupProtection(ctx, ack)
 	if err != nil {
@@ -150,20 +187,32 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 	if !diskguard.RealDir(root) {
 		return nil
 	}
+	for _, path := range paths {
+		confirmed := slices.ContainsFunc(ack.Worktrees, func(tree nodeproto.CleanupWorktree) bool {
+			return tree.WorktreePath == path && len(tree.Accepted) > 0
+		})
+		if !confirmed {
+			r.kept(ClassWorktree, worktreeID(path), KeepOpenRun)
+		}
+	}
 	for _, tree := range ack.Worktrees {
 		if ctx.Err() != nil || len(tree.Accepted) == 0 || !slices.Contains(paths, tree.WorktreePath) {
 			continue
 		}
+		id := worktreeID(tree.WorktreePath)
 		tree.Path = filepath.Join(root, tree.RunID, tree.TaskID)
 
 		stopped := func() bool {
 			return d.worktreeStopped(ctx, tree)
 		}
 		if !stopped() {
+			r.kept(ClassWorktree, id, KeepInUse)
 			continue
 		}
-		if err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped); err != nil {
-			d.cleanupWarning(ctx, tree.Path, err)
+		_, bytes := diskguard.TreeSize(ctx, tree.Path)
+		err := d.cfg.Maintenance.CleanWorktree(ctx, tree.Path, tree.HasRepo, stopped)
+		d.outcome(ctx, r, ClassWorktree, id, tree.Path, bytes, err)
+		if err != nil || r.DryRun {
 			continue
 		}
 		runDir := filepath.Dir(tree.Path)
@@ -262,23 +311,33 @@ func (d *Daemon) worktreeStopped(ctx context.Context, tree nodeproto.CleanupWork
 	return ctx.Err() == nil
 }
 
-func (d *Daemon) cleanTemps(ctx context.Context) {
+func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
 	held, err := d.db.List(ctx)
 	if err != nil {
 		d.cleanupWarning(ctx, d.cfg.Maintenance.ShimRoot, err)
+		r.notLookedAt(ClassDispatchTemp, "the node's state could not be read")
 		return
 	}
 	for _, id := range listedDirs(d.cfg.Maintenance.ShimRoot, "dsp") {
 		if ctx.Err() != nil {
 			return
 		}
-		if slices.ContainsFunc(held, func(h statedb.Dispatch) bool { return h.ID == id && h.State != statedb.StateEnded }) {
+		path := filepath.Join(d.cfg.Maintenance.ShimRoot, id, "tmp")
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err := d.cfg.Maintenance.CleanTemp(ctx, id); err != nil {
-			d.cleanupWarning(ctx, id, err)
+		if slices.ContainsFunc(held, func(h statedb.Dispatch) bool { return h.ID == id && h.State != statedb.StateEnded }) {
+			r.kept(ClassDispatchTemp, id, KeepInUse)
+			continue
 		}
+		_, bytes := diskguard.TreeSize(ctx, path)
+		d.outcome(ctx, r, ClassDispatchTemp, id, path, bytes, d.cfg.Maintenance.CleanTemp(ctx, id))
 	}
+}
+
+// worktreeID is a worktree's ids, <run>/<task>, as the record names it.
+func worktreeID(path nodeproto.WorktreePath) string {
+	return path.RunID + "/" + path.TaskID
 }
 
 func (d *Daemon) whileIdle(ctx context.Context, prune func()) {

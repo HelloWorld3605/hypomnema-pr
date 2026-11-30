@@ -7474,7 +7474,10 @@ Node (`internal/node`):
   local Dispatches and shim process groups and skips the shim requirement for a recorded disk decline before
   launch. It removes files relative to pinned directory handles, checking their identities against the protected
   set during traversal so the node home, `repos/` or `run/` renamed into the deletion tree is kept. It neither follows symlinks nor
-  crosses mounts, and removes the Run directory only if empty. Git cleanup keeps checkouts with tracked changes,
+  crosses mounts, and removes the Run directory only if empty. A directory it opened and identified that lacks its
+  owner's write bit, as a Go module cache's do, gets it on that handle (`fchmod`) before its entries go, as Go's own
+  `RemoveAll` does (`cmd/go/internal/modfetch/fetch.go:527-541`); before `git worktree remove`, which unlinks
+  without doing so, the same walk makes the checkout's directories writable and removes nothing (issue #1472). Git cleanup keeps checkouts with tracked changes,
   untracked files, or hidden index entries; ignored files do not prevent removal.
   `git worktree remove` runs without force in a filesystem sandbox (Linux Landlock or macOS
   `sandbox-exec`); if confinement is unavailable, the checkout is kept. Cleanup holds the worktree path's lock, and
@@ -7502,7 +7505,7 @@ Node (`internal/node`):
   until those children exit. The shim socket uses the configured home
   path so a short symlink alias remains usable even when the resolved path is too long for Unix sockets. Disk
   maintenance never removes state or its sidecars, accounts, shim records and journals,
-  Conversations, Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
+  Conversations (but for the folder below), Transcripts, Git mirrors and branches, the binary and configuration, or system logs.
 - Below the trim threshold, with protected paths confirmed, the node trims standard Go build cache entries, and
   golangci-lint's, which keeps Go's layout and trim rule, on the affected mount, each only at its tool's default
   place for the worker's user: `os.UserCacheDir()/go-build` (`cmd/go/internal/cache/default.go:80-88`) and
@@ -7545,6 +7548,22 @@ Node (`internal/node`):
   (`util/workqueue/queue.go:210-221,243-264,306-319`). The policy does not
   protect free space on a separate cache or temp volume.
 - The node does not sweep shared `/tmp` or `os.TempDir()`. Dispatch cleanup is limited to its own temporary directory.
+- Each pass also removes a Conversation's regenerable folder, `conversations/<conversation>/codex/.tmp` (Codex's
+  plugins copy, unused since workers run with `features.plugins=false`), only when no Dispatch of the node's state
+  that has not ended names the Conversation and no process names its directory in its command line or environment
+  or has its working directory or an open file there (Linux `/proc`; elsewhere it is kept); both are checked again
+  right before the removal. The rest of a Conversation, its CLI's sessions and databases, stays (issue #1472).
+- Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
+  `conversation-temp`, `go-cache`), what it removed (count and bytes), what it kept and why (`in-use`,
+  `open-run`, `dirty`, the words of Hermes' `keep-*`, `hermes_cli/worktree_sweep.py:213,290`), what failed and
+  what it did not look at, by ids, never file names. A failed folder is also logged once a pass
+  (`node.cleanup_failed`, with the operation and the system's error). When the pass leaves the volume below its
+  floor, the record also gives the Go and golangci-lint caches' bytes by age of last use (under 1 h, 1 to 3 h, 3 h
+  to 5 days, over 5 days). `hypomnema-node cleanup` prints the last record; `hypomnema-node cleanup --dry-run`
+  asks the running node, over `cleanup.sock` in its configured home (mode 0600), for a pass between its passes
+  that runs every check, the control plane's included, removes nothing and changes no mode, trims no cache, and gives
+  its record with the caches by age (Hermes' `worktree prune --dry-run`, t3code's manual run); it needs the
+  node to be connected. The record is not shown on the Machines page.
 
 ### Workers' memory ceiling (issue #1313)
 

@@ -1,0 +1,175 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+)
+
+// The classes of what a cleanup pass looks at, and the reasons it keeps one. The reasons are Hermes' keep-* words
+// (hermes_cli/worktree_sweep.py:213,290; issue #1472, section 7).
+const (
+	ClassDispatchTemp     = "dispatch-temp"
+	ClassWorktree         = "worktree"
+	ClassConversationTemp = "conversation-temp"
+	ClassGoCache          = "go-cache"
+
+	KeepInUse   = "in-use"
+	KeepOpenRun = "open-run"
+	KeepDirty   = "dirty"
+)
+
+// ReportFile is the record of the last real pass, in the node's home.
+const ReportFile = "cleanup-report.json"
+
+// CleanupReport is the record of one cleanup pass: what it removed (or, in a dry run, would remove), what it kept
+// and why, what failed and what it did not look at. Paths are given as classes and ids, never file names.
+type CleanupReport struct {
+	At     time.Time `json:"at"`
+	DryRun bool      `json:"dry_run,omitempty"`
+	// Error says why a requested dry run did not run.
+	Error       string         `json:"error,omitempty"`
+	Removed     []RemovedClass `json:"removed"`
+	Kept        []ReportItem   `json:"kept"`
+	Failed      []ReportItem   `json:"failed"`
+	NotLookedAt []ReportItem   `json:"not_looked_at"`
+	// Blocked says the volume was still below its floor after the pass; GoCache is then the build caches by age.
+	Blocked bool                 `json:"blocked,omitempty"`
+	GoCache *diskguard.CacheAges `json:"go_cache_by_age,omitempty"`
+}
+
+type RemovedClass struct {
+	Class string `json:"class"`
+	Count int    `json:"count"`
+	Bytes int64  `json:"bytes"`
+}
+
+// ReportItem is one folder of a class, by its ids, with the reason it was kept, failed or not looked at.
+type ReportItem struct {
+	Class  string `json:"class"`
+	ID     string `json:"id,omitempty"`
+	Reason string `json:"reason"`
+}
+
+func (r *CleanupReport) removed(class string, bytes int64) {
+	index := slices.IndexFunc(r.Removed, func(c RemovedClass) bool { return c.Class == class })
+	if index < 0 {
+		r.Removed = append(r.Removed, RemovedClass{Class: class})
+		index = len(r.Removed) - 1
+	}
+	r.Removed[index].Count++
+	r.Removed[index].Bytes += bytes
+}
+
+func (r *CleanupReport) kept(class, id, reason string) {
+	r.Kept = append(r.Kept, ReportItem{Class: class, ID: id, Reason: reason})
+}
+
+func (r *CleanupReport) notLookedAt(class, reason string) {
+	r.NotLookedAt = append(r.NotLookedAt, ReportItem{Class: class, Reason: reason})
+}
+
+// outcome records what removing one folder came to; a failure is also logged, one line a folder, with the reason
+// and no file names, so a folder that stays is not silent (issue #1472, section 5).
+func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path string, bytes int64, err error) {
+	switch {
+	case err == nil:
+		r.removed(class, bytes)
+	case ctx.Err() != nil:
+	case errors.Is(err, diskguard.ErrInUse):
+		r.kept(class, id, KeepInUse)
+	case errors.Is(err, diskguard.ErrDirty):
+		r.kept(class, id, KeepDirty)
+	default:
+		reason := diskguard.FailureReason(err)
+		r.Failed = append(r.Failed, ReportItem{Class: class, ID: id, Reason: reason})
+		d.logger.WarnContext(ctx, "could not remove a managed directory", slog.String("event", "node.cleanup_failed"),
+			slog.String("class", class), slog.String("path", path), slog.String("reason", reason),
+			slog.Bool("dry_run", r.DryRun))
+	}
+}
+
+// saveReport keeps the record of a real pass where `hypomnema-node cleanup` reads it, and says it in the log.
+func (d *Daemon) saveReport(ctx context.Context, r CleanupReport) {
+	attrs := []any{slog.String("event", "node.cleanup_report"), slog.Bool("dry_run", r.DryRun),
+		slog.Int("kept", len(r.Kept)), slog.Int("failed", len(r.Failed))}
+	for _, c := range r.Removed {
+		attrs = append(attrs, slog.Group(c.Class, slog.Int("count", c.Count), slog.Int64("bytes", c.Bytes)))
+	}
+	if r.GoCache != nil {
+		attrs = append(attrs, slog.Any("go_cache_by_age", *r.GoCache))
+	}
+	d.logger.InfoContext(ctx, "cleanup pass", attrs...)
+	if r.DryRun || d.cfg.Maintenance.NodeHome == "" {
+		return
+	}
+	if err := writeReport(d.cfg.Maintenance.NodeHome, r); err != nil {
+		d.logger.WarnContext(ctx, "could not save the cleanup record", slog.Any("error", err))
+	}
+}
+
+func writeReport(home string, r CleanupReport) error {
+	raw, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(home, "."+ReportFile+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck // gone after the rename
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(home, ReportFile))
+}
+
+// ReadReport is the record of the node's last real pass.
+func ReadReport(home string) (CleanupReport, error) {
+	raw, err := os.ReadFile(filepath.Join(home, ReportFile)) //nolint:gosec // the node's own record
+	if err != nil {
+		return CleanupReport{}, err
+	}
+	var r CleanupReport
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return CleanupReport{}, fmt.Errorf("reading the cleanup record: %w", err)
+	}
+	return r, nil
+}
+
+var errNotConnected = errors.New(
+	"the node is not connected to the control plane, which says which worktrees' Runs ended")
+
+// DryRunCleanup asks the session's maintenance loop for a pass that runs every check and removes nothing. It needs
+// a connected session, since only the control plane says which worktrees' Runs ended.
+func (d *Daemon) DryRunCleanup(ctx context.Context) (CleanupReport, error) {
+	if len(d.maintenance) == 0 {
+		return CleanupReport{}, errNotConnected
+	}
+	reply := make(chan CleanupReport, 1)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	select {
+	case d.dryRuns <- reply:
+	case <-ctx.Done():
+		return CleanupReport{}, errors.New("the node's cleanup is busy; try again")
+	}
+	select {
+	case r := <-reply:
+		return r, nil
+	case <-ctx.Done():
+		return CleanupReport{}, errors.New("the dry run did not finish in time")
+	}
+}

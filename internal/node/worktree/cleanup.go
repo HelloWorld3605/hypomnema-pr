@@ -86,13 +86,13 @@ func (m Maker) clean(
 		return err
 	}
 	if !stopped() {
-		return nil
+		return diskguard.ErrInUse
 	}
 	if err := cleanStatus(ctx, gitPath, path); err != nil {
 		return err
 	}
 	if !stopped() {
-		return nil
+		return diskguard.ErrInUse
 	}
 	if err := diskguard.CheckTree(ctx, path); err != nil {
 		return err
@@ -115,6 +115,14 @@ func (m Maker) clean(
 		if err != nil || pathErr != nil || !diskguard.RealDir(dir) || !os.SameFile(opened, current) {
 			return fmt.Errorf("the cleanup directory changed: %s", dir)
 		}
+	}
+	if diskguard.DryRun(ctx) {
+		return nil
+	}
+	// Git unlinks without making a read-only directory writable, so an ignored Go module cache would stop it half
+	// way, after the .git file went (issue #1472).
+	if err := diskguard.MakeTreeWritable(ctx, path, m.Root, allowed); err != nil {
+		return err
 	}
 	lock, err := m.lockMirror(ctx, mirror)
 	if err != nil {
@@ -143,7 +151,7 @@ func cleanStatus(ctx context.Context, gitPath, path string) error {
 	}
 	for entry := range strings.SplitSeq(string(flags), "\x00") {
 		if entry != "" && entry[0] != 'H' {
-			return errors.New("worktree has index flags or entries that can hide tracked changes")
+			return fmt.Errorf("%w: index flags or entries that can hide tracked changes", diskguard.ErrDirty)
 		}
 	}
 	args := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.ignoreStat=false",
@@ -154,7 +162,7 @@ func cleanStatus(ctx context.Context, gitPath, path string) error {
 		return err
 	}
 	if len(status) != 0 {
-		return errors.New("worktree contains tracked or untracked changes")
+		return fmt.Errorf("%w: tracked or untracked changes", diskguard.ErrDirty)
 	}
 	return nil
 }

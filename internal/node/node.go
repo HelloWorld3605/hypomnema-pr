@@ -335,6 +335,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			NodeHome: home, Binary: exe,
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.Stopped,
 			CleanTemp: all.supervisor.CleanTemp, CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
+			CacheAges: caches.Ages,
 		},
 		Reach:       ReachHost,
 		InstallTool: agenttool.ToolInstaller{Home: home}.Install,
@@ -359,6 +360,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	transcripts.Send = d.SendItems
 
 	go transcripts.Forward(ctx)
+	go serveCleanup(ctx, cleanupSocket(socketHome), d, logger)
 
 	// The node updates itself only where ending is a restart: under systemd, which sets INVOCATION_ID.
 	updater := Updater{Exe: exe, Version: platform.Version}
