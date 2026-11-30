@@ -74,9 +74,11 @@ func TestBotFallsBackAfterConnectionRefused(t *testing.T) {
 func TestBotFallsBackAfterResponseHeaderTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Both models share the fake server. Only primary withholds its headers.
+		release := make(chan struct{})
+		defer close(release)
 		upstream, network := pipeProvider(t, func(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(r.Header.Get("Authorization"), "vault:p1") {
-				<-r.Context().Done()
+				<-release
 				return
 			}
 			plain(http.StatusOK, answer)(w, r)
@@ -117,7 +119,12 @@ func TestBotDoesNotChangeModelAfterClientCancels(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	primary, reached := provider(t, func(http.ResponseWriter, *http.Request) { cancel() })
+	release := make(chan struct{})
+	defer close(release)
+	primary, reached := provider(t, func(http.ResponseWriter, *http.Request) {
+		cancel()
+		<-release
+	})
 	backup, unused := provider(t, plain(http.StatusOK, answer))
 	g, key := botTransportGateway(t, primaryTarget, []string{backupTarget}, primary, backup)
 
