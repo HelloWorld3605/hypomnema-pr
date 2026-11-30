@@ -56,7 +56,7 @@ func TestAFolderTheNodeHoldsIsNotInUseWhileItStartsAProcess(t *testing.T) {
 
 	done := make(chan struct{})
 	forkingProcess(t, done)
-	inUse, known := processesUsing(conversation)
+	inUse, known := ProcessesUsing(conversation)
 	close(done)
 
 	assert.True(t, known)

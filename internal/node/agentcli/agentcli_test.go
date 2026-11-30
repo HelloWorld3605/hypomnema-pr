@@ -31,7 +31,7 @@ import (
 // initialize. No account and no model is used.
 
 // secret is what a fake CLI prints on its standard error: a failure's reason must never carry it.
-const secret = "sk-hypomnema-test-secret"
+const secret = "sk-hypomnema-test-secret" //nolint:gosec // a marker the test looks for, not a credential
 
 // cliMode is how a fake CLI behaves.
 type cliMode string
@@ -53,6 +53,7 @@ func script(name, version string, mode cliMode) []byte {
 	versionPart := fmt.Sprintf("echo %q", answer)
 
 	switch mode {
+	case good, refuses:
 	case wrongVersion:
 		versionPart = `echo "9.9.9"`
 	case noVersion:
@@ -273,7 +274,7 @@ func folder(home, name, version string) string { return filepath.Join(home, "too
 func startWorker(t *testing.T, path string) *exec.Cmd {
 	t.Helper()
 
-	cmd := exec.Command(path, "work")
+	cmd := exec.CommandContext(t.Context(), path, "work")
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
@@ -471,10 +472,12 @@ func TestACrashDuringAnInstallLeavesTheOldVersion(t *testing.T) {
 
 	leftover := filepath.Join(w.home, "tools", "codex", ".download-crashed", "release", "bin")
 	require.NoError(t, os.MkdirAll(leftover, 0o700))
+	//nolint:gosec // a command
 	require.NoError(t, os.WriteFile(filepath.Join(leftover, "codex"), script("codex", "2.0.0", good), 0o700))
 
 	half := filepath.Join(folder(w.home, "codex", "2.0.0"), "bin")
 	require.NoError(t, os.MkdirAll(half, 0o700))
+	//nolint:gosec // a command
 	require.NoError(t, os.WriteFile(filepath.Join(half, "codex"), script("codex", "2.0.0", good), 0o700))
 
 	got, _ := Current(w.home, "codex")
@@ -627,9 +630,40 @@ func TestAnOlderNodesCopyIsTakenOver(t *testing.T) {
 	tool := publish(t, w.srv, "omp", "18.18.6", good)
 	legacy := filepath.Join(folder(w.home, "omp", "18.18.6"), "omp")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
-	require.NoError(t, os.WriteFile(legacy, script("omp", "18.18.6", good), 0o700))
+	require.NoError(t, os.WriteFile(legacy, script("omp", "18.18.6", good), 0o700)) //nolint:gosec // a command
 
 	assert.Equal(t, nodeproto.ToolState{Name: "omp", Version: "18.18.6"}, w.manager().Install(t.Context(), tool))
 	assert.Equal(t, legacy, w.current("omp"))
 	assert.Zero(t, w.srv.count(strings.TrimPrefix(tool.URL, w.srv.URL)))
+}
+
+// An older node's opencode was unpacked from npm's archive, so its command cannot be checked against the release's
+// checksum: it is fetched again and published in its place, while a worker that runs the old file keeps it, moved
+// aside until nothing uses it (Orca repairs a copy without member hashes the same way).
+func TestAnOlderNodesUnpackedCopyIsFetchedAgain(t *testing.T) {
+	linuxOnly(t)
+
+	w := newWorld(t)
+	m := w.manager()
+
+	tool := publish(t, w.srv, "opencode", "2.2.7", good)
+	legacy := filepath.Join(folder(w.home, "opencode", "2.2.7"), "opencode")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+	require.NoError(t, os.WriteFile(legacy, script("opencode", "2.2.7", good), 0o700)) //nolint:gosec // a command
+
+	worker := startWorker(t, legacy)
+
+	assert.Equal(t, nodeproto.ToolState{Name: "opencode", Version: "2.2.7"}, m.Install(t.Context(), tool))
+	assert.Equal(t, 1, w.srv.count(strings.TrimPrefix(tool.URL, w.srv.URL)))
+	assert.Equal(t, legacy, w.current("opencode"), "the same path, now a checked copy")
+
+	aside, err := filepath.Glob(filepath.Join(w.home, "tools", "opencode", replacedPrefix+"*", "2.2.7", "opencode"))
+	require.NoError(t, err)
+	require.Len(t, aside, 1, "the running worker's file is kept aside")
+
+	require.NoError(t, worker.Process.Kill())
+	_ = worker.Wait()
+	m.Clean(t.Context(), "opencode")
+
+	assert.NoFileExists(t, aside[0], "and removed once nothing uses it")
 }

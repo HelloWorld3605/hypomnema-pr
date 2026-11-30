@@ -197,6 +197,9 @@ type RuntimeInfo struct {
 	Runtime string `json:"runtime"`
 	Path    string `json:"path"`
 	Version string `json:"version"`
+	// Managed says the CLI is a copy the node installed and keeps (issue
+	// #919), not one a person installed.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // SystemInfo is the machine the node runs on. A zero field was not found.
@@ -268,17 +271,44 @@ type Tool struct {
 	// SHA256 is the checksum of that file, in hex. A file that does not match
 	// is not unpacked.
 	SHA256 string `json:"sha256"`
+	// SHA512 is the file's SHA-512 in hex, given in place of SHA256 for a
+	// release whose publisher gives only that: npm's dist.integrity (issue
+	// #919; Orca's archiveSha512). Only a node that says ManagedCLIs knows it.
+	SHA512 string `json:"sha512,omitempty"`
 	// Binary is the path of the command inside the file.
 	Binary string `json:"binary"`
+	// Size is the release file's size in bytes, when its publisher gives it:
+	// a download is bounded by it, and the node starts one only with room
+	// for it above its disk floor (issue #919, Orca's archiveBytes).
+	Size int64 `json:"size,omitempty"`
+	// Whole says the .tar.gz is unpacked whole as the version's folder, with
+	// Binary the command's path in it and Requires the other files that must
+	// be there: Codex's package, whose command finds its helpers beside it
+	// (issue #919; Orca's codex-managed-runtime.ts). Only a node that says
+	// ManagedCLIs knows it.
+	Whole    bool     `json:"whole,omitempty"`
+	Requires []string `json:"requires,omitempty"`
+	// Retry is raised when a person asks to try an agent CLI's release again:
+	// a node that gave up on the release tries it anew (issue #919).
+	Retry int `json:"retry,omitempty"`
 }
 
 // ToolState is what a node has of one Tool.
 type ToolState struct {
 	Name string `json:"name"`
-	// Version is the version installed; empty when the install failed.
+	// Version is the version installed; empty when the install failed. For an
+	// agent CLI the node keeps a copy of (issue #919) it is the version new
+	// Dispatches use, which an install that failed leaves as it was.
 	Version string `json:"version,omitempty"`
 	// Error says why the install failed.
 	Error string `json:"error,omitempty"`
+	// Wanted is the agent CLI's version the control plane named when the node
+	// uses another, with Error saying why (issue #919).
+	Wanted string `json:"wanted,omitempty"`
+	// Tries is how often the node tried to install Wanted, at most three;
+	// RetryAt is when it tries again, zero when it will not by itself.
+	Tries   int       `json:"tries,omitempty"`
+	RetryAt time.Time `json:"retry_at,omitzero"`
 }
 
 // Claim is a Dispatch the node still holds when it connects.
@@ -289,8 +319,13 @@ type Claim struct {
 
 // HelloRequest is the node's registration, sent at every connect.
 type HelloRequest struct {
-	TaskBranches  bool          `json:"task_branches,omitempty"`
-	DiskPolicy    bool          `json:"disk_policy,omitempty"`
+	TaskBranches bool `json:"task_branches,omitempty"`
+	DiskPolicy   bool `json:"disk_policy,omitempty"`
+	// ManagedCLIs says the node keeps its own copies of the agent CLIs (issue
+	// #919): it installs Claude Code and Codex too, a Tool's SHA512, Whole and
+	// Retry, and keeps the version that works when an install fails. An older
+	// node is not told to install them.
+	ManagedCLIs   bool          `json:"managed_clis,omitempty"`
 	InstanceID    string        `json:"instance_id"`
 	DaemonVersion string        `json:"daemon_version"`
 	WorktreeRoot  string        `json:"worktree_root"`

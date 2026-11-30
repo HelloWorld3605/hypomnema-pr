@@ -27,6 +27,7 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 	home := t.TempDir()
 
 	bin := t.TempDir()
+	//nolint:gosec // a command
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), fakeClaude("2.1.300"), 0o700))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 

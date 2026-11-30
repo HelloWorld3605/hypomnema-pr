@@ -127,8 +127,9 @@ type Config struct {
 	Phone Phone
 	// WatchPhone opens a view of that phone's screen for the owner (issue #417, step 3); nil: none.
 	WatchPhone func(ctx context.Context) PhoneView
-	// InstallTool has a tool the control plane named on this machine; nil: the node installs none.
-	InstallTool func(ctx context.Context, tool nodeproto.Tool) error
+	// InstallTool has a tool the control plane named on this machine and says what the node has of it; nil: the node
+	// installs none. A node that installs tools keeps its own copies of the agent CLIs too (issue #919).
+	InstallTool func(ctx context.Context, tool nodeproto.Tool) nodeproto.ToolState
 	// FindRuntimes finds the agent CLIs again once the tools installed changed, since the control plane has the
 	// node install some (issue #107); nil: Runtimes stay as found at start.
 	FindRuntimes func(ctx context.Context, tools []nodeproto.ToolState) []nodeproto.RuntimeInfo
@@ -381,7 +382,7 @@ func (d *Daemon) Hello(ctx context.Context) (string, error) {
 func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []string) (nodeproto.HelloResponse, error) {
 	body, err := json.Marshal(nodeproto.HelloRequest{
 		Held: held, ListsHeld: held != nil,
-		DiskPolicy: d.cfg.Disk != nil, TaskBranches: true,
+		DiskPolicy: d.cfg.Disk != nil, TaskBranches: true, ManagedCLIs: d.cfg.InstallTool != nil,
 		InstanceID: d.instance, DaemonVersion: d.cfg.Version, WorktreeRoot: d.cfg.WorktreeRoot,
 		Runtimes: d.currentRuntimes(), System: d.cfg.System, Claims: claims, Terminal: d.cfg.Terminal != nil,
 		Device: d.cfg.Device, KVM: d.cfg.KVM != nil && d.cfg.KVM(), DeviceState: d.phoneState(),
