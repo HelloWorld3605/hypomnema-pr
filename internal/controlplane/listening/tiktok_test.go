@@ -732,7 +732,7 @@ func TestTikTokYtDlpChallengeLeavesTheAccountAlone(t *testing.T) {
 	assert.Zero(t, rig.told.Count())
 }
 
-// Only the five full messages of yt-dlp's challenge code are a refusal: a page yt-dlp did not recognise, universal
+// Only the five full messages of yt-dlp's challenge code are a refusal: a page yt-dlp did not recognize, universal
 // data missing after the page, or another error that only names a challenge stays broken (issue #1583).
 func TestTikTokYtDlpOtherPageFailuresStayBroken(t *testing.T) {
 	for _, message := range []string{

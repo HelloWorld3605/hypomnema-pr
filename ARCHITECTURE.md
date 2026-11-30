@@ -5518,7 +5518,11 @@ writes no prose (last30days SKILL.md LAW 7).
   videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
   run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
   pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
-  `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
+  `yt_dlp` for six hours. So is TikTok's JavaScript challenge that yt-dlp could not pass: only yt-dlp's five full
+  messages for it (`Unable to solve JS challenge`, `Unable to extract challenge data`, `… challenge expected digest`,
+  `… challenge base hash`, `… challenge cookie name`), only for TikTok, and without changing the signed-in account
+  (#1583); "Unexpected response from webpage request" and "Unable to extract universal data for rehydration" stay
+  `broken`. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
   and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
   `not_found` for that video. The backend continues without resting, and if it reads none it reports the
   failure and still asks `site_search`. The route has its own host label (`yt-dlp:tiktok.com`) and checks
