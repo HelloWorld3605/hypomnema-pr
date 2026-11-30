@@ -1009,13 +1009,13 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64
 
 const nodesWithRecentExpiriesOfTasks = `-- name: NodesWithRecentExpiriesOfTasks :many
 SELECT DISTINCT task_id, node_id FROM dispatches
-WHERE task_id IN (/*SLICE:task_ids*/?) AND status = 'expired' AND declined_low_disk = 0
-  AND settled_at >= CAST(?2 AS INTEGER)
+WHERE settled_at >= CAST(?1 AS INTEGER) AND task_id IN (/*SLICE:task_ids*/?) AND status = 'expired'
+  AND declined_low_disk = 0
 `
 
 type NodesWithRecentExpiriesOfTasksParams struct {
-	TaskIds []string
 	Since   int64
+	TaskIds []string
 }
 
 type NodesWithRecentExpiriesOfTasksRow struct {
@@ -1023,10 +1023,13 @@ type NodesWithRecentExpiriesOfTasksRow struct {
 	NodeID string
 }
 
-// The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586).
+// The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586). @since comes
+// before the slice: sqlc numbers a parameter after a slice by its place in the query, which the slice's own
+// parameters take, so a later @since would be bound to the second Task's id (as ListKeysThatUsedAccounts orders them).
 func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesWithRecentExpiriesOfTasksParams) ([]NodesWithRecentExpiriesOfTasksRow, error) {
 	query := nodesWithRecentExpiriesOfTasks
 	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
 	if len(arg.TaskIds) > 0 {
 		for _, v := range arg.TaskIds {
 			queryParams = append(queryParams, v)
@@ -1035,7 +1038,6 @@ func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesW
 	} else {
 		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
 	}
-	queryParams = append(queryParams, arg.Since)
 	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err

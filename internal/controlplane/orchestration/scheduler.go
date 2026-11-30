@@ -736,7 +736,7 @@ func or(a, b string) string {
 // heldByRateLimit reports whether a Task's not_before, set when its last Dispatch was rate limited, still holds it,
 // and whether that wait is stale: the gateway serves its model, and an account of the model's runtime became able to
 // serve since (placement.freedSince), with no Dispatch of the model asking yet (issue #1424). A back-off after another
-// failure is not one: the Task is not listed while it waits (ListSchedulableTaskIDs).
+// failure is not one: the Task is not listed while it waits (ListSchedulableTasks).
 func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
 ) (held, stale bool, err error) {
 	if !task.NotBefore.Valid || task.NotBefore.Int64 <= p.now {
