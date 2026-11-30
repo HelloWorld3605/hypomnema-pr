@@ -315,6 +315,9 @@ func (g *gitIdentities) read(ctx context.Context, svc *orchestration.Service, co
 		return
 	}
 
+	// Reproduce issue #1477 by delaying persistence after the offer is released.
+	time.Sleep(time.Second)
+
 	if err := svc.SetConnectionGitIdentity(ctx, conn.Integration, conn.Label, versionID, id.Name, id.Email); err != nil {
 		g.logger.WarnContext(ctx, "keeping the account of a git host's token", slog.String("connection", name),
 			slog.String("error", err.Error()))
