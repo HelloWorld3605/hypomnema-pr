@@ -168,7 +168,8 @@ test("the terminal fits the shell, opens links and copies from scrollback", asyn
     await touch.detach()
   } else {
     await page.mouse.move(linkBox.x + 15, linkBox.y + 6)
-    await page.mouse.wheel(0, -500)
+    // Chromium sends discrete wheel notches; xterm 6 scrolls a fixed distance per notch.
+    for (let notch = 0; notch < 4; notch++) await page.mouse.wheel(0, -120)
   }
 
   const firstLine = screenText(page).getByText("scrollback", { exact: true })
