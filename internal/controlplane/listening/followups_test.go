@@ -120,3 +120,73 @@ func TestAppStoreXHTMLIsNotAnEmptyFeed(t *testing.T) {
 	assert.Equal(t, listening.CodeBroken, cov.Code, "state %s", cov.State)
 	assert.NotEqual(t, listening.StateNoResults, cov.State)
 }
+
+// dataAPIBackend is the Data API backend's line on the Social listening page.
+func dataAPIBackend(t *testing.T, s *listening.Service) listening.BackendState {
+	t.Helper()
+
+	for _, b := range stateOf(t, s, listening.SourceYouTube).Backends {
+		if b.Name == listening.BackendYouTubeAPI {
+			return b
+		}
+	}
+
+	require.Fail(t, "no Data API backend")
+
+	return listening.BackendState{}
+}
+
+// keptYouTube is a service with a database reading YouTube through the fake Data API, then yt-dlp's fixtures.
+func keptYouTube(t *testing.T, api *dataAPI) *listening.Service {
+	t.Helper()
+
+	v := newVault()
+	v.secrets[listening.YouTubeAPISecret] = fakeKey
+	srv := api.server(t)
+
+	return listening.New(listening.Config{
+		Platforms: listening.Sources(listening.Endpoints{YouTubeAPIURL: srv.URL, YtDlp: ytFixtures().run}, srv.Client()),
+		Now:       newClock().Now, Sleep: noSleep, Secrets: v, DB: migrated(t),
+	})
+}
+
+// Issue #1395, first probe: videos.list answers 400, then commentThreads.list 403 quotaExceeded. The quota is the
+// worse failure, and it is still the backend's own: Test again shows the Data API's line failed with limit_reached,
+// not a success, as it does when only the comments' quota is spent.
+func TestYouTubeDataAPIQuotaAfterAStatisticsFailureStaysTheBackendsFailure(t *testing.T) {
+	t.Parallel()
+
+	for name, videos := range map[string]int{"after a statistics failure": http.StatusBadRequest, "alone": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s := keptYouTube(t, &dataAPI{
+				videosStatus: videos, commentsStatus: http.StatusForbidden, commentsReason: "quotaExceeded",
+			})
+			require.NoError(t, s.Test(t.Context(), listening.SourceYouTube, nil, true))
+
+			b := dataAPIBackend(t, s)
+			assert.True(t, b.LastOK.IsZero(), "no success on the Data API's line")
+			require.NotNil(t, b.LastError, "the backend rests for its quota: its line shows the failure")
+			assert.Equal(t, listening.CodeLimitReached, b.LastError.Code)
+		})
+	}
+}
+
+// Issue #1395, second probe: with videos.list alone answering 400, the search's JSON says the Data API's attempt
+// failed (its result is the failure's code), as the settings line does, not "ok" beside a partial broken source.
+func TestYouTubeDataAPIStatisticsFailureIsTheAttemptsResult(t *testing.T) {
+	t.Parallel()
+
+	a := one(t, keptYouTube(t, &dataAPI{videosStatus: http.StatusBadRequest}), listening.SourceYouTube, "VETC")
+	c := coverageOf(t, a, listening.SourceYouTube)
+	require.Equal(t, listening.StatePartial, c.State)
+	assert.Equal(t, listening.CodeBroken, c.Code)
+
+	require.NotEmpty(t, c.Streams)
+	require.NotEmpty(t, c.Streams[0].Tried)
+	tried := c.Streams[0].Tried[0]
+	assert.Equal(t, listening.BackendYouTubeAPI, tried.Backend)
+	assert.Equal(t, string(listening.CodeBroken), tried.Result)
+	assert.Equal(t, listening.BackendYouTubeAPI, c.Streams[0].ServedBy, "its snippets still serve the stream")
+}

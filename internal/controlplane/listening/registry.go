@@ -152,7 +152,8 @@ func (r Request) now() time.Time {
 }
 
 // Attempt is one backend tried for a stream, as Agent-Reach's meta.attempts (runtime/dispatch.py:255-290): its
-// result, "ok" or a failure code, what happened, and until when it rests.
+// result, "ok" or a failure code (its own call's failure when it served in part, SourceError.own), what happened, and
+// until when it rests.
 type Attempt struct {
 	Backend     string                `json:"backend"`
 	Result      string                `json:"result"`
@@ -366,8 +367,10 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			st.report.Code = f.Code
 			attempt.Detail = joinDetail(res.Detail, "part not read: "+f.Error())
 
+			// The backend's own call failing is its attempt's result, in the search's answer as on its settings
+			// line (issue #1395), its items still serving the stream.
 			if f.own {
-				attempt.failure = f
+				attempt.Result, attempt.failure = string(f.Code), f
 			}
 
 			until := f.Until

@@ -5461,8 +5461,10 @@ writes no prose (last30days SKILL.md LAW 7).
     never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
     checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
     metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing
-    (the key checked under the lock the rest is written under). A failed `videos.list` is the backend's own failure:
-    its snippets are served, the read is partial, and its line on the page shows the error, not a success. One `search.list` a stream (videos, by relevance, 8,
+    (the key checked under the lock the rest is written under). A failed `videos.list`, and a spent quota or refusal
+    met reading comments, is the backend's own failure: its snippets are served, the read is partial, its attempt's
+    `result` in the search's answer is the failure's code, and its line on the page shows the error, not a success
+    (the worse of two failures kept, issue #1395). One `search.list` a stream (videos, by relevance, 8,
     the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
     `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
     the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
