@@ -183,9 +183,11 @@ WHERE status = 'running' AND overrun_at IS NULL
   AND started_at + waited_ms + CAST(@max_ms AS INTEGER) <= coalesce(waiting_since, @now)
 RETURNING id, node_id;
 
--- name: NodesWithRecentTaskExpiries :many
-SELECT DISTINCT node_id FROM dispatches
-WHERE task_id = @task_id AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(@since AS INTEGER);
+-- name: NodesWithRecentExpiriesOfTasks :many
+-- The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586).
+SELECT DISTINCT task_id, node_id FROM dispatches
+WHERE task_id IN (sqlc.slice('task_ids')) AND status = 'expired' AND declined_low_disk = 0
+  AND settled_at >= CAST(@since AS INTEGER);
 
 -- name: CountRecentNodeExpiries :one
 SELECT count(*) FROM dispatches

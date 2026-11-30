@@ -1007,29 +1007,47 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64
 	return result.RowsAffected()
 }
 
-const nodesWithRecentTaskExpiries = `-- name: NodesWithRecentTaskExpiries :many
-SELECT DISTINCT node_id FROM dispatches
-WHERE task_id = ?1 AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(?2 AS INTEGER)
+const nodesWithRecentExpiriesOfTasks = `-- name: NodesWithRecentExpiriesOfTasks :many
+SELECT DISTINCT task_id, node_id FROM dispatches
+WHERE task_id IN (/*SLICE:task_ids*/?) AND status = 'expired' AND declined_low_disk = 0
+  AND settled_at >= CAST(?2 AS INTEGER)
 `
 
-type NodesWithRecentTaskExpiriesParams struct {
-	TaskID string
-	Since  int64
+type NodesWithRecentExpiriesOfTasksParams struct {
+	TaskIds []string
+	Since   int64
 }
 
-func (q *Queries) NodesWithRecentTaskExpiries(ctx context.Context, arg NodesWithRecentTaskExpiriesParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, nodesWithRecentTaskExpiries, arg.TaskID, arg.Since)
+type NodesWithRecentExpiriesOfTasksRow struct {
+	TaskID string
+	NodeID string
+}
+
+// The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586).
+func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesWithRecentExpiriesOfTasksParams) ([]NodesWithRecentExpiriesOfTasksRow, error) {
+	query := nodesWithRecentExpiriesOfTasks
+	var queryParams []interface{}
+	if len(arg.TaskIds) > 0 {
+		for _, v := range arg.TaskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(arg.TaskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	queryParams = append(queryParams, arg.Since)
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []NodesWithRecentExpiriesOfTasksRow{}
 	for rows.Next() {
-		var node_id string
-		if err := rows.Scan(&node_id); err != nil {
+		var i NodesWithRecentExpiriesOfTasksRow
+		if err := rows.Scan(&i.TaskID, &i.NodeID); err != nil {
 			return nil, err
 		}
-		items = append(items, node_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

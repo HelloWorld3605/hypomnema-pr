@@ -110,6 +110,31 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 	})
 }
 
+// Scenario: issue #1586. A pass reads the recent expiries of all its ready Tasks at once; each Task still ranks
+// down only the nodes it expired on itself. a expired on A and goes to B; x, ready in the same pass and never
+// expired, goes to A, the freer node.
+func TestPlacementRanksDownOnlyTheNodesATaskExpiredOn(t *testing.T) {
+	t.Parallel()
+
+	w := newSchedWorld(t)
+	nodeA := w.node
+	nodeB := w.addNode("node_b", 2, "claude")
+	w.measure(nodeA, 16*gib, 10, 4*gib)
+	w.measure(nodeB, 16*gib, 80, 4*gib)
+	expired := w.tasks(specs(1)...)[0]
+
+	first := w.schedule().Created
+	require.Equal(t, map[string]string{expired.Spec: nodeA.ID}, w.placed(first))
+	w.advance(QueueTimeout)
+	require.Equal(t, first, w.reap().Expired)
+
+	fresh := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "x"})[0]
+	w.measure(nodeA, 16*gib, 10, 4*gib)
+	w.measure(nodeB, 16*gib, 80, 4*gib)
+
+	assert.Equal(t, map[string]string{expired.Spec: nodeB.ID, fresh.Spec: nodeA.ID}, w.placed(w.schedule().Created))
+}
+
 // Scenario: zm on 2026-11-17. elitex (cap 1, 3.8 GiB, 99.8% CPU) and
 // stc-hy-app (cap 4, 31.4 GiB, 0.1% CPU). elitex has the smaller id, and won
 // the tie under the count of Dispatches; stc-hy-app has more free capacity,
