@@ -118,8 +118,8 @@ type accountState struct {
 	levels map[string]int
 	quotas map[string]quotaReading
 	// rests are the models an account rests for while it serves its others
-	// (issue #1147), by account and model, to when.
-	rests map[string]time.Time
+	// (issue #1147), by account and model, to when and why.
+	rests map[string]Rest
 }
 
 type quotaReading struct {
@@ -131,7 +131,7 @@ type quotaReading struct {
 }
 
 func newAccountState() *accountState {
-	return &accountState{levels: map[string]int{}, quotas: map[string]quotaReading{}, rests: map[string]time.Time{}}
+	return &accountState{levels: map[string]int{}, quotas: map[string]quotaReading{}, rests: map[string]Rest{}}
 }
 
 // rest keeps one model of an account out of use until a time, the account
@@ -139,31 +139,37 @@ func newAccountState() *accountState {
 // model on a credential (sdk/cliproxy/auth/types.go:396 ModelState, skipped by
 // the selector for that model only, selector.go:727) and OmniRoute's lock of
 // the exact model on a connection (open-sse/services/accountFallback/
-// exactModelLock.ts lockExactModel). A later rest only lengthens it.
-func (a *accountState) rest(account, model string, until time.Time) {
+// exactModelLock.ts lockExactModel). A later rest only lengthens it; it
+// keeps why (code, issue #1305).
+func (a *accountState) rest(account, model string, until time.Time, code CoolingCode) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if key := account + "\x00" + model; until.After(a.rests[key]) {
-		a.rests[key] = until
+	if key := account + "\x00" + model; until.After(a.rests[key].Until) {
+		a.rests[key] = Rest{Until: until, Code: code}
 	}
 }
 
 // restsUntil is until when a model of an account rests; zero or past when it does not.
 func (a *accountState) restsUntil(account, model string, now time.Time) time.Time {
+	return a.modelRest(account, model, now).Until
+}
+
+// modelRest is until when a model of an account rests, and why; zero when it does not.
+func (a *accountState) modelRest(account, model string, now time.Time) Rest {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	key := account + "\x00" + model
 
-	until := a.rests[key]
-	if !until.After(now) {
+	rest := a.rests[key]
+	if !rest.Until.After(now) {
 		delete(a.rests, key)
 
-		return time.Time{}
+		return Rest{}
 	}
 
-	return until
+	return rest
 }
 
 // underAccounts serves a request under the accounts of a runtime in their
@@ -390,6 +396,12 @@ func (s *Server) cool(
 	ctx context.Context, runtime string, token AccountToken, status int, quotaUsedUp bool, reset time.Time,
 	code CoolingCode, reason string,
 ) {
+	if code == CoolingWorkspaceDeactivated {
+		// A provider other than ChatGPT has no workspace the gateway takes off (codexCool): its refusal is the 402 it
+		// came with, a cooldown keeps no other code (issue #1414).
+		code = CoolingBilling
+	}
+
 	if until, ok := s.coolingUntil(token, status, quotaUsedUp, reset, code); ok {
 		s.park(ctx, runtime, token, until, code, reason)
 	}

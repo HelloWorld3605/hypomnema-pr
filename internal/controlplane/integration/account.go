@@ -53,6 +53,9 @@ type Account struct {
 	// has, or none.
 	Proxy       string
 	DialAddress string
+	// Chats is the owner's choice of "Use in chats" while connecting (issue #1412); nil keeps a label's own, and a
+	// new label starts as its kind does.
+	Chats *bool
 }
 
 // routeOf is how a Connection's requests reach its service (issue #850).
@@ -215,7 +218,7 @@ func (s *Service) ConnectAccount(ctx context.Context, integration, label string,
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: user, Secret: name, Address: address,
 		Version: s.accountVersion(ctx, d, address, route, session.access),
-	})
+	}, a.Chats)
 	if err != nil {
 		return Connection{}, err
 	}

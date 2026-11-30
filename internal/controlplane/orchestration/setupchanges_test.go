@@ -233,7 +233,7 @@ func TestABotsListsNarrowWhatItMayUse(t *testing.T) {
 	ctx := t.Context()
 
 	for _, label := range []string{"work", "home", "old"} {
-		_, err := w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: label, Secret: "s-" + label})
+		_, err := w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: label, Secret: "s-" + label}, nil)
 		require.NoError(t, err)
 	}
 

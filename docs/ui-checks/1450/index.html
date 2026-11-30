@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat backgrounds · Issue #1450</title>
+<style>
+
+/* Tokens: every colour once, with its dark value (references/tokens.md). The charts read them through theme(). */
+:root {
+  color-scheme: light;
+  --page: #f5f6f8; --surface: #ffffff; --soft: #eff1f4; --border: #e3e5ea; --grid: #eceef1; --axis: #c9cdd4;
+  --ink: #16181d; --ink-2: #4b5260; --muted: #646b78; --deemph: #c4c9d1;
+  --accent: #0b6bcb; --good: #1a7f37; --bad: #c62a2f; --warn: #9a6700; --tip: #1f2530;
+  --series-1: #0b6bcb; --series-2: #c76a00; --series-3: #00866b; --series-4: #d1452b; --series-5: #8a5cc7; --series-6: #c2407e;
+  --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0f1115; --surface: #17191e; --soft: #1f2228; --border: #2a2e36; --grid: #23272e; --axis: #3a3f48;
+    --ink: #eceef2; --ink-2: #b4bac5; --muted: #8e96a3; --deemph: #3d434d;
+    --accent: #3a8ae8; --good: #3fb950; --bad: #f47067; --warn: #e3a21a; --tip: #2a3548;
+    --series-1: #3a8ae8; --series-2: #c97a00; --series-3: #109c7c; --series-4: #e0573a; --series-5: #9b78e0; --series-6: #d4568f;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0f1115; --surface: #17191e; --soft: #1f2228; --border: #2a2e36; --grid: #23272e; --axis: #3a3f48;
+  --ink: #eceef2; --ink-2: #b4bac5; --muted: #8e96a3; --deemph: #3d434d;
+  --accent: #3a8ae8; --good: #3fb950; --bad: #f47067; --warn: #e3a21a; --tip: #2a3548;
+  --series-1: #3a8ae8; --series-2: #c97a00; --series-3: #109c7c; --series-4: #e0573a; --series-5: #9b78e0; --series-6: #d4568f;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+.dash { max-width: 1200px; margin: 0 auto; padding: var(--s5) var(--s4) var(--s6); display: grid; gap: var(--s4); }
+@media (min-width: 1800px) { .dash { max-width: 1640px; } }
+
+h1, h2, p { margin: 0; }
+h1 { font-size: 24px; }
+h2 { font-size: 18px; }
+.notes { color: var(--ink-2); margin-top: var(--s2); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s4); }
+details { margin-top: var(--s2); border-top: 1px solid var(--border); }
+summary { cursor: pointer; min-height: 36px; padding-block: var(--s2); font-weight: 600; }
+summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.frames { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); }
+figure { margin: 0; }
+figcaption { color: var(--ink-2); margin-bottom: var(--s1); }
+img { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--s2); }
+@media (max-width: 640px) { .frames { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="dash">
+<header>
+<h1>Chat backgrounds · Issue #1450</h1>
+<p class="notes">Chromium desktop and emulated Pixel 7, using a production web build and a fake API.</p>
+<p class="notes">Image opacity from computed CSS. Light 0.013292 → 0.109418. Dark 0.216172 → 0.216172.</p>
+</header>
+  <section class="card">
+    <h2>Misty lake</h2>
+    <details open>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-misty-lake-light-desktop-before.webp" alt="Misty lake in light mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-misty-lake-light-desktop-after.webp" alt="Misty lake in light mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-misty-lake-light-phone-before.webp" alt="Misty lake in light mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-misty-lake-light-phone-after.webp" alt="Misty lake in light mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-misty-lake-dark-desktop-before.webp" alt="Misty lake in dark mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-misty-lake-dark-desktop-after.webp" alt="Misty lake in dark mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-misty-lake-dark-phone-before.webp" alt="Misty lake in dark mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-misty-lake-dark-phone-after.webp" alt="Misty lake in dark mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Pine forest</h2>
+    <details open>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-pine-forest-light-desktop-before.webp" alt="Pine forest in light mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-pine-forest-light-desktop-after.webp" alt="Pine forest in light mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-pine-forest-light-phone-before.webp" alt="Pine forest in light mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-pine-forest-light-phone-after.webp" alt="Pine forest in light mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-pine-forest-dark-desktop-before.webp" alt="Pine forest in dark mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-pine-forest-dark-desktop-after.webp" alt="Pine forest in dark mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-pine-forest-dark-phone-before.webp" alt="Pine forest in dark mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-pine-forest-dark-phone-after.webp" alt="Pine forest in dark mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Sand dunes</h2>
+    <details open>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-sand-dunes-light-desktop-before.webp" alt="Sand dunes in light mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-sand-dunes-light-desktop-after.webp" alt="Sand dunes in light mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-sand-dunes-light-phone-before.webp" alt="Sand dunes in light mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-sand-dunes-light-phone-after.webp" alt="Sand dunes in light mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-sand-dunes-dark-desktop-before.webp" alt="Sand dunes in dark mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-sand-dunes-dark-desktop-after.webp" alt="Sand dunes in dark mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-sand-dunes-dark-phone-before.webp" alt="Sand dunes in dark mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-sand-dunes-dark-phone-after.webp" alt="Sand dunes in dark mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Quiet coast</h2>
+    <details open>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-quiet-coast-light-desktop-before.webp" alt="Quiet coast in light mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-quiet-coast-light-desktop-after.webp" alt="Quiet coast in light mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-quiet-coast-light-phone-before.webp" alt="Quiet coast in light mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-quiet-coast-light-phone-after.webp" alt="Quiet coast in light mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-quiet-coast-dark-desktop-before.webp" alt="Quiet coast in dark mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-quiet-coast-dark-desktop-after.webp" alt="Quiet coast in dark mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-quiet-coast-dark-phone-before.webp" alt="Quiet coast in dark mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-quiet-coast-dark-phone-after.webp" alt="Quiet coast in dark mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Moonlit hills</h2>
+    <details open>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-moonlit-hills-light-desktop-before.webp" alt="Moonlit hills in light mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-moonlit-hills-light-desktop-after.webp" alt="Moonlit hills in light mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-moonlit-hills-light-phone-before.webp" alt="Moonlit hills in light mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-moonlit-hills-light-phone-after.webp" alt="Moonlit hills in light mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-moonlit-hills-dark-desktop-before.webp" alt="Moonlit hills in dark mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-moonlit-hills-dark-desktop-after.webp" alt="Moonlit hills in dark mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="chat-background-moonlit-hills-dark-phone-before.webp" alt="Moonlit hills in dark mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="chat-background-moonlit-hills-dark-phone-after.webp" alt="Moonlit hills in dark mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>New chat · Misty lake</h2>
+    <details open>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="new-chat-light-desktop-before.webp" alt="New chat · Misty lake in light mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="new-chat-light-desktop-after.webp" alt="New chat · Misty lake in light mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="new-chat-light-phone-before.webp" alt="New chat · Misty lake in light mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="new-chat-light-phone-after.webp" alt="New chat · Misty lake in light mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="new-chat-dark-desktop-before.webp" alt="New chat · Misty lake in dark mode on Desktop, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="new-chat-dark-desktop-after.webp" alt="New chat · Misty lake in dark mode on Desktop, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+      <figure>
+        <figcaption>Before</figcaption>
+        <img src="new-chat-dark-phone-before.webp" alt="New chat · Misty lake in dark mode on Pixel 7, before the change" loading="lazy">
+      </figure>
+      <figure>
+        <figcaption>After</figcaption>
+        <img src="new-chat-dark-phone-after.webp" alt="New chat · Misty lake in dark mode on Pixel 7, after the change" loading="lazy">
+      </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Docked Runs · Folded</h2>
+    <details>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-folded-light-desktop-before.webp" alt="Docked Runs · Folded, light mode on Desktop, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-folded-light-desktop-after.webp" alt="Docked Runs · Folded, light mode on Desktop, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-folded-light-phone-before.webp" alt="Docked Runs · Folded, light mode on Pixel 7, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-folded-light-phone-after.webp" alt="Docked Runs · Folded, light mode on Pixel 7, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-folded-dark-desktop-before.webp" alt="Docked Runs · Folded, dark mode on Desktop, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-folded-dark-desktop-after.webp" alt="Docked Runs · Folded, dark mode on Desktop, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-folded-dark-phone-before.webp" alt="Docked Runs · Folded, dark mode on Pixel 7, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-folded-dark-phone-after.webp" alt="Docked Runs · Folded, dark mode on Pixel 7, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Docked Runs · Open</h2>
+    <details>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-open-light-desktop-before.webp" alt="Docked Runs · Open, light mode on Desktop, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-open-light-desktop-after.webp" alt="Docked Runs · Open, light mode on Desktop, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-open-light-phone-before.webp" alt="Docked Runs · Open, light mode on Pixel 7, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-open-light-phone-after.webp" alt="Docked Runs · Open, light mode on Pixel 7, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-open-dark-desktop-before.webp" alt="Docked Runs · Open, dark mode on Desktop, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-open-dark-desktop-after.webp" alt="Docked Runs · Open, dark mode on Desktop, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>Before review fix</figcaption>
+          <img src="chat-status-open-dark-phone-before.webp" alt="Docked Runs · Open, dark mode on Pixel 7, before the review fix" loading="lazy">
+        </figure>
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-open-dark-phone-after.webp" alt="Docked Runs · Open, dark mode on Pixel 7, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+  </section>
+  <section class="card">
+    <h2>Timeline status · Wake-ups and approvals</h2>
+    <details>
+      <summary>Light · Desktop</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-timeline-light-desktop-after.webp" alt="Timeline status · Wake-ups and approvals, light mode on Desktop, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Light · Pixel 7</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-timeline-light-phone-after.webp" alt="Timeline status · Wake-ups and approvals, light mode on Pixel 7, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Desktop</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-timeline-dark-desktop-after.webp" alt="Timeline status · Wake-ups and approvals, dark mode on Desktop, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+    <details>
+      <summary>Dark · Pixel 7</summary>
+      <div class="frames">
+        <figure>
+          <figcaption>After review fix</figcaption>
+          <img src="chat-status-timeline-dark-phone-after.webp" alt="Timeline status · Wake-ups and approvals, dark mode on Pixel 7, after the review fix" loading="lazy">
+        </figure>
+      </div>
+    </details>
+  </section>
+</main>
+</body>
+</html>

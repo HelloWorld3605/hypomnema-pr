@@ -446,10 +446,12 @@ function Actions({ card }: { card: Card }) {
   })
   const cancel = useCancelTask(task.id)
 
+  // The web is the owner's: a Task its provider refused for its safety policy reopens only for the owner (issue #1413).
   const canReopen =
     card.run.status === "open" &&
     (task.status === "failed" ||
-      (task.status === "blocked" && task.blocked_reason === "needs_auth"))
+      (task.status === "blocked" &&
+        (task.blocked_reason === "needs_auth" || task.blocked_reason === "policy_refusal")))
   const canCancel =
     !["succeeded", "failed", "canceled"].includes(task.status) && !task.cancel_requested_at
   // The cancel's own error shows in its dialog, as the row's Stop shows it.

@@ -29,7 +29,7 @@ func TestTheOwnerReadsTheGatewaysUsage(t *testing.T) {
 
 	ctx := t.Context()
 
-	db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

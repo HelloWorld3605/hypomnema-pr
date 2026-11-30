@@ -168,7 +168,17 @@ func integrationsConnect(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	token = strings.TrimSpace(token)
 
-	resp, err := e.api.PutGitHostConnectionWithResponse(ctx, host, label, openapi.NewGitHostToken{Token: &token})
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	// A host's answer names its Connections, not their switch: a label it had before keeps its own.
+	had := chats == nil && gitHostHas(ctx, e, host, label)
+
+	resp, err := e.api.PutGitHostConnectionWithResponse(ctx, host, label, openapi.NewGitHostToken{
+		Token: &token, Chats: chats,
+	})
 	if err != nil {
 		return fmt.Errorf("connecting %s:%s: %w", host, label, err)
 	}
@@ -177,7 +187,32 @@ func integrationsConnect(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return apiError("connecting "+host+":"+label, resp.StatusCode(), resp.JSONDefault)
 	}
 
-	return e.print(fs, resp.JSON200, func() { e.printf("%s:%s is connected\n", host, label) })
+	return e.print(fs, resp.JSON200, func() {
+		e.printf("%s:%s is connected\n", host, label)
+
+		if had {
+			e.printf("its switch for chats is as it was; change it with `hypomnema integrations chats %s:%s on|off`\n",
+				host, label)
+		} else {
+			printChats(ctx, e, host, label, chats != nil && *chats)
+		}
+	})
+}
+
+// gitHostHas says whether a git host has a Connection under a label; false when the hosts cannot be read.
+func gitHostHas(ctx context.Context, e *env, host, label string) bool {
+	resp, err := e.api.ListGitHostsWithResponse(ctx)
+	if err != nil || resp.JSON200 == nil {
+		return false
+	}
+
+	for _, h := range resp.JSON200.Data {
+		if h.Host == host {
+			return slices.Contains(h.Connections, label)
+		}
+	}
+
+	return false
 }
 
 func integrationsDisconnect(ctx context.Context, e *env, fs *flag.FlagSet) error {

@@ -49,7 +49,7 @@ func (t *told) Count() int {
 func migrated(t *testing.T) *sql.DB {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -185,9 +185,9 @@ func TestASourceSwitchedOffIsNeverBroken(t *testing.T) {
 	assert.Equal(t, listening.GroupBroken, stateOf(t, s, "forum").Group, "on again, its last reading counts")
 }
 
-// Design row "A card per platform": its backends in its order, the last success, the items of this week, and the
-// last error with one fix step (harken source_metrics, BettaFish crawling_tasks, last30days prescriptions.py).
-func TestACardHasItsBackendsLastSuccessItemsThisWeekAndLastError(t *testing.T) {
+// Design row "A card per platform": its backends in its order, the last success and the last error with one fix step
+// (harken source_metrics, BettaFish crawling_tasks, last30days prescriptions.py); no week's count (issue #1382).
+func TestACardHasItsBackendsLastSuccessAndLastError(t *testing.T) {
 	t.Parallel()
 
 	c := newClock()
@@ -197,16 +197,10 @@ func TestACardHasItsBackendsLastSuccessItemsThisWeekAndLastError(t *testing.T) {
 		first.spec("reddit_json", "reddit.example"), second.spec("web_arctic", "arctic.example"),
 	}})
 
-	// Eight days ago: not this week.
-	c.Advance(-7 * 24 * time.Hour)
-	search(t, s, "reddit")
-	c.Advance(7 * 24 * time.Hour)
-
 	search(t, s, "reddit")
 
 	st := stateOf(t, s, "reddit")
 	assert.Equal(t, listening.GroupWorking, st.Group, "the second backend served")
-	assert.Equal(t, 2, st.ItemsThisWeek, "the reading of eight days ago is not this week's")
 	assert.Equal(t, start, st.LastSuccess)
 	assert.Equal(t, start, st.CheckedAt)
 	require.Len(t, st.Backends, 2)
@@ -350,7 +344,6 @@ func TestASourceNotReadForADayIsTestedAndTheOwnersTestClearsItsRests(t *testing.
 
 	st := stateOf(t, s, "reddit")
 	assert.Equal(t, listening.GroupWorking, st.Group, "one backend read an item")
-	assert.Equal(t, 0, st.ItemsThisWeek, "a test's items are not counted")
 
 	s.TestStale(t.Context(), nil)
 	assert.Equal(t, 1, served.Calls(), "tested an hour ago")

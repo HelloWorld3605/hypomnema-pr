@@ -145,7 +145,18 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 		if t.failed() {
 			// The refusal is not sent, a 200 being on its way already, but
 			// what the failure calls for is still done.
-			_ = t.refusal().Body.Close()
+			refusal := t.refusal()
+			frame := policyRefusalFrame(refusal)
+			_ = refusal.Body.Close()
+
+			if frame != nil {
+				// A refusal for the provider's safety policy reaches the client with its code and message, as an
+				// OpenAI stream's error frame, not as an answer cut short (issue #1413).
+				_, _ = fmt.Fprintf(writer, "data: %s\n\n", frame)
+				_ = writer.Close()
+
+				return
+			}
 
 			s.logger.WarnContext(ctx, "a provider failed inside its answer",
 				slog.String("event", "modelgateway.stream_failed"), slog.String("provider", call.upstream.Provider))
@@ -166,6 +177,17 @@ func (s *Server) translated(ctx context.Context, call chatCall, resp *http.Respo
 		StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
 		Body: &pipedBody{PipeReader: reader, upstream: resp.Body},
 	}
+}
+
+// policyRefusalFrame is the error body of a translated refusal when it is one for the provider's safety policy (issue
+// #1413), the frame that tells the client; nil for any other failure.
+func policyRefusalFrame(refusal *http.Response) []byte {
+	body, _ := io.ReadAll(io.LimitReader(refusal.Body, maxErrorBytes))
+	if !refusedForPolicy(body) {
+		return nil
+	}
+
+	return bytes.TrimSpace(body)
 }
 
 // pipedBody is a translated stream: closing it also ends the provider's.

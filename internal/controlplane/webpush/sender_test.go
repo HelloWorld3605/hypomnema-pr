@@ -40,7 +40,7 @@ func newWorld(t *testing.T, url string) *world {
 
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -423,7 +423,7 @@ func TestAForwardedQuestionAConnectionRequestAndAToDoEachReachTheDeviceOnce(t *t
 		{Integration: "google", Label: "work", Secret: "s-work"},
 		{Integration: "google", Label: "team", Secret: "s-team"},
 	} {
-		_, err := w.svc.SaveServiceConnection(ctx, c)
+		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, c.Integration, c.Label, true)
 		require.NoError(t, err)
@@ -444,7 +444,7 @@ func TestAForwardedQuestionAConnectionRequestAndAToDoEachReachTheDeviceOnce(t *t
 
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "whatsapp", Label: "main", Secret: "fixture",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	todo, err := w.svc.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Bot, ID: hr.ID}, inboxstore.NewTodo{

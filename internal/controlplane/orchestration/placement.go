@@ -24,7 +24,12 @@ type placement struct {
 	groups         map[string]int
 	accounts       []store.Account
 	cooling        map[[2]string]int64
-	gatewayCooling map[[2]string]int64
+	gatewayCooling map[[2]string]storedWait
+	// unanswered is when the latest of the gateway's unsettled Dispatches of each model was made, of those no
+	// request of has been answered yet (issue #1424): a Task let past a stale wait asks alone.
+	unanswered map[string]int64
+	// answered is when a model last answered a gateway Dispatch made since the oldest wait stored for a model.
+	answered map[string]int64
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons map[[2]string]string
 	codes   map[[2]string]string
@@ -100,14 +105,35 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 	if err != nil {
 		return nil, fmt.Errorf("listing gateway model cooldowns: %w", err)
 	}
+	unanswered, err := q.ListUnansweredGatewayDispatches(ctx, activeDispatchStatuses())
+	if err != nil {
+		return nil, fmt.Errorf("listing the gateway's unanswered dispatches: %w", err)
+	}
 
 	p := &placement{
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
-		gatewayCooling: map[[2]string]int64{},
+		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
+		answered: map[string]int64{},
 	}
 	for _, fact := range gatewayCooldowns {
-		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = fact.ResetsAt
+		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt}
+	}
+	for _, d := range unanswered {
+		p.unanswered[d.Model.String] = d.CreatedAt
+	}
+	if len(gatewayCooldowns) > 0 {
+		since := gatewayCooldowns[0].ObservedAt
+		for _, fact := range gatewayCooldowns {
+			since = min(since, fact.ObservedAt)
+		}
+		answered, err := q.ListAnsweredGatewayModels(ctx, since)
+		if err != nil {
+			return nil, fmt.Errorf("listing the gateway's answered models: %w", err)
+		}
+		for _, a := range answered {
+			p.answered[a.Model.String] = a.AnsweredAt
+		}
 	}
 
 	for _, row := range nodes {
@@ -813,6 +839,7 @@ func (p *placement) accountOut(a store.Account) Account {
 	}
 
 	out.Verification = verificationFromRow(a)
+	out.OffCode, out.OffReason, out.OffAt = a.OffCode.String, a.OffReason.String, optionalTime(a.OffAt)
 
 	if until, ok := p.cooling[[2]string{a.Runtime, a.ID}]; ok {
 		t := millis(until)

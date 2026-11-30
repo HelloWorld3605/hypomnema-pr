@@ -4,13 +4,18 @@ import type { Account, Provider } from "@/api/generated/types.gen"
 
 import {
   accountState,
+  credentialLine,
+  creditsSpent,
   inUse,
   limitsWhy,
+  needsFix,
   restLabel,
   subscriptionState,
   subscriptionsOf,
   tryDue,
   until,
+  workspaceGroups,
+  usageLimitRest,
 } from "./models-state"
 
 const now = new Date("2026-11-12T10:00:00Z").getTime()
@@ -31,6 +36,7 @@ const provider = (name: string, kind: Provider["kind"], models: string[] = []): 
   name,
   kind,
   models,
+  hidden_models: [],
   source: "",
   updated_at: later,
 })
@@ -49,7 +55,10 @@ describe("why an account rests", () => {
     ] as const
 
     for (const [code, label, tone, action] of cases) {
-      const words = "5-hour usage limit reached. Resets in 2hr 15min."
+      const words =
+        code === "billing"
+          ? "Your credit balance is too low"
+          : "5-hour usage limit reached. Resets in 2hr 15min."
       expect(
         accountState(
           account("a", { cooling_until: later, cooling_code: code, cooling_reason: words }),
@@ -66,12 +75,15 @@ describe("why an account rests", () => {
   // Issue #1335, row 4: a refused sign-in or spent credits rest for the usage wait and do not end by themselves, so
   // the account says what the owner does; an OpenCode key is replaced, not signed in again (issues #854, #965).
   it("says what to do when only the owner can end the rest", () => {
-    const resting = (code: Account["cooling_code"], runtime = "claude") =>
-      accountState(account("a", { runtime, cooling_until: later, cooling_code: code }), now)?.action
+    const resting = (code: Account["cooling_code"], runtime = "claude", reason?: string) =>
+      accountState(
+        account("a", { runtime, cooling_until: later, cooling_code: code, cooling_reason: reason }),
+        now,
+      )?.action
 
     expect(resting("auth")).toBe("Sign in again")
     expect(resting("auth", "opencode_go")).toBe("Add a new key")
-    expect(resting("billing")).toBe("Add credits")
+    expect(resting("billing", "claude", "Your credit balance is too low")).toBe("Add credits")
     for (const code of ["usage_limit", "rate_limit", "overloaded", "unknown"] as const) {
       expect(resting(code)).toBeUndefined()
     }
@@ -206,5 +218,143 @@ describe("why an account's limits are not fresh", () => {
     expect(limitsWhy({ windows: [], unavailable: "failed" }, now)).toBe(
       "Its limits could not be read.",
     )
+  })
+})
+
+// Issue #1414, row 7: OpenAI's 402 covers spent credits, a payment refused and a deactivated workspace. "Add credits"
+// needs a code or words that say credits or a balance are spent; a bare 402 is "Payment or workspace problem".
+describe("a 402", () => {
+  const rest = (reason?: string) =>
+    accountState(
+      account("a", { cooling_until: later, cooling_code: "billing", cooling_reason: reason }),
+      now,
+    )
+
+  it("says Add credits only when credits are said to be spent", () => {
+    expect(rest("insufficient_quota: You exceeded your current quota")?.action).toBe("Add credits")
+    expect(rest("Insufficient balance")?.action).toBe("Add credits")
+    expect(creditsSpent("billing_error: refused")).toBe(true)
+  })
+
+  it("is a payment or workspace problem when nothing says credits", () => {
+    for (const reason of [
+      undefined,
+      "Payment Required",
+      "the model's provider reported an error",
+    ]) {
+      expect(rest(reason)).toEqual({
+        label: `Payment or workspace problem until ${until(later, now)}`,
+        tone: "warning",
+        why: reason,
+        action: undefined,
+      })
+    }
+  })
+})
+
+// Issue #1414, row 5: an account of a deactivated workspace says so, with what the owner can do, never "Add credits";
+// the accounts of one workspace are one group, and the subscription says why none serves.
+describe("a deactivated workspace", () => {
+  const off = (id: string, workspace: string, at = earlier) =>
+    account(id, {
+      status: "disabled",
+      off_code: "workspace_deactivated",
+      off_reason: "deactivated_workspace",
+      off_at: at,
+      workspace,
+    })
+
+  it("names the workspace's deactivation, not Off or credits", () => {
+    expect(accountState(off("a", "ws-1"), now)).toEqual({
+      label: "Workspace deactivated by OpenAI",
+      tone: "destructive",
+      why: "deactivated_workspace",
+      action: "Ask the workspace owner to check OpenAI's email and billing",
+    })
+  })
+
+  it("groups the accounts by workspace", () => {
+    const groups = workspaceGroups([
+      off("a", "ws-1", later),
+      account("b"),
+      off("c", "ws-2"),
+      off("d", "ws-1"),
+    ])
+
+    expect(groups.map((g) => [g.workspace, g.accounts.map((a) => a.id), g.at])).toEqual([
+      ["ws-1", ["a", "d"], earlier],
+      ["ws-2", ["c"], earlier],
+    ])
+  })
+
+  it("is why the subscription serves no longer", () => {
+    expect(subscriptionState([off("a", "ws-1"), off("b", "ws-1")], now)).toEqual({
+      label: "Workspace deactivated",
+      tone: "destructive",
+    })
+    expect(subscriptionState([off("a", "ws-1"), account("b")], now).label).toBe("Serving")
+  })
+
+  it("says its limits are an old reading", () => {
+    expect(limitsWhy({ windows: [], unavailable: "workspace_deactivated" }, now)).toBe(
+      "Its workspace was deactivated: its limits are not read.",
+    )
+    expect(
+      limitsWhy(
+        {
+          windows: [{ name: "5 hours", used_percent: 3 }],
+          unavailable: "workspace_deactivated",
+          read_at: earlier,
+        },
+        now,
+      ),
+    ).toBe("Its workspace was deactivated: these are its limits as last read, not read again.")
+  })
+
+  it("opens its provider's row: only the owner brings it back", () => {
+    expect(needsFix([account("ok"), off("a", "ws-1")], now)).toBe(true)
+  })
+})
+
+describe("a provider's row (issue #1401)", () => {
+  it("starts open on a credential only the owner can fix, not on a rest that ends by itself", () => {
+    const verification = { asked_at: earlier, next_try_at: later }
+    const fix = [
+      account("a", { sign_in: "login_required" }),
+      account("b", { sign_in: "no_tokens" }),
+      account("c", { verification }),
+      account("d", { cooling_until: later, cooling_code: "auth" }),
+    ]
+    for (const broken of fix) expect(needsFix([account("ok"), broken], now)).toBe(true)
+
+    const passing = [
+      account("e", { cooling_until: later, cooling_code: "usage_limit" }),
+      account("f", { cooling_until: later, cooling_code: "rate_limit" }),
+      account("g", { cooling_until: later, cooling_code: "billing" }),
+      // An account the owner took out of use is not the owner's to fix now.
+      account("h", { status: "disabled", sign_in: "login_required" }),
+      // A refused key's rest that is over is not either.
+      account("i", { cooling_until: earlier, cooling_code: "auth" }),
+    ]
+    for (const fine of passing) expect(needsFix([fine], now)).toBe(false)
+    expect(needsFix([], now)).toBe(false)
+  })
+
+  it("names its one account, or says how many", () => {
+    expect(credentialLine([account("work")])).toBe("work")
+    expect(credentialLine([account("work"), account("spare")])).toBe("2 accounts")
+    expect(credentialLine([])).toBeUndefined()
+  })
+})
+
+describe("an account the owner may use again now", () => {
+  it("is one in use that rests on a used-up limit", () => {
+    const rests = { cooling_until: later, cooling_code: "usage_limit" } as const
+    expect(usageLimitRest(account("a", rests), now)).toBe(true)
+    expect(usageLimitRest(account("a", { ...rests, cooling_until: earlier }), now)).toBe(false)
+    expect(usageLimitRest(account("a", { ...rests, status: "disabled" }), now)).toBe(false)
+    for (const code of ["rate_limit", "billing", "auth", "overloaded", "unknown"] as const) {
+      expect(usageLimitRest(account("a", { ...rests, cooling_code: code }), now)).toBe(false)
+    }
   })
 })

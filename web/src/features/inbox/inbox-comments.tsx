@@ -243,7 +243,7 @@ function Entry({
 
 // WaitingQuote is the words that show whom an item waits on, under its line, where a close's reason goes (issue
 // #1142), as the detail's Said shows a source's words: with who wrote them and when, as the server keeps the item's
-// Zalo or WhatsApp message; a link to the meeting's line or the Gmail thread; the name alone for Lark.
+// Zalo, WhatsApp or Telegram message; a link to the meeting's line or the Gmail thread; the name alone for Lark.
 function WaitingQuote({
   waiting,
   source,

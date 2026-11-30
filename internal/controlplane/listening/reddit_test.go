@@ -17,6 +17,23 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
+// siteTransport carries the tests' requests to their sites. It is not http.DefaultTransport: every
+// httptest.Server.Close closes that transport's idle connections, and a parallel test's Close can then break a
+// request that has its bodiless answer but not yet its response (#1448, closeidle_test.go).
+var (
+	siteTransport = newSiteTransport()
+	siteClient    = &http.Client{Transport: siteTransport}
+)
+
+func newSiteTransport() *http.Transport {
+	t, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		panic("http.DefaultTransport is not an *http.Transport")
+	}
+
+	return t.Clone()
+}
+
 // site is a test server that counts its requests and answers what the test sets.
 type site struct {
 	mu       sync.Mutex
@@ -100,7 +117,7 @@ func TestARedditRefusalRestsSixHoursAndTheArchiveServes(t *testing.T) {
 	reddit, redditURL := startSite(t, blockedPage)
 	archived, arcticURL := archive(t)
 	s := listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL, ArcticURL: arcticURL}, http.DefaultClient),
+		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL, ArcticURL: arcticURL}, siteClient),
 		Now:       c.Now, Sleep: noSleep,
 	})
 	p := plan([]string{listening.SourceReddit}, "VETC")
@@ -170,7 +187,7 @@ func TestRedditFailingEverywhereIsNotRead(t *testing.T) {
 	_, redditURL := startSite(t, blockedPage)
 	s := listening.New(listening.Config{
 		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL, ArcticURL: "http://127.0.0.1:1"},
-			http.DefaultClient),
+			siteClient),
 		Now: c.Now, Sleep: noSleep,
 	})
 
@@ -191,7 +208,7 @@ func TestRedditFailingEverywhereIsNotRead(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
 	s = listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{RedditURL: limitedURL}, http.DefaultClient),
+		Platforms: listening.Sources(listening.Endpoints{RedditURL: limitedURL}, siteClient),
 		Now:       c.Now, Sleep: noSleep,
 	})
 
@@ -220,7 +237,7 @@ func TestRedditJSONServesWhenItAnswers(t *testing.T) {
 	})
 
 	s := listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL}, http.DefaultClient),
+		Platforms: listening.Sources(listening.Endpoints{RedditURL: redditURL}, siteClient),
 		Now:       c.Now, Sleep: noSleep,
 	})
 

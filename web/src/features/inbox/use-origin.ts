@@ -12,11 +12,11 @@ import { lineOf, meetingOf, sourceOf, type Origin, type Row } from "./inbox-stat
 
 // The Inbox names where an item came from by what the server keeps (issue #1110), as Chatwoot names a conversation by
 // its contact and inbox rather than an address (ConversationCard.vue, InboxName.vue): the chats kept of the owner's
-// Zalo and WhatsApp accounts, the message an item was read from, the meeting and its line. A chat's name or a sent
+// Zalo, WhatsApp and Telegram accounts, the message an item was read from, the meeting and its line. A chat's name or a sent
 // message does not change, so each is read once and kept for the page's life; a chat list is read again every few
 // minutes for the new ones. An account whose session is closed answers nothing, and the item keeps its reference's
 // own label.
-const messagingServices = new Set(["zalo", "whatsapp"])
+const messagingServices = new Set(["zalo", "whatsapp", "telegram"])
 const chatsFor = 5 * 60_000
 const chatsRead = 500
 
@@ -48,7 +48,7 @@ export function useKeptChats(): KeptChats {
   })
 }
 
-// MessageAt names one message of a chat the server keeps of the owner's Zalo or WhatsApp account: the service, the
+// MessageAt names one message of a chat the server keeps of the owner's Zalo, WhatsApp or Telegram account: the service, the
 // account's label, the chat and the message's id. A part left out reads nothing.
 export type MessageAt = { integration?: string; label?: string; chat?: string; id?: string }
 

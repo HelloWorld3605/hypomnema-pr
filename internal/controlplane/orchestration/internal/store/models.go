@@ -30,6 +30,10 @@ type Account struct {
 	VerifyFailures     int64
 	VerifyRetryAt      sql.NullInt64
 	VerifyLoginVersion int64
+	FreedAt            sql.NullInt64
+	OffCode            sql.NullString
+	OffReason          sql.NullString
+	OffAt              sql.NullInt64
 }
 
 type AccountCooldown struct {
@@ -38,6 +42,7 @@ type AccountCooldown struct {
 	Until      int64
 	Reason     string
 	Code       string
+	Revision   int64
 }
 
 type ActionPolicy struct {
@@ -583,6 +588,7 @@ type GatewayUsage struct {
 	VideoID            string
 	VideoRev           int64
 	CoolingCode        string
+	Refusal            string
 }
 
 type GatewayUsageDaily struct {
@@ -617,6 +623,7 @@ type GatewayUsageDaily struct {
 	MeasuredPromptTokens  int64
 	MeasuredCachedTokens  int64
 	NoAccount             int64
+	PolicyRefusals        int64
 }
 
 type GitHost struct {
@@ -640,6 +647,11 @@ type GithubDelivery struct {
 	Repository string
 	Payload    sql.NullString
 	ReceivedAt int64
+}
+
+type HiddenModel struct {
+	Provider string
+	Model    string
 }
 
 type InboxChatRead struct {
@@ -683,12 +695,6 @@ type ListeningBackend struct {
 	LastCode    string
 	LastDetail  string
 	UpdatedAt   int64
-}
-
-type ListeningReading struct {
-	Source string
-	Day    string
-	Items  int64
 }
 
 type ListeningSource struct {
@@ -1346,11 +1352,12 @@ type TodoGithubCall struct {
 }
 
 type User struct {
-	ID           string
-	Name         string
-	PasswordHash string
-	CreatedAt    int64
-	UpdatedAt    int64
+	ID             string
+	Name           string
+	PasswordHash   string
+	CreatedAt      int64
+	UpdatedAt      int64
+	ChatBackground string
 }
 
 type Video struct {

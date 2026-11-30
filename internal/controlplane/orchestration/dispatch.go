@@ -76,6 +76,9 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return fmt.Errorf("%w: gateway model %s waits until %s", ErrCoolingDown, r.model, millis(until))
 	case profilestore.GatewayOnly(r.runtime) && !r.gateway:
 		return fmt.Errorf("%w: task %s: %s", ErrInvalid, task.ID, profilestore.NeedsGatewayMessage) // issue #381
+	case r.moved && spec.Continue:
+		// The routing moved the Task to another entry: its Conversation is of the model it left (issue #1446).
+		return fmt.Errorf("%w: task %s moved to %s: it needs a new conversation", ErrInvalid, task.ID, r.model)
 	case len(r.chain) > 0 && !spec.Continue && r.runtime != spec.Runtime:
 		return fmt.Errorf("%w: role routing selected runtime %s", ErrInvalid, r.runtime)
 	}
@@ -557,10 +560,10 @@ func (s *Service) settleStopped(ctx context.Context, q *store.Queries, now int64
 var reportable = map[DispatchStatus][]FailureClass{
 	// Never executed: the launch failed, or the account was refused before the CLI ran.
 	DispatchStarting: {FailureStartFailed, FailureNeedsAuth, FailureRateLimited},
-	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited},
-	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited},
+	DispatchRunning:  {FailureNone, FailureWorkerError, FailureNeedsAuth, FailureRateLimited, FailurePolicyRefusal},
+	DispatchUnknown:  {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
 	// stop_unknown: the worker finished before it saw the stop.
-	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited},
+	DispatchStopUnknown: {FailureNone, FailureWorkerError, FailureRateLimited, FailurePolicyRefusal},
 }
 
 // ReportFinished is the worker's final report, relayed by the node. With a
@@ -590,6 +593,14 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		if err := checkEpoch(d, call); err != nil {
 			return err
 		}
+
+		// The gateway's record of a typed refusal outlives the CLI's words for it (review round 1 of PR #1423).
+		class, err := refusedThroughGateway(ctx, q, d, o.Class)
+		if err != nil {
+			return err
+		}
+
+		o.Class = class
 
 		st := DispatchStatus(d.Status)
 
@@ -767,7 +778,8 @@ func (s *Service) settle(ctx context.Context, q *store.Queries, now int64, d sto
 		return err
 	}
 
-	if to == DispatchFailed {
+	// A refusal tells the owner once, as it blocks its Task (refusalBlocks), never as a repeated failure.
+	if to == DispatchFailed && class != FailurePolicyRefusal {
 		if err := raiseRepeatedFailure(ctx, q, now, d); err != nil {
 			return err
 		}
@@ -850,6 +862,8 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	switch class {
 	case FailureNeedsAuth:
 		return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedNeedsAuth, "")
+	case FailurePolicyRefusal:
+		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
 		until := now + RateLimitCooldown.Milliseconds()
 		if resetsAt != nil {

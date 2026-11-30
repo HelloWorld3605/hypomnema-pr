@@ -514,10 +514,13 @@ func (d *Daemon) session(ctx context.Context, heartbeat time.Duration) (bool, er
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	out := make(chan nodeproto.Message, 256)
-	d.setOut(out)
+	out, err := d.openOut(ctx)
+	if err != nil {
+		_ = conn.Close(websocket.StatusGoingAway, "")
+		return false, err
+	}
 
-	defer d.setOut(nil)
+	defer d.closeOut()
 
 	errs := make(chan error, 2)
 	in := make(chan nodeproto.Message)
@@ -561,10 +564,6 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 
 	lease := time.NewTicker(every)
 	defer lease.Stop()
-
-	if err := d.replay(ctx); err != nil {
-		return false, err
-	}
 
 	healthy := false
 
@@ -620,18 +619,34 @@ func (d *Daemon) loop(ctx context.Context, in <-chan nodeproto.Message, errs <-c
 	}
 }
 
-// replay sends every queued report again, in order (Omnara report_outbox.go).
-func (d *Daemon) replay(ctx context.Context) error {
+// openOut replays the outbox in order (Omnara report_outbox.go) before live sends can use the session.
+func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	pending, err := d.db.Pending(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
+	out := make(chan nodeproto.Message, len(pending)+256)
+	starting := map[string]bool{}
 	for _, r := range pending {
-		d.sendReport(r)
-	}
+		if starting[r.DispatchID] && waitsForStart(r) {
+			continue
+		}
 
-	return nil
+		if r.Kind == nodeproto.ReportStarted {
+			starting[r.DispatchID] = true
+		}
+
+		if msg, err := reportMessage(r, d.questionParts); err == nil {
+			out <- msg
+		}
+	}
+	d.out = out
+
+	return out, nil
 }
 
 // renewLeases sends a lease heartbeat for each running Dispatch. One whose
@@ -665,11 +680,11 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	return nil
 }
 
-func (d *Daemon) setOut(out chan nodeproto.Message) {
+func (d *Daemon) closeOut() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.out = out
+	d.out = nil
 }
 
 // send queues a message on the current session and reports whether it did;
@@ -743,14 +758,73 @@ func (d *Daemon) sendReport(r nodeproto.Report) {
 	parts := d.questionParts
 	d.mu.Unlock()
 
+	if msg, err := reportMessage(r, parts); err == nil {
+		d.send(msg)
+	}
+}
+
+// waitsForStart says a durable report of a Dispatch must not reach the control plane before the Dispatch's start
+// does: what the worker did after it started (issue #1444).
+func waitsForStart(r nodeproto.Report) bool {
+	switch r.Kind {
+	case nodeproto.ReportEffect, nodeproto.ReportPublishedHead, nodeproto.ReportQuestion, nodeproto.ReportAnswerAck,
+		nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+// held says a report waits in the outbox behind its Dispatch's start, which the control plane has not acknowledged:
+// order is kept through the acknowledgement, not only the send (Omnara's report_outbox.go blocks a process's later
+// reports behind an unsettled one; review round 1 of PR #1467). It is sent once the start is settled (release),
+// or replayed after a reconnect.
+func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
+	if !waitsForStart(r) {
+		return false
+	}
+
+	pending, err := d.db.StartPending(ctx, r.DispatchID)
+	if err != nil {
+		d.logger.WarnContext(ctx, "could not read whether a start is pending; the report waits for the next replay",
+			slog.String("event", "node.report_held"), slog.String("dispatch_id", r.DispatchID),
+			slog.String("error", err.Error()))
+
+		return true
+	}
+
+	return pending
+}
+
+// sendDurable sends a queued report unless it waits for its Dispatch's start.
+func (d *Daemon) sendDurable(ctx context.Context, r nodeproto.Report) {
+	if !d.held(ctx, r) {
+		d.sendReport(r)
+	}
+}
+
+// release sends the reports of a Dispatch that waited for its start, now settled, in the order queued.
+func (d *Daemon) release(ctx context.Context, dispatchID string) error {
+	pending, err := d.db.Pending(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, r := range pending {
+		if r.DispatchID == dispatchID && waitsForStart(r) {
+			d.sendDurable(ctx, r)
+		}
+	}
+
+	return nil
+}
+
+func reportMessage(r nodeproto.Report, parts bool) (nodeproto.Message, error) {
 	if !parts {
 		r = oneQuestionOf(r)
 	}
 
-	msg, err := nodeproto.Encode(nodeproto.TypeReport, r)
-	if err == nil {
-		d.send(msg)
-	}
+	return nodeproto.Encode(nodeproto.TypeReport, r)
 }
 
 // oneQuestionOf is a question or a final report's Gate as a control plane that did not say at hello that it keeps
@@ -811,7 +885,7 @@ func (d *Daemon) submit(ctx context.Context, r nodeproto.Report) error {
 		return err
 	}
 
-	d.sendReport(r)
+	d.sendDurable(ctx, r)
 
 	return nil
 }

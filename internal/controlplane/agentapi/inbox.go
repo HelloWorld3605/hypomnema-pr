@@ -71,16 +71,18 @@ func inboxLinkSchema(about string) map[string]any {
 			"kind": map[string]any{"type": "string", "enum": []string{
 				inboxstore.LinkURL, inboxstore.LinkChatMessage, inboxstore.LinkMail, inboxstore.LinkRun,
 				inboxstore.LinkPullRequest, inboxstore.LinkMeetingLine, inboxstore.LinkLarkMessage,
-				inboxstore.LinkZaloMessage, inboxstore.LinkWhatsAppMessage, inboxstore.LinkZaloSent,
-				inboxstore.LinkWhatsAppSent, inboxstore.LinkLarkSent, inboxstore.LinkComment,
+				inboxstore.LinkZaloMessage, inboxstore.LinkWhatsAppMessage, inboxstore.LinkTelegramMessage,
+				inboxstore.LinkZaloSent, inboxstore.LinkWhatsAppSent, inboxstore.LinkTelegramSent,
+				inboxstore.LinkLarkSent, inboxstore.LinkComment,
 			}},
 			"ref": map[string]any{"type": "string", "description": "The URL, or the id of the message, mail, Run, " +
 				"pull request or meeting line; a message of this chat by its seq; the owner's comment on the item " +
 				"(comment) by the revision its history gives it."},
 			"label": map[string]any{"type": "string"},
-			"account": map[string]any{"type": "string", "description": "zalo_sent, whatsapp_sent, lark_sent, and " +
-				"a person's zalo_message, whatsapp_message or lark_message given as evidence: the owner's account " +
-				"(as the zalo_*, whatsapp_* tools name it, or his Lark Connection) it is in."},
+			"account": map[string]any{"type": "string", "description": "zalo_sent, whatsapp_sent, telegram_sent, " +
+				"lark_sent, and a person's zalo_message, whatsapp_message, telegram_message or lark_message given " +
+				"as evidence: the owner's account (as the zalo_*, whatsapp_*, telegram_* tools name it, or his " +
+				"Lark Connection) it is in."},
 			"chat": map[string]any{"type": "string", "description": "With account: the chat's id at the service."},
 		},
 	}
@@ -151,11 +153,12 @@ func inboxTools(a agent) []agenttool.BrowserTool {
 		"source": map[string]any{
 			"type": "object", "required": []string{"kind"},
 			"description": "What of the owner's you read it in, in this chat or a Routine's run: his Zalo, " +
-				"WhatsApp or Lark chat, his Gmail thread, or a meeting he recorded. Left out, this chat or this run.",
+				"WhatsApp, Telegram or Lark chat, his Gmail thread, or a meeting he recorded. Left out, this chat " +
+				"or this run.",
 			"properties": map[string]any{
 				"kind": map[string]any{"type": "string", "enum": inboxstore.FoundKinds},
-				"chat": map[string]any{"type": "string", "description": "zalo, whatsapp, lark: the chat's id at " +
-					"the service."},
+				"chat": map[string]any{"type": "string", "description": "zalo, whatsapp, telegram, lark: the " +
+					"chat's id at the service."},
 				"thread":  map[string]any{"type": "string", "description": "gmail: the thread's id."},
 				"meeting": map[string]any{"type": "string", "description": "meeting: the meeting's id."},
 				"account": map[string]any{"type": "string", "description": "The owner's account you read it " +
@@ -165,8 +168,8 @@ func inboxTools(a agent) []agenttool.BrowserTool {
 		},
 		"quote": map[string]any{"type": "string", "maxLength": inboxstore.MaxQuote,
 			"description": "The words it came from."},
-		"message": inboxLinkSchema("The message it came from: lark_message, zalo_message or whatsapp_message " +
-			"for a chat there; mail, the Gmail message's id; meeting_line, \"<meeting id>/<line>\"; chat_message " +
+		"message": inboxLinkSchema("The message it came from: lark_message, zalo_message, whatsapp_message or " +
+			"telegram_message for a chat there; mail, the Gmail message's id; meeting_line, \"<meeting id>/<line>\"; chat_message " +
 			"for this chat's."),
 	}
 
@@ -247,12 +250,14 @@ func inboxTools(a agent) []agenttool.BrowserTool {
 			"never his answer or a link he gave; with for_owner, his own message that he " +
 			"did it (his comment on the item, comment by its " +
 			"revision; in this chat; or one he sent after it was made in the item's Zalo, " +
-			"WhatsApp or Lark chat, or in another chat of that account where the person who asked is a member: " +
-			"zalo_sent, whatsapp_sent, lark_sent); or, with done_by, an open item you added that a person did, " +
-			"with their message that delivers it (zalo_message, whatsapp_message or lark_message with the account " +
+			"WhatsApp, Telegram or Lark chat, or in another chat of that account where the person who asked is a " +
+			"member: zalo_sent, whatsapp_sent, telegram_sent, lark_sent); or, with done_by, an open or proposed " +
+			"item you added that a person did, with their message that delivers it (zalo_message, " +
+			"whatsapp_message, telegram_message or lark_message with the account " +
 			"and the chat: sent after the item was made, in its chat, in another chat of that account where the " +
 			"person who asked is a member, or, for an item waiting on them, anywhere on that account) and its " +
-			"words in reason. Use it once the work is done or he answered; a promise, \"ok\" or thanks is not done.",
+			"words in reason. Record delivery on a proposed item directly with for_owner or done_by. " +
+			"Use it once the work is done or he answered; a promise, \"ok\" or thanks is not done.",
 			map[string]any{
 				"id": id, "revision": revision, "evidence": evidence, "reason": reason,
 				"for_owner": map[string]any{"type": "boolean", "description": "The owner did it; you record it."},
@@ -277,7 +282,8 @@ func inboxTools(a agent) []agenttool.BrowserTool {
 		}, []string{"id", "text"}},
 		{agenttool.ToolInboxDrop, "Drop a to-do the owner said is not needed, with his message as evidence and " +
 			"the reason; or a proposal you added whose work a person clearly took, with their message as evidence " +
-			"(zalo_message, whatsapp_message or lark_message with the account and the chat, as for inbox_done's " +
+			"(zalo_message, whatsapp_message, telegram_message or lark_message with the account and the chat, as " +
+			"for inbox_done's " +
 			"done_by) and its words in reason. Use it only on his word or on such a message.",
 			map[string]any{"id": id, "revision": revision, "reason": reason, "evidence": evidence},
 			[]string{"id", "reason", "evidence"}},
@@ -308,7 +314,8 @@ func waitingOnSchema(move bool) map[string]any {
 		"quote": map[string]any{"type": "string", "maxLength": inboxstore.MaxQuote, "description": "Their " +
 			"words, or his, that show it: \"em nhận\", \"Đức Anh làm nhé\", \"I'll send you the deck\"."},
 		"message": inboxLinkSchema("The message of the item's own chat, thread or meeting that shows it: " +
-			"lark_message, zalo_message or whatsapp_message, mail, or meeting_line \"<meeting id>/<line>\"."),
+			"lark_message, zalo_message, whatsapp_message or telegram_message, mail, or meeting_line " +
+			"\"<meeting id>/<line>\"."),
 	}
 	about := "Whom the owner waits on, with why_open waiting: the item is given to them."
 
@@ -438,7 +445,7 @@ func (s *Server) readSource(ctx context.Context, a agent, in inboxArgs) (inboxst
 		Ref: in.Message}
 
 	switch src.Kind {
-	case inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromLark:
+	case inboxstore.FromZalo, inboxstore.FromWhatsApp, inboxstore.FromTelegram, inboxstore.FromLark:
 		src.ID = in.Source.Chat
 	case inboxstore.FromGmail:
 		src.ID = in.Source.Thread

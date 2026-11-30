@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>General's Appearance in one card, before and after issue #1457</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 96rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 3rem; }
+    .screens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+    .phone { max-width: 50rem; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { display: block; width: 100%; height: auto; border: 1px solid GrayText; border-radius: .375rem; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>General's Appearance in one card, before and after issue #1457</h1>
+    <p>Chromium at 1280px, 390px and 320px, light and dark. All data is made up and comes from a fake API, including
+    the About you text. Before is main at a0921f3d; after is this pull request. At 390px, before, System's radio sits
+    alone on its row (issue #1470); after, the three choices share one row. The focus pictures show Dark chosen with the
+    keyboard (Tab to the group, then the arrow keys).</p>
+    <section>
+      <h2>Whole General page, desktop (1280px)</h2>
+      <h3>Light</h3>
+      <div class="screens desktop">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-desktop-light-general.png"><img loading="lazy" src="before-desktop-light-general.png" alt="Whole General page, desktop (1280px), light, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-desktop-light-general.png"><img loading="lazy" src="after-desktop-light-general.png" alt="Whole General page, desktop (1280px), light, after"></a>
+        </figure>
+      </div>
+      <h3>Dark</h3>
+      <div class="screens desktop">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-desktop-dark-general.png"><img loading="lazy" src="before-desktop-dark-general.png" alt="Whole General page, desktop (1280px), dark, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-desktop-dark-general.png"><img loading="lazy" src="after-desktop-dark-general.png" alt="Whole General page, desktop (1280px), dark, after"></a>
+        </figure>
+      </div>
+    </section>
+    <section>
+      <h2>Whole General page, phone (390px)</h2>
+      <h3>Light</h3>
+      <div class="screens phone">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-phone390-light-general.png"><img loading="lazy" src="before-phone390-light-general.png" alt="Whole General page, phone (390px), light, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-phone390-light-general.png"><img loading="lazy" src="after-phone390-light-general.png" alt="Whole General page, phone (390px), light, after"></a>
+        </figure>
+      </div>
+      <h3>Dark</h3>
+      <div class="screens phone">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-phone390-dark-general.png"><img loading="lazy" src="before-phone390-dark-general.png" alt="Whole General page, phone (390px), dark, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-phone390-dark-general.png"><img loading="lazy" src="after-phone390-dark-general.png" alt="Whole General page, phone (390px), dark, after"></a>
+        </figure>
+      </div>
+    </section>
+    <section>
+      <h2>Whole General page, phone (320px)</h2>
+      <h3>Light</h3>
+      <div class="screens phone">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-phone320-light-general.png"><img loading="lazy" src="before-phone320-light-general.png" alt="Whole General page, phone (320px), light, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-phone320-light-general.png"><img loading="lazy" src="after-phone320-light-general.png" alt="Whole General page, phone (320px), light, after"></a>
+        </figure>
+      </div>
+      <h3>Dark</h3>
+      <div class="screens phone">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-phone320-dark-general.png"><img loading="lazy" src="before-phone320-dark-general.png" alt="Whole General page, phone (320px), dark, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-phone320-dark-general.png"><img loading="lazy" src="after-phone320-dark-general.png" alt="Whole General page, phone (320px), dark, after"></a>
+        </figure>
+      </div>
+    </section>
+    <section>
+      <h2>Keyboard focus on Color mode, desktop</h2>
+      <h3>Light</h3>
+      <div class="screens desktop">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-desktop-light-focus.png"><img loading="lazy" src="before-desktop-light-focus.png" alt="Keyboard focus on Color mode, desktop, light, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-desktop-light-focus.png"><img loading="lazy" src="after-desktop-light-focus.png" alt="Keyboard focus on Color mode, desktop, light, after"></a>
+        </figure>
+      </div>
+      <h3>Dark</h3>
+      <div class="screens desktop">
+        <figure>
+          <figcaption>Before</figcaption>
+          <a href="before-desktop-dark-focus.png"><img loading="lazy" src="before-desktop-dark-focus.png" alt="Keyboard focus on Color mode, desktop, dark, before"></a>
+        </figure>
+        <figure>
+          <figcaption>After</figcaption>
+          <a href="after-desktop-dark-focus.png"><img loading="lazy" src="after-desktop-dark-focus.png" alt="Keyboard focus on Color mode, desktop, dark, after"></a>
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -43,7 +43,7 @@ func newVaultAPI(t *testing.T) *vaultAPI {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -267,7 +267,7 @@ func TestAConnectionsSecretIsShownWithWhatUsesIt(t *testing.T) {
 
 	a := newVaultAPI(t)
 
-	require.NoError(t, a.tokens.Connect(t.Context(), githost.GitHubHost, "work", "ghp_work_token"))
+	require.NoError(t, a.tokens.Connect(t.Context(), githost.GitHubHost, "work", "ghp_work_token", nil))
 
 	const name = "conn-github-com-work"
 

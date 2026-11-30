@@ -272,3 +272,41 @@ func TestAMadeUpForwardedAddressDoesNotEscapeTheLock(t *testing.T) {
 
 	assert.Equal(t, http.StatusTooManyRequests, try("203.0.113.99"))
 }
+
+func TestChatBackgroundBelongsToTheSignedInUser(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	for _, name := range []string{"first", "second"} {
+		_, err := w.svc.Users().AddUser(ctx, name, userPassword)
+		require.NoError(t, err)
+	}
+
+	const path = "/me/chat-background"
+	first, second, otherDevice := w.browser(), w.browser(), w.browser()
+	require.Equal(t, http.StatusNoContent, first.signIn("first", userPassword).status)
+	require.Equal(t, http.StatusNoContent, second.signIn("second", userPassword).status)
+	require.Equal(t, http.StatusNoContent, otherDevice.signIn("first", userPassword).status)
+
+	read := func(b *browser, want string) {
+		t.Helper()
+		got := b.do(http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, got.status, string(got.body))
+		assert.JSONEq(t, want, string(got.body))
+	}
+
+	read(first, `{"id":"none"}`)
+	saved := first.do(http.MethodPut, path, `{"id":"misty-lake"}`)
+	require.Equal(t, http.StatusOK, saved.status, string(saved.body))
+	read(otherDevice, `{"id":"misty-lake"}`)
+	read(second, `{"id":"none"}`)
+
+	refused := first.do(http.MethodPut, path, `{"id":"unknown"}`)
+	assert.Equal(t, http.StatusBadRequest, refused.status, string(refused.body))
+	read(first, `{"id":"misty-lake"}`)
+
+	cleared := first.do(http.MethodPut, path, `{"id":"none"}`)
+	require.Equal(t, http.StatusOK, cleared.status, string(cleared.body))
+	read(otherDevice, `{"id":"none"}`)
+}

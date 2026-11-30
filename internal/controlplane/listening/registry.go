@@ -103,6 +103,8 @@ type Request struct {
 	// Topic is what every item should name: the plan's topic, else its first subquery (Plan.topic).
 	Topic string
 	Limit int
+	// Depth is the plan's depth, quick, standard or deep: how many pages a source that reads by pages reads.
+	Depth string
 	// From and To are the window: an item dated outside it is dropped.
 	From, To time.Time
 	// Web asks the web search chain, Fetch reads a page; nil: it cannot be asked.
@@ -410,14 +412,20 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 }
 
 // inWindow keeps items dated inside the UTC calendar window. Undated web items require server bounds, unless the
-// request has no window at all (no start: the live test's, as Agent-Reach's name none, channels/reddit.py:50).
+// request has no window at all (no start: the live test's, as Agent-Reach's name none, channels/reddit.py:50): this
+// departs from last30days, which keeps an undated keyless web item (date_window_basis keyless_current,
+// web_search_keyless.py:480, normalize.py:56-64), and follows OpinionLens,
+// which drops and counts an undated one (app/sidecar/report_dataset.py:233-237). A careers page's roles are kept
+// whatever their date: a board is a snapshot of the roles open now, and an open role is current evidence however
+// long ago it was posted (last30days normalize.py:142-148, "26 open roles filtered to 3 by a 30-day window"); the
+// ranking still weighs its date.
 func (s *Service) inWindow(res Result, source, backend, label string, req Request, dropped *Drops) []Item {
 	now := s.now().UTC()
 
 	var out []Item
 
 	for _, it := range res.Items {
-		if !inDays(it.PublishedAt, req.From, req.To) {
+		if source != SourceCareers && !inDays(it.PublishedAt, req.From, req.To) {
 			dropped.OutsideWindow++
 
 			continue

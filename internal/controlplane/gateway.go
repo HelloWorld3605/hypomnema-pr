@@ -58,6 +58,8 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
+var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
 ) (modelgateway.AccountToken, error) {
@@ -71,8 +73,14 @@ func (g gatewayAccounts) TokenFor(
 	return accountToken(g.subs.TokenFor(keyAccounts(listDeadline(ctx)), runtime, model, session, skip...))
 }
 
-// keyAccounts gives the subscriptions the only accounts the gateway's request may use: its key's own (issue #1277).
+// keyAccounts gives the subscriptions the only accounts the gateway's request may use: its key's own (issue #1277),
+// and says when the request is for a model OpenCode Go gives free, which a key resting on its used-up allowance still
+// serves (issue #1424).
 func keyAccounts(ctx context.Context) context.Context {
+	if modelgateway.FreeModel(ctx) {
+		ctx = subscription.WithFreeModel(ctx)
+	}
+
 	if ids, ok := modelgateway.KeyAccounts(ctx); ok {
 		return subscription.WithAccounts(ctx, ids)
 	}
@@ -156,6 +164,12 @@ func (g gatewayAccounts) CoolDown(
 	return g.subs.CoolDown(ctx, runtime, accountID, until, string(code), reason)
 }
 
+// TakeWorkspaceOff takes an account and every account of its workspace out of use after the vendor said the workspace
+// was deactivated (issue #1414).
+func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
+	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
+}
+
 // NeedsVerification marks an account Google wants verified (issue #822).
 func (g gatewayAccounts) NeedsVerification(
 	ctx context.Context, token modelgateway.AccountToken, url, message string,
@@ -222,6 +236,9 @@ type (
 	servedWires interface {
 		ServedWire(ctx context.Context, runtime, model string) (wire string, ok bool)
 	}
+	servedFree interface {
+		ServedFree(ctx context.Context, runtime, model string) bool
+	}
 )
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or
@@ -257,6 +274,20 @@ func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstrea
 	}
 }
 
+// gatewayServedFree gives the gateway which models OpenCode Go gives free, as its model list prices them (issue
+// #1424), waiting as gatewayServedLimits does.
+func gatewayServedFree(subs servedFree) func(ctx context.Context, kind, upstream string) bool {
+	return func(ctx context.Context, kind, upstream string) bool {
+		if kind != profilestore.ProviderOpenCodeGo {
+			return false
+		}
+
+		runtime, _ := subscription.ProviderRuntime(kind)
+
+		return subs.ServedFree(keyAccounts(listDeadline(ctx)), runtime, upstream)
+	}
+}
+
 // gatewayProviderList lists every provider for the gateway, which serves each subscription's models (issue #549).
 func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
 	return func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
@@ -269,6 +300,7 @@ func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) (
 		for _, p := range ps {
 			out = append(out, modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+				Hidden: p.HiddenModels,
 			})
 		}
 
@@ -290,7 +322,7 @@ func gatewayProviders(svc *orchestration.Service) modelgateway.Providers {
 
 		return modelgateway.ProviderInfo{
 			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
-			Admits: func(model string) bool { return !p.BelowFloor(model) },
+			Hidden: p.HiddenModels, Admits: func(model string) bool { return !p.BelowFloor(model) },
 		}, nil
 	}
 }

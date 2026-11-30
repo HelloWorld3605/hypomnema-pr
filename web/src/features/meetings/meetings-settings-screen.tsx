@@ -94,7 +94,7 @@ function NotesModel({ chosen }: { chosen: string }) {
   const models = useGatewayModels()
   const providers = useProviders()
   const offered: Model[] = pickGroups(models.data ?? [], providers.data ?? []).flatMap((g) =>
-    g.models.map((m) => ({ provider: g.provider, name: m.id, kind: g.kind })),
+    g.models.map((m) => ({ provider: g.provider, name: m.id, kind: g.kind, hidden: m.hidden })),
   )
   const known = offered.find((m) => m.name === chosen)
 

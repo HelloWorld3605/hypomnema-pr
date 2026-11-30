@@ -56,9 +56,30 @@ type accounts struct {
 	noted map[string]float64
 	// answers is what NoteAnswer was given last, by account.
 	answers map[string]string
+	// off are the accounts whose workspace was taken out of use (issue #1414), and offReasons why, in order.
+	off        []string
+	offReasons []string
 }
 
-func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
+// TakeWorkspaceOff records an account whose workspace the vendor deactivated (issue #1414).
+func (a *accounts) TakeWorkspaceOff(_ context.Context, _, id, reason string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.off, a.offReasons = append(a.off, id), append(a.offReasons, reason)
+
+	return nil
+}
+
+// workspacesOff are the accounts whose workspace was taken out of use, and why, in order.
+func (a *accounts) workspacesOff() ([]string, []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return slices.Clone(a.off), slices.Clone(a.offReasons)
+}
+
+func (a *accounts) Token(ctx context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -78,7 +99,7 @@ func (a *accounts) Token(_ context.Context, _, _ string, skip ...string) (modelg
 			continue
 		}
 
-		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling {
+		if until := a.cooled[id]; until.After(time.Now()) && !a.keepCooling && !a.paidOnly(ctx, id) {
 			if free.Until.IsZero() || until.Before(free.Until) {
 				free = modelgateway.Rest{Until: until, Code: a.codes[id], Reason: a.reasons[id]}
 			}
@@ -127,7 +148,7 @@ func (a *accounts) TokenAfterRefusal(
 }
 
 func (a *accounts) FirstFree(
-	_ context.Context, _ string, modelReset func(string) modelgateway.Rest,
+	ctx context.Context, _ string, modelReset func(string) modelgateway.Rest,
 ) (modelgateway.Rest, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -138,6 +159,9 @@ func (a *accounts) FirstFree(
 	var first modelgateway.Rest
 	for _, id := range ids {
 		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id], Reason: a.reasons[id]}
+		if a.paidOnly(ctx, id) {
+			rest = modelgateway.Rest{}
+		}
 		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
 			rest = modelReset(id)
 		}
@@ -149,6 +173,12 @@ func (a *accounts) FirstFree(
 		}
 	}
 	return first, nil
+}
+
+// paidOnly says an account's rest does not hold the request of ctx: one for a model Go gives free, while the
+// account rests on a used-up Go allowance, as subscription.Service reads it (issue #1424). The caller holds a.mu.
+func (a *accounts) paidOnly(ctx context.Context, id string) bool {
+	return modelgateway.FreeModel(ctx) && a.codes[id] == modelgateway.CoolingUsageLimit
 }
 
 func (a *accounts) MarkTokenRefused(context.Context, modelgateway.AccountToken) error { return nil }
@@ -307,7 +337,7 @@ func newCodexGatewayWithConfig(
 ) chatGateway {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

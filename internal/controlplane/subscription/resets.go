@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // Limit resets (issue #199, decision 17). A vendor gives some accounts a
@@ -147,6 +150,11 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 		return Limits{}, fmt.Errorf("%w: %s gives none", ErrNoResets, a.Runtime)
 	}
 
+	// A reset brings back no account of a deactivated workspace: it would be spent for nothing (issue #1414).
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return Limits{}, fmt.Errorf("%w: account %s", ErrWorkspaceDeactivated, a.ID)
+	}
+
 	limits, err := s.Limits(ctx, id, true)
 	if err != nil {
 		return Limits{}, err
@@ -166,6 +174,12 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 		return Limits{}, err
 	}
 
+	// The cooldown as it is before the reset: only this one may end after it (issue #1438).
+	seen, cooling, err := s.accounts.AccountCooldown(ctx, a.Runtime, a.ID)
+	if err != nil {
+		return Limits{}, err
+	}
+
 	if err := user.UseReset(ctx, token, grant, requestID); err != nil {
 		return Limits{}, err
 	}
@@ -176,11 +190,129 @@ func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (
 
 	after, err := s.Limits(ctx, id, true)
 	if err != nil {
-		// The reset was used; only the new reading failed.
+		// The reset was used; only the new reading failed, and the account stays out of use.
 		return Limits{}, nil //nolint:nilerr // the reset itself succeeded
 	}
 
+	if cooling && seen.Code == usageLimitCode {
+		s.endAfterReset(ctx, a, seen, after)
+	}
+
 	return after, nil
+}
+
+// endAfterReset ends the usage-limit cooldown an account had before a reset the vendor accepted, when the reading
+// after it shows the quota back (quotaBack), as OmniRoute releases the cooldown a 429 left once a reset credit is
+// confirmed and the refreshed quota is usable (resetCreditCooldownRelease.ts) and 9router-go clears the account's
+// quota block after the reset (usage_codex_reset.go). The reset was used whatever comes of it, so a reading that is
+// no evidence or a cooldown that changed meanwhile is logged, not returned.
+func (s *Service) endAfterReset(ctx context.Context, a Account, seen orchestration.Cooldown, after Limits) {
+	if why := quotaBack(after, nil); why != nil {
+		s.logger.InfoContext(ctx, "an account stays out of use after a reset",
+			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
+			slog.String("reason", why.Error()))
+
+		return
+	}
+
+	ended, err := s.accounts.EndUsageCooldown(ctx, seen, s.servesUpstream(a))
+	if err != nil {
+		s.logger.WarnContext(ctx, "an account's cooldown was not ended after a reset",
+			slog.String("event", "subscription.cooldown_kept"), slog.String("account_id", a.ID),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	s.logEnded(ctx, a, "reset", ended)
+}
+
+var (
+	// ErrNotResting is returned when an account does not rest on a used-up limit, so there is nothing to end.
+	ErrNotResting = errors.New("the account does not rest on a used-up limit")
+	// ErrQuotaNotBack is returned when a fresh reading does not show every window of the account with quota left.
+	ErrQuotaNotBack = errors.New("the account's limits do not show its quota back, so it stays out of use")
+)
+
+// EndUsageLimit puts an account that rests on a used-up limit back in use now, when its quota came back another way
+// than a reset used here, such as one used on the vendor's site (issue #1438). OmniRoute's and CLIProxyAPI's owner
+// clears a cooldown by hand (useProviderConnections.ts handleClearCooldown; Manager.ResetQuota); here the limits are
+// read again first, with the checks a reset's release makes (quotaBack), and nothing changes when they do not pass.
+// No reset is used. The cooldown is the one read before that reading: a limit met meanwhile stays
+// (orchestration.ErrCooldownChanged).
+func (s *Service) EndUsageLimit(ctx context.Context, id string) (Account, error) {
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return Account{}, err
+	}
+
+	if _, ok := s.vendors[a.Runtime].(LimitReader); !ok {
+		return Account{}, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
+	}
+
+	// An account of a deactivated workspace is never put back in use here: only the owner's enable does that
+	// (issue #1414).
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return Account{}, fmt.Errorf("%w: account %s", ErrWorkspaceDeactivated, a.ID)
+	}
+
+	seen, cooling, err := s.accounts.AccountCooldown(ctx, a.Runtime, a.ID)
+	if err != nil {
+		return Account{}, err
+	}
+
+	if !cooling || seen.Code != usageLimitCode {
+		return Account{}, ErrNotResting
+	}
+
+	limits, err := s.Limits(ctx, id, true)
+	if why := quotaBack(limits, err); why != nil {
+		return Account{}, why
+	}
+
+	ended, err := s.accounts.EndUsageCooldown(ctx, seen, s.servesUpstream(a))
+	if err != nil {
+		return Account{}, err
+	}
+
+	s.logEnded(ctx, a, "owner", ended)
+
+	return s.Get(ctx, id)
+}
+
+// quotaBack is why a reading is no evidence that an account's quota came back; nil when it is: a reading made now,
+// with windows, every one of them below 100 %. OmniRoute's release asks for refreshed quotas with windows
+// (resetCreditCooldownRelease.ts hasRefreshedQuotas) and that every window has quota left
+// (providerLimits.ts everyQuotaWindowReplenished).
+func quotaBack(limits Limits, err error) error {
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: its limits could not be read: %s", ErrQuotaNotBack, err.Error())
+	case limits.Stale != nil:
+		return fmt.Errorf("%w: its limits could not be read again: %s", ErrQuotaNotBack, limits.Stale.Error())
+	case len(limits.Windows) == 0:
+		return fmt.Errorf("%w: the vendor said nothing of its windows", ErrQuotaNotBack)
+	}
+
+	for _, w := range limits.Windows {
+		if w.UsedPercent >= 100 {
+			return fmt.Errorf("%w: its %s window is used up", ErrQuotaNotBack, w.Name)
+		}
+	}
+
+	return nil
+}
+
+// servesUpstream says whether an account serves a model of its subscription: an account of a runtime whose accounts
+// each have their own list serves what its list has (issue #814), any other every model of its subscription.
+func (s *Service) servesUpstream(a Account) func(string) bool {
+	return func(model string) bool { return !perAccount[a.Runtime] || s.hasModel(a.ID, model) }
+}
+
+func (s *Service) logEnded(ctx context.Context, a Account, by string, ended orchestration.EndedCooldown) {
+	s.logger.InfoContext(ctx, "an account is in use again before its cooldown's time",
+		slog.String("event", "subscription.cooldown_ended"), slog.String("account_id", a.ID), slog.String("by", by),
+		slog.Any("models", ended.Models), slog.Any("tasks", ended.Tasks))
 }
 
 // chooseReset is the reset to use (issue #841). One asked for by its id is

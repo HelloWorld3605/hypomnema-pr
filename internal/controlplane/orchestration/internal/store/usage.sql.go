@@ -7,7 +7,47 @@ package store
 
 import (
 	"context"
+	"strings"
 )
+
+const gatewayRefusalOfDispatch = `-- name: GatewayRefusalOfDispatch :many
+SELECT u.account_id, u.error
+FROM gateway_keys k JOIN gateway_usage u ON u.key_id = k.id
+WHERE k.dispatch_id = CAST(?1 AS TEXT) AND u.refusal = 'policy_refusal'
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT 1
+`
+
+type GatewayRefusalOfDispatchRow struct {
+	AccountID string
+	Error     string
+}
+
+// The newest request of a Dispatch's keys the gateway recorded as the provider's refusal for its safety policy (issue
+// #1413), read from the provider's typed code or parsed message: its account (empty for an API provider) and its
+// error. None when the gateway recorded no refusal for the Dispatch.
+func (q *Queries) GatewayRefusalOfDispatch(ctx context.Context, dispatchID string) ([]GatewayRefusalOfDispatchRow, error) {
+	rows, err := q.db.QueryContext(ctx, gatewayRefusalOfDispatch, dispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GatewayRefusalOfDispatchRow{}
+	for rows.Next() {
+		var i GatewayRefusalOfDispatchRow
+		if err := rows.Scan(&i.AccountID, &i.Error); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const listDispatchUsage = `-- name: ListDispatchUsage :many
 SELECT d.id, d.task_id,
@@ -165,6 +205,54 @@ func (q *Queries) ListFailedDispatchesOfTask(ctx context.Context, arg ListFailed
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeysThatUsedAccounts = `-- name: ListKeysThatUsedAccounts :many
+SELECT DISTINCT k.name
+FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+WHERE u.created_at >= ?1 AND u.account_id IN (/*SLICE:accounts*/?)
+ORDER BY k.name
+`
+
+type ListKeysThatUsedAccountsParams struct {
+	Since    int64
+	Accounts []string
+}
+
+// The gateway keys whose requests ran under any of the accounts since a moment, by name (issue #1414): what may stop
+// working when those accounts are taken out of use.
+func (q *Queries) ListKeysThatUsedAccounts(ctx context.Context, arg ListKeysThatUsedAccountsParams) ([]string, error) {
+	query := listKeysThatUsedAccounts
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.Accounts) > 0 {
+		for _, v := range arg.Accounts {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:accounts*/?", strings.Repeat(",?", len(arg.Accounts))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:accounts*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

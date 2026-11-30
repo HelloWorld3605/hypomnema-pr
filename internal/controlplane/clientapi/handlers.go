@@ -347,10 +347,11 @@ func (s *Server) CancelTask(ctx context.Context, req openapi.CancelTaskRequestOb
 	return openapi.CancelTask200JSONResponse(toTask(t)), nil
 }
 
-// ReopenTask gives a failed Task a new start.
+// ReopenTask gives a failed Task a new start. A Task its provider refused for its safety policy reopens only for the
+// owner (issue #1413).
 func (s *Server) ReopenTask(ctx context.Context, req openapi.ReopenTaskRequestObject,
 ) (openapi.ReopenTaskResponseObject, error) {
-	if err := s.svc.ReopenTask(ctx, req.TaskId); err != nil {
+	if err := s.svc.ReopenTask(ctx, req.TaskId, principal(ctx).Kind == bearertoken.Owner); err != nil {
 		return nil, err
 	}
 

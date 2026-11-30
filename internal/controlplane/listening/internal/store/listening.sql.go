@@ -10,22 +10,6 @@ import (
 	"database/sql"
 )
 
-const addListeningItems = `-- name: AddListeningItems :exec
-INSERT INTO listening_readings (source, day, items) VALUES (?1, ?2, ?3)
-ON CONFLICT (source, day) DO UPDATE SET items = items + excluded.items
-`
-
-type AddListeningItemsParams struct {
-	Source string
-	Day    string
-	Items  int64
-}
-
-func (q *Queries) AddListeningItems(ctx context.Context, arg AddListeningItemsParams) error {
-	_, err := q.db.ExecContext(ctx, addListeningItems, arg.Source, arg.Day, arg.Items)
-	return err
-}
-
 const clearListeningTold = `-- name: ClearListeningTold :exec
 UPDATE listening_sources SET told = 0, updated_at = ?1 WHERE source = ?2
 `
@@ -198,33 +182,6 @@ func (q *Queries) ListListeningBackends(ctx context.Context) ([]ListeningBackend
 	return items, nil
 }
 
-const listListeningReadings = `-- name: ListListeningReadings :many
-SELECT source, day, items FROM listening_readings WHERE day >= ?1 ORDER BY source, day DESC
-`
-
-func (q *Queries) ListListeningReadings(ctx context.Context, since string) ([]ListeningReading, error) {
-	rows, err := q.db.QueryContext(ctx, listListeningReadings, since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListeningReading{}
-	for rows.Next() {
-		var i ListeningReading
-		if err := rows.Scan(&i.Source, &i.Day, &i.Items); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listListeningSources = `-- name: ListListeningSources :many
 
 SELECT source, off, told, last_read_at, last_result, last_code, previous_result, last_success_at, last_error_at, last_error_code, last_error_detail, last_error_backend, updated_at, consented_at, stopped_until, stop_cause FROM listening_sources ORDER BY source
@@ -325,15 +282,6 @@ func (q *Queries) MarkListeningAccount(ctx context.Context, arg MarkListeningAcc
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const pruneListeningReadings = `-- name: PruneListeningReadings :exec
-DELETE FROM listening_readings WHERE day < ?1
-`
-
-func (q *Queries) PruneListeningReadings(ctx context.Context, before string) error {
-	_, err := q.db.ExecContext(ctx, pruneListeningReadings, before)
-	return err
 }
 
 const putListeningAccount = `-- name: PutListeningAccount :exec

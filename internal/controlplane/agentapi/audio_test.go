@@ -247,7 +247,7 @@ func TestAVoiceNoteIsHeardBeforeTheBotReadsIt(t *testing.T) {
 	for _, service := range []string{"whatsapp", "zalo"} {
 		_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 			Integration: service, Label: "me", Account: "Owner", Secret: "conn-" + service + "-me",
-		})
+		}, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, service, "me", true)
 		require.NoError(t, err)

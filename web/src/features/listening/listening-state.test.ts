@@ -9,7 +9,6 @@ import {
   failureShown,
   groupInfo,
   groupOrder,
-  itemsLine,
   moved,
   needsYou,
   readLine,
@@ -27,7 +26,6 @@ const source = (over: Partial<ListeningSource> = {}): ListeningSource => ({
   on: true,
   group: "working",
   regressed: false,
-  items_this_week: 0,
   backends: [],
   ...over,
 })
@@ -60,14 +58,12 @@ describe("a card", () => {
     expect(needsYou(source({ group: "could_be_on", on: false }))).toBe(false)
   })
 
-  it("says when it was read and how many items it read", () => {
+  it("says when it was read", () => {
     expect(readLine(source({ on: false }))).toBe("Not read yet")
     expect(readLine(source())).toBe("Not read yet")
     expect(readLine(source({ checked_at: "2026-11-28T08:00:00Z" }), now)).toBe(
       `Read ${new Intl.RelativeTimeFormat(undefined, { style: "narrow" }).format(-1, "hour")}`,
     )
-    expect(itemsLine(source({ items_this_week: 1 }))).toBe("1 item this week")
-    expect(itemsLine(source({ items_this_week: 12 }))).toBe("12 items this week")
   })
 
   it("always shows the last error, marked when the source worked again after it", () => {

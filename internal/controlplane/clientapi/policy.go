@@ -44,6 +44,8 @@ type policy struct {
 
 var policies = map[string]policy{
 	"GetMe":                      {},
+	"GetChatBackground":          {scope: scopeOwner},
+	"PutChatBackground":          {scope: scopeOwner},
 	"GetGitHubApp":               {scope: scopeOwner},
 	"SyncGitHubAppInstallations": {scope: scopeOwner},
 	"TestGitHubAppDelivery":      {scope: scopeOwner},
@@ -220,6 +222,8 @@ var policies = map[string]policy{
 	"RemoveAccount":           {scope: scopeOwner},
 	"GetAccountLimits":        {scope: scopeOwner},
 	"RedeemAccountLimitReset": {scope: scopeOwner},
+	"CheckAccountWorkspace":   {scope: scopeOwner},
+	"EndAccountUsageLimit":    {scope: scopeOwner},
 	"BeginAccountSignIn":      {scope: scopeOwner},
 	"ImportAccount":           {scope: scopeOwner, long: true},
 	// Completing may wait for the owner to enter a code at the vendor.
@@ -283,8 +287,11 @@ var policies = map[string]policy{
 	"ListProviders":    {},
 	"ApplyProvider":    {scope: scopeOwner},
 	"DeleteProvider":   {scope: scopeOwner},
-	"ListModels":       {},
-	"ListTools":        {},
+	// Hiding a model changes what the owner's pickers and every key's GET /v1/models list (issue #1401).
+	"HideProviderModel": {scope: scopeOwner},
+	"ShowProviderModel": {scope: scopeOwner},
+	"ListModels":        {},
+	"ListTools":         {},
 	// Artifacts (issue #402): every token reads them, a Bot's only its own chat's; only a Bot's shows one, and
 	// only the owner's web opens a folder page's frame (artifacts.go).
 	"ListArtifacts":      {},

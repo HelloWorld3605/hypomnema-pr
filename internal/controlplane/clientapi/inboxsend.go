@@ -19,8 +19,8 @@ import (
 // as inbox-zero and Zero Mail send an AI draft only when the user presses Send. A Bot's token never sends as the
 // owner (owner, 2026-11-17 and 2026-11-21; Send from the web is his decision of 2026-11-23).
 
-// InboxSender sends a text as the owner to an Inbox item's own chat or thread, through his own account: a Zalo or
-// WhatsApp chat of the Connection the item names, a Lark chat with his Lark sign-in, or a reply in the item's Gmail
+// InboxSender sends a text as the owner to an Inbox item's own chat or thread, through his own account: a Zalo,
+// WhatsApp or Telegram chat of the Connection the item names, a Lark chat with his Lark sign-in, or a reply in the item's Gmail
 // thread. It gives the message sent as the evidence that closes the item (inboxstore's *_sent links, a mail).
 type InboxSender interface {
 	SendAsOwner(ctx context.Context, t inboxstore.Todo, text string) (inboxstore.Link, error)

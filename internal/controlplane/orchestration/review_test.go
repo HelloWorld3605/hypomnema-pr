@@ -369,6 +369,38 @@ func TestReviewOfAHeadWithAVerdictIsRefusedInAnyRun(t *testing.T) {
 	assert.NoError(t, err, "only a review is refused")
 }
 
+// Scenario (issue #1280, review round 1 of PR #1418): a review found only that the pull request's Verification
+// lacked evidence, and the author fixed the body without a commit, so the head did not move. A new review Task of
+// that head is refused; a follow-up on the same review Task is how the coordinator's guide gets the head reviewed
+// again (references/review.md, step 6), and its new verdict replaces the old one at the same head.
+func TestAFollowUpOnTheSameReviewTaskReplacesItsVerdictAtTheSameHead(t *testing.T) {
+	t.Parallel()
+
+	const spec = reviewSpec + "\nHead: 0c6ca51b"
+	world := newWorld(t)
+	ctx := t.Context()
+	review := world.tasks(NewTask{Ref: "review", Profile: "reviewer", Spec: spec})[0]
+	finishReview(world, review.ID, "Verdict: incorrect\nHead: 0c6ca51b\n[P1] evidence missing: the test's output", nil)
+
+	_, err := world.s.CreateTasks(ctx, world.run.ID, []NewTask{{Ref: "again", Profile: "reviewer", Spec: spec}})
+	require.ErrorIs(t, err, ErrConflict, "a new review of an unchanged head is refused")
+
+	_, err = world.s.FollowUpTask(ctx, review.ID, AddressCoordinator, "The Verification section now has the output.")
+	require.NoError(t, err)
+	next, err := world.create(review.ID, DispatchSpec{Continue: true})
+	require.NoError(t, err)
+	acc, err := world.s.AcceptDispatch(ctx, world.call(next, 0))
+	require.NoError(t, err)
+	call := world.call(next, acc.Epoch)
+	require.NoError(t, world.s.ReportStarted(ctx, call, "pid:43@2", "sess_1"))
+	require.NoError(t, world.finish(call, success("Verdict: correct\nHead: 0c6ca51b\nEvidence: test-verified")))
+
+	var verdicts string
+	require.NoError(t, world.db.QueryRowContext(ctx, `SELECT group_concat(task_id || ' ' || verdict, ', ')
+		FROM review_verdicts WHERE head_sha = ?`, "0c6ca51b").Scan(&verdicts))
+	assert.Equal(t, review.ID+" correct", verdicts, "the follow-up's verdict replaces the first")
+}
+
 func TestBlockedReviewOfAHeadMayRunAgain(t *testing.T) {
 	t.Parallel()
 

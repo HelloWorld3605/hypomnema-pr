@@ -252,6 +252,20 @@ func (q *Queries) GetProvider(ctx context.Context, name string) (Provider, error
 	return i, err
 }
 
+const hideModel = `-- name: HideModel :exec
+INSERT INTO hidden_models (provider, model) VALUES (?1, ?2) ON CONFLICT DO NOTHING
+`
+
+type HideModelParams struct {
+	Provider string
+	Model    string
+}
+
+func (q *Queries) HideModel(ctx context.Context, arg HideModelParams) error {
+	_, err := q.db.ExecContext(ctx, hideModel, arg.Provider, arg.Model)
+	return err
+}
+
 const insertModel = `-- name: InsertModel :exec
 INSERT INTO models (provider, name) VALUES (?1, ?2)
 `
@@ -378,6 +392,33 @@ func (q *Queries) ListCurrentProfileVersions(ctx context.Context) ([]ProfileVers
 			&i.Preset,
 			&i.MemoryLimitBytes,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listHiddenModels = `-- name: ListHiddenModels :many
+SELECT provider, model FROM hidden_models ORDER BY provider, model
+`
+
+func (q *Queries) ListHiddenModels(ctx context.Context) ([]HiddenModel, error) {
+	rows, err := q.db.QueryContext(ctx, listHiddenModels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []HiddenModel{}
+	for rows.Next() {
+		var i HiddenModel
+		if err := rows.Scan(&i.Provider, &i.Model); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -624,6 +665,20 @@ type SetProfileVersionParams struct {
 // A new version of a deleted profile brings it back (issue #485).
 func (q *Queries) SetProfileVersion(ctx context.Context, arg SetProfileVersionParams) error {
 	_, err := q.db.ExecContext(ctx, setProfileVersion, arg.VersionID, arg.Now, arg.Name)
+	return err
+}
+
+const showModel = `-- name: ShowModel :exec
+DELETE FROM hidden_models WHERE provider = ?1 AND model = ?2
+`
+
+type ShowModelParams struct {
+	Provider string
+	Model    string
+}
+
+func (q *Queries) ShowModel(ctx context.Context, arg ShowModelParams) error {
+	_, err := q.db.ExecContext(ctx, showModel, arg.Provider, arg.Model)
 	return err
 }
 

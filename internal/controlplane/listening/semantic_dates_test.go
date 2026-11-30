@@ -53,7 +53,7 @@ func webPost(id, title, author string, daysAgo int) listening.Item {
 func webSource(items ...listening.Item) listening.Platform {
 	return listening.Platform{
 		Name: listening.SourceWeb, Backends: []listening.Backend{(&backend{items: items}).spec("fake", "web")},
-		Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read,
+		Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read,
 	}
 }
 
@@ -186,7 +186,7 @@ func TestAThreadOnlySearchedIsDatedByTheArchive(t *testing.T) {
 		}
 	})
 
-	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, http.DefaultClient)[1]
+	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC trừ tiền", "", 1)
 
 	m := &fakeModel{answer: steps(nil, nil, readsAll(nil))}
@@ -395,6 +395,7 @@ func TestAnswersAreCheckedAgainstTheirSchemaAndCodeOwnsTheNumbers(t *testing.T) 
 	a, err = withModel(newClock(), "", listening.ModelOff, forum("forum", items...)).
 		Search(t.Context(), p, listening.Caller{Model: titled.Model})
 	require.NoError(t, err)
-	assert.Equal(t, listening.StepFallback, a.Pass.Clusters.State)
-	assert.Contains(t, a.Pass.Clusters.Reason, "has the number 3, which none of its items says")
+	// A plan is no longer refused for its title's number (issue #1382: run on 24 real plans the old check flagged none); the
+	// check on the numbers of claims, above, stays.
+	assert.Equal(t, listening.StepModel, a.Pass.Clusters.State, a.Pass.Clusters.Reason)
 }

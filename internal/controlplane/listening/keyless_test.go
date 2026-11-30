@@ -48,7 +48,7 @@ func pinned(t *testing.T, s *listening.Service, source, backend, query string) l
 }
 
 func keyless(c *clock, e listening.Endpoints) *listening.Service {
-	return listening.New(listening.Config{Platforms: listening.Sources(e, http.DefaultClient), Now: c.Now, Sleep: noSleep})
+	return listening.New(listening.Config{Platforms: listening.Sources(e, siteClient), Now: c.Now, Sleep: noSleep})
 }
 
 func byNative(items []listening.Item) map[string]listening.Item {
@@ -208,7 +208,7 @@ func TestArxivQuotesThePhraseThenItsWords(t *testing.T) {
 
 	c := newClock()
 	s := listening.New(listening.Config{
-		Platforms: listening.Sources(listening.Endpoints{ArxivURL: base}, http.DefaultClient), Now: c.Now,
+		Platforms: listening.Sources(listening.Endpoints{ArxivURL: base}, siteClient), Now: c.Now,
 		Sleep: func(_ context.Context, d time.Duration) error {
 			smu.Lock()
 			defer smu.Unlock()
@@ -335,7 +335,7 @@ func TestBlueskyReadsThePublicAppView(t *testing.T) {
 func TestEveryKeylessSourceIsOnAndWorkingOnlyAfterARealRun(t *testing.T) {
 	t.Parallel()
 
-	platforms := listening.Sources(listening.Endpoints{}, http.DefaultClient)
+	platforms := listening.Sources(listening.Endpoints{}, siteClient)
 
 	var names []string
 

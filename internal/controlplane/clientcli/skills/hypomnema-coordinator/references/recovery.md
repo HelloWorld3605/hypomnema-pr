@@ -37,6 +37,10 @@ account and does not count. The Task's `result` names the attempts and the last 
   tasks follow-up`): it replaces the gate.
 - `needs_auth`: an account on a node needs a login. Tell the owner; once the owner has logged in, run
   `hypomnema tasks reopen <task_id> --json`.
+- `policy_refusal`: the provider refused the worker's request for its safety policy. Tell the owner what the
+  wake-up gives: the provider's message, the Task, the model, the account and the provider's access page. Do not
+  reopen the Task, create a replacement or reword the work to get past the refusal; only the owner can let it
+  continue, and `tasks reopen` refuses a coordinator.
 - `dependency_failed`: a Task it depends on failed or was canceled. Resolve that Task first; when you replace it, the
   Tasks that depended on it need replacing too, depending on the new one.
 - `dispatch_unknown`: the control plane cannot prove what the worker did, because its node went silent. Tell the

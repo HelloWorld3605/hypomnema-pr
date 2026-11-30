@@ -34,9 +34,12 @@ SELECT * FROM repos ORDER BY name;
 DELETE FROM repos WHERE name = @name;
 
 -- name: UpsertConnection :exec
+-- @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
+-- choice while connecting again is set beside, with SetConnectionChats.
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    created_at, updated_at)
-VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @now, @now)
+    chats, created_at, updated_at)
+VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @chats, @now,
+    @now)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,

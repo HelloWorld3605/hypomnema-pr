@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -326,6 +327,10 @@ type reporter struct {
 	asks     []nodeproto.Ask
 	received []string
 	finished []nodeproto.Finished
+	kinds    []string
+	// startErr and askErr, when set, are what Started and Ask return.
+	startErr error
+	askErr   error
 	exited   int
 	stopped  int
 	done     chan struct{}
@@ -342,7 +347,12 @@ func (r *reporter) Started(_ context.Context, _, session string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.startErr != nil {
+		return r.startErr
+	}
+
 	r.started = append(r.started, session)
+	r.kinds = append(r.kinds, nodeproto.ReportStarted)
 
 	return nil
 }
@@ -358,7 +368,12 @@ func (r *reporter) Ask(_ context.Context, a nodeproto.Ask) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	if r.askErr != nil {
+		return "", r.askErr
+	}
+
 	r.asks = append(r.asks, a)
+	r.kinds = append(r.kinds, nodeproto.ReportQuestion)
 
 	return "rep_q", nil
 }
@@ -384,6 +399,7 @@ func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error
 func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	r.mu.Lock()
 	r.finished = append(r.finished, f)
+	r.kinds = append(r.kinds, nodeproto.ReportFinished)
 	r.mu.Unlock()
 	r.end()
 
@@ -478,6 +494,80 @@ func (g *rig) restart() *rig {
 	}
 }
 
+func TestAdoptionReportsUnreadStartBeforeQuestionAndFinish(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	d := g.dispatch()
+	dir := g.sup.dir(d.ID)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	// The shim kept running while the daemon went away before reading the CLI's start.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte("42"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.JournalFile),
+		[]byte("{\"type\":\"started\",\"session\":\"ses_fake\"}\n"), 0o600))
+	_, err := bridge.Ask(bridge.Dir(dir), nodeproto.Ask{Text: "Continue?", To: "owner"})
+	require.NoError(t, err)
+	require.NoError(t, bridge.Finish(bridge.Dir(dir), bridge.Final{Summary: "review complete"}))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+	report := newReporter()
+	require.NoError(t, g.sup.Adopt(t.Context(), g.rt, d, report))
+	report.wait(t)
+
+	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportQuestion, nodeproto.ReportFinished}, report.kinds)
+	assert.Equal(t, []string{"ses_fake"}, report.started)
+	require.Len(t, report.finished, 1)
+	assert.Equal(t, "review complete", report.finished[0].Summary)
+}
+
+// Scenario: review round 1 of PR #1467. An older node recorded the process reference before it queued the start,
+// in two writes, and went away between them: the reference alone is no proof the start was queued.
+func TestAdoptionOfAnOlderNodesProcessRefStillReportsTheStart(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	d := g.dispatch()
+	d.ProcessRef = "shim:42"
+	dir := g.sup.dir(d.ID)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte("42"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.JournalFile),
+		[]byte("{\"type\":\"started\",\"session\":\"ses_fake\"}\n"), 0o600))
+	require.NoError(t, bridge.Finish(bridge.Dir(dir), bridge.Final{Summary: "review complete"}))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+	report := newReporter()
+	require.NoError(t, g.sup.Adopt(t.Context(), g.rt, d, report))
+	report.wait(t)
+
+	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportFinished}, report.kinds)
+	require.Len(t, report.finished, 1)
+	assert.Equal(t, "review complete", report.finished[0].Summary)
+}
+
+// Scenario: review round 1 of PR #1467. An adopted worker waits on a question whose start an earlier daemon never
+// queued, and its start cannot be queued now: the worker is stopped and ends start_failed with that reason, rather
+// than waiting on a question no one is asked.
+func TestAnAdoptedWorkerWhoseStartCannotBeQueuedEndsWithTheReason(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "ask")
+	first := newReporter()
+	first.askErr = errors.New("the daemon went away")
+	g.start(first)
+
+	again := g.restart()
+	second := newReporter()
+	second.startErr = errors.New("database is locked")
+	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, again.dispatch(), second))
+	second.wait(t)
+
+	assert.Equal(t, []string{nodeproto.ReportFinished}, second.kinds, "no question goes ahead of its start")
+	require.Len(t, second.finished, 1)
+	assert.Equal(t, "start_failed", second.finished[0].Class)
+	assert.Contains(t, second.finished[0].Summary, "database is locked")
+}
+
 // Scenario: the daemon restarts while the worker waits. A new Supervisor
 // adopts it from its journal, and a stop through the new one interrupts it
 // and is confirmed.
@@ -494,7 +584,9 @@ func checkAdoptedWorkerCanBeStopped(t *testing.T, fixture *rig) {
 
 	again := fixture.restart()
 	second := newReporter()
-	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, again.dispatch(), second))
+	d := again.dispatch()
+	d.ProcessRef, d.StartQueued = "shim:42", true
+	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, d, second))
 	temp := filepath.Join(again.sup.dir("dsp_1"), "tmp")
 	assert.DirExists(t, temp)
 	assert.False(t, again.sup.Stopped("dsp_1", false))
@@ -1069,9 +1161,28 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 	require.NoError(t, os.WriteFile(limit.Busctl, []byte(script), 0o700)) //nolint:gosec // a private stand-in
 
 	onSystemd := os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") != ""
+	var holder memlimit.Holder
+	// Without systemd the stand-in makes no scope, and adoption freezes only the Dispatch's own scope, so no real
+	// cgroup is frozen: the shim stays in this test's cgroup. A test that itself runs in a scope of that name would
+	// have it frozen, so it skips (PR #1404 review round 1).
+	self, _ := os.ReadFile("/proc/self/cgroup")
+	if !onSystemd && strings.Contains(string(self), "/hypomnema-worker-dsp_1.scope") {
+		t.Skip("this test runs in the scope it would adopt into")
+	}
 	if onSystemd {
 		limit = memlimit.Probe(t.Context())
 		require.True(t, limit.On(), limit.Reason)
+	} else {
+		// The old daemon recorded the holder and exited before putting it in the scope.
+		var err error
+		holder, err = memlimit.StartHolder(again.sup.dir("dsp_1"))
+		require.NoError(t, err)
+		process, err := os.FindProcess(holder.PID)
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = process.Kill()
+			_ = process.Release()
+		})
 	}
 
 	again.sup.Memory = limit
@@ -1105,6 +1216,7 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 		assert.Contains(t, joined, " Slice s hypomnema-workers.slice ")
 		// The worker's processes and the holder that keeps its scope until its end is read.
 		assert.Contains(t, joined, " PIDs au "+strconv.Itoa(len(tree)+1)+" ")
+		assert.Contains(t, joined, " "+strconv.Itoa(holder.PID)+" ", "the recorded holder is reused")
 		for _, p := range tree {
 			assert.Contains(t, joined, " "+strconv.Itoa(p)+" ")
 		}
@@ -1120,6 +1232,8 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 		assert.True(t, strings.HasPrefix(f.Summary, "the worker could not be moved into hypomnema-workers.slice: "),
 			f.Summary)
 		assert.Zero(t, second.stopped, "not a stop the owner asked for")
+		assert.Eventually(t, func() bool { return len(shim.Tree(holder.PID)) == 0 }, time.Second,
+			20*time.Millisecond, "the recorded holder is stopped after the failed move")
 
 		return
 	}

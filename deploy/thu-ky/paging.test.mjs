@@ -14,8 +14,9 @@ const mark = at(0);
 // choices are the owner's choices of which chats the secretary reads (inbox_chats, issue #1270): none made.
 const choices = { defaults: { direct: true, group: true, bot: false, bot_patterns: ["^Zalo ", "\\bOA\\b"] }, chats: [] };
 
-// messagingWorld keeps messages as the servers do (messaging/zalo/store.go, whatsapp/store.go): every chat's, the
-// latest first, before a time (Zalo in milliseconds, WhatsApp in seconds), a page by limit and offset.
+// messagingWorld keeps messages as the servers do (messaging/zalo/store.go, whatsapp/store.go, telegram/store.go):
+// every chat's, the latest first, before a time (Zalo in milliseconds, WhatsApp and Telegram in seconds), a page by
+// limit and offset.
 function messagingWorld(service, messages, precision = "ms") {
   const unit = precision === "ms" ? 1 : 1000;
   const calls = [];
@@ -46,7 +47,7 @@ function counted(text) {
 
 const sum = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
 
-for (const [service, precision] of [["zalo", "ms"], ["whatsapp", "s"]]) {
+for (const [service, precision] of [["zalo", "ms"], ["whatsapp", "s"], ["telegram", "s"]]) {
   test(`${service}: more messages than a page at the same time, some with the same id in two chats`, async () => {
     const messages = Array.from({ length: 501 }, (_, i) => ({
       Chat: i % 2 ? "g_b" : "g_a", ChatName: i % 2 ? "B" : "A", ID: `m${Math.floor(i / 2)}`, At: at(30),

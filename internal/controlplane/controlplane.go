@@ -425,7 +425,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
-		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions))
+		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions)).
+		WithServedFree(gatewayServedFree(subscriptions))
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
@@ -628,7 +629,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	})
 	// The owner's chats with whether the secretary reads each (issue #1270).
 	secretaryChats := inbox.NewChats(inbox.Config{
-		Chats: integrations.Chats, ChatReads: svc.Inbox().ChatReads, LarkToken: larkToken,
+		Chats: integrations.Chats, KeptChat: integrations.KeptChat, ChatReads: svc.Inbox().ChatReads, LarkToken: larkToken,
 		LarkURL: "https://" + serviceproxy.LarkHost, Client: &http.Client{Timeout: 30 * time.Second},
 	})
 	gatewayServer := modelgateway.NewServer(gateway, logger, modelgateway.Config{

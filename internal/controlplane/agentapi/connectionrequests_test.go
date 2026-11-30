@@ -46,7 +46,7 @@ func TestOnlyTheMainChatsPiAsksForAConnection(t *testing.T) {
 		{Integration: "notion", Label: "off", Secret: "s-off"},
 		{Integration: "whatsapp", Label: "me", Secret: "s-me"},
 	} {
-		_, err := w.svc.SaveServiceConnection(ctx, c)
+		_, err := w.svc.SaveServiceConnection(ctx, c, nil)
 		require.NoError(t, err)
 
 		if c.Label != "off" {
@@ -169,7 +169,7 @@ func TestTheGuideNamesRequestConnectionWhenThereIsOneToAskFor(t *testing.T) {
 	for _, label := range []string{"work", "team"} {
 		_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 			Integration: "notion", Label: label, Secret: "s-" + label,
-		})
+		}, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, "notion", label, true)
 		require.NoError(t, err)

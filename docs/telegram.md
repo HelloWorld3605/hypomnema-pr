@@ -19,13 +19,16 @@ sends in bulk, sends only what he approved, and never marks a chat as read.
    press **Save**. The vault keeps them together as the generic secrets `telegram-api-id` and `telegram-api-hash`.
    Existing values entered in the Vault still work. Both values are write-only.
 3. **Link.** Saving opens the QR code for the default name `main`. If you already set up Telegram, press **Link phone**,
-   choose a name and press **Show the code**. On your phone, open Telegram › Settings › Devices › **Link Desktop Device**
+   choose a name and press **Show the code**. Before the code shows, the dialog has **Use in chats**, on for a new
+   account since it is your own: your Bots with no limit on their Connections (named there) may use it when you ask
+   them yourself. Switch it off there to keep it from every Bot; linking again keeps what it has. On your phone, open Telegram › Settings › Devices › **Link Desktop Device**
    and scan the code. If your account has a two-step password, the dialog asks for it and shows your hint.
    Type the password and press **Continue**. If you cannot scan the QR code, press **Use phone number** and type your
    number with its
    country code, then the code Telegram sends to your app, then the password if asked. A wrong code or password is
    asked again. The card then says **Linked**, and Telegram's list of devices shows "Hypomnema".
-4. **Give it to a Bot.** On the Bot's page, allow the Connection `telegram:main`. The Bot then has
+4. **Give it to a Bot.** A Bot with no limit on its Connections has it once **Use in chats** is on; a Bot with a
+   list needs `telegram:main` allowed on its page too. The Bot then has
    `telegram_chats`, `telegram_messages`, `telegram_media`, `telegram_history` and `telegram_send`, exactly as it has
    WhatsApp's tools:
    - **On your turn only**: a call made after someone else spoke last in the Bot's chat is refused, with two
@@ -39,7 +42,9 @@ sends in bulk, sends only what he approved, and never marks a chat as read.
      unchanged for Telegram.
    Which Telegram chats the secretary reads is on the Inbox's chats page (gear icon), tab Telegram: direct chats and
    groups on, bots, accounts Telegram marks verified, support, scam or fake, and channels off by default, by
-   Telegram's own flags only (a group's name never makes it a bot).
+   Telegram's own flags only (a group's name never makes it a bot). The secretary's triage reads the chats that are on and
+   turns a message waiting for your answer into an Inbox item from Telegram; your own reply in that chat, or **Send**
+   on the item's draft (a reply to the message it came from), closes it. Its triage runs read only and never send.
 
 To stop, press **Disconnect** on the Integrations page. It ends the session at Telegram and forgets what was kept.
 

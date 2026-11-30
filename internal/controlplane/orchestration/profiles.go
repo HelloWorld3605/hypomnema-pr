@@ -221,11 +221,21 @@ type resolved struct {
 	// handoff says the backup takes over work another worker began.
 	handoff bool
 	// req is what a worker of the profile version asks of a node (issue #731).
-	req          request
-	chain        []profilestore.RoleEntry
-	chainIndex   int
+	req request
+	// chain is the chain the Dispatch records it ran with, and chainIndex its entry there.
+	chain      []profilestore.RoleEntry
+	chainIndex int
+	// routing is the chain as it is now, which a hand-off walks, and routingAt the entry's place there, -1 when the
+	// routing has it no more (issue #1446). stored is the chain of the Task's last Dispatch, nil before its first;
+	// fresh says the entry is not in it, moved that the entry is not the one the last Dispatch ran.
+	routing      []profilestore.RoleEntry
+	routingAt    int
+	stored       []profilestore.RoleEntry
+	fresh, moved bool
 	gatewayUntil int64
-	gatewayRoute string
+	// gatewayObserved is when the rate-limited Dispatch whose reset gatewayUntil is settled (issue #1424).
+	gatewayObserved int64
+	gatewayRoute    string
 }
 
 func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, error) {
@@ -234,8 +244,8 @@ func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, 
 		return resolved{}, notFound(err, "profile", task.Profile)
 	}
 
-	// A Task that runs down a chain, its role's or its profile's fallbacks, keeps the entry it runs for the rest
-	// of its open Conversation. One that ran under a backup profile, before a profile's fallbacks were models
+	// A Task that runs down a chain, its role's or its profile's fallbacks, keeps the entry a model answered it on
+	// for the rest of its open Conversation, and takes the chain as it is now otherwise (resolveChained, issue #1446). One that ran under a backup profile, before a profile's fallbacks were models
 	// (issue #1336), keeps that backup: a later Dispatch continues a session of the backup's CLI, with the backup's
 	// model and instructions.
 	last, err := q.LastDispatchOfTask(ctx, task.ID)
@@ -245,20 +255,7 @@ func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, 
 	case err != nil:
 		return resolved{}, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
 	case last.RoleChain != "":
-		chain, err := dispatchRoleChain(last)
-		if err != nil {
-			return resolved{}, err
-		}
-		version, err := q.GetProfileVersion(ctx, last.ProfileVersionID.String)
-		if err != nil {
-			return resolved{}, notFound(err, "profile version", last.ProfileVersionID.String)
-		}
-		r, err := resolveRoleEntry(ctx, q, version, task, chain, int(last.ChainEntry.Int64)-1)
-		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
-		if FailureClass(last.FailureClass.String) == FailureRateLimited {
-			r.gatewayUntil = last.ResetsAt.Int64
-		}
-		return r, err
+		return resolveChained(ctx, q, task, last)
 	case v.Runtime == profilestore.RoleRuntime && last.ProfileVersionID.Valid:
 		version, err := q.GetProfileVersion(ctx, last.ProfileVersionID.String)
 		if err != nil {
@@ -283,6 +280,12 @@ func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, 
 			return r, err
 		}
 	}
+	return resolveNew(ctx, q, task, v)
+}
+
+// resolveNew is what a Task runs with that takes its profile's current version v as a new Task does: its role's
+// chain from the first entry, its profile's fallbacks from its own model, or the version's values.
+func resolveNew(ctx context.Context, q *store.Queries, task store.Task, v store.ProfileVersion) (resolved, error) {
 	if roleRouted(v, task) {
 		chain, err := chosenRoleChain(ctx, q, task)
 		if err != nil {

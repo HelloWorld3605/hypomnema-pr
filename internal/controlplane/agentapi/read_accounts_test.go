@@ -59,7 +59,7 @@ func TestReadRoutineCanReadOwnAccountsButCannotAct(t *testing.T) {
 		if integration == "lark" {
 			conn.AppLabel = "test-app"
 		}
-		_, err := w.svc.SaveServiceConnection(ctx, conn)
+		_, err := w.svc.SaveServiceConnection(ctx, conn, nil)
 		require.NoError(t, err)
 		_, err = w.svc.SetConnectionChats(ctx, integration, "me", true)
 		require.NoError(t, err)
@@ -68,7 +68,7 @@ func TestReadRoutineCanReadOwnAccountsButCannotAct(t *testing.T) {
 	// Another Bot's Lark app, which the Bot is given too (issue #1127): the owner's chats are not read through it.
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "work", Secret: "test-lark-work", AppID: "cli_work",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "lark", "work", true)
 	require.NoError(t, err)
@@ -201,7 +201,7 @@ func TestAReadRunsChatStopsReadingTheOwnersAccountsWhenTheRunEnds(t *testing.T) 
 
 	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "lark", Label: "me", Secret: "test-lark", AppLabel: "test-app",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "lark", "me", true)
 	require.NoError(t, err)
