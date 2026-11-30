@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/ulikunitz/xz"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // fakeFFmpeg answers -filters and -encoders as ffmpeg does, listing what is given.
@@ -202,7 +204,7 @@ func TestCheckNamesWhatIsMissing(t *testing.T) {
 
 	dir := t.TempDir()
 	probe := filepath.Join(dir, "ffprobe")
-	require.NoError(t, os.WriteFile(probe, []byte("#!/bin/sh\n"), 0o700)) //nolint:gosec // A command for the test.
+	require.NoError(t, platform.WriteExecutable(probe, "#!/bin/sh\n"))
 
 	for _, tc := range []struct {
 		filters, encoders, want string
@@ -212,7 +214,7 @@ func TestCheckNamesWhatIsMissing(t *testing.T) {
 		{allFilters, " A....D aac AAC\\n", "ffmpeg has no encoder libx264"},
 	} {
 		bin := filepath.Join(dir, "ffmpeg")
-		require.NoError(t, os.WriteFile(bin, []byte(fakeFFmpeg(tc.filters, tc.encoders)), 0o700)) //nolint:gosec // A command.
+		require.NoError(t, platform.WriteExecutable(bin, fakeFFmpeg(tc.filters, tc.encoders)))
 
 		err := Check(t.Context(), Tools{FFmpeg: bin, FFprobe: probe})
 		if tc.want == "" {
