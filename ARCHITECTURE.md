@@ -5716,13 +5716,17 @@ writes no prose (last30days SKILL.md LAW 7).
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
-  answered as coverage `off` with none of its items, and no reading of it is kept.
+  answered as coverage `off` with none of its items, and no reading of it is kept. The semantic pass's full reads
+  are reads too: none starts for a source switched off meanwhile, and once the pass answered every source is read
+  again, one switched off by then answered `off` with none of its items or clusters (the reading its search kept
+  before stands). A full read's path rest is its source's, which Test again clears (issue #1350).
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
   success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
   counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
-  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn; a source whose
+  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (no item dropped by its date, one dated after today
+  included, issue #1350); a source whose
   backends are all opt-in is not tested; the source passes when one reads an item, and a clean zero fails it (`no_results`). The control
   plane looks every hour, from its start, for a source that is on and not read in 24 hours and tests it; the owner's
   test first ends the source's rests, its backends' and the paths its searches rested. Its web searches go through

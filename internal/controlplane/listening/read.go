@@ -296,7 +296,15 @@ func (s *Service) readDocuments(ctx context.Context, req Request, items []Item, 
 		}
 
 		wg.Go(func() {
-			doc, err := p.Read(ctx, req, items[i])
+			// The owner's switch is read again before each full read starts, as before each search request
+			// (registry.go): a source switched off meanwhile is not read (issue #1350).
+			if s.switchedOff(ctx, p.Name) {
+				errs[n] = Fail(CodeBroken, "%s was switched off", p.Name)
+
+				return
+			}
+
+			doc, err := p.Read(ctx, s.ownedRests(req, p.Name), items[i])
 			doc.Text = cut(doc.Text, websearch.MaxContent)
 			docs[n], errs[n] = doc, err
 		})

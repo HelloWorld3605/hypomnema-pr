@@ -428,7 +428,9 @@ func (s *Service) inWindow(res Result, source, backend, label string, req Reques
 	var out []Item
 
 	for _, it := range res.Items {
-		if source != SourceCareers && !inDays(it.PublishedAt, req.From, req.To) {
+		// No window, the live test's (no start), drops nothing by date: a provider's date after today is still a
+		// read (issue #1350), as the live tests of Agent-Reach name no window (channels/reddit.py:50).
+		if source != SourceCareers && !req.From.IsZero() && !inDays(it.PublishedAt, req.From, req.To) {
 			dropped.OutsideWindow++
 
 			continue

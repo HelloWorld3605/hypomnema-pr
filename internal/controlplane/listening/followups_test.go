@@ -1,10 +1,13 @@
 package listening_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -189,4 +192,143 @@ func TestYouTubeDataAPIStatisticsFailureIsTheAttemptsResult(t *testing.T) {
 	assert.Equal(t, listening.BackendYouTubeAPI, tried.Backend)
 	assert.Equal(t, string(listening.CodeBroken), tried.Result)
 	assert.Equal(t, listening.BackendYouTubeAPI, c.Streams[0].ServedBy, "its snippets still serve the stream")
+}
+
+// readsCounted is a forum whose full reads are counted, each read running then.
+func readsCounted(name string, reads *atomic.Int32, then func(), items ...listening.Item) listening.Platform {
+	p := forum(name, items...)
+	p.Read = func(_ context.Context, _ listening.Request, it listening.Item) (listening.Document, error) {
+		reads.Add(1)
+
+		if then != nil {
+			then()
+		}
+
+		return listening.Document{Text: it.Title + "\n\n" + it.Text}, nil
+	}
+
+	return p
+}
+
+// Issue #1350, P1: the owner switches a source off while the model ranks the items, or while its full read is out.
+// No full read of it starts after, and the answer has it off with none of its items, as a source switched off during
+// its last search request is answered; a source left on is answered as it is.
+func TestASourceSwitchedOffDuringTheSemanticPassIsAnsweredOff(t *testing.T) {
+	t.Parallel()
+
+	for _, during := range []string{"rerank", "read"} {
+		t.Run(during, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				s                 *listening.Service
+				offReads, onReads atomic.Int32
+				once              sync.Once
+			)
+
+			off := func() { once.Do(func() { require.NoError(t, s.SetSource(context.Background(), "forum", false)) }) }
+
+			var whenRead func()
+			if during == "read" {
+				whenRead = off
+			}
+
+			s = listening.New(listening.Config{
+				Platforms: []listening.Platform{
+					readsCounted("forum", &offReads, whenRead, post("f1", "VETC trừ tiền hai lần", 1)),
+					readsCounted("board", &onReads, nil, post("b1", "VETC nạp tiền nhanh", 2)),
+				},
+				Now: newClock().Now, Sleep: noSleep, DB: migrated(t),
+			})
+
+			m := &fakeModel{answer: steps(func(call modelCall) (string, error) {
+				if during == "rerank" {
+					off()
+				}
+
+				return scoresBy(nil)(call)
+			}, keepClusters, readWith(map[string]string{
+				"VETC trừ tiền hai lần": `"quotes":["VETC trừ tiền hai lần"],"claims":[]`,
+				"VETC nạp tiền nhanh":   `"quotes":["VETC nạp tiền nhanh"],"claims":[]`,
+			}))}
+
+			a, err := s.Search(t.Context(), plan([]string{"forum", "board"}, "VETC"), listening.Caller{Model: m.Model})
+			require.NoError(t, err)
+
+			if during == "rerank" {
+				assert.Zero(t, offReads.Load(), "no full read of a source switched off starts")
+			}
+
+			assert.Equal(t, listening.StateOff, coverageOf(t, a, "forum").State)
+			assert.Equal(t, listening.StateOK, coverageOf(t, a, "board").State)
+			assert.Equal(t, []string{"VETC nạp tiền nhanh"}, ids(a.Items), "none of the switched-off source's items")
+			assert.Equal(t, int32(1), onReads.Load())
+
+			require.Len(t, a.Clusters, 1, "no cluster keeps the switched-off source's items")
+			assert.Equal(t, []string{a.Items[0].ID}, a.Clusters[0].Items)
+			assert.NotContains(t, a.Clusters[0].Sources, "forum")
+		})
+	}
+}
+
+// Issue #1350, P2: a full read's path rest (Arctic Shift's comments answering 429) is the source's, so Test again
+// clears it as it clears the search's: the next search's read asks the path again.
+func TestTestAgainClearsAFullReadsPathRest(t *testing.T) {
+	t.Parallel()
+
+	const path = "comments.example/thread"
+
+	var asked atomic.Int32
+
+	p := forum("forum", post("f1", "VETC trừ tiền hai lần", 1))
+	p.Read = func(_ context.Context, r listening.Request, it listening.Item) (listening.Document, error) {
+		doc := listening.Document{Text: it.Title}
+		if f := r.Resting(path); f != nil {
+			return doc, f
+		}
+
+		if asked.Add(1) == 1 {
+			f := listening.Fail(listening.CodeRateLimited, "HTTP 429")
+			r.Rest(path, f)
+
+			return doc, f
+		}
+
+		return doc, nil
+	}
+
+	s := kept(t, newClock(), nil, p)
+	m := &fakeModel{answer: steps(scoresBy(nil), keepClusters, nil)}
+	searchWith := func() {
+		_, err := s.Search(t.Context(), plan([]string{"forum"}, "VETC"), listening.Caller{Model: m.Model})
+		require.NoError(t, err)
+	}
+
+	searchWith()
+	require.Equal(t, int32(1), asked.Load())
+
+	require.NoError(t, s.Test(t.Context(), "forum", nil, true))
+	assert.Equal(t, listening.GroupWorking, stateOf(t, s, "forum").Group)
+
+	searchWith()
+	assert.Equal(t, int32(2), asked.Load(), "Test again cleared the read's rest")
+}
+
+// Issue #1350, P2: the live test reads with no window (Agent-Reach's live tests name none, channels/reddit.py:50), so
+// a provider's result dated after today is a read, not a clean zero that breaks the web source.
+func TestTheLiveTestKeepsAFutureDatedWebResult(t *testing.T) {
+	t.Parallel()
+
+	s := kept(t, newClock(), nil, webOnly())
+	web := func(context.Context, string, int) (websearch.Answer, error) {
+		return websearch.Answer{Provider: "exa", Results: []websearch.Result{{
+			Title: "VETC made-up news", URL: "https://news.example/vetc", Snippet: "VETC made-up news",
+			PublishedAt: start.AddDate(0, 0, 1).Format(time.RFC3339),
+		}}}, nil
+	}
+
+	require.NoError(t, s.Test(t.Context(), listening.SourceWeb, web, true))
+
+	st := stateOf(t, s, listening.SourceWeb)
+	assert.Equal(t, listening.GroupWorking, st.Group, "code %s", st.Code)
 }
