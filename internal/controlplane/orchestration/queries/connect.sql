@@ -8,7 +8,9 @@ ORDER BY d.created_at, d.id;
 SELECT id, epoch FROM dispatches WHERE node_id = @node_id AND status = 'stopping' ORDER BY created_at, id;
 
 -- name: ListUndeliveredAnswersOfNode :many
-SELECT q.* FROM questions q JOIN dispatches d ON d.id = q.dispatch_id
+-- From the few undelivered answers (questions_undelivered_answers) to their Dispatches. CROSS JOIN keeps that order:
+-- without statistics SQLite started from the node's Dispatches, all of them, on every wake (issue #1619).
+SELECT q.* FROM questions q CROSS JOIN dispatches d ON d.id = q.dispatch_id
 WHERE d.node_id = @node_id AND q.mode = 'wait' AND q.status = 'answered' AND q.delivered_at IS NULL
 ORDER BY q.answered_at, q.id;
 

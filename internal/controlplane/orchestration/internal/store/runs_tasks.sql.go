@@ -947,12 +947,13 @@ func (q *Queries) SetTaskWaitingReason(ctx context.Context, arg SetTaskWaitingRe
 }
 
 const succeededTasksOfOpenRuns = `-- name: SucceededTasksOfOpenRuns :many
-SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM tasks t JOIN runs r ON r.id = t.run_id
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position
 `
 
-// The Tasks whose pull request the control plane may follow after they succeeded (issue #1053).
+// The Tasks whose pull request the control plane may follow after they succeeded (issue #1053). From the open Runs to
+// their succeeded Tasks by tasks_run_status; CROSS JOIN keeps that order, where SQLite read all of tasks (issue #1619).
 func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, succeededTasksOfOpenRuns)
 	if err != nil {
