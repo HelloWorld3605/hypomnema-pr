@@ -76,10 +76,11 @@ func newClaudeGateway(t *testing.T, backend *httptest.Server, subs modelgateway.
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
-	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
-		modelgateway.Config{Subscriptions: subs, ClaudeBaseURL: backend.URL}).Register(mux)
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{Subscriptions: subs, ClaudeBaseURL: backend.URL})
+	server.Register(mux)
 
-	return chatGateway{db: db, svc: svc, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
 }
 
 var claudeHello = []string{

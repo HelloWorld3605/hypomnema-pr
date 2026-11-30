@@ -1,10 +1,12 @@
 package meetings_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -152,6 +154,7 @@ type world struct {
 	model  *fakeModel
 	usage  *fakeUsage
 	speech *speech.Service
+	logger *slog.Logger
 }
 
 func newWorld(t *testing.T) *world {
@@ -191,7 +194,7 @@ func (w *world) service(t *testing.T) *meetings.Service {
 	t.Helper()
 
 	svc, err := meetings.New(meetings.Config{
-		Dir: w.dir, Store: w.store, Speech: w.speech, Models: w.model, Usage: w.usage,
+		Dir: w.dir, Store: w.store, Speech: w.speech, Models: w.model, Usage: w.usage, Logger: w.logger,
 	})
 	require.NoError(t, err)
 
@@ -285,6 +288,25 @@ func TestAnUploadIsHeardWithItsSpeakersAndWrittenUp(t *testing.T) {
 	require.Len(t, w.model.asked, 1)
 	asked := w.model.asked[0]
 	assert.Contains(t, asked, `"model":"notes-model"`)
+	var format struct {
+		ResponseFormat struct {
+			Type       string
+			JSONSchema struct {
+				Strict bool
+				Schema struct {
+					Required   []string
+					Properties json.RawMessage
+				}
+			} `json:"json_schema"`
+		} `json:"response_format"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(asked), &format))
+	schema := format.ResponseFormat.JSONSchema.Schema
+	assert.Equal(t, "json_schema", format.ResponseFormat.Type)
+	assert.True(t, format.ResponseFormat.JSONSchema.Strict)
+	assert.Equal(t, []string{"decisions", "actions", "sections", "summary", "title"}, schema.Required)
+	assert.Contains(t, string(schema.Properties), `"owner":{"anyOf":[{"type":"string"},{"type":"null"}]}`)
+	assert.Contains(t, string(schema.Properties), `"due":{"anyOf":[{"type":"string"},{"type":"null"}]}`)
 	assert.Contains(t, asked, "a section for each main topic the meeting discussed")
 	assert.Contains(t, asked, "Write in Vietnamese")
 	assert.Contains(t, asked, "[2] 00:02 Speaker 2: Chào mọi người")
@@ -552,4 +574,38 @@ func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 
 	return len(p), nil
+}
+
+func TestUnreadableNotesLogOnlySafeDecodeDetails(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, answer, want string
+	}{
+		{"syntax", `{"summary":"Private-Name",Private-Name}`, "JSON syntax error at byte"},
+		{"invalid number", `{"actions":[{"line":"Private-Name"}]}`, "JSON type mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var logs bytes.Buffer
+			w := newWorld(t)
+			w.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			w.svc = w.service(t)
+			w.model.answer = tc.answer
+			m := w.upload(t, meetings.Upload{People: []string{"Private-Person"}})
+			w.svc.Work(t.Context())
+
+			d, err := w.svc.Get(t.Context(), m.ID)
+			require.NoError(t, err)
+			assert.Equal(t, meetingstore.NotesFailed, d.Meeting.Notes.State)
+			assert.Contains(t, d.Meeting.Notes.Failure, "was not the notes asked for")
+			log := logs.String()
+			assert.Contains(t, log, "meetings.notes_failed")
+			assert.Contains(t, log, tc.want)
+			assert.NotContains(t, log, "Private-Name")
+			assert.NotContains(t, log, "Private-Person")
+			assert.NotContains(t, log, "Chào mọi người")
+		})
+	}
 }

@@ -91,7 +91,7 @@ func pipeProvider(t *testing.T, handle http.HandlerFunc) (*httptest.Server, *pip
 
 	network := &pipeNetwork{conns: make(chan net.Conn), closed: make(chan struct{})}
 
-	srv := httptest.NewUnstartedServer(providerHandler(&seen{}, handle))
+	srv := httptest.NewUnstartedServer(handle)
 	require.NoError(t, srv.Listener.Close())
 	srv.Listener = network
 	srv.Start()

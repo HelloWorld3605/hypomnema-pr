@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // ClassifyFailure reads why a refusal rests an account as every adapter does, for tests.
@@ -36,4 +37,10 @@ func (s *Server) TokenWithoutModel(ctx context.Context, runtime string) error {
 	}
 
 	return err
+}
+
+// ShortenProviderHeaderTimeouts uses short deadlines with an in-memory fake provider.
+func (s *Server) ShortenProviderHeaderTimeouts(stream, _ time.Duration) {
+	transport := s.client.Transport.(*http.Transport) //nolint:forcetypeassert // NewServer's own transport
+	transport.ResponseHeaderTimeout = stream
 }

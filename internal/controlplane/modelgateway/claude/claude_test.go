@@ -1,6 +1,7 @@
 package claude_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -849,4 +850,73 @@ func finishReason(chunks []map[string]any) string {
 	}
 
 	return reasons[len(reasons)-1]
+}
+
+func TestClaudeStructuredOutputKeepsEffortAndSchemaOrder(t *testing.T) {
+	t.Parallel()
+
+	const schema = `{"type":"object","properties":{"quote":{"type":"string"},"line":{"type":"integer"}},` +
+		`"required":["quote","line"],"additionalProperties":false}`
+	const chat = `{"messages":[{"role":"user","content":"Write the notes."}],"reasoning_effort":"high",` +
+		`"output_config":{"effort":"low"},"response_format":` +
+		`{"type":"json_schema","json_schema":{"name":"notes","schema":` + schema + `}}}`
+	for _, plain := range []bool{false, true} {
+		built, err := claude.BuildRequest([]byte(chat), claude.Options{
+			Model: "claude-sonnet-5-5", Plain: plain, Session: "notes-session",
+		})
+		require.NoError(t, err)
+		var body struct {
+			OutputConfig struct {
+				Effort string
+				Format struct {
+					Type   string
+					Schema json.RawMessage
+				}
+			} `json:"output_config"`
+			Metadata json.RawMessage
+		}
+		require.NoError(t, json.Unmarshal(built.Body, &body))
+		assert.Equal(t, "low", body.OutputConfig.Effort)
+		assert.Equal(t, "json_schema", body.OutputConfig.Format.Type)
+		assert.True(t, bytes.Equal([]byte(schema), body.OutputConfig.Format.Schema),
+			"schema property order changed: %s", body.OutputConfig.Format.Schema)
+		assert.Equal(t, plain, len(body.Metadata) == 0)
+	}
+
+	options := claude.Options{Model: "claude-3-haiku-20240307", Plain: true}
+	without, err := claude.BuildRequest([]byte(strings.Split(chat, `,"response_format"`)[0]+"}"), options)
+	require.NoError(t, err)
+	with, err := claude.BuildRequest([]byte(chat), options)
+	require.NoError(t, err)
+	assert.Equal(t, without.Body, with.Body, "legacy Claude receives the same request")
+}
+
+func TestClaudeWithoutResponseFormatKeepsItsBodyBytes(t *testing.T) {
+	t.Parallel()
+
+	const chat = `{"messages":[{"role":"user","content":"ping"}],"reasoning_effort":"high"}`
+	for _, tc := range []struct {
+		plain bool
+		want  string
+	}{
+		{false, `{"max_tokens":4096,"messages":[{"content":[{"text":"ping","type":"text"}],"role":"user"}],` +
+			`"metadata":{"user_id":"{\"device_id\":\"69d33a8c140e988cb0e7ddcc9c0ea6ebc80572c4020b8744b0e5b3cf305f961a\",` +
+			`\"account_uuid\":\"0e73dfa4-08a4-4990-afa7-7a8eec9d746b\",` +
+			`\"session_id\":\"notes-session\"}"},` +
+			`"model":"claude-sonnet-5-5",` +
+			`"output_config":{"effort":"high"},"stream":true,` +
+			`"system":[{"text":"x-anthropic-billing-header: cc_version=2.1.280.d7b; cc_entrypoint=sdk-cli;","type":"text"},` +
+			`{"text":"You are Claude Code, Anthropic's official CLI for Claude.","type":"text"}],` +
+			`"thinking":{"type":"adaptive"}}`},
+		{true, `{"max_tokens":4096,"messages":[{"content":[{"text":"ping","type":"text"}],"role":"user"}],` +
+			`"model":"claude-sonnet-5-5",` +
+			`"output_config":{"effort":"high"},"stream":true,` +
+			`"thinking":{"type":"adaptive"}}`},
+	} {
+		built, err := claude.BuildRequest([]byte(chat), claude.Options{
+			Model: "claude-sonnet-5-5", Token: "fake", Session: "notes-session", Plain: tc.plain,
+		})
+		require.NoError(t, err)
+		assert.True(t, bytes.Equal([]byte(tc.want), built.Body), "plain=%t body=%s", tc.plain, built.Body)
+	}
 }
