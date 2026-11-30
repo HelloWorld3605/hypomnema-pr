@@ -239,6 +239,24 @@ func (s *store) threadAccount(ctx context.Context, thread string) (string, error
 	return account, nil
 }
 
+// lastPrompt is the prompt of the thread's last answered question, empty when it has none: what the thread's page
+// shows once its history has loaded (issue #1351).
+func (s *store) lastPrompt(ctx context.Context, thread string) (string, error) {
+	var prompt string
+
+	err := s.db.QueryRowContext(ctx, `SELECT prompt FROM mu_asks WHERE thread = ? AND outcome = ?
+		ORDER BY rowid DESC LIMIT 1`, thread, OutcomeAnswered).Scan(&prompt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("muse: reading thread %s: %w", thread, err)
+	}
+
+	return prompt, nil
+}
+
 // keepThread records a thread with its account for good: a thread already
 // kept keeps its first account.
 func (s *store) keepThread(ctx context.Context, thread, account string, now time.Time) error {

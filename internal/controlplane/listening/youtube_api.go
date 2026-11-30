@@ -126,11 +126,13 @@ func youtubeAPIBackend(e Endpoints, client *http.Client) Backend {
 					notes = append(notes, "comments of "+v.NativeID+" not read: "+f.Error())
 
 					// A spent quota or a refusal stops this search's other calls and rests the backend, its videos
-					// kept (radar collection-pacing-contract.md:12, as the yt-dlp backend's block, youtube.go).
+					// kept (radar collection-pacing-contract.md:12, as the yt-dlp backend's block, youtube.go). It is
+					// the backend's own failure, as the statistics' is: a backend resting for its quota never shows
+					// a success (issue #1395).
 					if stopsHost(f.Code) {
 						blocked = true
 						failed = worse(failed, &SourceError{Code: f.Code, Detail: "the comments: " + f.Detail,
-							Until: f.Until, restBackend: true})
+							Until: f.Until, restBackend: true, own: true})
 					}
 
 					continue

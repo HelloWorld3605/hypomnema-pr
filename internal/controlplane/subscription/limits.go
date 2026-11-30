@@ -239,6 +239,8 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 		windows, err = reader.Limits(ctx, token)
 	}
 
+	readAt := s.clock.Now()
+
 	if err = s.noteVerification(ctx, token, err); err != nil {
 		if errors.Is(err, errVerificationSuperseded) {
 			return Limits{}, ErrNoLimits
@@ -288,6 +290,7 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 	s.changeLimits(id, func(e *limitsEntry) {
 		e.limits, e.read, e.restUntil, e.refused, e.failedAs = limits, true, time.Time{}, nil, ""
 	})
+	s.noteLimitReading(id, windows, readAt)
 
 	return limits, nil
 }
@@ -420,6 +423,7 @@ func (s *Service) NoteAnswer(runtime, accountID string, h http.Header) {
 
 	heard := Limits{Windows: windows, ReadAt: s.clock.Now()}
 	s.changeLimits(accountID, func(e *limitsEntry) { e.heard = heard })
+	s.noteLimitReading(accountID, windows, heard.ReadAt)
 }
 
 // LimitsInHeaders implements LimitHeaders: Anthropic names each unified
@@ -811,6 +815,8 @@ func (s *Service) CheckWorkspace(ctx context.Context, id string) (Limits, error)
 
 		return entry.orElse(err, now)
 	}
+
+	s.noteLimitReading(id, windows, s.clock.Now())
 
 	limits := Limits{Windows: windows, ReadAt: now}
 	s.changeLimits(id, func(e *limitsEntry) {

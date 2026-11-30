@@ -248,7 +248,11 @@ func youtubeBackend(run Command) Backend {
 				return Result{}, err
 			}
 
-			inWindow := youtubeInWindow(videos, r)
+			// A video read outside the window is counted where it is dropped, as Reddit's threads are (sources.go;
+			// issue #1346): the stream's inWindow sees only what is kept.
+			var dropped Drops
+
+			inWindow := youtubeInWindow(videos, r, &dropped)
 
 			var recentFailed *SourceError
 
@@ -266,7 +270,7 @@ func youtubeBackend(run Command) Backend {
 					more, err = youtubeRead(ctx, run, r, recent, asked)
 				}
 
-				inWindow = append(inWindow, youtubeInWindow(more, r)...)
+				inWindow = append(inWindow, youtubeInWindow(more, r, &dropped)...)
 
 				// Its failure is kept: nothing usable left is that failure, never a clean zero, and beside videos
 				// it makes the read partial (last30days youtube_yt.py:935-973 returns the retry's error, and
@@ -280,7 +284,7 @@ func youtubeBackend(run Command) Backend {
 						Until: f.Until, restBackend: stopsHost(f.Code)}
 
 					if len(inWindow) == 0 {
-						return Result{}, recentFailed
+						return Result{dropped: dropped}, recentFailed
 					}
 				}
 			}
@@ -289,10 +293,10 @@ func youtubeBackend(run Command) Backend {
 				// Only a channel printed before the block: not a clean zero, the block is the read's (last30days
 				// youtube_yt.py:1049-1054).
 				if f := block.get(); f != nil {
-					return Result{}, f
+					return Result{dropped: dropped}, f
 				}
 
-				return Result{Detail: "the search listed no video"}, nil
+				return Result{Detail: "the search listed no video", dropped: dropped}, nil
 			}
 
 			// The most watched first, as last30days sorts and enriches them (search_youtube, _total_engagement).
@@ -345,7 +349,7 @@ func youtubeBackend(run Command) Backend {
 				}
 			}
 
-			return Result{Items: items, Detail: strings.Join(notes, "; "), Failed: recentFailed}, nil
+			return Result{Items: items, Detail: strings.Join(notes, "; "), Failed: recentFailed, dropped: dropped}, nil
 		},
 	}
 }
@@ -399,12 +403,14 @@ func youtubeRead(ctx context.Context, run Command, r Request, listed []byte, ask
 	return videos, nil
 }
 
-func youtubeInWindow(videos []Item, r Request) []Item {
+func youtubeInWindow(videos []Item, r Request, dropped *Drops) []Item {
 	var out []Item
 
 	for _, v := range videos {
 		if inDays(v.PublishedAt, r.From, r.To) {
 			out = append(out, v)
+		} else {
+			dropped.OutsideWindow++
 		}
 	}
 

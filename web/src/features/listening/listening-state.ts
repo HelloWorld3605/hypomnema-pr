@@ -208,8 +208,13 @@ export function failureShown(source: ListeningSource): "now" | "before" | null {
   // success is still from before it worked again (review round 2 of PR #1322).
   if (!source.last_success_at) return "now"
 
-  // Both are kept to the millisecond: an error in the same millisecond as the success came with or after it.
-  return new Date(source.last_error.at) >= new Date(source.last_success_at) ? "now" : "before"
+  const error = new Date(source.last_error.at).getTime()
+  const success = new Date(source.last_success_at).getTime()
+  if (error !== success) return error > success ? "now" : "before"
+
+  // Both in the same millisecond: the last reading, which the server's group and code are made from, says which came
+  // last. A reading that passed whole has no code; a broken one or one read in part keeps its error now (issue #1350).
+  return source.group === "broken" || source.code ? "now" : "before"
 }
 
 // moved is an order with one backend moved one place up or down.

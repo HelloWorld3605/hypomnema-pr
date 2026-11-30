@@ -572,9 +572,19 @@ func (s *Supervisor) Release(id string) {
 	memlimit.StopHolder(dir)
 }
 
-// Asked records the control plane's id for a question the worker asked.
+// Asked records the control plane's id for a question the worker asked. The
+// daemon's session applies the control plane's acknowledgement apart from the
+// relay, so it may come before the relay has marked the question with its
+// report id (issue #1506): it is kept by report id first, and the relay reads
+// it after its mark, so the id is recorded whichever comes first.
 func (s *Supervisor) Asked(id, reportID, questionID string) {
 	dir := bridge.Dir(s.dir(id))
+
+	if err := bridge.Acknowledge(dir, reportID, questionID); err != nil {
+		s.Logger.Warn("recording a question's id",
+			slog.String("event", "node.question_ack_failed"), slog.String("dispatch_id", id),
+			slog.String("error", err.Error()))
+	}
 
 	qs, err := bridge.Questions(dir)
 	if err != nil {
@@ -688,7 +698,9 @@ func relay(ctx context.Context, w *Worker) {
 	}
 
 	for _, q := range qs {
-		if _, sent := bridge.Marked(dir, q.Seq, "report"); sent {
+		if reportID, sent := bridge.Marked(dir, q.Seq, "report"); sent {
+			recordAcknowledged(dir, q.Seq, reportID)
+
 			continue
 		}
 
@@ -715,6 +727,20 @@ func relay(ctx context.Context, w *Worker) {
 		}
 
 		_ = bridge.Mark(dir, q.Seq, "report", reportID)
+		recordAcknowledged(dir, q.Seq, reportID)
+	}
+}
+
+// recordAcknowledged marks a sent question with the control plane's id once
+// Asked has kept it, for an acknowledgement that came before the question's
+// report mark (issue #1506).
+func recordAcknowledged(dir string, seq int, reportID string) {
+	if _, known := bridge.Marked(dir, seq, "question"); known {
+		return
+	}
+
+	if questionID, ok := bridge.Acknowledged(dir, reportID); ok {
+		_ = bridge.Mark(dir, seq, "question", questionID)
 	}
 }
 

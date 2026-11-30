@@ -88,10 +88,10 @@ SET name = coalesce(sqlc.narg(name), name), models = coalesce(sqlc.narg(models),
     endpoints = CASE WHEN CAST(sqlc.arg(set_endpoints) AS BOOLEAN) THEN sqlc.narg(endpoints) ELSE endpoints END
 WHERE id = @id RETURNING *;
 
--- The key a Dispatch's worker uses now: its newest that works (issue #354).
+-- The newest live key for calls on a Dispatch's behalf (issues #354, #1500).
 -- name: GetLiveGatewayKeyOfDispatch :one
 SELECT * FROM gateway_keys WHERE dispatch_id = @dispatch_id AND revoked_at IS NULL
-ORDER BY created_at DESC, id DESC LIMIT 1;
+ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
 -- The newest key of a chat, working or not (issue #723): a voice message heard before the chat's pi starts is
 -- recorded on it. Two keys made in the same millisecond are told apart by their rowid, the order they were made.

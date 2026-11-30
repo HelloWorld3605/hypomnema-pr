@@ -1220,6 +1220,14 @@ type SkillRevision struct {
 	Requires     sql.NullString
 }
 
+type SubscriptionLimitReading struct {
+	AccountID   string
+	WindowName  string
+	UsedPercent float64
+	ResetsAt    sql.NullInt64
+	ReadAt      int64
+}
+
 type Task struct {
 	ID                string
 	RunID             string

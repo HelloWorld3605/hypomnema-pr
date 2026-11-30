@@ -152,6 +152,43 @@ func Marked(dir string, seq int, key string) (string, bool) {
 	return string(raw), true
 }
 
+func acks(dir string) string { return filepath.Join(dir, "acks") }
+
+// Acknowledge records the control plane's question id for the question sent
+// with a report id. It may come before the sender has marked the question
+// with that report id (issue #1506): the sender reads it with Acknowledged
+// after its mark, so one of the two sees the other.
+func Acknowledge(dir, reportID, questionID string) error {
+	if !filepath.IsLocal(reportID) || filepath.Base(reportID) != reportID {
+		return fmt.Errorf("report id %q is not a file name", reportID)
+	}
+
+	if err := os.MkdirAll(acks(dir), 0o700); err != nil {
+		return err
+	}
+
+	tmp := filepath.Join(acks(dir), "."+reportID+".tmp")
+	if err := os.WriteFile(tmp, []byte(questionID), 0o600); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp, filepath.Join(acks(dir), reportID))
+}
+
+// Acknowledged returns the question id recorded with Acknowledge.
+func Acknowledged(dir, reportID string) (string, bool) {
+	if !filepath.IsLocal(reportID) || filepath.Base(reportID) != reportID {
+		return "", false
+	}
+
+	raw, err := os.ReadFile(filepath.Join(acks(dir), reportID)) //nolint:gosec // a local file name, checked above
+	if err != nil {
+		return "", false
+	}
+
+	return string(raw), true
+}
+
 // Finish records the worker's final report; a second call replaces the first.
 func Finish(dir string, f Final) error { return writeFile(dir, "finish.json", f) }
 

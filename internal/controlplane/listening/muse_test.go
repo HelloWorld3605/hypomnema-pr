@@ -505,7 +505,8 @@ func TestMuseLinksAreKnownByThePlatformsPostIdentity(t *testing.T) {
 
 	require.Len(t, got.Unverified, 1)
 	assert.Equal(t, "https://www.facebook.com/VETC.vn/posts/pfbid02abcdEFGH/", got.Unverified[0].URL)
-	assert.Contains(t, got.Unverified[0].Check, "date", "a Facebook post's date is read from its page only")
+	assert.Contains(t, got.Unverified[0].Check, "no og:url",
+		"a pfbid link's page must name its post by a numeric id (issue #1406)")
 	assert.NotContains(t, strings.Join(p.opened(), " "), "vnexpress", "a link that is no post is never opened")
 }
 
@@ -603,7 +604,7 @@ func TestMuseOutcomesHaveTheirCodes(t *testing.T) {
 			want: listening.CodeNeedLogin},
 		{name: "asks", res: muse.Result{Outcome: muse.OutcomeAsks, Note: "Muse asks: open a link"},
 			want: listening.CodeRefused},
-		{name: "quota", res: muse.Result{Outcome: muse.OutcomeError,
+		{name: "quota", res: muse.Result{Outcome: muse.OutcomeError, Quota: true,
 			Note: "Muse account 1 is out of quota and rests until its Usage shows room."},
 			want: listening.CodeLimitReached},
 		{name: "interrupted", res: muse.Result{Outcome: muse.OutcomeInterrupted, Note: "Interrupted by the owner"},

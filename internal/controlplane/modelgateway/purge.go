@@ -20,11 +20,10 @@ const (
 
 // Purged is what one clean-up deleted.
 type Purged struct {
-	Requests, Keys int64
+	Requests, Keys, LimitReadings int64
 }
 
-// Purge deletes the requests older than usageKept, then each revoked key no request names any more. A live key is
-// never deleted, and a revoked one stays while a request it sent can still be shown.
+// Purge deletes requests and limit readings older than usageKept, then each revoked key no request names any more.
 func (s *Service) Purge(ctx context.Context) (Purged, error) {
 	var out Purged
 
@@ -37,6 +36,10 @@ func (s *Service) Purge(ctx context.Context) (Purged, error) {
 
 		if out.Keys, err = q.DeleteUnusedRevokedGatewayKeys(ctx); err != nil {
 			return fmt.Errorf("deleting revoked keys: %w", err)
+		}
+
+		if out.LimitReadings, err = q.DeleteSubscriptionLimitReadingsBefore(ctx, now-usageKept.Milliseconds()); err != nil {
+			return fmt.Errorf("deleting old limit readings: %w", err)
 		}
 
 		return nil
@@ -63,10 +66,10 @@ func (s *Service) PurgeLoop(ctx context.Context, logger *slog.Logger) {
 		case err != nil:
 			logger.WarnContext(ctx, "the gateway's clean-up failed",
 				slog.String("event", "gateway.purge_failed"), slog.String("error", err.Error()))
-		case purged.Requests > 0 || purged.Keys > 0:
-			logger.InfoContext(ctx, "the gateway deleted old requests and revoked keys",
+		case purged.Requests > 0 || purged.Keys > 0 || purged.LimitReadings > 0:
+			logger.InfoContext(ctx, "the gateway deleted old usage, revoked keys or limit readings",
 				slog.String("event", "gateway.purged"), slog.Int64("requests", purged.Requests),
-				slog.Int64("keys", purged.Keys))
+				slog.Int64("keys", purged.Keys), slog.Int64("limit_readings", purged.LimitReadings))
 		}
 
 		timer.Reset(purgeEvery)

@@ -4094,6 +4094,12 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   refuses with 403 to other clients, even with a key; omniroute tells them by their price). There is no limits
   call: Zen spends the workspace's balance, and no balance or usage is read. The gateway's OpenCode Zen provider runs
   under these accounts (below).
+- While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
+  background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
+  percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
+  two-second tolerance for reset times. It compares against committed rows, including after restart. The writer
+  drops failed writes and readings it cannot queue, with rate-limited warnings. The gateway's daily purge keeps 31
+  days of history. Account and model selection do not read the table.
 - A login makes an account, or gives new tokens to the account that already has the vendor's id (Codex: the
   ChatGPT account id, read with the email and the plan from the id token; Antigravity: Google's id of the user, with
   the tier as the plan and the project) and the same email, case aside. The email is asked too since issue #326:
@@ -4262,11 +4268,13 @@ capabilities do not exist yet.
   Dispatch, chat and Bot keys cannot be edited or read here.
 - A Dispatch whose model the gateway serves gets a key of its own (issue #107, as the git host's token travels):
   made as its offer is sent to the node, good for the Dispatch's model only, carried in the offer (`model_key`). An
-  offer sent again carries a new key and the earlier one stops. The control plane revokes a Dispatch's keys when the
-  Dispatch settles, looked for at every commit of orchestration and every minute. The Codex runner uses it, and
-  the Claude Code runner, which has no other credential since issue #381. The offer also carries the model's
-  context window and largest output as the gateway resolves them (`model_context_window`, `model_max_output`,
-  issue #1019), absent when it knows neither; each runner tells its CLI, below.
+  offer sent again carries a new key. Earlier keys stay live because the node keeps the first offer it stored
+  (issue #1500). The control plane revokes every key when the Dispatch settles, looked for at every orchestration
+  commit and every minute. The same keys are revoked when the Run's coordinator token is revoked or the node is
+  removed (issue #996). The Codex and Claude Code runners use the key from their stored offer. Claude Code has no
+  other credential since issue #381. The offer also carries the model's context window and largest output as the
+  gateway resolves them (`model_context_window`, `model_max_output`, issue #1019), absent when it knows neither;
+  each runner tells its CLI, below.
 - A chat's pi gets a key of its own too (issue #204, after Omnigent, whose pi asks the process that started it):
   - The coordinator's supervisor asks for it as it starts pi for the chat (`AddChatKey`): good for the chat's model
     (its own, or its Bot's; issue #369), or for every model when neither names one, and made again for the new model
@@ -5313,8 +5321,10 @@ not checked against the live site in the change that wrote them.
   `hypomnema muse accounts` and logs WARN `muse.usage_unread` when the reason changes. A successful read clears it.
 - A question (`driver.go`): a new thread through the page's router (`window.next.router.push('/thread/new')`, a
   navigation when it did not land within 30 s), ready when the path is `/thread/new`, the thread empty, the page
-  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address. The
-  answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
+  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address, then, once
+  ready, until the page's text shows the first 80 characters of the thread's last answered prompt that `muse.db`
+  keeps (its history has loaded; not shown within 30 s, the page is not ready and nothing is sent: issue #1351,
+  www's `_live_continuation`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
   and `change` (`Input.insertText` when that took nothing), and Send clicked inside the composer (Enter when it is
   not there within 3 s); sent when the composer empties or Stop shows; Send once more at 25 s; failed at 60 s. The
   wait counts only what follows the baseline: busy while Stop shows, done when not busy and unchanged for 1.2 s;
@@ -5461,8 +5471,10 @@ writes no prose (last30days SKILL.md LAW 7).
     never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
     checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
     metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing
-    (the key checked under the lock the rest is written under). A failed `videos.list` is the backend's own failure:
-    its snippets are served, the read is partial, and its line on the page shows the error, not a success. One `search.list` a stream (videos, by relevance, 8,
+    (the key checked under the lock the rest is written under). A failed `videos.list`, and a spent quota or refusal
+    met reading comments, is the backend's own failure: its snippets are served, the read is partial, its attempt's
+    `result` in the search's answer is the failure's code, and its line on the page shows the error, not a success
+    (the worse of two failures kept, issue #1395). One `search.list` a stream (videos, by relevance, 8,
     the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
     `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
     the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
@@ -5556,7 +5568,7 @@ writes no prose (last30days SKILL.md LAW 7).
   missing: yt-dlp, issue #1374), `refused` (403, a page where JSON was asked), `rate_limited` (429,
   Arctic Shift's 422), `limit_reached` (402), `not_found` (404, 410), `timeout`, `broken`, and `no_results`, the only
   clean zero. Rests, in memory: a wait the source or the chain named, else refused 6 hours, rate limited what the source said (`Retry-After` in
-  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; a value past 10^8 is a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
+  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; `Retry-After`'s number always seconds, a reset header's value past 10^8 a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
 - Pacing: one call at a time per host, Reddit's at least 1 s apart, Arctic Shift's 400 ms (`Pacer`), whoever asks.
   The web searches a plan makes wait in the chain for their route's turn, one call at a time per key or keyless
   provider and 1 s apart (`websearch.WithPace`); a provider's rest is stored before its turn ends, and a route that
@@ -5607,21 +5619,26 @@ writes no prose (last30days SKILL.md LAW 7).
   FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
   minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
   (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
-  address it writes, else the answer's next link to a post of the platform, unwrapped from `l.meta.ai/?u=`; a block
-  with no such link is left out and counted. A post is known by the platform's id: a Facebook reel, Page post, group
+  address it writes, else the answer's next link to a post of the platform that no block writes, unwrapped from
+  `l.meta.ai/?u=`; a block with no quote, link or author takes none; a block with no such link is left out and
+  counted. A post is known by the platform's id: a Facebook reel, Page post, group
   post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
 - Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
   after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
   checkpoint, read in the page's title and visible text, stops the search's reads of that site: its later links are
   `not checked`. A post counts only when the page is that post (its `og:url`, else where it landed; a sign-in page by
-  its path, or a gone post, fails), the quote is the caption's and is found in one caption field (`og:description`,
+  its path, or a gone post, fails; a Facebook `pfbid` link, whose page names it by a numeric id, needs all three of:
+  where it landed keeps the same `pfbid`, `og:url` names a Facebook post by a numeric id, after a slug or not, with no
+  fallback when it is missing, and the page holds a story whose `post_id` is that id beside its `creation_time`, since
+  a changed `pfbid` also answers 200 at its own address, #1406), the quote is the caption's and is found in one caption field (`og:description`,
   the description; on Instagram only the quoted caption inside its title or description, never its counts, account
   or date), never stitched from several (compared in NFKC, lowercased, spaces and edge punctuation folded), and the
   date read from an Instagram shortcode's id or the page's first time label (a `<time>` or `<abbr>`, its datetime
   else its text), never Muse's, lies in the window; a label that is no date keeps the post undated, as radar does. A
   Facebook page with no label (what a reader who is not signed in gets) is dated by the `creation_time` of the
-  embedded story whose `post_id` is the link's numeric id, never another story's; with no such story, stories that
-  disagree, or a pfbid link, it stays undated and unverified (the owner, 2026-11-29, on measured evidence).
+  embedded story whose `post_id` is the link's numeric id, or a `pfbid` link's `og:url` id, never another story's;
+  with no such story or stories that disagree, it stays undated and unverified (the owner, 2026-11-29 and
+  2026-11-30, on measured evidence).
   Muse's own date is kept only for a lead (a day that does not exist, such as 2026-11-31, is no date). A quote Muse
   read from a comment or an image's text is not on such a page, so it is not checkable and stays unverified. A post
   that passes is an item, dated by its link or page with high confidence, its `check` saying so; one that fails is in the answer's `unverified` list with why, never an item, a cluster or a
@@ -5637,7 +5654,7 @@ writes no prose (last30days SKILL.md LAW 7).
   with less than 30 s to that end, no
   page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
   is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
-  spent quota `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
+  spent quota (the pool's `quota` flag, never an error's words: issue #1351) `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
   "Muse was not asked: context deadline exceeded") `timeout`, other errors `broken`; a question cut by the deadline
   keeps why the answers before it were not taken. `HYPOMNEMA_LISTENING_LIVE=1
   go test ./internal/controlplane/listening -run LiveMuse` checks the ten posts of the 2026-11-27 probe against the
@@ -5667,7 +5684,7 @@ writes no prose (last30days SKILL.md LAW 7).
   every number in it is one the post has (code owns the numbers, the model the words). Each read item is dated by
   its page (owner, 2026-11-28): the page's own `Published`, else the date the model read on the page when the words
   it quotes for it are there and write that very date, day, month and year (day/month/year, year-month-day, "ngày D tháng M năm Y" with the month in digits or words, "tháng mười một", or the English month by name,
-  "November 22, 2019", "22 Nov 2019"; every number read whole, so "20190" is no 2019); that date replaces a disagreeing one, and an item dated
+  "November 22, 2019", "22 Nov 2019"; every number read whole, so "20190" is no 2019, in the quote and where the quote sits on the page); that date replaces a disagreeing one, and an item dated
   outside the window is dropped, counted in `pass.read.outside_window`, and the scores and clusters made again. The
   page's own date stands even when the read's model fails. The models are given a bounded,
   sanitized payload (id, source, date, title 220 and text 420 characters without links, inside last30days'
@@ -5714,13 +5731,17 @@ writes no prose (last30days SKILL.md LAW 7).
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
-  answered as coverage `off` with none of its items, and no reading of it is kept.
+  answered as coverage `off` with none of its items, and no reading of it is kept. The semantic pass's full reads
+  are reads too: none starts for a source switched off meanwhile, and once the pass answered every source is read
+  again, one switched off by then answered `off` with none of its items or clusters (the reading its search kept
+  before stands). A full read's path rest is its source's, which Test again clears (issue #1350).
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
   success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
   counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
-  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn; a source whose
+  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (no item dropped by its date, one dated after today
+  included, issue #1350); a source whose
   backends are all opt-in is not tested; the source passes when one reads an item, and a clean zero fails it (`no_results`). The control
   plane looks every hour, from its start, for a source that is on and not read in 24 hours and tests it; the owner's
   test first ends the source's rests, its backends' and the paths its searches rested. Its web searches go through
@@ -7271,7 +7292,9 @@ Node (`internal/node`):
     Supervisor only through a bridge directory beside the journal (`internal/node/bridge`), so a question survives a
     daemon restart; the shared browser's tools go to the control plane (see "A browser every agent shares").
     - `ask`: the Supervisor submits the question (also one asked just before the worker exited), records the control plane's id, writes the answer for the waiting
-      call, and acknowledges it. While it waits, the call sends `notifications/progress` every minute; tool calls may
+      call, and acknowledges it. The control plane's id is kept by report id (`bridge/acks/`) before it is matched,
+      and each relay pass marks a sent question from it, so an acknowledgement that lands before the send has
+      returned is not lost (issue #1506); the answer comes again with each lease renewal until acknowledged. While it waits, the call sends `notifications/progress` every minute; tool calls may
       last 24 h (`MCP_TOOL_TIMEOUT`). A canceled call withdraws the question.
     - `finish`: the final report, with summary, evidence and an optional Gate. It is the outcome once the worker
       exits.

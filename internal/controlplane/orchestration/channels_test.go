@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,35 +20,17 @@ import (
 // Channel's whatever its kind: the unique app_id of migration 47 stays and is
 // what refuses it, not the new (kind, app_id). The way back restores the Lark
 // names with the rows.
+//
+// The way back is testLarkTablesGoBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationRenamesTheLarkTablesToChannels(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 79)
-	var err error
+	db, _ := databaseAt(t, 79)
+	seedLarkTables(t, db)
 
-	for _, stmt := range []string{
-		`INSERT INTO lark_channels (name, app_id, secret, bot, mode, owner_open_id, enabled, web_link, created_at,
-			updated_at) VALUES ('main', 'cli_main', 'lark-channel-main', 'coordinator', 'allowlist', 'ou_owner', 1, 1,
-			500, 500)`,
-		`INSERT INTO lark_channel_people (channel, open_id, email, name, created_at)
-			VALUES ('main', 'ou_linh', 'linh@example.com', 'Linh', 600)`,
-		`INSERT INTO chats (id, title, bot, created_at, updated_at) VALUES ('cht_dm', 'Linh', 'coordinator', 700, 700)`,
-		`INSERT INTO chats (id, title, bot, lark_group, created_at, updated_at)
-			VALUES ('cht_group', 'Maps team', 'coordinator', 1, 700, 700)`,
-		`INSERT INTO lark_channel_chats (lark_chat_id, channel, open_id, chat_id, sent_seq, created_at)
-			VALUES ('oc_dm', 'main', 'ou_linh', 'cht_dm', 4, 700)`,
-		`INSERT INTO lark_channel_chats (lark_chat_id, channel, open_id, chat_id, sent_seq, created_at)
-			VALUES ('oc_group', 'main', '', 'cht_group', 2, 700)`,
-		`INSERT INTO lark_channel_groups (channel, lark_chat_id, name, enabled, asked_at, created_at)
-			VALUES ('main', 'oc_group', 'Maps team', 1, 800, 700)`,
-		`INSERT INTO lark_channel_messages (message_id, channel, created_at) VALUES ('om_1', 'main', 700)`,
-		`INSERT INTO lark_channel_questions (question_id, channel, card_id, message_id, seq, created_at)
-			VALUES ('q_1', 'main', 'card_1', 'om_card_1', 3, 800)`,
-	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
+	var err error
 
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
@@ -141,10 +124,24 @@ func TestMigrationRenamesTheLarkTablesToChannels(t *testing.T) {
 		OwnerID: "ou_owner",
 	})
 	require.ErrorIs(t, err, ErrInvalid, "Lark is the one kind there is")
+}
 
-	// The way back: the Lark names, with the rows.
+// testLarkTablesGoBack is TestMigrationRenamesTheLarkTablesToChannels' way back, a step of TestMigrationChain at 79,
+// with the Channel maps the test set up after the migration: the Lark names, with the rows.
+func testLarkTablesGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedLarkTables(t, db)
+	upOne(t, p, 80)
+
+	_, err := db.ExecContext(ctx, `INSERT INTO channels (name, kind, app_id, secret, bot, mode, owner_id, created_at,
+		updated_at) VALUES ('maps', 'lark', 'cli_maps', 'lark-channel-maps', 'coordinator', 'owner', 'ou_owner_in_maps',
+		900, 900)`)
+	require.NoError(t, err)
+
 	_, err = p.DownTo(ctx, 79)
 	require.NoError(t, err)
+
+	var owner, person, group string
 
 	var larkChat string
 	var larkGroup int64
@@ -158,6 +155,35 @@ func TestMigrationRenamesTheLarkTablesToChannels(t *testing.T) {
 		[]any{owner, person, larkChat, larkGroup, group})
 
 	assert.Zero(t, foreignKeyBreaks(t, db), "no row breaks a foreign key on the way back")
+}
+
+// seedLarkTables writes, at version 79, a Lark Channel with a person, a direct chat and a group's, the group, a
+// message taken and a question's card.
+func seedLarkTables(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	for _, stmt := range []string{
+		`INSERT INTO lark_channels (name, app_id, secret, bot, mode, owner_open_id, enabled, web_link, created_at,
+			updated_at) VALUES ('main', 'cli_main', 'lark-channel-main', 'coordinator', 'allowlist', 'ou_owner', 1, 1,
+			500, 500)`,
+		`INSERT INTO lark_channel_people (channel, open_id, email, name, created_at)
+			VALUES ('main', 'ou_linh', 'linh@example.com', 'Linh', 600)`,
+		`INSERT INTO chats (id, title, bot, created_at, updated_at) VALUES ('cht_dm', 'Linh', 'coordinator', 700, 700)`,
+		`INSERT INTO chats (id, title, bot, lark_group, created_at, updated_at)
+			VALUES ('cht_group', 'Maps team', 'coordinator', 1, 700, 700)`,
+		`INSERT INTO lark_channel_chats (lark_chat_id, channel, open_id, chat_id, sent_seq, created_at)
+			VALUES ('oc_dm', 'main', 'ou_linh', 'cht_dm', 4, 700)`,
+		`INSERT INTO lark_channel_chats (lark_chat_id, channel, open_id, chat_id, sent_seq, created_at)
+			VALUES ('oc_group', 'main', '', 'cht_group', 2, 700)`,
+		`INSERT INTO lark_channel_groups (channel, lark_chat_id, name, enabled, asked_at, created_at)
+			VALUES ('main', 'oc_group', 'Maps team', 1, 800, 700)`,
+		`INSERT INTO lark_channel_messages (message_id, channel, created_at) VALUES ('om_1', 'main', 700)`,
+		`INSERT INTO lark_channel_questions (question_id, channel, card_id, message_id, seq, created_at)
+			VALUES ('q_1', 'main', 'card_1', 'om_card_1', 3, 800)`,
+	} {
+		_, err := db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
 }
 
 // foreignKeyBreaks counts the rows PRAGMA foreign_key_check reports.

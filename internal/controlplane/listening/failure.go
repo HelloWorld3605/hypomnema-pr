@@ -149,10 +149,11 @@ func HTTPFailure(status int, header http.Header, now time.Time) *SourceError {
 // retryAfter is the wait a 429 names: Retry-After, in seconds or as an HTTP date (RFC 9110 §10.2.3), else Reddit's
 // x-ratelimit-reset, in seconds (last30days retry_delay_from_headers, lib/http.py:77-121; openmagpie
 // parse_rate_limit_wait, apps/core/sources/connectors/base.py:92-112, which leaves the date form to its backoff,
-// :97-99; the date is RFC 9110's, which a review of PR #1321 asked to keep). A value of epochReset or more is a
-// time, not a wait, as last30days reads it (_EPOCH_RESET_THRESHOLD, lib/http.py:74). The wait the server names is
-// kept however long: last30days caps it at a minute (MAX_RETRY_DELAY_SECONDS, :72) because it sleeps in place, while
-// a rest here only skips the source, and the answer says until when (review round 3 of PR #1321).
+// :97-99; the date is RFC 9110's, which a review of PR #1321 asked to keep). A reset header's value of epochReset or
+// more is a time, not a wait, as last30days reads it (_EPOCH_RESET_THRESHOLD, lib/http.py:74); Retry-After's number is
+// always seconds (RFC 9110 §10.2.3). The wait the server names is kept however long: last30days caps it at a minute
+// (MAX_RETRY_DELAY_SECONDS, :72) because it sleeps in place, while a rest here only skips the source, and the answer
+// says until when (review round 3 of PR #1321).
 func retryAfter(header http.Header, now time.Time) (time.Duration, bool) {
 	if at, err := http.ParseTime(strings.TrimSpace(header.Get("Retry-After"))); err == nil {
 		if wait := at.Sub(now); wait > 0 {
@@ -164,6 +165,16 @@ func retryAfter(header http.Header, now time.Time) (time.Duration, bool) {
 		seconds, err := strconv.ParseFloat(strings.TrimSpace(header.Get(name)), 64)
 		if err != nil || seconds <= 0 || math.IsInf(seconds, 0) {
 			continue
+		}
+
+		// Retry-After's number is always seconds, however many (RFC 9110 §10.2.3, delay-seconds; issue #1346); a wait
+		// longer than a Duration holds is the longest one.
+		if name == "Retry-After" {
+			if seconds >= float64(math.MaxInt64)/float64(time.Second) {
+				return time.Duration(math.MaxInt64), true
+			}
+
+			return time.Duration(seconds * float64(time.Second)), true
 		}
 
 		if seconds >= epochReset {

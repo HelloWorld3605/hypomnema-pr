@@ -3,17 +3,20 @@ package modelgateway_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -288,4 +291,89 @@ func TestAClaudeAnswerSaysWhatIsLeftOfTheAccount(t *testing.T) {
 
 	left, _ = acc.quotaNoted("acc_1")
 	assert.InDelta(t, 0.07, left, 1e-9, "an answer without the headers changes nothing")
+}
+
+type claudeHistoryAccounts struct {
+	*accounts
+	subs *subscription.Service
+}
+
+func (a claudeHistoryAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
+	a.subs.NoteAnswer(runtime, accountID, h)
+}
+
+func TestClaudeAnswersContinueWhileLimitHistoryWriteIsSlowOrFails(t *testing.T) {
+	t.Parallel()
+
+	clock := platform.SystemClock{}
+	subs := subscription.New(nil, nil, clock, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		subscription.NewClaude(subscription.ClaudeOptions{}, clock))
+	started := make(chan struct{})
+	fail := make(chan struct{})
+	retried := make(chan struct{})
+	var attempts int
+	ctx, cancel := context.WithCancel(t.Context())
+	done := subs.StartLimitHistory(ctx, func(context.Context, string, string, float64, time.Time, time.Time) error {
+		attempts++
+		if attempts == 1 {
+			close(started)
+			select {
+			case <-fail:
+				return errors.New("history unavailable")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if attempts == 2 {
+			close(retried)
+		}
+
+		return nil
+	})
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	backend, got := claudeBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.42")
+		stream(claudeHello...)(w, r)
+	})
+	g := newClaudeGateway(t, backend, claudeHistoryAccounts{accounts: &accounts{}, subs: subs})
+
+	for i := range 3 {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions",
+			strings.NewReader(askClaude+`,"stream":true}`))
+		req.Header.Set("Authorization", "Bearer "+g.key)
+		resp := httptest.NewRecorder()
+		answered := make(chan struct{})
+		go func() {
+			g.mux.ServeHTTP(resp, req)
+			close(answered)
+		}()
+		select {
+		case <-answered:
+			require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+			assert.Contains(t, resp.Body.String(), "[DONE]")
+		case <-time.After(2 * time.Second):
+			t.Fatal("the answer waited on the history store")
+		}
+		if i == 0 {
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("the answer did not reach the history store")
+			}
+		}
+		if i == 1 {
+			close(fail)
+			select {
+			case <-retried:
+			case <-time.After(time.Second):
+				t.Fatal("the next answer was not recorded after a failed write")
+			}
+		}
+	}
+	headers, _ := got.last(t)
+	assert.Equal(t, "Bearer access-0", headers.Get("Authorization"))
 }

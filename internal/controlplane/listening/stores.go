@@ -325,9 +325,11 @@ func appStoreFeed(ctx context.Context, client *http.Client, r Request, host, add
 
 // appStoreXML are the entries of the feed's Atom form, read as obsei reads them (appstore._from_xml,
 // appstore.py:68-84): the id, the rating, the date, the text content (not the HTML one), the title, the author's name
-// and the link.
+// and the link. Its root must be Atom's feed, so a page of another kind (XHTML, say) is a broken answer, not an empty
+// feed (issue #1390; RFC 4287 §4.1.1: atom:feed is a feed document's top-level element).
 func appStoreXML(body []byte) ([]appStoreEntry, error) {
 	var feed struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2005/Atom feed"`
 		Entries []struct {
 			ID       string `xml:"id"`
 			Title    string `xml:"title"`
