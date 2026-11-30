@@ -139,6 +139,13 @@ whole queue as a `queue` frame when it opens and whenever it changes. The superv
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
 scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+
+New owner-role messages record their source in `chat_messages.via` and `chat_queue.via` (issue #1563).
+The client API sets `web` for an authenticated session cookie and `api` for an authenticated bearer token.
+Channel delivery sets `channel` for both its owner and other people. Moving a queued message copies its source.
+Older rows and paths without a source keep `NULL`. The column is storage metadata and has no effect on turn
+ownership or the public API.
+
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
@@ -5518,7 +5525,11 @@ writes no prose (last30days SKILL.md LAW 7).
   videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
   run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
   pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
-  `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
+  `yt_dlp` for six hours. So is TikTok's JavaScript challenge that yt-dlp could not pass: only yt-dlp's five full
+  messages for it (`Unable to solve JS challenge`, `Unable to extract challenge data`, `… challenge expected digest`,
+  `… challenge base hash`, `… challenge cookie name`), only for TikTok, and without changing the signed-in account
+  (#1583); "Unexpected response from webpage request" and "Unable to extract universal data for rehydration" stay
+  `broken`. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
   and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
   `not_found` for that video. The backend continues without resting, and if it reads none it reports the
   failure and still asks `site_search`. The route has its own host label (`yt-dlp:tiktok.com`) and checks
@@ -7218,16 +7229,53 @@ Node (`internal/node`):
 - `init` writes `~/.hypomnema-node/config.json` (mode 0600, directory 0700) with the control plane's URL, the token
   read from a file, and the worktree root. An `accounts` key, where a node kept the paths of Claude token files
   until issue #381, is ignored when the file is read and dropped when it is written.
-- At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: omp and opencode
-  where the control plane had it install them, else on its PATH.
+- At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: its own copy of
+  one (below), else a copy an older node installed for the version the control plane names, else the one on its
+  PATH. Once it has a copy of its own it never goes back to the PATH (issue #919): a copy of its own that is not
+  whole leaves that CLI unavailable.
 - Since issue #107 the control plane tells every node to have omp and opencode, as it
   tells it an Integration's tools (`agenttool.Runtimes`): omp 18.18.6 from its GitHub release (one binary per
   system), opencode 2.2.7 from npm's `@opencode/cli-<os>-<arch>` (linux x64: the baseline build, which needs no
-  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and installed under
+  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and size and installed under
   `tools/<name>/<version>/`. Once they are installed the node finds its runtimes again and says them in a heartbeat;
   the control plane records them as at hello. A release file that is no archive is the command itself; a release
-  file may be up to 512 MB (omp's is 286 MB). An older node is not told: it would fetch omp every 5 minutes and
-  fail.
+  file may be up to 512 MB (omp's is 286 MB), or the size the control plane names with it. An older node is not
+  told: it would fetch omp every 5 minutes and fail.
+- The node keeps its own copies of the four agent CLIs, Claude Code, Codex, omp and opencode, not pi
+  (`internal/node/agentcli`, issue #919, after Orca's managed runtimes and OpenMausBot's engine updates). A tool the
+  control plane names with one of their names is installed by it, not as an Integration's tool: into
+  `tools/<name>/.download-*/`, checked there, then renamed whole to `tools/<name>/<version>/`. The checks are the
+  release file's SHA-256, or the SHA-512 npm gives (`Tool.SHA512`); the command and, for Codex's whole package
+  (`Tool.Whole`, the `.tar.gz` unpacked as the version's folder, the command at `bin/codex`), the files it needs
+  beside it (`Tool.Requires`); `--version` naming the version as a word of its first line; and for omp and opencode
+  ACP's `initialize` answered with a protocol version. Each runs in a throwaway home with a clean environment, no
+  account and no model. A receipt, `.install-complete.json`, is written before the rename, with the size of each
+  checked file: a folder without a whole one is never used. A copy an older node installed for the same version is
+  taken over in place when its command was the release file itself (omp) and passes the same checks, hashed again;
+  one unpacked from an archive (opencode) is fetched again and published in its place, the old folder moved to
+  `.replaced-*` until nothing uses it. A `.replaced-*` folder whose version's own place is empty is the copy that
+  worked, left by a stop between the two renames: the node puts it back at its start (`agentcli.Recover`, before
+  it finds its CLIs), and an install and the cleanup do too; the cleanup never removes one. `tools/<name>/.agentcli.json` keeps the current version, which new Dispatches start, the previous one, and
+  the tries of the release named last. A release that fails is tried at most 3 times, an hour and then two hours
+  apart; a whole file with another checksum, a wrong `--version`, a CLI that exits on it or refuses `initialize`
+  ends the tries at once; a person's retry (`Tool.Retry`) or another release starts them again; a try the node's
+  stop cut short is not counted. An install starts only with room for the release file, and three times more for an
+  archive, above the disk floor; waiting for disk is not a try, also after an older node's copy failed its checks
+  (taking it over needs no room and is still tried). Meanwhile the node keeps the version it had, and
+  its heartbeat's `tools` say it: `version` is the version in use, `wanted` the one named, with `error`, `tries` and
+  `retry_at`. A new current version reaches the runtimes without a restart (`SetCLI`, `SetPaths`), so the next
+  Dispatch, a follow-up included, starts it while a running worker keeps the folder it started from; `runtimes`
+  mark the node's own copies `managed`. After each install the node removes a CLI's other version folders and
+  leftover downloads, keeping the current and previous versions, any a held Dispatch's `run/<id>/spec.json` names,
+  any a process uses (its command line, environment, working folder, open files or executable, from `/proc`;
+  nothing on a system without it), and the folder of the bubblewrap the workers' temp isolation found; it removes
+  through `diskguard.RemoveManagedTree`, never through a link, and before the node has a copy of its own only
+  leftover downloads. A worker of the node's own copy runs with the vendor's updater off: `DISABLE_AUTOUPDATER=1`
+  for Claude Code, `-c check_for_update_on_startup=false` for Codex, `OPENCODE_DISABLE_AUTOUPDATE=true` for
+  opencode; omp updates itself only in its interactive mode and leaves alone a copy whose root holds
+  `manager.json`, which the node writes in `tools/omp/`. A person's CLI keeps its updater. The node says
+  `managed_clis` at hello. The control plane still names only omp 18.18.6 and opencode 2.2.7, as above; naming
+  Claude Code and Codex, the fleet's version and the owner's choice of it come with the control plane's part.
 - Every runtime's workers have one lifecycle (`internal/node/runner`, issue #392, after Omnara's one map of
   processes and Orca's session host with a dialect per agent): a `Supervisor` with one map of jobs keeps the shim,
   the journal and its offset, the bridge, stop and release, and each CLI supplies a `Runtime` (`ClaudeRuntime`,
@@ -8602,6 +8650,7 @@ internal/node/bridge      the mailbox between a worker's tools and the Superviso
 internal/node/runner      the Supervisor: every worker's shim, journal and offset, bridge, stop and release, over a Runtime per CLI; the worker's prompt
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
+internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
 internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface

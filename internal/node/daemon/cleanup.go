@@ -31,7 +31,7 @@ type Maintenance struct {
 	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
 	// dry run (issue #1472, section 6).
 	CacheAges func(ctx context.Context) *diskguard.CacheAges
-	// ProcessesUsing says whether a process uses a directory, and whether that could be known; processesUsing
+	// ProcessesUsing says whether a process uses a directory, and whether that could be known; ProcessesUsing
 	// when nil.
 	ProcessesUsing func(dir string) (inUse, known bool)
 }

@@ -771,6 +771,15 @@ func (s *Service) AddChatMessageParts(ctx context.Context, chatID string, role C
 	return msgs[0], nil
 }
 
+// ChatVia records how a person's message reached the server. Its zero value means unknown.
+type ChatVia string
+
+const (
+	ChatViaWeb     ChatVia = "web"
+	ChatViaAPI     ChatVia = "api"
+	ChatViaChannel ChatVia = "channel"
+)
+
 // NewChatMessage is a message to append.
 type NewChatMessage struct {
 	Role ChatRole
@@ -783,6 +792,8 @@ type NewChatMessage struct {
 	// Sender is who wrote a person's message when it is not the owner (issue #468), and only a person's: a role
 	// owner message is a person's, the owner's or a Channel person's.
 	Sender *ChatSender
+	// Via is the source of a person's message, set by the server at ingress.
+	Via ChatVia
 }
 
 func (m NewChatMessage) check(chatID string) error {
@@ -850,7 +861,7 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 
 			seq, err := q.InsertChatMessage(ctx, store.InsertChatMessageParams{
 				ChatID: chatID, Role: string(m.Role), Kind: string(m.Kind), Text: m.Text, Parts: stored,
-				Attachments: files, SenderID: senderID, SenderName: senderName, Now: now,
+				Attachments: files, SenderID: senderID, SenderName: senderName, Via: nullString(string(m.Via)), Now: now,
 			})
 			if err != nil {
 				return fmt.Errorf("inserting a message: %w", err)

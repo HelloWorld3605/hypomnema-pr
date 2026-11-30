@@ -32,7 +32,7 @@ func (d *Daemon) cleanConversationTemps(ctx context.Context, r *CleanupReport) {
 	}
 	using := d.cfg.Maintenance.ProcessesUsing
 	if using == nil {
-		using = processesUsing
+		using = ProcessesUsing
 	}
 	for _, id := range ids {
 		for _, name := range regenerableConversationDirs {

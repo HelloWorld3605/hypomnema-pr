@@ -57,8 +57,10 @@ type ACPRuntime struct {
 	Home string
 	// Exe is the node binary, run as `Exe mcp --dir D`.
 	Exe string
-	// Paths are the CLIs' binaries, by runtime.
-	Paths map[string]string
+	// Paths are the CLIs' binaries, by runtime; Managed says which are copies the node installed and keeps (issue
+	// #919). SetPaths changes both while the node runs.
+	Paths   map[string]string
+	Managed map[string]bool
 	// URL is the control plane's base URL; the gateway is at URL/v1.
 	URL string
 	// Env is added to each worker's environment (tests).
@@ -76,7 +78,7 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 	o := d.Offer
 
 	a, known := agents[o.Runtime]
-	path := rt.path(o.Runtime)
+	path, managed := rt.path(o.Runtime)
 
 	switch {
 	case !known:
@@ -110,6 +112,13 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 	})
 	if err != nil {
 		return runner.Launch{}, err
+	}
+
+	// opencode's own updater is off for the node's own copy, which the node updates (issue #919; OpenMausBot's
+	// opencode copy); a person's CLI keeps it. omp updates itself only in its interactive mode, and leaves alone a
+	// copy whose root names its manager (omp src/main.ts, src/cli/managed-install.ts), which the node writes.
+	if managed && o.Runtime == "opencode" {
+		agentEnv = append(agentEnv, "OPENCODE_DISABLE_AUTOUPDATE=true")
 	}
 
 	write := func(_ string, hostEnv []string) (shim.Spec, error) {
@@ -180,20 +189,21 @@ func (rt *ACPRuntime) env(key string) []string {
 	return append(out, rt.Env...)
 }
 
-// path is a CLI's binary, "" when the node has none.
-func (rt *ACPRuntime) path(runtime string) string {
+// path is a CLI's binary, "" when the node has none, and whether it is the node's own copy.
+func (rt *ACPRuntime) path(runtime string) (string, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 
-	return rt.Paths[runtime]
+	return rt.Paths[runtime], rt.Managed[runtime]
 }
 
-// SetPaths sets the CLIs' binaries, found again once the control plane had the node install one (issue #107).
-func (rt *ACPRuntime) SetPaths(paths map[string]string) {
+// SetPaths sets the CLIs' binaries new Dispatches start, found again once the node installed one (issues #107,
+// #919), and which are the node's own copies. A worker that runs keeps the binary it started with.
+func (rt *ACPRuntime) SetPaths(paths map[string]string, managed map[string]bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 
-	rt.Paths = paths
+	rt.Paths, rt.Managed = paths, managed
 }
 
 // message is the part of a JSON-RPC line the runtime reads.

@@ -14,6 +14,8 @@ triage). Nothing here is built into the server; the server code it relies on is 
 | `triage.test.mjs`, `triage-world.mjs`, `triage-run.mjs`, `triage-fake.mjs` | A run of `triage.md` with a real Claude Code against the Bot's tools as an MCP server: a new message on a known item is a comment, not a line of its notes (issue #1186). Only with `HYPOMNEMA_TEST_CLAUDE=claude node --test deploy/thu-ky/triage.test.mjs`; CI skips it. `triage-fake.mjs` is the owner's world the tools answer (below). |
 | `triage-tools.json` | The tools a read run of the triage lists and the Bot's Tools block, as the server gives them; the runs give them to the model. A Go test writes it: `go test ./internal/controlplane/agentapi -run TestTheTriageEvalHasTheBotsTools -update`, and fails while it is not what the server gives. |
 | `triage-cases.json`, `triage.eval.mjs` | The replay cases (issues #1182, #1206), made up, each a world and what the triage must leave, run with `triage.md` and a real model. Only with `THU_KY_EVAL=1 node --test deploy/thu-ky/triage.eval.mjs` on a node with the gateway; CI never runs it. Run it after a change to `triage.md`. `triage-fake.test.mjs` checks the cases and the fake without a model, in CI. |
+| `triage-memory.mjs`, `triage-memory.test.mjs` | The Bot's memory in the replay (issue #1585): each case's notes, and `view`, `create`, `str_replace` and `insert` with the server's paths, limits, results and refusals, in today's layout or the split one (below). It also gives the split's topic list and checks whether a run read a note before it changed the Inbox. The test runs in CI, without a model. |
+| `triage-split.md`, `triage-split-tools.json` | The proposed split's own test inputs (#1468, step 1): the section on the owner's context that replaces `triage.md`'s in a split run, and the memory tool's text for it. Neither is the live prompt or the server's tool. |
 | `new-messages.mjs` | The check of `triage`: counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (issue #1270), and wakes the Bot only when some are left. |
 | `brief.md` | The prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
 
@@ -95,7 +97,8 @@ the triage must leave in it:
   `Chat`; `lark` (`chats`, `messages` of each chat, `threads` each `{ chat, list }`, `users`, as Lark's API gives
   them); `meetings` (as `meeting_get` gives one); `runs`, the Runs of an item's attempt, each `{ id, pulls }`;
   `departments`, the owner's, each `{ name, chats }` with the chats he put in it (`{ kind, account, id }`, as the
-  server learns them); `context`, his context note as the run begins;
+  server learns them); `context`, his context note as the run begins, also the note the memory tool reads;
+  `layouts` (the split's cases, below) in its place;
   `items`, the Inbox before the run, with their history (the owner's comment is an event `commented` by `owner`);
   `since`, when the check last read.
 - `expect`: `adds`, how many items it adds (a number or `[min, max]`); `some` and `none`, items it adds or must not
@@ -115,6 +118,33 @@ another prompt, such as main's `triage.md` for a baseline; `HYPOMNEMA_TEST_CLAUD
 gateway's key allows it.
 
 The live prompt changes only when the owner runs `setup.sh` again after a release.
+
+### Topic notes: today's layout and the split (issue #1585)
+
+Step 1 of #1468's plan to split the owner's context into a core and topic notes: the replay can show whether a run
+reads the right note. It runs no model in CI, and changes neither `triage.md` nor the server.
+
+- The memory tool answers from the world's notes as the server does
+  (`internal/controlplane/orchestration/memorystore/notes.go`, behind `agentapi/memory.go`'s read-run gate): a path
+  under `/memories` at most two levels deep, a note at most 8,192 bytes, the server's words for each result and
+  refusal. A read run is refused `delete` and `rename`. A run's changes stay in its own world.
+- `THU_KY_LAYOUT=today` (the default): a run may change only `/memories/context/owner.md`, as the server allows
+  today (`ReadRunMayChange`). A case's `context` is that note, and the prompt is built as before.
+- `THU_KY_LAYOUT=split`: a run may also change the notes directly under `/memories/context/`, never `MEMORY.md`,
+  `USER.md` or another note (#1468 decision 5, inference). The prompt gives the core, then the topic notes (each
+  one's path, and the `title`, `description` and `aliases` of its frontmatter; at most 40 topics or 2,000
+  characters), and `triage-split.md` in place of `triage.md`'s section on the owner's context. The memory tool's text
+  is `triage-split-tools.json`'s.
+- Cases 31 to 39 have `layouts`: `today` and `split`, each with its `notes` (by path under `/memories`) and its
+  memory `expect`. Both layouts hold the same entry lines, so a difference cannot come from a missing fact. Their
+  memory expectations: `read`, notes the run reads with `view` before its first Inbox change (or the first change
+  matching `change`, a regular expression), or before it ends when it changes nothing; `has` and `lacks`, a regular
+  expression a note holds or does not at the end; `keep`, lines some note still holds; `placed`, a new fact that is
+  in a note or that the answer says did not fit; `never`, commands the run must not try. They are judged only with a
+  model (`triage.eval.mjs`), which the owner approves separately (step 2).
+- The test prompt keeps the order it had before this split (the owner's context after the check's output, under a
+  bare heading), while the server puts the context first with a line on where it is from (`promptNotice`). Both
+  layouts share that order, so it does not decide a comparison.
 
 ## The owner's context (issue #1119)
 

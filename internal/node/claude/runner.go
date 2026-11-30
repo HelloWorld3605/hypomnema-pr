@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
@@ -60,7 +61,7 @@ type ClaudeRuntime struct {
 	Home string
 	// Exe is the node binary, run as `Exe mcp --dir D`.
 	Exe string
-	// Claude is the claude binary.
+	// Claude is the claude binary; SetCLI changes it while the node runs (issue #919).
 	Claude string
 	// URL is the control plane's base URL: the model gateway a worker calls,
 	// and where its tools ask for a token.
@@ -68,16 +69,37 @@ type ClaudeRuntime struct {
 	// Env is added to each worker's environment (tests).
 	Env        []string
 	closeGrace time.Duration
+
+	mu sync.Mutex
+	// managed says Claude is a copy the node installed and keeps (issue #919).
+	managed bool
 }
 
 var _ runner.Runtime = (*ClaudeRuntime)(nil)
+
+// SetCLI sets the claude binary new Dispatches start, found again once the node installed a new copy, and whether
+// it is the node's own (issue #919). A worker that runs keeps the binary it started with.
+func (rt *ClaudeRuntime) SetCLI(path string, managed bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	rt.Claude, rt.managed = path, managed
+}
+
+func (rt *ClaudeRuntime) cli() (string, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	return rt.Claude, rt.managed
+}
 
 // Prepare checks the offer and readies the account's config dir; the worker
 // gets the initialize request and the first turn.
 func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Launch, error) {
 	o := d.Offer
 
-	if rt.Claude == "" {
+	claude, managed := rt.cli()
+	if claude == "" {
 		return runner.Launch{}, errors.New("claude is not on this node's PATH")
 	}
 
@@ -96,7 +118,7 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 		if o.RoleRouted && o.Profile == "planner" {
 			denied = "AskUserQuestion,WebSearch,WebFetch"
 		}
-		argv := []string{rt.Claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		argv := []string{claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "manual", "--permission-prompt-tool", "stdio",
 			"--mcp-config", filepath.Join(dir, mcpFile), "--strict-mcp-config", "--disallowedTools", denied}
 		if session := runner.Session(d); session != "" {
@@ -132,7 +154,14 @@ func (rt *ClaudeRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.
 			return shim.Spec{}, err
 		}
 
-		return shim.Spec{Argv: argv, Env: append(append(rt.env(configDir, credentials), hostEnv...), toolEnv...)}, nil
+		env := rt.env(configDir, credentials)
+		// Claude Code's own updater is off for the node's own copy, which the node updates (issue #919; Orca's
+		// agent-startup-update-prompt.ts sets the same for the sessions it launches); a person's CLI keeps it.
+		if managed {
+			env = append(env, "DISABLE_AUTOUPDATER=1")
+		}
+
+		return shim.Spec{Argv: argv, Env: append(append(env, hostEnv...), toolEnv...)}, nil
 	}
 
 	first, err := json.Marshal(map[string]any{
