@@ -180,11 +180,20 @@ func (v *vendors) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/npm/@opencode/cli/latest":
 		writeJSON(w, map[string]any{"name": "@opencode/cli", "version": latest["opencode"]})
 	case strings.HasPrefix(path, "/npm/@opencode/cli-") && strings.Contains(path, "/-/"):
+		// As registry.npmjs.org (2026-11-30): a HEAD answers 200 without a Content-Length, and only a ranged GET
+		// says the total, in its Content-Range.
 		file := path[strings.LastIndex(path, "/")+1:]
-		w.Header().Set("Content-Length", fmt.Sprint(len(body("opencode", "", file))))
+		b := body("opencode", "", file)
 
-		if r.Method == http.MethodGet {
-			_, _ = w.Write(body("opencode", "", file)) //nolint:gosec // A fake release server's file.
+		switch {
+		case r.Method == http.MethodHead:
+			w.WriteHeader(http.StatusOK)
+		case r.Header.Get("Range") == "bytes=0-0":
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", len(b)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(b[:1]) //nolint:gosec // A fake release server's file.
+		default:
+			_, _ = w.Write(b) //nolint:gosec // A fake release server's file.
 		}
 	case strings.HasPrefix(path, "/npm/@opencode/cli-"):
 		rest := strings.TrimPrefix(path, "/npm/@opencode/cli-")
@@ -565,4 +574,43 @@ func TestWithoutAReleaseANodeKeepsWhatItHas(t *testing.T) {
 
 	s.LookUp(t.Context())
 	assert.Empty(t, s.Tools(t.Context(), "windows", "amd64", true))
+}
+
+// Scenario: the owner turns updates on, holds omp at this release's pin, and asks the machines to try it again twice
+// after they gave up; then he turns updates off. Off names the pins again, Claude Code and Codex no longer, and the
+// count of retries a node that keeps its own copies is told does not go down for the same release (#1591: a lower
+// count starts a try at once). An older node is told the pins as before, without it.
+func TestTurningItOffNamesThePinsAndKeepsTheRetries(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	s := w.service(t)
+	require.NoError(t, s.SetOn(t.Context(), true))
+	s.LookUp(t.Context())
+
+	s.Passed(t.Context(), []nodeproto.ToolState{{Name: "omp", Version: "18.18.6"}})
+	require.NoError(t, s.Choose(t.Context(), "omp", "18.18.6"))
+	require.NoError(t, s.Retry(t.Context(), "omp"))
+	require.NoError(t, s.Retry(t.Context(), "omp"))
+
+	on := byName(s.Tools(t.Context(), "linux", "amd64", true))
+	require.Equal(t, "18.18.6", on["omp"].Version)
+	require.Equal(t, 2, on["omp"].Retry)
+	require.Contains(t, on, "claude")
+
+	require.NoError(t, s.SetOn(t.Context(), false))
+
+	off := byName(s.Tools(t.Context(), "linux", "amd64", true))
+	assert.NotContains(t, off, "claude", "each machine keeps its own Claude Code")
+	assert.NotContains(t, off, "codex")
+	assert.Equal(t, on["omp"].SHA256, off["omp"].SHA256, "the same release")
+	assert.Equal(t, 2, off["omp"].Retry, "the count never goes down")
+	assert.Equal(t, "2.2.7", off["opencode"].Version)
+
+	assert.Equal(t, agenttool.RuntimeTools("linux", "amd64"), s.Tools(t.Context(), "linux", "amd64", false))
+
+	fleet, err := s.Fleet(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, cliOfFleet(t, fleet, "omp").Downloads, "nothing is downloaded while off")
+	assert.Equal(t, "18.18.6", cliOfFleet(t, fleet, "omp").Target)
 }

@@ -74,7 +74,7 @@ const fleet = (on: boolean) => ({
       latest: "19.3.0",
       looked_at: now,
       target: on ? "19.3.0" : "18.18.6",
-      downloads: [{ system: "linux/amd64", bytes: on ? 309758128 : 286021808 }],
+      downloads: on ? [{ system: "linux/amd64", bytes: 309758128 }] : [],
       passed: ["18.18.6"],
     },
     {
@@ -84,7 +84,7 @@ const fleet = (on: boolean) => ({
       looked_at: now,
       lookup_error: "https://registry.npmjs.org/@opencode/cli/latest answered 503",
       target: "2.2.7",
-      downloads: [{ system: "linux/amd64", bytes: 121205002 }],
+      downloads: on ? [{ system: "linux/amd64", bytes: 121205002 }] : [],
       passed: ["2.2.7"],
     },
   ],

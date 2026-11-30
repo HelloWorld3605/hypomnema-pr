@@ -842,7 +842,8 @@ const offFleet = (): AgentClis => ({
       retry: 0,
       latest: "19.3.0",
       target: "18.18.6",
-      downloads: [{ system: "linux/amd64", bytes: 286021808 }],
+      // Nothing is downloaded while off: the machines have the pin.
+      downloads: [],
       passed: [],
     },
     {
@@ -878,9 +879,7 @@ test("turning the agent CLIs' updates on asks first", async () => {
     "Each machine's own",
   )
   expect(within(section).getByRole("listitem", { name: "omp" })).toHaveTextContent("18.18.6")
-  expect(within(section).getByRole("listitem", { name: "omp" })).toHaveTextContent(
-    "linux/amd64 273 MB",
-  )
+  expect(within(section).getByRole("listitem", { name: "omp" })).not.toHaveTextContent("MB")
   expect(within(section).getByRole("listitem", { name: "opencode" })).toHaveTextContent(
     "Last lookup failed: https://registry.npmjs.org/@opencode/cli/latest answered 503",
   )
@@ -928,7 +927,7 @@ test("a machine's failed agent CLI update says why", async () => {
   await open()
 
   expect(await machine("builder")).toHaveTextContent(
-    "Codex 0.172.0 not used: waiting for disk · try 1 of 3",
+    "Codex 0.172.0 not used: waiting for disk · 1 try · no more until you press Try again",
   )
   expect(await machine("calm")).not.toHaveTextContent("Updates")
   expect(screen.queryByRole("region", { name: "Agent CLIs" })).toBeNull()
