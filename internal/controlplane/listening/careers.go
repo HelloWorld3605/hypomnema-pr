@@ -245,6 +245,7 @@ func jobPostings(page, at string) []posting {
 			out = append(out, posting{location: location, item: Item{
 				NativeID: NormalizeURL(link) + "#" + title, URL: link, Title: title, Text: text,
 				Container: strings.TrimSpace(str(org["name"])), PublishedAt: parseDate(str(obj["datePosted"])),
+				Evidence: EvidenceDirectPost,
 			}})
 		}
 	}

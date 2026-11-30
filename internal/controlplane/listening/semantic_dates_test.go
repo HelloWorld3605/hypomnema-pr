@@ -42,6 +42,7 @@ func day(daysAgo int) *time.Time {
 
 func webPost(id, title, author string, daysAgo int) listening.Item {
 	it := authored(id, title, author, daysAgo)
+	it.Evidence = listening.EvidenceSearchCard // as the web search gives it
 	if daysAgo < 0 {
 		it.PublishedAt = nil
 	}
@@ -126,7 +127,7 @@ func TestThePageDatesTheItemAndDropsItOutsideTheWindow(t *testing.T) {
 
 	for _, it := range a.Items {
 		assert.NotEqual(t, "VETC ra mắt thẻ dán", it.Title)
-		assert.True(t, it.Direct, "read in full: %s", it.Title)
+		assert.Equal(t, listening.EvidenceDirectPost, it.Evidence, "read in full: %s", it.Title)
 	}
 
 	for _, cl := range a.Clusters {
@@ -188,6 +189,7 @@ func TestAThreadOnlySearchedIsDatedByTheArchive(t *testing.T) {
 
 	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC trừ tiền", "", 1)
+	thread.Evidence = listening.EvidenceSearchCard
 
 	m := &fakeModel{answer: steps(nil, nil, readsAll(nil))}
 	p := plan([]string{listening.SourceReddit}, "VETC")
@@ -200,7 +202,7 @@ func TestAThreadOnlySearchedIsDatedByTheArchive(t *testing.T) {
 
 	require.Len(t, a.Items, 1)
 	assert.Equal(t, day(20).Format(time.DateOnly), a.Items[0].PublishedAt.Format(time.DateOnly))
-	assert.True(t, a.Items[0].Direct)
+	assert.Equal(t, listening.EvidenceArchiveRecord, a.Items[0].Evidence, "read from the archive's copy")
 	assert.Contains(t, documents(m.Calls("read")[0].User)[a.Items[0].ID], "Bị trừ 2 lần ở trạm Long Thành.")
 	assert.Len(t, arctic.Requests(), 2, "the post, then its comments")
 }

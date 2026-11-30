@@ -202,7 +202,7 @@ func TestSocialWebCardsAreNeverReadInFull(t *testing.T) {
 			require.Len(t, a.Items, 1)
 			assert.Equal(t, address, a.Items[0].URL)
 			assert.Equal(t, it.Text, a.Items[0].Text)
-			assert.False(t, a.Items[0].Direct)
+			assert.Equal(t, listening.EvidenceSearchCard, a.Items[0].Evidence)
 			assert.Empty(t, a.Items[0].Quotes)
 			assert.Contains(t, a.Pass.Read.Detail, "excerpt and link are kept")
 		})

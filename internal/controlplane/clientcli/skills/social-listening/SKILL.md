@@ -84,8 +84,10 @@ Write in the user's language and use this order.
    independent original evidence once even when several queries, providers or copies return it.
    Reduce confidence for partial sampling or thin evidence. Check the items behind each cluster.
    A cluster whose `audit` failed cannot back a finding alone; when none passed, say the evidence is
-   thin. Items with `fit` `counter` are counter-evidence for their cluster. An item without `direct` is
-   a search card: its snippet is a lead, not the post.
+   thin. Items with `fit` `counter` are counter-evidence for their cluster. An item's `evidence` says
+   where its text was read: `direct_post`, `archive_record`, `verified` or `search_card`, never that
+   it is complete. A `search_card` is a lead: its title or snippet is not the post, so never present
+   it as a post that was read.
 4. **Quotes.** Give short verbatim excerpts with the original item link, publication date and a
    relevant tag from `pain`, `trigger`, `outcome`, `objection`, `competitor`. Keep translations
    separate. Prefer an item's `quotes`, which were checked against the post read in full. Leave

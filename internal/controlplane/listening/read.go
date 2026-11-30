@@ -135,15 +135,16 @@ func readBlock(it Item, doc Document) string {
 }
 
 // readResult is what the read changed beyond the items' quotes: the items its pages date outside the window, and
-// whether any item's date or directness changed, so the scores and clusters are made again.
+// whether any item's date or label may have changed, so the scores and clusters are made again.
 type readResult struct {
 	outside map[int]bool
 	changed bool
 }
 
 // read reads the targets in full and puts the checked quotes, claims and page dates on the items. Only an item whose
-// post or page was read is direct and has its quotes checked; one whose read failed stays a search card (radar
-// counts a direct source by its captured detail, scripts/audit_clusters.py:63).
+// post or page was read has its quotes checked, and a search card read becomes what was read (Document.Evidence); one
+// whose read failed keeps its label (radar counts a direct source by its captured detail,
+// scripts/audit_clusters.py:63).
 func (s *Service) read(ctx context.Context, topic string, items []Item, clusters []Cluster, req Request, c Caller,
 	l Limits,
 ) (Step, readResult) {
@@ -169,7 +170,13 @@ func (s *Service) read(ctx context.Context, topic string, items []Item, clusters
 				continue
 			}
 
-			items[i].Direct, res.changed = true, true
+			// The label follows the text read (issue #1610): a page read in full is direct_post, a Reddit card read
+			// from the archive archive_record; a read that names none, a Reddit post's, keeps the item's.
+			if doc.Evidence != "" {
+				items[i].Evidence = doc.Evidence
+			}
+
+			res.changed = true
 
 			// The page's own date is code's to read, so it stands even when the model fails below.
 			if doc.Published != nil {

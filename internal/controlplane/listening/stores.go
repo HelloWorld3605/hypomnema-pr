@@ -184,7 +184,7 @@ func (rv playReview) item(app string) Item {
 	}
 
 	it := Item{
-		NativeID: id, Author: name, Text: text, Container: app,
+		NativeID: id, Author: name, Text: text, Container: app, Evidence: EvidenceDirectPost,
 		URL: playURL + "/store/apps/details?" + url.Values{
 			"id": {app}, "hl": {storeLang}, "gl": {storeCountry}, "reviewId": {id},
 		}.Encode(),
@@ -502,6 +502,7 @@ func appStoreBackend(e Endpoints, client *http.Client) Backend {
 					items = append(items, Item{
 						NativeID: en.ID.Label, URL: link, Title: en.Title.Label, Text: en.Content.Label,
 						Author: en.Author.Name.Label, Container: name, PublishedAt: published,
+						Evidence:   EvidenceDirectPost,
 						Engagement: map[string]float64{"rating": rating},
 					})
 				}

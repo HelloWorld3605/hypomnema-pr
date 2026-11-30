@@ -143,7 +143,7 @@ func hackerNewsBackend(e Endpoints, client *http.Client) Backend {
 
 				it := Item{
 					NativeID: h.ObjectID, URL: "https://news.ycombinator.com/item?id=" + h.ObjectID, Author: h.Author,
-					Engagement: map[string]float64{},
+					Engagement: map[string]float64{}, Evidence: EvidenceDirectPost,
 				}
 
 				if h.CreatedAtI > 0 {
@@ -277,6 +277,7 @@ func gitHubBackend(e Endpoints, client *http.Client) Backend {
 				items = append(items, Item{
 					NativeID: strconv.FormatInt(it.ID, 10), URL: it.HTMLURL, Title: it.Title, Text: it.Body,
 					Author: it.User.Login, Container: repo, PublishedAt: parseDate(it.CreatedAt),
+					Evidence: EvidenceDirectPost,
 					Engagement: map[string]float64{
 						"reactions": float64(it.Reactions.TotalCount), "comments": float64(it.Comments),
 					},
@@ -437,7 +438,7 @@ func arxivBackend(e Endpoints, client *http.Client) Backend {
 
 				items = append(items, Item{
 					NativeID: strings.TrimSpace(en.ID), URL: link, Title: title, Text: en.Summary, Author: author,
-					PublishedAt: published,
+					PublishedAt: published, Evidence: EvidenceDirectPost,
 				})
 			}
 
@@ -505,7 +506,7 @@ func techmemeBackend(e Endpoints, client *http.Client) Backend {
 					link := html.UnescapeString(m[1])
 					it := Item{
 						NativeID: NormalizeURL(link), URL: link, Title: headline, Container: hostOf(link),
-						Text: strings.Trim(stripHTML(m[3]), "  —-"),
+						Text: strings.Trim(stripHTML(m[3]), "  —-"), Evidence: EvidenceSearchCard,
 					}
 
 					if at, err := time.Parse("Jan 2, 2006, 3:04 PM", strings.TrimSpace(stripHTML(s[2]))); err == nil {
@@ -607,7 +608,7 @@ func devToBackend(e Endpoints, client *http.Client) Backend {
 
 				items = append(items, Item{
 					NativeID: strconv.FormatInt(a.ID, 10), URL: a.URL, Title: a.Title, Text: a.Description,
-					Author: author, PublishedAt: parseDate(a.PublishedAt),
+					Author: author, PublishedAt: parseDate(a.PublishedAt), Evidence: EvidenceSearchCard,
 					Engagement: map[string]float64{"reactions": float64(reactions), "comments": float64(a.Comments)},
 				})
 			}
@@ -673,7 +674,7 @@ func blueskyBackend(e Endpoints, client *http.Client) Backend {
 
 				items = append(items, Item{
 					NativeID: p.URI, URL: "https://bsky.app/profile/" + p.Author.Handle + "/post/" + rkey,
-					Author: p.Author.Handle, Text: p.Record.Text, PublishedAt: published,
+					Author: p.Author.Handle, Text: p.Record.Text, PublishedAt: published, Evidence: EvidenceDirectPost,
 					Engagement: map[string]float64{
 						"likes": p.Likes, "reposts": p.Reposts, "replies": p.Replies, "quotes": p.Quotes,
 					},

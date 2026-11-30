@@ -181,7 +181,7 @@ func siteSearchBackend(site string, post func(*url.URL, time.Time) (Item, bool))
 					continue
 				}
 
-				it.Title, it.Text = w.Title, w.Snippet
+				it.Title, it.Text, it.Evidence = w.Title, w.Snippet, EvidenceSearchCard
 				res.Items = append(res.Items, it)
 			}
 

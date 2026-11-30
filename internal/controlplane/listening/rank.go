@@ -275,7 +275,8 @@ func rank(plan Plan, streams []stream, to time.Time) []Item {
 
 			rrf, rel, fresh, eng := c.item.rrf, max(c.item.relevance, it.relevance), max(c.item.freshness, it.freshness),
 				c.item.EngagementScore
-			c.item = merge(c.item, it)
+			// The same address or native id: the same post (issue #1610).
+			c.item = merge(c.item, it, true)
 			c.item.rrf, c.item.relevance, c.item.freshness = rrf, rel, fresh
 
 			if eng == nil || it.EngagementScore != nil && *it.EngagementScore > *eng {

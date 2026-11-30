@@ -266,7 +266,7 @@ func (a *douyinAweme) item() (Item, bool) {
 
 	return Item{
 		NativeID: string(a.AwemeID), URL: douyinURL + "/video/" + string(a.AwemeID), Text: strings.TrimSpace(a.Desc),
-		Author: a.Author.Nickname, PublishedAt: unixTime(float64(a.CreateTime)), Direct: true,
+		Author: a.Author.Nickname, PublishedAt: unixTime(float64(a.CreateTime)), Evidence: EvidenceDirectPost,
 		Engagement: map[string]float64{
 			"views": float64(a.Statistics.Play), "likes": float64(a.Statistics.Digg),
 			"comments": float64(a.Statistics.Comments), "shares": float64(a.Statistics.Shares),

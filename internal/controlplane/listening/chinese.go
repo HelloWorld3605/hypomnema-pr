@@ -260,6 +260,7 @@ func toutiaoItem(d map[string]any) (Item, bool) {
 	it := Item{
 		NativeID: cmpOr(id, NormalizeURL(link)), URL: link, Title: title, Text: stripHTML(text),
 		Author: cmpOr(str(d["source"]), str(d["media_name"])), Engagement: map[string]float64{},
+		Evidence: EvidenceSearchCard,
 	}
 
 	for _, key := range []string{"publish_time", "display_time", "behot_time", "create_time"} {
@@ -329,7 +330,10 @@ func toutiaoHot(ctx context.Context, client *http.Client, r Request, host, base 
 			link, _, _ = strings.Cut(link, "?")
 		}
 
-		it := Item{NativeID: cmpOr(entry.Cluster, NormalizeURL(link)), URL: link, Title: entry.Title, Text: entry.Abstract}
+		it := Item{
+			NativeID: cmpOr(entry.Cluster, NormalizeURL(link)), URL: link, Title: entry.Title, Text: entry.Abstract,
+			Evidence: EvidenceSearchCard,
+		}
 		if v, ok := number(entry.HotValue); ok {
 			it.Engagement = map[string]float64{"hot_value": v}
 		}
@@ -679,7 +683,7 @@ func biliItem(v map[string]any) (Item, bool) {
 
 	it := Item{
 		NativeID: cmpOr(bvid, NormalizeURL(link)), URL: link, Title: stripHTML(str(v["title"])), Text: text,
-		Author: str(v["author"]), Engagement: map[string]float64{},
+		Author: str(v["author"]), Engagement: map[string]float64{}, Evidence: EvidenceSearchCard,
 	}
 
 	if sec, ok := number(v["pubdate"]); ok && sec > 0 {

@@ -495,7 +495,7 @@ func vetcItems() []listening.Item {
 	var out []listening.Item
 	for i, s := range vetcStories {
 		it := authored(s.id, s.title, s.author, i+1)
-		it.Direct = true // as a source's own record, a Reddit post, is
+		it.Evidence = listening.EvidenceDirectPost // as a source's own record, a Reddit post, is
 		out = append(out, it)
 	}
 
@@ -729,7 +729,7 @@ func TestTheFullReadKeepsOnlyQuotesFoundInThePost(t *testing.T) {
 	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC trừ tiền hai lần ở trạm Long Thành", "u/an", 1)
 	thread.Text = "Qua trạm Long Thành bị trừ 2 lần, mất 2 lần phí."
-	thread.Direct = true // the source's own record: its post is read as the source gave it
+	thread.Evidence = listening.EvidenceDirectPost // the source's own record: its post is read as the source gave it
 	page := authored("https://example.com/vetc", "VETC thu phí gấp đôi", "", 2)
 	page.URL = "https://example.com/vetc"
 

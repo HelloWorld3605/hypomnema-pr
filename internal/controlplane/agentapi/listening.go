@@ -65,7 +65,11 @@ func listeningTool(sources []string) agenttool.BrowserTool {
 			"(founding, leadership, specialized, new-geo). It answers JSON, no prose: " +
 			"`items` (the best of the pool, best first, each with its cluster; `provenance` llm when a model scored " +
 			"its relevance, with its `reason`, fallback when the code did; `fit` core, supporting or counter in its " +
-			"cluster; `direct` when read from the post itself, not a search card; `quotes`, verbatim and checked " +
+			"cluster; `evidence`, where its text was read: direct_post (the post, comment, review or job posting " +
+			"itself, or a page read in full), archive_record (Arctic Shift's copy of a Reddit post), verified (a " +
+			"post Muse named whose link passed the checks its `check` names) or search_card (only a search " +
+			"result's title, excerpt or snippet); a label never says the text is complete or true, and a " +
+			"search_card is a lead: never present it as a post that was read; `quotes`, verbatim and checked " +
 			"against the post read in full, and `claims` beside them; its date taken from its own page when read), " +
 			"`clusters` (items telling one story, tagged single-source or thin-evidence when the evidence is weak; a " +
 			"model-reviewed cluster carries its `audit`, and a failed one cannot back a finding alone), `coverage`, " +
