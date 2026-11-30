@@ -159,8 +159,9 @@ func (o Options) turns(ctx context.Context, within time.Duration) (Turns, error)
 	return t, nil
 }
 
-// begin has the control plane mark the update (PathUpdate). It answers once no pi start is under way, which takes
-// at most as long as pi takes to start.
+// begin has the control plane mark the update (PathUpdate). It answers once no pi is being installed, a moment: a pi
+// start under way no longer holds it up, and one that the update overlaps is stopped before it is given anything
+// (issue #1520, coordinator.BeginUpdate).
 func (o Options) begin(ctx context.Context, b Begin) error {
 	body, err := json.Marshal(b)
 	if err != nil {

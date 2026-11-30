@@ -35,6 +35,12 @@ const (
 	commandTimeout = 30 * time.Second
 	// stopTimeout is how long pi has to exit after its stdin closes.
 	stopTimeout = 30 * time.Second
+	// maxDeliveries is how many chats a pass delivers to at once (issue #1520), each chat one delivery at a time, as
+	// OpenClaw's session lane runs 1 (src/process/command-queue.state.ts). 4, below OpenClaw's floor of 8 for its
+	// shared main lane (src/config/agent-limits.ts MIN_AGENT_MAX_CONCURRENT), by the owner's decision on PR #1541
+	// (2026-11-30): zm often has little CPU left, and set_auto_retry's 30 s cover the launcher's commands too, so
+	// fewer launchers and pis start at once. It bounds the starts in progress, not the pis that run.
+	maxDeliveries = 4
 )
 
 // Config says how to start pi for a chat.
@@ -92,9 +98,20 @@ type Supervisor struct {
 	svc *orchestration.Service
 	cfg Config
 
-	mu       sync.Mutex
-	procs    map[string]*proc
-	watchers map[string]map[watcher]struct{}
+	mu    sync.Mutex
+	procs map[string]*proc
+	// starting are the starts in progress, by chat (issue #1520): a chat is claimed here under mu, its pi is started
+	// outside it, and installed in procs under mu again (procFor).
+	starting map[string]*pendingStart
+	// gen is bumped when an update begins and when every pi is stopped: a start claimed before is not installed.
+	gen uint64
+	// delivering are the chats whose delivery runs or waits for a slot, and missed those a pass skipped meanwhile
+	// (pass); slots holds a place for each delivery that runs, at most maxDeliveries.
+	delivering map[string]bool
+	missed     map[string]bool
+	slots      chan struct{}
+	deliveries sync.WaitGroup
+	watchers   map[string]map[watcher]struct{}
 	// recalls are the recalls of the turns pi has not read yet, by chat (recall.go).
 	recalls map[string]turnRecall
 	kick    chan struct{}
@@ -118,8 +135,9 @@ func New(svc *orchestration.Service, cfg Config) *Supervisor {
 	}
 
 	s := &Supervisor{
-		svc: svc, cfg: cfg, procs: map[string]*proc{}, watchers: map[string]map[watcher]struct{}{},
-		recalls: map[string]turnRecall{}, kick: make(chan struct{}, 1),
+		svc: svc, cfg: cfg, procs: map[string]*proc{}, starting: map[string]*pendingStart{},
+		watchers: map[string]map[watcher]struct{}{}, recalls: map[string]turnRecall{}, kick: make(chan struct{}, 1),
+		delivering: map[string]bool{}, missed: map[string]bool{}, slots: make(chan struct{}, maxDeliveries),
 	}
 	if len(cfg.Background) > 0 {
 		s.bg.run = backgroundLauncher(cfg.Background)
@@ -131,13 +149,17 @@ func New(svc *orchestration.Service, cfg Config) *Supervisor {
 // updating says an update runs, during which no pi starts and no new turn begins.
 func (s *Supervisor) updating() bool { return s.cfg.Updating != nil && s.cfg.Updating() }
 
-// BeginUpdate runs mark, which names the update in its marker (selfupdate), under the lock every pi start holds from
-// its last look for an update until pi has its token (issue #716): a start that looked before the update began
-// finishes first, and every start after it sees the marker. So no pi starts once the update has begun. Once it has,
+// BeginUpdate runs mark, which names the update in its marker (selfupdate), under the lock a pi start is claimed and
+// installed under (issue #716, #1520): a start claimed after it is refused, and one in progress, which may already
+// have its key and token, is stopped at its install before it is given anything, and both end (procFor). The
+// update does not wait for a start, as it did until #1520: a start runs outside the lock. Once the update has begun,
 // every running turn is cut, before the update waits for the turns (issue #1162, cutturns.go).
 func (s *Supervisor) BeginUpdate(mark func() error) error {
 	s.mu.Lock()
 	err := mark()
+	if err == nil {
+		s.gen++
+	}
 	s.mu.Unlock()
 
 	if err != nil {
@@ -165,7 +187,8 @@ func (s *Supervisor) Working(chatID string) bool {
 	return p != nil && p.isWorking()
 }
 
-// WorkingChats lists the chats whose pi works on a turn, sorted, for `hypomnema update` to wait for (issue #716).
+// WorkingChats lists the chats whose pi works on a turn or starts, sorted, for `hypomnema update` to wait for (issue
+// #716): a start in progress ends at its install once the update has begun (procFor).
 func (s *Supervisor) WorkingChats() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,6 +197,12 @@ func (s *Supervisor) WorkingChats() []string {
 
 	for id, p := range s.procs {
 		if p.isWorking() {
+			out = append(out, id)
+		}
+	}
+
+	for id := range s.starting {
+		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
@@ -196,30 +225,43 @@ func (s *Supervisor) Idle(chatID string) bool {
 
 // Stop ends the chat's pi, if one runs, and waits for it to exit (issue #484): the chat was deleted, and its files
 // go next, as t3code detaches a deleted thread's provider session before its files are cleaned up. pi's gateway key
-// and token end as it exits. A pi that works is asked to stop by its stdin closing, and killed after stopTimeout.
+// and token end as it exits. A pi that works is asked to stop by its stdin closing, and killed after stopTimeout. A pi
+// that starts is stopped at its install, before it is given anything, and Stop waits for that too (issue #1520).
 func (s *Supervisor) Stop(chatID string) {
 	s.mu.Lock()
 	p := s.procs[chatID]
 	delete(s.procs, chatID)
+
+	pending := s.starting[chatID]
+	if pending != nil {
+		pending.stopped = true
+	}
 	s.mu.Unlock()
 
 	if p != nil {
 		p.stop()
 	}
+
+	if pending != nil {
+		<-pending.done
+	}
 }
 
-// Key returns the model gateway's key of the chat's running pi. No pi, or
-// one that has ended, has none.
+// Key returns the model gateway's key of the chat's running pi, or of the pi that starts once its key is made (issue
+// #1520): pi may ask for it (`hypomnema model-key`) before its start is over. No pi, or one that has ended, has none.
 func (s *Supervisor) Key(chatID string) (string, bool) {
 	s.mu.Lock()
 	p := s.procs[chatID]
+
+	var key gatewayKey
+	if pending := s.starting[chatID]; pending != nil {
+		key = pending.key
+	}
 	s.mu.Unlock()
 
-	if p == nil || p.exited() {
-		return "", false
+	if p != nil && !p.exited() {
+		key = p.gatewayKey()
 	}
-
-	key := p.gatewayKey()
 
 	return key.secret, key.secret != ""
 }
@@ -240,6 +282,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.continueCutTurns(ctx)
 
 	defer t.Stop()
+	defer s.deliveries.Wait()
 	defer s.stopAll(ctx)
 
 	for {
@@ -255,8 +298,9 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}
 }
 
-// pass wakes chats for new events, delivers what is waiting, and stops pi
-// processes idle for too long.
+// pass wakes chats for new events, delivers what is waiting, and stops pi processes idle for too long. Each chat is
+// delivered to in its own goroutine (deliverAsync), so a pi that starts slowly holds up neither the other chats nor
+// the rest of the pass (issue #1520).
 func (s *Supervisor) pass(ctx context.Context) {
 	if _, err := s.svc.WakeChats(ctx); err != nil && ctx.Err() == nil {
 		s.cfg.Logger.ErrorContext(ctx, "waking chats failed", slog.String("event", "coordinator.wake_failed"),
@@ -284,14 +328,56 @@ func (s *Supervisor) pass(ctx context.Context) {
 	}
 
 	for _, id := range chats {
-		if err := s.deliver(ctx, id); err != nil && ctx.Err() == nil {
-			s.cfg.Logger.ErrorContext(ctx, "delivering to pi failed", slog.String("event", "coordinator.deliver_failed"),
-				slog.String("chat_id", id), slog.Any("error", err))
-		}
+		s.deliverAsync(ctx, id)
 	}
 
 	s.observeBackground(ctx)
 	s.reapIdle()
+}
+
+// deliverAsync delivers to the chat in a goroutine of its own, as OpenClaw runs each session's work in a lane of its
+// own whose concurrency is 1, under the shared main lane's limit (docs/concepts/queue.md, command-queue.state.ts,
+// config/agent-limits.ts): one delivery a chat at a time, and at most maxDeliveries at once, the next waiting for a
+// free slot rather than being refused (command-queue.ts drainLane). A chat whose delivery runs is skipped; when that
+// delivery ends, the next pass is kicked for it.
+func (s *Supervisor) deliverAsync(ctx context.Context, chatID string) {
+	s.mu.Lock()
+	if s.delivering[chatID] {
+		s.missed[chatID] = true
+		s.mu.Unlock()
+
+		return
+	}
+
+	s.delivering[chatID] = true
+	s.mu.Unlock()
+
+	s.deliveries.Go(func() {
+		defer func() {
+			s.mu.Lock()
+			again := s.missed[chatID]
+			delete(s.delivering, chatID)
+			delete(s.missed, chatID)
+			s.mu.Unlock()
+
+			if again {
+				s.settled()
+			}
+		}()
+
+		select {
+		case s.slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+
+		defer func() { <-s.slots }()
+
+		if err := s.deliver(ctx, chatID); err != nil && ctx.Err() == nil {
+			s.cfg.Logger.ErrorContext(ctx, "delivering to pi failed", slog.String("event", "coordinator.deliver_failed"),
+				slog.String("chat_id", chatID), slog.Any("error", err))
+		}
+	})
 }
 
 // deliver gives pi what the chat has for it and marks it delivered once pi has it. While pi works, only the owner
@@ -521,19 +607,78 @@ func ownerText(m orchestration.ChatMessage) string {
 	return b.String()
 }
 
-// procFor returns the chat's running pi, starting one if needed.
+// pendingStart is a pi start in progress for a chat (issue #1520), as Hermes puts a sentinel in its running agents
+// before any await (gateway/run.py _AGENT_PENDING_SENTINEL): a second caller finds it and waits for its result.
+type pendingStart struct {
+	// gen is the Supervisor's generation when the start was claimed.
+	gen uint64
+	// key is the pi's gateway key once made, for Key.
+	key gatewayKey
+	// stopped says Stop ended the chat's pi meanwhile.
+	stopped bool
+	// done closes once the start is over, installed or not; p and err are its result.
+	done chan struct{}
+	p    *proc
+	err  error
+}
+
+// errStartStopped is the result of a start that a stop of the chat or of every pi overlapped.
+var errStartStopped = fmt.Errorf("%w: the chat's pi was stopped while it started", orchestration.ErrConflict)
+
+// procFor returns the chat's running pi, starting one if needed (issue #1520). Under s.mu the chat is claimed by a
+// pending start, unless an update runs; outside it the key and the token are made and pi is started, which takes
+// as long as the launcher and set_auto_retry; under s.mu again it is installed, unless an update began, every pi
+// was stopped or the chat's pi was stopped meanwhile: then it is stopped before it is given anything and its key
+// and token end, outside the lock. So a slow start holds up only its own chat, as Coder's MCP manager classifies
+// under its lock, connects outside it and installs under it again, closing what it connected if it closed meanwhile
+// (agent/x/agentmcp/manager.go doReload, installServers). A second caller for the chat waits for the start, bounded
+// by its own context, as Coder's reload callers share one reload (Reload, startReloadIfNeeded).
 func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	if p := s.procs[chatID]; p != nil && !p.exited() {
+		s.mu.Unlock()
+
 		return p, nil
 	}
 
+	if pending := s.starting[chatID]; pending != nil {
+		s.mu.Unlock()
+
+		select {
+		case <-pending.done:
+			return pending.p, pending.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
 	if s.updating() {
+		s.mu.Unlock()
+
 		return nil, errUpdating
 	}
 
+	pending := &pendingStart{gen: s.gen, done: make(chan struct{})}
+	s.starting[chatID] = pending
+	s.mu.Unlock()
+
+	pending.p, pending.err = s.startPending(ctx, chatID, pending)
+
+	// A start that was not installed stays claimed until its pi has exited and its key and token have ended, so
+	// that Stop, which waits for a claimed start, returns only then (review of PR #1541, P2-1).
+	if pending.err != nil {
+		s.unclaim(chatID, pending)
+	}
+
+	close(pending.done)
+
+	return pending.p, pending.err
+}
+
+// startPending starts the chat's pi for its pending start and installs it (procFor). Only the install takes the
+// claim out; procFor takes it out of a start that failed or was dropped, once its pi has exited and both ended.
+func (s *Supervisor) startPending(ctx context.Context, chatID string, pending *pendingStart) (*proc, error) {
 	args, bot, model, err := s.botArgs(ctx, chatID)
 	if err != nil {
 		return nil, err
@@ -546,6 +691,10 @@ func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) 
 		if err != nil {
 			return nil, fmt.Errorf("making the gateway key of chat %s: %w", chatID, err)
 		}
+
+		s.mu.Lock()
+		pending.key = key
+		s.mu.Unlock()
 	}
 
 	if s.cfg.Tokens != nil {
@@ -557,15 +706,6 @@ func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) 
 		}
 	}
 
-	// An update that began while the key and the token were made is seen here, before pi starts (issue #716). From
-	// this look until pi has its token s.mu is held, which BeginUpdate takes to name the update: it cannot begin in
-	// between.
-	if s.updating() {
-		s.revoke(ctx, chatID, key)
-
-		return nil, errUpdating
-	}
-
 	p, err := start(ctx, s, chatID, args, key)
 	if err != nil {
 		s.revoke(ctx, chatID, key)
@@ -573,18 +713,53 @@ func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) 
 		return nil, fmt.Errorf("starting pi for chat %s: %w", chatID, err)
 	}
 
-	// One that did not begin through BeginUpdate (a control plane whose control socket did not answer the update,
-	// which then names itself) and began while pi started: the pi is stopped before it is given anything.
-	if s.updating() {
-		p.stop()
+	p.model = model
 
-		return nil, errUpdating
+	// The install looks for an update under s.mu, which BeginUpdate takes to name it (issue #716): one that began
+	// meanwhile, through BeginUpdate or not (a control plane whose control socket did not answer the update, which
+	// then names itself), is seen here, and the pi is given nothing.
+	s.mu.Lock()
+	updating := s.updating()
+	live := !updating && !pending.stopped && pending.gen == s.gen && !s.stopping.Load()
+
+	// Logged before the lock is let go: an update that begins next finds the pi started (issue #716).
+	if live {
+		s.unclaimLocked(chatID, pending)
+		s.procs[chatID] = p
+		s.cfg.Logger.InfoContext(ctx, "pi started", slog.String("event", "coordinator.started"),
+			slog.String("chat_id", chatID), slog.Int("pid", p.cmd.Process.Pid))
+	}
+	s.mu.Unlock()
+
+	if !live {
+		s.cfg.Logger.InfoContext(ctx, "pi stopped before it was given anything",
+			slog.String("event", "coordinator.start_dropped"), slog.String("chat_id", chatID),
+			slog.Int("pid", p.cmd.Process.Pid), slog.Bool("updating", updating))
+
+		p.stop()
+		s.revoke(ctx, chatID, key)
+
+		if updating {
+			return nil, errUpdating
+		}
+
+		return nil, errStartStopped
 	}
 
-	p.model = model
-	s.procs[chatID] = p
-
 	return p, nil
+}
+
+// unclaim ends the chat's pending start, if it is still this one.
+func (s *Supervisor) unclaim(chatID string, pending *pendingStart) {
+	s.mu.Lock()
+	s.unclaimLocked(chatID, pending)
+	s.mu.Unlock()
+}
+
+func (s *Supervisor) unclaimLocked(chatID string, pending *pendingStart) {
+	if s.starting[chatID] == pending {
+		delete(s.starting, chatID)
+	}
 }
 
 // botArgs are the launcher's flags for the chat's Bot: its id, by which the
@@ -682,19 +857,30 @@ func (s *Supervisor) reapIdle() {
 }
 
 // stopAll stops every pi, once Run's context ended: the turns that run are cut first, before the wait for pi to
-// exit (issue #1162).
+// exit (issue #1162). A pi that starts is stopped at its install, and waited for too (issue #1520), as Hermes's
+// shutdown takes its cached agents out under the lock and cleans them up outside it (gateway/run_shutdown.py).
 func (s *Supervisor) stopAll(ctx context.Context) {
 	s.stopping.Store(true)
 	s.cutTurns(ctx)
 
 	s.mu.Lock()
+	s.gen++
 	procs := s.procs
 	s.procs = map[string]*proc{}
+
+	pending := make([]*pendingStart, 0, len(s.starting))
+	for _, ps := range s.starting {
+		pending = append(pending, ps)
+	}
 	s.mu.Unlock()
 
 	var wg sync.WaitGroup
 	for _, p := range procs {
 		wg.Go(p.stop)
+	}
+
+	for _, ps := range pending {
+		<-ps.done
 	}
 
 	wg.Wait()

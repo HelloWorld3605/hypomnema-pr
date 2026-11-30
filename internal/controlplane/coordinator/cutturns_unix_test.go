@@ -20,10 +20,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 )
 
-// Scenario (review round 3 of #725, finding 2): a pi start has looked for an update for the last time, and finds
-// none; right then the update begins. It begins through BeginUpdate, which waits for the start: the pi that started
-// started before the update began, and once it has begun no pi starts.
-func TestTheUpdateBeginsOnlyAfterAStartThatLookedBeforeIt(t *testing.T) {
+// Scenario (review round 3 of #725, finding 2; since #1520 the look is the install's): a pi start's install has
+// looked for an update, and finds none; right then the update begins. It begins through BeginUpdate, which waits for
+// the install under the same lock: the pi that was installed started before the update began, and once it has begun
+// no pi starts.
+func TestTheUpdateBeginsOnlyAfterAnInstallThatLookedBeforeIt(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
