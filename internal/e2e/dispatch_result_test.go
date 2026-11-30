@@ -251,6 +251,44 @@ func TestAFinishDuringACancelEndsTheTaskCanceled(t *testing.T) {
 	assert.Equal(t, orchestration.TaskCanceled, w.status(task.ID))
 }
 
+// Scenario: issue #1498 (#1464's finding 3). The node restarts after it queued a reattach and before the reattach
+// was answered; its next hello is told to reattach again. The node sends the reattach it queued, not a second one,
+// so the worker it adopts keeps running at the new epoch, and its finish is saved.
+func TestAReattachQueuedBeforeARestartIsNotSentTwice(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	h, task := w.lapsed()
+	w.queueReattach(h, "rep_reattach_1")
+
+	second := newFakeRunner()
+	w.startNode(second, w.token)
+	adopted := second.worker(t)
+
+	view := w.nodeDB()
+	require.Eventually(t, func() bool {
+		held, err := view.Get(t.Context(), h.ID)
+		require.NoError(t, err)
+
+		return held.Epoch == 2 && held.State == statedb.StateAccepted
+	}, wait, 5*time.Millisecond, "the node holds the Dispatch at the reattach's epoch")
+
+	d := w.dispatch(h.ID)
+	assert.Equal(t, orchestration.DispatchRunning, d.Status, "reattached")
+	assert.Equal(t, 2, d.Epoch)
+
+	pending, err := view.Pending(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, pending, "no second reattach is queued")
+	assert.Equal(t, []string{h.ID}, second.snapshot().adopted)
+	assert.Empty(t, second.snapshot().released, "the running worker is never released")
+
+	require.NoError(t, adopted.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskSucceeded)
+	require.NotNil(t, w.dispatch(h.ID).Result)
+	assert.Equal(t, success().Summary, w.dispatch(h.ID).Result.Summary, "the worker's result is saved")
+}
+
 func mustMarshal(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 

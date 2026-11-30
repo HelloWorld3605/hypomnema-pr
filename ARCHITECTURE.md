@@ -412,7 +412,8 @@ sequenceDiagram
   `machine_daemon_runtime_store.go:218-233`). A node whose lease heartbeat is refused ends its session and says
   hello again, as Omnara's daemon registers again when its heartbeat is refused (`machinedaemon/client.go:147-170`):
   the hello renews the lease, or offers the reattach once the Dispatch was marked unknown; it sends no heartbeat for
-  a Dispatch whose reattach is still queued. Nothing else ends an unknown Dispatch: no timer
+  a Dispatch whose reattach is still queued, and queues no second reattach while one is (issue #1498: a node that
+  restarted before its reattach was answered would have its second refused and release the worker the first kept). Nothing else ends an unknown Dispatch: no timer
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
   is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
