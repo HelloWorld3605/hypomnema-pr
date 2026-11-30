@@ -258,8 +258,20 @@ func checkWebPageHost(host string) error {
 	return nil
 }
 
+// webNoReader are the statuses of a page's final direct answer that the web source never sends to Jina Reader: a
+// sign-in (401), a refusal (403) and a rate limit (429), which #1537's limits say no fallback may get around (owner,
+// 2026-11-30, issue #1573; closest references: radar's stop on a captcha, rate limit or login, and Agent-Reach's final
+// RATE_LIMITED). A 5xx, and a page with nothing readable, still go to Jina, as the agents' web_fetch does (#667).
+var webNoReader = []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests}
+
+// webPageRules are the web source's own rules for Fetch, carried through the metered fetch.
+var webPageRules = websearch.PageRules{Host: checkWebPageHost, NoReader: webNoReader}
+
 // readWebPage reads a web item's page one page at a time per site, webGap apart, with the date its metadata gives.
-// A reference-only host is skipped before pacing, and the same check travels through the metered fetch for redirects.
+// A reference-only host is skipped before pacing, and the same check travels through the metered fetch for redirects
+// (webPageRules). A page that answers a status of webNoReader is not read: the item stays the search's card, and the
+// note gives the code HTTPFailure gives the status. That code is the page's, not the source's: a 401 changes no
+// account and asks no one to sign in, and nothing rests, since a full read's failure is only its note (read.go).
 func readWebPage(ctx context.Context, r Request, it Item) (Document, error) {
 	if target, err := url.Parse(strings.TrimSpace(it.URL)); err == nil {
 		if err := checkWebPageHost(target.Hostname()); err != nil {
@@ -280,7 +292,13 @@ func readWebPage(ctx context.Context, r Request, it Item) (Document, error) {
 		defer done()
 	}
 
-	page, err := r.Fetch(websearch.WithPageCheck(ctx, checkWebPageHost), it.URL)
+	page, err := r.Fetch(websearch.WithPageRules(ctx, webPageRules), it.URL)
+
+	var answered *websearch.StatusError
+	if errors.As(err, &answered) && slices.Contains(webNoReader, answered.Status) {
+		return Document{}, Fail(HTTPFailure(answered.Status, nil, time.Time{}).Code, "%s", err.Error())
+	}
+
 	if err != nil {
 		return Document{}, Fail(CodeBroken, "%s", err.Error())
 	}

@@ -5190,7 +5190,11 @@ calls, and each call is recorded on a gateway key.
   `Markdown Content:` unless Jina's own fetch failed, found under 100 characters, or copied a bot check: omp's
   fallback and its `BLOCK_PAGE_PHRASES`). A page whose server answers outside 2xx, such as a bot wall's 403, is read
   by Jina too, which fetches it from its own servers (issue #667; OpenClaw asks its fetch provider on `!res.ok`); a
-  404 or 410 fails without asking it (inferred), and an address the check refuses never reaches it. A page is read
+  404 or 410 fails without asking it (inferred), and an address the check refuses never reaches it. A caller may set
+  its own `websearch.PageRules` in the context, which carries them through the metered fetch: a host check for each
+  hop, and `NoReader`, the statuses whose page is never sent to Jina; such a page, and a 404 or 410, fail as a
+  `websearch.StatusError` (`ErrUnreadable` with the status). Only social listening's web source sets them; the
+  agents' `web_fetch` sets none (issues #1540, #1573). A page is read
   up to 750,000 bytes and its content cut at 20,000 characters, either marked `truncated`. A page's `Published` is
   the date its own metadata gives (Readability's JSON-LD `datePublished`, `article:published_time`, Dublin Core) or
   Jina's `Published Time:` line (Agent-Reach's reading), nil when it gives none (issue #1306).
@@ -5600,6 +5604,13 @@ writes no prose (last30days SKILL.md LAW 7).
     its URL stays out of Jina, and no site rest is set. Fetch calls that enter the metered path still record usage.
     The check is scoped to this web-source read. See [option A's research note](docs/research/2026-11-30-listening-web-page-reads.md)
     (issue #1540).
+  - The same full read never sends Jina a page whose final direct answer, after any redirect, is 401, 403 or 429
+    (`webNoReader`): the item stays a search card with its excerpt and link, not direct, and the read note gives
+    the code `HTTPFailure` gives the status (`need_login`, `refused`, `rate_limited`) and says Jina was not asked.
+    The code is the page's: it changes no account, tells no one to sign in, rests no site or source, adds no retry
+    and fails no search. A 5xx and a page with nothing readable still go to Jina; a 404, a 410 and a failed
+    connection do not, as in the web fetch. See the [research note](docs/research/2026-11-30-listening-refused-pages.md)
+    (owner, 2026-11-30; issue #1573).
   - A page a search named (a careers page, a role) is read through the web fetch's client
     (`websearch.PageClient`: public addresses only, each redirect followed by hand), as `hypomnema/1 (+…)`. A refusal
     or a rate limit rests that host's pages (`Retry-After` kept), so the next search sends nothing there.
