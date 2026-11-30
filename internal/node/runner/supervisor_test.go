@@ -395,6 +395,13 @@ func (r *reporter) AnswerReceived(_ context.Context, questionID string) error {
 	return nil
 }
 
+func (r *reporter) receivedIDs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return append([]string(nil), r.received...)
+}
+
 func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
 
 func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
@@ -831,7 +838,11 @@ func TestAControlPlaneThatKeepsDecisionsLetsTheWorkerAskThem(t *testing.T) {
 
 // Scenario: the worker asks the owner through its tool. The question is
 // reported, the control plane's id is recorded, the answer reaches the
-// waiting tool with the option's label, and it is acknowledged.
+// waiting tool with the option's label, and it is acknowledged. The control
+// plane's acknowledgement may land before the send returns, as the daemon's
+// session applies it apart from the relay (issue #1506), and the answer comes
+// again with each lease renewal until acknowledged, as the daemon's beat
+// passes it on.
 func TestAskIsRelayedAndAnswered(t *testing.T) {
 	t.Parallel()
 
@@ -841,7 +852,9 @@ func TestAskIsRelayedAndAnswered(t *testing.T) {
 	d := g.dispatch()
 	d.Offer.AgentKey = "the-dispatch's-key"
 
-	r := newReporter()
+	r := &ackedBeforeReturn{reporter: newReporter(), ack: func(reportID string) {
+		g.sup.Asked(d.ID, reportID, "q_1")
+	}}
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, r))
 
 	require.Eventually(t, func() bool { return r.asked() == 1 }, 20*time.Second, 20*time.Millisecond)
@@ -858,22 +871,41 @@ func TestAskIsRelayedAndAnswered(t *testing.T) {
 	assert.False(t, bridge.QuestionPartsEnabled(bridge.Dir(g.sup.dir("dsp_1"))),
 		"a control plane that does not say it keeps several decisions is asked one question (issue #1219)")
 
-	g.sup.Asked("dsp_1", "rep_q", "q_1")
-
 	second := 1
-	g.sup.Answer("dsp_1", nodeproto.Question{
-		ID: "q_1", Options: []nodeproto.Option{{Label: "goth"}, {Label: "hand-written"}},
-		Answer: &nodeproto.Answer{Option: &second, Text: "keep it small"},
-	})
+	require.Eventually(t, func() bool {
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_1", Options: []nodeproto.Option{{Label: "goth"}, {Label: "hand-written"}},
+			Answer: &nodeproto.Answer{Option: &second, Text: "keep it small"},
+		})
+
+		return len(r.receivedIDs()) > 0
+	}, 20*time.Second, 20*time.Millisecond,
+		"the answer reaches a question whose id was acknowledged before its send returned")
 	r.wait(t)
 
 	answer, err := os.ReadFile(filepath.Join(g.worktree, "answer.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "hand-written keep it small", string(answer))
-	assert.Equal(t, []string{"q_1"}, r.received)
+	assert.Equal(t, []string{"q_1"}, r.receivedIDs())
 	require.Len(t, r.finished, 1)
 	assert.Equal(t, "added the button", r.finished[0].Summary, "the outcome is the finish tool's report")
 	assert.Equal(t, 1, r.asked(), "a question is asked once")
+}
+
+// ackedBeforeReturn is a reporter whose question is acknowledged by the
+// control plane before Ask returns its report id.
+type ackedBeforeReturn struct {
+	*reporter
+	ack func(reportID string)
+}
+
+func (r *ackedBeforeReturn) Ask(ctx context.Context, a nodeproto.Ask) (string, error) {
+	reportID, err := r.reporter.Ask(ctx, a)
+	if err == nil {
+		r.ack(reportID)
+	}
+
+	return reportID, err
 }
 
 // Scenario: the daemon restarts while the worker works. A stop through the
