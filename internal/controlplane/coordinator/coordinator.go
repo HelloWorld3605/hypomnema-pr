@@ -35,10 +35,12 @@ const (
 	commandTimeout = 30 * time.Second
 	// stopTimeout is how long pi has to exit after its stdin closes.
 	stopTimeout = 30 * time.Second
-	// maxDeliveries is how many chats a pass delivers to at once (issue #1520), each chat one delivery at a time:
-	// OpenClaw's shared main lane runs at least 8 (src/config/agent-limits.ts MIN_AGENT_MAX_CONCURRENT) and a
-	// session lane 1 (src/process/command-queue.state.ts).
-	maxDeliveries = 8
+	// maxDeliveries is how many chats a pass delivers to at once (issue #1520), each chat one delivery at a time, as
+	// OpenClaw's session lane runs 1 (src/process/command-queue.state.ts). 4, below OpenClaw's floor of 8 for its
+	// shared main lane (src/config/agent-limits.ts MIN_AGENT_MAX_CONCURRENT), by the owner's decision on PR #1541
+	// (2026-11-30): zm often has little CPU left, and set_auto_retry's 30 s cover the launcher's commands too, so
+	// fewer launchers and pis start at once. It bounds the starts in progress, not the pis that run.
+	maxDeliveries = 4
 )
 
 // Config says how to start pi for a chat.
@@ -662,17 +664,23 @@ func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) 
 	s.mu.Unlock()
 
 	pending.p, pending.err = s.startPending(ctx, chatID, pending)
+
+	// A start that was not installed stays claimed until its pi has exited and its key and token have ended, so
+	// that Stop, which waits for a claimed start, returns only then (review of PR #1541, P2-1).
+	if pending.err != nil {
+		s.unclaim(chatID, pending)
+	}
+
 	close(pending.done)
 
 	return pending.p, pending.err
 }
 
-// startPending starts the chat's pi for its pending start and installs it (procFor).
+// startPending starts the chat's pi for its pending start and installs it (procFor). Only the install takes the
+// claim out; procFor takes it out of a start that failed or was dropped, once its pi has exited and both ended.
 func (s *Supervisor) startPending(ctx context.Context, chatID string, pending *pendingStart) (*proc, error) {
 	args, bot, model, err := s.botArgs(ctx, chatID)
 	if err != nil {
-		s.unclaim(chatID, pending)
-
 		return nil, err
 	}
 
@@ -681,8 +689,6 @@ func (s *Supervisor) startPending(ctx context.Context, chatID string, pending *p
 	if s.cfg.Keys != nil {
 		key.id, key.secret, err = s.cfg.Keys.AddChatKey(ctx, chatID, model.Model)
 		if err != nil {
-			s.unclaim(chatID, pending)
-
 			return nil, fmt.Errorf("making the gateway key of chat %s: %w", chatID, err)
 		}
 
@@ -694,7 +700,6 @@ func (s *Supervisor) startPending(ctx context.Context, chatID string, pending *p
 	if s.cfg.Tokens != nil {
 		key.token, err = s.cfg.Tokens.AddBotToken(ctx, chatID, bot)
 		if err != nil {
-			s.unclaim(chatID, pending)
 			s.revoke(ctx, chatID, key)
 
 			return nil, fmt.Errorf("making the token of chat %s's pi: %w", chatID, err)
@@ -703,7 +708,6 @@ func (s *Supervisor) startPending(ctx context.Context, chatID string, pending *p
 
 	p, err := start(ctx, s, chatID, args, key)
 	if err != nil {
-		s.unclaim(chatID, pending)
 		s.revoke(ctx, chatID, key)
 
 		return nil, fmt.Errorf("starting pi for chat %s: %w", chatID, err)
@@ -718,10 +722,9 @@ func (s *Supervisor) startPending(ctx context.Context, chatID string, pending *p
 	updating := s.updating()
 	live := !updating && !pending.stopped && pending.gen == s.gen && !s.stopping.Load()
 
-	s.unclaimLocked(chatID, pending)
-
 	// Logged before the lock is let go: an update that begins next finds the pi started (issue #716).
 	if live {
+		s.unclaimLocked(chatID, pending)
 		s.procs[chatID] = p
 		s.cfg.Logger.InfoContext(ctx, "pi started", slog.String("event", "coordinator.started"),
 			slog.String("chat_id", chatID), slog.Int("pid", p.cmd.Process.Pid))

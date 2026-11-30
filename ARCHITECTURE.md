@@ -182,11 +182,18 @@ of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is 
 given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
 `event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
 until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
-of its own, one at a time per chat and at most 8 chats at once (OpenClaw's session lanes of 1 under a `main` lane of
-at least 8, `src/process/command-queue.state.ts`, `src/config/agent-limits.ts`); a chat whose delivery runs is
-skipped and gets a pass when it ends, so a slow start holds up neither other chats nor the rest of the pass.
-Measured on a test machine with pi 1.5.2 and a fake provider: one start peaks at about 180 to 210 MiB RSS (pi about
-110, its `hypomnema mcp` about 56), 8 at once at about 1.36 GiB. Whether the control plane stops is read from `Run`'s context, not the one pi
+of its own, one at a time per chat (OpenClaw's session lanes of 1, `src/process/command-queue.state.ts`) and at most
+4 chats at once, the rest waiting for a free slot (owner, 2026-11-30, PR #1541: below OpenClaw's `main` lane floor of
+8, `src/config/agent-limits.ts`, since zm often has little CPU left and `set_auto_retry`'s 30 s cover the
+launcher's commands too). The limit bounds the deliveries in progress, not the pis that run, so it does not lower
+the memory of the pis once started; a delivery keeps its slot through its start and its prompt, and a chat whose
+delivery runs is skipped and gets a pass when it ends, so a slow start holds up neither other chats nor the rest of
+the pass, while fewer than 4 starts are slow at once.
+Measured on a test machine with pi 1.5.2 and a fake provider (2026-11-30, PR #1541): one start peaks at about 180 to
+210 MiB RSS (pi about 110, its `hypomnema mcp` about 56), 8 at once at about 1.33 GiB. The whole start, from the
+launcher's first command to pi's answer to `set_auto_retry`, which `commandTimeout`'s 30 s cover too, took a median
+of 15.1 s and at most 16.6 s for 4 at once on 4 cores saturated by 32 busy processes (14.8 s and 15.5 s one at a
+time), and 4.2 s and 4.9 s under a lighter load (2.7 s and 2.8 s one at a time). Whether the control plane stops is read from `Run`'s context, not the one pi
 reads with (a pi a compaction started reads with its own). An owner message may carry files (issue #343): each is kept on the
 message (`chat_messages.attachments`, a JSON array of name, path, size and type; migration 64) and must be a file of
 `attachments/<chat id>/` in the Bot's folder. pi gets the text and a line a file with that path, relative to the Bot's

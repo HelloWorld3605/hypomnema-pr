@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -181,8 +183,10 @@ func TestASlowStartHoldsUpNoOtherChatsRead(t *testing.T) {
 	waitFor(t, svc, slow.ID, orchestration.ChatCoordinator, "echo: hello")
 }
 
-// Scenario (#1520, the serial pass, measured on main: 3.03 s for a 3 s start): a message to another chat, written
-// while one chat's pi starts slowly, is answered before that start ends.
+// Scenario (#1520, the serial pass, measured on main: 3.03 s for a 3 s start): a message to another chat, whose pi
+// runs, written while one chat's pi starts slowly, is answered within 1.5 s, before that start ends. The other
+// chat's pi is started first, so that the bound holds the delivery alone, not a start of its own, which a build with
+// -race makes slow.
 func TestASlowStartDelaysNoOtherChatsReply(t *testing.T) {
 	t.Parallel()
 
@@ -197,6 +201,11 @@ func TestASlowStartDelaysNoOtherChatsReply(t *testing.T) {
 	require.NoError(t, err)
 
 	runHeld(t, svc, h, Config{})
+
+	_, err = svc.AddChatMessage(ctx, other.ID, orchestration.ChatOwner, "first")
+	require.NoError(t, err)
+	waitFor(t, svc, other.ID, orchestration.ChatCoordinator, "echo: first")
+
 	h.hold(t, slow.ID)
 
 	_, err = svc.AddChatMessage(ctx, slow.ID, orchestration.ChatOwner, "hello")
@@ -205,7 +214,15 @@ func TestASlowStartDelaysNoOtherChatsReply(t *testing.T) {
 
 	_, err = svc.AddChatMessage(ctx, other.ID, orchestration.ChatOwner, "hi")
 	require.NoError(t, err)
-	waitFor(t, svc, other.ID, orchestration.ChatCoordinator, "echo: hi")
+
+	// The bound of the approved design (#1520): under 1.5 s, where the serial pass waited for the whole start.
+	require.Eventually(t, func() bool {
+		msgs, err := svc.ListChatMessages(ctx, other.ID, 0, 0)
+
+		return err == nil && slices.ContainsFunc(msgs, func(m orchestration.ChatMessage) bool {
+			return m.Role == orchestration.ChatCoordinator && m.Text == "echo: hi"
+		})
+	}, 1500*time.Millisecond, 10*time.Millisecond, "the other chat's reply waited for the slow start")
 
 	h.release(slow.ID)
 	waitFor(t, svc, slow.ID, orchestration.ChatCoordinator, "echo: hello")
@@ -417,16 +434,20 @@ func TestStopWaitsForAPiAnUpdateDropped(t *testing.T) {
 
 	sup.Stop(chat.ID)
 
-	select {
-	case err := <-started:
-		require.ErrorIs(t, err, errUpdating)
-	default:
-		t.Fatal("Stop returned while the pi the update dropped was still being stopped")
-	}
-
+	// What Stop returned after: the pi's process is gone, its key and token have ended.
 	token := "hyp_bot_v1_1_" + chat.ID + "_" + orchestration.DefaultBotID
 	assert.True(t, keys.ended("gwk_1"), "its key ended before Stop returned")
 	assert.True(t, tokens.ended(token), "its token ended before Stop returned")
+
+	_, after, ok := strings.Cut(log.String(), "event=coordinator.start_dropped")
+	require.True(t, ok)
+	_, after, ok = strings.Cut(after, "pid=")
+	require.True(t, ok)
+	pid, err := strconv.Atoi(strings.Fields(after)[0])
+	require.NoError(t, err)
+	require.ErrorIs(t, syscall.Kill(pid, 0), syscall.ESRCH, "the pi had exited before Stop returned")
+
+	require.ErrorIs(t, <-started, errUpdating, "the pi is given to no caller")
 }
 
 // Scenario: pi asks for its gateway key (`hypomnema model-key`) while its start is in progress; it is answered with
@@ -471,7 +492,7 @@ func TestKeyAnswersDuringAStart(t *testing.T) {
 }
 
 // Scenario: more chats than the limit have something for pi while every start is slow: maxDeliveries of them start
-// at once, as OpenClaw's main lane runs at least 8 (config/agent-limits.ts), and the next waits for a free slot.
+// at once (4, the owner's decision on PR #1541), and the next waits for a free slot.
 func TestAtMostTheLimitOfChatsDeliverAtOnce(t *testing.T) {
 	t.Parallel()
 
