@@ -7261,7 +7261,9 @@ Node (`internal/node`):
     Supervisor only through a bridge directory beside the journal (`internal/node/bridge`), so a question survives a
     daemon restart; the shared browser's tools go to the control plane (see "A browser every agent shares").
     - `ask`: the Supervisor submits the question (also one asked just before the worker exited), records the control plane's id, writes the answer for the waiting
-      call, and acknowledges it. While it waits, the call sends `notifications/progress` every minute; tool calls may
+      call, and acknowledges it. The control plane's id is kept by report id (`bridge/acks/`) before it is matched,
+      and each relay pass marks a sent question from it, so an acknowledgement that lands before the send has
+      returned is not lost (issue #1506); the answer comes again with each lease renewal until acknowledged. While it waits, the call sends `notifications/progress` every minute; tool calls may
       last 24 h (`MCP_TOOL_TIMEOUT`). A canceled call withdraws the question.
     - `finish`: the final report, with summary, evidence and an optional Gate. It is the outcome once the worker
       exits.
