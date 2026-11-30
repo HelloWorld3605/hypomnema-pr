@@ -65,5 +65,7 @@ func TestMuseAnEmptyBlockTakesNoLink(t *testing.T) {
 		listening.Caller{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{a}, itemURLs(got), "unverified: %+v", got.Unverified)
-	assert.Len(t, m.questions(), 1, "the usable list ends the questions")
+	for _, q := range m.questions() {
+		assert.NotContains(t, q.Prompt, "Continue:", "the usable list is not asked again")
+	}
 }

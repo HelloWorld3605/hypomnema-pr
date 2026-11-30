@@ -814,8 +814,8 @@ var museLabels = map[string]string{
 // parseMuse reads Muse's answer into posts, and whether it said it found none. A block starts at a "post" label, or
 // at a label the block already has (grok_x._split_blocks keys a new record on its id, lib/grok_x.py:685-703); a line
 // after a quote that is no label goes on with the quote, until a blank line. Each post's link is the address its
-// link line writes, else the next link of the answer to a post of the platform, in order: the link line shows
-// only the link's label when Muse makes it a link ("Bài đăng", probe 2026-11-27).
+// link line writes, else the next link of the answer to a post of the platform that no post writes, in order: the
+// link line shows only the link's label when Muse makes it a link ("Bài đăng", probe 2026-11-27).
 func parseMuse(answer string, links []muse.Link, site museSite) ([]musePost, bool) {
 	var (
 		blocks  []map[string]string
@@ -860,10 +860,17 @@ func parseMuse(answer string, links []muse.Link, site museSite) ([]musePost, boo
 
 	posts := make([]musePost, 0, len(blocks))
 
+	// Every address a post prints is that post's: reserved before any post without one takes a fallback, which the
+	// page may list before it (CodeRabbit on PR #1325, issue #1351). A block with no quote, link or author is no post
+	// and takes none.
 	for _, b := range blocks {
 		p := musePost{
 			link: b["link"], author: b["author"], where: b["where"], date: b["date"],
 			quoteFrom: quoteFrom(b["quote_from"]), quote: unquote(b["quote"]), counts: map[string]float64{},
+		}
+
+		if p.quote == "" && p.link == "" && p.author == "" {
+			continue
 		}
 
 		for _, field := range []string{"likes", "comments", "shares"} {
@@ -877,16 +884,16 @@ func parseMuse(answer string, links []muse.Link, site museSite) ([]musePost, boo
 			if p.ok {
 				queue = slices.DeleteFunc(queue, func(u string) bool { return u == p.ref.url })
 			}
-		} else if len(queue) > 0 {
-			p.ref, p.ok = site.post(queue[0])
-			queue = queue[1:]
-		}
-
-		if p.quote == "" && p.link == "" && p.author == "" {
-			continue
 		}
 
 		posts = append(posts, p)
+	}
+
+	for i := range posts {
+		if len(queue) > 0 && urlPattern.FindString(posts[i].link) == "" {
+			posts[i].ref, posts[i].ok = site.post(queue[0])
+			queue = queue[1:]
+		}
 	}
 
 	// Only an answer that is exactly NO POSTS FOUND, as the template asks, is an empty one: a draft that names it, or
