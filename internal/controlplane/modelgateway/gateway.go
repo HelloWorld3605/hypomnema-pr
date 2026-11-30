@@ -650,9 +650,9 @@ func keyEndpointsJSON(endpoints []Endpoint) (sql.NullString, error) {
 	return sql.NullString{String: string(encoded), Valid: true}, nil
 }
 
-// AddDispatchKey makes the key a Dispatch's worker calls the gateway with,
-// good for one model, and returns its secret. A key made earlier for the
-// Dispatch stops working: an offer sent again carries a new one.
+// AddDispatchKey makes a key for the Dispatch's model and returns its secret.
+// Each resend gets a new key. Earlier keys stay live because the node keeps
+// the first offer it stored for the Dispatch (issue #1500).
 func (s *Service) AddDispatchKey(ctx context.Context, dispatchID, model string) (string, error) {
 	if dispatchID == "" || !modelNamePattern.MatchString(model) {
 		return "", fmt.Errorf("%w: a dispatch's key needs the dispatch and its model", ErrInvalid)
@@ -866,7 +866,7 @@ func (s *Service) DispatchesWithKeys(ctx context.Context) ([]string, error) {
 }
 
 // keyOwner is what a key was made for, when it is not the owner's own: one
-// Dispatch or one chat. Its earlier keys end as the new one is made.
+// Dispatch or one chat. Only chat keys are replaced on issuance.
 type keyOwner struct {
 	dispatchID string
 	chatID     string
@@ -921,15 +921,6 @@ func (s *Service) addKey(ctx context.Context, name string, models []string, owne
 
 		if err := keyParentLive(ctx, q, &owner); err != nil {
 			return err
-		}
-
-		if owner.dispatchID != "" {
-			if _, err := q.RevokeGatewayKeysOfDispatch(ctx, store.RevokeGatewayKeysOfDispatchParams{
-				Now: at(now), Reason: reasonOf(bearertoken.RevokedReplaced),
-				DispatchID: sql.NullString{String: owner.dispatchID, Valid: true},
-			}); err != nil {
-				return fmt.Errorf("revoking the earlier keys of dispatch %s: %w", owner.dispatchID, err)
-			}
 		}
 
 		if owner.chatID != "" {

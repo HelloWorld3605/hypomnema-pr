@@ -357,18 +357,17 @@ func TestADispatchHasAKeyOfItsOwn(t *testing.T) {
 	first, err := g.AddDispatchKey(ctx, "dsp_1", "gpt-sol")
 	require.NoError(t, err)
 
-	k, err := g.Authenticate(ctx, first)
-	require.NoError(t, err)
-	assert.Equal(t, "dsp_1", k.DispatchID)
-	assert.True(t, k.Allows("gpt-sol"))
-	assert.False(t, k.Allows("small"))
-
 	second, err := g.AddDispatchKey(ctx, "dsp_1", "gpt-sol")
 	require.NoError(t, err)
-	assert.NotEqual(t, first, second)
+	require.NotEqual(t, first, second, "each offer has its own key")
 
-	_, err = g.Authenticate(ctx, first)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized, "only the key of the last offer works")
+	for _, secret := range []string{first, second} {
+		k, err := g.Authenticate(ctx, secret)
+		require.NoError(t, err)
+		assert.Equal(t, "dsp_1", k.DispatchID)
+		assert.True(t, k.Allows("gpt-sol"))
+		assert.False(t, k.Allows("small"))
+	}
 
 	_, err = g.AddDispatchKey(ctx, "dsp_2", "small")
 	require.NoError(t, err)
@@ -380,8 +379,10 @@ func TestADispatchHasAKeyOfItsOwn(t *testing.T) {
 	require.NoError(t, g.RevokeDispatchKeys(ctx, "dsp_1"))
 	require.NoError(t, g.RevokeDispatchKeys(ctx, "dsp_1"), "revoking again is no error")
 
-	_, err = g.Authenticate(ctx, second)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	for _, secret := range []string{first, second} {
+		_, err = g.Authenticate(ctx, secret)
+		require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	}
 
 	with, err = g.DispatchesWithKeys(ctx)
 	require.NoError(t, err)

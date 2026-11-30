@@ -3,7 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -27,15 +27,31 @@ import (
 type gatewayRunner struct {
 	*fakeRunner
 	started chan statedb.Dispatch
+	running chan struct{}
 }
 
 func (r *gatewayRunner) Start(ctx context.Context, d statedb.Dispatch, w daemon.Reporter) error {
+	if err := r.fakeRunner.Start(ctx, d, w); err != nil {
+		return err
+	}
 	r.started <- d
+	close(r.running)
 
-	return r.fakeRunner.Start(ctx, d, w)
+	return nil
 }
 
 func TestWorkerCanUseItsFirstOfferKeyAfterReconnect(t *testing.T) {
+	t.Run("resend before accept", func(t *testing.T) {
+		testOfferReconnect(t, false)
+	})
+	t.Run("resend after worker starts", func(t *testing.T) {
+		testOfferReconnect(t, true)
+	})
+}
+
+func testOfferReconnect(t *testing.T, late bool) {
+	t.Helper()
+
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],`+
@@ -50,7 +66,13 @@ func TestWorkerCanUseItsFirstOfferKeyAfterReconnect(t *testing.T) {
 	gatewayURL := w.url
 
 	offers := make(chan nodeproto.Offer, 2)
+	runner := &gatewayRunner{
+		fakeRunner: newFakeRunner(), started: make(chan statedb.Dispatch, 1), running: make(chan struct{}),
+	}
 	proxy := &offerReconnectProxy{offers: offers}
+	if late {
+		proxy.holdUntil = runner.running
+	}
 	proxyServer := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == nodeproto.PathSocket {
 			proxy.socket(resp, req, "ws"+strings.TrimPrefix(gatewayURL, "http")+req.URL.Path)
@@ -61,9 +83,8 @@ func TestWorkerCanUseItsFirstOfferKeyAfterReconnect(t *testing.T) {
 	t.Cleanup(proxyServer.Close)
 	w.url = proxyServer.URL
 
-	runner := &gatewayRunner{fakeRunner: newFakeRunner(), started: make(chan statedb.Dispatch, 1)}
 	w.startNode(runner, w.token)
-	w.task()
+	task := w.task()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*wait)
 	defer cancel()
@@ -75,19 +96,33 @@ func TestWorkerCanUseItsFirstOfferKeyAfterReconnect(t *testing.T) {
 	require.Equal(t, first.DispatchID, started.ID)
 	require.True(t, first.ModelKey != "" && second.ModelKey != "" && first.ModelKey != second.ModelKey,
 		"reconnecting sends a distinct key for the same Dispatch")
-	require.True(t, started.Offer.ModelKey == first.ModelKey, "the daemon uses the key it stored before disconnecting")
+	require.Equal(t, first.ModelKey, started.Offer.ModelKey, "the daemon uses the key it stored before disconnecting")
 	require.NotNil(t, started.Accepted, "the worker starts after a committed accept")
 
+	postGatewayChat(t, ctx, gatewayURL, started.Offer.ModelKey, started.Offer.Model)
+	postGatewayChat(t, ctx, gatewayURL, second.ModelKey, started.Offer.Model)
+
+	usage, err := w.svc.TaskUsage(ctx, task.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, usage.Requests, "one request on each key counts for this Dispatch")
+	require.EqualValues(t, 6, usage.Prompt)
+	require.EqualValues(t, 4, usage.Completion)
+}
+
+func postGatewayChat(t *testing.T, ctx context.Context, gatewayURL, key, model string) {
+	t.Helper()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gatewayURL+"/v1/chat/completions",
-		strings.NewReader(`{"model":"`+started.Offer.Model+`","messages":[{"role":"user","content":"hello"}]}`))
+		strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hello"}]}`))
 	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+started.Offer.ModelKey)
-	resp, err := proxyServer.Client().Do(req)
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
+
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, "the worker's first offer key: %s", body)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "request with an offer key: %s", body)
 }
 
 func fakeGatewayProvider(baseURL string) modelgateway.Providers {
@@ -113,12 +148,13 @@ func receive[T any](t *testing.T, ctx context.Context, values <-chan T) T {
 }
 
 // offerReconnectProxy cuts the first connection after the daemon has written
-// its durable accept, before the control plane sees it. On the second
-// connection, the resent offer goes to the daemon before the replayed accept
-// goes to the control plane.
+// its durable accept, before the control plane sees it. On reconnect the
+// control plane sends a new offer before the proxy forwards the accept.
+// holdUntil delays delivery of that offer until the worker has started.
 type offerReconnectProxy struct {
 	connections atomic.Int32
 	offers      chan<- nodeproto.Offer
+	holdUntil   <-chan struct{}
 }
 
 func (p *offerReconnectProxy) socket(w http.ResponseWriter, r *http.Request, target string) {
@@ -126,7 +162,7 @@ func (p *offerReconnectProxy) socket(w http.ResponseWriter, r *http.Request, tar
 	if err != nil {
 		return
 	}
-	defer down.CloseNow()
+	defer func() { _ = down.CloseNow() }()
 
 	up, resp, err := websocket.Dial(r.Context(), target, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": r.Header.Values("Authorization")},
@@ -137,31 +173,39 @@ func (p *offerReconnectProxy) socket(w http.ResponseWriter, r *http.Request, tar
 	if err != nil {
 		return
 	}
-	defer up.CloseNow()
+	defer func() { _ = up.CloseNow() }()
 
 	connection := p.connections.Add(1)
-	sentOffer := make(chan struct{}, 1)
+	offerReady := make(chan struct{})
 	group, ctx := errgroup.WithContext(r.Context())
 	group.Go(func() error {
+		var held *nodeproto.Message
 		for {
 			var msg nodeproto.Message
 			if err := wsjson.Read(ctx, up, &msg); err != nil {
 				return err
 			}
-			if err := wsjson.Write(ctx, down, msg); err != nil {
+			if msg.Type == nodeproto.TypeOffer && connection == 2 && p.holdUntil != nil {
+				held = &msg
+				close(offerReady)
+				continue
+			}
+			if err := p.deliver(ctx, down, msg); err != nil {
 				return err
 			}
-			if msg.Type == nodeproto.TypeOffer {
-				var offer nodeproto.Offer
-				if err := json.Unmarshal(msg.Payload, &offer); err != nil {
-					return err
-				}
+			if msg.Type == nodeproto.TypeOffer && connection == 2 {
+				close(offerReady)
+			}
+			if msg.Type == nodeproto.TypeReportAck && held != nil {
 				select {
-				case p.offers <- offer:
+				case <-p.holdUntil:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-				sentOffer <- struct{}{}
+				if err := p.deliver(ctx, down, *held); err != nil {
+					return err
+				}
+				held = nil
 			}
 		}
 	})
@@ -178,12 +222,14 @@ func (p *offerReconnectProxy) socket(w http.ResponseWriter, r *http.Request, tar
 				}
 				if report.Kind == nodeproto.ReportAccept {
 					if connection == 1 {
-						return fmt.Errorf("test dropped the first accept")
+						return errors.New("test dropped the first accept")
 					}
-					select {
-					case <-sentOffer:
-					case <-ctx.Done():
-						return ctx.Err()
+					if connection == 2 {
+						select {
+						case <-offerReady:
+						case <-ctx.Done():
+							return ctx.Err()
+						}
 					}
 				}
 			}
@@ -193,4 +239,23 @@ func (p *offerReconnectProxy) socket(w http.ResponseWriter, r *http.Request, tar
 		}
 	})
 	_ = group.Wait()
+}
+
+func (p *offerReconnectProxy) deliver(ctx context.Context, down *websocket.Conn, msg nodeproto.Message) error {
+	if err := wsjson.Write(ctx, down, msg); err != nil {
+		return err
+	}
+	if msg.Type == nodeproto.TypeOffer {
+		var offer nodeproto.Offer
+		if err := json.Unmarshal(msg.Payload, &offer); err != nil {
+			return err
+		}
+		select {
+		case p.offers <- offer:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return nil
 }

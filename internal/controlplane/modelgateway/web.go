@@ -81,9 +81,9 @@ func (s *Service) RecordWebCall(ctx context.Context, c WebCall) error {
 	return s.recordUsage(ctx, u)
 }
 
-// DispatchKey is the key a Dispatch's worker uses now, so that what it does
-// through the control plane is recorded with what it asked the gateway; an
-// error wrapping ErrNotFound when the Dispatch has none that works.
+// DispatchKey selects the newest live key for calls made on a Dispatch's behalf.
+// The worker may use an earlier key. Both attribute usage to the same Dispatch.
+// It returns an error wrapping ErrNotFound when there is no live key.
 func (s *Service) DispatchKey(ctx context.Context, dispatchID string) (Key, error) {
 	row, err := store.New(s.db).GetLiveGatewayKeyOfDispatch(ctx, sql.NullString{String: dispatchID, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {

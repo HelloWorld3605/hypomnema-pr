@@ -72,6 +72,10 @@ func TestAPolicyRefusalBlocksTheTaskUntilTheOwnerReopensIt(t *testing.T) {
 	_, err = w.db.ExecContext(t.Context(), `UPDATE gateway_usage SET outcome = 'upstream_error', status = 400,
 		account_id = 'acc_gateway_claude', refusal = 'policy_refusal' WHERE id = 'usage_refused'`)
 	require.NoError(t, err)
+	// A successful request on the resend's key must not hide the refusal on the first key.
+	w.advance(time.Second)
+	w.gatewayKey("gwk_resent", d.ID)
+	w.gatewayRequest("usage_resent", "gwk_resent", true)
 	require.NoError(t, w.finish(c, Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
 
 	assert.Equal(t, "blocked:policy_refusal", w.statuses()["a"])

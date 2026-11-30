@@ -583,10 +583,10 @@ func (q *Queries) GetLatestGatewayKeyOfDispatch(ctx context.Context, dispatchID 
 
 const getLiveGatewayKeyOfDispatch = `-- name: GetLiveGatewayKeyOfDispatch :one
 SELECT id, name, key_hash, models, created_at, revoked_at, dispatch_id, chat_id, key_prefix, bot_id, endpoints, secret_version_id, masked_value, revoke_reason, last_used_at, coordinator_token_id, own_accounts FROM gateway_keys WHERE dispatch_id = ?1 AND revoked_at IS NULL
-ORDER BY created_at DESC, id DESC LIMIT 1
+ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
-// The key a Dispatch's worker uses now: its newest that works (issue #354).
+// The newest live key for calls on a Dispatch's behalf (issues #354, #1500).
 func (q *Queries) GetLiveGatewayKeyOfDispatch(ctx context.Context, dispatchID sql.NullString) (GatewayKey, error) {
 	row := q.db.QueryRowContext(ctx, getLiveGatewayKeyOfDispatch, dispatchID)
 	var i GatewayKey
