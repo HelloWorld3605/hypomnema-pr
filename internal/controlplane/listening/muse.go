@@ -530,7 +530,7 @@ func (mr *museReader) ask(ctx context.Context, r Request, lane *museLane, prompt
 
 // outcomeFailure is a question's outcome as a failure, nil for an answer: Muse asking for a permission waits for the
 // owner, as a challenge does (trend-opportunity-radar run_facebook_opencli_capture.py:90-117: a permission
-// checkpoint is a stop); a spent quota rests the account (the pool's note, muse/ask.go outcome); the owner taking
+// checkpoint is a stop); a spent quota rests the account (the pool's Quota signal, muse/ask.go outcome); the owner taking
 // the browser or an end not seen is a timeout; another error is broken.
 func outcomeFailure(res muse.Result) error {
 	switch res.Outcome {
@@ -541,8 +541,9 @@ func outcomeFailure(res muse.Result) error {
 	case muse.OutcomeInterrupted, muse.OutcomeUnknown:
 		return Fail(CodeTimeout, "%s", oneLine(res.Note))
 	case muse.OutcomeError:
-		// The pool's own words for a spent quota (muse/ask.go, outcome: ErrQuota).
-		if strings.Contains(res.Note, "out of quota") {
+		// The pool's own signal for a spent quota (muse/ask.go, outcome: ErrQuota), never the note's words: an error
+		// notice may merely mention a quota (issue #1351).
+		if res.Quota {
 			return Fail(CodeLimitReached, "%s", oneLine(res.Note))
 		}
 
@@ -813,8 +814,8 @@ var museLabels = map[string]string{
 // parseMuse reads Muse's answer into posts, and whether it said it found none. A block starts at a "post" label, or
 // at a label the block already has (grok_x._split_blocks keys a new record on its id, lib/grok_x.py:685-703); a line
 // after a quote that is no label goes on with the quote, until a blank line. Each post's link is the address its
-// link line writes, else the next link of the answer to a post of the platform, in order: the link line shows
-// only the link's label when Muse makes it a link ("Bài đăng", probe 2026-11-27).
+// link line writes, else the next link of the answer to a post of the platform that no post writes, in order: the
+// link line shows only the link's label when Muse makes it a link ("Bài đăng", probe 2026-11-27).
 func parseMuse(answer string, links []muse.Link, site museSite) ([]musePost, bool) {
 	var (
 		blocks  []map[string]string
@@ -859,10 +860,17 @@ func parseMuse(answer string, links []muse.Link, site museSite) ([]musePost, boo
 
 	posts := make([]musePost, 0, len(blocks))
 
+	// Every address a post prints is that post's: reserved before any post without one takes a fallback, which the
+	// page may list before it (CodeRabbit on PR #1325, issue #1351). A block with no quote, link or author is no post
+	// and takes none.
 	for _, b := range blocks {
 		p := musePost{
 			link: b["link"], author: b["author"], where: b["where"], date: b["date"],
 			quoteFrom: quoteFrom(b["quote_from"]), quote: unquote(b["quote"]), counts: map[string]float64{},
+		}
+
+		if p.quote == "" && p.link == "" && p.author == "" {
+			continue
 		}
 
 		for _, field := range []string{"likes", "comments", "shares"} {
@@ -876,16 +884,16 @@ func parseMuse(answer string, links []muse.Link, site museSite) ([]musePost, boo
 			if p.ok {
 				queue = slices.DeleteFunc(queue, func(u string) bool { return u == p.ref.url })
 			}
-		} else if len(queue) > 0 {
-			p.ref, p.ok = site.post(queue[0])
-			queue = queue[1:]
-		}
-
-		if p.quote == "" && p.link == "" && p.author == "" {
-			continue
 		}
 
 		posts = append(posts, p)
+	}
+
+	for i := range posts {
+		if len(queue) > 0 && urlPattern.FindString(posts[i].link) == "" {
+			posts[i].ref, posts[i].ok = site.post(queue[0])
+			queue = queue[1:]
+		}
 	}
 
 	// Only an answer that is exactly NO POSTS FOUND, as the template asks, is an empty one: a draft that names it, or

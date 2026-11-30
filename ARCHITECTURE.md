@@ -5321,8 +5321,10 @@ not checked against the live site in the change that wrote them.
   `hypomnema muse accounts` and logs WARN `muse.usage_unread` when the reason changes. A successful read clears it.
 - A question (`driver.go`): a new thread through the page's router (`window.next.router.push('/thread/new')`, a
   navigation when it did not land within 30 s), ready when the path is `/thread/new`, the thread empty, the page
-  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address. The
-  answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
+  `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address, then, once
+  ready, until the page's text shows the first 80 characters of the thread's last answered prompt that `muse.db`
+  keeps (its history has loaded; not shown within 30 s, the page is not ready and nothing is sent: issue #1351,
+  www's `_live_continuation`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
   and `change` (`Input.insertText` when that took nothing), and Send clicked inside the composer (Enter when it is
   not there within 3 s); sent when the composer empties or Stop shows; Send once more at 25 s; failed at 60 s. The
   wait counts only what follows the baseline: busy while Stop shows, done when not busy and unchanged for 1.2 s;
@@ -5617,8 +5619,9 @@ writes no prose (last30days SKILL.md LAW 7).
   FOUND." with a period, or a list none of whose posts is of the platform, is continued once in the same thread, a
   minute after its answer (grok_x's two attempts; #1383); when that answer is no list either, the stream is `timeout`
   (a draft) or `broken` (a list of another platform) with why, never a zero. An extra question is asked once. Each block's link is the
-  address it writes, else the answer's next link to a post of the platform, unwrapped from `l.meta.ai/?u=`; a block
-  with no such link is left out and counted. A post is known by the platform's id: a Facebook reel, Page post, group
+  address it writes, else the answer's next link to a post of the platform that no block writes, unwrapped from
+  `l.meta.ai/?u=`; a block with no quote, link or author takes none; a block with no such link is left out and
+  counted. A post is known by the platform's id: a Facebook reel, Page post, group
   post, shared post, photo or permalink, an Instagram `/p/` or `/reel/`, a Threads `/@handle/post/<code>`.
 - Every post's link is opened as a reader who is not signed in, at radar's pace for a site, 10 s apart and 30 s more
   after every five, even one whose id dates it outside the window. A captcha, a rate limit (429 or its words) or a
@@ -5651,7 +5654,7 @@ writes no prose (last30days SKILL.md LAW 7).
   with less than 30 s to that end, no
   page is opened after the deadline (`not checked: the search's time ran out`), and a stream that could not be asked
   is `timeout`. Pool outcomes become codes: no account that can take it `need_login`, a permission card `refused`, a
-  spent quota `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
+  spent quota (the pool's `quota` flag, never an error's words: issue #1351) `limit_reached`, interrupted or unknown `timeout`, an error once the questions' time is spent (the pool's
   "Muse was not asked: context deadline exceeded") `timeout`, other errors `broken`; a question cut by the deadline
   keeps why the answers before it were not taken. `HYPOMNEMA_LISTENING_LIVE=1
   go test ./internal/controlplane/listening -run LiveMuse` checks the ten posts of the 2026-11-27 probe against the

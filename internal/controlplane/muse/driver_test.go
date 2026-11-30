@@ -120,6 +120,10 @@ type museSite struct {
 	usageText       string
 	usageReads      int
 	settingsMissing bool
+	// historyAfter counts the reads of whether the page shows the thread's last prompt before it does (a thread's
+	// history that loads late); history, when set, is the conversation before the send once it does.
+	historyAfter, historyReads int
+	history                    *chat
 }
 
 func (m *museSite) eval(script string) (any, error) {
@@ -137,6 +141,17 @@ func (m *museSite) eval(script string) (any, error) {
 	case script == softNewThread:
 		if m.routerWorks {
 			m.newThread()
+		}
+
+		return true, nil
+	case strings.Contains(script, "replace(/\\s+/g, ' ').includes("):
+		m.historyReads++
+		if m.historyReads <= m.historyAfter {
+			return false, nil
+		}
+
+		if m.history != nil {
+			m.before = *m.history
 		}
 
 		return true, nil
@@ -260,7 +275,7 @@ func TestAQuestionIsAskedInANewThreadAndAnswered(t *testing.T) {
 	m := site()
 	page := &fakePage{answer: m.eval}
 
-	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 	require.NoError(t, err)
 	assert.True(t, sent)
 	assert.Equal(t, "The answer [1]", a.Text)
@@ -282,7 +297,7 @@ func TestTheRouterNotReachingANewThreadNavigates(t *testing.T) {
 	// The navigation lands where it was sent.
 	nav := &navigating{fakePage: page, site: m}
 
-	_, _, err := newDriver(nav).ask(t.Context(), "hello", "", deadline())
+	_, _, err := newDriver(nav).ask(t.Context(), "hello", "", "", deadline())
 	require.NoError(t, err)
 	assert.Contains(t, page.took(), "navigate https://muse.ai/thread/new")
 }
@@ -337,7 +352,7 @@ func TestAnOldAnswerInAContinuedThreadIsNotTheNewOne(t *testing.T) {
 			return m.eval(script)
 		}}, site: m}
 
-		a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, deadline())
+		a, _, err := newDriver(page).ask(t.Context(), "and then?", aThread, "", deadline())
 		require.NoError(t, err)
 		assert.Equal(t, "The new answer", a.Text)
 		assert.GreaterOrEqual(t, m.shown, len(m.after), "the wait went on until the new answer ended")
@@ -391,7 +406,7 @@ func TestASendThatFailsIsTriedOnceMoreThenFails(t *testing.T) {
 			return m.eval(script)
 		}}
 
-		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 		require.ErrorIs(t, err, ErrSendFailed)
 		assert.False(t, sent)
 		assert.Equal(t, 2, clicks, "Send is clicked once more, and no more")
@@ -405,7 +420,7 @@ func TestAnAnswerThatNeverEndsMeetsTheDeadline(t *testing.T) {
 	m := site()
 	m.after = []chat{{Count: 1, Last: "still", Busy: true}}
 
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "",
+	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "",
 		time.Now().Add(50*time.Millisecond))
 	require.ErrorIs(t, err, ErrUnknown)
 	assert.True(t, sent)
@@ -421,7 +436,7 @@ func TestTheCallerCancelling(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer cancel()
 
-	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(ctx, "hello", "", deadline())
+	_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(ctx, "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrUnknown)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.True(t, sent)
@@ -445,7 +460,7 @@ func TestChromeDyingAfterTheSend(t *testing.T) {
 		return m.eval(script)
 	}}
 
-	_, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+	_, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, browser.ErrPageGone)
 	assert.True(t, sent)
 }
@@ -470,7 +485,7 @@ func TestTheOwnerTakingTheBrowserInterrupts(t *testing.T) {
 			return m.eval(script)
 		}}
 
-		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		_, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 		require.ErrorIs(t, err, ErrInterrupted, at)
 		assert.Equal(t, at == "wait", sent, at)
 	}
@@ -484,7 +499,7 @@ func TestAPermissionCardStopsTheQuestion(t *testing.T) {
 	m.after = []chat{{Count: 1, Last: "I will upload", Busy: true, Approval: "Allow Muse to publish a link?"}}
 	page := &fakePage{answer: m.eval}
 
-	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+	a, sent, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrAsksPermission)
 	assert.True(t, sent)
 	assert.Equal(t, "Allow Muse to publish a link?", a.Approval)
@@ -499,13 +514,13 @@ func TestAQuotaHintCountsInTheReplyOnly(t *testing.T) {
 	m.answerText = "Sorry, you have reached your weekly limit. Try again later."
 	m.after = answered(m.answerText)
 
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrQuota)
 
 	// The page's own text (a thread's title in the sidebar, the prompt) is not read for it.
 	m = site()
 	m.before = chat{Composer: ""}
-	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "what is a usage limit?", "", deadline())
+	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "what is a usage limit?", "", "", deadline())
 	require.NoError(t, err)
 
 	assert.Empty(t, quotaHint("No limit here."))
@@ -518,19 +533,19 @@ func TestStallsErrorsAndDelivery(t *testing.T) {
 
 	m := site()
 	m.after = []chat{{Stalled: true}}
-	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	_, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrUnknown)
 	assert.Contains(t, err.Error(), "connecting")
 
 	m = site()
 	m.after = []chat{{Error: "Something went wrong"}}
-	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrAnswerError)
 	assert.Equal(t, "Something went wrong", a.Error)
 
 	m = site()
 	m.after = []chat{{Count: 1, Last: "partial", Busy: true, Undelivered: true}}
-	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+	_, _, err = newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 	require.ErrorIs(t, err, ErrUnknown)
 	assert.Contains(t, err.Error(), "delivery")
 }
@@ -566,12 +581,12 @@ func TestSlowHydrationIsWaitedFor(t *testing.T) {
 			return m.eval(script)
 		}}
 
-		_, _, err := newDriver(page).ask(t.Context(), "hello", "", deadline())
+		_, _, err := newDriver(page).ask(t.Context(), "hello", "", "", deadline())
 		require.NoError(t, err)
 
 		m = site()
 		m.readyAfter = 1 << 30
-		_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", deadline())
+		_, sent, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "hello", "", "", deadline())
 		require.ErrorIs(t, err, ErrPageNotReady)
 		assert.False(t, sent)
 	})
@@ -735,7 +750,7 @@ func TestAnAnswerInSeveralMessagesIsReadWhole(t *testing.T) {
 		{text: "TH threads.com", links: []Link{card}},
 	}
 
-	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "Continue", aThread, deadline())
+	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "Continue", aThread, "", deadline())
 	require.NoError(t, err)
 	assert.Equal(t, "post: 1\nlink: Bài đăng\nquote: Vào web đọc truyện\n\nTH threads.com", a.Text)
 	assert.Equal(t, []Link{card, card}, a.Links, "the links of every new message, in order; the fake does not dedupe")
@@ -757,7 +772,7 @@ func TestQuotaWordsInsideAnAnswerOfSeveralMessagesAreNotAQuota(t *testing.T) {
 		{text: "TH threads.com", links: []Link{card}},
 	}
 
-	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "Continue", aThread, deadline())
+	a, _, err := newDriver(&fakePage{answer: m.eval}).ask(t.Context(), "Continue", aThread, "", deadline())
 	require.NoError(t, err)
 	assert.Contains(t, a.Text, "usage limit of 100 calls")
 	assert.Contains(t, a.Text, "TH threads.com")

@@ -400,6 +400,35 @@ func (d *driver) untilReady(ctx context.Context, there func(pageInfo) bool) erro
 	}
 }
 
+// untilShown waits for a continued thread's history: the page reads ready
+// before its earlier messages render, and the baseline must count them all
+// (issue #1351). The history is there once the page shows the thread's last
+// prompt (www's _live_continuation, drivers/browser/driver.py:672-687); a
+// thread that never shows it is not ready, and nothing is sent (www's
+// _open_saved, :689-698).
+func (d *driver) untilShown(ctx context.Context, last string) error {
+	end := d.now().Add(d.t.ready)
+
+	for {
+		var there bool
+		if err := d.eval(ctx, shows(last), &there); err != nil {
+			return err
+		}
+
+		if there {
+			return nil
+		}
+
+		if d.now().After(end) {
+			return fmt.Errorf("%w: the thread's history did not load", ErrPageNotReady)
+		}
+
+		if err := d.sleep(ctx, d.t.poll); err != nil {
+			return err
+		}
+	}
+}
+
 type chat struct {
 	Count       int    `json:"count"`
 	Last        string `json:"last"`
@@ -666,10 +695,15 @@ func quotaHint(text string) string {
 }
 
 // ask asks one question: in thread when it is given, else in a new one.
-// sent says whether the prompt may have reached Muse.
-func (d *driver) ask(ctx context.Context, prompt, thread string, deadline time.Time) (a answer, sent bool, err error) {
+// last is the prompt of the thread's last answered question, empty when none
+// is known. sent says whether the prompt may have reached Muse.
+func (d *driver) ask(
+	ctx context.Context, prompt, thread, last string, deadline time.Time,
+) (a answer, sent bool, err error) {
 	if thread != "" {
-		err = d.openThread(ctx, thread)
+		if err = d.openThread(ctx, thread); err == nil && last != "" {
+			err = d.untilShown(ctx, last)
+		}
 	} else {
 		err = d.newThread(ctx)
 	}
