@@ -496,9 +496,10 @@ func TestRestartDeliversAFinalReportQueuedWhileAway(t *testing.T) {
 	finished := success()
 	payload, err := json.Marshal(finished)
 	require.NoError(t, err)
-	require.NoError(t, db.End(t.Context(), h.ID, nodeproto.Report{
+	_, err = db.End(t.Context(), h.ID, nodeproto.Report{
 		ReportID: "rep_while_away", Kind: nodeproto.ReportFinished, DispatchID: h.ID, Epoch: h.Epoch, Payload: payload,
-	}))
+	})
+	require.NoError(t, err)
 	require.NoError(t, db.Close())
 
 	w.startNode(newFakeRunner(), w.token)

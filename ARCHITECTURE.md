@@ -412,9 +412,12 @@ sequenceDiagram
   `machine_daemon_runtime_store.go:218-233`). A node whose lease heartbeat is refused ends its session and says
   hello again, as Omnara's daemon registers again when its heartbeat is refused (`machinedaemon/client.go:147-170`):
   the hello renews the lease, or offers the reattach once the Dispatch was marked unknown; it sends no heartbeat for
-  a Dispatch whose reattach is still queued. Nothing else ends an unknown Dispatch: no timer
+  a Dispatch whose reattach is still queued, and queues no second reattach while one is (issue #1498: a node that
+  restarted before its reattach was answered would have its second refused and release the worker the first kept). Nothing else ends an unknown Dispatch: no timer
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
-  the stop is confirmed. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
+  the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
+  is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
+  with its reason and the Task is retried by the breaker. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
   back-off before each retry; rate limits cool the account (runtime, account) down on every node and are not counted; a login
   that is needed blocks the Task. A provider's refusal of the worker's request for its safety policy
   (`policy_refusal`, issue #1413) is not counted and never retried: the Task is blocked as `policy_refusal`, no
@@ -7210,6 +7213,9 @@ Node (`internal/node`):
   acknowledged; heartbeats are not resent. What a worker did after it started (a question, an effect, its end)
   waits in the outbox, unsent, while its Dispatch's start report is unacknowledged, as Omnara's outbox blocks a
   process's later reports behind an unsettled one; it is sent once the start is settled.
+- A final report carries the epoch the node holds as the worker ends, read in the transaction that queues it. A
+  reattach answered after the worker ended records the new epoch, keeps the Dispatch ended, and queues its final
+  report again at that epoch, in one transaction, so it is not refused as stale (issue #1497).
 - The node records the process reference and queues the start report in one transaction, and marks the row
   (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
   again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
