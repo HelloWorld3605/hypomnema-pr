@@ -292,11 +292,14 @@ func (g *gitIdentities) without(ctx context.Context, key, why string) {
 		"configuration says", slog.String("on", key), slog.String("because", why))
 }
 
-// read reads the account of token, closes read.done, then keeps it with the Connection. A failure is logged here,
-// once: the offers that then go without it are not logged again.
+// read looks up the account and attempts to keep it with the Connection before releasing offers. On an
+// App-backed worker, gh pr create checks the saved identity to choose the owner's token (issue #1339).
+// A failed write is logged and the offer can still use the identity from the lookup.
 func (g *gitIdentities) read(ctx context.Context, svc *orchestration.Service, conn orchestration.Connection,
 	token, versionID string, read *identityRead,
 ) {
+	defer close(read.done)
+
 	ctx, cancel := context.WithTimeout(ctx, identityTimeout)
 	defer cancel()
 
@@ -304,7 +307,6 @@ func (g *gitIdentities) read(ctx context.Context, svc *orchestration.Service, co
 
 	id, err := g.lookup(ctx, svc, conn, token)
 	read.id = id
-	close(read.done)
 
 	if err != nil {
 		// What a host or a proxy answers may repeat the token: it never reaches the log.
