@@ -647,6 +647,15 @@ func TestTikTokYtDlpStopsAndRestsAfterRefusalOrRateLimit(t *testing.T) {
 		{"login redirect", "TikTok is requiring login for access to this content", listening.CodeRefused, 6 * time.Hour},
 		{"403", "Unable to download webpage: HTTP Error 403: Forbidden", listening.CodeRefused, 6 * time.Hour},
 		{"429", "Unable to download webpage: HTTP Error 429: Retry later", listening.CodeRateLimited, time.Hour},
+		// TikTok's JavaScript challenge that yt-dlp 2026.11.23 could not pass (extractor/tiktok.py:223-259), as yt-dlp
+		// prints an unexpected ExtractorError (utils/_utils.py:960-970, 1008-1014; issue #1583).
+		{"challenge not solved", "Unable to solve JS challenge" + ytDlpBugReport, listening.CodeRefused, 6 * time.Hour},
+		{"challenge data", "Unable to extract challenge data" + ytDlpBugReport, listening.CodeRefused, 6 * time.Hour},
+		{"challenge digest", "Unable to extract challenge expected digest" + ytDlpBugReport, listening.CodeRefused,
+			6 * time.Hour},
+		{"challenge hash", "Unable to extract challenge base hash" + ytDlpBugReport, listening.CodeRefused, 6 * time.Hour},
+		{"challenge cookie", "Unable to extract challenge cookie name" + ytDlpBugReport, listening.CodeRefused,
+			6 * time.Hour},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for stop, name := range []string{"first video", "second video"} {
@@ -681,8 +690,75 @@ func TestTikTokYtDlpStopsAndRestsAfterRefusalOrRateLimit(t *testing.T) {
 					assert.True(t, next.Tried[1].Skipped)
 					assert.Equal(t, listening.BackendSiteSearch, next.ServedBy)
 					assert.Equal(t, urls[:stop+1], rig.yt.Asked(), "yt-dlp stays idle during the rest")
+					assert.Zero(t, rig.told.Count(), "no one is asked to sign in")
 				})
 			}
+		})
+	}
+}
+
+// ytDlpBugReport is what yt-dlp 2026.11.23 adds to an unexpected ExtractorError (utils/_utils.py:960-970).
+const ytDlpBugReport = "; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out " +
+	"the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U"
+
+// A yt-dlp read that cannot pass TikTok's JavaScript challenge rests yt-dlp's route without an account only: the
+// signed-in account stays signed in, is asked again in the next search, and no one is told (issue #1583).
+func TestTikTokYtDlpChallengeLeavesTheAccountAlone(t *testing.T) {
+	rig, urls := tiktokYtDlpSearchRig(t)
+	rig.signIn(t)
+	rig.tab.answer = func(string) map[string]any { return map[string]any{"status": 200, "body": "<html>"} }
+	rig.yt.failure = func(string) (string, error) {
+		return "ERROR: [TikTok] 1: Unable to solve JS challenge" + ytDlpBugReport, &exec.ExitError{}
+	}
+
+	st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+	assert.Equal(t, string(listening.CodeBroken), st.Tried[0].Result)
+	assert.Equal(t, string(listening.CodeRefused), st.Tried[1].Result)
+	assert.Equal(t, start.Add(6*time.Hour).Format(time.RFC3339), st.Tried[1].Until)
+	assert.Equal(t, listening.BackendSiteSearch, st.ServedBy)
+	assert.Equal(t, urls[:1], rig.yt.Asked())
+	assert.Equal(t, listening.AccountSignedIn, stateOf(t, rig.svc, listening.SourceTikTok).Signed.Account.State)
+	assert.Zero(t, rig.told.Count())
+
+	fetched := len(rig.tab.fetched())
+	rig.clock.Advance(2 * time.Minute) // the web API's own rest after its broken answer
+	next := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+	assert.False(t, next.Tried[0].Skipped, "the account is asked again")
+	assert.Greater(t, len(rig.tab.fetched()), fetched)
+	assert.True(t, next.Tried[1].Skipped)
+	assert.NotContains(t, next.Tried[1].Detail, "account", "the rest is the route's, not the account's")
+	assert.Equal(t, urls[:1], rig.yt.Asked())
+	assert.Equal(t, listening.AccountSignedIn, stateOf(t, rig.svc, listening.SourceTikTok).Signed.Account.State)
+	assert.Zero(t, rig.told.Count())
+}
+
+// Only the five full messages of yt-dlp's challenge code are a refusal: a page yt-dlp did not recognize, universal
+// data missing after the page, or another error that only names a challenge stays broken (issue #1583).
+func TestTikTokYtDlpOtherPageFailuresStayBroken(t *testing.T) {
+	for _, message := range []string{
+		"Unexpected response from webpage request" + ytDlpBugReport,
+		"Unable to extract universal data for rehydration" + ytDlpBugReport,
+		"Unable to solve the challenge",
+		"Unable to extract challenge data block",
+		"Unable to extract challenge",
+	} {
+		t.Run(message, func(t *testing.T) {
+			rig, urls := tiktokYtDlpSearchRig(t)
+			rig.yt.failure = func(address string) (string, error) {
+				id := address[strings.LastIndexByte(address, '/')+1:]
+
+				return "ERROR: [TikTok] " + id + ": " + message, &exec.ExitError{}
+			}
+
+			first := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+			assert.Equal(t, string(listening.CodeBroken), first.Tried[1].Result)
+			assert.Equal(t, start.Add(2*time.Minute).Format(time.RFC3339), first.Tried[1].Until, "a broken route's rest")
+			assert.Equal(t, urls, rig.yt.Asked(), "the failed video does not stop later reads")
+
+			rig.clock.Advance(2 * time.Minute)
+			next := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+			assert.False(t, next.Tried[1].Skipped)
+			assert.Equal(t, slices.Concat(urls, urls), rig.yt.Asked())
 		})
 	}
 }

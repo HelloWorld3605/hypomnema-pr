@@ -89,9 +89,19 @@ func ytFailure(ctx context.Context, stderr string, err error) *SourceError {
 var (
 	ytHTTPForbidden   = regexp.MustCompile(`\bhttp error 403\b`)
 	ytHTTPRateLimited = regexp.MustCompile(`\bhttp error 429\b`)
+	// tiktokChallengeFailed is one of the five full messages yt-dlp raises only while it handles TikTok's JavaScript
+	// challenge page (_solve_challenge_and_set_cookies, extractor/tiktok.py:223-259 in 2026.11.23, the same in
+	// da452a5), each ending the message or followed by yt-dlp's "; please report" (utils/_utils.py:960-970).
+	tiktokChallengeFailed = regexp.MustCompile(`(?m)\b(?:unable to solve js challenge|unable to extract challenge ` +
+		`(?:data|expected digest|base hash|cookie name))(?:;|\s*$)`)
 )
 
-// ytFailureAt also handles the TikTok extractor's messages (tiktok.py in yt-dlp da452a5, issue #1538).
+// ytFailureAt also handles the TikTok extractor's messages (tiktok.py in yt-dlp da452a5, issue #1538). TikTok's
+// JavaScript challenge that yt-dlp could not pass is a refusal, so the search's yt-dlp reads stop and the route
+// rests (radar's "stop immediately on captcha", collection-pacing-contract.md:6; the owner chose to let yt-dlp keep
+// solving it, issue #1583, 2026-11-30): only its five full messages, and only for TikTok. "Unexpected response from
+// webpage request" and "Unable to extract universal data for rehydration" stay broken, since neither shows a failed
+// challenge.
 func ytFailureAt(ctx context.Context, site, stderr string, err error) *SourceError {
 	text := strings.ToLower(stderr)
 	line := oneLine(lastLine(stderr))
@@ -108,6 +118,8 @@ func ytFailureAt(ctx context.Context, site, stderr string, err error) *SourceErr
 	case site == "TikTok" && (ytHTTPForbidden.MatchString(text) ||
 		strings.Contains(text, "tiktok is requiring login for access to this content")):
 		return Fail(CodeRefused, "%s", line)
+	case site == "TikTok" && tiktokChallengeFailed.MatchString(text):
+		return Fail(CodeRefused, "yt-dlp could not pass TikTok's JavaScript challenge: %s", line)
 	case site == "TikTok" && (strings.Contains(text, "you do not have permission to view this post") ||
 		strings.Contains(text, "this post may not be comfortable for some audiences") ||
 		strings.Contains(text, "your ip address is blocked from accessing this post")):

@@ -173,6 +173,12 @@ func TestYouTubeFailuresHaveTheirCodes(t *testing.T) {
 		"ERROR: [youtube] abc429defgh: Private video":               "not_found",
 		"ERROR: [youtube] abc: HTTP Error 429: Retry later":         "rate_limited",
 		"ERROR: [youtube] abc: Too Many Requests":                   "rate_limited",
+		// TikTok's JavaScript challenge messages are TikTok's only (issue #1583).
+		"ERROR: [youtube] abc: Unable to solve JS challenge":                "broken",
+		"ERROR: [youtube] abc: Unable to extract challenge data":            "broken",
+		"ERROR: [youtube] abc: Unable to extract challenge expected digest": "broken",
+		"ERROR: [youtube] abc: Unable to extract challenge base hash":       "broken",
+		"ERROR: [youtube] abc: Unable to extract challenge cookie name":     "broken",
 	} {
 		y := &ytdlp{stderr: stderr}
 		a := one(t, keyless(newClock(), listening.Endpoints{YtDlp: y.run}), listening.SourceYouTube, "VETC")
