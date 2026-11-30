@@ -125,8 +125,8 @@ INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, created_at
 VALUES (@chat_id, 'system', 'wake', @text, 1, @now);
 
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at)
-VALUES (@chat_id, @role, @kind, @text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now)
+INSERT INTO chat_messages (chat_id, role, kind, text, parts, attachments, event_seq, sender_id, sender_name, created_at, via)
+VALUES (@chat_id, @role, @kind, @text, @parts, @attachments, @event_seq, @sender_id, @sender_name, @now, @via)
 RETURNING seq;
 
 -- name: LastTurnInput :one
@@ -295,8 +295,8 @@ DELETE FROM chat_messages WHERE chat_id = @chat_id;
 DELETE FROM chats WHERE id = @id;
 
 -- name: InsertChatQueued :one
-INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at)
-VALUES (@chat_id, @text, @attachments, @sender_id, @sender_name, @now)
+INSERT INTO chat_queue (chat_id, text, attachments, sender_id, sender_name, created_at, via)
+VALUES (@chat_id, @text, @attachments, @sender_id, @sender_name, @now, @via)
 RETURNING *;
 
 -- name: ListChatQueue :many

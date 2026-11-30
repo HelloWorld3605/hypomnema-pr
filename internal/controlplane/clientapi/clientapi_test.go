@@ -33,6 +33,7 @@ import (
 type world struct {
 	t       *testing.T
 	svc     *orchestration.Service
+	dbPath  string
 	secrets *vault.Service
 	// exec runs a statement on the control plane's database, for a test that puts it in a state no request makes.
 	exec func(query string)
@@ -61,7 +62,8 @@ func newWorld(t *testing.T) *world {
 func newWorldAt(t *testing.T, clock platform.Clock) *world {
 	t.Helper()
 
-	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -100,7 +102,7 @@ func newWorldAt(t *testing.T, clock platform.Clock) *world {
 	}
 
 	return &world{
-		t: t, svc: svc, secrets: secrets, exec: exec, srv: srv, url: hs.URL, mux: mux, stop: stop,
+		t: t, svc: svc, dbPath: path, secrets: secrets, exec: exec, srv: srv, url: hs.URL, mux: mux, stop: stop,
 		workers: map[string]*worker{}, pi: pi,
 	}
 }

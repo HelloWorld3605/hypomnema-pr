@@ -139,6 +139,13 @@ whole queue as a `queue` frame when it opens and whenever it changes. The superv
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
 scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+
+New owner-role messages record their source in `chat_messages.via` and `chat_queue.via` (issue #1563).
+The client API sets `web` for an authenticated session cookie and `api` for an authenticated bearer token.
+Channel delivery sets `channel` for both its owner and other people. Moving a queued message copies its source.
+Older rows and paths without a source keep `NULL`. The column is storage metadata and has no effect on turn
+ownership or the public API.
+
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
