@@ -226,18 +226,17 @@ WHERE delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_co
 UPDATE chat_messages SET delivered_at = @now
 WHERE chat_id = @chat_id AND seq <= @upto AND delivered_at IS NULL AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1);
 
--- name: ChatWokenAfter :one
--- The last event this chat was woken for.
-SELECT CAST(coalesce(max(event_seq), 0) AS INTEGER) AS woken FROM chat_messages WHERE chat_id = @chat_id;
-
 -- name: ChatsWithRuns :many
 SELECT DISTINCT chat_id FROM runs WHERE chat_id IS NOT NULL;
 
 -- name: ChatRunEvents :many
--- Events of the chat's Runs after a cursor that need a coordinator (wakeText
--- in chats.go says the same), so events that wake nobody never fill the page.
+-- Events that need a coordinator (see wakeText), after both the Run's cutoff
+-- and the last event this chat was woken for, including delivered wake-ups.
+-- Use the later cutoff as the lower bound for the events_run index.
 SELECT e.* FROM events e JOIN runs r ON r.id = e.run_id
-WHERE r.chat_id = @chat_id AND e.seq > @after AND e.seq > r.wake_after
+WHERE r.chat_id = @chat_id
+  AND e.seq > max(r.wake_after, (SELECT CAST(coalesce(max(m.event_seq), 0) AS INTEGER)
+                                 FROM chat_messages m WHERE m.chat_id = @chat_id))
   AND (
     e.kind IN ('escalation', 'run.finished', 'run.canceled')
     OR (e.kind = 'task.status'

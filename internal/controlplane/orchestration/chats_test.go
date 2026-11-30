@@ -92,9 +92,14 @@ func TestRunEventsWakeTheirChatOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 
+	wakes, err := w.s.Undelivered(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Len(t, wakes, 1)
+	require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, wakes[0].Seq))
+
 	n, err = w.s.WakeChats(ctx)
 	require.NoError(t, err)
-	assert.Zero(t, n, "an event wakes a chat once")
+	assert.Zero(t, n, "a delivered wake-up still advances the cursor")
 
 	err = w.s.FinishRun(ctx, run.ID)
 	require.NoError(t, err)
@@ -103,7 +108,7 @@ func TestRunEventsWakeTheirChatOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 
-	wakes, err := w.s.Undelivered(ctx, chat.ID)
+	wakes, err = w.s.ListChatMessages(ctx, chat.ID, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, wakes, 2)
 	assert.Contains(t, wakes[0].Text, "Task "+tasks[0].ID+" of run "+run.ID+" is canceled")
@@ -112,6 +117,8 @@ func TestRunEventsWakeTheirChatOnce(t *testing.T) {
 	assert.Equal(t, ChatSystem, wakes[0].Role)
 	assert.Equal(t, ChatWake, wakes[0].Kind)
 	assert.NotZero(t, wakes[0].EventSeq)
+	assert.NotNil(t, wakes[0].DeliveredAt)
+	assert.Greater(t, wakes[1].EventSeq, wakes[0].EventSeq)
 }
 
 // Scenario: the web reads a chat whose Run has a Task done, a Task failed

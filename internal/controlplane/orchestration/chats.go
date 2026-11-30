@@ -1185,12 +1185,7 @@ func (s *Service) wakeChat(ctx context.Context, chatID string) (int, error) {
 	added := 0
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		after, err := q.ChatWokenAfter(ctx, chatID)
-		if err != nil {
-			return fmt.Errorf("reading the wake-ups of chat %s: %w", chatID, err)
-		}
-
-		rows, err := q.ChatRunEvents(ctx, store.ChatRunEventsParams{ChatID: nullString(chatID), After: after, Lim: wakeScan})
+		rows, err := q.ChatRunEvents(ctx, store.ChatRunEventsParams{ChatID: nullString(chatID), Lim: wakeScan})
 		if err != nil {
 			return fmt.Errorf("reading the events of chat %s: %w", chatID, err)
 		}

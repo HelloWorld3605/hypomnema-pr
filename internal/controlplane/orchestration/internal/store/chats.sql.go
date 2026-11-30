@@ -31,7 +31,9 @@ func (q *Queries) ChatPageStart(ctx context.Context, arg ChatPageStartParams) (i
 
 const chatRunEvents = `-- name: ChatRunEvents :many
 SELECT e.seq, e.kind, e.run_id, e.task_id, e.dispatch_id, e.question_id, e.node_id, e.payload, e.created_at FROM events e JOIN runs r ON r.id = e.run_id
-WHERE r.chat_id = ?1 AND e.seq > ?2 AND e.seq > r.wake_after
+WHERE r.chat_id = ?1
+  AND e.seq > max(r.wake_after, (SELECT CAST(coalesce(max(m.event_seq), 0) AS INTEGER)
+                                 FROM chat_messages m WHERE m.chat_id = ?1))
   AND (
     e.kind IN ('escalation', 'run.finished', 'run.canceled')
     OR (e.kind = 'task.status'
@@ -39,19 +41,19 @@ WHERE r.chat_id = ?1 AND e.seq > ?2 AND e.seq > r.wake_after
     OR (e.kind = 'question.opened' AND json_extract(e.payload, '$.addressed_to') = 'coordinator')
   )
 ORDER BY e.seq
-LIMIT ?3
+LIMIT ?2
 `
 
 type ChatRunEventsParams struct {
 	ChatID sql.NullString
-	After  int64
 	Lim    int64
 }
 
-// Events of the chat's Runs after a cursor that need a coordinator (wakeText
-// in chats.go says the same), so events that wake nobody never fill the page.
+// Events that need a coordinator (see wakeText), after both the Run's cutoff
+// and the last event this chat was woken for, including delivered wake-ups.
+// Use the later cutoff as the lower bound for the events_run index.
 func (q *Queries) ChatRunEvents(ctx context.Context, arg ChatRunEventsParams) ([]Event, error) {
-	rows, err := q.db.QueryContext(ctx, chatRunEvents, arg.ChatID, arg.After, arg.Lim)
+	rows, err := q.db.QueryContext(ctx, chatRunEvents, arg.ChatID, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -81,18 +83,6 @@ func (q *Queries) ChatRunEvents(ctx context.Context, arg ChatRunEventsParams) ([
 		return nil, err
 	}
 	return items, nil
-}
-
-const chatWokenAfter = `-- name: ChatWokenAfter :one
-SELECT CAST(coalesce(max(event_seq), 0) AS INTEGER) AS woken FROM chat_messages WHERE chat_id = ?1
-`
-
-// The last event this chat was woken for.
-func (q *Queries) ChatWokenAfter(ctx context.Context, chatID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, chatWokenAfter, chatID)
-	var woken int64
-	err := row.Scan(&woken)
-	return woken, err
 }
 
 const chatsWithQueue = `-- name: ChatsWithQueue :many
