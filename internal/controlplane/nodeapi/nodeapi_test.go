@@ -1740,26 +1740,38 @@ func TestHelloLogsARebootWhenTheBootIDChanges(t *testing.T) {
 }
 
 // Scenario (issue #1608, review of PR #1613): a hello brings a new boot ID and its transaction commits it, but the
-// Dispatch step after it fails (here its table is gone for a moment; a request cut there fails it the same way). The
-// hello is refused, and the reboot is still logged, once: the node's retry brings the same ID, which is no reboot.
+// Dispatch step after it fails: renewing the lease of the Dispatch the node claims is refused for a moment (a request
+// cut there fails the step the same way). The hello is refused, and the reboot is still logged, once: the node's
+// retry brings the same ID, which is no reboot.
 func TestHelloLogsARebootWhenTheDispatchStepFails(t *testing.T) {
 	t.Parallel()
 
 	var logged logBuffer
 
 	p := newLoggedPlane(t, slog.New(slog.NewTextHandler(&logged, nil)))
+	conn := p.connect()
+	p.task()
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	require.Equal(t, nodeproto.AckCommitted,
+		p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+
 	connect := func(boot string) int {
 		t.Helper()
 
 		return p.rawHello(map[string]any{"instance_id": "inst_1", "daemon_version": "test", "worktree_root": "/srv/wt",
-			"runtimes": []any{}, "claims": []any{}, "held": []any{}, "lists_held": true, "boot_id": boot})
+			"runtimes": []any{}, "held": []any{offer.DispatchID}, "lists_held": true, "boot_id": boot,
+			"claims": []any{map[string]any{"dispatch_id": offer.DispatchID, "epoch": 1}}})
 	}
 
 	require.Equal(t, http.StatusOK, connect("boot-1"))
 
-	p.exec("ALTER TABLE dispatches RENAME TO dispatches_cut")
+	// Only the Dispatch step writes dispatches: the hello's own transaction writes the node.
+	p.exec(`CREATE TRIGGER cut_dispatch_step BEFORE UPDATE ON dispatches
+		BEGIN SELECT RAISE(ABORT, 'the Dispatch step is cut'); END`)
 	assert.Equal(t, http.StatusInternalServerError, connect("boot-2"), "the Dispatch step failed")
-	p.exec("ALTER TABLE dispatches_cut RENAME TO dispatches")
+	p.exec("DROP TRIGGER cut_dispatch_step")
 
 	require.Equal(t, http.StatusOK, connect("boot-2"), "the node's retry")
 
