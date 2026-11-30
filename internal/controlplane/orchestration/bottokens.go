@@ -135,9 +135,9 @@ func (s *Service) RevokeBotToken(secret string) {
 // authenticateBotToken returns the token a Bot token's secret belongs to:
 // its coordinator token, bound to the chat and the Bot. A coordinator token
 // that was revoked ends the Bot tokens made under it.
-func (s *Service) authenticateBotToken(ctx context.Context, secret string) (Token, error) {
+func (s *Service) authenticateBotToken(ctx context.Context, hash string) (Token, error) {
 	s.botTokens.mu.Lock()
-	b, ok := s.botTokens.byHash[bearertoken.Hash(secret)]
+	b, ok := s.botTokens.byHash[hash]
 	s.botTokens.mu.Unlock()
 
 	if !ok {
@@ -159,7 +159,7 @@ func (s *Service) authenticateBotToken(ctx context.Context, secret string) (Toke
 	if err := s.botTokenBound(ctx, b); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			s.botTokens.mu.Lock()
-			delete(s.botTokens.byHash, bearertoken.Hash(secret))
+			delete(s.botTokens.byHash, hash)
 			s.botTokens.mu.Unlock()
 		}
 

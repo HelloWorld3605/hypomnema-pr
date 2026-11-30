@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
@@ -151,7 +152,7 @@ func (s *Service) AskApproval(ctx context.Context, n NewApproval) (approval Appr
 			return err
 		}
 
-		routineID, routineRunID, err := routinestore.RunOfAskerTx(ctx, q, n.RunKey, n.ChatID)
+		routineID, routineRunID, err := s.routineRunOfAsker(ctx, q, n.RunKey, n.ChatID)
 		if err != nil {
 			return err
 		}
@@ -311,12 +312,33 @@ func (s *Service) StandingGrant(ctx context.Context, n NewApproval) (bool, error
 		return false, err
 	}
 
-	routineID, _, err := routinestore.RunOfAskerTx(ctx, q, n.RunKey, n.ChatID)
+	routineID, _, err := s.routineRunOfAsker(ctx, q, n.RunKey, n.ChatID)
 	if err != nil {
 		return false, err
 	}
 
 	return standingGrant(ctx, q, n, runID, routineID)
+}
+
+// routineRunOfAsker attributes a request to a live Routine run. A supplied
+// key takes precedence over chat attribution, even if the key is unknown.
+func (s *Service) routineRunOfAsker(
+	ctx context.Context, q *store.Queries, runKey, chatID string,
+) (string, string, error) {
+	if runKey != "" {
+		found, err := s.lookupCredential(ctx, q, runKey, bearertoken.Run)
+		if errors.Is(err, ErrNotFound) {
+			return "", "", nil
+		}
+
+		return found.routineID, found.routineRunID, err
+	}
+
+	if chatID != "" {
+		return routinestore.RunOfChatTx(ctx, q, chatID)
+	}
+
+	return "", "", nil
 }
 
 // standingGrant is whether an action is allowed for the asker's Routine, or for the rest of its Run or chat.

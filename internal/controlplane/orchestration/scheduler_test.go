@@ -593,7 +593,7 @@ func TestNodeTokenAuthenticatesAndIsNotStored(t *testing.T) {
 	n, token, err := w.s.AddNode(t.Context(), "node_new", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 0, n.MaxDispatches, "a new node has no cap (issue #731)")
-	assert.True(t, strings.HasPrefix(token, "hyn_"))
+	assert.True(t, strings.HasPrefix(token, "hyp_node_v1_"))
 
 	got, _, err := w.s.AuthenticateNodeToken(t.Context(), token)
 	require.NoError(t, err)

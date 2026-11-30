@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { createRequire } from "node:module"
+import { dirname, resolve } from "node:path"
 import tailwindcss from "@tailwindcss/vite"
 import { tanstackRouter } from "@tanstack/router-plugin/vite"
 import babel from "@rolldown/plugin-babel"
@@ -15,10 +16,17 @@ const api = process.env.HYPOMNEMA_API_URL ?? "http://127.0.0.1:8080"
 // another release. Copied from MemoryOS (web/vite.config.ts, the owner's own code). The app's policy allows no
 // WebAssembly, so pdf.js uses their JavaScript fallbacks.
 function pdfjsDecoders(): Plugin {
-  const root = resolve(import.meta.dirname, "node_modules/pdfjs-dist")
-  const version = (
-    JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")) as { version: string }
-  ).version
+  const require = createRequire(import.meta.url)
+  const fromReactPdf = createRequire(require.resolve("react-pdf/package.json"))
+  const manifest = fromReactPdf.resolve("pdfjs-dist/package.json")
+  // The worker URL resolves through the app's public hoist. Verify that it reaches the same installation.
+  if (require.resolve("pdfjs-dist/package.json") !== manifest) {
+    throw new Error(
+      "The app must use react-pdf's hoisted pdfjs-dist for the PDF.js worker and decoders.",
+    )
+  }
+  const root = dirname(manifest)
+  const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string }
   const directory = `assets/pdfjs-${version}/`
   const files = readdirSync(resolve(root, "wasm")).filter((name) =>
     /^(jbig2|openjpeg)[\w-]*\.(wasm|js)$/.test(name),

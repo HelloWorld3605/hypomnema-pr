@@ -26,9 +26,7 @@ package routinestore
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1148,14 +1146,14 @@ func ClaimDueTx(ctx context.Context, q *store.Queries, now int64, limit int) (du
 // again is refused, so a request can present the key only from inside the
 // run the launcher started.
 func (s *Store) ClaimRoutineScript(ctx context.Context, routineID, bot string) (ScriptLaunch, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	key, err := bearertoken.Generate(bearertoken.Run)
+	if err != nil {
 		return ScriptLaunch{}, fmt.Errorf("making a run's key: %w", err)
 	}
 
-	out := ScriptLaunch{Key: "hrk_" + hex.EncodeToString(raw)}
+	out := ScriptLaunch{Key: key}
 
-	err := s.write(ctx, func(q *store.Queries, _ int64) error {
+	err = s.write(ctx, func(q *store.Queries, _ int64) error {
 		row, err := q.GetRoutine(ctx, routineID)
 		if err != nil {
 			return storeutil.NotFound(err, "routine", routineID)
@@ -1552,23 +1550,17 @@ func (s *Store) RevokeRoutineGrant(ctx context.Context, routineID, integration, 
 	return nil
 }
 
-// RunOfAskerTx finds, with the caller's queries, the live run of a Routine a
-// request belongs to: the run whose chat asks, or the run whose key the
-// script presents. A key is given once, to the launcher that starts the
-// run's script, so naming a Routine is not enough to be its run. Both are
-// empty for a request no live run made.
-func RunOfAskerTx(ctx context.Context, q *store.Queries, runKey, chatID string) (routineID, runID string, err error) {
-	var run store.RoutineRun
+// RunOfKeyHashTx identifies the live Routine run whose launcher claimed the key.
+func RunOfKeyHashTx(ctx context.Context, q *store.Queries, hash string) (routineID, runID string, err error) {
+	return askerRun(q.LiveRoutineRunOfKey(ctx, nullString(hash)))
+}
 
-	switch {
-	case runKey != "":
-		run, err = q.LiveRoutineRunOfKey(ctx, nullString(bearertoken.Hash(runKey)))
-	case chatID != "":
-		run, err = q.LiveRoutineRunOfChat(ctx, nullString(chatID))
-	default:
-		return "", "", nil
-	}
+// RunOfChatTx identifies the live Routine run whose chat made a request.
+func RunOfChatTx(ctx context.Context, q *store.Queries, chatID string) (routineID, runID string, err error) {
+	return askerRun(q.LiveRoutineRunOfChat(ctx, nullString(chatID)))
+}
 
+func askerRun(run store.RoutineRun, err error) (string, string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", nil
 	}

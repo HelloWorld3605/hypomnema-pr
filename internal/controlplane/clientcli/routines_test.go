@@ -179,7 +179,7 @@ func TestRoutinesFromTheCLI(t *testing.T) {
 
 	key, err := os.ReadFile(runKeyFile(into, sync.Id))
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(key), "hrk_"), "the run's key is beside the script")
+	assert.True(t, strings.HasPrefix(string(key), "hyp_run_v1_"), "the run's key is beside the script")
 
 	_, err = pi.cmd(t, "routines", "script", sync.Id, "--bot", "coordinator", "--into", into)
 	require.ErrorContains(t, err, "was started already", "a run's script and key are given once")
@@ -417,5 +417,5 @@ func TestAScriptsRequestsBelongToItsRun(t *testing.T) { //nolint:paralleltest //
 	require.ErrorContains(t, err, "a routine's run starts no routines")
 
 	assert.Contains(t, w.logs.String(), `verdict="approved for the routine"`)
-	assert.NotContains(t, w.logs.String(), "hrk_", "a run's key is in no log line")
+	assert.NotContains(t, w.logs.String(), "hyp_run_v1_", "a run's key is in no log line")
 }

@@ -25,8 +25,8 @@ updates:
       # Its next build is used: the releases need the JavaScript compiler API that TypeScript 7 dropped, and
       # Dependabot reads 0.0.0-next-… as older than every release (#424). A newer next build is taken by hand.
       - dependency-name: "@hey-api/openapi-ts"
-      # react-pdf names the one pdf.js it runs with (11.0.0: 6.3.289) and the worker must be the same version, so
-      # pdfjs-dist moves only with react-pdf, by hand (#435).
+      # The PDF.js API, worker and decoders must match. pnpm exposes react-pdf's exact pdfjs-dist dependency to
+      # the app, so update it only through react-pdf (#435).
       - dependency-name: "pdfjs-dist"
       # monaco-yaml 5.5.1 validates no YAML under monaco-editor 0.57 (its worker imports monaco-editor/esm/vs/...,
       # which the exports of 0.53 and later refuse); Omnara stays on 0.52 too. Taken again once monaco-yaml follows.

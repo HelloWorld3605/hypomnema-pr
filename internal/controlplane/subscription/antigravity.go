@@ -294,6 +294,12 @@ func (a *Antigravity) token(ctx context.Context, doing string, form url.Values) 
 // (packages/catalog/src/discovery/antigravity.ts, ANTIGRAVITY_DISCOVERY_DENYLIST; issue #639).
 var antigravityDenied = []string{"chat_20706", "chat_23310", "gemini-2.5-pro"}
 
+// 9router-go and 9router exclude tab_ entries when reading Google's model
+// list (issue #1491).
+func antigravityModelDenied(name string) bool {
+	return strings.HasPrefix(name, "tab_") || slices.Contains(antigravityDenied, name)
+}
+
 // antigravityRow is one row of the list fetchAvailableModels answers.
 type antigravityRow struct {
 	IsInternal bool `json:"isInternal"`
@@ -352,7 +358,7 @@ func (a *Antigravity) Models(ctx context.Context, token Token) ([]ServedModel, e
 	models := make([]ServedModel, 0, len(rows))
 
 	for name, info := range rows {
-		if info.IsInternal || info.Disabled || slices.Contains(antigravityDenied, name) {
+		if info.IsInternal || info.Disabled || antigravityModelDenied(name) {
 			continue
 		}
 
@@ -389,7 +395,7 @@ func (a *Antigravity) Roster(ctx context.Context, token Token) ([]RosterRow, err
 	for name, info := range rows {
 		out = append(out, RosterRow{
 			Name: name, Internal: info.IsInternal, Disabled: info.Disabled,
-			Denied: slices.Contains(antigravityDenied, name),
+			Denied: antigravityModelDenied(name),
 		})
 	}
 
