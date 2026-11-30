@@ -86,6 +86,10 @@ type Document struct {
 	// Title is the post's own title, when the read gave one other than the search's; it is in Text too.
 	Title     string
 	Published *time.Time
+	// Evidence is the item's label once its text is this read's (issue #1610): direct_post for a page read in full,
+	// archive_record for a Reddit thread read from Arctic Shift's copy; empty keeps the item's label, as for a Reddit
+	// post the source gave whose comments alone were read.
+	Evidence string
 }
 
 func (p Platform) backendNames() []string {

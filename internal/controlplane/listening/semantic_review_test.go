@@ -132,7 +132,7 @@ func TestAThreadNotReadStaysASearchCard(t *testing.T) {
 	}
 
 	for i := range threads {
-		threads[i].Text = "Snippet: " + threads[i].Title
+		threads[i].Text, threads[i].Evidence = "Snippet: "+threads[i].Title, listening.EvidenceSearchCard
 	}
 
 	oneCluster := func(call modelCall) (string, error) {
@@ -152,7 +152,7 @@ func TestAThreadNotReadStaysASearchCard(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, it := range a.Items {
-		assert.False(t, it.Direct, "%s was not read", it.Title)
+		assert.Equal(t, listening.EvidenceSearchCard, it.Evidence, "%s was not read", it.Title)
 		assert.Empty(t, it.Quotes, "no quote is checked against a snippet")
 	}
 

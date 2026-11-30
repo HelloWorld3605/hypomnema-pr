@@ -191,9 +191,10 @@ func (o zhihuObject) item(entryType string) (Item, bool) {
 		author = o.Author.Name
 	}
 
+	// The search's excerpt first, cut at 300: a search card (issue #1610).
 	it := Item{
 		NativeID: id, URL: link, Title: title, Text: cut(stripHTML(cmpOr(o.Excerpt, o.Content)), 300), Author: author,
-		Direct: true, Engagement: map[string]float64{
+		Evidence: EvidenceSearchCard, Engagement: map[string]float64{
 			"voteups": float64(o.VoteupCount), "comments": float64(o.CommentCount),
 			"collects": float64(max(o.Collected, o.Favlists)),
 		},

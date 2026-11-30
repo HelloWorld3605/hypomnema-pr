@@ -166,6 +166,7 @@ func TestAThreadReadLateIsCheckedAgainstItsOwnTitle(t *testing.T) {
 
 	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC hoàn 99 triệu", "", 1)
+	thread.Evidence = listening.EvidenceSearchCard // only the web search showed it
 
 	m := &fakeModel{answer: steps(nil, nil, func(call modelCall) (string, error) {
 		var rows []string

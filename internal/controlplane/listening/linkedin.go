@@ -429,7 +429,7 @@ func linkedInItems(s linkedInPage, now time.Time) []Item {
 
 		seen[p.URN] = true
 		it := Item{
-			NativeID: p.URN, URL: linkedInURL + "/feed/update/" + p.URN + "/", Text: text, Direct: true,
+			NativeID: p.URN, URL: linkedInURL + "/feed/update/" + p.URN + "/", Text: text, Evidence: EvidenceDirectPost,
 		}
 
 		if at, ok := linkedInTime(m[2], now); ok {

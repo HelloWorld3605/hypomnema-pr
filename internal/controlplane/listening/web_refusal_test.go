@@ -189,7 +189,8 @@ func TestARefusedPageStaysASearchCard(t *testing.T) {
 		assert.Equal(t, listening.StateOK, web.State, "round %d", round)
 		assert.Empty(t, web.Code, "round %d: a page's refusal is no failure of the source", round)
 
-		assert.True(t, itemByTitle(t, a, "Bài viết đọc được").Direct, "round %d: the other page is read", round)
+		assert.Equal(t, listening.EvidenceDirectPost, itemByTitle(t, a, "Bài viết đọc được").Evidence,
+			"round %d: the other page is read", round)
 
 		for _, card := range []struct {
 			path, title string
@@ -199,7 +200,7 @@ func TestARefusedPageStaysASearchCard(t *testing.T) {
 			{"/busy", "Diễn đàn báo quá tải", listening.CodeRateLimited},
 		} {
 			it := itemByTitle(t, a, card.title)
-			assert.False(t, it.Direct, "round %d %s", round, card.path)
+			assert.Equal(t, listening.EvidenceSearchCard, it.Evidence, "round %d %s", round, card.path)
 			assert.Equal(t, s.site+card.path, it.URL)
 			assert.Equal(t, "Đoạn trích: "+card.title, it.Text, "%s keeps its excerpt", card.path)
 			assert.Contains(t, a.Pass.Read.Detail, it.ID+" not read: "+string(card.code)+": ", card.path)

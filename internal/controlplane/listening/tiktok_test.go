@@ -377,7 +377,7 @@ func TestTikTokReadsItsWebAPIFromTheAccountsTab(t *testing.T) {
 	assert.Equal(t, recent, v.PublishedAt.UTC())
 	assert.InDelta(t, 120000, v.Engagement["views"], 0, "statsV2's counts are read first")
 	assert.InDelta(t, 20, v.Engagement["shares"], 0)
-	assert.True(t, v.Direct)
+	assert.Equal(t, listening.EvidenceDirectPost, v.Evidence)
 
 	require.Len(t, comments, 2*5, "five comments of each video read, the author's own among them")
 

@@ -23,3 +23,16 @@ func Named(source string) bool {
 
 // Relevance is relevance, for the tests that compare it with last30days' token_overlap_relevance.
 var Relevance = relevance
+
+// AuditOf is audit, for the tests that audit the items a route gives (issue #1610).
+var AuditOf = audit
+
+// Body is the text an item keeps for its full read, for the tests of the dedupe's merge (issue #1610).
+func Body(it Item) string { return it.body }
+
+// WithBody is the item with the text it keeps for its full read, as inWindow keeps it.
+func WithBody(it Item) Item {
+	it.body = it.Text
+
+	return it
+}
