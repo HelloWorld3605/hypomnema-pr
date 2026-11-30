@@ -206,8 +206,7 @@ func TestRevokingACoordinatorTokenEndsItsChildren(t *testing.T) {
 
 	theirSession, err := w.s.AddAgentSession(ctx, theirs.ID, nil)
 	require.NoError(t, err)
-	theirKey, err := g.AddDispatchKey(ctx, theirs.ID, "model-a")
-	require.NoError(t, err)
+	theirKeys := liveDispatchKeys(t, g, theirs.ID)
 	mySession, err := w.s.AddAgentSession(ctx, mine.ID, nil)
 	require.NoError(t, err)
 	myKey, err := g.AddDispatchKey(ctx, mine.ID, "model-a")
@@ -222,8 +221,11 @@ func TestRevokingACoordinatorTokenEndsItsChildren(t *testing.T) {
 	_, err = g.Authenticate(ctx, chatSecret)
 	require.ErrorIs(t, err, modelgateway.ErrUnauthorized, "its chat's key")
 	assert.Equal(t, string(bearertoken.RevokedParentRevoked), w.revocation("gateway_keys", chatKey.ID))
-	_, err = g.Authenticate(ctx, theirKey)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized, "its Run's Dispatch key")
+	for _, key := range theirKeys {
+		_, err = g.Authenticate(ctx, key.secret)
+		require.ErrorIs(t, err, modelgateway.ErrUnauthorized, "its Run's Dispatch key")
+		assert.Equal(t, string(bearertoken.RevokedParentRevoked), w.revocation("gateway_keys", key.id))
+	}
 	_, err = w.s.AgentSessionOf(ctx, theirSession)
 	require.ErrorIs(t, err, ErrNotFound, "its Run's agent session")
 
@@ -302,6 +304,30 @@ func TestTheMigrationEndsTheChildrenOfACoordinatorTokenRevokedBefore(t *testing.
 	require.NoError(t, err)
 }
 
+type dispatchTestKey struct {
+	id     string
+	secret string
+}
+
+func liveDispatchKeys(t *testing.T, g *modelgateway.Service, id string) []dispatchTestKey {
+	t.Helper()
+
+	ctx := t.Context()
+	keys := make([]dispatchTestKey, 0, 2)
+	for range 2 {
+		secret, err := g.AddDispatchKey(ctx, id, "model-a")
+		require.NoError(t, err)
+		keys = append(keys, dispatchTestKey{secret: secret})
+	}
+	for i := range keys {
+		key, err := g.Authenticate(ctx, keys[i].secret)
+		require.NoError(t, err)
+		keys[i].id = key.ID
+	}
+
+	return keys
+}
+
 // Scenario (issue #996): the owner removes a node whose Dispatch settled before the keys sweep ended its keys. The
 // node's tokens and the Dispatch's agent session and gateway key end with the reason node_removed and are refused.
 func TestRemovingANodeEndsTheKeysOfItsDispatches(t *testing.T) {
@@ -318,8 +344,7 @@ func TestRemovingANodeEndsTheKeysOfItsDispatches(t *testing.T) {
 	d, c := w.start(task.ID)
 	session, err := w.s.AddAgentSession(ctx, d.ID, nil)
 	require.NoError(t, err)
-	key, err := g.AddDispatchKey(ctx, d.ID, "model-a")
-	require.NoError(t, err)
+	keys := liveDispatchKeys(t, g, d.ID)
 	require.NoError(t, w.finish(c, success("done")))
 
 	require.NoError(t, w.s.RemoveNode(ctx, n.ID))
@@ -337,16 +362,16 @@ func TestRemovingANodeEndsTheKeysOfItsDispatches(t *testing.T) {
 
 	_, err = w.s.AgentSessionOf(ctx, session)
 	require.ErrorIs(t, err, ErrNotFound)
-	_, err = g.Authenticate(ctx, key)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	for _, key := range keys {
+		_, err = g.Authenticate(ctx, key.secret)
+		require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+		assert.Equal(t, string(bearertoken.RevokedNodeRemoved), w.revocation("gateway_keys", key.id))
+	}
 
-	var sessionReason, keyReason string
+	var sessionReason string
 	require.NoError(t, w.db.QueryRowContext(ctx,
 		"SELECT revoke_reason FROM agent_sessions WHERE dispatch_id = ?", d.ID).Scan(&sessionReason))
-	require.NoError(t, w.db.QueryRowContext(ctx,
-		"SELECT revoke_reason FROM gateway_keys WHERE dispatch_id = ?", d.ID).Scan(&keyReason))
 	assert.Equal(t, string(bearertoken.RevokedNodeRemoved), sessionReason)
-	assert.Equal(t, string(bearertoken.RevokedNodeRemoved), keyReason)
 }
 
 // Scenario (issue #996): the owner deletes a chat that has a link, a pi's key and a pi's Bot token. The key ends

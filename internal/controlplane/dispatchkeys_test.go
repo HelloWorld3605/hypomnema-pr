@@ -142,14 +142,63 @@ func TestAnOfferCarriesTheGatewaysKeyUntilTheDispatchSettles(t *testing.T) {
 	assert.Equal(t, through.DispatchID, key.DispatchID)
 	assert.Equal(t, []string{"gpt-sol"}, key.Models)
 
+	resentKey, ok := keys.Key(ctx, through.DispatchID, through.Model)
+	require.True(t, ok)
+	require.NotEqual(t, resentKey, through.ModelKey, "a resend gets a fresh key")
+
+	accept, err := nodeproto.Encode(nodeproto.TypeReport, nodeproto.Report{
+		ReportID: "rep_accept", Kind: nodeproto.ReportAccept, DispatchID: through.DispatchID,
+	})
+	require.NoError(t, err)
+	require.NoError(t, wsjson.Write(ctx, conn, accept))
+
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	for {
+		var msg nodeproto.Message
+		require.NoError(t, wsjson.Read(readCtx, conn, &msg))
+		if msg.Type == nodeproto.TypeReportAck {
+			var ack nodeproto.ReportAck
+			require.NoError(t, json.Unmarshal(msg.Payload, &ack))
+			require.Equal(t, "rep_accept", ack.ReportID)
+			require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+			break
+		}
+	}
+
+	var accepts, leaked int
+	require.NoError(t, db.QueryRowContext(ctx, "SELECT count(*) FROM receipts WHERE method = 'accept'").Scan(&accepts))
+	require.Equal(t, 1, accepts, "the acknowledgement has a persisted receipt")
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM receipts
+		WHERE instr(response, ?) > 0 OR instr(response, ?) > 0`, through.ModelKey, resentKey).Scan(&leaked))
+	require.Zero(t, leaked, "neither offer key is stored in a receipt")
+
 	keys.sweep(ctx)
 
-	_, err = gateway.Authenticate(ctx, through.ModelKey)
-	require.NoError(t, err, "the key works while the Dispatch is not settled")
+	for _, secret := range []string{through.ModelKey, resentKey} {
+		_, err = gateway.Authenticate(ctx, secret)
+		require.NoError(t, err, "both keys work while the Dispatch is unsettled")
+	}
 
 	require.NoError(t, svc.CancelRun(ctx, run.ID))
+
+	stopped, err := nodeproto.Encode(nodeproto.TypeReport, nodeproto.Report{
+		ReportID: "rep_stopped", Kind: nodeproto.ReportStopped, DispatchID: through.DispatchID, Epoch: 1,
+	})
+	require.NoError(t, err)
+	require.NoError(t, wsjson.Write(ctx, conn, stopped))
+	require.EventuallyWithT(t, func(collect *assert.CollectT) {
+		dispatch, err := svc.GetDispatch(ctx, through.DispatchID)
+		if assert.NoError(collect, err) {
+			assert.True(collect, dispatch.Settled())
+		}
+	}, 5*time.Second, 10*time.Millisecond)
+
 	keys.sweep(ctx)
 
-	_, err = gateway.Authenticate(ctx, through.ModelKey)
-	require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	for _, secret := range []string{through.ModelKey, resentKey} {
+		_, err = gateway.Authenticate(ctx, secret)
+		require.ErrorIs(t, err, modelgateway.ErrUnauthorized)
+	}
 }

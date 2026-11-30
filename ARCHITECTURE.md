@@ -4262,11 +4262,13 @@ capabilities do not exist yet.
   Dispatch, chat and Bot keys cannot be edited or read here.
 - A Dispatch whose model the gateway serves gets a key of its own (issue #107, as the git host's token travels):
   made as its offer is sent to the node, good for the Dispatch's model only, carried in the offer (`model_key`). An
-  offer sent again carries a new key and the earlier one stops. The control plane revokes a Dispatch's keys when the
-  Dispatch settles, looked for at every commit of orchestration and every minute. The Codex runner uses it, and
-  the Claude Code runner, which has no other credential since issue #381. The offer also carries the model's
-  context window and largest output as the gateway resolves them (`model_context_window`, `model_max_output`,
-  issue #1019), absent when it knows neither; each runner tells its CLI, below.
+  offer sent again carries a new key. Earlier keys stay live because the node keeps the first offer it stored
+  (issue #1500). The control plane revokes every key when the Dispatch settles, looked for at every orchestration
+  commit and every minute. The same keys are revoked when the Run's coordinator token is revoked or the node is
+  removed (issue #996). The Codex and Claude Code runners use the key from their stored offer. Claude Code has no
+  other credential since issue #381. The offer also carries the model's context window and largest output as the
+  gateway resolves them (`model_context_window`, `model_max_output`, issue #1019), absent when it knows neither;
+  each runner tells its CLI, below.
 - A chat's pi gets a key of its own too (issue #204, after Omnigent, whose pi asks the process that started it):
   - The coordinator's supervisor asks for it as it starts pi for the chat (`AddChatKey`): good for the chat's model
     (its own, or its Bot's; issue #369), or for every model when neither names one, and made again for the new model

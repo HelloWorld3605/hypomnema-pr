@@ -79,8 +79,8 @@ func (w WorkerWeb) dispatchKey(dispatchID string) func(context.Context) (string,
 	return func(ctx context.Context) (string, bool) { return dispatchKeyID(ctx, w.Gateway, w.Logger, dispatchID) }
 }
 
-// dispatchKeyID is the id of a Dispatch's gateway key; false for a Dispatch that has none (a worker whose model the
-// gateway does not serve).
+// dispatchKeyID selects a live key for calls made on a Dispatch's behalf.
+// It returns false when the Dispatch has no live key.
 func dispatchKeyID(ctx context.Context, gateway *Service, logger *slog.Logger, dispatchID string,
 ) (string, bool) {
 	k, err := gateway.DispatchKey(ctx, dispatchID)
