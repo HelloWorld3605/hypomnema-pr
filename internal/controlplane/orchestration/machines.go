@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
@@ -255,7 +256,7 @@ func (s *Service) BeginMachine(ctx context.Context, n NewMachine) (Node, string,
 			ErrInvalid, MaxDispatchesLimit)
 	}
 
-	token, err := newNodeToken()
+	token, err := bearertoken.Generate(bearertoken.Node)
 	if err != nil {
 		return Node{}, "", "", err
 	}
@@ -286,7 +287,7 @@ func (s *Service) BeginMachine(ctx context.Context, n NewMachine) (Node, string,
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{
-			ID: tokenID, NodeID: id, Name: firstNodeTokenName, TokenHash: tokenHash(token), Now: now,
+			ID: tokenID, NodeID: id, Name: firstNodeTokenName, TokenHash: bearertoken.Hash(token), Now: now,
 		})
 	})
 	if err != nil {

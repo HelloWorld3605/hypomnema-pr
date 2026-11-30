@@ -3970,10 +3970,10 @@ back. Every stored kind keeps `revoked_at`, `revoke_reason` and `last_used_at`, 
 | Owner | owner Client token (laptop CLI, `hypomnema mcp`); Web session | `client_tokens`, `web_sessions`: SHA-256 | everything | the token when revoked; the session 30 days after its last use, at sign-out or a new password |
 | Coordinator | coordinator Client token | `client_tokens`: SHA-256 | create and change its own Runs, read the rest; never decide an Approval or change a setting | when revoked |
 | Bot (the main Bot too) | Bot token, one a pi process, bound to one chat | memory: SHA-256 | work in that chat with the Connections it was given; never decide an Approval (`clientapi/policy.go`), mint or widen a credential, change a setting | when its pi ends, its coordinator token is revoked, or its chat or Bot is deleted |
-| Routine | the run's Bot token and Run key (`hrk_`) | memory; `routine_runs.key_hash` | as a Bot, without a chat | when the run ends |
+| Routine | the run's Bot token and Run key (`hyp_run_v1_`, legacy `hrk_`) | memory; `routine_runs.key_hash` | as a Bot, without a chat | when the run ends |
 | Worker | its Dispatch's Session key, Gateway key and repository token | `agent_sessions`, `gateway_keys`: SHA-256; the token from the vault, in the offer | the Connections its Run was given | when the Dispatch settles, the coordinator token that created its Run is revoked, or its node is removed |
 | Owner's tools | owner-made Gateway key | `gateway_keys`: SHA-256 and a copy sealed in the vault | the models and endpoints it names | when revoked |
-| Node | Node token (`hyn_`) | `node_tokens`: SHA-256 | take offers and report; not the client API | when revoked or its node is removed |
+| Node | Node token (`hyp_node_v1_`, legacy `hyn_`) | `node_tokens`: SHA-256 | take offers and report; not the client API | when revoked or its node is removed |
 | Share viewer | Share link | `artifact_shares`: SHA-256 and a copy sealed in the vault | view one artifact | when the owner revokes it or its chat is deleted |
 | WebSocket | single-use Ticket | memory | open one terminal, browser view, phone view or meeting track | 30–60 s after it is given |
 

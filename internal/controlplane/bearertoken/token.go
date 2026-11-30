@@ -1,4 +1,4 @@
-// Package bearertoken makes and checks the client API's tokens (issue #41).
+// Package bearertoken makes and checks the control plane's bearer tokens.
 // The format follows Omnara's internal/bearertoken (Apache-2.0): a prefix that
 // names the kind and version, 43 Base62 characters of secret (256 bits), and a
 // 6-character CRC32 checksum, so a mistyped or foreign token is refused before
@@ -36,10 +36,14 @@ const (
 	// is made as pi starts and ends with it; it is never stored, so none
 	// outlives the control plane (OpenMausBot's broker token per process).
 	Bot Kind = "bot"
+	// Node is a node's own token to take offers and report to the control plane.
+	Node Kind = "node"
+	// Run is a Routine script's key for the lifetime of one run.
+	Run Kind = "run"
 )
 
 // Kinds lists every kind.
-var Kinds = []Kind{Owner, Coordinator, Gateway, Session, Bot}
+var Kinds = []Kind{Owner, Coordinator, Gateway, Session, Bot, Node, Run}
 
 // ClientKinds lists the kinds the client API accepts.
 var ClientKinds = []Kind{Owner, Coordinator}

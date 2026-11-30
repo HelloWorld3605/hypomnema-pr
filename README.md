@@ -122,6 +122,8 @@ The short way, once a release exists: steps 1 and 2 below, then on the control p
 (`curl -fsSL https://<control plane>/install/node.sh | sh`), pasting the token when asked. That does steps 3, 4 and
 6; step 5 is done once on the control plane, for every node. Set `HYPOMNEMA_PUBLIC_URL` on the control plane to the URL nodes reach it at.
 
+If a new node token is refused by an older binary, run the control plane’s install line with its default release source.
+
 By hand:
 
 1. Create a dedicated user without sudo, and work as that user:

@@ -1,10 +1,13 @@
 package orchestration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 )
 
 // Scenario: the owner gives a node a second token and revokes the first. Each
@@ -20,6 +23,11 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 	added, second, err := w.s.AddNodeToken(t.Context(), n.ID, "rotation")
 	require.NoError(t, err)
 	assert.NotEqual(t, first, second)
+	for _, secret := range []string{first, second} {
+		kind, parseErr := bearertoken.Parse(secret)
+		require.NoError(t, parseErr)
+		assert.Equal(t, bearertoken.Kind("node"), kind)
+	}
 
 	_, firstID, err := w.s.AuthenticateNodeToken(t.Context(), first)
 	require.NoError(t, err)
@@ -45,6 +53,39 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 	assert.Nil(t, tokens[1].RevokedAt)
 
 	_, _, err = w.s.AddNodeToken(t.Context(), "nod_missing", "x")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// With the database unavailable, the only successful rejection is one that
+// happens before a lookup. The positive control shows that a real node token
+// reaches the database.
+func TestNodeAuthenticationRejectsBadChecksumAndWrongKindBeforeRead(t *testing.T) {
+	t.Parallel()
+
+	s, db, _ := newTestService(t)
+	ctx := t.Context()
+	_, nodeToken, err := s.AddNode(ctx, "node", 0)
+	require.NoError(t, err)
+	_, ownerToken, err := s.AddToken(ctx, "owner", bearertoken.Owner)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	badChecksum := nodeToken[:len(nodeToken)-1] + "0"
+	if strings.HasSuffix(nodeToken, "0") {
+		badChecksum = nodeToken[:len(nodeToken)-1] + "1"
+	}
+
+	_, _, err = s.AuthenticateNodeToken(ctx, nodeToken)
+	require.ErrorContains(t, err, "database is closed")
+
+	_, _, err = s.AuthenticateNodeToken(ctx, badChecksum)
+	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorContains(t, err, "checksum mismatch")
+
+	_, _, err = s.AuthenticateNodeToken(ctx, ownerToken)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	_, err = s.AuthenticateToken(ctx, nodeToken)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -110,7 +151,7 @@ func TestMigrationKeepsNodeTokens(t *testing.T) {
 	const token = "hyn_from_before"
 
 	_, err := db.ExecContext(ctx, `INSERT INTO nodes (id, name, token_hash, status, max_dispatches, runtimes,
-		created_at, updated_at) VALUES ('nod_old', 'zm', ?, 'drained', 3, '[]', 100, 100)`, tokenHash(token))
+		created_at, updated_at) VALUES ('nod_old', 'zm', ?, 'drained', 3, '[]', 100, 100)`, bearertoken.Hash(token))
 	require.NoError(t, err)
 
 	require.NoError(t, Migrate(ctx, db))
