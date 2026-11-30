@@ -6,9 +6,11 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
@@ -35,8 +37,8 @@ import (
 // <home>/tools/<name>/<version>/<name>.
 
 const (
-	// maxToolDownloadBytes bounds a release file; gws' is 7 MB, omp's binary
-	// 286 MB (issue #107).
+	// maxToolDownloadBytes bounds a release file whose size its publisher does not give; gws' is 7 MB, omp's
+	// binary 286 MB (issue #107). One with a size is bounded by it: Claude Code's binary is 402 MB (issue #919).
 	maxToolDownloadBytes = 512 << 20
 	// maxToolBinaryBytes bounds the command unpacked from it; gws is 18 MB.
 	// A directory unpacked from a .zip is bounded by it too, all its files
@@ -50,7 +52,21 @@ var (
 	toolNamePattern    = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
 	toolVersionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 	sha256Pattern      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	sha512Pattern      = regexp.MustCompile(`^[0-9a-f]{128}$`)
 )
+
+// ChecksumError is a release file whose checksum is not the pinned one. Whole says the file had the size its
+// publisher gave, so the release itself differs and trying again fetches the same file; a cut-off body or an error
+// page is another size and may pass next time (Orca's ArchiveHashMismatchError, issue #919).
+type ChecksumError struct {
+	Tool, Version, Got, Want string
+	Whole                    bool
+}
+
+func (e *ChecksumError) Error() string {
+	return fmt.Sprintf("tool %s %s: the release file's checksum is %s, not the pinned %s; nothing was installed",
+		e.Tool, e.Version, e.Got, e.Want)
+}
 
 // ToolInstaller installs tools under a node's home.
 type ToolInstaller struct {
@@ -132,8 +148,10 @@ func (t ToolInstaller) valid(tool nodeproto.Tool) error {
 		return fmt.Errorf("tool name %q is not a command's name", tool.Name)
 	case !toolVersionPattern.MatchString(tool.Version):
 		return fmt.Errorf("tool %s: version %q is not a version", tool.Name, tool.Version)
-	case !sha256Pattern.MatchString(tool.SHA256):
-		return fmt.Errorf("tool %s: no SHA-256 checksum, so it is not installed", tool.Name)
+	case !sha256Pattern.MatchString(tool.SHA256) && !sha512Pattern.MatchString(tool.SHA512):
+		return fmt.Errorf("tool %s: no SHA-256 or SHA-512 checksum, so it is not installed", tool.Name)
+	case tool.Size < 0:
+		return fmt.Errorf("tool %s: a release file of %d bytes", tool.Name, tool.Size)
 	case !strings.HasPrefix(tool.URL, "https://") && (!t.allowHTTP || !strings.HasPrefix(tool.URL, "http://")):
 		return fmt.Errorf("tool %s: its release file is not fetched over HTTPS", tool.Name)
 	case tool.Binary == "" || path.Clean(tool.Binary) != tool.Binary || path.IsAbs(tool.Binary) ||
@@ -144,8 +162,18 @@ func (t ToolInstaller) valid(tool nodeproto.Tool) error {
 	return nil
 }
 
+// Fetch fetches a valid tool's release file into dir and returns its path once its checksum matched; an agent CLI's
+// install (internal/node/agentcli, issue #919) unpacks it in a folder of its own.
+func (t ToolInstaller) Fetch(ctx context.Context, tool nodeproto.Tool, dir string) (string, error) {
+	if err := t.valid(tool); err != nil {
+		return "", err
+	}
+
+	return t.download(ctx, tool, dir)
+}
+
 // download fetches the release file into dir and returns its path once its
-// checksum matched.
+// checksum matched. A file is bounded by the size its publisher gave, else by maxToolDownloadBytes.
 func (t ToolInstaller) download(ctx context.Context, tool nodeproto.Tool, dir string) (string, error) {
 	client := t.Client
 	if client == nil {
@@ -172,8 +200,19 @@ func (t ToolInstaller) download(ctx context.Context, tool nodeproto.Tool, dir st
 		return "", fmt.Errorf("tool %s: making a file for the download: %w", tool.Name, err)
 	}
 
-	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(resp.Body, maxToolDownloadBytes+1))
+	var sum hash.Hash = sha256.New()
+
+	want := tool.SHA256
+	if want == "" {
+		sum, want = sha512.New(), tool.SHA512
+	}
+
+	limit := int64(maxToolDownloadBytes)
+	if tool.Size > 0 {
+		limit = tool.Size
+	}
+
+	n, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(resp.Body, limit+1))
 
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
@@ -182,11 +221,12 @@ func (t ToolInstaller) download(ctx context.Context, tool nodeproto.Tool, dir st
 	switch got := hex.EncodeToString(sum.Sum(nil)); {
 	case err != nil:
 		err = fmt.Errorf("fetching tool %s %s: %w", tool.Name, tool.Version, err)
-	case n > maxToolDownloadBytes:
-		err = fmt.Errorf("tool %s %s: the release file is over %d MB", tool.Name, tool.Version, maxToolDownloadBytes>>20)
-	case got != tool.SHA256:
-		err = fmt.Errorf("tool %s %s: the release file's checksum is %s, not the pinned %s; nothing was installed",
-			tool.Name, tool.Version, got, tool.SHA256)
+	case n > limit:
+		err = fmt.Errorf("tool %s %s: the release file is over %d bytes", tool.Name, tool.Version, limit)
+	case got != want:
+		err = &ChecksumError{
+			Tool: tool.Name, Version: tool.Version, Got: got, Want: want, Whole: tool.Size > 0 && n == tool.Size,
+		}
 	}
 
 	if err != nil {
@@ -197,6 +237,9 @@ func (t ToolInstaller) download(ctx context.Context, tool nodeproto.Tool, dir st
 
 	return file.Name(), nil
 }
+
+// UnpackMember writes the member of a .tar.gz named binary to target, as a command its owner can run.
+func UnpackMember(archive, binary, target string) error { return unpackTool(archive, binary, target) }
 
 // unpackTool writes the member of a .tar.gz named binary to target, as a
 // command its owner can run.
@@ -247,6 +290,9 @@ func unpackTool(archive, binary, target string) error {
 }
 
 func isZip(url string) bool { return strings.HasSuffix(url, ".zip") }
+
+// IsTarGz says a release file is a .tar.gz; any other but a .zip is the command itself.
+func IsTarGz(url string) bool { return isTarGz(url) }
 
 func isTarGz(url string) bool {
 	return strings.HasSuffix(url, ".tar.gz") || strings.HasSuffix(url, ".tgz")

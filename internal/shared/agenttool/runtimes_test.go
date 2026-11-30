@@ -17,17 +17,19 @@ import (
 
 // Every node of a system the agent CLIs are built for is told to have omp and
 // opencode, each pinned so the node accepts it: fetched over HTTPS, with a
-// SHA-256, the command at a path inside its release file.
+// SHA-256 and a size, the command at a path inside its release file.
 func TestEveryNodeIsToldToHaveTheAgentCLIs(t *testing.T) {
 	t.Parallel()
 
-	for _, system := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "arm64"}} {
+	for _, system := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}} {
 		tools := RuntimeTools(system[0], system[1])
 
 		names := make([]string, 0, len(tools))
 		for _, tool := range tools {
 			names = append(names, tool.Name)
 			require.NoError(t, ToolInstaller{}.valid(tool), "%s on %s", tool.Name, system)
+			// The node keeps room for it above its disk floor, and bounds the download by it (review of #1579, P2-3).
+			assert.Positive(t, tool.Size, "%s on %s has its release file's size", tool.Name, system)
 		}
 
 		assert.Equal(t, []string{"omp", "opencode"}, names, system)

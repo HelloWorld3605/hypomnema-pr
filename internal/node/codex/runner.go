@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
@@ -63,28 +64,48 @@ type CodexRuntime struct {
 	Home string
 	// Exe is the node binary, run as `Exe mcp --dir D`.
 	Exe string
-	// Codex is the codex binary.
+	// Codex is the codex binary; SetCLI changes it while the node runs (issue #919).
 	Codex string
 	// URL is the control plane's base URL; the gateway is at URL/v1.
 	URL string
 	// Env is added to each worker's environment (tests).
 	Env []string
+
+	mu sync.Mutex
+	// managed says Codex is a copy the node installed and keeps (issue #919).
+	managed bool
 }
 
 var _ runner.Runtime = (*CodexRuntime)(nil)
 
+// SetCLI sets the codex binary new Dispatches start, found again once the node installed a new copy, and whether
+// it is the node's own (issue #919). A worker that runs keeps the binary it started with.
+func (rt *CodexRuntime) SetCLI(path string, managed bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	rt.Codex, rt.managed = path, managed
+}
+
+func (rt *CodexRuntime) cli() (string, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+
+	return rt.Codex, rt.managed
+}
+
 // quote writes a string as a TOML value for a -c override.
 func quote(s string) string { return strconv.Quote(s) }
 
-// argv is the command of one turn.
-func (rt *CodexRuntime) argv(o nodeproto.Offer, dir, session string) []string {
+// argv is the command of one turn of codex, the node's own copy when managed.
+func (rt *CodexRuntime) argv(codex string, managed bool, o nodeproto.Offer, dir, session string) []string {
 	provider := "model_providers." + providerID
 	tools := "mcp_servers.hypomnema"
 
 	args, _ := json.Marshal([]string{"mcp", "--dir", bridge.Dir(dir)}) //nolint:errchkjson // Strings always encode.
 
 	argv := []string{
-		rt.Codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
+		codex, "exec", "--json", "--skip-git-repo-check", "--ignore-user-config",
 		"--dangerously-bypass-approvals-and-sandbox",
 		"-c", "model_provider=" + quote(providerID),
 		"-c", provider + ".name=" + quote("Hypomnema"),
@@ -113,6 +134,12 @@ func (rt *CodexRuntime) argv(o nodeproto.Offer, dir, session string) []string {
 	// tokens (models-manager/src/model_info.rs), too large for a smaller one, which then fails before compacting.
 	if o.ModelContextWindow > 0 {
 		argv = append(argv, "-c", "model_context_window="+strconv.FormatInt(o.ModelContextWindow, 10))
+	}
+
+	// Codex's own check for an update is off for the node's own copy, which the node updates (issue #919; Orca's
+	// agent-startup-update-prompt.ts); a person's CLI keeps it.
+	if managed {
+		argv = append(argv, "-c", "check_for_update_on_startup=false")
 	}
 
 	if o.Model != "" {
@@ -145,8 +172,10 @@ func effort(e string) string {
 func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Launch, error) {
 	o := d.Offer
 
+	codex, managed := rt.cli()
+
 	switch {
-	case rt.Codex == "":
+	case codex == "":
 		return runner.Launch{}, errors.New("codex is not on this node's PATH")
 	case o.ModelKey == "":
 		return runner.Launch{}, errors.New("the offer carries no key of the model gateway: " +
@@ -172,7 +201,7 @@ func (rt *CodexRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.L
 		}
 
 		return shim.Spec{
-			Argv: rt.argv(o, dir, runner.Session(d)),
+			Argv: rt.argv(codex, managed, o, dir, runner.Session(d)),
 			Env:  append(append(rt.env(codexHome, o.ModelKey), hostEnv...), toolEnv...),
 		}, nil
 	}

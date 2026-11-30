@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +21,7 @@ const ToolRetryEvery = 5 * time.Minute
 // tries a failed one again every ToolRetryEvery, and says what it has in its
 // heartbeat.
 type toolWatch struct {
-	install func(ctx context.Context, tool nodeproto.Tool) error
+	install func(ctx context.Context, tool nodeproto.Tool) nodeproto.ToolState
 	every   time.Duration
 
 	mu     sync.Mutex
@@ -30,7 +31,7 @@ type toolWatch struct {
 	wake   chan struct{}
 }
 
-func newToolWatch(install func(ctx context.Context, tool nodeproto.Tool) error) *toolWatch {
+func newToolWatch(install func(ctx context.Context, tool nodeproto.Tool) nodeproto.ToolState) *toolWatch {
 	return &toolWatch{install: install, every: ToolRetryEvery, wake: make(chan struct{}, 1)}
 }
 
@@ -45,7 +46,7 @@ func (w *toolWatch) ask(tools []nodeproto.Tool) {
 	slices.SortFunc(sorted, func(a, b nodeproto.Tool) int { return strings.Compare(a.Name, b.Name) })
 
 	w.mu.Lock()
-	changed := !slices.Equal(w.asked, sorted)
+	changed := !sameTools(w.asked, sorted)
 	w.asked = sorted
 	w.mu.Unlock()
 
@@ -106,12 +107,7 @@ func (w *toolWatch) try(ctx context.Context) {
 	states := make([]nodeproto.ToolState, 0, len(asked))
 
 	for _, tool := range asked {
-		state := nodeproto.ToolState{Name: tool.Name, Version: tool.Version}
-		if err := w.install(ctx, tool); err != nil {
-			state.Version, state.Error = "", err.Error()
-		}
-
-		states = append(states, state)
+		states = append(states, w.install(ctx, tool))
 	}
 
 	if ctx.Err() != nil {
@@ -122,7 +118,19 @@ func (w *toolWatch) try(ctx context.Context) {
 	defer w.mu.Unlock()
 
 	// A list that changed while installing is tried again by its own wake; this result is of the old one.
-	if slices.Equal(w.asked, asked) {
+	if sameTools(w.asked, asked) {
 		w.states, w.tried = states, true
 	}
 }
+
+// Installed is what the node has of a tool after an install that ended with err: its version, or why it has none.
+func Installed(tool nodeproto.Tool, err error) nodeproto.ToolState {
+	if err != nil {
+		return nodeproto.ToolState{Name: tool.Name, Error: err.Error()}
+	}
+
+	return nodeproto.ToolState{Name: tool.Name, Version: tool.Version}
+}
+
+// sameTools says two lists name the same releases.
+func sameTools(a, b []nodeproto.Tool) bool { return reflect.DeepEqual(a, b) }
