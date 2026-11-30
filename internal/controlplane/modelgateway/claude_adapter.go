@@ -76,9 +76,7 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 				return s.claudeRefused(ctx, token, resp), nil
 			}
 
-			s.accountState.served(token.AccountID)
-
-			return s.claudeAnswer(ctx, call, token, built, resp), nil
+			return s.claudeAnswer(ctx, call, token, built, resp)
 		})
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)
@@ -207,13 +205,14 @@ func claudeCode(failure *claude.Failure, h http.Header) CoolingCode {
 // claudeAnswer turns the backend's event stream into the answer.
 func (s *Server) claudeAnswer(
 	ctx context.Context, call chatCall, token AccountToken, built claude.Request, resp *http.Response,
-) *http.Response {
+) (*http.Response, error) {
 	now := s.svc.clock.Now()
 	stream := claude.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
 
 	return s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed: func() bool { return stream.Failed() != nil },
+		opened: func() { s.accountState.served(token.AccountID) },
 		refusal: func() *http.Response {
 			failure := stream.Failed()
 			if failure == nil {

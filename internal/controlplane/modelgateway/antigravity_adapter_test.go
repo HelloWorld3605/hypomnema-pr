@@ -70,6 +70,16 @@ func newAntigravityGateway(
 ) chatGateway {
 	t.Helper()
 
+	return newAntigravityGatewayWithConfig(t, backend, modelgateway.Config{Subscriptions: subs}, fallbacks...)
+}
+
+// newAntigravityGatewayWithConfig is newAntigravityGateway with the server's config; the IDE's manifest is asked of
+// the backend unless cfg names another address.
+func newAntigravityGatewayWithConfig(
+	t *testing.T, backend *httptest.Server, cfg modelgateway.Config, fallbacks ...*httptest.Server,
+) chatGateway {
+	t.Helper()
+
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -110,11 +120,14 @@ func newAntigravityGateway(
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
-	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"), modelgateway.Config{
-		Subscriptions: subs, AntigravityBaseURL: backend.URL, AntigravityManifestURL: backend.URL + "/manifest",
-	}).Register(mux)
+	cfg.AntigravityBaseURL = backend.URL
+	if cfg.AntigravityManifestURL == "" {
+		cfg.AntigravityManifestURL = backend.URL + "/manifest"
+	}
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"), cfg)
+	server.Register(mux)
 
-	return chatGateway{db: db, svc: svc, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
 }
 
 var geminiEvents = []string{

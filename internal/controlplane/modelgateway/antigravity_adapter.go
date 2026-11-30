@@ -205,15 +205,16 @@ func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token Ac
 		return s.antigravityRefused(ctx, token, model, antigravity.ParseFailure(resp.StatusCode, body)), nil
 	}
 
-	s.accountState.served(token.AccountID)
-	s.readQuota(ctx, token.AccountID)
-
 	stream := antigravity.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
 
 	return s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed:  func() bool { return stream.Failed() != nil },
 		release: release,
+		opened: func() {
+			s.accountState.served(token.AccountID)
+			s.readQuota(ctx, token.AccountID)
+		},
 		// A 200 is not yet a success: the mark of an account to verify is
 		// cleared only once its answer has ended well (issue #822).
 		succeeded: func() { s.antigravityVerified(ctx, token) },
@@ -227,7 +228,7 @@ func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token Ac
 
 			return s.antigravityRefused(ctx, token, model, failure)
 		},
-	}), nil
+	})
 }
 
 // antigravityPost sends a built request under an account, with the IDE's
