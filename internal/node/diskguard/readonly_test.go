@@ -23,13 +23,13 @@ func TestRemovalTakesReadOnlyDirectoriesButNotWhatALinkNames(t *testing.T) {
 	outside := filepath.Join(root, "outside")
 	require.NoError(t, os.MkdirAll(outside, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(outside, "kept"), []byte("kept"), 0o600))
-	require.NoError(t, os.Chmod(outside, 0o555))
+	require.NoError(t, os.Chmod(outside, 0o555)) //nolint:gosec // read-only as Go writes it
 	t.Cleanup(func() { writable(t, root) })
 
 	readOnlyModuleCache(t, target)
 	require.NoError(t, os.Symlink(outside, filepath.Join(target, "mod", "linked-dir")))
 	require.NoError(t, os.Symlink(filepath.Join(outside, "kept"), filepath.Join(target, "mod", "linked-file")))
-	require.NoError(t, os.Chmod(filepath.Join(target, "mod"), 0o555))
+	require.NoError(t, os.Chmod(filepath.Join(target, "mod"), 0o555)) //nolint:gosec // read-only as Go writes it
 
 	require.NoError(t, RemoveManagedTree(t.Context(), target, "", "", func() bool { return true }))
 
@@ -46,9 +46,9 @@ func readOnlyModuleCache(t *testing.T, dir string) {
 	t.Helper()
 	module := filepath.Join(dir, "mod", "example.com", "lib@v1.0.0", "internal")
 	require.NoError(t, os.MkdirAll(module, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(module, "lib.go"), []byte("package lib\n"), 0o444))
+	require.NoError(t, os.WriteFile(filepath.Join(module, "lib.go"), nil, 0o444)) //nolint:gosec // as Go writes it
 	for path := module; path != filepath.Join(dir, "mod"); path = filepath.Dir(path) {
-		require.NoError(t, os.Chmod(path, 0o555))
+		require.NoError(t, os.Chmod(path, 0o555)) //nolint:gosec // read-only as Go writes it
 	}
 }
 

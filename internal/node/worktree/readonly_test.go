@@ -21,10 +21,10 @@ func moduleCacheIn(t *testing.T, dir, name string) {
 	t.Helper()
 	module := filepath.Join(dir, name, "cache", "example.com", "lib@v1.0.0")
 	require.NoError(t, os.MkdirAll(module, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(module, "lib.go"), []byte("package lib\n"), 0o444))
+	require.NoError(t, os.WriteFile(filepath.Join(module, "lib.go"), nil, 0o444)) //nolint:gosec // as Go writes it
 	require.NoError(t, os.Symlink(dir, filepath.Join(module, "back")))
 	for path := module; path != dir; path = filepath.Dir(path) {
-		require.NoError(t, os.Chmod(path, 0o555))
+		require.NoError(t, os.Chmod(path, 0o555)) //nolint:gosec // read-only as Go writes it
 	}
 	t.Cleanup(func() {
 		_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {

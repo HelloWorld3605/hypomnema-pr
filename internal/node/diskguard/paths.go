@@ -175,8 +175,11 @@ func RemoveManagedTree(ctx context.Context, path, home, allowed string, stopped 
 	if err := CheckTree(ctx, path); err != nil {
 		return err
 	}
-	if !stopped() || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if !stopped() {
+		return ErrInUse
 	}
 	current, err := os.Lstat(path)
 	if err != nil || !RealDir(path) || !os.SameFile(before, current) {
@@ -185,6 +188,9 @@ func RemoveManagedTree(ctx context.Context, path, home, allowed string, stopped 
 	mount, err := volumeAt(root, ".")
 	if err != nil {
 		return err
+	}
+	if DryRun(ctx) {
+		return removalWalk{mount: mount, protected: protected, inspect: true}.visit(ctx, root, name, before)
 	}
 	return removeAt(ctx, root, name, mount, before, protected)
 }

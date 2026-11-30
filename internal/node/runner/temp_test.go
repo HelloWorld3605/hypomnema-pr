@@ -25,11 +25,11 @@ func TestCleanTempRemovesAReadOnlyModuleCache(t *testing.T) {
 	tmp := filepath.Join(dir, "tmp")
 	module := filepath.Join(tmp, "gomod", "example.com", "lib@v1.0.0")
 	require.NoError(t, os.MkdirAll(module, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(module, "lib.go"), []byte("package lib\n"), 0o444))
+	require.NoError(t, os.WriteFile(filepath.Join(module, "lib.go"), nil, 0o444)) //nolint:gosec // as Go writes it
 	require.NoError(t, os.Symlink(home, filepath.Join(module, "home-link")))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, neverStartedFile), nil, 0o600))
 	for path := module; path != tmp; path = filepath.Dir(path) {
-		require.NoError(t, os.Chmod(path, 0o555))
+		require.NoError(t, os.Chmod(path, 0o555)) //nolint:gosec // read-only as Go writes it
 	}
 	t.Cleanup(func() {
 		_ = filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {

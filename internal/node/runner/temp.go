@@ -24,6 +24,12 @@ func tempEnv(env []string, dir string) []string {
 }
 
 func (s *Supervisor) Stopped(id string, missingOK bool) bool {
+	return s.stopped(id, missingOK, false)
+}
+
+// stopped is Stopped; withoutLaunching judges a Dispatch as if its launching marker were gone, as CleanTemp removes
+// it from one that never started, for a dry run that removes nothing (issue #1472).
+func (s *Supervisor) stopped(id string, missingOK, withoutLaunching bool) bool {
 	if s.get(id) != nil {
 		return false
 	}
@@ -54,6 +60,9 @@ func (s *Supervisor) Stopped(id string, missingOK bool) bool {
 		return true
 	}
 	for _, name := range []string{shim.LaunchingFile, shim.ClaimedFile} {
+		if name == shim.LaunchingFile && withoutLaunching {
+			continue
+		}
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
@@ -76,6 +85,9 @@ func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
 		}
 		defer dir.Close() //nolint:errcheck // directory handle
 		if info, err := dir.Lstat(shim.PreparingFile); err == nil && info.Mode().IsRegular() && s.get(id) == nil {
+			if diskguard.DryRun(ctx) {
+				return s.stopped(id, false, true)
+			}
 			if err := dir.Remove(shim.LaunchingFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return false
 			}
