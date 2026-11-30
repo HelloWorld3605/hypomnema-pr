@@ -5511,9 +5511,12 @@ writes no prose (last30days SKILL.md LAW 7).
   a part read. `yt_dlp`, while the account cannot be read: `site:tiktok.com <query>` through the web search, the
   videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
   run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
-  pace; radar's is for browser reads); a video it cannot read ("Video unavailable" included) is that video's, and
-  when it reads none the failure is kept as the part not read, so `site_search` is still asked. It is stopped apart
-  from the account (host `yt-dlp:tiktok.com`), so an account's refusal still leaves it asked. `site_search`: the same web search's
+  pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
+  `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
+  and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
+  `not_found` for that video. The backend continues without resting, and if it reads none it reports the
+  failure and still asks `site_search`. The route rests separately from the account (host `yt-dlp:tiktok.com`),
+  so an account's refusal still leaves it available. `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
 - The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
@@ -5599,7 +5602,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `unverified`. With no item left, the failure is the stream's, never a clean zero, and rests the backend as any
   failure does. YouTube's recent-uploads search
   refused or rate limited stops that search's captions and comments and rests the backend; so does a bot check
-  or a 429 met while listing or reading the videos, even after yt-dlp printed some (they are kept).
+  or an HTTP 429 or "Too Many Requests" met while listing or reading the videos, even after yt-dlp printed some
+  (they are kept).
 - Ranking per source: engagement weights and references, YouTube on its view scale, a comment scored on its votes
   alone, and each source's quality from last30days' `signals.py`; arXiv, Techmeme, careers and the app stores
   have no engagement score.

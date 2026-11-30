@@ -75,14 +75,20 @@ func runYtDlp(ctx context.Context, args ...string) ([]byte, string, error) {
 }
 
 // ytFailure is a failed yt-dlp run as a code: a bot check is a refusal (Agent-Reach youtube._run_ytdlp,
-// PLATFORM_BLOCKED), a 429 a rate limit, a sign-in wall for an age-gated video a sign-in, a missing video not found,
-// a timeout a timeout (last30days classify_run_failure); yt-dlp missing is a setup the control plane owes, with why
+// PLATFORM_BLOCKED), an HTTP 429 a rate limit, a sign-in wall for an age-gated video a sign-in, a missing video
+// not found, a timeout a timeout (last30days classify_run_failure); yt-dlp missing is a setup the control plane owes
 // (last30days' ytdlp_missing, prescriptions.py:278-282; issue #1374).
 func ytFailure(ctx context.Context, stderr string, err error) *SourceError {
 	return ytFailureAt(ctx, "YouTube", stderr, err)
 }
 
-// ytFailureAt is ytFailure for the site yt-dlp read, named in a bot check's detail (TikTok's too, tiktok.go).
+// Match yt-dlp's HTTPError wording (networking/exceptions.py), since the video ID in stderr can contain 429.
+var (
+	ytHTTPForbidden   = regexp.MustCompile(`\bhttp error 403\b`)
+	ytHTTPRateLimited = regexp.MustCompile(`\bhttp error 429\b`)
+)
+
+// ytFailureAt also handles the TikTok extractor's messages (tiktok.py in yt-dlp da452a5, issue #1538).
 func ytFailureAt(ctx context.Context, site, stderr string, err error) *SourceError {
 	text := strings.ToLower(stderr)
 	line := oneLine(lastLine(stderr))
@@ -94,8 +100,15 @@ func ytFailureAt(ctx context.Context, site, stderr string, err error) *SourceErr
 		return Fail(CodeTimeout, "yt-dlp did not finish in time")
 	case strings.Contains(text, "not a bot"):
 		return Fail(CodeRefused, "%s asked to confirm this is not a bot: %s", site, line)
-	case strings.Contains(text, "429") || strings.Contains(text, "too many requests"):
+	case ytHTTPRateLimited.MatchString(text) || strings.Contains(text, "too many requests"):
 		return Fail(CodeRateLimited, "%s", line)
+	case site == "TikTok" && (ytHTTPForbidden.MatchString(text) ||
+		strings.Contains(text, "tiktok is requiring login for access to this content")):
+		return Fail(CodeRefused, "%s", line)
+	case site == "TikTok" && (strings.Contains(text, "you do not have permission to view this post") ||
+		strings.Contains(text, "this post may not be comfortable for some audiences") ||
+		strings.Contains(text, "your ip address is blocked from accessing this post")):
+		return Fail(CodeNotFound, "%s", line)
 	case strings.Contains(text, "sign in") || strings.Contains(text, "login required"):
 		return Fail(CodeNeedLogin, "%s", line)
 	case strings.Contains(text, "video unavailable") || strings.Contains(text, "private video"):
