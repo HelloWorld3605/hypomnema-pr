@@ -4197,7 +4197,8 @@ capabilities do not exist yet.
   (neither reads Anthropic's list per account; OpenCode Go's and Zen's wires are read the same way),
   Codex (`GET chatgpt.com/backend-api/codex/models`, the models it lists in its picker), Anthropic
   (`GET api.anthropic.com/v1/models` with the OAuth token), Antigravity (`fetchAvailableModels`, without internal
-  or disabled ones and omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`) and OpenCode Go
+  or disabled ones, omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`, and names starting with `tab_`
+  as in 9router-go and 9router, issue #1491) and OpenCode Go
   (`GET opencode.ai/inference/go/v1/models`, its chat models on a wire the gateway calls, each with its wire, window
   and largest output; issue #854) and OpenCode Zen (each key's Console list above, unioned as Codex's; issue #965).
   OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
@@ -4233,13 +4234,17 @@ capabilities do not exist yet.
   (500,000 for `gpt-6.2-sol`, `gpt-6.1-sol` and `gpt-6.1-terra`, 372,000 for `gpt-daybreak-red-latest`, 272,000 for
   every other model and one it does not list), an Antigravity one's window and largest
   output as Google serves them, `maxTokens` and `maxOutputTokens` of `fetchAvailableModels` under the first active
-  account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from CLIProxyAPI's registry (issue #399). Effort
-  levels are only those the gateway gives the first target's provider as levels of their own: Codex none to
-  xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is low's), Antigravity's Gemini low,
+  account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from
+  CLIProxyAPI's registry at `dbe641f2` (issues #399, #1491). Claude 5.5, Gemini 3.8 Flash and Gemini 4 effort names
+  without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name.
+  OpenCode Zen takes its live Console limits first, then the
+  models.dev `opencode` catalog. Effort levels are only those the gateway gives the first target's provider as
+  levels of their own: Codex none to xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is
+  low's), Antigravity's Gemini low,
   medium and high and its other models none; an OpenAI-compatible provider gets any. A level set that the provider
   is not given is refused when applied. `GET /gateway/models` answers each model's `attributes`: each value with its
-  `source` (`set`, `models_dev`, `codex`, `antigravity`, `unknown`) and models.dev's value beside it, and the `price` its usage is counted
-  at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
+  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `opencode_zen`, `unknown`) and models.dev's
+  value beside it, and the `price` its usage is counted at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
   `%2F`) sets them in the model's YAML, keeping the rest of it; one left out comes from models.dev again. The Models
   page lists the gateway's models with them, each with an edit form whose empty fields show models.dev's values.
 - A gateway key (`hyp_gateway_v1_…`, the client tokens' format) authenticates by its SHA-256, with the public
@@ -4934,8 +4939,8 @@ capabilities do not exist yet.
     402 `quota_exhausted`). A 401
     marks the key refused. Any other refusal rests the key as every built-in provider's account rests (above).
   - Not built: the free models (`Bearer public` and OpenCode's identity, which the owner refused), Zen's balance or
-    usage, recording the `usage.cost` Zen answers, a Zen price in the price book (a Claude or GPT model is priced by
-    its maker's row; another Zen model is unpriced), Gemini, `interactions`, image models.
+    usage, recording the `usage.cost` Zen answers or using its price rows for billing (the maker's row still applies
+    where available), Gemini, `interactions`, image models.
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
@@ -6846,7 +6851,8 @@ The owner's commands:
     address; `accounts list` shows each with the state of its tokens; `accounts models <account>` asks the vendor which
     models it serves the account, with what is left of each quota (Antigravity only), and with `--all` prints every
     row of an Antigravity account's list with its `isInternal`, `disabled` and `denied` marks, the rows the gateway
-    leaves out among them, and no token (issue #814); `accounts limits <account>`
+    leaves out among them, and no token (issue #814). Antigravity's `tab_*` entries appear with the `denied` mark
+    (issue #1491). `accounts limits <account>`
     prints what is left of each window of a Claude or Codex subscription, 5 hours, week and a model's own week,
     with its reset (issue #199, step 3, after 9router-go, Orca and OpenMausBot): one call with the account's
     token to `api.anthropic.com/api/oauth/usage` or `chatgpt.com/backend-api/wham/usage`, neither a published
@@ -8132,7 +8138,9 @@ Node (`internal/node`):
       a sign-in, or resting until a time. A switch takes an account out of use and puts it back; the row's own
       switch does so for all its accounts at once, as 9router's card toggle. An account signed in on the control
       plane can be removed, after a confirmation. A key provider's row shows its address and where its key is kept.
-    - Then come its models, each listed once on the page: first those made in the gateway's table whose first
+    - The Models heading shows the model count and any hidden count for subscriptions and API providers.
+      The list and its filter start closed even when a credential needs a fix (issue #1491). Open the heading to
+      see the models, each listed once on the page: first those made in the gateway's table whose first
       target is this provider (marked "custom", with their whole route, as 9router lists custom models first),
       then the vendor's in its order, the hidden ones last, dimmed, under "Hidden from the pickers" (t3code's
       `ProviderModelsSection`). Each shows the name a client calls it and what the gateway tells a client of it
