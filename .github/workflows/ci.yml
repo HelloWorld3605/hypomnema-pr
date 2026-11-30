@@ -283,7 +283,6 @@ jobs:
         # The production build checks TypeScript for these same inputs.
         run: pnpm --dir web lint && pnpm --dir web test:unit
       - name: Check unused code and formatting
-        if: github.event_name != 'pull_request'
         run: pnpm --dir web knip && pnpm --dir web format:check
       - name: The Zalo bridge's tests and build
         if: github.event_name != 'pull_request'
