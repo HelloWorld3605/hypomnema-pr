@@ -92,7 +92,7 @@ type fakeModel struct {
 	failWith error
 }
 
-func (m *fakeModel) Complete(_ context.Context, keyID string, body []byte) ([]byte, error) {
+func (m *fakeModel) CompleteWithOptionalSchema(_ context.Context, keyID string, body []byte) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

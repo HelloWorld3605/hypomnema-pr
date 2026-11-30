@@ -149,7 +149,7 @@ func TestNotesSchemaIsOmittedForAnUnconfirmedProvider(t *testing.T) {
 	_, err := g.server.Complete(t.Context(), "", []byte(`{"model":"gpt",`+prompt+`}`))
 	require.NoError(t, err)
 	_, before := got.last(t)
-	_, err = g.server.Complete(t.Context(), "", []byte(`{"model":"gpt",`+prompt+`,
+	_, err = g.server.CompleteWithOptionalSchema(t.Context(), "", []byte(`{"model":"gpt",`+prompt+`,
   "response_format":{"type":"json_schema","json_schema":{"name":"meeting_notes","schema":{"type":"object"}}}}`))
 	require.NoError(t, err)
 	_, after := got.last(t)
@@ -164,7 +164,7 @@ func TestNotesSchemaReachesTheConfirmedClaudeTargetThroughAnAlias(t *testing.T) 
 
 	body := []byte(`{"model":"sol","messages":[{"role":"user","content":"write notes as JSON"}],
   "response_format":{"type":"json_schema","json_schema":{"name":"meeting_notes","schema":{"type":"object"}}}}`)
-	_, err := g.server.Complete(t.Context(), "", body)
+	_, err := g.server.CompleteWithOptionalSchema(t.Context(), "", body)
 	require.NoError(t, err)
 
 	_, sent := got.last(t)

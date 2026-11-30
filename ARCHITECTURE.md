@@ -4208,6 +4208,8 @@ The model gateway (`internal/controlplane/modelgateway`, issue #20,
 OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
 Claude subscriptions, OpenCode Go and OpenCode Zen, searches the web and reads pages, and makes images (below). Other provider formats and other
 capabilities do not exist yet.
+- The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
+  answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
   kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
@@ -5929,20 +5931,21 @@ gateway chat model writes its summary, decisions and actions.
   as not sent. A word heard wrong is replaced in one line or the whole meeting, as a whole word in any case
   (`POST /meetings/{id}/fix`; silent-notetaker's corrections, Lark Minutes' word replace); the right word joins
   the owner's words unless the list is full, and the notes are not written again until the owner asks.
-- The notes: one chat completion through the gateway in process (`modelgateway.Server.Complete`), with the model
+- The notes: one chat completion through the gateway in process (`modelgateway.Server.CompleteWithOptionalSchema`), with the model
   of Settings → Notes model and its usage on a gateway key named `meetings`. The prompt is adapted from MemoryOS's
   `TranscriptSummarizer`: the transcript as numbered lines with speakers, the people, the words sent to the
   transcription as names to spell exactly (Hyprnote's preferred names, `preferred-names.ts`), a section for each
   main topic the meeting discussed, titled by its topic, with points on specific details (Hyprnote's Auto, its notes
   when no template is picked, `crates/template-app/assets/enhance.format.md.jinja`; there are no formats to pick
-  since issue #771, the owner's choice), and a JSON answer `{title, summary, sections, decisions, actions}` each item citing its line. The answer
+  since issue #771, the owner's choice), and a JSON answer `{decisions, actions, sections, summary, title}` with each item citing its line and the title
+  present only when the owner did not give one. The gateway sends the requested strict schema to Claude
+  subscription targets with known native support. Other targets receive the prompt alone. The answer
   is checked as MemoryOS's `MinutesChecks` (`meetings/checks.go`) before it is kept: an owner is one voice of the
   transcript or nobody (a group, several people or an unknown label is none); a quote is looked for on its line or
   up to two lines away, a shortened quote given the line's own words, and a quote nowhere near dropped; an action
   said twice is kept once with what only the repeat said; a section without a title or a point is dropped and one
   whose title came already joins it; a decision that restates an action on its line is
-  dropped. An answer that is not the JSON fails the notes with the reason. A title written by the model replaces
-  one the owner did not give.
+  dropped. An unreadable answer fails the notes and logs a decode diagnostic with no answer text.
 - Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `clientapi/meetinglive.go`; issue #820,
   after MemoryOS's meeting recorder): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
   `recording`, refused while another records (one at a time, so at most two streams). Each track (the microphone;
