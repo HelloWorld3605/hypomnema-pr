@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Telegram reads only the chats switched on (#1532)</title>
+  <style>
+    :root { font: 1rem/1.5 system-ui, sans-serif; color-scheme: light dark; }
+    body { max-width: 90rem; margin: 0 auto; padding: clamp(1rem, 4vw, 3rem); }
+    section + section { margin-top: 2.5rem; }
+    .screens { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; }
+    figure { margin: 0; }
+    figcaption { margin-bottom: .5rem; font-weight: 600; }
+    img { width: 100%; height: auto; border: 1px solid #8884; }
+  </style>
+</head>
+<body>
+  <h1>Telegram reads only the chats switched on (#1532)</h1>
+  <p>Made-up chats. Taken by web/tests/inbox-chats.spec.ts and web/tests/telegram-1184.spec.ts with UI_CHECK.</p>
+  <section>
+    <h2>The Telegram tab: new chats are skipped until switched on; every unset chat says Default (light)</h2>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="inbox-chats-telegram-light-desktop.png" alt="The Telegram tab: new chats are skipped until switched on; every unset chat says Default, desktop, light"></figure>
+      <figure><figcaption>Phone</figcaption><img src="inbox-chats-telegram-light-phone.png" alt="The Telegram tab: new chats are skipped until switched on; every unset chat says Default, phone, light"></figure>
+    </div>
+  </section>
+  <section>
+    <h2>The Telegram tab: new chats are skipped until switched on; every unset chat says Default (dark)</h2>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="inbox-chats-telegram-dark-desktop.png" alt="The Telegram tab: new chats are skipped until switched on; every unset chat says Default, desktop, dark"></figure>
+      <figure><figcaption>Phone</figcaption><img src="inbox-chats-telegram-dark-phone.png" alt="The Telegram tab: new chats are skipped until switched on; every unset chat says Default, phone, dark"></figure>
+    </div>
+  </section>
+  <section>
+    <h2>The Zalo tab: its own line, bots skipped by default (light)</h2>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="inbox-chats-zalo-light-desktop.png" alt="The Zalo tab: its own line, bots skipped by default, desktop, light"></figure>
+      <figure><figcaption>Phone</figcaption><img src="inbox-chats-zalo-light-phone.png" alt="The Zalo tab: its own line, bots skipped by default, phone, light"></figure>
+    </div>
+  </section>
+  <section>
+    <h2>The Zalo tab: its own line, bots skipped by default (dark)</h2>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="inbox-chats-zalo-dark-desktop.png" alt="The Zalo tab: its own line, bots skipped by default, desktop, dark"></figure>
+      <figure><figcaption>Phone</figcaption><img src="inbox-chats-zalo-dark-phone.png" alt="The Zalo tab: its own line, bots skipped by default, phone, dark"></figure>
+    </div>
+  </section>
+  <section>
+    <h2>The Telegram tab of #1184's scenario, two chats switched on by the owner (light)</h2>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="telegram-chats-light-desktop.png" alt="The Telegram tab of #1184's scenario, two chats switched on by the owner, desktop, light"></figure>
+      <figure><figcaption>Phone</figcaption><img src="telegram-chats-light-phone.png" alt="The Telegram tab of #1184's scenario, two chats switched on by the owner, phone, light"></figure>
+    </div>
+  </section>
+  <section>
+    <h2>The Telegram tab of #1184's scenario, two chats switched on by the owner (dark)</h2>
+    <div class="screens">
+      <figure><figcaption>Desktop</figcaption><img src="telegram-chats-dark-desktop.png" alt="The Telegram tab of #1184's scenario, two chats switched on by the owner, desktop, dark"></figure>
+      <figure><figcaption>Phone</figcaption><img src="telegram-chats-dark-phone.png" alt="The Telegram tab of #1184's scenario, two chats switched on by the owner, phone, dark"></figure>
+    </div>
+  </section>
+</body>
+</html>
