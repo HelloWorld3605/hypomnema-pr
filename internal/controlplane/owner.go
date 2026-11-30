@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/machines"
@@ -70,8 +71,9 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 			platform.NewID, integration.AWS())), cfg.PublicURL, platform.NewLogger(io.Discard, cfg.Log, binary)),
 		gateway: modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 			gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)),
-		in:  stdin,
-		out: stdout,
+		agentCLIs: agentclis.New(agentclis.Config{DB: db}),
+		in:        stdin,
+		out:       stdout,
 	}
 
 	switch args[0] {
@@ -106,8 +108,10 @@ type owner struct {
 	subscriptions *subscription.Service
 	machines      *machines.Manager
 	gateway       *modelgateway.Service
-	in            io.Reader
-	out           io.Writer
+	// agentCLIs is the fleet's agent CLIs (issue #919).
+	agentCLIs *agentclis.Service
+	in        io.Reader
+	out       io.Writer
 }
 
 func (o *owner) printf(format string, a ...any) {
@@ -197,6 +201,8 @@ func (o *owner) nodes(ctx context.Context, args []string) error {
 		return o.setNode(ctx, args[1], args[2:])
 	case len(args) >= 1 && args[0] == "token":
 		return o.nodeTokens(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "clis":
+		return o.clis(ctx, args[1:])
 	default:
 		return ErrUsage
 	}

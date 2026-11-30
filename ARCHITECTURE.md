@@ -7263,8 +7263,33 @@ Node (`internal/node`):
   for Claude Code, `-c check_for_update_on_startup=false` for Codex, `OPENCODE_DISABLE_AUTOUPDATE=true` for
   opencode; omp updates itself only in its interactive mode and leaves alone a copy whose root holds
   `manager.json`, which the node writes in `tools/omp/`. A person's CLI keeps its updater. The node says
-  `managed_clis` at hello. The control plane still names only omp 18.18.6 and opencode 2.2.7, as above; naming
-  Claude Code and Codex, the fleet's version and the owner's choice of it come with the control plane's part.
+  `managed_clis` at hello. What the control plane names it is the fleet's choice (below).
+- The fleet's agent CLIs (`internal/controlplane/agentclis`, issue #919, PR 2; after Orca's
+  `managed-runtime-latest-release.ts`, `github-latest-release.ts` and its Claude, Codex, omp and Grok runtimes).
+  Once an hour (checked every 5 minutes against `agent_clis.looked_at`, so also across a restart) the control plane
+  looks up each CLI's latest stable release, each in a minute at most: Claude Code's `latest` channel and its
+  `manifest.json` (SHA-256 and size of the glibc builds); Codex's GitHub release `rust-vX.Y.Z`, its whole
+  `codex-package-<target>.tar.gz` (Linux: the musl build), checked against `codex-package_SHA256SUMS`, with
+  `bin/codex-code-mode-host`, `codex-path/rg` and on Linux `codex-resources/bwrap` required beside `bin/codex`;
+  omp's GitHub release `vX.Y.Z` and `SHA256SUMS.txt`; opencode's `@opencode/cli` `latest` on npm and each
+  system's `@opencode/cli-<target>` package, its `dist.integrity` SHA-512 as hex and the tarball's size from a
+  HEAD. A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
+  with GitHub's own asset digest fails the lookup. A failed or slow lookup keeps the last good release and records
+  why (`agent_clis.lookup_error`). Each release found is kept in `agent_cli_releases` with its files by system, and
+  this release's own pins of omp and opencode are kept there at start. Nodes are told, at hello and in each
+  heartbeat's answer: a node that did not say `managed_clis`, this release's pins only (omp, opencode), always;
+  while the fleet's switch (`agent_cli_fleet.enabled`) is off, which it is after the migration, the same for every
+  node, so merging or releasing this changes no CLI on a node; once the owner turns it on, a node that keeps its own
+  copies is told each CLI's fixed version, else its latest release, else the pin (Claude Code and Codex: nothing,
+  and the node keeps what it has), with `Tool.Retry` the count of a person's retries, which only grows. A version
+  a node that keeps its own copies says it uses (its heartbeat's `tools[].version`) is marked used
+  (`agent_cli_releases.passed_at`), and only such a version may be fixed: new Dispatches then go back to it, even
+  when older, and lookups do not move it; Automatic follows the latest again. The heartbeat's `wanted`, `tries`
+  and `retry_at`, and the runtimes' `managed`, are kept with the node (`GET /nodes`). The owner reads and sets
+  this in the client API (`GET`/`PUT /agent-clis`, `PUT /agent-clis/{name}`, `POST /agent-clis/{name}/retry`;
+  owner only), on the Machines page's "Agent CLIs" section, which asks before turning it on and names the versions,
+  with a machine's failed update in its "Updates" row, and on the server with `hypomnema nodes clis [on|off | fix
+  <cli> <version>|automatic | retry <cli>]`.
 - Every runtime's workers have one lifecycle (`internal/node/runner`, issue #392, after Omnara's one map of
   processes and Orca's session host with a dialect per agent): a `Supervisor` with one map of jobs keeps the shim,
   the journal and its offset, the bridge, stop and release, and each CLI supplies a `Runtime` (`ClaudeRuntime`,
@@ -8604,6 +8629,7 @@ the internet, so that a machine created at a provider can install the node from 
 ```
 api                       the client API's contract (openapi.yaml) and oapi-codegen's configuration
 internal/controlplane     package controlplane: configuration, migrate, building each service and serving them (serve), the adapters between packages, and the owner's server commands
+internal/controlplane/agentclis  the fleet's agent CLIs: the hourly lookup of each vendor's latest release, the switch, the owner's fixed version, what each node is told
 internal/controlplane/agentapi  the agent API: what a Dispatch's key or a pi's token may use, an Integration's short-lived token, the browser's tools and the gateway's (web, images, Muse)
 internal/shared/artifactpack  an Artifact's files: the rules an agent's file or folder is read by, its tar, its type from bytes and name, its limits
 internal/controlplane/spreadsheet  an xlsx workbook read into CSV text a sheet for the web's preview, within its limits

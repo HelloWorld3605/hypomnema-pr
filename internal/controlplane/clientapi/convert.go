@@ -206,7 +206,9 @@ func toEvent(e orchestration.Event) (openapi.Event, error) {
 func toNode(n orchestration.Node) openapi.Node {
 	runtimes := make([]openapi.Runtime, 0, len(n.Runtimes))
 	for _, r := range n.Runtimes {
-		runtimes = append(runtimes, openapi.Runtime{Runtime: r.Runtime, Path: r.Path, Version: r.Version})
+		runtimes = append(runtimes, openapi.Runtime{
+			Runtime: r.Runtime, Path: r.Path, Version: r.Version, Managed: ptr(r.Managed),
+		})
 	}
 
 	return openapi.Node{
@@ -270,7 +272,10 @@ func nodeToolsOf(tools []orchestration.NodeTool) *[]openapi.NodeTool {
 
 	out := make([]openapi.NodeTool, 0, len(tools))
 	for _, t := range tools {
-		out = append(out, openapi.NodeTool{Name: t.Name, Version: ptr(t.Version), Error: ptr(t.Error)})
+		out = append(out, openapi.NodeTool{
+			Name: t.Name, Version: ptr(t.Version), Error: ptr(t.Error), Wanted: ptr(t.Wanted), Tries: ptr(t.Tries),
+			RetryAt: t.RetryAt,
+		})
 	}
 
 	return &out

@@ -121,10 +121,11 @@ linters:
             - "!**/internal/controlplane/muse/**"
             - "!**/internal/controlplane/videos/**"
             - "!**/internal/controlplane/listening/**"
+            - "!**/internal/controlplane/agentclis/**"
             - "!**/internal/node/statedb/**"
           deny:
             - pkg: database/sql
-              desc: SQL belongs to the package that owns the tables (orchestration, vault, modelgateway, messaging/whatsapp, messaging/zalo, messaging/telegram, muse, videos, listening, node statedb), as Omnara's statedb rule
+              desc: SQL belongs to the package that owns the tables (orchestration, vault, modelgateway, messaging/whatsapp, messaging/zalo, messaging/telegram, muse, videos, listening, agentclis, node statedb), as Omnara's statedb rule
         vault_values_stay_inside:
           list-mode: lax
           files:

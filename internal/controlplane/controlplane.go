@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -57,7 +58,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webpush"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/webui"
-	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/web"
@@ -430,10 +430,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
+	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.
+	clis := agentclis.New(agentclis.Config{DB: db, Logger: logger})
+	if err := clis.KeepPins(ctx); err != nil {
+		logger.WarnContext(ctx, "the agent CLIs' pins are not kept", slog.String("error", err.Error()))
+	}
+
+	clisDone := clis.Start(ctx)
+
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
 		WithModelKeys(workerKeys.Key).
 		WithModelSizes(workerKeys.Sizes).
-		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithRuntimeTools(agenttool.RuntimeTools).
+		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
@@ -786,7 +794,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithMeetings(meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: metered, Chats: sup}).
 		WithWebSearch(webSearchSettings{web: webSearch, gateway: gateway}).
-		WithListening(listeningSettings{svc: listen, web: webSearch}).
+		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
 		WithAudio(modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
@@ -1043,6 +1051,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	<-keysDone
 	<-purgeDone
 	<-limitHistoryDone
+	<-clisDone
 	<-supDone
 	<-shareViewsDone
 	<-pullRequestsDone

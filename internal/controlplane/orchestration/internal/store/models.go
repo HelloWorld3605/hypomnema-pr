@@ -53,6 +53,30 @@ type ActionPolicy struct {
 	UpdatedAt   int64
 }
 
+type AgentCli struct {
+	Name         string
+	FixedVersion sql.NullString
+	Retry        int64
+	Latest       sql.NullString
+	LookedAt     sql.NullInt64
+	LookupError  sql.NullString
+	UpdatedAt    int64
+}
+
+type AgentCliFleet struct {
+	ID        int64
+	Enabled   int64
+	UpdatedAt int64
+}
+
+type AgentCliRelease struct {
+	Cli      string
+	Version  string
+	Files    string
+	FoundAt  int64
+	PassedAt sql.NullInt64
+}
+
 type AgentSession struct {
 	ID           string
 	KeyHash      string

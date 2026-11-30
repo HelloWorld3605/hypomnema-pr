@@ -100,6 +100,8 @@ type Server struct {
 	webSearch WebSearchSettings
 	// listening is social listening's sources and their switches (issue #1290); nil when none is wired.
 	listening ListeningSettings
+	// agentCLIs is the fleet's agent CLIs (issue #919); nil when none is wired.
+	agentCLIs AgentCLIs
 	// images makes images and imageSettings are the Images page's (issue #431); nil when the control plane wired none.
 	images        Images
 	imageSettings ImageSettings
