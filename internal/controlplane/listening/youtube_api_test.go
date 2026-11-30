@@ -33,8 +33,10 @@ type dataAPI struct {
 	// arrived is told when a search comes; release, when set, holds the search's answer until it is closed.
 	arrived chan struct{}
 	release chan struct{}
-	// videosStatus fails videos.list with that status.
-	videosStatus int
+	// videosStatus fails videos.list with that status; commentsStatus and commentsReason every commentThreads.list.
+	videosStatus   int
+	commentsStatus int
+	commentsReason string
 }
 
 func (d *dataAPI) server(t *testing.T) *httptest.Server {
@@ -100,6 +102,12 @@ func (d *dataAPI) server(t *testing.T) *httptest.Server {
 			}})
 		case "/commentThreads":
 			id := r.URL.Query().Get("videoId")
+			if d.commentsStatus != 0 {
+				fail(d.commentsStatus, d.commentsReason)
+
+				return
+			}
+
 			if id == "v2" {
 				fail(http.StatusForbidden, "commentsDisabled")
 

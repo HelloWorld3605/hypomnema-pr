@@ -446,6 +446,7 @@ func (s *Service) Search(ctx context.Context, plan Plan, c Caller) (Answer, erro
 	}
 
 	answer.Items, answer.Clusters, answer.Pass = s.semantic(ctx, plan, items, c, answer.Limits, from, now)
+	s.offMeanwhile(ctx, &answer, plan.topic())
 
 	// last30days-skill-cn render._assess_data_freshness measures dated evidence in the returned results, after the
 	// full read dated some by their pages and dropped those outside the window.
@@ -473,6 +474,37 @@ func (s *Service) Search(ctx context.Context, plan Plan, c Caller) (Answer, erro
 	return answer, nil
 }
 
+// offMeanwhile answers off, with none of its items, a source the owner switched off while the semantic pass ran, as
+// one switched off during its last search request is (registry.go): the switch is read again once the pass's last
+// call answered, as after each request (issue #1350). The reading its search kept before stands: it was read on.
+func (s *Service) offMeanwhile(ctx context.Context, a *Answer, topic string) {
+	off := map[string]bool{}
+
+	for i, cov := range a.Coverage {
+		if cov.State == StateOff || !s.switchedOff(ctx, cov.Source) {
+			continue
+		}
+
+		off[cov.Source] = true
+		a.Coverage[i] = Coverage{Source: cov.Source, State: StateOff, Streams: []Stream{}}
+	}
+
+	if len(off) == 0 {
+		return
+	}
+
+	theirs := func(it Item) bool { return off[it.Source] }
+	a.Items = slices.DeleteFunc(a.Items, theirs)
+	a.Unverified = slices.DeleteFunc(a.Unverified, theirs)
+
+	clusters, notes := regroup(a.Clusters, a.Items, topic)
+	a.Clusters = clusters
+
+	for _, n := range notes {
+		a.Pass.Clusters.Detail = joinReason(a.Pass.Clusters.Detail, n)
+	}
+}
+
 // searchContext is the context a search's backends run in. The web searches it makes wait for their route's turn, one
 // call at a time per key or keyless provider and webGap apart, where the chain knows the route (websearch.WithPace).
 // Listening asks only the keyless providers, never the owner's keys or subscriptions: no paid service (owner,
@@ -490,6 +522,12 @@ func (s *Service) searchContext(ctx context.Context) context.Context {
 func (s *Service) owned(r Request, source string) Request {
 	r.Session = s.session(source)
 
+	return s.ownedRests(r, source)
+}
+
+// ownedRests is a request whose path rests are noted as the source's, so its test clears them: a full read's too,
+// whose rest a test left in place before (issue #1350).
+func (s *Service) ownedRests(r Request, source string) Request {
 	rest := r.Rest
 	r.Rest = func(path string, f *SourceError) time.Time {
 		s.own("path:"+path, source)

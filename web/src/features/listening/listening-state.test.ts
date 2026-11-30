@@ -82,6 +82,23 @@ describe("a card", () => {
         source({ group: "broken", last_error: failure(recent), last_success_at: recent }),
       ),
     ).toBe("now")
+    // A failure then a recovery in the same millisecond: the last reading passed, so the error is from before it;
+    // one read in part in that millisecond keeps its error now.
+    expect(
+      failureShown(
+        source({ group: "working", last_error: failure(recent), last_success_at: recent }),
+      ),
+    ).toBe("before")
+    expect(
+      failureShown(
+        source({
+          group: "unverified",
+          code: "rate_limited",
+          last_error: failure(recent),
+          last_success_at: recent,
+        }),
+      ),
+    ).toBe("now")
     // Not read for a day, it is unverified: an error older than its last success is still from before it.
     expect(
       failureShown(

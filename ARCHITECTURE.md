@@ -5469,8 +5469,10 @@ writes no prose (last30days SKILL.md LAW 7).
     never in an address, log or answer; without the key the backend is neither asked nor reported, and no call
     checks a key when it is saved (`Backend.Key`, `keys.go`). Whether the key is kept is read from the vault's
     metadata (`Get`); the key is opened only for a call. A failure answered to a key replaced meanwhile rests nothing
-    (the key checked under the lock the rest is written under). A failed `videos.list` is the backend's own failure:
-    its snippets are served, the read is partial, and its line on the page shows the error, not a success. One `search.list` a stream (videos, by relevance, 8,
+    (the key checked under the lock the rest is written under). A failed `videos.list`, and a spent quota or refusal
+    met reading comments, is the backend's own failure: its snippets are served, the read is partial, its attempt's
+    `result` in the search's answer is the failure's code, and its line on the page shows the error, not a success
+    (the worse of two failures kept, issue #1395). One `search.list` a stream (videos, by relevance, 8,
     the window as `publishedAfter` and `publishedBefore`), one `videos.list` by id (no `maxResults`, which Google does not take with
     `id`) for every video's statistics and whole description, whose failure leaves the read partial, then `commentThreads.list` (plain text, by relevance, 5 top-level comments, not the channel's) of
     the 3 most watched; comments turned off on a video, or a video gone, are no failure. No captions: they need
@@ -5564,7 +5566,7 @@ writes no prose (last30days SKILL.md LAW 7).
   missing: yt-dlp, issue #1374), `refused` (403, a page where JSON was asked), `rate_limited` (429,
   Arctic Shift's 422), `limit_reached` (402), `not_found` (404, 410), `timeout`, `broken`, and `no_results`, the only
   clean zero. Rests, in memory: a wait the source or the chain named, else refused 6 hours, rate limited what the source said (`Retry-After` in
-  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; a value past 10^8 is a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
+  seconds or as an HTTP date, `x-ratelimit-reset`, kept however long; `Retry-After`'s number always seconds, a reset header's value past 10^8 a Unix time) else an hour, limit reached until 00:00 UTC, timeout and need setup a minute, broken two minutes.
 - Pacing: one call at a time per host, Reddit's at least 1 s apart, Arctic Shift's 400 ms (`Pacer`), whoever asks.
   The web searches a plan makes wait in the chain for their route's turn, one call at a time per key or keyless
   provider and 1 s apart (`websearch.WithPace`); a provider's rest is stored before its turn ends, and a route that
@@ -5679,7 +5681,7 @@ writes no prose (last30days SKILL.md LAW 7).
   every number in it is one the post has (code owns the numbers, the model the words). Each read item is dated by
   its page (owner, 2026-11-28): the page's own `Published`, else the date the model read on the page when the words
   it quotes for it are there and write that very date, day, month and year (day/month/year, year-month-day, "ngày D tháng M năm Y" with the month in digits or words, "tháng mười một", or the English month by name,
-  "November 22, 2019", "22 Nov 2019"; every number read whole, so "20190" is no 2019); that date replaces a disagreeing one, and an item dated
+  "November 22, 2019", "22 Nov 2019"; every number read whole, so "20190" is no 2019, in the quote and where the quote sits on the page); that date replaces a disagreeing one, and an item dated
   outside the window is dropped, counted in `pass.read.outside_window`, and the scores and clusters made again. The
   page's own date stands even when the read's model fails. The models are given a bounded,
   sanitized payload (id, source, date, title 220 and text 420 characters without links, inside last30days'
@@ -5726,13 +5728,17 @@ writes no prose (last30days SKILL.md LAW 7).
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
-  answered as coverage `off` with none of its items, and no reading of it is kept.
+  answered as coverage `off` with none of its items, and no reading of it is kept. The semantic pass's full reads
+  are reads too: none starts for a source switched off meanwhile, and once the pass answered every source is read
+  again, one switched off by then answered `off` with none of its items or clusters (the reading its search kept
+  before stands). A full read's path rest is its source's, which Test again clears (issue #1350).
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
   success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
   counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
-  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn; a source whose
+  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (no item dropped by its date, one dated after today
+  included, issue #1350); a source whose
   backends are all opt-in is not tested; the source passes when one reads an item, and a clean zero fails it (`no_results`). The control
   plane looks every hour, from its start, for a source that is on and not read in 24 hours and tests it; the owner's
   test first ends the source's rests, its backends' and the paths its searches rested. Its web searches go through

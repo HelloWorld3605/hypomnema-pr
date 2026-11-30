@@ -296,7 +296,15 @@ func (s *Service) readDocuments(ctx context.Context, req Request, items []Item, 
 		}
 
 		wg.Go(func() {
-			doc, err := p.Read(ctx, req, items[i])
+			// The owner's switch is read again before each full read starts, as before each search request
+			// (registry.go): a source switched off meanwhile is not read (issue #1350).
+			if s.switchedOff(ctx, p.Name) {
+				errs[n] = Fail(CodeBroken, "%s was switched off", p.Name)
+
+				return
+			}
+
+			doc, err := p.Read(ctx, s.ownedRests(req, p.Name), items[i])
 			doc.Text = cut(doc.Text, websearch.MaxContent)
 			docs[n], errs[n] = doc, err
 		})
@@ -552,7 +560,7 @@ func pageDate(date, quote, doc string) *time.Time {
 	}
 
 	quote = evened(quote)
-	if quote == "" || !strings.Contains(doc, quote) {
+	if quote == "" || !wholeIn(doc, quote) {
 		return nil
 	}
 
@@ -595,6 +603,34 @@ func pageDate(date, quote, doc string) *time.Time {
 	}
 
 	return nil
+}
+
+// wholeIn says quote is in doc at a place where it cuts no number short: a quote that begins or ends with a digit is
+// not next to another digit there, so "2019" quoted of the page's "20190" is not the page's date (issue #1338), as
+// wholeDates reads a date's numbers whole within the quote.
+func wholeIn(doc, quote string) bool {
+	first, _ := utf8.DecodeRuneInString(quote)
+	last, _ := utf8.DecodeLastRuneInString(quote)
+
+	for from := 0; from <= len(doc)-len(quote); {
+		i := strings.Index(doc[from:], quote)
+		if i < 0 {
+			return false
+		}
+
+		at := from + i
+		before, _ := utf8.DecodeLastRuneInString(doc[:at])
+		after, _ := utf8.DecodeRuneInString(doc[at+len(quote):])
+
+		if !(unicode.IsDigit(first) && unicode.IsDigit(before)) && !(unicode.IsDigit(last) && unicode.IsDigit(after)) {
+			return true
+		}
+
+		_, size := utf8.DecodeRuneInString(doc[at:])
+		from = at + size
+	}
+
+	return false
 }
 
 // evened is text as a quote is looked for in it: NFKC, its spaces made one.
