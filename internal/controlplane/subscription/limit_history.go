@@ -72,12 +72,11 @@ func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write Limit
 		case <-ctx.Done():
 			return
 		case reading := <-h.readings:
-			writeCtx, cancel := context.WithTimeout(ctx, limitHistoryTimeout)
 			for _, w := range reading.windows {
-				if writeCtx.Err() != nil {
-					break
-				}
+				// Each window has its own deadline, so a slow write does not skip the others.
+				writeCtx, cancel := context.WithTimeout(ctx, limitHistoryTimeout)
 				err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
+				cancel()
 				if now := time.Now(); err != nil && ctx.Err() == nil && !now.Before(nextFailureLog) {
 					logger.WarnContext(ctx, "subscription limit history write failed",
 						slog.String("event", "subscription.limit_history_write_failed"),
@@ -85,7 +84,6 @@ func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write Limit
 					nextFailureLog = now.Add(limitHistoryLogGap)
 				}
 			}
-			cancel()
 		case <-h.dropped:
 			if now := time.Now(); !now.Before(nextDropLog) {
 				logger.WarnContext(ctx, "subscription limit history queue full, readings dropped",

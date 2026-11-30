@@ -174,6 +174,51 @@ func TestSubscriptionLimitsReturnWhileHistoryWriteIsBlockedAndCanRetry(t *testin
 	assert.Len(t, w.logs.events("subscription.limit_history_write_failed"), 1)
 }
 
+func TestSubscriptionLimitHistoryDropsReadingsWhenItsQueueIsFull(t *testing.T) {
+	w := newClaudeWorld(t)
+	account, err := w.login()
+	require.NoError(t, err)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once, unblock sync.Once
+	defer unblock.Do(func() { close(release) })
+	startLimitHistory(t, w.subs, func(context.Context, string, string, float64, time.Time, time.Time) error {
+		once.Do(func() { close(started) })
+		<-release
+
+		return nil
+	})
+
+	answer := http.Header{}
+	answer.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.5")
+	w.subs.NoteAnswer("claude", account.ID, answer)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("the first write never started")
+	}
+
+	// The writer is held, so the queue fills and the rest must be dropped without waiting.
+	noted := make(chan struct{})
+	go func() {
+		defer close(noted)
+		for range 500 {
+			w.subs.NoteAnswer("claude", account.ID, answer)
+		}
+	}()
+	select {
+	case <-noted:
+	case <-time.After(time.Second):
+		t.Fatal("an answer waited on a full history queue")
+	}
+	unblock.Do(func() { close(release) })
+
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		assert.Len(c, w.logs.events("subscription.limit_history_queue_full"), 1, "drops are logged once a minute")
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
 func startLimitHistory(t *testing.T, s *subscription.Service, write subscription.LimitReadingWriter) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
