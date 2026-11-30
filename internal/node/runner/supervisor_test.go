@@ -1250,7 +1250,6 @@ func TestAWorkerRunsInItsScopeInTheWorkersSlice(t *testing.T) {
 	systemdRun := filepath.Join(bin, "systemd-run")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args +
 		"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
-	require.NoError(t, os.WriteFile(systemdRun, []byte(script), 0o700)) //nolint:gosec // a private stand-in
 
 	g := newRig(t, "hang")
 	g.sup.Memory = memlimit.Limit{SystemdRun: systemdRun, Systemctl: "systemctl", OOMPolicy: true}
@@ -1259,6 +1258,28 @@ func TestAWorkerRunsInItsScopeInTheWorkersSlice(t *testing.T) {
 	d.Offer.MemoryLimit = 4 << 30
 
 	report := newReporter()
+	// strace delays openat after the file appears and chdir before the child execs.
+	// Fork while the writer still has the new file open.
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			if _, err := os.Stat(systemdRun); err == nil {
+				cmd := exec.CommandContext(ctx, "/bin/true")
+				cmd.Dir = bin
+				cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+				_ = cmd.Run()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	require.NoError(t, os.WriteFile(systemdRun, []byte(script), 0o700)) //nolint:gosec // a private stand-in
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, d, report))
 	require.Eventually(t, func() bool { return report.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
 
