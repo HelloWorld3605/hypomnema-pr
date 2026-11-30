@@ -609,6 +609,37 @@ func TestLowDiskDelaysAnInstall(t *testing.T) {
 	assert.Equal(t, nodeproto.ToolState{Name: "claude", Version: "2.0.0"}, m.Install(t.Context(), v2))
 }
 
+// Scenario 9 after an older node's copy failed its checks (review of #1579, P2-2): the download that would replace
+// it waits for disk, and that wait is not a try either.
+func TestLowDiskAfterAFailedTakeOverIsNotATry(t *testing.T) {
+	w := newWorld(t)
+	m := w.manager()
+
+	tool := publish(t, w.srv, "omp", "18.18.6", good)
+	legacy := filepath.Join(folder(w.home, "omp", "18.18.6"), "omp")
+	require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+	// Not the release's file: its checksum fails the take-over.
+	require.NoError(t, os.WriteFile(legacy, script("omp", "18.18.6", wrongVersion), 0o700)) //nolint:gosec // a command
+
+	w.mu.Lock()
+	w.free = m.Floor + tool.Size - 1
+	w.mu.Unlock()
+
+	state := m.Install(t.Context(), tool)
+	assert.Contains(t, state.Error, "disk")
+	assert.Zero(t, state.Tries, "waiting for disk is not a try")
+	assert.True(t, state.RetryAt.IsZero(), "nor waits an hour")
+	assert.Zero(t, w.srv.count(strings.TrimPrefix(tool.URL, w.srv.URL)))
+
+	w.mu.Lock()
+	w.free = 100 << 30
+	w.mu.Unlock()
+
+	assert.Equal(t, nodeproto.ToolState{Name: "omp", Version: "18.18.6"}, m.Install(t.Context(), tool),
+		"with room, the release is fetched at once")
+	assert.Equal(t, 1, w.srv.count(strings.TrimPrefix(tool.URL, w.srv.URL)))
+}
+
 // omp leaves alone an install whose root has a manager.json, two folders above its command (omp
 // src/cli/managed-install.ts); Orca writes one for its copies.
 func TestOmpIsToldWhoManagesIt(t *testing.T) {
