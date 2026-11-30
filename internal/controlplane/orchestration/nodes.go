@@ -2,11 +2,7 @@ package orchestration
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -273,7 +269,7 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 			MaxDispatchesLimit)
 	}
 
-	token, err := newNodeToken()
+	token, err := bearertoken.Generate(bearertoken.Node)
 	if err != nil {
 		return Node{}, "", err
 	}
@@ -288,7 +284,7 @@ func (s *Service) AddNode(ctx context.Context, name string, maxDispatches int) (
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{
-			ID: s.newID("ntk"), NodeID: id, Name: firstNodeTokenName, TokenHash: tokenHash(token), Now: now,
+			ID: s.newID("ntk"), NodeID: id, Name: firstNodeTokenName, TokenHash: bearertoken.Hash(token), Now: now,
 		})
 	})
 	if err != nil {
@@ -510,7 +506,7 @@ func (s *Service) AddNodeToken(ctx context.Context, nodeID, name string) (NodeTo
 		return NodeToken{}, "", fmt.Errorf("%w: a node token needs a name", ErrInvalid)
 	}
 
-	token, err := newNodeToken()
+	token, err := bearertoken.Generate(bearertoken.Node)
 	if err != nil {
 		return NodeToken{}, "", err
 	}
@@ -528,7 +524,7 @@ func (s *Service) AddNodeToken(ctx context.Context, nodeID, name string) (NodeTo
 		}
 
 		return q.InsertNodeToken(ctx, store.InsertNodeTokenParams{
-			ID: id, NodeID: nodeID, Name: name, TokenHash: tokenHash(token), Now: now,
+			ID: id, NodeID: nodeID, Name: name, TokenHash: bearertoken.Hash(token), Now: now,
 		})
 	})
 	if err != nil {
@@ -574,7 +570,13 @@ func (s *Service) RevokeNodeToken(ctx context.Context, tokenID string) error {
 // id, which CheckNodeToken takes while the node stays connected. A revoked
 // token and a removed node's token are unknown.
 func (s *Service) AuthenticateNodeToken(ctx context.Context, token string) (Node, string, error) {
-	row, err := s.read().GetLiveNodeTokenByHash(ctx, tokenHash(token))
+	found, err := s.lookupCredential(ctx, s.read(), token, bearertoken.Node)
+
+	return found.node, found.nodeTokenID, err
+}
+
+func (s *Service) authenticateNodeToken(ctx context.Context, q *store.Queries, hash string) (Node, string, error) {
+	row, err := q.GetLiveNodeTokenByHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Node{}, "", fmt.Errorf("%w: no node has this token", ErrNotFound)
 	}
@@ -619,15 +621,6 @@ func nodeLeaving(n store.Node) bool {
 	state := MachineState(n.MachineState.String)
 
 	return NodeStatus(n.Status) == NodeDeleted || state == MachineDeleting || state == MachineDeleteFailed
-}
-
-func newNodeToken() (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("making a node token: %w", err)
-	}
-
-	return "hyn_" + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
 func nodeTokenOut(r store.NodeToken) NodeToken {
@@ -1020,12 +1013,6 @@ func (s *Service) getAccount(ctx context.Context, id string) (Account, error) {
 	}
 
 	return Account{}, fmt.Errorf("%w: account %s", ErrNotFound, id)
-}
-
-func tokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-
-	return hex.EncodeToString(sum[:])
 }
 
 // nullPositive keeps a size a node reported; zero or less means it did not.

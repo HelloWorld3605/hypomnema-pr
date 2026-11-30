@@ -25,7 +25,7 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 	assert.NotEqual(t, first, second)
 	for _, secret := range []string{first, second} {
 		kind, parseErr := bearertoken.Parse(secret)
-		assert.NoError(t, parseErr)
+		require.NoError(t, parseErr)
 		assert.Equal(t, bearertoken.Kind("node"), kind)
 	}
 
@@ -79,14 +79,14 @@ func TestNodeAuthenticationRejectsBadChecksumAndWrongKindBeforeRead(t *testing.T
 	require.ErrorContains(t, err, "database is closed")
 
 	_, _, err = s.AuthenticateNodeToken(ctx, badChecksum)
-	assert.ErrorIs(t, err, ErrNotFound)
-	assert.ErrorContains(t, err, "checksum mismatch")
+	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorContains(t, err, "checksum mismatch")
 
 	_, _, err = s.AuthenticateNodeToken(ctx, ownerToken)
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 
 	_, err = s.AuthenticateToken(ctx, nodeToken)
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 }
 
 // Scenario: the owner removes a node. While it runs a Dispatch it is
@@ -151,7 +151,7 @@ func TestMigrationKeepsNodeTokens(t *testing.T) {
 	const token = "hyn_from_before"
 
 	_, err := db.ExecContext(ctx, `INSERT INTO nodes (id, name, token_hash, status, max_dispatches, runtimes,
-		created_at, updated_at) VALUES ('nod_old', 'zm', ?, 'drained', 3, '[]', 100, 100)`, tokenHash(token))
+		created_at, updated_at) VALUES ('nod_old', 'zm', ?, 'drained', 3, '[]', 100, 100)`, bearertoken.Hash(token))
 	require.NoError(t, err)
 
 	require.NoError(t, Migrate(ctx, db))

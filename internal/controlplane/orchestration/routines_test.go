@@ -626,7 +626,7 @@ func TestAlwaysForThisRoutine(t *testing.T) {
 	assert.Equal(t, syncScript, launch.Text)
 	assert.Equal(t, routinestore.ScriptTimeout, launch.Timeout)
 	kind, parseErr := bearertoken.Parse(launch.Key)
-	assert.NoError(t, parseErr)
+	require.NoError(t, parseErr)
 	assert.Equal(t, bearertoken.Kind("run"), kind)
 
 	_, err = w.s.Routines().ClaimRoutineScript(ctx, sync.ID, DefaultBotID)
@@ -709,7 +709,8 @@ func TestAlwaysForThisRoutine(t *testing.T) {
 
 	// Simulate a live run that claimed its key before the server was upgraded.
 	const oldRunKey = "hrk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	_, err = w.s.db.ExecContext(ctx, "UPDATE routine_runs SET key_hash = ? WHERE id = ?", bearertoken.Hash(oldRunKey), legacy.Run.ID)
+	_, err = w.s.db.ExecContext(ctx, "UPDATE routine_runs SET key_hash = ? WHERE id = ?",
+		bearertoken.Hash(oldRunKey), legacy.Run.ID)
 	require.NoError(t, err)
 
 	legacyApproval, granted, err := w.s.AskApproval(ctx, write(oldRunKey, "rows-2"))
