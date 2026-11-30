@@ -191,9 +191,16 @@ WHERE status = 'running' AND overrun_at IS NULL
   AND started_at + waited_ms + CAST(@max_ms AS INTEGER) <= coalesce(waiting_since, @now)
 RETURNING id, node_id;
 
--- name: NodesWithRecentTaskExpiries :many
-SELECT DISTINCT node_id FROM dispatches
-WHERE task_id = @task_id AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(@since AS INTEGER);
+-- name: NodesWithRecentExpiriesOfTasks :many
+-- The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586). @since comes
+-- before the slice: sqlc numbers a parameter after a slice by its place in the query, which the slice's own
+-- parameters take, so a later @since would be bound to the second Task's id (as ListKeysThatUsedAccounts orders them).
+-- The unary + keeps the planner off dispatches_status, which would read every expired Dispatch there ever was, and
+-- on each Task's own Dispatches (SQLite's query optimizer overview, "Disqualifying WHERE clause terms using unary-+").
+-- A node may come twice for a Task; the caller makes a set of them.
+SELECT task_id, node_id FROM dispatches
+WHERE settled_at >= CAST(@since AS INTEGER) AND task_id IN (sqlc.slice('task_ids')) AND +status = 'expired'
+  AND declined_low_disk = 0;
 
 -- name: CountRecentNodeExpiries :one
 SELECT count(*) FROM dispatches

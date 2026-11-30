@@ -28,6 +28,12 @@ func (r *queryRecorder) QueryContext(ctx context.Context, query string, args ...
 	return r.DB.QueryContext(ctx, query, args...)
 }
 
+func (r *queryRecorder) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	r.query, r.args = query, args
+
+	return r.DB.QueryRowContext(ctx, query, args...)
+}
+
 // Scenario: issue #1511. While a wait for a model is in force, every read of the accounts asks which models answered
 // since. Reading the whole of gateway_usage for that held the only database connection, and Bots could not start. The
 // query reads the Dispatches first and finds their usage by its index.

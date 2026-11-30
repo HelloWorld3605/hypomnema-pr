@@ -1090,29 +1090,52 @@ func (q *Queries) MarkUnknown(ctx context.Context, arg MarkUnknownParams) (int64
 	return result.RowsAffected()
 }
 
-const nodesWithRecentTaskExpiries = `-- name: NodesWithRecentTaskExpiries :many
-SELECT DISTINCT node_id FROM dispatches
-WHERE task_id = ?1 AND status = 'expired' AND declined_low_disk = 0 AND settled_at >= CAST(?2 AS INTEGER)
+const nodesWithRecentExpiriesOfTasks = `-- name: NodesWithRecentExpiriesOfTasks :many
+SELECT task_id, node_id FROM dispatches
+WHERE settled_at >= CAST(?1 AS INTEGER) AND task_id IN (/*SLICE:task_ids*/?) AND +status = 'expired'
+  AND declined_low_disk = 0
 `
 
-type NodesWithRecentTaskExpiriesParams struct {
-	TaskID string
-	Since  int64
+type NodesWithRecentExpiriesOfTasksParams struct {
+	Since   int64
+	TaskIds []string
 }
 
-func (q *Queries) NodesWithRecentTaskExpiries(ctx context.Context, arg NodesWithRecentTaskExpiriesParams) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, nodesWithRecentTaskExpiries, arg.TaskID, arg.Since)
+type NodesWithRecentExpiriesOfTasksRow struct {
+	TaskID string
+	NodeID string
+}
+
+// The nodes each of the Tasks expired on since, read once for a pass of the scheduler (issue #1586). @since comes
+// before the slice: sqlc numbers a parameter after a slice by its place in the query, which the slice's own
+// parameters take, so a later @since would be bound to the second Task's id (as ListKeysThatUsedAccounts orders them).
+// The unary + keeps the planner off dispatches_status, which would read every expired Dispatch there ever was, and
+// on each Task's own Dispatches (SQLite's query optimizer overview, "Disqualifying WHERE clause terms using unary-+").
+// A node may come twice for a Task; the caller makes a set of them.
+func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesWithRecentExpiriesOfTasksParams) ([]NodesWithRecentExpiriesOfTasksRow, error) {
+	query := nodesWithRecentExpiriesOfTasks
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.TaskIds) > 0 {
+		for _, v := range arg.TaskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(arg.TaskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []NodesWithRecentExpiriesOfTasksRow{}
 	for rows.Next() {
-		var node_id string
-		if err := rows.Scan(&node_id); err != nil {
+		var i NodesWithRecentExpiriesOfTasksRow
+		if err := rows.Scan(&i.TaskID, &i.NodeID); err != nil {
 			return nil, err
 		}
-		items = append(items, node_id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

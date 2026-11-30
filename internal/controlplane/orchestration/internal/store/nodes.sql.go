@@ -976,8 +976,8 @@ func (q *Queries) ListNodes(ctx context.Context) ([]Node, error) {
 	return items, nil
 }
 
-const listSchedulableTaskIDs = `-- name: ListSchedulableTaskIDs :many
-SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+const listSchedulableTasks = `-- name: ListSchedulableTasks :many
+SELECT t.id AS task_id, r.id, r.objective, r.status, r.created_by, r.created_at, r.updated_at, r.finished_at, r.repo, r.base, r.coordinator_token_id, r.chat_id, r.repo_host, r.uses, r.bot_id, r.wake_after, r.routed_by FROM tasks t JOIN runs r ON r.id = t.run_id
 WHERE t.status = 'ready' AND r.status = 'open' AND t.cancel_requested_at IS NULL
   AND (t.not_before IS NULL OR t.not_before <= CAST(?1 AS INTEGER)
        OR (SELECT d.failure_class FROM dispatches d WHERE d.task_id = t.id
@@ -985,22 +985,46 @@ WHERE t.status = 'ready' AND r.status = 'open' AND t.cancel_requested_at IS NULL
 ORDER BY r.created_at, r.id, t.position
 `
 
-// Ready Tasks of open Runs, oldest Run first, then by position. A Task whose not_before a rate limit set (its last
-// Dispatch failed rate_limited) is listed while it waits: an account freed since, or an earlier entry of its chain,
-// may end the wait (issue #1424; scheduler.heldByNotBefore). A back-off after another failure is not.
-func (q *Queries) ListSchedulableTaskIDs(ctx context.Context, now int64) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listSchedulableTaskIDs, now)
+type ListSchedulableTasksRow struct {
+	TaskID string
+	Run    Run
+}
+
+// Ready Tasks of open Runs, oldest Run first, then by position, each with its Run, read once for the pass (issue
+// #1586). A Task whose not_before a rate limit set (its last Dispatch failed rate_limited) is listed while it waits:
+// an account freed since, or an earlier entry of its chain, may end the wait (issue #1424; scheduler.heldByNotBefore).
+// A back-off after another failure is not.
+func (q *Queries) ListSchedulableTasks(ctx context.Context, now int64) ([]ListSchedulableTasksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSchedulableTasks, now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListSchedulableTasksRow{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var i ListSchedulableTasksRow
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.Run.ID,
+			&i.Run.Objective,
+			&i.Run.Status,
+			&i.Run.CreatedBy,
+			&i.Run.CreatedAt,
+			&i.Run.UpdatedAt,
+			&i.Run.FinishedAt,
+			&i.Run.Repo,
+			&i.Run.Base,
+			&i.Run.CoordinatorTokenID,
+			&i.Run.ChatID,
+			&i.Run.RepoHost,
+			&i.Run.Uses,
+			&i.Run.BotID,
+			&i.Run.WakeAfter,
+			&i.Run.RoutedBy,
+		); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

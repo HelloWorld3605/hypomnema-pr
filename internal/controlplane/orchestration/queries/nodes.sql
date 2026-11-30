@@ -242,11 +242,12 @@ WHERE a.runtime = @runtime AND a.status = 'active' AND a.secret_ref IS NULL
 -- Named columns: a Go migration step schedules on a database from before the revision column (issue #1438).
 SELECT runtime, account_ref, until, reason, code FROM account_cooldowns WHERE until > @now;
 
--- name: ListSchedulableTaskIDs :many
--- Ready Tasks of open Runs, oldest Run first, then by position. A Task whose not_before a rate limit set (its last
--- Dispatch failed rate_limited) is listed while it waits: an account freed since, or an earlier entry of its chain,
--- may end the wait (issue #1424; scheduler.heldByNotBefore). A back-off after another failure is not.
-SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+-- name: ListSchedulableTasks :many
+-- Ready Tasks of open Runs, oldest Run first, then by position, each with its Run, read once for the pass (issue
+-- #1586). A Task whose not_before a rate limit set (its last Dispatch failed rate_limited) is listed while it waits:
+-- an account freed since, or an earlier entry of its chain, may end the wait (issue #1424; scheduler.heldByNotBefore).
+-- A back-off after another failure is not.
+SELECT t.id AS task_id, sqlc.embed(r) FROM tasks t JOIN runs r ON r.id = t.run_id
 WHERE t.status = 'ready' AND r.status = 'open' AND t.cancel_requested_at IS NULL
   AND (t.not_before IS NULL OR t.not_before <= CAST(@now AS INTEGER)
        OR (SELECT d.failure_class FROM dispatches d WHERE d.task_id = t.id

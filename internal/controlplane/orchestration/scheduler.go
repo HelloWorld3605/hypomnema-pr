@@ -43,12 +43,19 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			return err
 		}
 
-		ids, err := q.ListSchedulableTaskIDs(ctx, now)
+		ready, err := q.ListSchedulableTasks(ctx, now)
 		if err != nil {
 			return fmt.Errorf("listing ready tasks: %w", err)
 		}
 
-		queues, err := groupQueues(ctx, q, ids)
+		// What a pass reads of each ready Task's Run and recent expiries is read once for all of them (issue #1586):
+		// a pass writes neither a Run's repository and Connections nor an expired Dispatch.
+		expiries, err := recentExpiries(ctx, q, now, ready)
+		if err != nil {
+			return err
+		}
+
+		queues, err := groupQueues(ctx, q, ready)
 		if err != nil {
 			return err
 		}
@@ -57,7 +64,7 @@ func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 			task := g.tasks[0]
 			g.tasks = g.tasks[1:]
 
-			if err := s.scheduleTask(ctx, q, now, p, task.id, &out); err != nil {
+			if err := s.scheduleTask(ctx, q, now, p, task.id, task.run, expiries[task.id], &out); err != nil {
 				return err
 			}
 		}
@@ -85,38 +92,25 @@ type queue struct {
 	tasks     []queued
 }
 
-// queued is a ready Task and when its Run was created; a group's queue keeps
-// the pass's order, oldest Run first.
+// queued is a ready Task and its Run, as the pass's list read them; a group's
+// queue keeps the pass's order, oldest Run first.
 type queued struct {
-	id         string
-	runCreated int64
+	id  string
+	run store.Run
 }
 
 // groupQueues splits the ready Tasks, oldest Run first, into their groups' queues.
-func groupQueues(ctx context.Context, q *store.Queries, ids []string) ([]*queue, error) {
+func groupQueues(ctx context.Context, q *store.Queries, ready []store.ListSchedulableTasksRow) ([]*queue, error) {
 	var (
-		out     []*queue
-		byRun   = map[string]*queue{}
-		created = map[string]int64{}
-		byName  = map[string]*queue{}
+		out    []*queue
+		byRun  = map[string]*queue{}
+		byName = map[string]*queue{}
 	)
 
-	for _, id := range ids {
-		task, err := q.GetTask(ctx, id)
-		if err != nil {
-			return nil, notFound(err, "task", id)
-		}
-
-		g, ok := byRun[task.RunID]
+	for _, row := range ready {
+		g, ok := byRun[row.Run.ID]
 		if !ok {
-			run, err := q.GetRun(ctx, task.RunID)
-			if err != nil {
-				return nil, notFound(err, "run", task.RunID)
-			}
-
-			created[task.RunID] = run.CreatedAt
-
-			group, guarantee, err := runGroup(ctx, q, task.RunID)
+			group, guarantee, err := groupOfRun(ctx, q, row.Run)
 			if err != nil {
 				return nil, err
 			}
@@ -127,10 +121,40 @@ func groupQueues(ctx context.Context, q *store.Queries, ids []string) ([]*queue,
 				out = append(out, g)
 			}
 
-			byRun[task.RunID] = g
+			byRun[row.Run.ID] = g
 		}
 
-		g.tasks = append(g.tasks, queued{id: id, runCreated: created[task.RunID]})
+		g.tasks = append(g.tasks, queued{id: row.TaskID, run: row.Run})
+	}
+
+	return out, nil
+}
+
+// recentExpiries is, for each ready Task, the nodes it expired on within TaskExpiryPenaltyWindow.
+func recentExpiries(ctx context.Context, q *store.Queries, now int64, ready []store.ListSchedulableTasksRow,
+) (map[string]map[string]bool, error) {
+	out := make(map[string]map[string]bool, len(ready))
+	if len(ready) == 0 {
+		return out, nil
+	}
+
+	ids := make([]string, len(ready))
+	for i, row := range ready {
+		ids[i] = row.TaskID
+	}
+
+	rows, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+		TaskIds: ids, Since: now - TaskExpiryPenaltyWindow.Milliseconds(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading recent expiries of the ready tasks: %w", err)
+	}
+
+	for _, row := range rows {
+		if out[row.TaskID] == nil {
+			out[row.TaskID] = map[string]bool{}
+		}
+		out[row.TaskID][row.NodeID] = true
 	}
 
 	return out, nil
@@ -175,16 +199,18 @@ func before(a, b *queue, used map[string]int) bool {
 
 	// Two Tasks are never at one place in the pass's list, so the place cannot
 	// say which Run is older: when the Runs were created can tie (PR #759).
-	if a.tasks[0].runCreated != b.tasks[0].runCreated {
-		return a.tasks[0].runCreated < b.tasks[0].runCreated
+	if a.tasks[0].run.CreatedAt != b.tasks[0].run.CreatedAt {
+		return a.tasks[0].run.CreatedAt < b.tasks[0].run.CreatedAt
 	}
 
 	return a.group < b.group
 }
 
-// scheduleTask gives a ready Task a Dispatch, or records why it waits.
+// scheduleTask gives a ready Task a Dispatch, or records why it waits. run is
+// the Task's Run and recentExpiries the nodes it expired on lately, as the
+// pass read them.
 func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64, p *placement, taskID string,
-	out *Scheduled,
+	run store.Run, recentExpiries map[string]bool, out *Scheduled,
 ) error {
 	task, err := q.GetTask(ctx, taskID)
 	if err != nil {
@@ -202,22 +228,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		return err
 	}
 
-	host, err := taskHost(ctx, q, task)
-	if err != nil {
-		return err
-	}
-
-	expiredOn, err := q.NodesWithRecentTaskExpiries(ctx, store.NodesWithRecentTaskExpiriesParams{
-		TaskID: task.ID, Since: now - TaskExpiryPenaltyWindow.Milliseconds(),
-	})
-	if err != nil {
-		return fmt.Errorf("reading recent expiries of task %s: %w", task.ID, err)
-	}
-
-	recentExpiries := make(map[string]bool, len(expiredOn))
-	for _, nodeID := range expiredOn {
-		recentExpiries[nodeID] = true
-	}
+	host := hostOf(run, task)
 
 	held, stale, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
@@ -324,12 +335,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 // runBot is the Bot that created a Run: its id, "" for a Run no Bot created
 // (the owner's), and the Bot when it is still there. A Run a coordinator
 // created in a chat without its Bot recorded is that chat's Bot's.
-func runBot(ctx context.Context, q *store.Queries, runID string) (string, Bot, bool, error) {
-	run, err := q.GetRun(ctx, runID)
-	if err != nil {
-		return "", Bot{}, false, notFound(err, "run", runID)
-	}
-
+func runBot(ctx context.Context, q *store.Queries, run store.Run) (string, Bot, bool, error) {
 	id := run.BotID.String
 
 	if !run.BotID.Valid && run.ChatID.Valid && run.CoordinatorTokenID.Valid {
@@ -355,7 +361,17 @@ func runBot(ctx context.Context, q *store.Queries, runID string) (string, Bot, b
 // (issue #731): the Bot's own, else BotGuaranteeDefault.
 // CountActiveDispatchesPerBot groups the same way.
 func runGroup(ctx context.Context, q *store.Queries, runID string) (string, int, error) {
-	id, bot, found, err := runBot(ctx, q, runID)
+	run, err := q.GetRun(ctx, runID)
+	if err != nil {
+		return "", 0, notFound(err, "run", runID)
+	}
+
+	return groupOfRun(ctx, q, run)
+}
+
+// groupOfRun is runGroup of a Run already read.
+func groupOfRun(ctx context.Context, q *store.Queries, run store.Run) (string, int, error) {
+	id, bot, found, err := runBot(ctx, q, run)
 	if err != nil {
 		return "", 0, err
 	}
@@ -590,10 +606,15 @@ func taskHost(ctx context.Context, q *store.Queries, task store.Task) (where, er
 		return where{}, notFound(err, "run", task.RunID)
 	}
 
+	return hostOf(run, task), nil
+}
+
+// hostOf is taskHost of a Run already read.
+func hostOf(run store.Run, task store.Task) where {
 	return where{
 		host: run.RepoHost.String, tools: toolsOf(splitUses(run.Uses)),
 		taskBranches: task.PushBranch.Valid || task.StartFrom.Valid || task.PrBase.Valid,
-	}, nil
+	}
 }
 
 // wait leaves a ready Task without a Dispatch this pass: it records why
@@ -715,7 +736,7 @@ func or(a, b string) string {
 // heldByRateLimit reports whether a Task's not_before, set when its last Dispatch was rate limited, still holds it,
 // and whether that wait is stale: the gateway serves its model, and an account of the model's runtime became able to
 // serve since (placement.freedSince), with no Dispatch of the model asking yet (issue #1424). A back-off after another
-// failure is not one: the Task is not listed while it waits (ListSchedulableTaskIDs).
+// failure is not one: the Task is not listed while it waits (ListSchedulableTasks).
 func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
 ) (held, stale bool, err error) {
 	if !task.NotBefore.Valid || task.NotBefore.Int64 <= p.now {
