@@ -493,6 +493,48 @@ func TestATabFillsThePaneItIsWatchedIn(t *testing.T) {
 	assert.Contains(t, sizes[2], `{"height":720,"width":1280}`, "nobody watches")
 }
 
+// Scenario (issue #1536): the owner's tab is open in the Browser pane, filled at least a desktop wide; a sign-in
+// dialog then shows it and asks for the box's own size, which it is given, so that the site shows at its real size.
+// When the dialog closes, the tab fills the pane again, and once nobody watches it has agent-browser's size back.
+// An agent's tab asked for its pane's own size still fills it.
+func TestASignInViewGivesTheOwnersTabItsOwnSize(t *testing.T) {
+	r := newRig(t, Config{})
+
+	r.stream(t, OwnerTab)
+
+	pane, err := r.Watch(t.Context(), OwnerTab)
+	require.NoError(t, err)
+	r.runs(t)
+
+	do(t, pane, `{"type":"resize","width":900,"height":700}`)
+
+	dialog, err := r.Watch(t.Context(), OwnerTab)
+	require.NoError(t, err)
+	do(t, dialog, `{"type":"resize","width":528,"height":495,"own":true}`)
+	dialog.Close(t.Context())
+	pane.Close(t.Context())
+
+	sizes := containing(r.runs(t), "viewport session="+OwnerTab)
+	require.Len(t, sizes, 4)
+	assert.Contains(t, sizes[0], `{"height":996,"width":1280}`, "the pane is filled at least a desktop wide")
+	assert.Contains(t, sizes[1], `{"height":495,"width":528}`, "the dialog's box gives its own size")
+	assert.Contains(t, sizes[2], `{"height":996,"width":1280}`, "the dialog closed: the pane is filled again")
+	assert.Contains(t, sizes[3], `{"height":720,"width":1280}`, "nobody watches")
+
+	_, err = r.Call(t.Context(), "d-one", toolOpen, json.RawMessage(`{"url":"example.com"}`))
+	require.NoError(t, err)
+
+	r.stream(t, "d-one")
+	agents := r.watch(t, "d-one")
+	r.runs(t)
+
+	do(t, agents, `{"type":"resize","width":528,"height":495,"own":true}`)
+
+	sizes = containing(r.runs(t), "viewport session=d-one")
+	require.Len(t, sizes, 1)
+	assert.Contains(t, sizes[0], `{"height":1200,"width":1280}`, "an agent's tab never takes a pane's own size")
+}
+
 // Scenario (issue #1113): the owner opens a Bot's chat, signs in to a site in his own tab and takes control there,
 // then looks at the Bot's tab. Only the tab taken is held: the Bot's calls in its own tab go on, and its tab's view
 // says the Bot drives it, while the owner's tab's view says he does; taking the Bot's tab holds that one too.
