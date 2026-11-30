@@ -541,3 +541,112 @@ func TestTikTokWithoutYtDlpTheWebSearchCardsServe(t *testing.T) {
 	assert.Equal(t, "viewer.one", a.Items[0].Author)
 	assert.Equal(t, start.Add(-72*time.Hour), a.Items[0].PublishedAt.UTC(), "a card is dated by its video's id")
 }
+
+func tiktokYtDlpSearchRig(t *testing.T) (*tiktokRig, []string) {
+	t.Helper()
+
+	rig := newTikTokRig(t)
+	require.NoError(t, rig.svc.Consent(t.Context(), listening.SourceTikTok))
+
+	var (
+		urls    []string
+		results []websearch.Result
+	)
+
+	for i := range 3 {
+		at := start.Add(-time.Duration(i+1) * 24 * time.Hour)
+		id := tiktokID(at, 0)
+		id = id[:len(id)-3] + "429"
+		address := "https://www.tiktok.com/@viewer.one/video/" + id
+		urls = append(urls, address)
+		results = append(results, websearch.Result{URL: address, Title: "VETC trừ tiền hai lần"})
+		rig.yt.videos[address] = map[string]any{
+			"id": id, "description": "VETC trừ tiền hai lần", "timestamp": at.Unix(), "webpage_url": address,
+		}
+	}
+
+	rig.web = func(context.Context, string, int) (websearch.Answer, error) {
+		return websearch.Answer{Provider: "fake", Results: results}, nil
+	}
+
+	return rig, urls
+}
+
+func TestTikTokYtDlpStopsAndRestsAfterRefusalOrRateLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name, message string
+		code          listening.Code
+		rest          time.Duration
+	}{
+		{"login redirect", "TikTok is requiring login for access to this content", listening.CodeRefused, 6 * time.Hour},
+		{"403", "Unable to download webpage: HTTP Error 403: Forbidden", listening.CodeRefused, 6 * time.Hour},
+		{"429", "Unable to download webpage: HTTP Error 429: Retry later", listening.CodeRateLimited, time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for stop, name := range []string{"first video", "second video"} {
+				t.Run(name, func(t *testing.T) {
+					rig, urls := tiktokYtDlpSearchRig(t)
+					rig.yt.failure = func(address string) (string, error) {
+						if address == urls[stop] {
+							return "ERROR: [TikTok] " + tc.message, &exec.ExitError{}
+						}
+
+						return "", nil
+					}
+
+					a := rig.search(t)
+					cov := coverageOf(t, a, listening.SourceTikTok)
+					stream := cov.Streams[0]
+					attempt := stream.Tried[1]
+					assert.Equal(t, listening.BackendYtDlp, attempt.Backend)
+					assert.Equal(t, start.Add(tc.rest).Format(time.RFC3339), attempt.Until)
+					assert.Equal(t, urls[:stop+1], rig.yt.Asked())
+					if stop == 0 {
+						assert.Equal(t, string(tc.code), attempt.Result)
+						assert.Equal(t, listening.BackendSiteSearch, stream.ServedBy)
+					} else {
+						assert.Equal(t, tc.code, cov.Code)
+						assert.Equal(t, listening.BackendYtDlp, stream.ServedBy)
+						require.Len(t, a.Items, 1)
+						assert.Equal(t, urls[0], a.Items[0].URL)
+					}
+
+					next := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+					assert.True(t, next.Tried[1].Skipped)
+					assert.Equal(t, listening.BackendSiteSearch, next.ServedBy)
+					assert.Equal(t, urls[:stop+1], rig.yt.Asked(), "yt-dlp stays idle during the rest")
+				})
+			}
+		})
+	}
+}
+
+func TestTikTokYtDlpVideoFailuresDoNotRestTheRoute(t *testing.T) {
+	for _, tc := range []struct{ name, message string }{
+		{"private", "You do not have permission to view this post. Log into an account that has access"},
+		{"sensitive", "This post may not be comfortable for some audiences. Log in for access"},
+		{"10204", "Your IP address is blocked from accessing this post"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig, urls := tiktokYtDlpSearchRig(t)
+			rig.yt.failure = func(address string) (string, error) {
+				id := address[strings.LastIndexByte(address, '/')+1:]
+
+				return "ERROR: [TikTok] " + id + ": " + tc.message, &exec.ExitError{}
+			}
+
+			first := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+			attempt := first.Tried[1]
+			assert.Equal(t, listening.BackendYtDlp, attempt.Backend)
+			assert.Equal(t, string(listening.CodeNotFound), attempt.Result, "all three failed reads are reported")
+			assert.Contains(t, attempt.Detail, tc.message)
+			assert.Empty(t, attempt.Until)
+			assert.Equal(t, listening.BackendSiteSearch, first.ServedBy)
+			assert.Equal(t, urls, rig.yt.Asked(), "the first failed video does not stop later reads")
+
+			next := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+			assert.False(t, next.Tried[1].Skipped)
+			assert.Equal(t, slices.Concat(urls, urls), rig.yt.Asked())
+		})
+	}
+}
