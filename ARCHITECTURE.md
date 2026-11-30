@@ -5640,6 +5640,18 @@ writes no prose (last30days SKILL.md LAW 7).
   refused or rate limited stops that search's captions and comments and rests the backend; so does a bot check
   or an HTTP 429 or "Too Many Requests" met while listing or reading the videos, even after yt-dlp printed some
   (they are kept).
+- A stream that only search cards serve (every item in the window `search_card`, before duplicates are merged)
+  after a backend tried before the serving one failed is `partial` too, with the most specific code of those
+  failures (`cardsOnly`, issue #1611, [research](docs/research/2026-11-30-listening-cards-partial.md)): asked and
+  failed, or skipped for a rest, an earlier failure of its host or the account's stop; a refusal, a rate limit, a
+  spent quota, an expired session, a timeout, a broken answer and a missing program all count. A setup never done
+  does not: a backend whose optional API key is missing is not asked, and no account ever signed in (no account row,
+  `SourceError.unset`, carried on the attempt by its cause, not its text) is left out of the code. A clean zero
+  before, no earlier backend (a pinned `site_search`, or one the owner put first, the web source's own results), one
+  item that is not a card, or a stream that failed in part on its own (it keeps its own code) change nothing. A later
+  full read changes the item's label, not the state. The page then shows the source `unverified` with the failed
+  backend and its `fix` (TikTok's yt-dlp refused on its own gives its route's step, not the account's); no new
+  notice is sent.
 - Ranking per source: engagement weights and references, YouTube on its view scale, a comment scored on its votes
   alone, and each source's quality from last30days' `signals.py`; arXiv, Techmeme, careers and the app stores
   have no engagement score.
@@ -5670,7 +5682,7 @@ writes no prose (last30days SKILL.md LAW 7).
   other failures, timeouts among them): when every provider that failed rests or timed out (no answer in time, 408,
   504), the web's code is the most actionable of the rests' (`rate_limited`, `limit_reached`, `refused`) and
   `timeout`; another failure is `broken`.
-- Coverage, one line per source: `ok`, `partial` (some streams not read), `no_results` (every stream read, none found
+- Coverage, one line per source: `ok`, `partial` (some streams not read, or read only in part), `no_results` (every stream read, none found
   anything), `not_read`, or `off` (switched off while the search ran), with the most actionable code, `fix` (the
   one step that fixes it, `listening.Fix`, or TikTok's yt-dlp refusal's own step, the same words the Social
   listening page shows), and per stream the

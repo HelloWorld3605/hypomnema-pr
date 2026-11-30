@@ -175,6 +175,9 @@ type Attempt struct {
 	failure *SourceError
 	// account: its failure is the account's state, shared with a backend that reads without it (SourceError.account).
 	account bool
+	// unset: its failure is a setup never done, no account ever signed in (SourceError.unset): it makes no stream
+	// that only search cards serve partial (cardsOnly).
+	unset bool
 }
 
 const resultOK = "ok"
@@ -209,7 +212,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 	st := stream{subquery: sq, source: p.Name, report: Stream{Subquery: sq.Label}, req: req}
 
 	var (
-		stopped = map[string]Code{}
+		stopped = map[string]*SourceError{}
 		clean   bool
 		failed  []Code
 	)
@@ -223,7 +226,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 		skip := func(f *SourceError) {
 			a := Attempt{
 				Backend: b.Name, Result: string(f.Code), Detail: f.Detail, Skipped: true, transient: f.transient,
-				account: f.account,
+				account: f.account, unset: f.unset,
 			}
 			if !f.Until.IsZero() {
 				a.Until = f.Until.UTC().Format(time.RFC3339)
@@ -233,8 +236,8 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			failed = append(failed, f.Code)
 		}
 
-		if code, ok := stopped[b.Host]; ok {
-			skip(&SourceError{Code: code, Detail: "its site refused this search a moment ago"})
+		if stop, ok := stopped[b.Host]; ok {
+			skip(&SourceError{Code: stop.Code, Detail: "its site refused this search a moment ago", unset: stop.unset})
 
 			continue
 		}
@@ -290,7 +293,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				skip(f)
 
 				if stopsHost(f.Code) {
-					stopped[b.Host] = f.Code
+					stopped[b.Host] = f
 				}
 
 				continue
@@ -308,7 +311,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				until = s.restKeyed(id, key, f)
 			}
 
-			attempt.Result, attempt.Detail, attempt.transient = string(f.Code), f.Detail, f.transient
+			attempt.Result, attempt.Detail, attempt.transient, attempt.unset = string(f.Code), f.Detail, f.transient, f.unset
 			if !until.IsZero() {
 				attempt.Until = until.UTC().Format(time.RFC3339)
 			}
@@ -320,7 +323,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				slog.String("backend", id), slog.String("code", string(f.Code)), slog.String("detail", f.Detail))
 
 			if stopsHost(f.Code) {
-				stopped[b.Host] = f.Code
+				stopped[b.Host] = f
 			}
 
 			if f.Code == CodeNotFound {
@@ -352,7 +355,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				until = s.restKeyed(id, key, f)
 			}
 
-			attempt.Result, attempt.Detail = string(f.Code), joinDetail(res.Detail, f.Detail)
+			attempt.Result, attempt.Detail, attempt.unset = string(f.Code), joinDetail(res.Detail, f.Detail), f.unset
 			if !until.IsZero() {
 				attempt.Until = until.UTC().Format(time.RFC3339)
 			}
@@ -361,7 +364,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			failed = append(failed, f.Code)
 
 			if stopsHost(f.Code) {
-				stopped[b.Host] = f.Code
+				stopped[b.Host] = f
 			}
 
 			continue
@@ -403,6 +406,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 		st.report.ServedBy = b.Name
 		st.report.Items = len(items)
 		st.items = items
+		st.cardsOnly()
 
 		return st
 	}
@@ -521,6 +525,59 @@ func (s *Service) runThen(ctx context.Context, st *stream) {
 		}
 
 		break
+	}
+
+	// The items it joined count as the backend's own: the stream is weighed again (cardsOnly).
+	if st.report.ServedBy != "" {
+		st.cardsOnly()
+	}
+}
+
+// cardsOnly makes a served stream partial when every item serving it is a search card (EvidenceSearchCard), counted
+// after the window and before duplicates are merged, and a backend tried before the one serving it failed: asked and
+// failed, or skipped for a rest, an earlier failure or the account's stop. Its code is the most specific of those
+// failures (specificity), the failure of a setup never done (Attempt.unset) left out, and a clean zero is no failure.
+// The source's posts were not read, so the coverage must not say they were (issue #1611). A stream that already
+// failed in part (Result.Failed) keeps its own code; one with a single item that is not a card, an archive copy or a
+// post read, stays as read. The state follows the items when they change (runThen), never a later full read (the
+// semantic pass), the search having still missed part of the source. From: trend-opportunity-radar keeps a partial
+// run's results and records its gap (sampling-contract.md:58, collection-pacing-contract.md:12); last30days marks a
+// failure beside items partial (lib/schema.py record_failure and add_items) and keeps a setup not done apart
+// (skipped-unconfigured); Agent-Reach keeps the failed attempts beside the public web results that serve
+// (runtime/dispatch.py, public_web.py:79-85). The exact condition is inference, approved by the owner (2026-11-30).
+func (st *stream) cardsOnly() {
+	if st.report.Code != "" && !st.report.cards {
+		return
+	}
+
+	st.report.Code, st.report.cards = "", false
+
+	serving := -1
+
+	for i, a := range st.report.Tried {
+		if a.Backend == st.report.ServedBy && !a.Skipped {
+			serving = i
+		}
+	}
+
+	if len(st.items) == 0 || serving < 0 ||
+		slices.ContainsFunc(st.items, func(it Item) bool { return it.Evidence != EvidenceSearchCard }) {
+		return
+	}
+
+	var failed []Code
+
+	for _, a := range st.report.Tried[:serving] {
+		if a.unset || a.Result == resultOK || a.Result == string(CodeNoResults) {
+			continue
+		}
+
+		failed = append(failed, Code(a.Result))
+	}
+
+	if len(failed) > 0 {
+		st.report.Code = slices.MinFunc(failed, func(a, b Code) int { return specificity(a) - specificity(b) })
+		st.report.cards = true
 	}
 }
 

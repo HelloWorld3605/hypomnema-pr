@@ -110,7 +110,10 @@ func tiktokRefusal(streams []Stream) (cause Attempt, route bool, until time.Time
 	for _, st := range streams {
 		for i := range st.Tried {
 			a := &st.Tried[i]
-			served := st.Code == CodeRefused && a.Result == resultOK && a.Backend == st.ServedBy && i == len(st.Tried)-1
+			// The attempt that served in part beside a refusal of its own; not the one whose search cards served after
+			// an earlier refusal (Stream.cards), the refusal being that earlier attempt's (issue #1611).
+			served := st.Code == CodeRefused && !st.cards && a.Result == resultOK && a.Backend == st.ServedBy &&
+				i == len(st.Tried)-1
 
 			switch {
 			case a.Result != string(CodeRefused) && !served:
