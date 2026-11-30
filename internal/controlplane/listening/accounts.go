@@ -715,7 +715,11 @@ func (se *Session) Ready(ctx context.Context) *SourceError {
 	case err != nil:
 		return Fail(CodeBroken, "%s", err.Error())
 	case a == nil:
-		return Fail(CodeNeedLogin, "no %s account is signed in", se.signed.Site.Name)
+		// No account was ever signed in, or the owner signed it out (SignOut removes its row): not set up.
+		f := Fail(CodeNeedLogin, "no %s account is signed in", se.signed.Site.Name)
+		f.unset = true
+
+		return f
 	case a.State == AccountNeedLogin:
 		return Fail(CodeNeedLogin, "%s asked its account to sign in again: %s", se.signed.Site.Name, a.Cause)
 	case a.State == AccountRefused:

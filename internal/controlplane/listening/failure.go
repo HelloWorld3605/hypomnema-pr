@@ -87,6 +87,11 @@ type SourceError struct {
 	// account: the failure is the signed-in account's own state, shared with a backend that reads without it
 	// (tiktokYtDlpAccountStop), not a refusal of that backend itself; its text is the account's (issue #1600).
 	account bool
+	// unset: the source was never set up for this backend, no account of it ever signed in (Session.Ready): a
+	// need_login that is no failure of the source, carried by its cause and never read from its text, so a stream that
+	// only search cards serve after it is not made partial by it (issue #1611; last30days keeps a setup the user has
+	// not done apart, skipped-unconfigured). An expired session is not unset.
+	unset bool
 }
 
 func (f *SourceError) Error() string {

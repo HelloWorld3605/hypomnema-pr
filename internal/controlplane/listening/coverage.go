@@ -29,8 +29,9 @@ type Coverage struct {
 	Dropped Drops `json:"dropped"`
 	// Unverified counts what a model said it found that its links did not bear out (Answer.Unverified).
 	Unverified int `json:"unverified,omitempty"`
-	// Code is why a stream was not read, the most actionable of them (last30days FAILURE_SPECIFICITY); empty when
-	// every stream was read.
+	// Code is why a stream was not read, or read only in part, the most actionable of them (last30days
+	// FAILURE_SPECIFICITY); empty when every stream was read. A stream that only search cards served after an earlier
+	// backend failed was read in part, with that failure's code (Stream.Code, issue #1611).
 	Code Code `json:"code,omitempty"`
 	// Fix is the one step that fixes Code, the same words the Social listening page shows (Fix).
 	Fix     string   `json:"fix,omitempty"`
@@ -58,10 +59,13 @@ type Stream struct {
 	// Unverified counts the stream's unverified items (Answer.Unverified).
 	Unverified int `json:"unverified,omitempty"`
 	// Code is no_results for a clean zero, a failure's code when nothing read it, empty when it was served in full,
-	// and the failure's code beside its items when it was served in part (Result.Failed).
+	// and the failure's code beside its items when it was served in part (Result.Failed), or when only search cards
+	// served it after an earlier backend failed (cardsOnly, issue #1611).
 	Code    Code      `json:"code,omitempty"`
 	Tried   []Attempt `json:"tried"`
 	dropped Drops
+	// cards: Code is an earlier backend's failure before search cards served (cardsOnly), not the serving backend's.
+	cards bool
 }
 
 // read says the stream was read: served, or read and empty.
@@ -69,7 +73,9 @@ func (s Stream) read() bool { return s.Code == "" || s.Code == CodeNoResults }
 
 // settle sets the source's state from its streams: ok when every stream was read and some found items, no_results
 // when every stream was read and none did, not_read when none was read, partial otherwise (last30days add_items and
-// record_failure, lib/schema.py:383-554, which keep a failure beside items as "partial").
+// record_failure, lib/schema.py:383-554, which keep a failure beside items as "partial"). A stream served in part has
+// a code, its own failure beside its items or the earlier failure before only search cards served it (cardsOnly,
+// issue #1611), so it is not read in full and the source is partial.
 func (c Coverage) settle() Coverage {
 	var failed []Code
 
