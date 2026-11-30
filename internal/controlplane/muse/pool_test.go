@@ -502,6 +502,7 @@ func TestQuotaRestsAnAccountUntilUsageShowsRoom(t *testing.T) {
 
 	res := p.ask(t, "")
 	assert.Equal(t, OutcomeError, res.Outcome)
+	assert.True(t, res.Quota, "the pool signals the quota itself")
 	assert.Contains(t, res.Note, "out of quota")
 
 	views, err := p.Accounts(t.Context())
