@@ -380,11 +380,12 @@ func NormalizeURL(raw string) string {
 
 // The hosts and forms of a Reddit thread's address (last30days reddit_refs.canonical_thread, lib/reddit_refs.py).
 var (
-	redditHosts = []string{
-		"reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "np.reddit.com", "m.reddit.com",
+	redditDomains = []string{redditDomain, redditShortDomain}
+	redditHosts   = []string{
+		redditDomain, "www.reddit.com", "old.reddit.com", "new.reddit.com", "np.reddit.com", "m.reddit.com",
 		"sh.reddit.com",
 	}
-	redditShortHosts = []string{"redd.it", "www.redd.it"}
+	redditShortHosts = []string{redditShortDomain, "www." + redditShortDomain}
 	redditID         = regexp.MustCompile(`^[0-9a-z]{1,13}$`)
 	subredditName    = regexp.MustCompile(`^[A-Za-z0-9_]{2,21}$`)
 )

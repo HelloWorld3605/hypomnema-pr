@@ -108,6 +108,14 @@ func PageClient(rules egress.Rules) *http.Client {
 	}
 }
 
+type pageCheckKey struct{}
+
+// WithPageCheck supplies a host check for Fetch, through the same context as WithPace. A check error stops
+// the read before sending a request to that host or passing the page to Jina. The host has no port.
+func WithPageCheck(ctx context.Context, check func(host string) error) context.Context {
+	return context.WithValue(ctx, pageCheckKey{}, check)
+}
+
 // Fetch reads a page as markdown.
 func (s *Service) Fetch(ctx context.Context, address string) (Page, error) {
 	target, err := url.Parse(strings.TrimSpace(address))
@@ -211,7 +219,15 @@ func (s *Service) refused(ctx context.Context, page *url.URL, status int) (Page,
 // is checked as it connects, a hop to another scheme than http(s) is
 // refused, and credentials do not cross to another origin.
 func (s *Service) get(ctx context.Context, target *url.URL) (*http.Response, *url.URL, error) {
+	check, _ := ctx.Value(pageCheckKey{}).(func(string) error)
+
 	for hop := 0; ; hop++ {
+		if check != nil {
+			if err := check(target.Hostname()); err != nil {
+				return nil, nil, err
+			}
+		}
+
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrInvalid, err)

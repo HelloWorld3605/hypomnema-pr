@@ -52,6 +52,9 @@ const (
 	youtubeHighlights = 5
 )
 
+// youtubeDomains are the YouTube page and short-link hosts used by the web source's full-read policy.
+var youtubeDomains = []string{youtubeHost, "youtu.be"}
+
 // youtubeLangs are the caption languages asked, the original speech's track of each first (last30days
 // _ytdlp_request_langs: every "<lang>-orig" before the plain codes; Vietnamese, then English, for this owner's
 // topics, where last30days defaults to en,es,pt and Agent-Reach to zh-Hans,zh,en).
