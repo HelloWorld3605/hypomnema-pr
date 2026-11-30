@@ -96,3 +96,27 @@ func TestYouTubeCountsTheVideosItDropsByDate(t *testing.T) {
 	assert.Contains(t, byNative(a.Items), "new1")
 	assert.Equal(t, 1, coverageOf(t, a, listening.SourceYouTube).Dropped.OutsideWindow)
 }
+
+// Issue #1390: an HTTP 200 whose body is XHTML, not the reviews feed's Atom root, is a broken answer, not an empty
+// feed, even when the JSON form answers nothing after it.
+func TestAppStoreXHTMLIsNotAnEmptyFeed(t *testing.T) {
+	t.Parallel()
+
+	_, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/search":
+			jsonAnswer(w, map[string]any{"results": []map[string]any{{"trackId": 1179408386, "trackName": "VETC"}}})
+		case strings.HasSuffix(r.URL.Path, "/xml"):
+			w.Header().Set("Content-Type", "application/xhtml+xml")
+			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml">` +
+				`<head><title>Made-up page</title></head><body><p>Not a feed.</p></body></html>`))
+		default:
+			jsonAnswer(w, map[string]any{"feed": map[string]any{}})
+		}
+	})
+
+	a := one(t, keyless(newClock(), listening.Endpoints{ITunesURL: base}), listening.SourceAppStore, "VETC")
+	cov := coverageOf(t, a, listening.SourceAppStore)
+	assert.Equal(t, listening.CodeBroken, cov.Code, "state %s", cov.State)
+	assert.NotEqual(t, listening.StateNoResults, cov.State)
+}

@@ -538,9 +538,11 @@ func devToBackend(e Endpoints, client *http.Client) Backend {
 			q := strings.Join(strings.Fields(strings.ReplaceAll(r.Query, `"`, " ")), " ")
 			v := url.Values{"q": {q}, "per_page": {strconv.Itoa(min(r.Limit, devtoPerPage))}}
 
-			// A read with no window, the live test's, asks with no `top`, Forem's newest first: counted from year 1
-			// it was 106752 days (a Duration's limit), which answered the archive's most read articles, none about
-			// the topic (issue #1374).
+			// A read with no window, the live test's, asks with no `top`, which Forem orders by hotness_score, not by
+			// date: counted from year 1 it was 106752 days (a Duration's limit), which Forem clamps to its 730
+			// (MAX_TOP_DAYS) and orders by score, so it answered the most read articles of two years, none about
+			// the topic (issue #1374). From Forem's code, app/queries/articles/api_search_query.rb at 0c0dd49 (lines 4
+			// and 21-38, top_days; issue #1390).
 			if !r.From.IsZero() {
 				v.Set("top", strconv.Itoa(int(dayStart(r.To).Sub(dayStart(r.From)).Hours()/24)+1))
 			}
