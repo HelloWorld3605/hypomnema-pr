@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,8 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // fakeHosts answers a git host's /user as a host would, by the token asked
@@ -27,6 +32,7 @@ type fakeHosts struct {
 	asked []string
 	body  string            // the last request body sent, if any
 	users map[string]string // token → body
+	reply <-chan struct{}   // if set, hold the response until this closes
 }
 
 func (f *fakeHosts) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -44,6 +50,14 @@ func (f *fakeHosts) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	body, ok := f.users[token]
 	f.mu.Unlock()
+
+	if f.reply != nil {
+		select {
+		case <-f.reply:
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	}
 
 	status, line := http.StatusOK, "200 OK"
 	if !ok {
@@ -185,6 +199,91 @@ func TestADispatchCommitsAsItsTokensAccount(t *testing.T) {
 	conn, err = svc.ConnectionOf(ctx, githost.GitHubHost, "default")
 	require.NoError(t, err)
 	assert.Equal(t, octo.Name, conn.GitName, "only the current version's account is kept")
+}
+
+// An offer can use the account once the write finishes. On an App-backed worker,
+// gh pr create checks the saved account as soon as the worker asks for its token.
+func TestAnOfferWaitsForItsTokensIdentityWrite(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		rejectUpdate bool
+	}{
+		{name: "write commits"},
+		{name: "write fails", rejectUpdate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			plain, svc, path := tokensWorld(t, true)
+			require.NoError(t, plain.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
+
+			writer, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = writer.Close() })
+
+			locker, err := sqlitetest.Open(ctx, sqlite.Config{Path: path})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = locker.Close() })
+
+			if tc.rejectUpdate {
+				_, err = locker.ExecContext(ctx, `CREATE TRIGGER reject_git_identity
+					BEFORE UPDATE OF git_name ON connections
+					BEGIN SELECT RAISE(ABORT, 'test rejects identity write'); END`)
+				require.NoError(t, err)
+			}
+
+			// BEGIN IMMEDIATE on another connection holds SQLite's write lock while WAL still allows reads.
+			lock, err := locker.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer func() { _ = lock.Rollback() }()
+
+			reply := make(chan struct{})
+			hosts := &fakeHosts{reply: reply, users: map[string]string{"ghp_octo": `{"login":"octo","id":1}`}}
+			tokens, log := withIdentities(plain, hosts)
+			tokens.svc = orchestration.New(writer, platform.SystemClock{}, platform.NewID)
+
+			cred, ok := tokens.Credential(ctx, githost.GitHubHost, "kl3inIT/hypomnema")
+			require.True(t, ok)
+			require.NotNil(t, cred.Pending)
+			require.Eventually(t, func() bool { return len(hosts.askedSoFar()) == 1 }, 2*time.Second, time.Millisecond,
+				"the lookup reached the host")
+			close(reply)
+
+			// Credential has returned and the lookup has finished its reads before opening the write transaction.
+			require.Eventually(t, func() bool { return writer.Stats().InUse == 1 }, 2*time.Second, time.Millisecond,
+				"the identity write has taken its connection and is waiting for SQLite's write lock")
+			select {
+			case <-cred.Pending:
+				t.Fatal("the offer was released while the identity write was still locked")
+			default:
+			}
+
+			require.NoError(t, lock.Rollback())
+			wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			select {
+			case <-cred.Pending:
+			case <-wait.Done():
+				t.Fatal("the offer was still held after releasing the write lock")
+			}
+
+			want := githost.Identity{Name: "octo", Email: "1+octo@users.noreply.github.com"}
+			assert.Equal(t, want, identityOf(t, tokens, githost.GitHubHost))
+			conn, err := svc.ConnectionOf(ctx, githost.GitHubHost, "default")
+			require.NoError(t, err)
+
+			if tc.rejectUpdate {
+				assert.Empty(t, conn.GitName)
+				assert.Contains(t, log.String(), "test rejects identity write")
+			} else {
+				opened, err := tokens.vault.Open(ctx, conn.Secret)
+				require.NoError(t, err)
+				assert.Equal(t, want, githost.Identity{Name: conn.GitName, Email: conn.GitEmail})
+				assert.Equal(t, opened.VersionID, conn.GitSecretVersionID)
+			}
+		})
+	}
 }
 
 // Scenario (issue #991): each case of a Dispatch that goes without an account
