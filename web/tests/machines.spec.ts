@@ -40,7 +40,57 @@ const node = (id: string, name: string, m: object = {}) => ({
   ...m,
 })
 
-async function fakeServer(page: Page, diskPressure = false, memoryLimits = false) {
+// fleet is the agent CLIs while their updates are off (issue #919), made-up versions as the vendors name them.
+const fleet = (on: boolean) => ({
+  on,
+  clis: [
+    {
+      name: "claude",
+      retry: 0,
+      latest: "2.1.332",
+      looked_at: now,
+      ...(on && {
+        target: "2.1.332",
+        downloads: [
+          { system: "linux/amd64", bytes: 402325736 },
+          { system: "linux/arm64", bytes: 385475840 },
+        ],
+      }),
+      ...(!on && { downloads: [] }),
+      passed: [],
+    },
+    {
+      name: "codex",
+      retry: 0,
+      latest: "0.172.0",
+      looked_at: now,
+      ...(on && { target: "0.172.0", downloads: [{ system: "linux/amd64", bytes: 200434347 }] }),
+      ...(!on && { downloads: [] }),
+      passed: ["0.172.0", "0.170.0"],
+    },
+    {
+      name: "omp",
+      retry: 0,
+      latest: "19.3.0",
+      looked_at: now,
+      target: on ? "19.3.0" : "18.18.6",
+      downloads: [{ system: "linux/amd64", bytes: on ? 309758128 : 286021808 }],
+      passed: ["18.18.6"],
+    },
+    {
+      name: "opencode",
+      retry: 0,
+      latest: "2.4.3",
+      looked_at: now,
+      lookup_error: "https://registry.npmjs.org/@opencode/cli/latest answered 503",
+      target: "2.2.7",
+      downloads: [{ system: "linux/amd64", bytes: 121205002 }],
+      passed: ["2.2.7"],
+    },
+  ],
+})
+
+async function fakeServer(page: Page, diskPressure = false, memoryLimits = false, clis = false) {
   let nodes = [
     node("nod_1", "aioffice-app"),
     node("nod_2", "gpu-box", {
@@ -85,6 +135,25 @@ async function fakeServer(page: Page, diskPressure = false, memoryLimits = false
       nodes[2],
     ]
   }
+  if (clis) {
+    nodes = [
+      node("nod_1", "aioffice-app", {
+        tools: [
+          {
+            name: "codex",
+            version: "0.170.0",
+            wanted: "0.172.0",
+            error:
+              "waiting for disk: codex 0.172.0 needs 765 MB above the disk floor of 5120 MB, and 5600 MB are free",
+            tries: 1,
+          },
+        ],
+      }),
+      nodes[1],
+      nodes[2],
+    ]
+  }
+  let on = false
   const calls: string[] = []
 
   await page.route("**/api/v1/**", async (route) => {
@@ -101,6 +170,12 @@ async function fakeServer(page: Page, diskPressure = false, memoryLimits = false
         return json({ id: "tok_1", name: "web", kind: "owner" })
       case "GET /nodes":
         return json({ data: nodes })
+      case "GET /agent-clis":
+        return clis ? json(fleet(on)) : json({ code: "forbidden", message: "only the owner" }, 403)
+      case "PUT /agent-clis":
+        on = (request.postDataJSON() as { on: boolean }).on
+
+        return json(fleet(on))
       case "POST /nodes": {
         const { name } = request.postDataJSON() as { name: string }
         const added = node("nod_4", name, {
@@ -178,6 +253,47 @@ for (const theme of ["light", "dark"] as const) {
       "Memory not limited",
     )
     await shot(page, `machines-memory-${theme}`)
+  })
+}
+
+// Scenario: the owner reads the agent CLIs every machine keeps while their updates are off, and a machine that keeps
+// Codex 0.170.0 because its disk is low says so on its card (issue #919). Turning the updates on asks first, naming
+// the versions every machine will install.
+for (const theme of ["light", "dark"] as const) {
+  test(`the agent CLIs' updates are off until the owner says yes in ${theme} mode`, async ({
+    page,
+  }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    const calls = await fakeServer(page, false, false, true)
+    await page.goto("/settings/machines")
+    await expect(page.locator("html")).toHaveClass(new RegExp(theme))
+    const app = page.getByRole("article", { name: "aioffice-app" })
+    await expect(app).toContainText("Codex 0.172.0 not used: waiting for disk")
+    await expect(page.getByRole("article", { name: "gpu-box" })).not.toContainText("not used")
+    await shot(page, `machines-cli-update-failed-${theme}`)
+
+    const section = page.getByRole("region", { name: "Agent CLIs" })
+    await section.scrollIntoViewIfNeeded()
+    await expect(section).toContainText("Off: machines keep what this release pins")
+    await expect(section.getByRole("listitem", { name: "Claude Code" })).toContainText(
+      "Each machine's own",
+    )
+    await expect(section.getByRole("listitem", { name: "omp" })).toContainText("18.18.6")
+    await shot(page, `machines-clis-off-${theme}`)
+
+    await section.getByRole("switch", { name: "Update automatically" }).click()
+    const dialog = page.getByRole("alertdialog")
+    await expect(dialog).toContainText("Update the agent CLIs on every machine?")
+    await expect(dialog).toContainText("Codex0.172.0")
+    await shot(page, `machines-clis-ask-${theme}`)
+    expect(calls).toEqual([])
+
+    await dialog.getByRole("button", { name: "Update every machine" }).click()
+    await expect(section.getByRole("switch", { name: "Update automatically" })).toBeChecked()
+    await expect(section.getByRole("listitem", { name: "Claude Code" })).toContainText("2.1.332")
+    expect(calls).toEqual(["PUT /agent-clis"])
+    await section.scrollIntoViewIfNeeded()
+    await shot(page, `machines-clis-on-${theme}`)
   })
 }
 
