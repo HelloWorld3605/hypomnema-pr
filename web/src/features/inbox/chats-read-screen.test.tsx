@@ -79,7 +79,9 @@ function server() {
       return json({
         data: sources.map((s) => ({
           ...s,
-          counts: countOf(s.integration === "zalo" ? chats : s.integration === "telegram" ? telegram : []),
+          counts: countOf(
+            s.integration === "zalo" ? chats : s.integration === "telegram" ? telegram : [],
+          ),
         })),
         defaults,
       })

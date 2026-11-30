@@ -20,7 +20,14 @@ import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
 import { BulkChatActions } from "./bulk-chat-actions"
-import { defaultsLine, defaultsOf, kindNames, sourceKey, sourceTitle, why } from "./chats-read-state"
+import {
+  defaultsLine,
+  defaultsOf,
+  kindNames,
+  sourceKey,
+  sourceTitle,
+  why,
+} from "./chats-read-state"
 import type { Source } from "./inbox-state"
 import { SourceIcon } from "./source-icon"
 import { useChatSources, useChats, useSetChat } from "./use-chats-read"
