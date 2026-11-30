@@ -441,6 +441,16 @@ type rig struct {
 	worktree string
 }
 
+func socketTestHome(t *testing.T) string {
+	t.Helper()
+
+	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+
+	return home
+}
+
 func newRig(t *testing.T, mode string) *rig {
 	t.Helper()
 
@@ -449,7 +459,7 @@ func newRig(t *testing.T, mode string) *rig {
 
 	return &rig{
 		t: t, worktree: filepath.Join(t.TempDir(), "wt"),
-		sup: &Supervisor{Home: t.TempDir(), Exe: exe, Logger: slog.New(slog.DiscardHandler)},
+		sup: &Supervisor{Home: socketTestHome(t), Exe: exe, Logger: slog.New(slog.DiscardHandler)},
 		rt:  &fake{exe: exe, mode: mode},
 	}
 }
@@ -621,16 +631,14 @@ func TestWorkerUsesShortConfiguredHomeForSocket(t *testing.T) {
 	g := newRig(t, "hang")
 	realHome := filepath.Join(g.sup.Home, strings.Repeat("long", 30))
 	require.NoError(t, os.Mkdir(realHome, 0o700))
-	short, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(short)) })
-	alias := filepath.Join(short, "h")
+	alias := filepath.Join(socketTestHome(t), "h")
 	require.NoError(t, os.Symlink(realHome, alias))
 	if len(filepath.Join(alias, "run", "dsp_1", shim.SocketFile)) >= 104 {
 		t.Skip("temporary base path is too long for a Unix socket")
 	}
-	g.sup.Home, err = filepath.EvalSymlinks(realHome)
+	resolved, err := filepath.EvalSymlinks(realHome)
 	require.NoError(t, err)
+	g.sup.Home = resolved
 	g.sup.SocketHome = alias
 	t.Cleanup(func() { g.sup.Release("dsp_1") })
 	r := newReporter()
@@ -699,7 +707,7 @@ func TestReleaseKillsAWorkerNoDaemonFollows(t *testing.T) {
 	assert.Never(t, func() bool { return !shim.Alive(pid) }, 100*time.Millisecond, 10*time.Millisecond)
 	require.NoError(t, os.Rename(hidden, socket))
 	require.NoError(t, os.WriteFile(identity, original, 0o600)) //nolint:gosec // the owned shim fixture
-	alias := filepath.Join(t.TempDir(), "node-home")
+	alias := filepath.Join(socketTestHome(t), "h")
 	require.NoError(t, os.Symlink(restarted.Home, alias))
 	restarted.Home = alias
 
