@@ -15,7 +15,7 @@ conditions in the relevant areas.
 ([#1606](https://github.com/kl3inIT/hypomnema/issues/1606#issuecomment-7281008488)). Both results were checked by a
 model from another vendor. Each corrected passage is marked "Corrected 2026-11-30"; the original numbers and how they
 were measured are kept beside it, so the two can be compared. Affected: area 7.1, the limits of areas 7 and 8, 9.1,
-9.4, 10.2, 10.4 and the ranking.
+9.4, 10.2, 10.4 and the ranking. The real Dispatch ids once in 9.1 and the ranking are replaced by labels.
 
 ## Part 1: how references measure
 
@@ -300,8 +300,9 @@ read-only; the model name is stored as `provider/model`):
   - The `listening-eval` row's cause is **unknown**: the 30 s review deadline in `listening/semantic.go` first shipped in
     v0.9.147 (29 Nov), after that row (28 Nov).
   - A sentence that ended this bullet, which drew a cost from deepseek's calls over 20 s (166 of 2,480, table above),
-    is **removed**: these rows are omp's own deadline on a background call, not main turns. Cost per #1606: small (no
-    gateway retry, omp keeps a preview, no failed turn seen).
+    is **removed**: these rows are likely omp's own deadline on a background call, not main turns (the mechanism is
+    reproduced; the cause of each row is not proved, and the count is from #1606's window, not the 68's). Cost per
+    #1606: small (no gateway retry, omp keeps a preview, no failed turn seen).
 - **Other long rows:** `client_gone` of 601 s (gpt-6-luna, MemoryOS-class, out of scope) and 367 s (opus, 6 rows total,
   2 over 30 s); causes not checked.
 
@@ -452,19 +453,24 @@ new), failed 114 (same as the issue). Marked: **[measured]** = read from records
 
 (114 of 979, 7 days) [measured]
 
-| Group (failure_class) | n | Example id | Time lost per Dispatch | Cause |
+**Corrected 2026-11-30:** the fourth column was called "Time lost per Dispatch". Its values are the average of
+`settled_at - created_at` per group (Q1), unchanged; they measure creation to settlement, not time lost. The examples were real Dispatch ids and
+are replaced by labels, since the repository is public; the lost row's example is one of A–F in 9.4. The 35.7 h below
+is a separate measure, `settled_at - started_at` summed over the six (Q9/Q22).
+
+| Group (failure_class) | n | Example | Created to settlement, avg per Dispatch (Q1) | Cause |
 |---|---|---|---|---|
-| rate_limited: "You've hit your usage limit. Try again at …" (30 text variants merged) | 56 | dsp_6x65c3xpiblykxaqkakmy6rx2q | avg 352 s (all rate_limited) | a subscription account out of quota |
-| rate_limited: "You've hit your usage limit. Upgrade to Pro" (Codex/ChatGPT text) | 13 | dsp_3kr6n2ajwxmu3pr64gwvnu2q24 | avg 179 s | same |
-| rate_limited: "429 no account of this provider can be used for now" (gateway) | 9 | dsp_cprsjv2xslldk7eihbsettajli | avg 17 s | every account of the provider cooling |
-| worker_error: "stopped without finish: Failed to authenticate. API Error: 401 unknown or revoked…" | 9 | dsp_2sgi3l5kco7lkhlizkmbtnssxm | avg 223 s | gateway key revoked/unknown during the run (cause of the revoke not read) |
-| worker_error: "flagged for possible cybersecurity risk" | 3 | dsp_e5f5mvfutltsp6xt3fqwgkl4su | avg 349 s | provider refusal |
+| rate_limited: "You've hit your usage limit. Try again at …" (30 text variants merged) | 56 | example 1 | avg 352 s (all rate_limited) | a subscription account out of quota |
+| rate_limited: "You've hit your usage limit. Upgrade to Pro" (Codex/ChatGPT text) | 13 | example 2 | avg 179 s | same |
+| rate_limited: "429 no account of this provider can be used for now" (gateway) | 9 | example 3 | avg 17 s | every account of the provider cooling |
+| worker_error: "stopped without finish: Failed to authenticate. API Error: 401 unknown or revoked…" | 9 | example 4 | avg 223 s | gateway key revoked/unknown during the run (cause of the revoke not read) |
+| worker_error: "flagged for possible cybersecurity risk" | 3 | example 5 | avg 349 s | provider refusal |
 | worker_error: other text (not grouped) | 3 | — | | |
-| start_failed: "the shim did not start" (exit −1) | 7 | dsp_gikyidixzfp4xuwu4w7ityafve | avg 50 s | cause not read (needs node log) |
-| start_failed: "the branch hyp/… does not exist on the repository" | 3 | dsp_4bm3zbm7knj2kzpidukqh5l57e | 2 s | a Task started from a branch not pushed |
-| start_failed: "asking the control plane for the GitHub App's token" | 1 | dsp_mw7zjppatrfal3oty6hbw3rxci | 11 s | control plane call failed |
-| lost: "the node reconnected without this Dispatch (local_process_missing_after_node_reconnect)" | 6 | dsp_gjh4cfzuleoky5nlgxq7ljep5e | settled after avg 21,396 s (start to settlement, mostly waiting: see the correction below) | see 9.4 (corrected 2026-11-30: host stops and refused final reports, #1605) |
-| needs_auth: "401 unknown or revoked gateway key" | 4 | dsp_6gjlux4ra733mf2ngyx3f52vxy | 36 s | same key problem as the 9 worker_error 401 → 13 Dispatches in all |
+| start_failed: "the shim did not start" (exit −1) | 7 | example 6 | avg 50 s | cause not read (needs node log) |
+| start_failed: "the branch hyp/… does not exist on the repository" | 3 | example 7 | 2 s | a Task started from a branch not pushed |
+| start_failed: "asking the control plane for the GitHub App's token" | 1 | example 8 | 11 s | control plane call failed |
+| lost: "the node reconnected without this Dispatch (local_process_missing_after_node_reconnect)" | 6 | one of A–F (9.4) | settled after avg 21,396 s (created to settlement, Q1; mostly waiting: see the correction below) | see 9.4 (corrected 2026-11-30: host stops and refused final reports, #1605) |
+| needs_auth: "401 unknown or revoked gateway key" | 4 | example 9 | 36 s | same key problem as the 9 worker_error 401 → 13 Dispatches in all |
 
 Totals check: 78 + 15 + 11 + 6 + 4 = 114. Not failures but also not "succeeded": canceled 53 (avg 923 s), gated 21,
 running 5.
@@ -661,7 +667,9 @@ stop→start pairs in 5.5 days (v0.9.131→v0.9.151, one release each) + 1 `star
 16, 17 (27 Nov 17:06), 17, 25, 21, 33, 11, 9.5, 5, 15, 18. Reported median 15 s, slowest 33 s (28 Nov 06:17).
 Reconnect: see 9.4 (all nodes back 6.3 s after start;
 chat Bots back 41–47 s after stop). The cause of the six lost Dispatches remains open (**corrected 2026-11-30**: found
-in #1605; host stops and refused final reports, fixed in v0.9.150 and v0.9.152 except the host stops; see 9.4).
+in #1605; host stops and refused final reports. The refused reports are fixed in v0.9.150 and v0.9.152, except
+#1444's upgrade window: a worker started before v0.9.150 can still be refused as F was. Host stops are not fixed; see
+9.4).
 
 **Why the gap exists** [code]: before stopping the service, `waitTurns` waits for active Bot turns, tools and renders
 for up to 5 min by default (`internal/controlplane/selfupdate/update_unix.go:130-132`, `selfupdate.go:69-72`,
@@ -733,7 +741,7 @@ Which measurements would have shown the problems found, and what exists now [mea
 | Problem found | Measurement that shows it | Exists today? | Proposed (no code now) |
 |---|---|---|---|
 | Quota waits 53.8 h/week; 78 rate_limited | failed Dispatch count by class per day | yes: `dispatches.failure_class`; no dashboard | a daily saved read-only query (query 2 above) |
-| Lost Dispatches after node reconnect | `failure_class='lost'` by hour next to `platform.server.started` | both exist; the listed times do not establish a match (**corrected 2026-11-30**: the causes were host stops and refused final reports, #1605, so control-plane restarts are not what shows them) | daily lost counts and correlation with node hello and shim recovery records; after #1605 the owner approved recording the node's boot ID in its hello (#1608) |
+| Lost Dispatches after node reconnect | `failure_class='lost'` with the node's hello and shim recovery records and its `node.report_rejected` journal lines (**corrected 2026-11-30**, #1605; first written as "by hour next to `platform.server.started`") | the original pair exists, and the listed times do not establish a match (**corrected 2026-11-30**: the causes were host stops and refused final reports, #1605, so control-plane restarts are not what shows them; #1605 read node journals, control-plane events and wtmp) | daily lost counts and correlation with node hello and shim recovery records; after #1605 the owner approved recording the node's boot ID in its hello (#1608) |
 | Slow follow-up/review loop | gap between settled and next created, p50/p90 | derivable (query 4) | same |
 | Task wall split (CI, review) | stage timestamps: CI done, review verdict, merge | partly: `review_verdicts.created_at`, `pull_request_ci.updated_at`; merge time not stored | add a "merged_at" only if the owner wants CI/review split; not before |
 | Restart length | stop→started, migrate time, nodes-back time | log lines only; migrate time not logged | log `migrate_ms` and `ready_ms` in the existing `server started` line |
@@ -779,7 +787,7 @@ cause is found and the owner chose no timeout change (#1606). No other row moves
 | Area | Finding and scope | Cost and noise | Evidence | Proposed change and check | From | Risk | Status |
 |---|---|---|---|---|---|---|---|
 | 9 | Follow-up/review/CI gap after a succeeded Dispatch | ~202 h before coordinator follow-ups; ~31 h before owner follow-ups [separate estimates from Q5/Q6]. Q4 measured 234.8 h/week across all gaps; mean 55.3 min, max 953 min (n=255) | Q4–Q6 | First record CI/review/merge stage times; split the gap into CI, review and coordinator time | Coder `docs/admin/integrations/prometheus.md:313` | None for recording | Proposal; stage times need design |
-| 9 | Quota resets hold Tasks | 53.8 h/week; p90 6,640 s ready wait; 78 failed Dispatches, 7.6 h run lost [measured] | `dsp_6x65c3xpiblykxaqkakmy6rx2q`, Q4 and Q7 | For these waits, measure how often an eligible existing role/profile fallback could have started before reset, and how much wait it could have saved | omp `findRetryFallbackCandidates` and our `scheduler.go:260-277,415-417` (area 7.3) | Count only compatible candidates allowed by the recorded Task and route | No issue yet; proposal |
+| 9 | Quota resets hold Tasks | 53.8 h/week; p90 6,640 s ready wait; 78 failed Dispatches, 7.6 h run lost [measured] | 9.1 example 1, Q4 and Q7 | For these waits, measure how often an eligible existing role/profile fallback could have started before reset, and how much wait it could have saved | omp `findRetryFallbackCandidates` and our `scheduler.go:260-277,415-417` (area 7.3) | Count only compatible candidates allowed by the recorded Task and route | No issue yet; proposal |
 | 3, 5, 8 | Account lookup N+1, high read rate and caches | 76 queries / 15.9 ms per Claude call, 134 / 20.1 ms per Codex call; 1,921 calls/h → 31–39 s/h (#1512); prompt cache 95–98% | #1512 rows 4, 7, 10; areas 5, 8.2 and 8.3 | Fix N+1 first and keep the prompt cache | Bifrost and LiteLLM (area 8.2) | Cache consistency across writers | #1512 part 2 in progress; no new cache |
 | 9 | Zalo media warning repeats | 59% of log lines, 7,151 messages × 2.36, bursts 160–370/h after the fix [measured] | Bounded `serve.log` tails, `media.go:313-327` | Carry the evidence into #1372/#1472; count warnings per day after a restart | — | Low | Evidence for #1372/#1472 |
 | 10 | Update window = stop + DB copy + migrate | Median 15 s, slowest 33 s; chat Bots back 41–47 s after stop (22 restarts/5 d) [measured]; copy 1.4→2.8→14 s at 1×/2×/5× [isolated, A/A ≤43%] | `selfupdate/update_unix.go:132-159` | Log `migrate_ms`/`ready_ms` first; measure restart gaps before considering copy before stop | Hermes `gateway/run.py:886` | Low | Proposal; needs design |
