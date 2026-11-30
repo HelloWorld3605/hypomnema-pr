@@ -96,7 +96,7 @@ func TestTheGatewayCleanUpKeepsThirtyOneDaysOfLimitReadings(t *testing.T) {
 
 	rows, err := db.QueryContext(t.Context(), `SELECT read_at FROM subscription_limit_readings ORDER BY read_at`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var kept []int64
 	for rows.Next() {

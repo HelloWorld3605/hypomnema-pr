@@ -86,7 +86,7 @@ func TestSubscriptionLimitHistoryRecordsChangesFromBothSources(t *testing.T) {
 		if !assert.NoError(c, err) {
 			return
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 
 		var got []row
 		for rows.Next() {
