@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 )
 
 // The scenarios of scoring nodes by free capacity (issue #731): a new
@@ -111,28 +113,82 @@ func TestPlacementRanksDownNodesWithTaskExpiries(t *testing.T) {
 }
 
 // Scenario: issue #1586. A pass reads the recent expiries of all its ready Tasks at once; each Task still ranks
-// down only the nodes it expired on itself. a expired on A and goes to B; x, ready in the same pass and never
-// expired, goes to A, the freer node.
+// down only the nodes it expired on itself, and only within TaskExpiryPenaltyWindow. a expired on A; x, ready in the
+// same pass and never expired, goes to A, the freer node. a goes to B while its expiry is recent, and to A once it
+// is older than the window.
 func TestPlacementRanksDownOnlyTheNodesATaskExpiredOn(t *testing.T) {
 	t.Parallel()
 
+	for _, scenario := range []struct {
+		name  string
+		after time.Duration
+		wantB bool
+	}{
+		{name: "expiry in the window", wantB: true},
+		{name: "expiry outside the window", after: TaskExpiryPenaltyWindow + time.Millisecond},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newSchedWorld(t)
+			nodeA := w.node
+			nodeB := w.addNode("node_b", 2, "claude")
+			w.measure(nodeA, 16*gib, 10, 4*gib)
+			w.measure(nodeB, 16*gib, 80, 4*gib)
+			expired := w.tasks(specs(1)...)[0]
+
+			first := w.schedule().Created
+			require.Equal(t, map[string]string{expired.Spec: nodeA.ID}, w.placed(first))
+			w.advance(QueueTimeout)
+			require.Equal(t, first, w.reap().Expired)
+
+			w.advance(scenario.after)
+			fresh := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "x"})[0]
+			w.measure(nodeA, 16*gib, 10, 4*gib)
+			w.measure(nodeB, 16*gib, 80, 4*gib)
+
+			wantNode := nodeA.ID
+			if scenario.wantB {
+				wantNode = nodeB.ID
+			}
+			assert.Equal(t, map[string]string{expired.Spec: wantNode, fresh.Spec: nodeA.ID},
+				w.placed(w.schedule().Created))
+		})
+	}
+}
+
+// Scenario: issue #1586, review of PR #1589. The batched read of recent expiries keeps its window with more than
+// one Task: an expiry before since is not read, one after is, each under its own Task.
+func TestNodesWithRecentExpiriesOfTasksKeepsTheWindow(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
 	w := newSchedWorld(t)
-	nodeA := w.node
-	nodeB := w.addNode("node_b", 2, "claude")
-	w.measure(nodeA, 16*gib, 10, 4*gib)
-	w.measure(nodeB, 16*gib, 80, 4*gib)
-	expired := w.tasks(specs(1)...)[0]
-
-	first := w.schedule().Created
-	require.Equal(t, map[string]string{expired.Spec: nodeA.ID}, w.placed(first))
+	tasks := w.tasks(specs(2)...)
+	created := w.schedule().Created
+	require.Len(t, created, 2)
 	w.advance(QueueTimeout)
-	require.Equal(t, first, w.reap().Expired)
+	require.ElementsMatch(t, created, w.reap().Expired)
 
-	fresh := w.tasks(NewTask{Ref: "x", Profile: "implementer", Spec: "x"})[0]
-	w.measure(nodeA, 16*gib, 10, 4*gib)
-	w.measure(nodeB, 16*gib, 80, 4*gib)
+	var settled int64
+	require.NoError(t, w.db.QueryRowContext(ctx, `SELECT max(settled_at) FROM dispatches`).Scan(&settled))
 
-	assert.Equal(t, map[string]string{expired.Spec: nodeB.ID, fresh.Spec: nodeA.ID}, w.placed(w.schedule().Created))
+	ids := []string{tasks[0].ID, tasks[1].ID}
+	q := store.New(w.db)
+
+	old, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+		TaskIds: ids, Since: settled + 1,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, old)
+
+	recent, err := q.NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+		TaskIds: ids, Since: settled,
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []store.NodesWithRecentExpiriesOfTasksRow{
+		{TaskID: tasks[0].ID, NodeID: w.node.ID}, {TaskID: tasks[1].ID, NodeID: w.node.ID},
+	}, recent)
 }
 
 // Scenario: zm on 2026-11-17. elitex (cap 1, 3.8 GiB, 99.8% CPU) and
