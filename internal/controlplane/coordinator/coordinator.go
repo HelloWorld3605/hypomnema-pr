@@ -35,6 +35,10 @@ const (
 	commandTimeout = 30 * time.Second
 	// stopTimeout is how long pi has to exit after its stdin closes.
 	stopTimeout = 30 * time.Second
+	// maxDeliveries is how many chats a pass delivers to at once (issue #1520), each chat one delivery at a time:
+	// OpenClaw's shared main lane runs at least 8 (src/config/agent-limits.ts MIN_AGENT_MAX_CONCURRENT) and a
+	// session lane 1 (src/process/command-queue.state.ts).
+	maxDeliveries = 8
 )
 
 // Config says how to start pi for a chat.
