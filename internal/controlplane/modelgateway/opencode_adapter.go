@@ -398,7 +398,7 @@ func (s *Server) openCodePost(
 	req.Header.Set("User-Agent", openCodeUserAgent())
 	req.Header.Set(openCodeGoSessionHeader, session)
 
-	resp, err := s.client.Do(req)
+	resp, err := doChatHTTP(s.chatClient(accept == "text/event-stream"), req)
 	if err != nil {
 		return nil, fmt.Errorf("calling %s: %w", p.name, err)
 	}

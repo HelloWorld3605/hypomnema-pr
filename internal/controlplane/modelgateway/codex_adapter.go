@@ -265,7 +265,7 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 		req.Header[codexLiteHeader] = []string{"true"}
 	}
 
-	resp, err := s.client.Do(req)
+	resp, err := doChatHTTP(s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Codex: %w", err)
 	}

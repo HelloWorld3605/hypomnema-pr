@@ -593,7 +593,7 @@ func (s *Server) messagesCall(
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		return s.claudeDo(token, req)
+		return s.claudeDo(token, req, s.chatClient(call.req.Stream || !call.generates))
 	}
 
 	resp, err := send(*token)

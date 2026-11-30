@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -200,6 +201,63 @@ func clock(d time.Duration) string {
 	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
 }
 
+// notesResponseFormat follows opennotetaker's strict meetings schema. Keep the properties in prompt order:
+// Claude emits required keys in schema order, so the quote and line precede the item drawn from them.
+func notesResponseFormat(titled bool) json.RawMessage {
+	const itemProperties = `
+  "quote":{"type":"string"},
+  "line":{"type":"integer"},
+  "text":{"type":"string"}`
+
+	const nullableString = `{"anyOf":[{"type":"string"},{"type":"null"}]}`
+
+	var titleProperty, requiredTitle string
+	if !titled {
+		titleProperty = `,"title":{"type":"string"}`
+		requiredTitle = `,"title"`
+	}
+
+	return json.RawMessage(`{
+  "type":"json_schema",
+  "json_schema":{
+   "name":"meeting_notes",
+   "strict":true,
+   "schema":{
+    "type":"object",
+    "properties":{
+     "decisions":{"type":"array","items":{
+      "type":"object",
+      "properties":{` + itemProperties + `},
+      "required":["quote","line","text"],
+      "additionalProperties":false
+     }},
+     "actions":{"type":"array","items":{
+      "type":"object",
+      "properties":{` + itemProperties + `,
+       "owner":` + nullableString + `,
+       "due":` + nullableString + `
+      },
+      "required":["quote","line","text","owner","due"],
+      "additionalProperties":false
+     }},
+     "sections":{"type":"array","items":{
+      "type":"object",
+      "properties":{
+       "title":{"type":"string"},
+       "points":{"type":"array","items":{"type":"string"}}
+      },
+      "required":["title","points"],
+      "additionalProperties":false
+     }},
+     "summary":{"type":"string"}` + titleProperty + `
+    },
+    "required":["decisions","actions","sections","summary"` + requiredTitle + `],
+    "additionalProperties":false
+   }
+  }
+ }`)
+}
+
 // request is the chat completion asked of the notes model.
 func request(model string, s subject, lines []meetingstore.Line, shown map[string]string) ([]byte, error) {
 	body, err := json.Marshal(map[string]any{
@@ -208,7 +266,8 @@ func request(model string, s subject, lines []meetingstore.Line, shown map[strin
 			{"role": "system", "content": instructions(s)},
 			{"role": "user", "content": transcript(s, lines, shown)},
 		},
-		"max_tokens": maxOutputTokens,
+		"max_tokens":      maxOutputTokens,
+		"response_format": notesResponseFormat(s.Titled),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encoding the notes request: %w", err)
@@ -272,6 +331,27 @@ func readAnswer(completion []byte) (answer, error) {
 	}
 
 	return a, nil
+}
+
+// notesDecodeError describes the parser's cause using only fixed labels and byte offsets. The decoder's error
+// text can quote a character from invalid JSON or an entire invalid json.Number.
+func notesDecodeError(err error) string {
+	var syntax *json.SyntaxError
+	var mismatch *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syntax):
+		return fmt.Sprintf("JSON syntax error at byte %d", syntax.Offset)
+	case errors.As(err, &mismatch):
+		if mismatch.Offset > 0 {
+			return fmt.Sprintf("JSON type mismatch at byte %d", mismatch.Offset)
+		}
+
+		return "JSON type mismatch"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "unexpected end of JSON"
+	default:
+		return "JSON decode error"
+	}
 }
 
 // contentText is a message's content: a string, or OpenAI's parts with text.

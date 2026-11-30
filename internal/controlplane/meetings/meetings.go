@@ -58,7 +58,7 @@ type Speech interface {
 
 // Models asks a gateway chat model in-process: the gateway's server.
 type Models interface {
-	Complete(ctx context.Context, keyID string, body []byte) ([]byte, error)
+	CompleteWithOptionalSchema(ctx context.Context, keyID string, body []byte) ([]byte, error)
 }
 
 // Usage records a meeting's calls on the gateway key they are counted on, as a Bot's are on its chat's key.
@@ -568,7 +568,7 @@ func (s *Service) writeNotes(ctx context.Context, id string) {
 		return
 	}
 
-	completion, err := s.cfg.Models.Complete(ctx, keyID, body)
+	completion, err := s.cfg.Models.CompleteWithOptionalSchema(ctx, keyID, body)
 	if ctx.Err() != nil {
 		return
 	}
@@ -582,7 +582,7 @@ func (s *Service) writeNotes(ctx context.Context, id string) {
 	a, err := readAnswer(completion)
 	if err != nil {
 		s.failNotes(ctx, id, "The answer of "+set.NotesModel+" was not the notes asked for. Write them again, or "+
-			"pick another model on Settings → Meetings.")
+			"pick another model on Settings → Meetings.", slog.String("error", notesDecodeError(err)))
 
 		return
 	}
@@ -636,9 +636,11 @@ func (s *Service) fail(ctx context.Context, id, reason string) {
 	}
 }
 
-func (s *Service) failNotes(ctx context.Context, id, reason string) {
-	s.cfg.Logger.WarnContext(ctx, "a meeting's notes failed",
-		slog.String("event", "meetings.notes_failed"), slog.String("meeting_id", id), slog.String("reason", reason))
+func (s *Service) failNotes(ctx context.Context, id, reason string, details ...slog.Attr) {
+	attrs := []slog.Attr{
+		slog.String("event", "meetings.notes_failed"), slog.String("meeting_id", id), slog.String("reason", reason),
+	}
+	s.cfg.Logger.LogAttrs(ctx, slog.LevelWarn, "a meeting's notes failed", append(attrs, details...)...)
 
 	if err := s.cfg.Store.FailNotes(context.WithoutCancel(ctx), id, reason); err != nil {
 		s.failed(ctx, "recording failed notes", id, err)

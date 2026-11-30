@@ -138,12 +138,14 @@ not read goes again as the owner's next turn; one a pi that exited never read go
 whole queue as a `queue` frame when it opens and whenever it changes. The supervisor makes a pass (wake the chats
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
-scheduler's `Loop`: a pass waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+
 New owner-role messages record their source in `chat_messages.via` and `chat_queue.via` (issue #1563).
 The client API sets `web` for an authenticated session cookie and `api` for an authenticated bearer token.
 Channel delivery sets `channel` for both its owner and other people. Moving a queued message copies its source.
 Older rows and paths without a source keep `NULL`. The column is storage metadata and has no effect on turn
 ownership or the public API.
+
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
@@ -176,11 +178,29 @@ message of their own. Each cut turn is logged (`event=coordinator.cut_turn`) wit
 and `age_from`, which says whether the age runs from the cut (`cut`) or from the turn's start (`start`). A start that finds marks is recorded (`restart_boots`); when it is the third of starts no
 more than 5 minutes apart (Hermes's restart-loop guard, `gateway/restart_loop_guard.py`), nothing is continued, the
 marks stay and every undelivered `continued` line is voided. The supervisor lists the chats whose pi works on a
-turn (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
+turn or starts (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
 (`selfupdate.Updating`, below) it starts no pi and gives an idle pi no new turn (compactions included); a running
-turn goes on, and what is written waits for the update to end. A pi start holds the supervisor's lock from its last look for
-the update until pi has its token, and the update is marked under that same lock (`BeginUpdate`, below): a start
-that looked before the update began finishes first, and none starts after. Whether the control plane stops is read from `Run`'s context, not the one pi
+turn goes on, and what is written waits for the update to end. A pi start never holds the supervisor's lock while
+it runs (issue #1520, after Coder's `agent/x/agentmcp/manager.go` reload): the chat is claimed by a pending start
+under the lock, the key, the token and pi (the launcher and `set_auto_retry`) are made outside it, and pi is
+installed under the lock again, where the update is marked too (`BeginUpdate`, below). A second caller for the chat
+waits for that start, bounded by its own context, so one chat never starts two pis. A start that an update, a stop
+of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is stopped at its install, before it is
+given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
+`event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
+until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
+of its own, one at a time per chat (OpenClaw's session lanes of 1, `src/process/command-queue.state.ts`) and at most
+4 chats at once, the rest waiting for a free slot (owner, 2026-11-30, PR #1541: below OpenClaw's `main` lane floor of
+8, `src/config/agent-limits.ts`, since zm often has little CPU left and `set_auto_retry`'s 30 s cover the
+launcher's commands too). The limit bounds the deliveries in progress, not the pis that run, so it does not lower
+the memory of the pis once started; a delivery keeps its slot through its start and its prompt, and a chat whose
+delivery runs is skipped and gets a pass when it ends, so a slow start holds up neither other chats nor the rest of
+the pass, while fewer than 4 starts are slow at once.
+Measured on a test machine with pi 1.5.2 and a fake provider (2026-11-30, PR #1541): one start peaks at about 180 to
+210 MiB RSS (pi about 110, its `hypomnema mcp` about 56), 8 at once at about 1.33 GiB. The whole start, from the
+launcher's first command to pi's answer to `set_auto_retry`, which `commandTimeout`'s 30 s cover too, took a median
+of 15.1 s and at most 16.6 s for 4 at once on 4 cores saturated by 32 busy processes (14.8 s and 15.5 s one at a
+time), and 4.2 s and 4.9 s under a lighter load (2.7 s and 2.8 s one at a time). Whether the control plane stops is read from `Run`'s context, not the one pi
 reads with (a pi a compaction started reads with its own). An owner message may carry files (issue #343): each is kept on the
 message (`chat_messages.attachments`, a JSON array of name, path, size and type; migration 64) and must be a file of
 `attachments/<chat id>/` in the Bot's folder. pi gets the text and a line a file with that path, relative to the Bot's
@@ -4213,6 +4233,8 @@ The model gateway (`internal/controlplane/modelgateway`, issue #20,
 OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
 Claude subscriptions, OpenCode Go and OpenCode Zen, searches the web and reads pages, and makes images (below). Other provider formats and other
 capabilities do not exist yet.
+- The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
+  answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
   kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
@@ -5000,12 +5022,15 @@ capabilities do not exist yet.
   gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free
   entry, in the same worktree, when its open Conversation got no answer but the gateway's own `no_account`, it has
   no approved service request, and the owner gave it no runtime or model.
-- Each request served is one row of `gateway_usage`: the key, the model, the target of the last attempt, how many
+- On `/v1/chat/completions`, a Bot tries its fallback models when the last target of its model fails on the network
+  or times out waiting for response headers (issue #1550). Selection ends before the response is written. If the
+  chain fails, the reply and usage keep the last actual failure across candidates skipped for lack of an account.
+- Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
   seen in a stream). When it reported none they are bytes divided by four and marked as estimated.
   `no_account` is counted separately in the Models usage report; it is not a provider failure or part of Answered.
-  Since migration 00058 a row also holds the subscription account of the last attempt (`account_id`, empty for an
+  Since migration 00058 a row also holds the subscription account of the recorded attempt (`account_id`, empty for an
   API provider; noted on the request's context by the loop over accounts) and, for a request that failed, the
   provider's message (`error`, at most 500 characters: `error.message` of its body, else the body; a set sentence
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
@@ -5934,20 +5959,21 @@ gateway chat model writes its summary, decisions and actions.
   as not sent. A word heard wrong is replaced in one line or the whole meeting, as a whole word in any case
   (`POST /meetings/{id}/fix`; silent-notetaker's corrections, Lark Minutes' word replace); the right word joins
   the owner's words unless the list is full, and the notes are not written again until the owner asks.
-- The notes: one chat completion through the gateway in process (`modelgateway.Server.Complete`), with the model
+- The notes: one chat completion through the gateway in process (`modelgateway.Server.CompleteWithOptionalSchema`), with the model
   of Settings → Notes model and its usage on a gateway key named `meetings`. The prompt is adapted from MemoryOS's
   `TranscriptSummarizer`: the transcript as numbered lines with speakers, the people, the words sent to the
   transcription as names to spell exactly (Hyprnote's preferred names, `preferred-names.ts`), a section for each
   main topic the meeting discussed, titled by its topic, with points on specific details (Hyprnote's Auto, its notes
   when no template is picked, `crates/template-app/assets/enhance.format.md.jinja`; there are no formats to pick
-  since issue #771, the owner's choice), and a JSON answer `{title, summary, sections, decisions, actions}` each item citing its line. The answer
+  since issue #771, the owner's choice), and a JSON answer `{decisions, actions, sections, summary, title}` with each item citing its line and the title
+  present only when the owner did not give one. The gateway sends the requested strict schema to Claude
+  subscription targets with known native support. Other targets receive the prompt alone. The answer
   is checked as MemoryOS's `MinutesChecks` (`meetings/checks.go`) before it is kept: an owner is one voice of the
   transcript or nobody (a group, several people or an unknown label is none); a quote is looked for on its line or
   up to two lines away, a shortened quote given the line's own words, and a quote nowhere near dropped; an action
   said twice is kept once with what only the repeat said; a section without a title or a point is dropped and one
   whose title came already joins it; a decision that restates an action on its line is
-  dropped. An answer that is not the JSON fails the notes with the reason. A title written by the model replaces
-  one the owner did not give.
+  dropped. An unreadable answer fails the notes and logs a decode diagnostic with no answer text.
 - Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `clientapi/meetinglive.go`; issue #820,
   after MemoryOS's meeting recorder): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
   `recording`, refused while another records (one at a time, so at most two streams). Each track (the microphone;
@@ -6670,6 +6696,10 @@ flowchart LR
   `GET /v1/bots/{id}/tools`. It holds no date and nothing of a task or chat, so a worker and a Bot with the same
   families get the same block and the start of the prompt stays the same for the provider's cache (#672). MCP
   `instructions` are not used: pi leaves them out for its `direct` tools.
+- Before the persona, direct chats, group chats and read-only Runs get the same file search rule (issue #1562),
+  just after the Tools block when present. It prefers pi's `grep` tool when available, as Hermes's
+  `search_files` does, and `rg` or `rg --files` when searching from a shell, with a fallback when `rg` is
+  missing, as in Codex's prompt.
 - Each tool description of `internal/controlplane/agentapi` follows one template (issue #789, decision 4): what
   the tool does and returns, then "Use it" for when, then what to use instead, then its limits and rules, as
   Hermes's `memory` (WHEN, SKIP) and `web_extract`, and OpenMausBot's `attach_file` and `send_voice_note` say what
