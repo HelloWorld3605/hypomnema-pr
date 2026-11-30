@@ -7177,11 +7177,12 @@ Node (`internal/node`):
   until issue #381, is ignored when the file is read and dropped when it is written.
 - At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: its own copy of
   one (below), else a copy an older node installed for the version the control plane names, else the one on its
-  PATH. Once it has a copy of its own it never goes back to the PATH (issue #919).
+  PATH. Once it has a copy of its own it never goes back to the PATH (issue #919): a copy of its own that is not
+  whole leaves that CLI unavailable.
 - Since issue #107 the control plane tells every node to have omp and opencode, as it
   tells it an Integration's tools (`agenttool.Runtimes`): omp 18.18.6 from its GitHub release (one binary per
   system), opencode 2.2.7 from npm's `@opencode/cli-<os>-<arch>` (linux x64: the baseline build, which needs no
-  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and installed under
+  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and size and installed under
   `tools/<name>/<version>/`. Once they are installed the node finds its runtimes again and says them in a heartbeat;
   the control plane records them as at hello. A release file that is no archive is the command itself; a release
   file may be up to 512 MB (omp's is 286 MB), or the size the control plane names with it. An older node is not
@@ -7198,12 +7199,15 @@ Node (`internal/node`):
   checked file: a folder without a whole one is never used. A copy an older node installed for the same version is
   taken over in place when its command was the release file itself (omp) and passes the same checks, hashed again;
   one unpacked from an archive (opencode) is fetched again and published in its place, the old folder moved to
-  `.replaced-*` until nothing uses it. `tools/<name>/.agentcli.json` keeps the current version, which new Dispatches start, the previous one, and
+  `.replaced-*` until nothing uses it. A `.replaced-*` folder whose version's own place is empty is the copy that
+  worked, left by a stop between the two renames: the node puts it back at its start (`agentcli.Recover`, before
+  it finds its CLIs), and an install and the cleanup do too; the cleanup never removes one. `tools/<name>/.agentcli.json` keeps the current version, which new Dispatches start, the previous one, and
   the tries of the release named last. A release that fails is tried at most 3 times, an hour and then two hours
   apart; a whole file with another checksum, a wrong `--version`, a CLI that exits on it or refuses `initialize`
   ends the tries at once; a person's retry (`Tool.Retry`) or another release starts them again; a try the node's
   stop cut short is not counted. An install starts only with room for the release file, and three times more for an
-  archive, above the disk floor; waiting for disk is not a try. Meanwhile the node keeps the version it had, and
+  archive, above the disk floor; waiting for disk is not a try, also after an older node's copy failed its checks
+  (taking it over needs no room and is still tried). Meanwhile the node keeps the version it had, and
   its heartbeat's `tools` say it: `version` is the version in use, `wanted` the one named, with `error`, `tries` and
   `retry_at`. A new current version reaches the runtimes without a restart (`SetCLI`, `SetPaths`), so the next
   Dispatch, a follow-up included, starts it while a running worker keeps the folder it started from; `runtimes`
