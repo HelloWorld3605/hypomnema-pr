@@ -45,7 +45,7 @@ export function updateNote(tool: NodeTool, now = Date.now()) {
 }
 
 // megabytes writes a size in whole MB.
-export const megabytes = (bytes: number) => `${Math.ceil(bytes / 2 ** 20)} MB`
+const megabytes = (bytes: number) => `${Math.ceil(bytes / 2 ** 20)} MB`
 
 // downloadNote is the target's download for each system, as "linux/amd64 384 MB".
 export function downloadNote(cli: AgentCli) {
