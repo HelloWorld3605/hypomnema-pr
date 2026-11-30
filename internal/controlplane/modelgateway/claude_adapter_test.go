@@ -308,17 +308,12 @@ func TestClaudeAnswersContinueWhileLimitHistoryWriteIsSlowOrFails(t *testing.T) 
 	clock := platform.SystemClock{}
 	subs := subscription.New(nil, nil, clock, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
 		subscription.NewClaude(subscription.ClaudeOptions{}, clock))
-	recorder, ok := any(subs).(interface {
-		StartLimitHistory(context.Context, func(context.Context, string, []subscription.Window, time.Time) error) <-chan struct{}
-	})
-	require.True(t, ok, "the service must record limit readings asynchronously")
-
 	started := make(chan struct{})
 	fail := make(chan struct{})
 	retried := make(chan struct{})
 	var attempts int
 	ctx, cancel := context.WithCancel(t.Context())
-	done := recorder.StartLimitHistory(ctx, func(ctx context.Context, _ string, _ []subscription.Window, _ time.Time) error {
+	done := subs.StartLimitHistory(ctx, func(context.Context, string, string, float64, time.Time, time.Time) error {
 		attempts++
 		if attempts == 1 {
 			close(started)

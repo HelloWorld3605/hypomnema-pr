@@ -35,11 +35,7 @@ func TestSubscriptionLimitHistoryRecordsChangesFromBothSources(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	gateway := modelgateway.New(db, w.clock, platform.NewID, nil, nil)
-	store, ok := any(gateway).(interface {
-		RecordLimitReading(context.Context, string, []subscription.Window, time.Time) error
-	})
-	require.True(t, ok, "the gateway must persist parsed limit readings")
-	startLimitHistory(t, w.subs, store.RecordLimitReading)
+	startLimitHistory(t, w.subs, gateway.RecordLimitReading)
 
 	var calls atomic.Int32
 	var used atomic.Int32
@@ -131,21 +127,18 @@ func TestSubscriptionLimitsReturnWhileHistoryWriteIsBlockedAndCanRetry(t *testin
 	release := make(chan struct{})
 	var unblock sync.Once
 	defer unblock.Do(func() { close(release) })
-	retried := make(chan []subscription.Window, 2)
+	retried := make(chan subscription.Window, 2)
 	var attempts int
-	startLimitHistory(t, w.subs, func(ctx context.Context, _ string, windows []subscription.Window, _ time.Time) error {
+	startLimitHistory(t, w.subs, func(_ context.Context, _, name string, used float64, reset, _ time.Time) error {
 		attempts++
 		if attempts == 1 {
 			close(started)
-			select {
-			case <-release:
-				return errors.New("history unavailable")
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+			<-release
+
+			return errors.New("history unavailable")
 		}
 
-		retried <- windows
+		retried <- subscription.Window{Name: name, UsedPercent: used, ResetsAt: reset}
 
 		return nil
 	})
@@ -162,34 +155,29 @@ func TestSubscriptionLimitsReturnWhileHistoryWriteIsBlockedAndCanRetry(t *testin
 		case <-time.After(time.Second):
 			t.Fatalf("limits call %d waited on the store", i+1)
 		}
-	}
-
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("the first write never started")
+		if i == 0 {
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("the first write never started")
+			}
+		}
 	}
 	unblock.Do(func() { close(release) })
 
 	select {
-	case windows := <-retried:
-		assert.Equal(t, []subscription.Window{{Name: "5 hours", UsedPercent: 10}}, windows)
+	case window := <-retried:
+		assert.Equal(t, subscription.Window{Name: "5 hours", UsedPercent: 10}, window)
 	case <-time.After(time.Second):
 		t.Fatal("the failed value was never retried")
 	}
 	assert.Len(t, w.logs.events("subscription.limit_history_write_failed"), 1)
 }
 
-func startLimitHistory(
-	t *testing.T, s *subscription.Service, write func(context.Context, string, []subscription.Window, time.Time) error,
-) {
+func startLimitHistory(t *testing.T, s *subscription.Service, write subscription.LimitReadingWriter) {
 	t.Helper()
-	recorder, ok := any(s).(interface {
-		StartLimitHistory(context.Context, func(context.Context, string, []subscription.Window, time.Time) error) <-chan struct{}
-	})
-	require.True(t, ok, "the service must record limit readings asynchronously")
 	ctx, cancel := context.WithCancel(t.Context())
-	done := recorder.StartLimitHistory(ctx, write)
+	done := s.StartLimitHistory(ctx, write)
 	t.Cleanup(func() {
 		cancel()
 		<-done
