@@ -523,6 +523,10 @@ export type Runtime = {
   runtime: string;
   path: string;
   version: string;
+  /**
+   * The CLI is a copy the node installed and keeps (issue
+   */
+  managed?: boolean;
 };
 
 export type Node = {
@@ -1518,18 +1522,93 @@ export type NodeMachine = {
 };
 
 /**
- * A command-line tool a node installed for an Integration, or why it could not.
+ * A command-line tool a node installed for an Integration, or an agent CLI it keeps its own copy of, or why it could not.
  */
 export type NodeTool = {
   name: string;
   /**
-   * The version installed; absent when the install failed.
+   * The version installed; absent when the install failed. For an agent CLI, the version new Dispatches use, which a failed update leaves as it was.
    */
   version?: string;
   /**
    * Why the install failed.
    */
   error?: string;
+  /**
+   * The agent CLI's release the node was told when it uses another; error says why.
+   */
+  wanted?: string;
+  /**
+   * How often the node tried to install wanted, at most three.
+   */
+  tries?: number;
+  /**
+   * When the node tries wanted again by itself; absent when it will not.
+   */
+  retry_at?: string;
+};
+
+export type AgentClis = {
+  /**
+   * The nodes follow each CLI's choice; off, they are told this release's pins only.
+   */
+  on: boolean;
+  clis: Array<AgentCli>;
+};
+
+export type AgentCli = {
+  name: 'claude' | 'codex' | 'omp' | 'opencode';
+  /**
+   * The version the owner fixed; absent for Automatic, the latest release.
+   */
+  fixed?: string;
+  /**
+   * How often a person asked the nodes to try again; it only grows.
+   */
+  retry: number;
+  /**
+   * The last stable release a lookup found.
+   */
+  latest?: string;
+  /**
+   * When the last lookup ran.
+   */
+  looked_at?: string;
+  /**
+   * Why the last lookup failed; the latest release stays the one found before.
+   */
+  lookup_error?: string;
+  /**
+   * The version a node that keeps its own copies is told now; absent when none is named and each node keeps the CLI it has.
+   */
+  target?: string;
+  /**
+   * The target's release file for each system, by its size.
+   */
+  downloads: Array<AgentCliDownload>;
+  /**
+   * The versions a node used, newest first; the owner may fix the CLI at one.
+   */
+  passed: Array<string>;
+};
+
+export type AgentCliDownload = {
+  /**
+   * The operating system and architecture, such as linux/amd64.
+   */
+  system: string;
+  bytes: number;
+};
+
+export type AgentCliUpdates = {
+  on: boolean;
+};
+
+export type AgentCliChoice = {
+  /**
+   * The version to fix; empty to follow the latest release.
+   */
+  version: string;
 };
 
 /**
@@ -7463,6 +7542,110 @@ export type CreateNodeResponses = {
 };
 
 export type CreateNodeResponse = CreateNodeResponses[keyof CreateNodeResponses];
+
+export type GetAgentClisData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/agent-clis';
+};
+
+export type GetAgentClisErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetAgentClisError = GetAgentClisErrors[keyof GetAgentClisErrors];
+
+export type GetAgentClisResponses = {
+  /**
+   * The fleet's agent CLIs.
+   */
+  200: AgentClis;
+};
+
+export type GetAgentClisResponse = GetAgentClisResponses[keyof GetAgentClisResponses];
+
+export type SetAgentCliUpdatesData = {
+  body: AgentCliUpdates;
+  path?: never;
+  query?: never;
+  url: '/agent-clis';
+};
+
+export type SetAgentCliUpdatesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetAgentCliUpdatesError = SetAgentCliUpdatesErrors[keyof SetAgentCliUpdatesErrors];
+
+export type SetAgentCliUpdatesResponses = {
+  /**
+   * The fleet's agent CLIs after the change.
+   */
+  200: AgentClis;
+};
+
+export type SetAgentCliUpdatesResponse = SetAgentCliUpdatesResponses[keyof SetAgentCliUpdatesResponses];
+
+export type ChooseAgentCliData = {
+  body: AgentCliChoice;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/agent-clis/{name}';
+};
+
+export type ChooseAgentCliErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ChooseAgentCliError = ChooseAgentCliErrors[keyof ChooseAgentCliErrors];
+
+export type ChooseAgentCliResponses = {
+  /**
+   * The fleet's agent CLIs after the choice.
+   */
+  200: AgentClis;
+};
+
+export type ChooseAgentCliResponse = ChooseAgentCliResponses[keyof ChooseAgentCliResponses];
+
+export type RetryAgentCliData = {
+  body?: never;
+  path: {
+    name: string;
+  };
+  query?: never;
+  url: '/agent-clis/{name}/retry';
+};
+
+export type RetryAgentCliErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type RetryAgentCliError = RetryAgentCliErrors[keyof RetryAgentCliErrors];
+
+export type RetryAgentCliResponses = {
+  /**
+   * The fleet's agent CLIs after the retry.
+   */
+  200: AgentClis;
+};
+
+export type RetryAgentCliResponse = RetryAgentCliResponses[keyof RetryAgentCliResponses];
 
 export type ListMachineProvidersData = {
   body?: never;

@@ -186,6 +186,30 @@ func (e Addressee) Valid() bool {
 	}
 }
 
+// Defines values for AgentCLIName.
+const (
+	AgentCLINameClaude   AgentCLIName = "claude"
+	AgentCLINameCodex    AgentCLIName = "codex"
+	AgentCLINameOmp      AgentCLIName = "omp"
+	AgentCLINameOpencode AgentCLIName = "opencode"
+)
+
+// Valid indicates whether the value is a known member of the AgentCLIName enum.
+func (e AgentCLIName) Valid() bool {
+	switch e {
+	case AgentCLINameClaude:
+		return true
+	case AgentCLINameCodex:
+		return true
+	case AgentCLINameOmp:
+		return true
+	case AgentCLINameOpencode:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalScope.
 const (
 	ApprovalScopeOnce    ApprovalScope = "once"
@@ -3541,6 +3565,64 @@ type ActionPolicyChange struct {
 
 // Addressee defines model for Addressee.
 type Addressee string
+
+// AgentCLI defines model for AgentCLI.
+type AgentCLI struct {
+	// Downloads The target's release file for each system, by its size.
+	Downloads []AgentCLIDownload `json:"downloads"`
+
+	// Fixed The version the owner fixed; absent for Automatic, the latest release.
+	Fixed *string `json:"fixed,omitempty"`
+
+	// Latest The last stable release a lookup found.
+	Latest *string `json:"latest,omitempty"`
+
+	// LookedAt When the last lookup ran.
+	LookedAt *time.Time `json:"looked_at,omitempty"`
+
+	// LookupError Why the last lookup failed; the latest release stays the one found before.
+	LookupError *string      `json:"lookup_error,omitempty"`
+	Name        AgentCLIName `json:"name"`
+
+	// Passed The versions a node used, newest first; the owner may fix the CLI at one.
+	Passed []string `json:"passed"`
+
+	// Retry How often a person asked the nodes to try again; it only grows.
+	Retry int `json:"retry"`
+
+	// Target The version a node that keeps its own copies is told now; absent when none is named and each node keeps the CLI it has.
+	Target *string `json:"target,omitempty"`
+}
+
+// AgentCLIName defines model for AgentCLI.Name.
+type AgentCLIName string
+
+// AgentCLIChoice defines model for AgentCLIChoice.
+type AgentCLIChoice struct {
+	// Version The version to fix; empty to follow the latest release.
+	Version string `json:"version"`
+}
+
+// AgentCLIDownload defines model for AgentCLIDownload.
+type AgentCLIDownload struct {
+	Bytes int64 `json:"bytes"`
+
+	// System The operating system and architecture, such as linux/amd64.
+	System string `json:"system"`
+}
+
+// AgentCLIUpdates defines model for AgentCLIUpdates.
+type AgentCLIUpdates struct {
+	On bool `json:"on"`
+}
+
+// AgentCLIs defines model for AgentCLIs.
+type AgentCLIs struct {
+	Clis []AgentCLI `json:"clis"`
+
+	// On The nodes follow each CLI's choice; off, they are told this release's pins only.
+	On bool `json:"on"`
+}
 
 // AgentSpec What a Bot and a Profile have in common (issue #1336): what the agent is told, the model it runs, the models it falls back to, its skills and its tool switches. Each embeds it, as OpenClaw has one agent entry for the main agent and its sub-agents (src/config/zod-schema.agent-entry-base.ts) and Paperclip one agents table.
 type AgentSpec struct {
@@ -7036,14 +7118,23 @@ type NodeTempIsolation struct {
 	Reason *string `json:"reason,omitempty"`
 }
 
-// NodeTool A command-line tool a node installed for an Integration, or why it could not.
+// NodeTool A command-line tool a node installed for an Integration, or an agent CLI it keeps its own copy of, or why it could not.
 type NodeTool struct {
 	// Error Why the install failed.
 	Error *string `json:"error,omitempty"`
 	Name  string  `json:"name"`
 
-	// Version The version installed; absent when the install failed.
+	// RetryAt When the node tries wanted again by itself; absent when it will not.
+	RetryAt *time.Time `json:"retry_at,omitempty"`
+
+	// Tries How often the node tried to install wanted, at most three.
+	Tries *int `json:"tries,omitempty"`
+
+	// Version The version installed; absent when the install failed. For an agent CLI, the version new Dispatches use, which a failed update leaves as it was.
 	Version *string `json:"version,omitempty"`
+
+	// Wanted The agent CLI's release the node was told when it uses another; error says why.
+	Wanted *string `json:"wanted,omitempty"`
 }
 
 // Option defines model for Option.
@@ -7679,6 +7770,8 @@ type RunStatus string
 
 // Runtime defines model for Runtime.
 type Runtime struct {
+	// Managed The CLI is a copy the node installed and keeps (issue
+	Managed *bool  `json:"managed,omitempty"`
 	Path    string `json:"path"`
 	Runtime string `json:"runtime"`
 	Version string `json:"version"`
@@ -10350,6 +10443,12 @@ type RedeemAccountLimitResetJSONRequestBody = AccountLimitReset
 // MoveAccountJSONRequestBody defines body for MoveAccount for application/json ContentType.
 type MoveAccountJSONRequestBody = AccountMove
 
+// SetAgentCLIUpdatesJSONRequestBody defines body for SetAgentCLIUpdates for application/json ContentType.
+type SetAgentCLIUpdatesJSONRequestBody = AgentCLIUpdates
+
+// ChooseAgentCLIJSONRequestBody defines body for ChooseAgentCLI for application/json ContentType.
+type ChooseAgentCLIJSONRequestBody = AgentCLIChoice
+
 // DecideApprovalJSONRequestBody defines body for DecideApproval for application/json ContentType.
 type DecideApprovalJSONRequestBody = ApprovalDecision
 
@@ -11139,6 +11238,54 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
 	CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAgentCLIs The agent CLIs every node keeps (Claude Code, Codex, omp, opencode): the fleet's switch, each CLI's choice, latest release and the version nodes are told; only the owner
+	//
+	// Issue #919. The control plane looks up each CLI's latest stable release once an hour. While the switch is off, nodes are told what this release pins (omp and opencode) and no Claude Code or Codex; once the owner turns it on, a node that keeps its own copies is told each CLI's fixed version, else its latest. A failed lookup keeps the last good release.
+	//
+	// Corresponds with GET /agent-clis (the `GetAgentCLIs` operationId).
+	GetAgentCLIs(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAgentCLIUpdatesWithBody Turn the fleet's agent CLI updates on or off; only the owner
+	//
+	// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+	SetAgentCLIUpdatesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAgentCLIUpdates Turn the fleet's agent CLI updates on or off; only the owner
+	//
+	// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+	SetAgentCLIUpdates(ctx context.Context, body SetAgentCLIUpdatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChooseAgentCLIWithBody Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+	//
+	// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+	ChooseAgentCLIWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ChooseAgentCLI Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+	//
+	// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+	ChooseAgentCLI(ctx context.Context, name string, body ChooseAgentCLIJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RetryAgentCLI Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
+	//
+	// Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
+	RetryAgentCLI(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
@@ -14725,6 +14872,114 @@ func (c *Client) MoveAccount(ctx context.Context, accountId AccountID, body Move
 // Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
 func (c *Client) CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckAccountWorkspaceRequest(c.Server, accountId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgentCLIs The agent CLIs every node keeps (Claude Code, Codex, omp, opencode): the fleet's switch, each CLI's choice, latest release and the version nodes are told; only the owner
+//
+// Issue #919. The control plane looks up each CLI's latest stable release once an hour. While the switch is off, nodes are told what this release pins (omp and opencode) and no Claude Code or Codex; once the owner turns it on, a node that keeps its own copies is told each CLI's fixed version, else its latest. A failed lookup keeps the last good release.
+//
+// Corresponds with GET /agent-clis (the `GetAgentCLIs` operationId).
+func (c *Client) GetAgentCLIs(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentCLIsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAgentCLIUpdatesWithBody Turn the fleet's agent CLI updates on or off; only the owner
+//
+// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+func (c *Client) SetAgentCLIUpdatesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAgentCLIUpdatesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAgentCLIUpdates Turn the fleet's agent CLI updates on or off; only the owner
+//
+// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+func (c *Client) SetAgentCLIUpdates(ctx context.Context, body SetAgentCLIUpdatesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAgentCLIUpdatesRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChooseAgentCLIWithBody Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+//
+// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+func (c *Client) ChooseAgentCLIWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChooseAgentCLIRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ChooseAgentCLI Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+//
+// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+func (c *Client) ChooseAgentCLI(ctx context.Context, name string, body ChooseAgentCLIJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewChooseAgentCLIRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RetryAgentCLI Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
+//
+// Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
+func (c *Client) RetryAgentCLI(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetryAgentCLIRequest(c.Server, name)
 	if err != nil {
 		return nil, err
 	}
@@ -22906,6 +23161,154 @@ func NewCheckAccountWorkspaceRequest(server string, accountId AccountID) (*http.
 	}
 
 	operationPath := fmt.Sprintf("/accounts/%s/workspace-check", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAgentCLIsRequest constructs an http.Request for the GetAgentCLIs method
+func NewGetAgentCLIsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agent-clis")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetAgentCLIUpdatesRequest calls the generic SetAgentCLIUpdates builder with application/json body
+func NewSetAgentCLIUpdatesRequest(server string, body SetAgentCLIUpdatesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetAgentCLIUpdatesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetAgentCLIUpdatesRequestWithBody constructs an http.Request for the SetAgentCLIUpdates method, with any body, and a specified content type
+func NewSetAgentCLIUpdatesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agent-clis")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewChooseAgentCLIRequest calls the generic ChooseAgentCLI builder with application/json body
+func NewChooseAgentCLIRequest(server string, name string, body ChooseAgentCLIJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewChooseAgentCLIRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewChooseAgentCLIRequestWithBody constructs an http.Request for the ChooseAgentCLI method, with any body, and a specified content type
+func NewChooseAgentCLIRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agent-clis/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRetryAgentCLIRequest constructs an http.Request for the RetryAgentCLI method
+func NewRetryAgentCLIRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agent-clis/%s/retry", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -38035,6 +38438,58 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
 	CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error)
 
+	// GetAgentCLIsWithResponse The agent CLIs every node keeps (Claude Code, Codex, omp, opencode): the fleet's switch, each CLI's choice, latest release and the version nodes are told; only the owner
+	//
+	// Issue #919. The control plane looks up each CLI's latest stable release once an hour. While the switch is off, nodes are told what this release pins (omp and opencode) and no Claude Code or Codex; once the owner turns it on, a node that keeps its own copies is told each CLI's fixed version, else its latest. A failed lookup keeps the last good release.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /agent-clis (the `GetAgentCLIs` operationId).
+	GetAgentCLIsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentCLIsResponse, error)
+
+	// SetAgentCLIUpdatesWithBodyWithResponse Turn the fleet's agent CLI updates on or off; only the owner
+	//
+	// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+	SetAgentCLIUpdatesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAgentCLIUpdatesResponse, error)
+
+	// SetAgentCLIUpdatesWithResponse Turn the fleet's agent CLI updates on or off; only the owner
+	//
+	// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+	SetAgentCLIUpdatesWithResponse(ctx context.Context, body SetAgentCLIUpdatesJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAgentCLIUpdatesResponse, error)
+
+	// ChooseAgentCLIWithBodyWithResponse Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+	//
+	// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+	ChooseAgentCLIWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChooseAgentCLIResponse, error)
+
+	// ChooseAgentCLIWithResponse Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+	//
+	// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+	ChooseAgentCLIWithResponse(ctx context.Context, name string, body ChooseAgentCLIJSONRequestBody, reqEditors ...RequestEditorFn) (*ChooseAgentCLIResponse, error)
+
+	// RetryAgentCLIWithResponse Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
+	RetryAgentCLIWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RetryAgentCLIResponse, error)
+
 	// ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -42298,6 +42753,198 @@ func (r CheckAccountWorkspaceResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r CheckAccountWorkspaceResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAgentCLIsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentCLIs
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentCLIsResponse) GetJSON200() *AgentCLIs {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetAgentCLIsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentCLIsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentCLIsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentCLIsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentCLIsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetAgentCLIUpdatesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentCLIs
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetAgentCLIUpdatesResponse) GetJSON200() *AgentCLIs {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetAgentCLIUpdatesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetAgentCLIUpdatesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetAgentCLIUpdatesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetAgentCLIUpdatesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetAgentCLIUpdatesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ChooseAgentCLIResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentCLIs
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ChooseAgentCLIResponse) GetJSON200() *AgentCLIs {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ChooseAgentCLIResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ChooseAgentCLIResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ChooseAgentCLIResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ChooseAgentCLIResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ChooseAgentCLIResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RetryAgentCLIResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentCLIs
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RetryAgentCLIResponse) GetJSON200() *AgentCLIs {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RetryAgentCLIResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RetryAgentCLIResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RetryAgentCLIResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RetryAgentCLIResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RetryAgentCLIResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -57698,6 +58345,94 @@ func (c *ClientWithResponses) CheckAccountWorkspaceWithResponse(ctx context.Cont
 	return ParseCheckAccountWorkspaceResponse(rsp)
 }
 
+// GetAgentCLIsWithResponse The agent CLIs every node keeps (Claude Code, Codex, omp, opencode): the fleet's switch, each CLI's choice, latest release and the version nodes are told; only the owner
+//
+// Issue #919. The control plane looks up each CLI's latest stable release once an hour. While the switch is off, nodes are told what this release pins (omp and opencode) and no Claude Code or Codex; once the owner turns it on, a node that keeps its own copies is told each CLI's fixed version, else its latest. A failed lookup keeps the last good release.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /agent-clis (the `GetAgentCLIs` operationId).
+func (c *ClientWithResponses) GetAgentCLIsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentCLIsResponse, error) {
+	rsp, err := c.GetAgentCLIs(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentCLIsResponse(rsp)
+}
+
+// SetAgentCLIUpdatesWithBodyWithResponse Turn the fleet's agent CLI updates on or off; only the owner
+//
+// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+func (c *ClientWithResponses) SetAgentCLIUpdatesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAgentCLIUpdatesResponse, error) {
+	rsp, err := c.SetAgentCLIUpdatesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAgentCLIUpdatesResponse(rsp)
+}
+
+// SetAgentCLIUpdatesWithResponse Turn the fleet's agent CLI updates on or off; only the owner
+//
+// On, every node that keeps its own copies installs each CLI's target and new Dispatches use it; running workers keep theirs. Off, nodes are told this release's pins again and keep the copy they have of Claude Code and Codex.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agent-clis (the `SetAgentCLIUpdates` operationId).
+func (c *ClientWithResponses) SetAgentCLIUpdatesWithResponse(ctx context.Context, body SetAgentCLIUpdatesJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAgentCLIUpdatesResponse, error) {
+	rsp, err := c.SetAgentCLIUpdates(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAgentCLIUpdatesResponse(rsp)
+}
+
+// ChooseAgentCLIWithBodyWithResponse Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+//
+// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+func (c *ClientWithResponses) ChooseAgentCLIWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ChooseAgentCLIResponse, error) {
+	rsp, err := c.ChooseAgentCLIWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChooseAgentCLIResponse(rsp)
+}
+
+// ChooseAgentCLIWithResponse Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+//
+// A fixed version is how a bad release is undone: new Dispatches go back to it, even when it is older, and lookups do not move it. Only a version a node that keeps its own copies has used may be fixed.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agent-clis/{name} (the `ChooseAgentCLI` operationId).
+func (c *ClientWithResponses) ChooseAgentCLIWithResponse(ctx context.Context, name string, body ChooseAgentCLIJSONRequestBody, reqEditors ...RequestEditorFn) (*ChooseAgentCLIResponse, error) {
+	rsp, err := c.ChooseAgentCLI(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseChooseAgentCLIResponse(rsp)
+}
+
+// RetryAgentCLIWithResponse Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
+func (c *ClientWithResponses) RetryAgentCLIWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RetryAgentCLIResponse, error) {
+	rsp, err := c.RetryAgentCLI(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRetryAgentCLIResponse(rsp)
+}
+
 // ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 //
 // Returns a wrapper object for the known response body format(s).
@@ -64403,6 +65138,138 @@ func ParseCheckAccountWorkspaceResponse(rsp *http.Response) (*CheckAccountWorksp
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest AccountLimits
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentCLIsResponse parses an HTTP response from a GetAgentCLIsWithResponse call
+func ParseGetAgentCLIsResponse(rsp *http.Response) (*GetAgentCLIsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentCLIsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentCLIs
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetAgentCLIUpdatesResponse parses an HTTP response from a SetAgentCLIUpdatesWithResponse call
+func ParseSetAgentCLIUpdatesResponse(rsp *http.Response) (*SetAgentCLIUpdatesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetAgentCLIUpdatesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentCLIs
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseChooseAgentCLIResponse parses an HTTP response from a ChooseAgentCLIWithResponse call
+func ParseChooseAgentCLIResponse(rsp *http.Response) (*ChooseAgentCLIResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ChooseAgentCLIResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentCLIs
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRetryAgentCLIResponse parses an HTTP response from a RetryAgentCLIWithResponse call
+func ParseRetryAgentCLIResponse(rsp *http.Response) (*RetryAgentCLIResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RetryAgentCLIResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentCLIs
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -74920,6 +75787,18 @@ type ServerInterface interface {
 	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
 	// (POST /accounts/{account_id}/workspace-check)
 	CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// GetAgentCLIs The agent CLIs every node keeps (Claude Code, Codex, omp, opencode): the fleet's switch, each CLI's choice, latest release and the version nodes are told; only the owner
+	// (GET /agent-clis)
+	GetAgentCLIs(w http.ResponseWriter, r *http.Request)
+	// SetAgentCLIUpdates Turn the fleet's agent CLI updates on or off; only the owner
+	// (PUT /agent-clis)
+	SetAgentCLIUpdates(w http.ResponseWriter, r *http.Request)
+	// ChooseAgentCLI Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+	// (PUT /agent-clis/{name})
+	ChooseAgentCLI(w http.ResponseWriter, r *http.Request, name string)
+	// RetryAgentCLI Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
+	// (POST /agent-clis/{name}/retry)
+	RetryAgentCLI(w http.ResponseWriter, r *http.Request, name string)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -76188,6 +77067,86 @@ func (siw *ServerInterfaceWrapper) CheckAccountWorkspace(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CheckAccountWorkspace(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAgentCLIs operation middleware
+func (siw *ServerInterfaceWrapper) GetAgentCLIs(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAgentCLIs(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAgentCLIUpdates operation middleware
+func (siw *ServerInterfaceWrapper) SetAgentCLIUpdates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAgentCLIUpdates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChooseAgentCLI operation middleware
+func (siw *ServerInterfaceWrapper) ChooseAgentCLI(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChooseAgentCLI(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetryAgentCLI operation middleware
+func (siw *ServerInterfaceWrapper) RetryAgentCLI(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetryAgentCLI(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -86496,6 +87455,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/events/stream", wrapper.StreamEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/nodes", wrapper.ListNodes)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/nodes", wrapper.CreateNode)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agent-clis", wrapper.GetAgentCLIs)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/agent-clis", wrapper.SetAgentCLIUpdates)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/agent-clis/{name}", wrapper.ChooseAgentCLI)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agent-clis/{name}/retry", wrapper.RetryAgentCLI)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/machine-providers", wrapper.ListMachineProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/nodes/{node_id}", wrapper.RemoveNode)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/nodes/{node_id}", wrapper.UpdateNode)
@@ -87302,6 +88265,162 @@ type CheckAccountWorkspacedefaultJSONResponse struct {
 }
 
 func (response CheckAccountWorkspacedefaultJSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgentCLIsRequestObject struct {
+}
+
+type GetAgentCLIsResponseObject interface {
+	VisitGetAgentCLIsResponse(w http.ResponseWriter) error
+}
+
+type GetAgentCLIs200JSONResponse AgentCLIs
+
+func (response GetAgentCLIs200JSONResponse) VisitGetAgentCLIsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAgentCLIsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetAgentCLIsdefaultJSONResponse) VisitGetAgentCLIsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAgentCLIUpdatesRequestObject struct {
+	Body *SetAgentCLIUpdatesJSONRequestBody
+}
+
+type SetAgentCLIUpdatesResponseObject interface {
+	VisitSetAgentCLIUpdatesResponse(w http.ResponseWriter) error
+}
+
+type SetAgentCLIUpdates200JSONResponse AgentCLIs
+
+func (response SetAgentCLIUpdates200JSONResponse) VisitSetAgentCLIUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAgentCLIUpdatesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetAgentCLIUpdatesdefaultJSONResponse) VisitSetAgentCLIUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseAgentCLIRequestObject struct {
+	Name string `json:"name"`
+	Body *ChooseAgentCLIJSONRequestBody
+}
+
+type ChooseAgentCLIResponseObject interface {
+	VisitChooseAgentCLIResponse(w http.ResponseWriter) error
+}
+
+type ChooseAgentCLI200JSONResponse AgentCLIs
+
+func (response ChooseAgentCLI200JSONResponse) VisitChooseAgentCLIResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ChooseAgentCLIdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ChooseAgentCLIdefaultJSONResponse) VisitChooseAgentCLIResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryAgentCLIRequestObject struct {
+	Name string `json:"name"`
+}
+
+type RetryAgentCLIResponseObject interface {
+	VisitRetryAgentCLIResponse(w http.ResponseWriter) error
+}
+
+type RetryAgentCLI200JSONResponse AgentCLIs
+
+func (response RetryAgentCLI200JSONResponse) VisitRetryAgentCLIResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetryAgentCLIdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response RetryAgentCLIdefaultJSONResponse) VisitRetryAgentCLIResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -100175,6 +101294,18 @@ type StrictServerInterface interface {
 	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
 	// (POST /accounts/{account_id}/workspace-check)
 	CheckAccountWorkspace(ctx context.Context, request CheckAccountWorkspaceRequestObject) (CheckAccountWorkspaceResponseObject, error)
+	// GetAgentCLIs The agent CLIs every node keeps (Claude Code, Codex, omp, opencode): the fleet's switch, each CLI's choice, latest release and the version nodes are told; only the owner
+	// (GET /agent-clis)
+	GetAgentCLIs(ctx context.Context, request GetAgentCLIsRequestObject) (GetAgentCLIsResponseObject, error)
+	// SetAgentCLIUpdates Turn the fleet's agent CLI updates on or off; only the owner
+	// (PUT /agent-clis)
+	SetAgentCLIUpdates(ctx context.Context, request SetAgentCLIUpdatesRequestObject) (SetAgentCLIUpdatesResponseObject, error)
+	// ChooseAgentCLI Fix an agent CLI at a version a node used before, or follow its latest release again; only the owner
+	// (PUT /agent-clis/{name})
+	ChooseAgentCLI(ctx context.Context, request ChooseAgentCLIRequestObject) (ChooseAgentCLIResponseObject, error)
+	// RetryAgentCLI Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
+	// (POST /agent-clis/{name}/retry)
+	RetryAgentCLI(ctx context.Context, request RetryAgentCLIRequestObject) (RetryAgentCLIResponseObject, error)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -101542,6 +102673,120 @@ func (sh *strictHandler) CheckAccountWorkspace(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CheckAccountWorkspaceResponseObject); ok {
 		if err := validResponse.VisitCheckAccountWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAgentCLIs operation middleware
+func (sh *strictHandler) GetAgentCLIs(w http.ResponseWriter, r *http.Request) {
+	var request GetAgentCLIsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAgentCLIs(ctx, request.(GetAgentCLIsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAgentCLIs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAgentCLIsResponseObject); ok {
+		if err := validResponse.VisitGetAgentCLIsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetAgentCLIUpdates operation middleware
+func (sh *strictHandler) SetAgentCLIUpdates(w http.ResponseWriter, r *http.Request) {
+	var request SetAgentCLIUpdatesRequestObject
+
+	var body SetAgentCLIUpdatesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetAgentCLIUpdates(ctx, request.(SetAgentCLIUpdatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetAgentCLIUpdates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetAgentCLIUpdatesResponseObject); ok {
+		if err := validResponse.VisitSetAgentCLIUpdatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ChooseAgentCLI operation middleware
+func (sh *strictHandler) ChooseAgentCLI(w http.ResponseWriter, r *http.Request, name string) {
+	var request ChooseAgentCLIRequestObject
+
+	request.Name = name
+
+	var body ChooseAgentCLIJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ChooseAgentCLI(ctx, request.(ChooseAgentCLIRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChooseAgentCLI")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChooseAgentCLIResponseObject); ok {
+		if err := validResponse.VisitChooseAgentCLIResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetryAgentCLI operation middleware
+func (sh *strictHandler) RetryAgentCLI(w http.ResponseWriter, r *http.Request, name string) {
+	var request RetryAgentCLIRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RetryAgentCLI(ctx, request.(RetryAgentCLIRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetryAgentCLI")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetryAgentCLIResponseObject); ok {
+		if err := validResponse.VisitRetryAgentCLIResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

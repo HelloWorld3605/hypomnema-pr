@@ -56,8 +56,12 @@ type Server struct {
 	// tools names the tools a node of a system should have; nil when the
 	// control plane wired none.
 	tools func(ctx context.Context, os, arch string) []nodeproto.Tool
-	// runtimeTools are the agent CLIs a node of a system is told to have (issue #107).
-	runtimeTools func(os, arch string) []nodeproto.Tool
+	// agentCLIs names the agent CLIs a node is told to have (issues #107, #919); nil when the control plane wired
+	// none.
+	agentCLIs AgentCLIs
+	// managedCLIs are the nodes that said at their last hello that they keep their own copies of the agent CLIs
+	// (HelloRequest.ManagedCLIs, issue #919), kept as questionParts is.
+	managedCLIs map[string]bool
 
 	// phoneHeld says whether a node holds a phone allowed workers are given; nil when the control
 	// plane wired none.
@@ -106,8 +110,9 @@ type Server struct {
 func New(svc *orchestration.Service, logger *slog.Logger) *Server {
 	return &Server{svc: svc, logger: logger, sessions: map[string]*session{}, streams: map[string]*pendingStream{},
 		answers: map[string]*pendingAnswer{}, devices: map[string]nodeproto.DeviceState{},
-		questionParts: map[string]bool{}, githubApp: map[string]bool{}, deviceCalls: map[string]*pendingDevice{},
-		execs: map[string]*pendingExec{}}
+		questionParts: map[string]bool{}, githubApp: map[string]bool{}, managedCLIs: map[string]bool{},
+		deviceCalls: map[string]*pendingDevice{},
+		execs:       map[string]*pendingExec{}}
 }
 
 // HostCredential is what an offer is given to act on its repository's host:
@@ -148,19 +153,48 @@ func (s *Server) WithTools(tools func(ctx context.Context, os, arch string) []no
 	return s
 }
 
-// WithRuntimeTools sets which agent CLIs a node is told to have.
-func (s *Server) WithRuntimeTools(tools func(os, arch string) []nodeproto.Tool) *Server {
-	s.runtimeTools = tools
+// AgentCLIs are the agent CLIs the fleet keeps (internal/controlplane/agentclis, issue #919).
+type AgentCLIs interface {
+	// Tools are the agent CLIs a node of a system is told to have; managed says the node keeps its own copies.
+	Tools(ctx context.Context, os, arch string, managed bool) []nodeproto.Tool
+	// Passed records what a node that keeps its own copies uses of them: each passed its checks there.
+	Passed(ctx context.Context, states []nodeproto.ToolState)
+}
+
+// WithAgentCLIs sets which agent CLIs a node is told to have.
+func (s *Server) WithAgentCLIs(clis AgentCLIs) *Server {
+	s.agentCLIs = clis
 
 	return s
 }
 
+// managesCLIs says whether a node said at its last hello that it keeps its own copies of the agent CLIs.
+func (s *Server) managesCLIs(nodeID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.managedCLIs[nodeID]
+}
+
+func (s *Server) cliSaid(nodeID string, managed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !managed {
+		delete(s.managedCLIs, nodeID)
+
+		return
+	}
+
+	s.managedCLIs[nodeID] = true
+}
+
 // toolsFor are the tools a node of this system is told to have: the agent CLIs, then the Integrations' tools.
-func (s *Server) toolsFor(ctx context.Context, os, arch string) []nodeproto.Tool {
+func (s *Server) toolsFor(ctx context.Context, nodeID, os, arch string) []nodeproto.Tool {
 	var out []nodeproto.Tool
 
-	if s.runtimeTools != nil {
-		out = append(out, s.runtimeTools(os, arch)...)
+	if s.agentCLIs != nil {
+		out = append(out, s.agentCLIs.Tools(ctx, os, arch, s.managesCLIs(nodeID))...)
 	}
 
 	if s.tools != nil {
@@ -386,7 +420,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, rt := range req.Runtimes {
 		hello.Runtimes = append(hello.Runtimes, orchestration.RuntimeInfo{
-			Runtime: rt.Runtime, Path: rt.Path, Version: rt.Version,
+			Runtime: rt.Runtime, Path: rt.Path, Version: rt.Version, Managed: rt.Managed,
 		})
 	}
 
@@ -410,13 +444,14 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	s.deviceSaid(n.ID, req.DeviceState)
 	s.partsSaid(n.ID, req.QuestionParts)
 	s.appSaid(n.ID, req.GitHubApp)
+	s.cliSaid(n.ID, req.ManagedCLIs)
 	endTakes, dropTakes := s.settleTakes(r.Context(), n.ID, req)
 
 	resp := nodeproto.HelloResponse{
 		NodeID: n.ID, Dispositions: make([]nodeproto.Disposition, 0, len(dispositions)),
 		HeartbeatAfterMs: nodeproto.HeartbeatEvery.Milliseconds(),
 		GitHosts:         s.gitHosts(r.Context()),
-		Tools:            s.toolsFor(r.Context(), req.System.OS, req.System.Arch),
+		Tools:            s.toolsFor(r.Context(), n.ID, req.System.OS, req.System.Arch),
 		ReleaseURL:       s.releaseURL,
 		// The node looks for its release at once when this is newer than its own (issue #783).
 		ControlPlaneVersion: platform.Version,
@@ -896,7 +931,9 @@ func (c *session) stats(ctx context.Context, payload json.RawMessage) {
 	if err == nil && hb.Runtimes != nil {
 		runtimes := make([]orchestration.RuntimeInfo, 0, len(*hb.Runtimes))
 		for _, rt := range *hb.Runtimes {
-			runtimes = append(runtimes, orchestration.RuntimeInfo{Runtime: rt.Runtime, Path: rt.Path, Version: rt.Version})
+			runtimes = append(runtimes, orchestration.RuntimeInfo{
+				Runtime: rt.Runtime, Path: rt.Path, Version: rt.Version, Managed: rt.Managed,
+			})
 		}
 
 		err = c.srv.svc.NodeRuntimes(ctx, c.nodeID, runtimes)
@@ -905,10 +942,23 @@ func (c *session) stats(ctx context.Context, payload json.RawMessage) {
 	if err == nil && hb.Tools != nil {
 		tools := make([]orchestration.NodeTool, 0, len(*hb.Tools))
 		for _, t := range *hb.Tools {
-			tools = append(tools, orchestration.NodeTool{Name: t.Name, Version: t.Version, Error: t.Error})
+			tool := orchestration.NodeTool{
+				Name: t.Name, Version: t.Version, Error: t.Error, Wanted: t.Wanted, Tries: t.Tries,
+			}
+			if !t.RetryAt.IsZero() {
+				retryAt := t.RetryAt.UTC()
+				tool.RetryAt = &retryAt
+			}
+
+			tools = append(tools, tool)
 		}
 
 		err = c.srv.svc.NodeTools(ctx, c.nodeID, tools)
+
+		// What a node that keeps its own copies uses passed its checks there (issue #919).
+		if err == nil && c.srv.agentCLIs != nil && c.srv.managesCLIs(c.nodeID) {
+			c.srv.agentCLIs.Passed(ctx, *hb.Tools)
+		}
 	}
 
 	if hb.Disk != nil {
@@ -945,7 +995,7 @@ func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
 
 		return c.send(ctx, nodeproto.TypeHeartbeatAck, nodeproto.HeartbeatAck{
 			HeartbeatAfterMs: nodeproto.HeartbeatEvery.Milliseconds(), GitHosts: c.srv.gitHosts(ctx),
-			Tools: c.srv.toolsFor(ctx, c.os, c.arch), WorkerMemoryMax: c.srv.workerMemoryMax(ctx, c.nodeID),
+			Tools: c.srv.toolsFor(ctx, c.nodeID, c.os, c.arch), WorkerMemoryMax: c.srv.workerMemoryMax(ctx, c.nodeID),
 		})
 	case nodeproto.TypeReport:
 		var r nodeproto.Report

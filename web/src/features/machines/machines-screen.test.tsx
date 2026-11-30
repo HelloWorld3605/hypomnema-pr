@@ -9,7 +9,7 @@ import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
 
-import type { MachineProvider, Node } from "@/api/generated/types.gen"
+import type { AgentClis, MachineProvider, Node } from "@/api/generated/types.gen"
 
 import { node, used } from "./fixtures"
 import { MachinesScreen } from "./machines-screen"
@@ -34,6 +34,8 @@ function nodesServer(
   nodes: Node[],
   answers: Record<string, () => Response | Promise<Response>> = {},
   providers: MachineProvider[] = [],
+  // fleet is the agent CLIs the owner reads (issue #919); without it the token may not read them.
+  fleet?: AgentClis,
 ) {
   const requests: { call: string; body: unknown }[] = []
 
@@ -42,6 +44,9 @@ function nodesServer(
     const call = `${request.method} ${new URL(request.url).pathname.replace("/api/v1", "")}`
     if (call === "GET /nodes") return json({ data: nodes })
     if (call === "GET /machine-providers") return json({ data: providers })
+    if (call === "GET /agent-clis") {
+      return fleet ? json(fleet) : json({ code: "forbidden", message: "only the owner" }, 403)
+    }
 
     requests.push({
       call,
@@ -823,4 +828,107 @@ test("a machine whose workers' temp isolation is off says why", async () => {
   )
   expect(await machine("boxed")).not.toHaveTextContent("Temp isolation")
   expect(await machine("older")).not.toHaveTextContent("Temp isolation")
+})
+
+// The fleet's agent CLIs as the server answers them while off (issue #919): omp and opencode at this release's pins,
+// no Claude Code or Codex named, the latest releases found.
+const offFleet = (): AgentClis => ({
+  on: false,
+  clis: [
+    { name: "claude", retry: 0, latest: "2.1.332", downloads: [], passed: [] },
+    { name: "codex", retry: 0, latest: "0.172.0", downloads: [], passed: ["0.172.0"] },
+    {
+      name: "omp",
+      retry: 0,
+      latest: "19.3.0",
+      target: "18.18.6",
+      // Nothing is downloaded while off: the machines have the pin.
+      downloads: [],
+      passed: [],
+    },
+    {
+      name: "opencode",
+      retry: 0,
+      latest: "2.4.3",
+      lookup_error: "https://registry.npmjs.org/@opencode/cli/latest answered 503",
+      target: "2.2.7",
+      downloads: [],
+      passed: [],
+    },
+  ],
+})
+
+// Scenario: the owner reads the agent CLIs while their updates are off: each machine keeps its own Claude Code and
+// Codex, omp and opencode stay at the pins, a failed lookup says why. Turning them on asks first, naming the
+// versions every machine will install; only the yes sends it (issue #919).
+test("turning the agent CLIs' updates on asks first", async () => {
+  const user = userEvent.setup()
+  const requests = nodesServer(
+    [node("builder")],
+    {
+      "PUT /agent-clis": () => json({ ...offFleet(), on: true }),
+    },
+    [],
+    offFleet(),
+  )
+  await open()
+
+  const section = await screen.findByRole("region", { name: "Agent CLIs" })
+  expect(within(section).getByText(/Off: machines keep what this release pins/)).toBeVisible()
+  expect(within(section).getByRole("listitem", { name: "Claude Code" })).toHaveTextContent(
+    "Each machine's own",
+  )
+  expect(within(section).getByRole("listitem", { name: "omp" })).toHaveTextContent("18.18.6")
+  expect(within(section).getByRole("listitem", { name: "omp" })).not.toHaveTextContent("MB")
+  expect(within(section).getByRole("listitem", { name: "opencode" })).toHaveTextContent(
+    "Last lookup failed: https://registry.npmjs.org/@opencode/cli/latest answered 503",
+  )
+
+  await user.click(within(section).getByRole("switch", { name: "Update automatically" }))
+  const dialog = await screen.findByRole("alertdialog")
+  expect(dialog).toHaveTextContent("Update the agent CLIs on every machine?")
+  expect(dialog).toHaveTextContent("Claude Code2.1.332")
+  expect(requests).toEqual([])
+
+  await user.click(within(dialog).getByRole("button", { name: "Keep them as they are" }))
+  expect(requests).toEqual([])
+
+  await user.click(within(section).getByRole("switch", { name: "Update automatically" }))
+  await user.click(
+    within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Update every machine",
+    }),
+  )
+  await vi.waitFor(() =>
+    expect(requests).toEqual([{ call: "PUT /agent-clis", body: { on: true } }]),
+  )
+  expect(await within(section).findByRole("switch", { name: "Update automatically" })).toBeChecked()
+})
+
+// Scenario: a machine was told Codex 0.172.0 and keeps 0.170.0 because its disk is low; its card says so with its
+// tries and next try. A machine without a failed update has no such row. Another token sees no agent CLI section.
+test("a machine's failed agent CLI update says why", async () => {
+  nodesServer([
+    node("builder", {
+      tools: [
+        { name: "gws", version: "0.22.5" },
+        { name: "omp", version: "18.18.6" },
+        {
+          name: "codex",
+          version: "0.170.0",
+          wanted: "0.172.0",
+          error: "waiting for disk",
+          tries: 1,
+        },
+      ],
+    }),
+    node("calm", { tools: [{ name: "codex", version: "0.172.0" }] }),
+  ])
+  await open()
+
+  expect(await machine("builder")).toHaveTextContent(
+    "Codex 0.172.0 not used: waiting for disk · 1 try · no more until you press Try again",
+  )
+  expect(await machine("calm")).not.toHaveTextContent("Updates")
+  expect(screen.queryByRole("region", { name: "Agent CLIs" })).toBeNull()
 })

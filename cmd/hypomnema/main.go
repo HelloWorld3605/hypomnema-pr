@@ -13,6 +13,11 @@
 //	hypomnema nodes token add <node> <name>    one more token for a node; printed once
 //	hypomnema nodes token list <node>
 //	hypomnema nodes token revoke <token id>
+//	hypomnema nodes clis                       the agent CLIs every node keeps: the switch, each CLI's target and
+//	                                           latest release, and what each node uses or why an update failed
+//	hypomnema nodes clis on|off                follow the CLIs' releases on every node, or the release's pins only
+//	hypomnema nodes clis fix <cli> <version>|automatic   hold a CLI at a version a node used, or follow its latest
+//	hypomnema nodes clis retry <cli>           ask every node to try the CLI's release again
 //	hypomnema machines providers add <name> --kind aws --key vault:<secret> --region R --size S [--max N] [--option name=value]…
 //	hypomnema machines providers list | rm <name> | check <name>
 //	hypomnema machines create <name> --provider P [--region R] [--size S] [--max N] [--device android]   a node on a new machine

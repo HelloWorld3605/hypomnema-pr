@@ -36,6 +36,8 @@ type RuntimeInfo struct {
 	Runtime string `json:"runtime"`
 	Path    string `json:"path"`
 	Version string `json:"version"`
+	// Managed says the CLI is a copy the node installed and keeps (issue #919), not one a person installed.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // Hello is what a node reports when it connects.
@@ -790,11 +792,18 @@ func (s *Service) NodeReaches(ctx context.Context, nodeID string, hosts []string
 }
 
 // NodeTool is what a node has of one tool the control plane named (issue
-// #103): the version installed, or why the install failed.
+// #103): the version installed, or why the install failed. For an agent CLI
+// the node keeps its own copy of (issue #919), Version is the one new
+// Dispatches use, and Wanted the release named when the node uses another,
+// with Error saying why, Tries how often it tried and RetryAt when it tries
+// again; nil when it will not by itself.
 type NodeTool struct {
-	Name    string `json:"name"`
-	Version string `json:"version,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Name    string     `json:"name"`
+	Version string     `json:"version,omitempty"`
+	Error   string     `json:"error,omitempty"`
+	Wanted  string     `json:"wanted,omitempty"`
+	Tries   int        `json:"tries,omitempty"`
+	RetryAt *time.Time `json:"retry_at,omitempty"`
 }
 
 const (
@@ -814,8 +823,8 @@ func (s *Service) NodeTools(ctx context.Context, nodeID string, tools []NodeTool
 	clean := make([]NodeTool, 0, len(tools))
 
 	for _, t := range tools {
-		if t.Name == "" || len(t.Name) > 64 || len(t.Version) > 64 {
-			return fmt.Errorf("%w: a tool's name or version", ErrInvalid)
+		if t.Name == "" || len(t.Name) > 64 || len(t.Version) > 64 || len(t.Wanted) > 64 || t.Tries < 0 {
+			return fmt.Errorf("%w: a tool's name, version or tries", ErrInvalid)
 		}
 
 		if len(t.Error) > maxNodeToolError {

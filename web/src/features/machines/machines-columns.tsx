@@ -1,5 +1,6 @@
 import {
   Bot,
+  CircleArrowUp,
   Cloud,
   Cpu,
   Gpu,
@@ -28,6 +29,7 @@ import {
   StateText,
 } from "./machine-cells"
 import { RuntimeList } from "./runtime-list"
+import { failedUpdates, updateNote } from "./agent-clis-state"
 import { gpuTitle, loadPercent, percent, usedOfTotal } from "./machines-state"
 
 // The columns of the Machines page, after Beszel's systems-table (MIT, Copyright (c) 2024 henrygd,
@@ -217,6 +219,22 @@ export const columns: Column[] = [
     hint: "The agent CLIs found on this machine. Work for a runtime goes only to a machine that has it.",
     Icon: Bot,
     cell: (node) => (node.runtimes.length > 0 ? <RuntimeList runtimes={node.runtimes} /> : none),
+  },
+  {
+    id: "updates",
+    name: "Updates",
+    hint: "An agent CLI release this machine was told to use but does not, and why. Its work keeps the version it has meanwhile.",
+    Icon: CircleArrowUp,
+    has: (node) => failedUpdates(node).length > 0,
+    cell: (node) => (
+      <span className="flex min-w-0 flex-col gap-0.5 text-xs text-destructive">
+        {failedUpdates(node).map((tool) => (
+          <span key={tool.name} className="break-words">
+            {updateNote(tool)}
+          </span>
+        ))}
+      </span>
+    ),
   },
   {
     id: "agent",
