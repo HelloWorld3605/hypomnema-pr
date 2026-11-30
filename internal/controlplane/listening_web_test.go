@@ -81,14 +81,15 @@ func TestListeningWebChecksRedirectsThroughMeteredFetch(t *testing.T) {
 				listening.Item{URL: "https://" + tc.address})
 			assert.Equal(t, tc.content, doc.Text)
 			assert.Equal(t, tc.hops, requests())
-			switch {
-			case tc.skipped == "Jina Reader was not asked":
-				require.ErrorContains(t, err, tc.skipped)
-			case tc.skipped != "":
-				require.ErrorContains(t, err, tc.skipped)
-				assert.ErrorContains(t, err, "excerpt and link are kept")
-			default:
-				assert.NoError(t, err)
+			if tc.skipped == "" {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.ErrorContains(t, err, tc.skipped)
+			if tc.skipped != "Jina Reader was not asked" {
+				require.ErrorContains(t, err, "excerpt and link are kept")
 			}
 		})
 	}
@@ -160,7 +161,12 @@ func TestListeningAndWebFetchKeepTheirOwnRuleOnARefusedPage(t *testing.T) {
 	const address = "https://news.example/forbidden"
 	const rounds = 3
 
-	var wg sync.WaitGroup
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		listens []error
+		fetches []websearch.Page
+	)
 	for _, who := range []agentapi.Who{{DispatchID: "dsp_web"}, {ChatID: "chat_1"}} {
 		fetch := func(ctx context.Context, address string) (websearch.Page, error) {
 			return agents.Fetch(ctx, who, address)
@@ -169,18 +175,31 @@ func TestListeningAndWebFetchKeepTheirOwnRuleOnARefusedPage(t *testing.T) {
 		for range rounds {
 			wg.Go(func() {
 				doc, err := read(ctx, listening.Request{Fetch: fetch}, listening.Item{URL: address})
-				assert.ErrorContains(t, err, "refused: ")
-				assert.ErrorContains(t, err, "it answered 403, and Jina Reader was not asked")
 				assert.Empty(t, doc.Text)
+				mu.Lock()
+				listens = append(listens, err)
+				mu.Unlock()
 			})
 			wg.Go(func() {
 				page, err := agents.Fetch(ctx, who, address)
-				assert.NoError(t, err)
-				assert.Equal(t, readerCopy, page.Content, "web_fetch still asks Jina")
+				assert.NoError(t, err) //nolint:testifylint // require cannot stop the test from another goroutine
+				mu.Lock()
+				fetches = append(fetches, page)
+				mu.Unlock()
 			})
 		}
 	}
 	wg.Wait()
+
+	require.Len(t, listens, 2*rounds)
+	for _, err := range listens {
+		require.ErrorContains(t, err, "refused: ")
+		require.ErrorContains(t, err, "it answered 403, and Jina Reader was not asked")
+	}
+	require.Len(t, fetches, 2*rounds)
+	for _, page := range fetches {
+		assert.Equal(t, readerCopy, page.Content, "web_fetch still asks Jina")
+	}
 
 	reader := 0
 	for _, hop := range requests() {
