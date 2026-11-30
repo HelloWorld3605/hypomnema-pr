@@ -7979,7 +7979,7 @@ Node (`internal/node`):
     policy on top of its own, which refused its inline and CDN scripts and its base. Any other file opens in the file preview
     (`web/src/features/preview`, issue #422), copied from MemoryOS's `web/src/features/preview` (the owner's code,
     after Onyx's `PreviewModal`), one view a kind in Onyx's order, the PDF reader loaded only with a PDF: a PDF drawn
-    by pdf.js through react-pdf 11 (pdfjs-dist 6.3.289, its worker and image decoders self-hosted under
+    by pdf.js through react-pdf 11 (pdfjs-dist 6.5.438, its worker and image decoders self-hosted under
     `assets/`, as a phone shows no PDF in a frame), the pages near the view drawn, a floating page field and zoom
     (fit, 150, 200, 300 %), and a page rail beside it in full screen or on its own page; an image zoomable 25-200 %
     and turned, a raster one from its bytes as a `blob:` address of its exact type, an SVG from its frame's
