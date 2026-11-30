@@ -713,6 +713,89 @@ func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGate
 	return items, nil
 }
 
+const listLastDispatchesOfTasks = `-- name: ListLastDispatchesOfTasks :many
+SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk FROM tasks t
+JOIN dispatches d ON d.id = (
+    SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+    ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
+)
+WHERE t.id IN (/*SLICE:task_ids*/?)
+`
+
+func (q *Queries) ListLastDispatchesOfTasks(ctx context.Context, taskIds []string) ([]Dispatch, error) {
+	query := listLastDispatchesOfTasks
+	var queryParams []interface{}
+	if len(taskIds) > 0 {
+		for _, v := range taskIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", strings.Repeat(",?", len(taskIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:task_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Dispatch{}
+	for rows.Next() {
+		var i Dispatch
+		if err := rows.Scan(
+			&i.ID,
+			&i.TaskID,
+			&i.ConversationID,
+			&i.NodeID,
+			&i.Status,
+			&i.Epoch,
+			&i.FailureClass,
+			&i.UnknownCause,
+			&i.Recovery,
+			&i.ProcessRef,
+			&i.Result,
+			&i.ResetsAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.StartedAt,
+			&i.LeaseExpiresAt,
+			&i.ProgressAt,
+			&i.StopRequestedAt,
+			&i.StopAckedAt,
+			&i.StalledAt,
+			&i.OverrunAt,
+			&i.SettledAt,
+			&i.WaitingSince,
+			&i.WaitedMs,
+			&i.GateQuestionID,
+			&i.Model,
+			&i.Effort,
+			&i.ProfileVersionID,
+			&i.Activity,
+			&i.FallbackFor,
+			&i.FallbackUntil,
+			&i.Handoff,
+			&i.StalledReason,
+			&i.FollowUpID,
+			&i.CpuMillis,
+			&i.MemoryBytes,
+			&i.RoleChain,
+			&i.ChainEntry,
+			&i.DeclinedLowDisk,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLeaseExpired = `-- name: ListLeaseExpired :many
 SELECT id, status FROM dispatches
 WHERE status IN ('starting', 'running', 'stopping') AND lease_expires_at <= CAST(?1 AS INTEGER)

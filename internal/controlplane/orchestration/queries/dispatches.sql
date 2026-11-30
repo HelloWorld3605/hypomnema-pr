@@ -55,6 +55,14 @@ SELECT * FROM dispatches WHERE id = @id;
 -- name: LastDispatchOfTask :one
 SELECT * FROM dispatches WHERE task_id = @task_id ORDER BY created_at DESC, rowid DESC LIMIT 1;
 
+-- name: ListLastDispatchesOfTasks :many
+SELECT d.* FROM tasks t
+JOIN dispatches d ON d.id = (
+    SELECT l.id FROM dispatches l WHERE l.task_id = t.id
+    ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
+)
+WHERE t.id IN (sqlc.slice('task_ids'));
+
 -- name: StartWaiting :exec
 UPDATE dispatches SET updated_at = @now, waiting_since = coalesce(waiting_since, @now) WHERE id = @id;
 

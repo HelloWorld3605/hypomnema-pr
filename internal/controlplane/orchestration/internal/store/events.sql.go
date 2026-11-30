@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const insertEvent = `-- name: InsertEvent :exec
@@ -108,6 +109,54 @@ func (q *Queries) ListEvents(ctx context.Context, arg ListEventsParams) ([]Event
 			&i.Payload,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLatestTaskEventsOfOpenRuns = `-- name: ListLatestTaskEventsOfOpenRuns :many
+SELECT r.id AS run_id, CAST(coalesce((
+    SELECT e.payload FROM events e
+    WHERE e.run_id = r.id AND e.kind IN ('task.created', 'task.status')
+    ORDER BY e.seq DESC LIMIT 1
+), '{}') AS TEXT) AS payload
+FROM runs r
+WHERE r.status = 'open' AND r.id IN (/*SLICE:run_ids*/?)
+`
+
+type ListLatestTaskEventsOfOpenRunsRow struct {
+	RunID   string
+	Payload string
+}
+
+func (q *Queries) ListLatestTaskEventsOfOpenRuns(ctx context.Context, runIds []string) ([]ListLatestTaskEventsOfOpenRunsRow, error) {
+	query := listLatestTaskEventsOfOpenRuns
+	var queryParams []interface{}
+	if len(runIds) > 0 {
+		for _, v := range runIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(runIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLatestTaskEventsOfOpenRunsRow{}
+	for rows.Next() {
+		var i ListLatestTaskEventsOfOpenRunsRow
+		if err := rows.Scan(&i.RunID, &i.Payload); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

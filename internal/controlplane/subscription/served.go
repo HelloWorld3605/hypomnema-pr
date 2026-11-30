@@ -293,7 +293,7 @@ func (s *Service) reading(ctx context.Context, runtime, accountID string, deadli
 		r.tried, r.reading = now, done
 		s.served[accountID] = r
 
-		go s.read(context.WithoutCancel(ctx), runtime, accountID, now, done)
+		go s.read(withoutAccountsRead(context.WithoutCancel(ctx)), runtime, accountID, now, done)
 	}
 	s.servedMu.Unlock()
 

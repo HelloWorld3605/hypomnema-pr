@@ -17,7 +17,11 @@ package ytdlp
 // pin: take the newest release of each (`gh api repos/yt-dlp/yt-dlp/releases/latest` and
 // `gh api repos/denoland/deno/releases/latest`), and write the version and each file's size and digest here
 // (`--jq '.assets[] | "\(.name) \(.size) \(.digest)"'`). yt-dlp follows YouTube's changes in its releases, so its pin
-// is moved when YouTube's reads start failing (last30days prescriptions.py "yt-dlp is installed but stale").
+// is moved when YouTube's reads start failing (last30days prescriptions.py "yt-dlp is installed but stale"). When it
+// moves, check that the new release's TikTok extractor still raises the five messages of its JavaScript challenge
+// (_solve_challenge_and_set_cookies, extractor/tiktok.py:223-259 in 2026.11.23) that the listening package treats as a
+// refusal (tiktokChallengeFailed, listening/youtube.go; issue #1583): if their wording changed, that failure is
+// broken again.
 
 // release is one system's file of a program.
 type release struct {

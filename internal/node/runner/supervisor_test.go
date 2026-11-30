@@ -1225,7 +1225,9 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 	bin := t.TempDir()
 	args := filepath.Join(bin, "args")
 	limit := memlimit.Limit{SystemdRun: "systemd-run", Systemctl: "systemctl", Busctl: filepath.Join(bin, "busctl")}
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args + "\n"
+	// The stand-in runs on the Supervisor's goroutine, not this test's: it writes its arguments aside and renames
+	// them into place, so the file this test waits for is whole when it appears (issue #1578).
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args + ".tmp && mv " + args + ".tmp " + args + "\n"
 	require.NoError(t, os.WriteFile(limit.Busctl, []byte(script), 0o700)) //nolint:gosec // a private stand-in
 
 	onSystemd := os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") != ""
@@ -1272,14 +1274,16 @@ func TestAnAdoptedWorkerIsMovedIntoItsScope(t *testing.T) {
 		}
 	} else {
 		require.Eventually(t, func() bool { _, err := os.Stat(args); return err == nil }, 5*time.Second,
-			20*time.Millisecond)
+			20*time.Millisecond, "the stand-in busctl was never called")
 		raw, err := os.ReadFile(args) //nolint:gosec // the stand-in's own file
 		require.NoError(t, err)
 		got := strings.Split(strings.TrimSpace(string(raw)), "\n")
-		assert.Equal(t, []string{
+		want := []string{
 			"--user", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
 			"StartTransientUnit", "ssa(sv)a(sa(sv))", "hypomnema-worker-dsp_1.scope", "fail",
-		}, got[:9])
+		}
+		require.GreaterOrEqual(t, len(got), len(want), "busctl's arguments: %q", got)
+		assert.Equal(t, want, got[:len(want)])
 		joined := " " + strings.Join(got, " ") + " "
 		assert.Contains(t, joined, " Slice s hypomnema-workers.slice ")
 		// The worker's processes and the holder that keeps its scope until its end is read.

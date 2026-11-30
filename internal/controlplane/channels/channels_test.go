@@ -986,6 +986,20 @@ func TestWhoMayTalkThroughAChannelIsTheOwnersChoice(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.texts(mine)) == 1 }, eventual, tick)
 	assert.True(t, w.ownerTurn(mine), "the owner's own message at Lark is his turn")
 
+	// The Channel keeps its source regardless of who sent the message (issue #1563).
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: w.path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	for chatID, wantSender := range map[string]*string{mine: nil, hers: new(linhID)} {
+		var via string
+		var senderID *string
+		require.NoError(t, db.QueryRowContext(t.Context(),
+			"SELECT via, sender_id FROM chat_messages WHERE chat_id = ? AND role = 'owner'", chatID).
+			Scan(&via, &senderID))
+		assert.Equal(t, "channel", via)
+		assert.Equal(t, wantSender, senderID)
+	}
+
 	require.NoError(t, w.svc.RemovePerson(t.Context(), main, "linh@example.com"))
 	w.lark.say(direct("om_5", linhDM, linhID, "again"))
 	require.Eventually(t, func() bool { return len(w.lark.noticed()) == 3 }, eventual, tick)
