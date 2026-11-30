@@ -175,16 +175,15 @@ func (s *Service) CoordinatorTokenID(ctx context.Context, name string) (string, 
 // unknown or revoked secret is ErrNotFound; the form is checked before the
 // database is read.
 func (s *Service) AuthenticateToken(ctx context.Context, secret string) (Token, error) {
-	kind, err := bearertoken.Parse(secret)
-	if err != nil {
-		return Token{}, fmt.Errorf("%w: %w", ErrNotFound, err)
-	}
+	found, err := s.lookupCredential(ctx, s.read(), secret, bearertoken.Owner, bearertoken.Coordinator, bearertoken.Bot)
 
-	if kind == bearertoken.Bot {
-		return s.authenticateBotToken(ctx, secret)
-	}
+	return found.token, err
+}
 
-	row, err := s.read().GetClientTokenByHash(ctx, bearertoken.Hash(secret))
+func (s *Service) authenticateClientToken(
+	ctx context.Context, q *store.Queries, kind bearertoken.Kind, hash string,
+) (Token, error) {
+	row, err := q.GetClientTokenByHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Token{}, fmt.Errorf("%w: no token has this secret", ErrNotFound)
 	}

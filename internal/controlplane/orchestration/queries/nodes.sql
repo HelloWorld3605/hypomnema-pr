@@ -294,9 +294,11 @@ WHERE d.task_id = @task_id AND d.model IS NOT NULL
 
 -- name: ListAnsweredGatewayModels :many
 -- When a model last answered a request of a gateway Dispatch made since @since: a stale wait it answered after is
--- over for every Task (issue #1424).
+-- over for every Task (issue #1424). CROSS JOIN keeps SQLite's order, so that it reads the Dispatches and finds their
+-- usage by its index; it read all of gateway_usage first (issue #1511;
+-- https://www.sqlite.org/optoverview.html#manual_control_of_query_plans_using_cross_join).
 SELECT d.model, CAST(max(u.created_at) AS INTEGER) AS answered_at
-FROM dispatches d JOIN gateway_keys k ON k.dispatch_id = d.id JOIN gateway_usage u ON u.key_id = k.id
+FROM dispatches d CROSS JOIN gateway_keys k ON k.dispatch_id = d.id CROSS JOIN gateway_usage u ON u.key_id = k.id
 WHERE d.created_at >= @since AND u.outcome = 'ok' AND d.model IS NOT NULL
 GROUP BY d.model;
 

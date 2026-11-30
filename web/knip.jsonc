@@ -23,6 +23,8 @@
     "input-otp",
     "react-day-picker",
     "react-resizable-panels",
+    // React-PDF supplies the PDF.js worker and decoders through pnpm's public hoist (#435).
+    "pdfjs-dist",
   ],
   "ignoreIssues": {
     // shadcn's dark-mode provider keeps its upstream surface: useTheme is its hook for a theme switch.

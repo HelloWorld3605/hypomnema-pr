@@ -48,7 +48,7 @@ func TestOwnerSetsUpANodeAndAnAccount(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "cap 3, reserved 0.0 CPU 0.0 GiB, allocatable 0.0 CPU 0.0 GiB")
 	assert.Contains(t, out, "curl -fsSL https://hyp.example/install/node.sh | sh")
-	assert.Regexp(t, `(?m)^hyn_[A-Za-z0-9_-]+$`, out)
+	assert.Regexp(t, `(?m)^hyp_node_v1_[A-Za-z0-9_-]+$`, out)
 
 	out, err = command(t, cfg, "nodes", "list")
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestOwnerRotatesANodeTokenAndRemovesTheNode(t *testing.T) {
 	out, err := command(t, cfg, "nodes", "token", "add", "zm", "rotation")
 	require.NoError(t, err)
 
-	secret := regexp.MustCompile(`(?m)^hyn_\S+$`).FindString(out)
+	secret := regexp.MustCompile(`(?m)^hyp_node_v1_\S+$`).FindString(out)
 	require.NotEmpty(t, secret)
 
 	out, err = command(t, cfg, "nodes", "token", "list", "zm")

@@ -114,8 +114,8 @@ func Configure(home, rawURL, token, worktreeRoot, device string) error {
 		return fmt.Errorf("the control plane URL %q must be http(s)://host", rawURL)
 	}
 
-	if !strings.HasPrefix(token, "hyn_") {
-		return errors.New("that does not hold a node token (hyn_…)")
+	if !strings.HasPrefix(token, "hyp_node_v1_") && !strings.HasPrefix(token, "hyn_") {
+		return errors.New("that does not hold a node token (hyp_node_v1_… or hyn_…)")
 	}
 
 	if device != "" && device != nodeproto.DeviceAndroid {

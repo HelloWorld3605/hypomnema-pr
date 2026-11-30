@@ -94,7 +94,7 @@ func newLauncherWorld(t *testing.T) *launcherWorld {
 	}
 
 	launcher := filepath.Join(root, "hypomnema-background")
-	require.NoError(t, os.WriteFile(launcher, []byte(text), 0o700)) //nolint:gosec // the launcher under test
+	write(t, launcher, text, 0o700)
 
 	t.Cleanup(func() {
 		// The units of this run, whatever the test left.

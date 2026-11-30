@@ -18,6 +18,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/videos/ffmpeg"
 	"github.com/kl3inIT/hypomnema/internal/shared/devicetool"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // slowTakes reads a take after a delay, as a take whose upload is being checked is read.
@@ -43,7 +44,7 @@ func slowFFmpeg(t *testing.T, r *rig) (pidFile string) {
 	pidFile = filepath.Join(dir, "pid")
 	script := filepath.Join(dir, "ffmpeg")
 	sh := "#!/bin/sh\necho $$ > " + pidFile + ".new && mv " + pidFile + ".new " + pidFile + "\nexec sleep 30\n"
-	require.NoError(t, os.WriteFile(script, []byte(sh), 0o700)) //nolint:gosec // The test's own script.
+	require.NoError(t, platform.WriteExecutable(script, sh))
 
 	r.svc.cfg.Tools = func(context.Context) (ffmpeg.Tools, error) { return ffmpeg.Tools{FFmpeg: script}, nil }
 	writeTakeJSON(t, r.takes)

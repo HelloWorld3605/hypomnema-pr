@@ -600,6 +600,37 @@ func TestOwnerSeesEveryRowOfAnAccountsList(t *testing.T) {
 	}, rows)
 }
 
+// Google's tab entries stay in the diagnostic roster but do not come back
+// into the provider when its model list is refreshed (issue #1491).
+func TestAntigravityRefreshDoesNotPublishTabModels(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t, ideSecret)
+	w.google.set(func(g *google) {
+		g.rosters[g.user] = `{"models":{
+		  "gemini-4-hydrogen-sonar":{},
+		  "tab_flash_lite_preview":{},
+		  "tab_jump_flash_lite_preview":{}}}`
+	})
+
+	a, err := w.login()
+	require.NoError(t, err)
+
+	ctx := t.Context()
+	subscription.NewVendorModels(w.subs, w.orch.Profiles(), slog.New(slog.DiscardHandler)).Update(ctx)
+	provider, err := w.orch.Profiles().GetProvider(ctx, "antigravity-subscription")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"gemini-4-hydrogen-sonar"}, provider.Models)
+
+	rows, err := w.subs.Roster(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []subscription.RosterRow{
+		{Name: "gemini-4-hydrogen-sonar"},
+		{Name: "tab_flash_lite_preview", Denied: true},
+		{Name: "tab_jump_flash_lite_preview", Denied: true},
+	}, rows)
+}
+
 // Scenario: the gateway asks what Google serves an Antigravity model with (issue #587). It is the window and
 // largest output the account's list gives, read once and kept; a model given neither, or not served, is not known.
 func TestTheWindowsAnAntigravityAccountIsServedAreKept(t *testing.T) {

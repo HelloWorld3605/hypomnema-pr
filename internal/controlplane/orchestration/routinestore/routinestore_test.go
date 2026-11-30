@@ -82,7 +82,7 @@ func TestTheTxFunctionsUseTheCallersTransaction(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, granted)
 
-		routineID, runID, err := routinestore.RunOfAskerTx(ctx, q, "", "cht_nothing")
+		routineID, runID, err := routinestore.RunOfChatTx(ctx, q, "cht_nothing")
 		require.NoError(t, err)
 		assert.Empty(t, routineID+runID, "no live run was opened for that chat")
 

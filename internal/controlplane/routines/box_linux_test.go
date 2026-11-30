@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // The launcher of a Routine's script, run for real in its box (issue #211,
@@ -97,7 +98,8 @@ func newBoxWorld(t *testing.T, bwrap, script string) *boxWorld {
 	// `hypomnema routines script` does, the limit the test's caller names, and whether the run catches up a run a
 	// restart cut.
 	boxWrite(t, filepath.Join(root, "kept", "sync.sh"), script, 0o600)
-	boxWrite(t, filepath.Join(root, "bin", "hypomnema"), `#!/bin/sh
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "bin"), 0o700))
+	require.NoError(t, platform.WriteExecutable(filepath.Join(root, "bin", "hypomnema"), `#!/bin/sh
 if [ "$1 $2 $3" = "bots show `+orchestration.DefaultBotID+`" ]; then
   printf '%s	coordinator (main)	pi
 ' "$3"
@@ -112,7 +114,7 @@ echo "key-of-$3-for-$5" > "$dir/.run-$3"
 echo sync.sh
 echo "${ROUTINE_LIMIT:-60}"
 echo "${ROUTINE_RESUMED:-0}"
-`, 0o700)
+`))
 
 	w.outside = filepath.Join(t.TempDir(), "outside")
 	require.NoError(t, os.WriteFile(w.outside, nil, 0o600))

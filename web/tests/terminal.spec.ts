@@ -1,4 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
+import { join } from "node:path"
 
 // The terminal page, built, against a fake client API and a fake terminal WebSocket.
 
@@ -87,10 +88,98 @@ test("a terminal shows the shell, sends what is typed and keeps its session acro
     .poll(() => server.sent.filter((m) => m.includes('"data"')))
     .toEqual(['{"data":"l"}', '{"data":"s"}'])
 
+  // The remote shell gets the same word-movement input from Alt+Left as before xterm 6.
+  const mac = await page.evaluate("/^Mac/.test(navigator.platform)")
+  await page.keyboard.press("Alt+ArrowLeft")
+  await expect
+    .poll(() => server.sent.filter((m) => m.includes('"data"')).at(-1))
+    .toBe(JSON.stringify({ data: mac ? "\x1bb" : "\x1b[1;5D" }))
+
   await page.reload()
   await expect(screenText(page)).toContainText("welcome to shell 2")
   expect(server.sessions).toHaveLength(2)
   expect(server.sessions[1]).toBe(server.sessions[0])
+})
+
+test("the terminal fits the shell, opens links and copies from scrollback", async ({
+  page,
+  isMobile,
+}, testInfo) => {
+  const server = await fakeServer(page)
+  const url = "https://example.com/terminal"
+  await page.context().route(url, (route) => route.fulfill({ body: "Terminal link destination" }))
+  await page.goto("/machines/nod_1/terminal")
+  await expect(screenText(page)).toContainText("welcome to shell 1")
+
+  const viewport = page.viewportSize()!
+  const initial = new URL(server.sockets[0].url()).searchParams
+  const width = Number(initial.get("width"))
+  const height = Number(initial.get("height"))
+  expect(width).toBeGreaterThan(0)
+  expect(height).toBeGreaterThan(0)
+
+  await page.setViewportSize({ width: viewport.width + 100, height: viewport.height + 100 })
+  const lastResize = () => {
+    const message = server.sent.map((entry) => JSON.parse(entry)).findLast((entry) => entry.width)
+
+    return { width: message?.width ?? 0, height: message?.height ?? 0 }
+  }
+  await expect.poll(() => lastResize().width).toBeGreaterThan(width)
+  await expect.poll(() => lastResize().height).toBeGreaterThan(height)
+  await page.setViewportSize(viewport)
+  await expect.poll(lastResize).toEqual({ width, height })
+
+  const lines = Array.from({ length: height + 5 }, (_, i) => `output ${i + 1}`)
+  server.sockets[0].send(
+    Buffer.from(`\x1b[2J\x1b[Hscrollback\r\n${lines.join("\r\n")}\r\n${url}\r\n$ `),
+  )
+  const link = screenText(page).getByText(url, { exact: true })
+  await expect(link).toBeVisible()
+  await expect(screenText(page)).not.toContainText("scrollback")
+
+  if (process.env.UI_CHECK) {
+    await page.screenshot({ path: join(process.env.UI_CHECK, `${testInfo.project.name}.png`) })
+  }
+
+  // xterm 6's screen handles pointer events on behalf of the visual text rows.
+  const linkBox = (await link.boundingBox())!
+  const opened = page.context().waitForEvent("page")
+  if (isMobile) await page.touchscreen.tap(linkBox.x + 15, linkBox.y + 6)
+  else await page.mouse.click(linkBox.x + 15, linkBox.y + 6)
+  const destination = await opened
+  await expect(destination).toHaveURL(url)
+  await destination.close()
+  await page.bringToFront()
+
+  const terminal = page.getByRole("application", { name: "Terminal on build-1" })
+  const bounds = (await terminal.boundingBox())!
+  if (isMobile) {
+    const touch = await page.context().newCDPSession(page)
+    const x = bounds.x + bounds.width / 2
+    const y = bounds.y + 50
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    for (const distance of [50, 100, 200]) {
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: y + distance }],
+      })
+    }
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await touch.detach()
+  } else {
+    await page.mouse.move(linkBox.x + 15, linkBox.y + 6)
+    // Chromium sends discrete wheel notches; xterm 6 scrolls a fixed distance per notch.
+    for (let notch = 0; notch < 4; notch++) await page.mouse.wheel(0, -120)
+  }
+
+  const firstLine = screenText(page).getByText("scrollback", { exact: true })
+  await expect(firstLine).toBeVisible()
+  const lineBox = (await firstLine.boundingBox())!
+  await page.mouse.dblclick(lineBox.x + 15, lineBox.y + 6)
+  // Phone emulation has no native copy menu. Invoke the browser's Copy action and read the clipboard.
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
+  expect(await page.evaluate("document.execCommand('copy')")).toBe(true)
+  expect(await page.evaluate("navigator.clipboard.readText()")).toBe("scrollback")
 })
 
 // Scenario: the shell exits, and later the connection drops. An ended shell is said so and offers a new session,
