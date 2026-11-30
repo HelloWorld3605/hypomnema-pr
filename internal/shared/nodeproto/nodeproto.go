@@ -374,6 +374,11 @@ type HelloRequest struct {
 	// ceiling the control plane sends as WorkerMemoryMax (issue #1313); nil: a node of an earlier release, which
 	// does not say.
 	MemoryLimit *MemoryLimit `json:"memory_limit,omitempty"`
+	// BootID is the machine's boot ID, /proc/sys/kernel/random/boot_id, as the kubelet's NodeSystemInfo.BootID (issue
+	// #1608). A connecting node says it; a hello that only checks an install, a node of an earlier release and a
+	// system without one, or whose read failed, leave it out. The control plane records that the machine rebooted
+	// when it differs from the one it saved; it decides nothing about Dispatches.
+	BootID string `json:"boot_id,omitempty"`
 }
 
 // WorkerSlice is the systemd user slice every worker of a node runs in, each in a scope of its own, so that one

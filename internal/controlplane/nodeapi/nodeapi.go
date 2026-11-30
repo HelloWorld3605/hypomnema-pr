@@ -406,7 +406,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	hello := orchestration.Hello{
 		DiskPolicy: req.DiskPolicy, TaskBranches: req.TaskBranches,
 		WorktreeRoot: req.WorktreeRoot, Terminal: req.Terminal, Device: req.Device, KVM: req.KVM,
-		Held: req.Held, ListsHeld: req.ListsHeld,
+		Held: req.Held, ListsHeld: req.ListsHeld, BootID: req.BootID,
 		System: orchestration.SystemInfo{
 			DaemonVersion: req.DaemonVersion, OS: req.System.OS, Arch: req.System.Arch, CPUs: req.System.CPUs,
 			MemoryBytes: req.System.MemoryBytes, DiskBytes: req.System.DiskBytes,
@@ -429,7 +429,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		claims = append(claims, orchestration.Claim{DispatchID: c.DispatchID, Epoch: c.Epoch})
 	}
 
-	dispositions, err := s.svc.NodeConnect(r.Context(), n.ID, hello, claims)
+	connected, err := s.svc.NodeConnect(r.Context(), n.ID, hello, claims)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, orchestration.ErrInvalid) {
@@ -448,7 +448,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	endTakes, dropTakes := s.settleTakes(r.Context(), n.ID, req)
 
 	resp := nodeproto.HelloResponse{
-		NodeID: n.ID, Dispositions: make([]nodeproto.Disposition, 0, len(dispositions)),
+		NodeID: n.ID, Dispositions: make([]nodeproto.Disposition, 0, len(connected.Dispositions)),
 		HeartbeatAfterMs: nodeproto.HeartbeatEvery.Milliseconds(),
 		GitHosts:         s.gitHosts(r.Context()),
 		Tools:            s.toolsFor(r.Context(), n.ID, req.System.OS, req.System.Arch),
@@ -461,7 +461,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		// The node makes it its workers' slice's MemoryMax (issue #1313).
 		WorkerMemoryMax: s.workerMemoryMax(r.Context(), n.ID),
 	}
-	for _, d := range dispositions {
+	for _, d := range connected.Dispositions {
 		resp.Dispositions = append(resp.Dispositions, nodeproto.Disposition{DispatchID: d.DispatchID, Kind: string(d.Kind)})
 	}
 

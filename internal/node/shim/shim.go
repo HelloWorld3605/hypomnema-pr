@@ -519,6 +519,10 @@ func PID(dir string) (int, error) {
 
 const identityFile = "shim.identity"
 
+// BootID is the machine's boot ID, the one a shim's identity is checked with: the kernel's on Linux, empty on a
+// system without one. The node says it at hello (issue #1608).
+func BootID() (string, error) { return bootID() }
+
 type processIdentity struct {
 	PID     int
 	Started int64

@@ -47,7 +47,7 @@ func TestNodeConnectAnswersEachClaim(t *testing.T) {
 		{DispatchID: settled.ID, Kind: DispositionRelease},
 		{DispatchID: running.ID, Kind: DispositionRelease},
 		{DispatchID: "dsp_gone", Kind: DispositionRelease},
-	}, got)
+	}, got.Dispositions)
 }
 
 // Scenario: what a connected node is told. Its queued Dispatch is offered
@@ -100,7 +100,7 @@ func (w *world) connect(held []string, claims ...Claim) []Disposition {
 	}, claims)
 	require.NoError(w.t, err)
 
-	return got
+	return got.Dispositions
 }
 
 // slots is how many slots each node has taken.
@@ -195,7 +195,7 @@ func TestNodeConnectWithoutTheHeldListSettlesNothing(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 
-	assert.Empty(t, got)
+	assert.Empty(t, got.Dispositions)
 	assert.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
 }
 

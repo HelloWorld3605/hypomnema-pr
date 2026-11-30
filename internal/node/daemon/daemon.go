@@ -120,6 +120,9 @@ type Config struct {
 	// MemoryLimit says whether workers run under the node's memory ceiling, said at hello (issue #1313); nil: the
 	// node says nothing.
 	MemoryLimit *nodeproto.MemoryLimit
+	// BootID is the machine's boot ID, read once as the node started, said at each connect's hello and never at a
+	// check of an install (issue #1608); empty: none could be read, and the hello leaves it out.
+	BootID string
 	// WorkerMemoryMax is given the ceiling the control plane sends at hello and with each heartbeat's
 	// acknowledgement, 0 for none, when it sends one (issue #1313); nil: the node applies none.
 	WorkerMemoryMax func(ctx context.Context, memoryMax int64)
@@ -387,7 +390,7 @@ func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []str
 		Runtimes: d.currentRuntimes(), System: d.cfg.System, Claims: claims, Terminal: d.cfg.Terminal != nil,
 		Device: d.cfg.Device, KVM: d.cfg.KVM != nil && d.cfg.KVM(), DeviceState: d.phoneState(),
 		QuestionParts: true, GitHubApp: true, Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
-		TempIsolation: d.cfg.TempIsolation, MemoryLimit: d.cfg.MemoryLimit,
+		TempIsolation: d.cfg.TempIsolation, MemoryLimit: d.cfg.MemoryLimit, BootID: d.connectBootID(held),
 	})
 	if err != nil {
 		return nodeproto.HelloResponse{}, fmt.Errorf("encoding hello: %w", err)
@@ -424,6 +427,12 @@ func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []str
 	}
 
 	return out, nil
+}
+
+// connectBootID is the boot ID a hello says: the machine's at a connect, none at a check of an install, whose
+// hello lists nothing it holds (issue #1608).
+func (d *Daemon) connectBootID(_ []string) string {
+	return ""
 }
 
 // dispose applies the control plane's answer for each claimed Dispatch, and

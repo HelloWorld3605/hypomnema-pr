@@ -39,3 +39,48 @@ func TestANodeSaysItKeepsTheAgentCLIs(t *testing.T) {
 	assert.True(t, said(func(_ context.Context, tool nodeproto.Tool) nodeproto.ToolState { return Installed(tool, nil) }))
 	assert.False(t, said(nil), "a node that installs nothing")
 }
+
+// Scenario (issue #1608): a connecting node says the machine's boot ID, as the kubelet's node status carries
+// NodeSystemInfo.BootID. A check of an install says none, and a node whose ID could not be read leaves the field out,
+// so a control plane of any release reads the hello as before.
+func TestAConnectingNodeSaysItsBootID(t *testing.T) {
+	t.Parallel()
+
+	said := func(boot string, check bool) (string, map[string]json.RawMessage) {
+		t.Helper()
+
+		var raw map[string]json.RawMessage
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.NoError(t, json.NewDecoder(r.Body).Decode(&raw))
+			_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+		}))
+		defer srv.Close()
+
+		d := New(Config{URL: srv.URL, Token: "t", BootID: boot}, nil, nil, nil)
+		if check {
+			_, err := d.Hello(t.Context())
+			require.NoError(t, err)
+		} else {
+			_, err := d.hello(t.Context(), []nodeproto.Claim{}, []string{})
+			require.NoError(t, err)
+		}
+
+		var hello nodeproto.HelloRequest
+
+		body, err := json.Marshal(raw)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(body, &hello))
+
+		return hello.BootID, raw
+	}
+
+	boot, _ := said("boot-1", false)
+	assert.Equal(t, "boot-1", boot)
+
+	_, raw := said("boot-1", true)
+	assert.NotContains(t, raw, "boot_id", "an install check")
+
+	_, raw = said("", false)
+	assert.NotContains(t, raw, "boot_id", "an ID that could not be read")
+}
