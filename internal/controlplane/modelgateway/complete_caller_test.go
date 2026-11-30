@@ -2,6 +2,7 @@ package modelgateway_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -44,7 +45,8 @@ var callerEnds = []callerEnd{
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 
-		return ctx, cancel
+		// On the bubble's clock, the cancel comes once everything else waits: the gateway has what the provider sent.
+		return ctx, func() { time.AfterFunc(time.Second, cancel) }
 	}},
 }
 
@@ -236,9 +238,9 @@ func TestACallerThatLeavesAfterTheHeadersIsNotTheProvidersFailure(t *testing.T) 
 
 					started := time.Now()
 					_, err := g.server.Complete(ctx, keyOf(t, g), askModel(path.model))
-					assert.ErrorIs(t, err, end.want)
+					require.ErrorIs(t, err, end.want)
 
-					if end.want == context.DeadlineExceeded {
+					if errors.Is(end.want, context.DeadlineExceeded) {
 						assert.Equal(t, callerDeadline, time.Since(started), "the caller's own limit ends the call")
 					}
 
@@ -322,7 +324,7 @@ func TestACallersDeadlineLeavesTheBackOffAsItIs(t *testing.T) {
 				defer cancel()
 
 				_, err := g.server.Complete(ctx, keyOf(t, g), askModel(path.model))
-				assert.ErrorIs(t, err, context.DeadlineExceeded)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
 
 				_, err = g.server.Complete(t.Context(), keyOf(t, g), askModel(path.model))
 				require.Error(t, err)
@@ -334,23 +336,23 @@ func TestACallersDeadlineLeavesTheBackOffAsItIs(t *testing.T) {
 }
 
 // Scenario (issue #1620): a real failure of the provider keeps its outcome and its rest when the caller's context is
-// still alive, and also when the caller leaves right after the failure was read: each status the issue names, the
-// model's capacity, a used-up quota, a stream the provider really cut short, a failure inside the stream and a
-// refusal whose status was read before the caller cancelled.
+// still alive, and also when the caller leaves right after the gateway has the answer's headers, the failure already
+// on its way: each status the issue names, the model's capacity, a used-up quota, a stream the provider really cut
+// short, a failure inside the stream, and a refusal.
 func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 	t.Parallel()
 
-	refusal := func(status int, body string) func(context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-		return func(context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-			return func(_ int, w http.ResponseWriter, r *http.Request) { plain(status, body)(w, r) }
-		}
+	refusal := func(status int, body string) func(int, http.ResponseWriter, *http.Request) {
+		return func(_ int, w http.ResponseWriter, r *http.Request) { plain(status, body)(w, r) }
 	}
 
 	failed := event(`{"type":"response.failed","response":{"error":{"code":"server_error","message":"lost"}}}`)
 
 	for _, c := range []struct {
 		name   string
-		handle func(cancel context.CancelFunc) func(int, http.ResponseWriter, *http.Request)
+		handle func(int, http.ResponseWriter, *http.Request)
+		// leaves says the caller cancels once the gateway has the answer's headers.
+		leaves bool
 		status int
 		// wait is the account's rest; modelRests says the model of the account rests instead.
 		wait       []time.Duration
@@ -358,40 +360,30 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 		// outcome is upstream_error unless named: a 429 rests the only account, so no account is left to answer.
 		outcome modelgateway.Outcome
 	}{
-		{"401", refusal(http.StatusUnauthorized, `{"error":{"message":"no"}}`), http.StatusUnauthorized,
+		{"401", refusal(http.StatusUnauthorized, `{"error":{"message":"no"}}`), false, http.StatusUnauthorized,
 			[]time.Duration{time.Hour}, false, ""},
-		{"402", refusal(http.StatusPaymentRequired, `{"error":{"message":"no"}}`), http.StatusPaymentRequired,
+		{"402", refusal(http.StatusPaymentRequired, `{"error":{"message":"no"}}`), false, http.StatusPaymentRequired,
 			[]time.Duration{time.Hour}, false, ""},
-		{"403", refusal(http.StatusForbidden, `{"error":{"message":"no"}}`), http.StatusForbidden,
+		{"403", refusal(http.StatusForbidden, `{"error":{"message":"no"}}`), false, http.StatusForbidden,
 			[]time.Duration{time.Hour}, false, ""},
-		{"429", refusal(http.StatusTooManyRequests, `{"error":{"message":"no"}}`), http.StatusTooManyRequests,
+		{"429", refusal(http.StatusTooManyRequests, `{"error":{"message":"no"}}`), false, http.StatusTooManyRequests,
 			[]time.Duration{2 * time.Second}, false, modelgateway.OutcomeNoAccount},
-		{"500", refusal(http.StatusInternalServerError, `{"error":{"message":"no"}}`),
+		{"500", refusal(http.StatusInternalServerError, `{"error":{"message":"no"}}`), false,
 			http.StatusInternalServerError, []time.Duration{30 * time.Second}, false, ""},
-		{"503", refusal(http.StatusServiceUnavailable, `{"error":{"message":"no"}}`), http.StatusServiceUnavailable,
-			[]time.Duration{2 * time.Second}, false, ""},
+		{"503", refusal(http.StatusServiceUnavailable, `{"error":{"message":"no"}}`), false,
+			http.StatusServiceUnavailable, []time.Duration{2 * time.Second}, false, ""},
 		{"capacity", refusal(http.StatusServiceUnavailable, `{"error":{"type":"service_unavailable_error",`+
-			`"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`),
+			`"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`), false,
 			http.StatusServiceUnavailable, nil, true, ""},
 		{"quota used up", refusal(http.StatusTooManyRequests, `{"error":{"type":"usage_limit_reached",`+
-			`"message":"The usage limit has been reached","resets_in_seconds":600}}`), http.StatusTooManyRequests,
-			[]time.Duration{600 * time.Second}, false, modelgateway.OutcomeNoAccount},
-		{"cut short", func(context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-			return func(_ int, w http.ResponseWriter, r *http.Request) { stream(helloEvents[:2]...)(w, r) }
-		}, http.StatusBadGateway, []time.Duration{2 * time.Second}, false, ""},
-		{"failure read, then the caller cancels", func(cancel context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-			return openThenWait(sse, helloEvents[0]+failed, cancel)
-		}, http.StatusBadGateway, []time.Duration{2 * time.Second}, false, ""},
-		{"refusal read, then the caller cancels", func(cancel context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-			return func(_ int, w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", jsonType)
-				w.Header().Set("Content-Length", "26")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = io.WriteString(w, `{"error":{"message":"no"}}`)
-				w.(http.Flusher).Flush() //nolint:forcetypeassert // httptest's writer flushes
-				cancel()
-			}
-		}, http.StatusInternalServerError, []time.Duration{30 * time.Second}, false, ""},
+			`"message":"The usage limit has been reached","resets_in_seconds":600}}`), false,
+			http.StatusTooManyRequests, []time.Duration{600 * time.Second}, false, modelgateway.OutcomeNoAccount},
+		{"cut short", func(_ int, w http.ResponseWriter, r *http.Request) { stream(helloEvents[:2]...)(w, r) }, false,
+			http.StatusBadGateway, []time.Duration{2 * time.Second}, false, ""},
+		{"failure, then the caller cancels", openThenWait(sse, helloEvents[0]+failed, func() {}), true,
+			http.StatusBadGateway, []time.Duration{2 * time.Second}, false, ""},
+		{"refusal, then the caller cancels", refusal(http.StatusInternalServerError, `{"error":{"message":"no"}}`), true,
+			http.StatusInternalServerError, []time.Duration{30 * time.Second}, false, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -401,8 +393,11 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 				defer cancel()
 
 				backend := &pipeBackend{}
-				upstream, network := pipeProvider(t, backend.serve(c.handle(cancel)))
+				upstream, network := pipeProvider(t, backend.serve(c.handle))
 				subs := &accounts{}
+				if c.leaves {
+					subs.onAnswer = cancel
+				}
 				g := newCodexGateway(t, upstream, subs)
 				g.server.DialProviders(t, network.dial)
 
@@ -435,30 +430,19 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 	}
 }
 
-// Scenario (issue #1620): an answer read whole before the caller leaves stays a success, translated or passed on as
-// the provider sent it.
+// Scenario (issue #1620): an answer that reached the gateway whole before its caller left stays a success. The caller
+// cancels once the gateway has the headers; the whole answer came with them.
 func TestAnAnswerReadBeforeTheCallerLeftIsOK(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		name   string
-		handle func(cancel context.CancelFunc) func(int, http.ResponseWriter, *http.Request)
-		path   completePath
+		path completePath
+		all  string
 	}{
-		{"Codex", func(cancel context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-			return openThenWait(sse, strings.Join(helloEvents, ""), cancel)
-		}, completePaths[0]},
-		{"OpenAI-compatible", func(cancel context.CancelFunc) func(int, http.ResponseWriter, *http.Request) {
-			return func(_ int, w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", jsonType)
-				w.Header().Set("Content-Length", strconv.Itoa(len(answer)))
-				_, _ = io.WriteString(w, answer)
-				w.(http.Flusher).Flush() //nolint:forcetypeassert // httptest's writer flushes
-				cancel()
-			}
-		}, completePaths[len(completePaths)-1]},
+		{completePaths[0], strings.Join(helloEvents, "")},
+		{completePaths[1], strings.Join(claudeHello, "")},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(c.path.name, func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
@@ -466,8 +450,9 @@ func TestAnAnswerReadBeforeTheCallerLeftIsOK(t *testing.T) {
 				defer cancel()
 
 				backend := &pipeBackend{}
-				upstream, network := pipeProvider(t, backend.serve(c.handle(cancel)))
+				upstream, network := pipeProvider(t, backend.serve(openThenWait(sse, c.all, func() {})))
 				g, subs := c.path.gateway(t, upstream)
+				subs.onAnswer = cancel
 				g.server.DialProviders(t, network.dial)
 
 				body, err := g.server.Complete(ctx, keyOf(t, g), askModel(c.path.model))
@@ -517,8 +502,9 @@ func TestTheChatRouteStillRestsAnAccountWhenItsClientLeaves(t *testing.T) {
 				backend := &pipeBackend{}
 				// The start sends no text, so a stream has nothing to show the client before it leaves.
 				start := event(`{"type":"response.created","response":{"id":"resp_1"}}`)
-				upstream, network := pipeProvider(t, backend.serve(openThenWait(sse, start, cancel)))
-				subs := &accounts{}
+				upstream, network := pipeProvider(t, backend.serve(openThenWait(sse, start, func() {})))
+				// The client leaves once the gateway has the answer's headers.
+				subs := &accounts{onAnswer: cancel}
 				g := newCodexGateway(t, upstream, subs)
 				g.server.DialProviders(t, network.dial)
 
