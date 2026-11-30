@@ -1,6 +1,7 @@
 package node
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -59,4 +60,24 @@ func TestInstallRefusesADeviceItCannotHold(t *testing.T) {
 
 	_, err := LoadConfig(home)
 	require.Error(t, err)
+}
+
+func TestConfigureAcceptsBothNodeTokenPrefixes(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	const url = "https://cp.example"
+	for _, secret := range []string{"hyn_legacy", "hyp_node_v1_fixture"} {
+		require.NoError(t, Configure(home, url, secret, "", ""))
+		cfg, err := LoadConfig(home)
+		require.NoError(t, err)
+		assert.Equal(t, secret, cfg.Token)
+	}
+
+	before, err := os.ReadFile(configPath(home))
+	require.NoError(t, err)
+	require.ErrorContains(t, Configure(home, url, "hyp_run_v1_fixture", "", ""), "does not hold a node token")
+	after, err := os.ReadFile(configPath(home))
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }

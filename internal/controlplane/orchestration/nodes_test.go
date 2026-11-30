@@ -1,10 +1,13 @@
 package orchestration
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 )
 
 // Scenario: the owner gives a node a second token and revokes the first. Each
@@ -20,6 +23,11 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 	added, second, err := w.s.AddNodeToken(t.Context(), n.ID, "rotation")
 	require.NoError(t, err)
 	assert.NotEqual(t, first, second)
+	for _, secret := range []string{first, second} {
+		kind, parseErr := bearertoken.Parse(secret)
+		assert.NoError(t, parseErr)
+		assert.Equal(t, bearertoken.Kind("node"), kind)
+	}
 
 	_, firstID, err := w.s.AuthenticateNodeToken(t.Context(), first)
 	require.NoError(t, err)
@@ -46,6 +54,39 @@ func TestNodeTokensAreAddedAndRevoked(t *testing.T) {
 
 	_, _, err = w.s.AddNodeToken(t.Context(), "nod_missing", "x")
 	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// With the database unavailable, the only successful rejection is one that
+// happens before a lookup. The positive control shows that a real node token
+// reaches the database.
+func TestNodeAuthenticationRejectsBadChecksumAndWrongKindBeforeRead(t *testing.T) {
+	t.Parallel()
+
+	s, db, _ := newTestService(t)
+	ctx := t.Context()
+	_, nodeToken, err := s.AddNode(ctx, "node", 0)
+	require.NoError(t, err)
+	_, ownerToken, err := s.AddToken(ctx, "owner", bearertoken.Owner)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	badChecksum := nodeToken[:len(nodeToken)-1] + "0"
+	if strings.HasSuffix(nodeToken, "0") {
+		badChecksum = nodeToken[:len(nodeToken)-1] + "1"
+	}
+
+	_, _, err = s.AuthenticateNodeToken(ctx, nodeToken)
+	require.ErrorContains(t, err, "database is closed")
+
+	_, _, err = s.AuthenticateNodeToken(ctx, badChecksum)
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.ErrorContains(t, err, "checksum mismatch")
+
+	_, _, err = s.AuthenticateNodeToken(ctx, ownerToken)
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	_, err = s.AuthenticateToken(ctx, nodeToken)
+	assert.ErrorIs(t, err, ErrNotFound)
 }
 
 // Scenario: the owner removes a node. While it runs a Dispatch it is

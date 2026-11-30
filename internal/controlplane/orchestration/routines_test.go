@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 )
@@ -624,7 +625,9 @@ func TestAlwaysForThisRoutine(t *testing.T) {
 	assert.Equal(t, "sync.sh", launch.Script)
 	assert.Equal(t, syncScript, launch.Text)
 	assert.Equal(t, routinestore.ScriptTimeout, launch.Timeout)
-	require.NotEmpty(t, launch.Key)
+	kind, parseErr := bearertoken.Parse(launch.Key)
+	assert.NoError(t, parseErr)
+	assert.Equal(t, bearertoken.Kind("run"), kind)
 
 	_, err = w.s.Routines().ClaimRoutineScript(ctx, sync.ID, DefaultBotID)
 	require.ErrorIs(t, err, ErrConflict, "a run's key is given once")
@@ -698,15 +701,21 @@ func TestAlwaysForThisRoutine(t *testing.T) {
 		w.end(live.ID, succeeded)
 	}
 
-	_, err = w.s.RunRoutineNow(ctx, other.ID)
+	legacy, err := w.s.RunRoutineNow(ctx, other.ID)
 	require.NoError(t, err)
 
-	otherKey, err := w.s.Routines().ClaimRoutineScript(ctx, other.ID, DefaultBotID)
+	_, err = w.s.Routines().ClaimRoutineScript(ctx, other.ID, DefaultBotID)
 	require.NoError(t, err)
 
-	_, granted, err = w.s.AskApproval(ctx, write(otherKey.Key, "rows-2"))
+	// Simulate a live run that claimed its key before the server was upgraded.
+	const oldRunKey = "hrk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	_, err = w.s.db.ExecContext(ctx, "UPDATE routine_runs SET key_hash = ? WHERE id = ?", bearertoken.Hash(oldRunKey), legacy.Run.ID)
+	require.NoError(t, err)
+
+	legacyApproval, granted, err := w.s.AskApproval(ctx, write(oldRunKey, "rows-2"))
 	require.NoError(t, err)
 	assert.False(t, granted, "another routine is asked")
+	assert.Equal(t, legacy.Run.ID, legacyApproval.RoutineRunID, "an old key still identifies its live run")
 
 	grants, err := w.s.Routines().RoutineGrants(ctx, sync.ID)
 	require.NoError(t, err)
