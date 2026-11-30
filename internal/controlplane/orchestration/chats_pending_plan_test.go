@@ -142,3 +142,22 @@ func TestLatestConversationOfTaskReadsItsTasksConversations(t *testing.T) {
 	plan := queryPlan(ctx, t, db, recorder.query, recorder.args...)
 	assert.Equal(t, "SEARCH conversations USING INDEX conversations_task_created (task_id=?)", plan)
 }
+
+// Scenario: issue #1586, review of PR #1589. The scheduler reads the recent expiries of all its ready Tasks at once.
+// The read goes through each Task's Dispatches, as the read of one Task did, not through every expired Dispatch
+// there ever was.
+func TestNodesWithRecentExpiriesOfTasksReadsTheirTasksDispatches(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openMigrated(t)
+
+	recorder := &queryRecorder{DB: db}
+	_, err := store.New(recorder).NodesWithRecentExpiriesOfTasks(ctx, store.NodesWithRecentExpiriesOfTasksParams{
+		TaskIds: []string{"tsk_a", "tsk_b"}, Since: 1,
+	})
+	require.NoError(t, err)
+
+	plan := queryPlan(ctx, t, db, recorder.query, recorder.args...)
+	assert.Equal(t, "SEARCH dispatches USING INDEX dispatches_task_created (task_id=?)", plan)
+}
