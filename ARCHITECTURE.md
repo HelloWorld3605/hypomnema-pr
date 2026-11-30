@@ -4997,12 +4997,15 @@ capabilities do not exist yet.
   gateway's 429 writes the wait again. A Task held on a later chain entry goes back to the first earlier free
   entry, in the same worktree, when its open Conversation got no answer but the gateway's own `no_account`, it has
   no approved service request, and the owner gave it no runtime or model.
-- Each request served is one row of `gateway_usage`: the key, the model, the target of the last attempt, how many
+- On `/v1/chat/completions`, a Bot tries its fallback models when the last target of its model fails on the network
+  or times out waiting for response headers (issue #1550). Selection ends before the response is written. If the
+  chain fails, the reply and usage keep the last actual failure across candidates skipped for lack of an account.
+- Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
   seen in a stream). When it reported none they are bytes divided by four and marked as estimated.
   `no_account` is counted separately in the Models usage report; it is not a provider failure or part of Answered.
-  Since migration 00058 a row also holds the subscription account of the last attempt (`account_id`, empty for an
+  Since migration 00058 a row also holds the subscription account of the recorded attempt (`account_id`, empty for an
   API provider; noted on the request's context by the loop over accounts) and, for a request that failed, the
   provider's message (`error`, at most 500 characters: `error.message` of its body, else the body; a set sentence
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the

@@ -16,7 +16,9 @@ import (
 
 const askPrimary = `{"model":"primary","messages":[]}`
 
-func botTransportGateway(t *testing.T, primary string, backups []string, providers ...*httptest.Server) (chatGateway, string) {
+func botTransportGateway(
+	t *testing.T, primary string, backups []string, providers ...*httptest.Server,
+) (chatGateway, string) {
 	t.Helper()
 
 	var names []string

@@ -55,8 +55,8 @@ type Usage struct {
 	ID      string
 	KeyID   string
 	KeyName string
-	// Model is the public name asked for; Provider and UpstreamModel are
-	// where the last attempt went.
+	// Model is the public model name. Provider and UpstreamModel identify
+	// the target whose result was kept.
 	Model         string
 	Provider      string
 	UpstreamModel string
@@ -65,8 +65,8 @@ type Usage struct {
 	Outcome       Outcome
 	// Status is the provider's HTTP status, 0 when it gave none.
 	Status int
-	// AccountID is the subscription account of the last attempt; empty for an
-	// API provider.
+	// AccountID is the subscription account of the recorded attempt, empty
+	// for an API provider.
 	AccountID string
 	// Error is the provider's message for a request that failed.
 	Error string
