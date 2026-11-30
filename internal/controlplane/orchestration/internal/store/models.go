@@ -919,6 +919,7 @@ type Node struct {
 	DiskAlertUntil      int64
 	MemoryLimit         sql.NullInt64
 	MemoryLimitReason   string
+	BootID              string
 }
 
 type NodeToken struct {

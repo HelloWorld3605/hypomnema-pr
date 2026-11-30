@@ -431,8 +431,12 @@ func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []str
 
 // connectBootID is the boot ID a hello says: the machine's at a connect, none at a check of an install, whose
 // hello lists nothing it holds (issue #1608).
-func (d *Daemon) connectBootID(_ []string) string {
-	return ""
+func (d *Daemon) connectBootID(held []string) string {
+	if held == nil {
+		return ""
+	}
+
+	return d.cfg.BootID
 }
 
 // dispose applies the control plane's answer for each claimed Dispatch, and

@@ -712,8 +712,25 @@ func (s *Service) nodeHello(ctx context.Context, nodeID string, h Hello) (bool, 
 // which cannot, emits its event once per process for that, kubernetes PR #129151). A hello that only checks an
 // install, or says no ID, saves nothing and keeps the saved ID (Omnara keeps an observed platform a heartbeat leaves
 // empty, machine_daemon.sql UpdateMachineObservation). It decides nothing about Dispatches (issue #1608).
-func saveBootID(_ context.Context, _ *store.Queries, _ string, _ Hello) (bool, error) {
-	return false, nil
+func saveBootID(ctx context.Context, q *store.Queries, nodeID string, h Hello) (bool, error) {
+	if !h.ListsHeld || h.BootID == "" {
+		return false, nil
+	}
+
+	saved, err := q.GetNodeBootID(ctx, nodeID)
+	if err != nil {
+		return false, fmt.Errorf("reading the boot ID of node %s: %w", nodeID, err)
+	}
+
+	if saved == h.BootID {
+		return false, nil
+	}
+
+	if err := q.SetNodeBootID(ctx, store.SetNodeBootIDParams{BootID: h.BootID, ID: nodeID}); err != nil {
+		return false, fmt.Errorf("saving the boot ID of node %s: %w", nodeID, err)
+	}
+
+	return saved != "", nil
 }
 
 // NodeRuntimes records the agent CLIs a node has now, which it says in a
