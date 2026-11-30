@@ -31,15 +31,18 @@ triage). Nothing here is built into the server; the server code it relies on is 
 Which chats the triage reads is the owner's choice, per account and chat (issue #1270): the gear on the Inbox page
 opens Chats the secretary reads, a tab per account with a search, kind and state filters and a switch per chat
 (`hypomnema inbox chats [<integration>:<label>]` and `hypomnema inbox chats set <integration>:<label> <chat id>
-on|off` from the terminal). A chat he never set takes its kind's default, the same for every source: direct chats
-and groups are read, a bot's or an official account's (by its name or id: Zalo's own accounts, `OA`, official
-accounts, ads, newsletters, WhatsApp broadcasts; by Telegram's own kinds, never a name: a bot, an account Telegram
-marks verified, support, scam or fake, and a channel) is not. A chat switched off is still synced and kept, and a Bot
+on|off` from the terminal). A chat he never set takes its source's default. On Telegram, it is skipped, whatever its
+kind: only the chats he switched on are read (issue #1532), so a new person or group writing to him waits until he
+switches that chat on. On Zalo, WhatsApp and Lark, direct chats and groups are read, a bot's or an official account's
+(by its name or id: Zalo's own accounts, `OA`, official accounts, ads, newsletters, WhatsApp broadcasts; by Lark's
+own kinds) is not. The check takes Telegram's default from `inbox_chats` (`defaults.sources.telegram`); an answer
+without it skips every Telegram chat he never set. A chat switched off is still synced and kept, and a Bot
 reads it when he asks; only the check skips it, before any model. The check reads the choices with `inbox_chats`
 once a run, so the Bot needs the `inbox` tools. When they cannot be read, or the run has no `inbox_chats`, it reads
 none of his chats that run and says so: their marks are kept and read next time, and mail and meetings still are. What
 a run had no room for is carried to the next one with the choices of that run: a chat switched off meanwhile is
-dropped, and a carried chat whose choice cannot be read is kept for a later run, not printed.
+dropped, and so is a carried Telegram chat he never switched on; a carried chat whose choice cannot be read is kept
+for a later run, not printed.
 
 Until 2026-11-27 the check left chats out by `dropChats` of `thu-ky/filters.json`, and the owner added chat ids
 there. `setup.sh` moves them once, before it sets the new check: each exact id (`^<id>$`) of a chat one of his

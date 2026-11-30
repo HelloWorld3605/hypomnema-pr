@@ -149,7 +149,8 @@ func (c Chats) keptChats(ctx context.Context, integration, label string) ([]Chat
 		}
 
 		out = append(out, Chat{
-			ID: k.ID, Name: k.Name, Kind: kind, LastMessageAt: k.LastMessageAt, Reads: inboxstore.DefaultReads(kind),
+			ID: k.ID, Name: k.Name, Kind: kind, LastMessageAt: k.LastMessageAt,
+			Reads: inboxstore.DefaultReads(integration, kind),
 		})
 	}
 
@@ -200,7 +201,7 @@ func (c Chats) larkChats(ctx context.Context, label string) ([]Chat, error) {
 			}
 
 			out = append(out, Chat{
-				ID: ch.ChatID, Name: cmpOr(ch.Name, ch.ChatID), Kind: kind, Reads: inboxstore.DefaultReads(kind),
+				ID: ch.ChatID, Name: cmpOr(ch.Name, ch.ChatID), Kind: kind, Reads: inboxstore.DefaultReads("lark", kind),
 			})
 		}
 

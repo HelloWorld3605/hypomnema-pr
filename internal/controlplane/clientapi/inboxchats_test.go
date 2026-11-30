@@ -172,12 +172,12 @@ func readsByID(list openapi.InboxChatList) map[string]string {
 	return out
 }
 
-// Scenario: issue #1270, the defaults (owner, 2026-11-27: "the same for every source"). Every source of the owner's,
-// his Zalo, his WhatsApp, his Telegram (issue #1184) and his own Lark sign-in, reads his direct chats and groups and
-// skips a bot's or an official account's chat (today's dropChats defaults: Zalo's own accounts, OA, newsletters,
-// broadcast lists; Telegram's bots, verified accounts and channels by their flags), counted per source; a Lark app's
-// bot is no source of his.
-func TestTheSecretaryReadsDirectChatsAndGroupsAndSkipsBotsOnEverySource(t *testing.T) {
+// Scenario: issue #1270, the defaults (owner, 2026-11-27), and #1532 for Telegram (owner, 2026-11-30). His Zalo,
+// his WhatsApp and his own Lark sign-in read his direct chats and groups and skip a bot's or an official account's
+// chat (today's dropChats defaults: Zalo's own accounts, OA, newsletters, broadcast lists), counted per source. His
+// Telegram reads only the chats he switched on: a person, a group, a bot and a channel he never set are all skipped,
+// and a choice he made still wins. A Lark app's bot is no source of his.
+func TestTheSecretaryReadsTelegramOnlyByChoiceAndOtherSourcesByKind(t *testing.T) {
 	t.Parallel()
 
 	w := newSecretaryChatsWorld(t, botFolder{})
@@ -195,12 +195,18 @@ func TestTheSecretaryReadsDirectChatsAndGroupsAndSkipsBotsOnEverySource(t *testi
 	assert.Equal(t, map[string]openapi.InboxChatCounts{
 		"zalo:main":     {All: 4, Read: 2, Skipped: 2, Direct: 1, Group: 1, Bot: 2},
 		"whatsapp:me":   {All: 3, Read: 2, Skipped: 1, Direct: 1, Group: 1, Bot: 1},
-		"telegram:main": {All: 7, Read: 4, Skipped: 3, Direct: 1, Group: 3, Bot: 3},
+		"telegram:main": {All: 7, Read: 0, Skipped: 7, Direct: 1, Group: 3, Bot: 3},
 		"lark:me":       {All: 4, Read: 2, Skipped: 2, Direct: 1, Group: 1, Bot: 2},
 	}, counts, "lark:helper is an app's bot, not his")
 	assert.Equal(t, openapi.InboxChatDefaults{
 		Direct: true, Group: true, Bot: false,
 		BotPatterns: []string{`^Zalo `, `\bOA\b`, `official account`, `quảng cáo`, `newsletter`, `@broadcast$`},
+		Sources: map[string]openapi.InboxChatSourceDefaults{
+			"zalo":     {Direct: true, Group: true, Bot: false},
+			"whatsapp": {Direct: true, Group: true, Bot: false},
+			"lark":     {Direct: true, Group: true, Bot: false},
+			"telegram": {Direct: false, Group: false, Bot: false},
+		},
 	}, resp.JSON200.Defaults)
 
 	assert.Equal(t, map[string]string{
@@ -212,12 +218,24 @@ func TestTheSecretaryReadsDirectChatsAndGroupsAndSkipsBotsOnEverySource(t *testi
 		"status@broadcast": "bot skipped by default",
 	}, readsByID(w.chatsOf(t, "whatsapp:me", openapi.ListInboxChatsParams{})))
 	assert.Equal(t, map[string]string{
-		"user:5001": "direct read by default", "chat:6001": "group read by default",
-		"channel:7001": "group read by default", "user:5002": "bot skipped by default",
+		"user:5001": "direct skipped by default", "chat:6001": "group skipped by default",
+		"channel:7001": "group skipped by default", "user:5002": "bot skipped by default",
 		"user:777000": "bot skipped by default", "channel:7002": "bot skipped by default",
-		"channel:7003": "group read by default",
+		"channel:7003": "group skipped by default",
 	}, readsByID(w.chatsOf(t, "telegram:main", openapi.ListInboxChatsParams{})),
-		"Telegram's kinds come from its own flags, never from a name: an ordinary group named Newsletter is read")
+		"a Telegram chat he never set is skipped, whatever its kind; its kind still comes from its flags")
+
+	for _, id := range []string{"user:5001", "channel:7003"} {
+		on, err := w.owner.SetInboxChatWithResponse(t.Context(), "telegram", "main", id,
+			openapi.InboxChatChoice{Reads: true})
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, on.StatusCode(), string(on.Body))
+	}
+
+	telegram := readsByID(w.chatsOf(t, "telegram:main", openapi.ListInboxChatsParams{}))
+	assert.Equal(t, "direct read by owner", telegram["user:5001"], "his choice wins")
+	assert.Equal(t, "group read by owner", telegram["channel:7003"], "never sorted by its name")
+	assert.Equal(t, "group skipped by default", telegram["chat:6001"])
 	assert.Equal(t, map[string]string{
 		"oc_aaa": "direct read by default", "oc_bbb": "group read by default",
 		"oc_ccc": "bot skipped by default", "oc_ddd": "bot skipped by default",

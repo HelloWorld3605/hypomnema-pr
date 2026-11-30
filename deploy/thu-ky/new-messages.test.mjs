@@ -33,6 +33,13 @@ function world({
           defaults: {
             direct: true, group: true, bot: false,
             bot_patterns: ["^Zalo ", "\\bOA\\b", "official account", "quảng cáo", "newsletter", "@broadcast$"],
+            // Issue #1532: each source's own; Zalo's, WhatsApp's and Lark's are what they were.
+            sources: {
+              zalo: { direct: true, group: true, bot: false },
+              whatsapp: { direct: true, group: true, bot: false },
+              lark: { direct: true, group: true, bot: false },
+              telegram: { direct: false, group: false, bot: false },
+            },
           },
           chats: choices,
         };

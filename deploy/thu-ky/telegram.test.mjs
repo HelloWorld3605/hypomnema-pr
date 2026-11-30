@@ -1,6 +1,7 @@
 // Issue #1410: the check reads the owner's Telegram as it reads his WhatsApp, through telegram_messages, with the
-// same marks, gaps and caps and his own messages counted apart; only the chats that are on, by inbox_chats, and by
-// Telegram's own kinds, never a name. Every person, chat and message here is made up.
+// same marks, gaps and caps and his own messages counted apart; only the chats he switched on, by inbox_chats
+// (issue #1532: a Telegram chat he never set is skipped, whatever its kind). Every person, chat and message here is
+// made up.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -29,19 +30,39 @@ const tool = (labels) => [
   { name: "telegram_messages" }, { name: "inbox_chats" },
 ];
 
+// on is the owner's choice to read each of those chats of an account.
+const on = (account, ...ids) => ids.map((chat) => ({ account, chat, reads: true, set_at: mark }));
+
+// switchedOn are the chats the owner switched on in these tests unless one says otherwise: the person, the group
+// and the forum of main, and the person of work.
+const switchedOn = [
+  ...on("telegram:main", "user:5550001", "chat:6660001", "channel:7770001"),
+  ...on("telegram:work", "user:5550001"),
+];
+
+// answerDefaults are inbox_chats' defaults as the control plane gives them since issue #1532: Zalo's, WhatsApp's and
+// Lark's by kind, and Telegram's none; the fields before it stay for the check installed before it.
+const answerDefaults = {
+  direct: true, group: true, bot: false, bot_patterns: ["^Zalo ", "\\bOA\\b", "newsletter"],
+  sources: {
+    zalo: { direct: true, group: true, bot: false },
+    whatsapp: { direct: true, group: true, bot: false },
+    lark: { direct: true, group: true, bot: false },
+    telegram: { direct: false, group: false, bot: false },
+  },
+};
+
 // telegramWorld keeps messages as messaging/telegram/store.go does (in seconds, the latest first, a page by limit and
-// offset before a time), per account; down names an account whose session is not open, whose reads fail.
-function telegramWorld({ messages = {}, chats = { main: kept }, choices = [], bots = false, down = [] } = {}) {
+// offset before a time), per account; down names an account whose session is not open, whose reads fail; defaults
+// are inbox_chats' defaults.
+function telegramWorld({
+  messages = {}, chats = { main: kept }, choices = switchedOn, defaults = answerDefaults, down = [],
+} = {}) {
   const calls = [];
   const call = async (name, args) => {
     calls.push({ name, args });
     const label = args.account ?? "main";
-    if (name === "inbox_chats") {
-      return {
-        defaults: { direct: true, group: true, bot: bots, bot_patterns: ["^Zalo ", "\\bOA\\b", "newsletter"] },
-        chats: choices,
-      };
-    }
+    if (name === "inbox_chats") return { defaults, chats: choices };
     if (down.includes(label)) throw new Error(`telegram:${label} is not connected`);
     if (name === "telegram_chats") return { account: label, chats: chats[label] ?? [] };
     if (name !== "telegram_messages" || args.chat) throw new Error(`no tool ${name}`);
@@ -80,22 +101,76 @@ test("a direct ask in Telegram wakes the Bot at the direct rank, the chat named 
   assert.equal(got.state.sources["telegram:main"].mark, now.toISOString());
 });
 
-test("a bot's and a channel's chats are off by default, a group named like a newsletter is read", async () => {
+// Issue #1532: a Telegram chat the owner never set is skipped before any model, whatever its kind: a person, a
+// group, a bot, a channel and a chat the account's list lacks; a group he switched on is read though its name looks
+// like a newsletter's.
+test("a Telegram chat he never set is never printed, whatever its kind, listed or not", async () => {
   const w = telegramWorld({
     messages: {
       main: [
+        said("user:5550001", 1, 50),
+        said("chat:6660001", 2, 55, { SenderName: "Tomas", Sender: "user:5550002" }),
         said("user:5550099", 7, 60, { Sender: "user:5550099", SenderName: "Shop Deals Bot", Text: "50% off today" }),
         said("channel:7770002", 8, 70, { Sender: "channel:7770002", SenderName: "City News", Text: "Rain tomorrow" }),
-        said("chat:6660001", 9, 80, { SenderName: "Tomas", Sender: "user:5550002" }),
+        said("user:5550777", 9, 80, { ChatName: "Unlisted Person", SenderName: "Unlisted", Sender: "user:5550777" }),
+        said("chat:6660999", 10, 90, { ChatName: "Unlisted Group", SenderName: "Ana", Sender: "user:5550003" }),
       ],
     },
+    choices: on("telegram:main", "chat:6660001"),
   });
   const got = await check({ tools: tool(["main"]), call: w.call, state: { sources: { "telegram:main": mark } }, now });
 
   assert.deepEqual(linesOf(got.text), [
-    `- telegram:main chat "Venue Newsletter crew" (id chat:6660001): 1 new from Tomas, latest ${at(80)}`,
+    `- telegram:main chat "Venue Newsletter crew" (id chat:6660001): 1 new from Tomas, latest ${at(55)}`,
   ]);
-  assert.doesNotMatch(got.text, /50% off|Shop Deals|City News/u, "the bot's message never reaches the model");
+  assert.doesNotMatch(got.text, /Mira|50% off|Shop Deals|City News|Unlisted/u, "never reaches the model");
+});
+
+test("with no Telegram default in the choices' answer, a chat he never set is skipped", async () => {
+  const { sources: _, ...before } = answerDefaults;
+  for (const defaults of [before, { ...answerDefaults, sources: { zalo: answerDefaults.sources.zalo } }, {}]) {
+    const w = telegramWorld({ messages: { main: [said("user:5550001", 42, 60)] }, choices: [], defaults });
+    const got = await check({ tools: tool(["main"]), call: w.call, state: { sources: { "telegram:main": mark } }, now });
+
+    assert.equal(got.wake, false, got.text);
+    assert.equal(got.state.sources["telegram:main"].mark, now.toISOString(), "read through, nothing to tell");
+  }
+});
+
+test("a choice is never applied to another Telegram account or chat id", async () => {
+  const w = telegramWorld({
+    messages: { main: [said("user:5550001", 42, 60), said("user:5550002", 43, 70, { SenderName: "Tomas" })] },
+    choices: [...on("telegram:work", "user:5550001"), ...on("telegram:main", "user:55500020", "user:555000")],
+  });
+  const got = await check({ tools: tool(["main"]), call: w.call, state: { sources: { "telegram:main": mark } }, now });
+
+  assert.equal(got.wake, false, got.text);
+});
+
+// Issue #1532: what an earlier run carried gets this run's choices too. A Telegram chat carried without a saved
+// choice is dropped, whatever the earlier run said of its kind (bot); one he switched on is printed, one he switched
+// off is dropped.
+test("a carried Telegram chat he never set is dropped, one he switched on is printed", async () => {
+  const carry = [
+    { where: 'telegram:main chat "Mira OA Okafor" (id user:5550001)', account: "telegram:main", chat: "user:5550001",
+      name: "Mira OA Okafor", bot: false, count: 1, from: ["Mira"], latest: at(-60), rank: 0 },
+    { where: 'telegram:main chat "Venue Newsletter crew" (id chat:6660001)', count: 1, from: ["Tomas"],
+      latest: at(-50), rank: 1 },
+    { where: 'telegram:main chat "Unlisted Person" (id user:5550777)', account: "telegram:main", chat: "user:5550777",
+      name: "Unlisted Person", bot: false, count: 2, from: ["Unlisted"], latest: at(-40), rank: 0 },
+    { where: 'telegram:main chat "Festival forum" (id channel:7770001)', count: 1, from: ["Ana"], latest: at(-30),
+      rank: 1 },
+  ];
+  const w = telegramWorld({
+    choices: [...on("telegram:main", "user:5550001"), { account: "telegram:main", chat: "channel:7770001", reads: false }],
+  });
+  const got = await check({ tools: tool(["main"]), call: w.call, state: { sources: { "telegram:main": mark }, carry },
+    now });
+
+  assert.deepEqual(linesOf(got.text), [
+    `- telegram:main chat "Mira OA Okafor" (id user:5550001): 1 new from Mira, latest ${at(-60)}`,
+  ]);
+  assert.equal(got.state.carry, undefined, "the others are dropped from the queue");
 });
 
 test("a chat the owner switched off is skipped before any model, a bot he switched on is read", async () => {

@@ -6,6 +6,7 @@ import type {
   InboxChat,
   InboxChatKind,
   InboxChatSource,
+  InboxChatSourceDefaults,
   InboxChatState,
 } from "@/api/generated/types.gen"
 import { ErrorAlert } from "@/components/error-alert"
@@ -19,7 +20,7 @@ import { errorText } from "@/lib/server-error"
 import { cn } from "@/lib/utils"
 
 import { BulkChatActions } from "./bulk-chat-actions"
-import { defaultsLine, kindNames, sourceKey, sourceTitle, why } from "./chats-read-state"
+import { defaultsLine, defaultsOf, kindNames, sourceKey, sourceTitle, why } from "./chats-read-state"
 import type { Source } from "./inbox-state"
 import { SourceIcon } from "./source-icon"
 import { useChatSources, useChats, useSetChat } from "./use-chats-read"
@@ -34,6 +35,7 @@ export function ChatsReadScreen() {
   const all = sources.data?.data ?? []
   const [tab, setTab] = useState<string>()
   const current = tab ?? (all[0] ? sourceKey(all[0]) : undefined)
+  const selected = all.find((s) => sourceKey(s) === current)
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
@@ -56,7 +58,7 @@ export function ChatsReadScreen() {
           />
           {sources.data && (
             <p data-testid="chat-defaults" className="text-sm text-muted-foreground">
-              {defaultsLine(sources.data.defaults)}
+              {defaultsLine(defaultsOf(sources.data.defaults, selected?.integration))}
             </p>
           )}
           {sources.error ? (
@@ -91,7 +93,11 @@ export function ChatsReadScreen() {
                       Its chats cannot be listed now: {s.problem}
                     </p>
                   ) : (
-                    <SourceChats source={s} title={sourceTitle(s, all)} />
+                    <SourceChats
+                      source={s}
+                      title={sourceTitle(s, all)}
+                      defaults={defaultsOf(sources.data.defaults, s.integration)}
+                    />
                   )}
                 </TabsContent>
               ))}
@@ -112,7 +118,15 @@ const stateNames: Record<InboxChatState | "all", string> = {
 }
 
 // SourceChats is one account's chats: the search and the filters, then a card of rows.
-function SourceChats({ source, title }: { source: InboxChatSource; title: string }) {
+function SourceChats({
+  source,
+  title,
+  defaults,
+}: {
+  source: InboxChatSource
+  title: string
+  defaults: InboxChatSourceDefaults
+}) {
   const [query, setQuery] = useState("")
   const q = useDeferredValue(query.trim())
   const [kind, setKind] = useState<InboxChatKind | "all">("all")
@@ -193,7 +207,7 @@ function SourceChats({ source, title }: { source: InboxChatSource; title: string
         ) : (
           <ul>
             {chats.data.data.map((chat) => (
-              <ChatRow key={chat.id} source={source} chat={chat} />
+              <ChatRow key={chat.id} source={source} chat={chat} defaults={defaults} />
             ))}
           </ul>
         )}
@@ -247,7 +261,15 @@ function Segmented<T extends string>({
 const kindIcons = { direct: User, group: Users, bot: Bot }
 
 // ChatRow is one chat: its kind's icon, its name, why it is in its state, and the switch.
-function ChatRow({ source, chat }: { source: InboxChatSource; chat: InboxChat }) {
+function ChatRow({
+  source,
+  chat,
+  defaults,
+}: {
+  source: InboxChatSource
+  chat: InboxChat
+  defaults: InboxChatSourceDefaults
+}) {
   const set = useSetChat()
   const Icon = kindIcons[chat.kind]
   const reads = set.isPending && set.variables ? set.variables.body.reads : chat.reads
@@ -265,7 +287,7 @@ function ChatRow({ source, chat }: { source: InboxChatSource; chat: InboxChat })
       <label htmlFor={switchId} className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm font-medium">{chat.name || chat.id}</span>
         <span className="truncate text-xs text-muted-foreground">
-          {kindNames[chat.kind]} · {reads ? "Read" : "Skipped"} · {why(chat)}
+          {kindNames[chat.kind]} · {reads ? "Read" : "Skipped"} · {why(chat, defaults)}
         </span>
       </label>
       <Switch

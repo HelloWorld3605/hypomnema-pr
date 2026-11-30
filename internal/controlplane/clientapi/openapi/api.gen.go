@@ -5501,12 +5501,20 @@ type InboxChatCounts struct {
 	Skipped int `json:"skipped"`
 }
 
-// InboxChatDefaults Whether a chat the owner never set is read, by its kind, the same for every source; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
+// InboxChatDefaults Whether a chat the owner never set is read: by its source and kind in sources (issue #1532), and by its kind alone on Zalo, WhatsApp and Lark in direct, group and bot, which clients released before sources read; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
 type InboxChatDefaults struct {
+	// Bot Zalo's, WhatsApp's and Lark's; a source's own is in sources.
 	Bot         bool     `json:"bot"`
 	BotPatterns []string `json:"bot_patterns"`
-	Direct      bool     `json:"direct"`
-	Group       bool     `json:"group"`
+
+	// Direct Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+	Direct bool `json:"direct"`
+
+	// Group Zalo's, WhatsApp's and Lark's; a source's own is in sources.
+	Group bool `json:"group"`
+
+	// Sources Each source's defaults, by its integration (zalo, whatsapp, telegram, lark).
+	Sources map[string]InboxChatSourceDefaults `json:"sources"`
 }
 
 // InboxChatKind A direct chat, a group, or a bot's or an official account's chat.
@@ -5588,11 +5596,18 @@ type InboxChatSource struct {
 	Problem *string `json:"problem,omitempty"`
 }
 
+// InboxChatSourceDefaults Whether a chat of one source the owner never set is read, by its kind.
+type InboxChatSourceDefaults struct {
+	Bot    bool `json:"bot"`
+	Direct bool `json:"direct"`
+	Group  bool `json:"group"`
+}
+
 // InboxChatSourceList defines model for InboxChatSourceList.
 type InboxChatSourceList struct {
 	Data []InboxChatSource `json:"data"`
 
-	// Defaults Whether a chat the owner never set is read, by its kind, the same for every source; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
+	// Defaults Whether a chat the owner never set is read: by its source and kind in sources (issue #1532), and by its kind alone on Zalo, WhatsApp and Lark in direct, group and bot, which clients released before sources read; bot_patterns name a bot's or an official account's chat by its name or id (regular expressions, in any case).
 	Defaults InboxChatDefaults `json:"defaults"`
 }
 
@@ -12569,7 +12584,7 @@ type ClientInterface interface {
 
 	// ListInboxChatSources The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 	//
-	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, by its source (issue #1532: on Telegram none is read).
 	//
 	// Corresponds with GET /inbox/chat-sources (the `ListInboxChatSources` operationId).
 	ListInboxChatSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -18084,7 +18099,7 @@ func (c *Client) CreateTodo(ctx context.Context, params *CreateTodoParams, body 
 
 // ListInboxChatSources The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 //
-// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, by its source (issue #1532: on Telegram none is read).
 //
 // Corresponds with GET /inbox/chat-sources (the `ListInboxChatSources` operationId).
 func (c *Client) ListInboxChatSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -39622,7 +39637,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListInboxChatSourcesWithResponse The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 	//
-	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, by its source (issue #1532: on Telegram none is read).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -60437,7 +60452,7 @@ func (c *ClientWithResponses) CreateTodoWithResponse(ctx context.Context, params
 
 // ListInboxChatSourcesWithResponse The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 //
-// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, by its source (issue #1532: on Telegram none is read).
 //
 // Returns a wrapper object for the known response body format(s).
 //

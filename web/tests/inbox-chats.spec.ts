@@ -54,7 +54,25 @@ const fixtures: Record<string, Chat[]> = {
     { id: "oc_aaa", name: "Minh", kind: "direct", reads: true, set_by: "default" },
     { id: "oc_bbb", name: "Design review", kind: "group", reads: true, set_by: "default" },
   ],
+  // Issue #1532: a Telegram chat the owner never set is skipped, whatever its kind; he switched one on.
+  "telegram/main": [
+    {
+      id: "user:5001",
+      name: "Mira Okafor",
+      kind: "direct",
+      reads: true,
+      set_by: "owner",
+      set_at: "2026-11-28T08:00:00Z",
+    },
+    { id: "user:5003", name: "Sam Carter", kind: "direct", reads: false, set_by: "default" },
+    { id: "chat:6001", name: "Book Club", kind: "group", reads: false, set_by: "default" },
+    { id: "user:5002", name: "Shop Deals Bot", kind: "bot", reads: false, set_by: "default" },
+    { id: "channel:7002", name: "City News", kind: "bot", reads: false, set_by: "default" },
+  ],
 }
+
+// The defaults as the control plane gives them since issue #1532: each source's own, and Telegram reads none.
+const kindDefaults = { direct: true, group: true, bot: false }
 
 const countOf = (chats: Chat[]) => ({
   all: chats.length,
@@ -93,8 +111,23 @@ async function serve(page: Page) {
             counts: countOf(chats["whatsapp/me"]),
           },
           { integration: "lark", label: "me", account: "", counts: countOf(chats["lark/me"]) },
+          {
+            integration: "telegram",
+            label: "main",
+            account: "+999 66 1 2345",
+            counts: countOf(chats["telegram/main"]),
+          },
         ],
-        defaults: { direct: true, group: true, bot: false, bot_patterns: ["\\bOA\\b"] },
+        defaults: {
+          ...kindDefaults,
+          bot_patterns: ["\\bOA\\b"],
+          sources: {
+            zalo: kindDefaults,
+            whatsapp: kindDefaults,
+            lark: kindDefaults,
+            telegram: { direct: false, group: false, bot: false },
+          },
+        },
       })
     }
     const one = path.match(/^\/inbox\/chat-sources\/(\w+)\/(\w+)(?:\/(.+))?$/)
@@ -186,7 +219,7 @@ for (const theme of ["light", "dark"] as const) {
     if (isMobile) await page.keyboard.press("Escape")
 
     const tabs = page.getByRole("tablist")
-    await expect(tabs.getByRole("tab")).toHaveCount(3)
+    await expect(tabs.getByRole("tab")).toHaveCount(4)
     await tabs.getByRole("tab", { name: /Lark/ }).click()
     await expect(chatRow(page, "Minh")).toBeVisible()
     await shot(page, `inbox-source-tabs-${theme}`)
@@ -277,6 +310,38 @@ for (const theme of ["light", "dark"] as const) {
 
     await page.getByRole("tab", { name: /WhatsApp/ }).click()
     await expect(chatRow(page, "Kai")).toContainText("Direct · Read · Default")
+  })
+
+  // Scenario: issue #1532. On his Telegram tab, the line about new chats says they are skipped until he switches
+  // them on, and every chat he never set, a person's, a group's, a bot's or a channel's, is skipped by default; the
+  // one he switched on is read. Back on Zalo, the line is Zalo's: direct chats and groups read, bots skipped.
+  test(`the Telegram tab says new chats are skipped until switched on in ${theme} mode`, async ({
+    page,
+    isMobile,
+  }) => {
+    await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+    await serve(page)
+    await page.goto("/inbox/chats")
+    if (isMobile) await page.keyboard.press("Escape")
+
+    await page.getByRole("tab", { name: /Telegram\s*5/ }).click()
+    await expect(page.getByTestId("chat-defaults")).toHaveText(
+      "New chats are skipped until you switch them on.",
+    )
+    await expect(chatRow(page, "Mira Okafor")).toContainText("Direct · Read · Set by you")
+    await expect(chatRow(page, "Sam Carter")).toContainText("Direct · Skipped · Default")
+    await expect(chatRow(page, "Book Club")).toContainText("Group · Skipped · Default")
+    await expect(chatRow(page, "Shop Deals Bot")).toContainText("Bot · Skipped · Default")
+    await expect(chatRow(page, "Shop Deals Bot")).not.toContainText("Default for bots")
+    await expect(chatRow(page, "Sam Carter").getByRole("switch")).not.toBeChecked()
+    await shot(page, `inbox-chats-telegram-${theme}`)
+
+    await page.getByRole("tab", { name: /Zalo/ }).click()
+    await expect(page.getByTestId("chat-defaults")).toHaveText(
+      "New chats: direct chats and groups are read; bots and official accounts are skipped.",
+    )
+    await expect(chatRow(page, "Zalo Pay")).toContainText("Bot · Skipped · Default for bots")
+    await shot(page, `inbox-chats-zalo-${theme}`)
   })
 }
 

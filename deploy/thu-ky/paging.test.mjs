@@ -11,8 +11,17 @@ const check = (args) => checkBatch({ ...args, config: { perRun: Infinity, ...arg
 const at = (seconds) => new Date(Date.parse("2026-11-21T01:00:00Z") + seconds * 1000).toISOString();
 const mark = at(0);
 
-// choices are the owner's choices of which chats the secretary reads (inbox_chats, issue #1270): none made.
-const choices = { defaults: { direct: true, group: true, bot: false, bot_patterns: ["^Zalo ", "\\bOA\\b"] }, chats: [] };
+// choices are the owner's choices of which chats the secretary reads (inbox_chats, issue #1270): none made, so
+// Zalo's, WhatsApp's and Lark's chats take their kind's default, and Telegram's none (issue #1532).
+const kindDefaults = { direct: true, group: true, bot: false };
+const choices = {
+  defaults: {
+    ...kindDefaults, bot_patterns: ["^Zalo ", "\\bOA\\b"],
+    sources: { zalo: kindDefaults, whatsapp: kindDefaults, lark: kindDefaults,
+      telegram: { direct: false, group: false, bot: false } },
+  },
+  chats: [],
+};
 
 // messagingWorld keeps messages as the servers do (messaging/zalo/store.go, whatsapp/store.go, telegram/store.go):
 // every chat's, the latest first, before a time (Zalo in milliseconds, WhatsApp and Telegram in seconds), a page by
@@ -24,6 +33,11 @@ function messagingWorld(service, messages, precision = "ms") {
     { name: `${service}_messages` }, { name: "inbox_chats" }];
   const call = async (name, args) => {
     calls.push({ name, args });
+    // On Telegram, the owner switched every chat of these tests on (issue #1532): they are about paging.
+    if (name === "inbox_chats" && service === "telegram") {
+      const ids = [...new Set(messages.map((m) => m.Chat))];
+      return { ...choices, chats: ids.map((chat) => ({ account: "telegram:main", chat, reads: true })) };
+    }
     if (name === "inbox_chats") return choices;
     // The chats, as kept: none known here, so each counts as a group.
     if (name === `${service}_chats`) return { chats: [] };

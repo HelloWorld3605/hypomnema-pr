@@ -37,17 +37,13 @@ func (s *Server) WithInboxChats(c InboxChats) *Server {
 var errNoInboxChats = fmt.Errorf("%w: this control plane lists no chats for the secretary",
 	orchestration.ErrUnavailable)
 
-// secretaryIntegrations are the services whose chats the triage reads: his messaging accounts and his own Lark
-// sign-ins (deploy/thu-ky/new-messages.mjs sources), and his Telegram (#1184).
-var secretaryIntegrations = []string{"zalo", "whatsapp", "telegram", "lark"}
-
 // chatSources are the owner's Connections whose chats the secretary may read: every Zalo, WhatsApp and Telegram
 // account, and
 // the Lark Connections that sign in as him (an app's bot reads none of his chats, issue #1127).
 func (s *Server) chatSources(ctx context.Context) ([]orchestration.Connection, error) {
 	out := []orchestration.Connection{}
 
-	for _, integration := range secretaryIntegrations {
+	for _, integration := range inboxstore.ChatSources {
 		conns, err := s.svc.ConnectionsOf(ctx, integration)
 		if err != nil {
 			return nil, err
@@ -63,12 +59,21 @@ func (s *Server) chatSources(ctx context.Context) ([]orchestration.Connection, e
 	return out, nil
 }
 
-// inboxChatDefaults are what a chat the owner never set takes, by its kind.
+// inboxChatDefaults are what a chat the owner never set takes, by its source and kind (issue #1532), and, for a
+// client released before that, by its kind on Zalo, WhatsApp and Lark.
 func inboxChatDefaults() openapi.InboxChatDefaults {
-	return openapi.InboxChatDefaults{
-		Direct: inboxstore.DefaultReads(inboxstore.ChatDirect), Group: inboxstore.DefaultReads(inboxstore.ChatGroup),
-		Bot: inboxstore.DefaultReads(inboxstore.ChatBot), BotPatterns: slices.Clone(inboxstore.BotPatterns),
+	other := inboxstore.DefaultsOf("")
+	out := openapi.InboxChatDefaults{
+		Direct: other.Direct, Group: other.Group, Bot: other.Bot, BotPatterns: slices.Clone(inboxstore.BotPatterns),
+		Sources: make(map[string]openapi.InboxChatSourceDefaults, len(inboxstore.ChatSources)),
 	}
+
+	for _, integration := range inboxstore.ChatSources {
+		d := inboxstore.DefaultsOf(integration)
+		out.Sources[integration] = openapi.InboxChatSourceDefaults{Direct: d.Direct, Group: d.Group, Bot: d.Bot}
+	}
+
+	return out
 }
 
 func countsOut(n inbox.Counts) openapi.InboxChatCounts {

@@ -1,5 +1,5 @@
 -- Which of the owner's chats the secretary reads (issue #1270; migration inbox_chat_reads): his choice per chat of
--- a Connection. A chat without a row takes its kind's default (inboxstore.DefaultReads).
+-- a Connection. A chat without a row takes its source's default for its kind (inboxstore.DefaultReads).
 
 -- name: SetInboxChatRead :one
 -- The owner's choice for one chat, replacing the one he made before.

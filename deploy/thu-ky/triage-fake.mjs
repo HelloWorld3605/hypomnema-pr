@@ -346,8 +346,17 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
         if (args.host === "gmail.googleapis.com") return { status: 200, records: { messages: [] } };
         return { status: 404, records: {} };
       case "inbox_chats":
-        // The owner switched no chat off: every chat of the world is read (issue #1270's defaults).
-        return { defaults: { bot: false, bot_patterns: [] }, chats: [] };
+        // The owner switched no chat off: every Zalo, WhatsApp and Lark chat of the world is read by its default
+        // (issue #1270), and he switched each Telegram person and group of the world on, not a bot or a channel,
+        // since a Telegram chat he never set is skipped (issue #1532).
+        return {
+          defaults: {
+            direct: true, group: true, bot: false, bot_patterns: [],
+            sources: { telegram: { direct: false, group: false, bot: false } },
+          },
+          chats: chats.filter((c) => c.service === "telegram" && c.kind !== "bot" && c.kind !== "broadcast")
+            .map((c) => ({ account: "telegram:main", chat: c.id, reads: true })),
+        };
       case "meeting_list":
         return {
           meetings: meetings.filter((m) => !args.since || Date.parse(m.notes_ready_at) >= Date.parse(args.since))

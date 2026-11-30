@@ -118,24 +118,22 @@ const named = (config, ...text) => matchesAny(config.ownerNames, ...text);
 export const noReply = (config, ...sender) => matchesAny(config.noReply, ...sender);
 
 // skipped says whether the check leaves a chat of an account (integration:label) out: the owner's choice for it when
-// he made one (issue #1270), else whether it is a bot's, an official account's, an ad's or a newsletter's. Lark's and
-// Telegram's bots are known by their service's own kinds (bot); a Telegram chat is never sorted by its name (issue
-// #1184: inboxstore's FlagKind), Zalo's and WhatsApp's by the bot patterns on their name or id.
+// he made one (issue #1270), matched by its account and exact id. Else, a Telegram chat is skipped unless Telegram's
+// default reads every kind (issue #1532: it reads none, so only the chats he switched on are read; its kind is not
+// looked up for this), and a Zalo, WhatsApp or Lark chat when it is a bot's, an official account's, an ad's or a
+// newsletter's: Lark's bots by Lark's own kinds (bot), Zalo's and WhatsApp's by the bot patterns on their name or id.
 export function skipped(config, account, id, name, bot = false) {
   const chosen = config.chosen?.get(`${account}\u0000${id}`);
   if (chosen !== undefined) return !chosen;
-  const byName = !account.startsWith("lark:") && !account.startsWith("telegram:");
+  if (account === "telegram" || account.startsWith("telegram:")) return !config.telegramReads;
+  const byName = !account.startsWith("lark:");
   return !config.botsRead && (bot || (byName && matchesAny(config.dropChats, name, id)));
 }
 
-// telegramBot says whether a Telegram chat is a bot's: of kind bot (a bot, an account Telegram marks verified,
-// support, scam or fake) or broadcast (a channel), as messaging/telegram's kinds give it and inboxstore's FlagKind
-// sorts it; a chat the account's list does not have is sorted by its id, as TelegramIDKind does: a person's
-// (user:<id>) direct, a group's or a channel's (chat:<id>, channel:<id>) a group.
-const telegramBot = (kind) => kind === "bot" || kind === "broadcast";
-
 // choicesOf reads the owner's choices of which chats the secretary reads (inbox_chats, issue #1270): each chat he
-// set by its account and id, and the bot default's patterns, which take the place of dropChats. A run without the
+// set by its account and id, the bot default's patterns, which take the place of dropChats, and Telegram's default
+// (issue #1532), read only when it reads every kind; an answer without it, from a control plane released before
+// #1532, reads no Telegram chat he never set. A run without the
 // tool (the Bot's Inbox tools switched off, a control plane released before #1270) cannot know them: it fails as a
 // failed read does, so that none of his chats is read rather than the defaults (review of #1270, round 1).
 async function choicesOf(tools, call) {
@@ -147,6 +145,7 @@ async function choicesOf(tools, call) {
     chosen: new Map(chats.map((c) => [`${c.account}\u0000${c.chat}`, c.reads])),
     dropChats: defaults.bot_patterns ?? defaults.dropChats ?? [],
     botsRead: defaults.bot === true,
+    telegramReads: ["direct", "group", "bot"].every((kind) => defaults.sources?.telegram?.[kind] === true),
   };
 }
 
@@ -191,8 +190,8 @@ const later = (at, after) => Date.parse(at) > Date.parse(after);
 const iso = (ms) => new Date(ms).toISOString();
 
 // readMessaging counts a Zalo, WhatsApp or Telegram (issue #1410) account's new messages, per chat, the owner's own
-// apart (issue #1182): not a revoked one, nor one of a chat skipped (a chat the owner switched off, a broadcast's, a
-// bot's or an official account's), nor a no-reply sender's. A Telegram forum is one chat, whatever its topics. It reads every chat's messages of a span, the latest first, by
+// apart (issue #1182): not a revoked one, nor one of a chat skipped (a chat the owner switched off or, on Telegram,
+// never switched on; a broadcast's, a bot's or an official account's), nor a no-reply sender's. A Telegram forum is one chat, whatever its topics. It reads every chat's messages of a span, the latest first, by
 // offset under the span's fixed end, which skips none sent at the same time (WhatsApp keeps seconds), down to the
 // span's start; a message is known by its chat and its id. At scanMessages it stops on the message it reached and
 // keeps the rest of the span: it ends a second after that message, and seen are the messages of that last second
@@ -249,9 +248,8 @@ async function readMessaging(call, source, st, now, config) {
       if (messages.length < pageSize) done = true;
     }
   }
-  // A chat's kind (dm, group, broadcast, bot) is the kept chat's: the chats are listed by their latest message, so
-  // those with new ones are among the first. Telegram's are read before any message is counted: its bots and
-  // channels are skipped by their kind (issue #1410).
+  // A chat's kind (dm, group, broadcast, bot) is the kept chat's, which ranks a direct chat first: the chats are
+  // listed by their latest message, so those with new ones are among the first.
   let kinds;
   const kindsOf = async () => {
     if (!kinds) {
@@ -262,11 +260,9 @@ async function readMessaging(call, source, st, now, config) {
     return kinds;
   };
   const telegram = source.service === "telegram";
-  if (telegram && fresh.size) await kindsOf();
-  const botChat = (id) => telegram && telegramBot(kinds.get(id));
   const chats = new Map();
   for (const m of fresh.values()) {
-    if (m.Revoked || skipped(config, keyOf({ ...source, label }), m.Chat, m.ChatName, botChat(m.Chat)) ||
+    if (m.Revoked || skipped(config, keyOf({ ...source, label }), m.Chat, m.ChatName) ||
       (!m.FromMe && noReply(config, m.SenderName, m.Sender))) {
       continue;
     }
@@ -288,7 +284,6 @@ async function readMessaging(call, source, st, now, config) {
   const found = [...chats].map(([id, c]) => ({
     where: `${keyOf({ ...source, label })} chat "${c.name}" (id ${id})`,
     account: keyOf({ ...source, label }), chat: id, name: c.name,
-    ...(telegram ? { bot: botChat(id) } : {}),
     count: c.count,
     mine: c.mine,
     from: [...c.from],
@@ -709,7 +704,7 @@ export async function check({ tools, call, state = {}, config = {}, now = new Da
     unchosen = `which chats the owner switched off could not be read (${error.message})`;
   }
   // What was carried gets this run's choices before anything is printed (review of #1270, round 1): a chat he
-  // switched off since is dropped; when his choices cannot be read, a carried chat is held, neither printed nor
+  // switched off since is dropped, and a Telegram chat he never switched on (issue #1532); when his choices cannot be read, a carried chat is held, neither printed nor
   // dropped, until a run can check it. A mail thread or a meeting is no chat; a line that is none of them is held,
   // never printed.
   const found = [];
@@ -717,7 +712,7 @@ export async function check({ tools, call, state = {}, config = {}, now = new Da
   for (const f of state.carry ?? []) {
     const c = carriedOf(f);
     if (!c || (c.kind === "chat" && unchosen)) held.push(f);
-    else if (c.kind !== "chat" || !skipped(config, c.account, c.chat, c.name, f.bot)) found.push({ ...f });
+    else if (c.kind !== "chat" || !skipped(config, c.account, c.chat, c.name)) found.push({ ...f });
   }
   for (const source of sources(tools)) {
     const key = keyOf(source);
