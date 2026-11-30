@@ -78,3 +78,32 @@ func request(t *testing.T, db *sql.DB, id, key string, at time.Time) {
 		VALUES (?, ?, 'sol', 'p', 'm', 0, 1, 'ok', 200, 5, ?)`, id, key, at.UnixMilli())
 	require.NoError(t, err)
 }
+
+func TestTheGatewayCleanUpKeepsThirtyOneDaysOfLimitReadings(t *testing.T) {
+	t.Parallel()
+
+	g, db := newGatewayDB(t)
+	now := fixedClock{}.Now()
+	cutoff := now.Add(-31 * 24 * time.Hour).UnixMilli()
+	for _, readAt := range []int64{cutoff - 1, cutoff, now.UnixMilli()} {
+		_, err := db.ExecContext(t.Context(), `INSERT INTO subscription_limit_readings
+			(account_id, window_name, used_percent, read_at) VALUES ('acc_a', 'week', 25, ?)`, readAt)
+		require.NoError(t, err)
+	}
+
+	_, err := g.Purge(t.Context())
+	require.NoError(t, err)
+
+	rows, err := db.QueryContext(t.Context(), `SELECT read_at FROM subscription_limit_readings ORDER BY read_at`)
+	require.NoError(t, err)
+	defer rows.Close()
+
+	var kept []int64
+	for rows.Next() {
+		var readAt int64
+		require.NoError(t, rows.Scan(&readAt))
+		kept = append(kept, readAt)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []int64{cutoff, now.UnixMilli()}, kept)
+}
