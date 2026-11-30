@@ -47,6 +47,9 @@ const (
 	DefaultStreamIdleTimeout = 5 * time.Minute
 	// responseHeaderTimeout bounds the wait for a provider's first answer, as 9router-go's.
 	responseHeaderTimeout = 2 * time.Minute
+	// Whole answers may arrive with their headers only after generation (issue #1559).
+	// Bifrost's DefaultRequestTimeoutInSeconds gives them five minutes.
+	wholeChatHeaderTimeout = 5 * time.Minute
 )
 
 // Secrets returns the key a provider's api_key_ref names.
@@ -74,6 +77,8 @@ type chatCall struct {
 	// session is the conversation's session when the route knows it (/v1/responses translated to chat, issue
 	// #1144); chatSession reads it from the request otherwise.
 	session string
+	// optionalSchema sends response_format only to upstreams with known support.
+	optionalSchema bool
 }
 
 // chatAdapter serves a chat request from one kind of provider and answers in
@@ -129,12 +134,21 @@ func (openAICompatible) do(ctx context.Context, s *Server, call chatCall) (*http
 		req.Header.Set("Accept", "application/json")
 	}
 
-	resp, err := s.client.Do(req)
+	resp, err := s.chatClient(call.req.stream).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
 
 	return resp, nil
+}
+
+// chatClient chooses the deadline by the stream sent to the provider.
+func (s *Server) chatClient(upstreamStream bool) *http.Client {
+	if upstreamStream {
+		return s.client
+	}
+
+	return s.wholeChatClient
 }
 
 // chatRequest is a chat completions body as the client sent it.
@@ -530,6 +544,12 @@ func (s *Server) send(ctx context.Context, call chatCall, target Target) (*http.
 	}
 
 	call.upstream = u
+	if call.optionalSchema && !u.supportsOptionalSchema() {
+		call.req, err = call.req.withoutResponseFormat()
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	return adapter.do(ctx, s, call)
 }

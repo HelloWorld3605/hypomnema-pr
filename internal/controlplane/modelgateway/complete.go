@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
 )
 
 // Complete asks one of the gateway's chat models from inside the control plane (issue #721: a meeting's notes),
@@ -18,6 +21,16 @@ import (
 // the key keyID names as a client's request is recorded on its key. body is a chat completion request without
 // stream. An answer that is not a success is a *CompletionError.
 func (s *Server) Complete(ctx context.Context, keyID string, body []byte) ([]byte, error) {
+	return s.completeRequest(ctx, keyID, body, false)
+}
+
+// CompleteWithOptionalSchema is Complete with response_format sent only to targets known to support it.
+// The caller includes its format instructions in the prompt for the other targets.
+func (s *Server) CompleteWithOptionalSchema(ctx context.Context, keyID string, body []byte) ([]byte, error) {
+	return s.completeRequest(ctx, keyID, body, true)
+}
+
+func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte, optionalSchema bool) ([]byte, error) {
 	started := s.svc.clock.Now()
 
 	req, err := parseChatRequest(body)
@@ -41,7 +54,8 @@ func (s *Server) Complete(ctx context.Context, keyID string, body []byte) ([]byt
 	record := Usage{KeyID: keyID, Model: model.Name}
 	ctx = context.WithValue(ctx, servedKey{}, &served{})
 
-	answer, err := s.complete(ctx, req, model, keyID, &record)
+	call := chatCall{req: req, keyID: keyID, model: model.Name, optionalSchema: optionalSchema}
+	answer, err := s.complete(ctx, call, model, &record)
 
 	if sv, ok := ctx.Value(servedKey{}).(*served); ok {
 		record.AccountID = sv.id
@@ -55,6 +69,30 @@ func (s *Server) Complete(ctx context.Context, keyID string, body []byte) ([]byt
 	}
 
 	return answer, err
+}
+
+// Check the provider as well as the upstream model. A compatible wire or translator
+// alone does not establish that a provider accepts a strict schema.
+func (u upstream) supportsOptionalSchema() bool {
+	return u.Kind == "claude_subscription" && claude.SupportsJSONSchema(u.Model)
+}
+
+func (r chatRequest) withoutResponseFormat() (chatRequest, error) {
+	if _, ok := r.fields["response_format"]; !ok {
+		return r, nil
+	}
+
+	fields := maps.Clone(r.fields)
+	delete(fields, "response_format")
+
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		return chatRequest{}, fmt.Errorf("encoding the request without response_format: %w", err)
+	}
+
+	r.fields, r.raw = fields, raw
+
+	return r, nil
 }
 
 // CompletionError is a chat answer that is not a success: the provider's status and message, or no provider
@@ -73,8 +111,7 @@ func (e *CompletionError) Error() string {
 }
 
 // complete is serveChat without a client to relay to.
-func (s *Server) complete(ctx context.Context, req chatRequest, model Model, keyID string, record *Usage,
-) ([]byte, error) {
+func (s *Server) complete(ctx context.Context, call chatCall, model Model, record *Usage) ([]byte, error) {
 	var cooling modelCooling
 	for i, target := range model.Targets {
 		last := i == len(model.Targets)-1
@@ -82,7 +119,7 @@ func (s *Server) complete(ctx context.Context, req chatRequest, model Model, key
 		record.Attempts, record.Provider, record.UpstreamModel = i+1, target.Provider, target.UpstreamModel
 		record.Status = 0
 
-		resp, err := s.send(ctx, chatCall{req: req, keyID: keyID, model: model.Name}, target)
+		resp, err := s.send(ctx, call, target)
 		if err != nil {
 			if ctx.Err() != nil {
 				record.Outcome = OutcomeClientGone
@@ -127,7 +164,7 @@ func (s *Server) complete(ctx context.Context, req chatRequest, model Model, key
 
 		if resp.StatusCode < http.StatusOK || resp.StatusCode > 299 {
 			record.Outcome = OutcomeUpstreamError
-			recordRefusal(ctx, record, body, len(req.raw))
+			recordRefusal(ctx, record, body, len(call.req.raw))
 
 			return nil, &CompletionError{Status: resp.StatusCode, Message: record.Error}
 		}
@@ -140,7 +177,7 @@ func (s *Server) complete(ctx context.Context, req chatRequest, model Model, key
 			record.Tokens.merge(answer.Usage)
 		}
 
-		record.Tokens.estimate(len(req.raw), len(body))
+		record.Tokens.estimate(len(call.req.raw), len(body))
 		record.Outcome = OutcomeOK
 
 		return body, nil
