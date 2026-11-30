@@ -71,4 +71,12 @@ func TestTheNodeKeepsItsOwnCopyOverThePath(t *testing.T) {
 	failed := []nodeproto.ToolState{{Name: "claude", Version: "2.1.332", Wanted: "2.1.340", Error: "status 503"}}
 	assert.Equal(t, own, found(failed), "a failed install keeps the node's own copy")
 	assert.Equal(t, own, found(nil), "and so does a restart, before the control plane names a version")
+
+	// A copy of its own that is no longer whole leaves the CLI unavailable, never the one on the PATH (review of
+	// #1579, P2-1).
+	require.NoError(t, os.RemoveAll(filepath.Join(home, "tools", "claude", "2.1.332")))
+
+	for _, r := range FindRuntimes(t.Context(), home, []nodeproto.ToolState{state}) {
+		assert.NotEqual(t, "claude", r.Runtime, "no claude: the PATH's is not the node's own")
+	}
 }

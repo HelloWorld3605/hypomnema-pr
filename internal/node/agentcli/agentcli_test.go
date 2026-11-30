@@ -667,3 +667,78 @@ func TestAnOlderNodesUnpackedCopyIsFetchedAgain(t *testing.T) {
 
 	assert.NoFileExists(t, aside[0], "and removed once nothing uses it")
 }
+
+// crashBetweenTheRenames leaves a CLI's version folder as a node that stopped between the two renames of a republish
+// leaves it (review of #1579, P2-1): moved aside, and the new copy not yet renamed in.
+func crashBetweenTheRenames(t *testing.T, home, name, version string) string {
+	t.Helper()
+
+	aside := filepath.Join(home, "tools", name, replacedPrefix+"crash")
+	require.NoError(t, os.Mkdir(aside, 0o700))
+	require.NoError(t, os.Rename(folder(home, name, version), filepath.Join(aside, version)))
+
+	return aside
+}
+
+// Scenario 4, a crash during the switch: a node that stopped between moving a version's folder aside and renaming
+// the new copy in keeps the version that worked. Until the folder is back, its CLI is unavailable, never the one on
+// the PATH; the cleanup keeps the folder aside and puts it back, as the node does at its start and an install does.
+func TestACrashBetweenTheRenamesOfARepublishKeepsTheOldVersion(t *testing.T) {
+	linuxOnly(t)
+
+	t.Run("the node's own copy", func(t *testing.T) {
+		w := newWorld(t)
+		m := w.manager()
+
+		require.Equal(t, "1.0.0", m.Install(t.Context(), publish(t, w.srv, "codex", "1.0.0", good)).Version)
+		path := w.current("codex")
+
+		aside := crashBetweenTheRenames(t, w.home, "codex", "1.0.0")
+
+		got, managed := Current(w.home, "codex")
+		assert.Empty(t, got, "the version the record names is not whole")
+		assert.True(t, managed, "the node has a copy of its own: its CLI is unavailable, not the PATH's")
+
+		m.Clean(t.Context(), "codex")
+		assert.Equal(t, path, w.current("codex"), "the cleanup puts the folder back, never removes it")
+		assert.NoDirExists(t, aside)
+
+		crashBetweenTheRenames(t, w.home, "codex", "1.0.0")
+		Recover(w.home, nil)
+		assert.Equal(t, path, w.current("codex"), "the node puts it back at its start")
+	})
+
+	t.Run("an install heals it", func(t *testing.T) {
+		w := newWorld(t)
+		m := w.manager()
+
+		v1 := publish(t, w.srv, "omp", "1.0.0", good)
+		require.Equal(t, "1.0.0", m.Install(t.Context(), v1).Version)
+		path := w.current("omp")
+
+		crashBetweenTheRenames(t, w.home, "omp", "1.0.0")
+
+		assert.Equal(t, nodeproto.ToolState{Name: "omp", Version: "1.0.0"}, m.Install(t.Context(), v1))
+		assert.Equal(t, path, w.current("omp"))
+		assert.Equal(t, 1, w.srv.count(strings.TrimPrefix(v1.URL, w.srv.URL)), "without a download")
+	})
+
+	t.Run("an older node's copy", func(t *testing.T) {
+		w := newWorld(t)
+		m := w.manager()
+
+		// The first start fetches opencode 2.2.7 again (TestAnOlderNodesUnpackedCopyIsFetchedAgain) and stops
+		// between the renames: the record names no version of the node's own yet.
+		legacy := filepath.Join(folder(w.home, "opencode", "2.2.7"), "opencode")
+		require.NoError(t, os.MkdirAll(filepath.Dir(legacy), 0o700))
+		require.NoError(t, os.WriteFile(legacy, script("opencode", "2.2.7", good), 0o700)) //nolint:gosec // a command
+
+		crashBetweenTheRenames(t, w.home, "opencode", "2.2.7")
+
+		_, managed := Current(w.home, "opencode")
+		assert.False(t, managed, "the node has no copy of its own yet")
+
+		m.Clean(t.Context(), "opencode")
+		assert.FileExists(t, legacy, "the older node's copy is back, for the node to keep running it")
+	})
+}
