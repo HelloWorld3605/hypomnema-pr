@@ -33,13 +33,15 @@ import { cn } from "@/lib/utils"
 
 import {
   askingTasks,
+  attentionFirst,
   canStop,
+  dockSummary,
   liveLine,
   newestActivity,
   progress,
-  runState,
   taskState,
   type DockIcon,
+  type DockState,
   type DockTone,
 } from "./dock-state"
 import { dockId, type DockedWork } from "./use-docked-work"
@@ -99,7 +101,10 @@ export function DockedQuestions({ work }: { work: DockedWork }) {
   )
 }
 
-// DockedRuns are the chat's open Runs, a strip each.
+// DockedRuns are the chat's open Runs, a strip each, those that need the owner or failed first. Two or more fold
+// under one row that counts them and opens or closes their list in place (issue #1408), after Orca's phone worker
+// dock, its summary line and its dot for the first worker's state (MobileNativeChatWorkerDock.tsx), opened and
+// closed by the same button as its desktop WorkerDockPill.tsx. The list starts closed; a lone Run is its strip.
 export function DockedRuns({ chatId, work }: { chatId: string; work: DockedWork }) {
   const profiles = useQuery({ ...listProfilesOptions(), select: (page) => page.data })
   const runtimes = useMemo(
@@ -107,20 +112,23 @@ export function DockedRuns({ chatId, work }: { chatId: string; work: DockedWork 
     [profiles.data],
   )
   const asking = useMemo(() => askingTasks(work.questions), [work.questions])
+  const ordered = useMemo(() => attentionFirst(work.runs, asking), [work.runs, asking])
   // The clock ticks only while a Task runs or stops.
   const now = useNow(
     work.runs.some((r) => r.tasks.some((t) => t.status === "running" || !!t.cancel_requested_at)),
   )
 
-  if (work.runs.length === 0) return null
+  const [first, ...rest] = ordered
+  if (!first) return null
 
-  return (
+  const strips = (
     <ul aria-label="Runs of this chat" className="flex flex-col gap-1.5">
-      {work.runs.map((run) => (
+      {ordered.map(({ run, state }) => (
         <DockedRun
           key={run.id}
           id={dockId(chatId, run.id)}
           run={run}
+          state={state}
           asking={asking}
           runtimes={runtimes}
           now={now}
@@ -130,11 +138,46 @@ export function DockedRuns({ chatId, work }: { chatId: string; work: DockedWork 
       ))}
     </ul>
   )
+  if (rest.length === 0) return strips
+
+  const summary = dockSummary(ordered.map((r) => r.state))
+  const Icon = icons[first.state.icon]
+
+  return (
+    <Collapsible open={work.listOpen} onOpenChange={work.setListOpen}>
+      {/* A row that opens, as a strip is, rather than a Button (docs/conventions.md). */}
+      <CollapsibleTrigger
+        render={
+          <button
+            type="button"
+            aria-label={summary.join(", ")}
+            className="chat-plain-surface flex w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-muted/30 px-3 py-2 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring max-sm:min-h-11"
+          />
+        }
+      >
+        <Icon aria-hidden className={cn("size-4 shrink-0", tones[first.state.tone])} />
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
+          {summary.join(" · ")}
+        </span>
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            work.listOpen && "rotate-90",
+          )}
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="pt-1.5">{strips}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 function DockedRun({
   id,
   run,
+  state,
   asking,
   runtimes,
   now,
@@ -143,13 +186,13 @@ function DockedRun({
 }: {
   id: string
   run: RunDetail
+  state: DockState
   asking: ReadonlySet<string>
   runtimes: Map<string, string>
   now: number
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const state = runState(run, asking)
   const Icon = icons[state.icon]
   const objective = firstLine(run.objective, 120)
   const review = run.review_stall
@@ -164,7 +207,7 @@ function DockedRun({
     <li
       id={id}
       aria-label={`Run ${objective}`}
-      className="rounded-md border border-border bg-muted/30"
+      className="chat-plain-surface rounded-md border border-border bg-muted/30"
     >
       <Collapsible open={open} onOpenChange={onOpenChange}>
         {/* The strip is a row that opens, Orca's trigger, kept as its own design rather than a Button

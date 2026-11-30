@@ -4,8 +4,10 @@ import type { ChatMessage, Question, RunDetail, TaskDetail } from "@/api/generat
 
 import {
   askingTasks,
+  attentionFirst,
   canStop,
   docked,
+  dockSummary,
   liveLine,
   newestActivity,
   progress,
@@ -164,6 +166,65 @@ describe("the Runs a chat docks", () => {
     const shown = docked([open, finished, other], "cht_1", ["r2", "r3"])
     expect(shown.runs.map((r) => r.id)).toEqual(["r1", "r2"])
     expect([...shown.foreign]).toEqual(["r3"])
+  })
+})
+
+describe("the row that folds the docked Runs", () => {
+  const summary = (runs: RunDetail[], asking: string[] = []) =>
+    dockSummary(attentionFirst(runs, new Set(asking)).map((r) => r.state))
+
+  // Scenario: the owner glances at the closed list (issue #1408). The row counts the Runs, then those that need
+  // him, an open question or a review waiting for him, and those that failed, after Orca's worker dock summary.
+  test("counts the Runs that need the owner and those that failed", () => {
+    const asking = run("r1", [task("a", "running")])
+    const review = run("r2", [task("b", "succeeded")], {
+      review_stall: {
+        task_id: "b",
+        pull_request: "https://github.com/owner/repo/pull/1",
+        verdict: "incorrect",
+        merge_state: "BLOCKED",
+        mergeable: "MERGEABLE",
+        checks: "PASSING",
+        waiting_for_owner: true,
+      },
+    })
+    const failed = run("r3", [task("c", "failed")])
+    const working = run("r4", [task("d", "running")])
+
+    expect(summary([asking, review, working], ["a"])).toEqual(["3 Runs", "2 need you"])
+    expect(summary([failed, working])).toEqual(["2 Runs", "1 failed"])
+    expect(summary([asking, failed, working], ["a"])).toEqual(["3 Runs", "1 needs you", "1 failed"])
+  })
+
+  // Scenario: nothing needs the owner. The row says how many run only when some but not all do.
+  test("says how many run only when nothing needs the owner and some do not run", () => {
+    const working = run("r1", [task("a", "running")])
+    const queued = run("r2", [task("b", "ready")])
+
+    expect(summary([working, queued, run("r3", [])])).toEqual(["3 Runs", "1 running"])
+    expect(summary([working, run("r2", [task("b", "running")])])).toEqual(["2 Runs"])
+    expect(summary([queued, run("r3", [])])).toEqual(["2 Runs"])
+  })
+
+  // Scenario: the list opens. Runs that need the owner or failed come first, after Orca's attention-first rule;
+  // the others keep their order.
+  test("puts the Runs that need the owner or failed first, the others in their order", () => {
+    const runs = [
+      run("r1", [task("a", "running")]),
+      run("r2", [task("b", "failed")]),
+      run("r3", [task("c", "ready")]),
+      run("r4", [task("d", "running")]),
+      run("r5", [task("e", "succeeded")]),
+    ]
+
+    expect(attentionFirst(runs, new Set(["d"])).map((r) => r.run.id)).toEqual([
+      "r2",
+      "r4",
+      "r1",
+      "r3",
+      "r5",
+    ])
+    expect(attentionFirst(runs, new Set(["d"]))[0]?.state).toMatchObject({ tone: "failed" })
   })
 })
 

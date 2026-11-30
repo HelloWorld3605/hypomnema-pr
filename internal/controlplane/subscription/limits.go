@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // The limits of a subscription (issue #199, decisions 7 and 8): how much of
@@ -103,8 +105,9 @@ type limitsRefusedError struct {
 	status int
 	// wait is the Retry-After of a 429, zero when it named none.
 	wait time.Duration
-	// said is the vendor's own message, when its answer had one.
+	// said is the vendor's own message, when its answer had one, and code its code (ChatGPT's detail.code).
 	said string
+	code string
 }
 
 func (e *limitsRefusedError) Error() string {
@@ -121,12 +124,36 @@ func (e *limitsRefusedError) Error() string {
 		return fmt.Sprintf("the vendor refused the account's token for its limits (%d)%s; a token added by hand may "+
 			"lack what this call needs: log the account in with `accounts login` to see its limits", e.status, said)
 	default:
+		if e.code != "" {
+			return fmt.Sprintf("the vendor answered %d (%s) to the limits call", e.status, e.code)
+		}
+
 		return fmt.Sprintf("the vendor answered %d to the limits call", e.status)
 	}
 }
 
 func (e *limitsRefusedError) Is(target error) bool {
-	return target == ErrLimitsRefused && (e.status == http.StatusUnauthorized || e.status == http.StatusForbidden)
+	switch target {
+	case ErrLimitsRefused:
+		return e.status == http.StatusUnauthorized || e.status == http.StatusForbidden
+	case ErrWorkspaceDeactivated:
+		return e.code == codeDeactivatedWorkspace
+	default:
+		return false
+	}
+}
+
+// codeDeactivatedWorkspace is ChatGPT's code for a deactivated workspace, in detail.code (openai/codex#19756, read
+// by sub2api, backend/internal/service/ratelimit_service.go:557-563; issue #1414).
+const codeDeactivatedWorkspace = "deactivated_workspace"
+
+// reason is the vendor's code and message, as an account taken off keeps them.
+func (e *limitsRefusedError) reason() string {
+	if e.said == "" {
+		return e.code
+	}
+
+	return e.code + ": " + e.said
 }
 
 // limitsEntry is what the service keeps of an account's limits, in memory as
@@ -177,6 +204,12 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 	s.limitsMu.Lock()
 	entry := s.limits[id]
 	s.limitsMu.Unlock()
+
+	// An account of a deactivated workspace is not asked: its last reading is given with why it is old (issue
+	// #1414). Only CheckWorkspace asks, when the owner presses "Check again".
+	if a.OffCode == orchestration.OffWorkspaceDeactivated {
+		return entry.orElse(ErrWorkspaceDeactivated, now)
+	}
 
 	if entry.read && !fresh && now.Sub(entry.limits.ReadAt) < limitsKept {
 		return entry.limits, nil
@@ -231,6 +264,13 @@ func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, er
 		case refused.status == http.StatusUnauthorized || refused.status == http.StatusForbidden:
 			s.changeLimits(id, func(e *limitsEntry) { e.refused, e.refusedVersion = err, token.Version })
 			s.markPlan(ctx, a, refused.status)
+		case errors.Is(refused, ErrWorkspaceDeactivated):
+			// ChatGPT deactivated the account's workspace: its accounts are taken out of use together (issue #1414).
+			if off := s.TakeWorkspaceOff(ctx, a.Runtime, a.ID, refused.reason()); off != nil {
+				err = errors.Join(err, off)
+			}
+
+			reason = err
 		}
 
 		s.logLimitsFailed(ctx, id, err, reason)
@@ -459,16 +499,30 @@ func getLimits(ctx context.Context, client *http.Client, endpoint string, header
 		}
 
 		// The vendor's message, as Orca reads it (claude-oauth-usage-error.ts,
-		// describeOAuthUsageError); cut short, since it is shown.
+		// describeOAuthUsageError); cut short, since it is shown. ChatGPT gives its code and message under detail,
+		// as for a deactivated workspace (openai/codex#19756; issue #1414): only those are kept, never the body.
 		var answer struct {
 			Error struct {
 				Message string `json:"message"`
 			} `json:"error"`
+			Detail json.RawMessage `json:"detail"`
 		}
 
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if json.Unmarshal(raw, &answer) == nil {
 			refused.said = clip(strings.TrimSpace(answer.Error.Message))
+
+			var detail struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+
+			if json.Unmarshal(answer.Detail, &detail) == nil {
+				refused.code = clip(strings.TrimSpace(detail.Code))
+				if refused.said == "" {
+					refused.said = clip(strings.TrimSpace(detail.Message))
+				}
+			}
 		}
 
 		return nil, refused
@@ -720,4 +774,48 @@ func resetTime(raw json.RawMessage) time.Time {
 	}
 
 	return at.UTC()
+}
+
+// CheckWorkspace reads an account's limits once, now, when the owner presses "Check again" on an account of a
+// deactivated workspace (issue #1414), and shows him the answer: a reading means ChatGPT answers for the workspace
+// again, ErrWorkspaceDeactivated that it still refuses it. It turns nothing on and takes nothing off: whether the
+// accounts serve again is the owner's choice (EnableAccount), since the workspace may come back on terms that rule
+// out its earlier use (inferred, the issue's row 4). A reading is kept as any other.
+func (s *Service) CheckWorkspace(ctx context.Context, id string) (Limits, error) {
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return Limits{}, err
+	}
+
+	reader, ok := s.vendors[a.Runtime].(LimitReader)
+	if !ok {
+		return Limits{}, fmt.Errorf("%w: %s", ErrNoLimits, a.Runtime)
+	}
+
+	token, err := s.usableToken(ctx, a)
+	if err != nil {
+		return Limits{}, err
+	}
+
+	now := s.clock.Now()
+
+	windows, err := reader.Limits(ctx, token)
+	if err != nil {
+		s.limitsMu.Lock()
+		entry := s.limits[id]
+		s.limitsMu.Unlock()
+
+		if errors.Is(err, ErrWorkspaceDeactivated) {
+			err = ErrWorkspaceDeactivated
+		}
+
+		return entry.orElse(err, now)
+	}
+
+	limits := Limits{Windows: windows, ReadAt: now}
+	s.changeLimits(id, func(e *limitsEntry) {
+		e.limits, e.read, e.restUntil, e.refused, e.failedAs = limits, true, time.Time{}, nil, ""
+	})
+
+	return limits, nil
 }

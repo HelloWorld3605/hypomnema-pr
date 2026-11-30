@@ -58,6 +58,8 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
+var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
 ) (modelgateway.AccountToken, error) {
@@ -160,6 +162,12 @@ func (g gatewayAccounts) CoolDown(
 	ctx context.Context, runtime, accountID string, until time.Time, code modelgateway.CoolingCode, reason string,
 ) error {
 	return g.subs.CoolDown(ctx, runtime, accountID, until, string(code), reason)
+}
+
+// TakeWorkspaceOff takes an account and every account of its workspace out of use after the vendor said the workspace
+// was deactivated (issue #1414).
+func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
+	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
 }
 
 // NeedsVerification marks an account Google wants verified (issue #822).
@@ -292,6 +300,7 @@ func gatewayProviderList(svc *orchestration.Service) func(ctx context.Context) (
 		for _, p := range ps {
 			out = append(out, modelgateway.ProviderInfo{
 				Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+				Hidden: p.HiddenModels,
 			})
 		}
 
@@ -313,7 +322,7 @@ func gatewayProviders(svc *orchestration.Service) modelgateway.Providers {
 
 		return modelgateway.ProviderInfo{
 			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
-			Admits: func(model string) bool { return !p.BelowFloor(model) },
+			Hidden: p.HiddenModels, Admits: func(model string) bool { return !p.BelowFloor(model) },
 		}, nil
 	}
 }

@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/pressly/goose/v3"
@@ -179,7 +180,7 @@ func TestMigrationRemovesClaudesShortNames(t *testing.T) {
 }
 
 // testClaudeShortNamesGoBack is TestMigrationRemovesClaudesShortNames' way back, a step of TestMigrationChain at 69:
-// the way back offers the seeded short names again, read as the test read them, through the store.
+// the way back offers the seeded short names again.
 func testClaudeShortNamesGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
 	ctx := t.Context()
 	seedClaudeShortNames(t, db)
@@ -188,13 +189,14 @@ func testClaudeShortNamesGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
 	_, err := p.DownTo(ctx, 69)
 	require.NoError(t, err)
 
-	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_1" })
-
-	claude, err := s.Profiles().GetProvider(ctx, "claude-subscription")
-	require.NoError(t, err)
-	assert.Subset(t, claude.Models, []string{"opus", "sonnet", "haiku", "fable"})
-	assert.Contains(t, claude.Source,
-		"models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, opus, sonnet, haiku]\n")
+	// Read by hand: the store reads tables later migrations make (hidden_models, issue #1401).
+	var names, source string
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT group_concat(name) FROM models WHERE provider = 'claude-subscription'`).Scan(&names))
+	assert.Subset(t, strings.Split(names, ","), []string{"opus", "sonnet", "haiku", "fable"})
+	require.NoError(t, db.QueryRowContext(ctx,
+		`SELECT source FROM providers WHERE name = 'claude-subscription'`).Scan(&source))
+	assert.Contains(t, source, "models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, opus, sonnet, haiku]\n")
 }
 
 // seedClaudeShortNames writes, at version 69, the gateway model opus, a model served from fable and a key that may

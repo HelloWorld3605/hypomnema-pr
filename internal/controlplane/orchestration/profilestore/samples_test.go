@@ -59,6 +59,9 @@ func TestTheReviewerSampleBlocksOnlyOnBugsSupportedUseReaches(t *testing.T) {
 		"Run the checks and tests that touch the diff, and each finding's repro":                         "pstack skills/interrogate/SKILL.md:19-23",
 		"blocked: you could not run it, never a pass":                                                    "orchestrate skills/orchestrate/prompts/verifier.md:38-61",
 		"Verify only that its cited code exists":                                                         "oh-my-opencode packages/senpi-task/src/agents/builtin/plan-reviewer.ts:120-151",
+		"its body's Verification section is part of every spec's bar":                                    "OpenClaw .github/pull_request_template.md:54-62",
+		"report a P1 `evidence missing: <what>`":                                                         "pstack skills/poteto-mode/playbooks/bug-fix.md:10-15",
+		"typecheck-only, which never backs `correct` for a change of behavior":                           "t3code CONTRIBUTING.md:89, omp CONTRIBUTING.md:74",
 	} {
 		assert.Equal(t, 1, strings.Count(sample.Instructions, rule), rule)
 		assert.Contains(t, raw, from, rule)

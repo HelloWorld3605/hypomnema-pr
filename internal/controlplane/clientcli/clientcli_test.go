@@ -59,7 +59,7 @@ func newWorld(t *testing.T) *world {
 func newWorldWith(t *testing.T, coord clientapi.Coordinator, with ...func(*clientapi.Server)) *world {
 	t.Helper()
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -483,7 +483,7 @@ type keptTokens struct {
 	got map[string]string
 }
 
-func (k *keptTokens) Connect(ctx context.Context, host, label, token string) error {
+func (k *keptTokens) Connect(ctx context.Context, host, label, token string, chats *bool) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
@@ -493,7 +493,7 @@ func (k *keptTokens) Connect(ctx context.Context, host, label, token string) err
 
 	k.got[host+":"+label] = token
 
-	_, err := k.svc.SetConnection(ctx, host, label, "", "kept")
+	_, err := k.svc.SetConnection(ctx, host, label, "", "kept", chats)
 
 	return err
 }
@@ -546,10 +546,26 @@ func TestSeveralAccountsOfAHostFromTheCLI(t *testing.T) {
 	out, err = w.cmdIn(t, "ghp_personal\n", "integrations", "connect", "https://github.com/", "--label", "personal",
 		"--token-file", "-")
 	require.NoError(t, err)
-	assert.Equal(t, "github.com:personal is connected\n", out)
+	assert.Equal(t, "github.com:personal is connected\n"+
+		"off for chats; turn it on with `hypomnema integrations chats github.com:personal on`\n", out)
 
-	_, err = w.cmdIn(t, "ghp_work\n", "integrations", "connect", "github.com", "--label", "work", "--token-file", "-")
+	out, err = w.cmdIn(t, "ghp_work\n", "integrations", "connect", "github.com", "--label", "work", "--token-file", "-",
+		"--chats", "on")
 	require.NoError(t, err)
+	assert.Contains(t, out, "\non for chats: ")
+
+	work, err := w.svc.ConnectionOf(t.Context(), "github.com", "work")
+	require.NoError(t, err)
+	assert.True(t, work.Chats, "the choice is saved with the token (issue #1412)")
+
+	out, err = w.cmdIn(t, "ghp_work2\n", "integrations", "connect", "github.com", "--label", "work", "--token-file",
+		"-")
+	require.NoError(t, err)
+	assert.Contains(t, out, "its switch for chats is as it was")
+
+	work, err = w.svc.ConnectionOf(t.Context(), "github.com", "work")
+	require.NoError(t, err)
+	assert.True(t, work.Chats, "connected again with no choice, it keeps its own")
 
 	_, err = w.cmdIn(t, "ghp_x\n", "integrations", "connect", "github.com", "--label", "My Work", "--token-file", "-")
 	require.Error(t, err, "a label is lower-case letters, digits and dashes")
@@ -644,7 +660,8 @@ func TestAHostsDefaultConnectionFromTheCLI(t *testing.T) {
 
 	out, err := w.cmd(t, "integrations", "connect", "gitlab.company.example", "--token-file", file)
 	require.NoError(t, err)
-	assert.Equal(t, "gitlab.company.example:default is connected\n", out)
+	assert.Equal(t, "gitlab.company.example:default is connected\n"+
+		"off for chats; turn it on with `hypomnema integrations chats gitlab.company.example:default on`\n", out)
 
 	out, err = w.cmdIn(t, "ghp_from_stdin\n", "integrations", "connect", "github.com", "--token-file", "-")
 	require.NoError(t, err)
@@ -1726,6 +1743,17 @@ type signIns struct {
 	userApp string
 	// access is what a check finds the account can do (issue #567).
 	access orchestration.ConnectionAccess
+	// chats is the choice of "Use in chats" the last sign-in was begun with (issue #1412).
+	chats *bool
+}
+
+// chatsOf is a new Connection's "Use in chats", as the control plane decides it: the owner's choice, else start.
+func chatsOf(chosen *bool, start bool) bool {
+	if chosen != nil {
+		return *chosen
+	}
+
+	return start
 }
 
 func (s *signIns) List(context.Context) ([]integration.Integration, error) {
@@ -1760,7 +1788,9 @@ func (s *signIns) Connect(_ context.Context, id, label string, app integration.A
 	}
 
 	s.appSecret = app.Secret
-	c := integration.Connection{Integration: id, Label: label, Account: "Hypomnema", AppID: app.ID}
+	c := integration.Connection{
+		Integration: id, Label: label, Account: "Hypomnema", AppID: app.ID, Chats: chatsOf(app.Chats, false),
+	}
 	s.apps = append(s.apps, c)
 
 	return c, nil
@@ -1774,11 +1804,12 @@ func (s *signIns) ConnectRole(context.Context, string, string, integration.Role)
 	return integration.Connection{}, integration.ErrInvalid
 }
 
-func (s *signIns) Begin(_ context.Context, _, label string, services []string) (integration.SignIn, error) {
+func (s *signIns) Begin(_ context.Context, _, label string, services []string, chats *bool,
+) (integration.SignIn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.state, s.label, s.asked = "state-1", label, services
+	s.state, s.label, s.asked, s.chats = "state-1", label, services, chats
 
 	return integration.SignIn{
 		ID: "signin-1", URL: "https://accounts.example/auth?state=state-1", ExpiresIn: 30 * time.Minute,
@@ -1786,7 +1817,7 @@ func (s *signIns) Begin(_ context.Context, _, label string, services []string) (
 }
 
 // BeginAsUser starts the owner's sign-in through an app, by a code to enter.
-func (s *signIns) BeginAsUser(_ context.Context, id, label, app string) (integration.SignIn, error) {
+func (s *signIns) BeginAsUser(_ context.Context, id, label, app string, chats *bool) (integration.SignIn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1796,7 +1827,7 @@ func (s *signIns) BeginAsUser(_ context.Context, id, label, app string) (integra
 		return integration.SignIn{}, integration.ErrInvalid
 	}
 
-	s.label, s.userApp = label, app
+	s.label, s.userApp, s.chats = label, app, chats
 
 	return integration.SignIn{
 		ID: "signin-device", URL: "https://accounts.example/device?code=WXYZ-1234", UserCode: "WXYZ-1234",
@@ -1808,7 +1839,7 @@ func (s *signIns) Code(context.Context, string, string) (integration.SignIn, err
 	return integration.SignIn{}, integration.ErrNotFound
 }
 
-func (s *signIns) LinkByPhone(context.Context, string, string) (integration.SignIn, error) {
+func (s *signIns) LinkByPhone(context.Context, string, string, *bool) (integration.SignIn, error) {
 	return integration.SignIn{}, integration.ErrInvalid
 }
 
@@ -1824,7 +1855,7 @@ func (s *signIns) Complete(_ context.Context, _, id, pasted string) (integration
 	if id == "signin-device" && pasted == "" && s.userApp != "" {
 		c := integration.Connection{
 			Integration: integration.LarkID, Label: s.label, Account: "The Owner", AppID: "cli_a1b2",
-			AppLabel: s.userApp,
+			AppLabel: s.userApp, Chats: chatsOf(s.chats, true),
 		}
 		s.apps = append(s.apps, c)
 
@@ -1842,6 +1873,7 @@ func (s *signIns) Complete(_ context.Context, _, id, pasted string) (integration
 
 	c := integration.Connection{
 		Integration: integration.GoogleID, Label: s.label, Account: "owner@example.com", Grants: grants,
+		Chats: chatsOf(s.chats, false),
 	}
 	s.connections = append(s.connections, c)
 
@@ -1969,7 +2001,8 @@ func TestConnectingALarkAppFromTheCLI(t *testing.T) {
 	out, err = w.cmdIn(t, `{"app_id":"cli_a1b2","app_secret":"never-printed"}`, "integrations", "connect", "lark",
 		"-label", "work", "-app-file", "-")
 	require.NoError(t, err)
-	assert.Equal(t, "lark:work is connected as the app Hypomnema (cli_a1b2)\n", out)
+	assert.Equal(t, "lark:work is connected as the app Hypomnema (cli_a1b2)\n"+
+		"off for chats; turn it on with `hypomnema integrations chats lark:work on`\n", out)
 	assert.Equal(t, "never-printed", services.appSecret)
 
 	out, err = w.cmd(t, "integrations", "list")
@@ -2011,6 +2044,15 @@ func TestSigningInToLarkAsTheOwnerFromTheCLI(t *testing.T) {
 	assert.Contains(t, out, "enter the code WXYZ-1234")
 	assert.Contains(t, out, "https://accounts.example/device?code=WXYZ-1234")
 	assert.Contains(t, out, "lark:me is connected as you, The Owner, through the app work.")
+	assert.Contains(t, out, "\non for chats: ", "the owner's own account starts on (issue #1412)")
+	assert.Nil(t, services.chats, "no --chats: the control plane decides")
+
+	out, err = w.cmd(t, "integrations", "connect", "lark", "--label", "me", "--app", "work", "--as-user",
+		"--chats", "off")
+	require.NoError(t, err)
+	assert.Contains(t, out, "off for chats; turn it on with `hypomnema integrations chats lark:me on`")
+	require.NotNil(t, services.chats)
+	assert.False(t, *services.chats, "the choice goes with the sign-in")
 
 	out, err = w.cmd(t, "integrations", "connect", "lark", "--label", "me", "--app", "work", "--as-user", "--json")
 	require.NoError(t, err)
@@ -2159,7 +2201,7 @@ func TestTheOwnerSetsActionsAndAnswersApprovals(t *testing.T) {
 
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "google", Label: "work", Account: "owner@example.com", Secret: "conn-google-work",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	chat, err := w.svc.CreateChat(ctx, "", "Reply to the invoice")

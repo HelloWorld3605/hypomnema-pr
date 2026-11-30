@@ -22,6 +22,7 @@ const gatewayModel = (name: string, reasoning: boolean, efforts: string[] = []):
   ({
     name,
     targets: [],
+    hidden: false,
     updated_at: new Date().toISOString(),
     attributes: {
       context_window: { source: "unknown" },
@@ -41,10 +42,15 @@ const gateway = [
 ]
 
 const models: Model[] = [
-  { provider: "gateway", name: "gpt-sol", kind: "model_gateway" },
-  { provider: "gateway", name: "gpt-luna", kind: "model_gateway" },
-  { provider: "gateway", name: "plain-mini", kind: "model_gateway" },
-  { provider: "claude-subscription", name: "claude-opus-5-5", kind: "claude_subscription" },
+  { provider: "gateway", name: "gpt-sol", kind: "model_gateway", hidden: false },
+  { provider: "gateway", name: "gpt-luna", kind: "model_gateway", hidden: false },
+  { provider: "gateway", name: "plain-mini", kind: "model_gateway", hidden: false },
+  {
+    provider: "claude-subscription",
+    name: "claude-opus-5-5",
+    kind: "claude_subscription",
+    hidden: false,
+  },
 ]
 
 describe("a chat's model and effort (issue #369)", () => {

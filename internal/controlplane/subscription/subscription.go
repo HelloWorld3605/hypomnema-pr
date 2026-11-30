@@ -172,12 +172,17 @@ type Accounts interface {
 	) (time.Time, error)
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
+	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
 	RecordAccountRefresh(ctx context.Context, id string, r orchestration.AccountRefresh) error
 	RemoveAccountLogin(ctx context.Context, id string) error
 	MarkAccountVerification(
 		ctx context.Context, id string, version int, url, message string, wait time.Duration,
 	) (orchestration.AccountVerification, error)
 	ClearAccountVerification(ctx context.Context, id string, version int) (bool, error)
+	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
+	EndUsageCooldown(
+		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,
+	) (orchestration.EndedCooldown, error)
 }
 
 // State says whether an account's tokens can be used.
@@ -1082,6 +1087,28 @@ func (s *Service) Quota(ctx context.Context, id string) (map[string]float64, err
 // CoolDown keeps an account out of use until a time, with why (code) and the provider's own words (reason).
 func (s *Service) CoolDown(ctx context.Context, runtime, accountID string, until time.Time, code, reason string) error {
 	return s.accounts.CoolAccount(ctx, runtime, accountID, until, code, reason)
+}
+
+// ErrWorkspaceDeactivated says ChatGPT refused the account because its workspace was deactivated (issue #1414): the
+// account and the others of its workspace are out of use until the owner turns them on again.
+var ErrWorkspaceDeactivated = errors.New("the account's workspace was deactivated by OpenAI")
+
+// TakeWorkspaceOff takes an account and every account of its workspace out of use, after the vendor said the
+// workspace was deactivated (issue #1414), and tells the owner once for each deactivation (orchestration). reason
+// is the vendor's code and message; only the code and the accounts are logged.
+func (s *Service) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
+	off, err := s.accounts.TakeWorkspaceOff(ctx, runtime, accountID, reason)
+	if err != nil {
+		return err
+	}
+
+	if len(off.Taken) > 0 {
+		s.logger.WarnContext(ctx, "a deactivated workspace's accounts are out of use",
+			slog.String("event", "subscription.workspace_off"), slog.String("account_id", accountID),
+			slog.Any("taken", off.Taken), slog.String("notice", off.Notice))
+	}
+
+	return nil
 }
 
 // verificationCode is why an account Google wants verified rests: Google refuses the account until it is (403

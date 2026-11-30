@@ -61,7 +61,8 @@ const (
 // Store is what the service needs of the store of Connections
 // (orchestration.Service).
 type Store interface {
-	SaveServiceConnection(ctx context.Context, c orchestration.Connection) (orchestration.Connection, error)
+	SaveServiceConnection(ctx context.Context, c orchestration.Connection, chats *bool) (orchestration.Connection,
+		error)
 	ConnectionOf(ctx context.Context, integration, label string) (orchestration.Connection, error)
 	ConnectionsOf(ctx context.Context, integration string) ([]orchestration.Connection, error)
 	RemoveConnection(ctx context.Context, integration, label string) (orchestration.Connection, error)
@@ -117,6 +118,9 @@ type signIn struct {
 	state    string
 	verifier string
 	started  time.Time
+	// chats is the owner's choice of "Use in chats" made as he started it (issue #1412), kept with the sign-in
+	// until it ends, so that two sign-ins of one label each keep their own; nil when he made none.
+	chats *bool
 	// device is set for a person's sign-in through an app, by device code (larkuser.go); the fields above
 	// that are not the definition, the label and the start are then unused.
 	device *deviceSignIn
@@ -376,8 +380,11 @@ func (s *Service) oauthClient(ctx context.Context, d Definition) (oauthClient, e
 }
 
 // Begin starts a sign-in for a Connection under a label, asking for the given
-// services. A label that exists is signed in again and takes the new grants.
-func (s *Service) Begin(ctx context.Context, integration, label string, services []string) (SignIn, error) {
+// services. A label that exists is signed in again and takes the new grants. chats is the owner's choice of "Use in
+// chats" (issue #1412), saved with the Connection once the sign-in completes; nil keeps a label's own, and a new
+// label starts as its kind does.
+func (s *Service) Begin(ctx context.Context, integration, label string, services []string, chats *bool,
+) (SignIn, error) {
 	d, err := s.definition(integration)
 	if err != nil {
 		return SignIn{}, err
@@ -393,7 +400,7 @@ func (s *Service) Begin(ctx context.Context, integration, label string, services
 	}
 
 	if d.IsDevice() {
-		return s.beginLink(ctx, d, label)
+		return s.beginLink(ctx, d, label, chats)
 	}
 
 	if !orchestration.ValidConnectionLabel(label) {
@@ -416,7 +423,7 @@ func (s *Service) Begin(ctx context.Context, integration, label string, services
 	challenge := sha256.Sum256([]byte(verifier))
 	pending := &signIn{
 		def: d, label: label, asked: asked, state: hex.EncodeToString(randomBytes(16)), verifier: verifier,
-		started: s.clock.Now(),
+		started: s.clock.Now(), chats: chats,
 	}
 
 	query := url.Values{
@@ -518,11 +525,11 @@ func (s *Service) Complete(ctx context.Context, integration, id, pasted string) 
 		AccessTokenExpiresAt: s.expiry(tokens),
 	}
 
-	return s.save(ctx, d, pending.label, account, grants, login)
+	return s.save(ctx, d, pending.label, account, grants, login, pending.chats)
 }
 
 func (s *Service) save(
-	ctx context.Context, d Definition, label, account string, grants []Grant, login vault.Refreshed,
+	ctx context.Context, d Definition, label, account string, grants []Grant, login vault.Refreshed, chats *bool,
 ) (Connection, error) {
 	name := connectionSecretName(d.ID, label)
 
@@ -550,7 +557,7 @@ func (s *Service) save(
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: account, Secret: name, Services: services,
-	})
+	}, chats)
 	if err != nil {
 		return Connection{}, err
 	}

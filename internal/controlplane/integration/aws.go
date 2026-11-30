@@ -58,6 +58,9 @@ type Role struct {
 	// the key as it is kept.
 	AccessKeyID     string
 	SecretAccessKey string
+	// Chats is the owner's choice of "Use in chats" while connecting (issue #1412); nil keeps a label's own, and a
+	// new label starts as its kind does.
+	Chats *bool
 }
 
 // awsRole is the session of one role kept in memory, with the key it was
@@ -163,7 +166,7 @@ func (s *Service) ConnectRole(ctx context.Context, integration, label string, r 
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: match[2], Secret: secret, Address: arn,
-	})
+	}, r.Chats)
 	if err != nil {
 		return Connection{}, err
 	}

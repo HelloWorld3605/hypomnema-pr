@@ -78,7 +78,7 @@ func TestAnAgentUsesAnAWSRoleWithoutHoldingItsSession(t *testing.T) {
 	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "aws", Label: "main-read", Account: "123456789012", Secret: "integration-aws-main",
 		Address: "arn:aws:iam::123456789012:role/hypomnema/hypomnema-read",
-	})
+	}, nil)
 	require.NoError(t, err)
 	_, err = w.svc.SetConnectionChats(ctx, "aws", "main-read", true)
 	require.NoError(t, err)

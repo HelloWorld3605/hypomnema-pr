@@ -14,7 +14,10 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
-func TestFinishIsRetriedAfterDisconnect(t *testing.T) {
+// Scenario: review round 1 of PR #1467. A final report waits in the outbox, unsent, until the control plane
+// has acknowledged its Dispatch's start: not while the start is unsent, nor after a transient error, nor
+// across a reconnect (Omnara's report_outbox.go blocks a process's later reports behind an unsettled one).
+func TestAFinishWaitsForItsStartToBeAcknowledged(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -30,26 +33,50 @@ func TestFinishIsRetriedAfterDisconnect(t *testing.T) {
 	require.NoError(t, db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1}))
 	require.NoError(t, db.Done(ctx, accept.ReportID))
 
+	out, err := d.openOut(ctx)
+	require.NoError(t, err)
+	worker := d.worker(offer.DispatchID)
+	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1"))
 	finished := nodeproto.Finished{Summary: "finished after Bash", Exit: nodeproto.Exit{Kind: "exited"}}
-	require.NoError(t, d.worker(offer.DispatchID).Finished(ctx, finished))
+	require.NoError(t, worker.Finished(ctx, finished))
 
-	out := make(chan nodeproto.Message, 2)
-	d.setOut(out)
-	require.NoError(t, d.replay(ctx))
-	require.NoError(t, d.replay(ctx))
-	require.Len(t, out, 2)
-	first := <-out
-	assert.Equal(t, first, <-out)
-	assert.Equal(t, nodeproto.TypeReport, first.Type)
+	kinds := func() []string {
+		var got []string
+		for len(out) > 0 {
+			var r nodeproto.Report
+			require.NoError(t, json.Unmarshal((<-out).Payload, &r))
+			got = append(got, r.Kind)
+		}
+
+		return got
+	}
+	pending, err := db.Pending(ctx)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	started, final := pending[0], pending[1]
+	assert.Equal(t, []string{nodeproto.ReportStarted}, kinds(), "the finish waits for the start")
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: started.ReportID, Status: nodeproto.AckTransient}))
+	assert.Empty(t, kinds(), "a start the control plane could not apply yet still holds the finish")
+
+	d.closeOut()
+	out, err = d.openOut(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{nodeproto.ReportStarted}, kinds(), "a reconnect replays the start alone")
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: started.ReportID, Status: nodeproto.AckCommitted}))
+	require.Len(t, out, 1)
 	var report nodeproto.Report
-	require.NoError(t, json.Unmarshal(first.Payload, &report))
-	assert.Equal(t, nodeproto.ReportFinished, report.Kind)
-	assert.Equal(t, offer.DispatchID, report.DispatchID)
+	require.NoError(t, json.Unmarshal((<-out).Payload, &report))
+	assert.Equal(t, final.ReportID, report.ReportID)
 	var payload nodeproto.Finished
 	require.NoError(t, json.Unmarshal(report.Payload, &payload))
 	assert.Equal(t, finished, payload)
-	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: report.ReportID, Status: nodeproto.AckCommitted}))
-	require.NoError(t, d.replay(ctx))
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: final.ReportID, Status: nodeproto.AckCommitted}))
+	d.closeOut()
+	out, err = d.openOut(ctx)
+	require.NoError(t, err)
 	assert.Empty(t, out)
 }
 
@@ -88,9 +115,10 @@ func TestAQuestionIsFoldedForAControlPlaneThatKeepsOne(t *testing.T) {
 		d.questionParts = parts
 		d.mu.Unlock()
 
-		out := make(chan nodeproto.Message, 1)
-		d.setOut(out)
-		require.NoError(t, d.replay(ctx))
+		out, err := d.openOut(ctx)
+		require.NoError(t, err)
+		require.Len(t, out, 1)
+		defer d.closeOut()
 
 		var report nodeproto.Report
 		require.NoError(t, json.Unmarshal((<-out).Payload, &report))

@@ -79,7 +79,7 @@ func TestMigrationChain(t *testing.T) {
 		t.Parallel()
 
 		ctx := t.Context()
-		db, err := sqlite.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, Migrate)})
+		db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, Migrate)})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 

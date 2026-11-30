@@ -49,7 +49,7 @@ func TestTheBriefSeesWhatTheBotClosedForAPerson(t *testing.T) {
 
 	_, err := sw.svc.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: "zalo", Label: "main", Secret: "fixture",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	item, err := sw.svc.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Bot, ID: sw.bot.ID}, inboxstore.NewTodo{

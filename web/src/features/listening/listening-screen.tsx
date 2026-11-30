@@ -6,7 +6,6 @@ import {
   CalendarCheck,
   Clock,
   ExternalLink,
-  Inbox,
   Power,
   RotateCw,
   TrendingDown,
@@ -41,7 +40,6 @@ import {
   failureShown,
   groupInfo,
   groupOrder,
-  itemsLine,
   moved,
   needsYou,
   readLine,
@@ -67,7 +65,7 @@ function readLayout(): Layout {
 // and kept; and from the Web search and Muse pages for a row's switch, its order and its state badges. At the top,
 // last30days' doctor's four groups, counted (lib/doctor.py:97-117), each pressed to show only its sources, as the
 // Machines page's status filter. A card is a source: its backends in the order a search tries them, its last
-// success, its items this week and its last error with the one step that fixes it (harken's source_metrics,
+// success and its last error with the one step that fixes it (harken's source_metrics,
 // BettaFish's crawling tasks, last30days' prescriptions.py). A broken source wears postiz's "!" badge, and a press
 // anywhere on its card tests it again (launches.component.tsx, refreshNeeded: "Channel disconnected, click to
 // reconnect"). A source switched off says what it would add (last30days quality_nudge.py).
@@ -369,7 +367,6 @@ function Facts({ source }: { source: ListeningSource }) {
           ? `Last success ${since(source.last_success_at)}`
           : "No success yet"}
       </Fact>
-      <Fact icon={Inbox}>{itemsLine(source)}</Fact>
     </span>
   )
 }
@@ -494,7 +491,6 @@ function SourcesTable({ sources }: { sources: ListeningSource[] }) {
               "State",
               "Last read",
               "Last success",
-              "This week",
               "Backends",
               "Last error",
               "In use",
@@ -567,7 +563,6 @@ function SourceRow({ source }: { source: ListeningSource }) {
       <td className="px-3 py-2.5 text-xs whitespace-nowrap text-muted-foreground">
         {source.last_success_at ? since(source.last_success_at) : "—"}
       </td>
-      <td className="px-3 py-2.5 text-xs tabular-nums">{source.items_this_week}</td>
       <td className="px-3 py-2.5 text-xs">
         <ol className="flex flex-col gap-0.5">
           {source.backends.map((b, i) => (

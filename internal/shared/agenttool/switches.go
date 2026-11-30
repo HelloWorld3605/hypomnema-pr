@@ -246,8 +246,8 @@ var ToolFamilies = []ToolFamily{
 			"from its chat, its pull request, your comment with the file you made, a message you sent for it); his " +
 			"answer to an ask only with his own message, recorded for him " +
 			"(for_owner): in this chat, his " +
-			"comment on the item, or the one he sent in the item's Zalo, WhatsApp or Lark chat after it was made " +
-			"(zalo_sent, whatsapp_sent, lark_sent). Edit and close only your own items. An item given to you wakes " +
+			"comment on the item, or the one he sent in the item's Zalo, WhatsApp, Telegram or Lark chat after it " +
+			"was made (zalo_sent, whatsapp_sent, telegram_sent, lark_sent). Edit and close only your own items. An item given to you wakes " +
 			"you in its own chat: post your progress there with inbox_comment (started, the Run, the pull request, " +
 			"done), and the owner's comments reach you there. A send you make while working on an " +
 			"item names it (todo, or HYPOMNEMA_TODO=<id> before the command) and waits for his approval in " +

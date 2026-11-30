@@ -10,6 +10,7 @@ import {
   detailActions,
   doneWhenOf,
   dueOf,
+  filterSources,
   firstWaiting,
   fold,
   foldedByDefault,
@@ -584,4 +585,36 @@ test("a GitHub call is from GitHub and opens its comment", () => {
   expect(sourceTarget(call, () => undefined)).toEqual({
     href: "https://github.com/kl3inIT/hypomnema/pull/1269#issuecomment-9",
   })
+})
+
+// Scenario: issue #1410. An item the secretary read in the owner's Telegram is from Telegram, with its own mark: it
+// names its chat and the person as a WhatsApp item does, "You" for his own message, never the account's label alone,
+// and the source filter offers Telegram.
+test("a Telegram item names its chat and person, and is filtered by Telegram", () => {
+  const [mira] = rowsOf(
+    {
+      todos: [
+        todo("t", {
+          source: {
+            kind: "telegram",
+            id: "user:5550001",
+            account: "main",
+            quote: "Can you send me the venue list?",
+            ref: { kind: "telegram_message", ref: "42" },
+          },
+          created_by: { kind: "bot", id: "thu-ky" },
+        }),
+      ],
+    },
+    now,
+  )
+
+  expect(sourceOf(mira!)).toBe("telegram")
+  expect(placeOf(mira!, { chat: "Mira Okafor" })).toBe("Mira Okafor")
+  expect(fromText(mira!, { chat: "Mira Okafor" })).toBe("Telegram · Mira Okafor")
+  expect(askerOf(mira!, { chat: "Events crew", sender: "Mira Okafor" })).toBe("Mira Okafor")
+  expect(askerOf(mira!, { chat: "Mira Okafor", fromMe: true })).toBe("You")
+  expect(filterSources).toContain("telegram")
+  expect(matches(mira!, { ...noFilter, sources: ["telegram"] }, "")).toBe(true)
+  expect(matches(mira!, { ...noFilter, sources: ["whatsapp"] }, "")).toBe(false)
 })

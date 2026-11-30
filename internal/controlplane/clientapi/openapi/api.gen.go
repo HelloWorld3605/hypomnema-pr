@@ -21,6 +21,21 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AccountOffCode.
+const (
+	AccountOffCodeWorkspaceDeactivated AccountOffCode = "workspace_deactivated"
+)
+
+// Valid indicates whether the value is a known member of the AccountOffCode enum.
+func (e AccountOffCode) Valid() bool {
+	switch e {
+	case AccountOffCodeWorkspaceDeactivated:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AccountSignIn.
 const (
 	AccountSignInActive        AccountSignIn = "active"
@@ -62,12 +77,13 @@ func (e AccountStatus) Valid() bool {
 
 // Defines values for AccountLimitsUnavailable.
 const (
-	AccountLimitsUnavailableFailed       AccountLimitsUnavailable = "failed"
-	AccountLimitsUnavailableNotGiven     AccountLimitsUnavailable = "not_given"
-	AccountLimitsUnavailableRefused      AccountLimitsUnavailable = "refused"
-	AccountLimitsUnavailableResting      AccountLimitsUnavailable = "resting"
-	AccountLimitsUnavailableSignIn       AccountLimitsUnavailable = "sign_in"
-	AccountLimitsUnavailableVerification AccountLimitsUnavailable = "verification"
+	AccountLimitsUnavailableFailed               AccountLimitsUnavailable = "failed"
+	AccountLimitsUnavailableNotGiven             AccountLimitsUnavailable = "not_given"
+	AccountLimitsUnavailableRefused              AccountLimitsUnavailable = "refused"
+	AccountLimitsUnavailableResting              AccountLimitsUnavailable = "resting"
+	AccountLimitsUnavailableSignIn               AccountLimitsUnavailable = "sign_in"
+	AccountLimitsUnavailableVerification         AccountLimitsUnavailable = "verification"
+	AccountLimitsUnavailableWorkspaceDeactivated AccountLimitsUnavailable = "workspace_deactivated"
 )
 
 // Valid indicates whether the value is a known member of the AccountLimitsUnavailable enum.
@@ -84,6 +100,8 @@ func (e AccountLimitsUnavailable) Valid() bool {
 	case AccountLimitsUnavailableSignIn:
 		return true
 	case AccountLimitsUnavailableVerification:
+		return true
+	case AccountLimitsUnavailableWorkspaceDeactivated:
 		return true
 	default:
 		return false
@@ -2506,6 +2524,8 @@ const (
 	TodoLinkKindMeetingLine     TodoLinkKind = "meeting_line"
 	TodoLinkKindPullRequest     TodoLinkKind = "pull_request"
 	TodoLinkKindRun             TodoLinkKind = "run"
+	TodoLinkKindTelegramMessage TodoLinkKind = "telegram_message"
+	TodoLinkKindTelegramSent    TodoLinkKind = "telegram_sent"
 	TodoLinkKindUrl             TodoLinkKind = "url"
 	TodoLinkKindWhatsappMessage TodoLinkKind = "whatsapp_message"
 	TodoLinkKindWhatsappSent    TodoLinkKind = "whatsapp_sent"
@@ -2532,6 +2552,10 @@ func (e TodoLinkKind) Valid() bool {
 		return true
 	case TodoLinkKindRun:
 		return true
+	case TodoLinkKindTelegramMessage:
+		return true
+	case TodoLinkKindTelegramSent:
+		return true
 	case TodoLinkKindUrl:
 		return true
 	case TodoLinkKindWhatsappMessage:
@@ -2549,6 +2573,7 @@ func (e TodoLinkKind) Valid() bool {
 
 // Defines values for TodoSourceKind.
 const (
+	TodoSourceKindAccount  TodoSourceKind = "account"
 	TodoSourceKindChat     TodoSourceKind = "chat"
 	TodoSourceKindGithub   TodoSourceKind = "github"
 	TodoSourceKindGmail    TodoSourceKind = "gmail"
@@ -2556,6 +2581,7 @@ const (
 	TodoSourceKindMeeting  TodoSourceKind = "meeting"
 	TodoSourceKindOwner    TodoSourceKind = "owner"
 	TodoSourceKindRoutine  TodoSourceKind = "routine"
+	TodoSourceKindTelegram TodoSourceKind = "telegram"
 	TodoSourceKindWhatsapp TodoSourceKind = "whatsapp"
 	TodoSourceKindZalo     TodoSourceKind = "zalo"
 )
@@ -2563,6 +2589,8 @@ const (
 // Valid indicates whether the value is a known member of the TodoSourceKind enum.
 func (e TodoSourceKind) Valid() bool {
 	switch e {
+	case TodoSourceKindAccount:
+		return true
 	case TodoSourceKindChat:
 		return true
 	case TodoSourceKindGithub:
@@ -2576,6 +2604,8 @@ func (e TodoSourceKind) Valid() bool {
 	case TodoSourceKindOwner:
 		return true
 	case TodoSourceKindRoutine:
+		return true
+	case TodoSourceKindTelegram:
 		return true
 	case TodoSourceKindWhatsapp:
 		return true
@@ -3338,9 +3368,18 @@ type Account struct {
 	Email         *string    `json:"email,omitempty"`
 	Id            string     `json:"id"`
 	Label         string     `json:"label"`
-	Plan          *string    `json:"plan,omitempty"`
-	Position      int        `json:"position"`
-	Runtime       string     `json:"runtime"`
+
+	// OffAt When it was taken out of use, with off_code.
+	OffAt *time.Time `json:"off_at,omitempty"`
+
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+	OffCode *AccountOffCode `json:"off_code,omitempty"`
+
+	// OffReason The provider's code and short message for it, without secrets, with off_code.
+	OffReason *string `json:"off_reason,omitempty"`
+	Plan      *string `json:"plan,omitempty"`
+	Position  int     `json:"position"`
+	Runtime   string  `json:"runtime"`
 
 	// SignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
 	SignIn *AccountSignIn `json:"sign_in,omitempty"`
@@ -3351,7 +3390,13 @@ type Account struct {
 
 	// Verification Google wants the account verified (issue #822): it answered a call under it with 403 VALIDATION_REQUIRED. The gateway passes the account over until next_try_at, then tries it again; a call that works, or signing in again, clears this.
 	Verification *AccountVerification `json:"verification,omitempty"`
+
+	// Workspace The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
+	Workspace *string `json:"workspace,omitempty"`
 }
+
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
 type AccountSignIn string
@@ -3422,7 +3467,7 @@ type AccountLimits struct {
 	// RetryAt When the vendor is asked again, when unavailable is resting.
 	RetryAt *time.Time `json:"retry_at,omitempty"`
 
-	// Unavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+	// Unavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
 	Unavailable *AccountLimitsUnavailable `json:"unavailable,omitempty"`
 
 	// VerificationUrl Where the owner verifies the account, when unavailable is verification and Google gave a link.
@@ -3430,7 +3475,7 @@ type AccountLimits struct {
 	Windows         []AccountLimitWindow `json:"windows"`
 }
 
-// AccountLimitsUnavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+// AccountLimitsUnavailable Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
 type AccountLimitsUnavailable string
 
 // AccountList defines model for AccountList.
@@ -4869,6 +4914,9 @@ type GatewayModel struct {
 	// Attributes What a client needs to know of the model, each value with where it came from: set in the model's YAML, from models.dev for the model of its first target, or unknown.
 	Attributes GatewayModelAttributes `json:"attributes"`
 
+	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+	Hidden bool `json:"hidden"`
+
 	// Name What a client calls the model.
 	Name string `json:"name"`
 
@@ -5005,20 +5053,6 @@ type GatewayPerformance struct {
 	TtftP95Ms       *int64   `json:"ttft_p95_ms,omitempty"`
 }
 
-// GatewayRefusalCount defines model for GatewayRefusalCount.
-type GatewayRefusalCount struct {
-	// AccountId The subscription account that served the refused requests; empty for an API provider.
-	AccountId    string  `json:"account_id"`
-	AccountLabel *string `json:"account_label,omitempty"`
-	Count        int64   `json:"count"`
-
-	// Day The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-	Day time.Time `json:"day"`
-
-	// Runtime The account's runtime, when it is still there.
-	Runtime *string `json:"runtime,omitempty"`
-}
-
 // GatewayRequest defines model for GatewayRequest.
 type GatewayRequest struct {
 	// AccountId The subscription account of the last attempt; absent for an API provider.
@@ -5146,14 +5180,11 @@ type GatewayUsage struct {
 	ByProvider    []GatewayPerformance `json:"by_provider"`
 
 	// Ledger Read from the daily ledger (90d, 12m): UTC days, the owner's keys counted together as the key "owner", and no percentiles.
-	Ledger bool `json:"ledger"`
-
-	// Refusals The requests the provider refused for its safety policy, by day and account, oldest day first (issue #1413), for the owner to see repeats. Nothing acts on them.
-	Refusals       []GatewayRefusalCount `json:"refusals"`
-	Since          time.Time             `json:"since"`
-	SpeedByAccount []GatewayPerformance  `json:"speed_by_account"`
-	Totals         GatewayUsageCounts    `json:"totals"`
-	Until          time.Time             `json:"until"`
+	Ledger         bool                 `json:"ledger"`
+	Since          time.Time            `json:"since"`
+	SpeedByAccount []GatewayPerformance `json:"speed_by_account"`
+	Totals         GatewayUsageCounts   `json:"totals"`
+	Until          time.Time            `json:"until"`
 }
 
 // GatewayUsageBucket defines model for GatewayUsageBucket.
@@ -5549,7 +5580,7 @@ type InboxChatSource struct {
 	Account string           `json:"account"`
 	Counts  *InboxChatCounts `json:"counts,omitempty"`
 
-	// Integration zalo, whatsapp or lark.
+	// Integration zalo, whatsapp, telegram or lark.
 	Integration string `json:"integration"`
 	Label       string `json:"label"`
 
@@ -5614,7 +5645,7 @@ type IntegrationConnection struct {
 	// Cannot The actions the account cannot do at the service, as last read, in the order they are listed. A request for one is refused before it is sent. Empty when it can do all, or nothing was read.
 	Cannot []ConnectionCannot `json:"cannot"`
 
-	// Chats Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+	// Chats Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
 	Chats     bool      `json:"chats"`
 	CreatedAt time.Time `json:"created_at"`
 
@@ -5906,10 +5937,7 @@ type ListeningSource struct {
 	Code *ListeningCode `json:"code,omitempty"`
 
 	// Group working: its last reading in the last 24 hours passed. unverified: read in part, or not read in the last 24 hours. broken: its last reading failed. could_be_on: the owner switched it off.
-	Group ListeningGroup `json:"group"`
-
-	// ItemsThisWeek Items real searches read in the last 7 UTC days, before duplicates are removed.
-	ItemsThisWeek int               `json:"items_this_week"`
+	Group         ListeningGroup    `json:"group"`
 	Label         string            `json:"label"`
 	LastError     *ListeningFailure `json:"last_error,omitempty"`
 	LastSuccessAt *time.Time        `json:"last_success_at,omitempty"`
@@ -6382,6 +6410,8 @@ type MessagingMessageList struct {
 
 // Model defines model for Model.
 type Model struct {
+	// Hidden The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+	Hidden   bool   `json:"hidden"`
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
@@ -6460,6 +6490,9 @@ type NewAccountConnection struct {
 	// AppId The app's App ID, for an Integration that is an app. Not secret.
 	AppId     *string `json:"app_id,omitempty"`
 	AppSecret *string `json:"app_secret,omitempty"`
+
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
 
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.
 	DialAddress *string `json:"dial_address,omitempty"`
@@ -6579,6 +6612,9 @@ type NewGitHost struct {
 
 // NewGitHostToken defines model for NewGitHostToken.
 type NewGitHostToken struct {
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
+
 	// Token An access token of the host that can push branches and open pull requests.
 	Token *string `json:"token,omitempty"`
 }
@@ -6690,6 +6726,9 @@ type NewSignIn struct {
 	// App For an app Integration: the label of the app Connection the owner signs in as himself through, by device code.
 	App *string `json:"app,omitempty"`
 
+	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+	Chats *bool `json:"chats,omitempty"`
+
 	// Flow For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
 	Flow  *NewSignInFlow `json:"flow,omitempty"`
 	Label string         `json:"label"`
@@ -6763,7 +6802,7 @@ type NewTodo struct {
 	// ProjectId The project it is in, a department by its id; left out for none.
 	ProjectId *string `json:"project_id,omitempty"`
 
-	// Source Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+	// Source Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
 	Source *NewTodoSource `json:"source,omitempty"`
 	State  *NewTodoState  `json:"state,omitempty"`
 	Title  string         `json:"title"`
@@ -6775,15 +6814,15 @@ type NewTodo struct {
 // NewTodoState defines model for NewTodo.State.
 type NewTodoState string
 
-// NewTodoSource Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+// NewTodoSource Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
 type NewTodoSource struct {
-	// Account The owner's account the chat or thread is in; required for zalo, whatsapp and gmail.
+	// Account The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
 	Account *string `json:"account,omitempty"`
 
-	// Id The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only.
+	// Id The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 	Kind  *TodoSourceKind `json:"kind,omitempty"`
 	Quote *string         `json:"quote,omitempty"`
 
@@ -7127,13 +7166,16 @@ type ProfileOwnUnavailableReason string
 // Provider defines model for Provider.
 type Provider struct {
 	// ApiKeyRef Where the API key is kept, by name; never the key.
-	ApiKeyRef *string      `json:"api_key_ref,omitempty"`
-	BaseUrl   *string      `json:"base_url,omitempty"`
-	Kind      ProviderKind `json:"kind"`
-	Models    []string     `json:"models"`
-	Name      string       `json:"name"`
-	Source    string       `json:"source"`
-	UpdatedAt time.Time    `json:"updated_at"`
+	ApiKeyRef *string `json:"api_key_ref,omitempty"`
+	BaseUrl   *string `json:"base_url,omitempty"`
+
+	// HiddenModels The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+	HiddenModels []string     `json:"hidden_models"`
+	Kind         ProviderKind `json:"kind"`
+	Models       []string     `json:"models"`
+	Name         string       `json:"name"`
+	Source       string       `json:"source"`
+	UpdatedAt    time.Time    `json:"updated_at"`
 }
 
 // ProviderKind defines model for Provider.Kind.
@@ -8551,13 +8593,13 @@ type TodoHand struct {
 
 // TodoLink A typed reference, to where an item came from or to what shows it is done.
 type TodoLink struct {
-	// Account The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, lark_message).
+	// Account The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message, lark_message).
 	Account *string `json:"account,omitempty"`
 
 	// Chat The chat the message is in, its id at the service; with account only.
 	Chat *string `json:"chat,omitempty"`
 
-	// Kind zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+	// Kind zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
 	Kind  TodoLinkKind `json:"kind"`
 	Label *string      `json:"label,omitempty"`
 
@@ -8565,7 +8607,7 @@ type TodoLink struct {
 	Ref string `json:"ref"`
 }
 
-// TodoLinkKind zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+// TodoLinkKind zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
 type TodoLinkKind string
 
 // TodoList defines model for TodoList.
@@ -8615,13 +8657,13 @@ type TodoSnooze struct {
 
 // TodoSource defines model for TodoSource.
 type TodoSource struct {
-	// Account The owner's account the chat or thread is in; zalo, whatsapp and gmail, and lark when given.
+	// Account The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
 	Account *string `json:"account,omitempty"`
 
-	// Id The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
+	// Id The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 	Kind TodoSourceKind `json:"kind"`
 
 	// Quote The words it came from.
@@ -8631,7 +8673,7 @@ type TodoSource struct {
 	Ref *TodoLink `json:"ref,omitempty"`
 }
 
-// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
 type TodoSourceKind string
 
 // TodoState proposed waits for the owner; open is to be done; doing, a Bot is on it; review, the Bot's action waits for an Approval; done, dropped and duplicate are closed.
@@ -11037,6 +11079,13 @@ type ClientInterface interface {
 	// Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 	GetAccountLimits(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	//
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	//
+	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+	EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RedeemAccountLimitResetWithBody Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	//
 	// A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -11068,6 +11117,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 	MoveAccount(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	//
+	// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+	//
+	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+	CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
@@ -12105,7 +12161,7 @@ type ClientInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValue(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -12513,7 +12569,7 @@ type ClientInterface interface {
 
 	// ListInboxChatSources The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 	//
-	// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 	//
 	// Corresponds with GET /inbox/chat-sources (the `ListInboxChatSources` operationId).
 	ListInboxChatSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12655,18 +12711,18 @@ type ClientInterface interface {
 	// Corresponds with POST /inbox/{todo_id}/comments (the `CommentTodo` operationId).
 	CommentTodo(ctx context.Context, todoId TodoID, body CommentTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DoneTodoWithBody Close an open or doing to-do as done
+	// DoneTodoWithBody Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /inbox/{todo_id}/done (the `DoneTodo` operationId).
 	DoneTodoWithBody(ctx context.Context, todoId TodoID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12757,7 +12813,7 @@ type ClientInterface interface {
 
 	// SendTodoDraftWithBody Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12766,7 +12822,7 @@ type ClientInterface interface {
 
 	// SendTodoDraft Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12900,7 +12956,7 @@ type ClientInterface interface {
 
 	// PatchIntegrationConnectionWithBody Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12909,7 +12965,7 @@ type ClientInterface interface {
 
 	// PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -13582,6 +13638,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	//
+	// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+	ShowProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	//
+	// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+	//
+	// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+	HideProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	//
@@ -14546,6 +14614,23 @@ func (c *Client) GetAccountLimits(ctx context.Context, accountId AccountID, para
 	return c.Client.Do(req)
 }
 
+// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+//
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+//
+// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+func (c *Client) EndAccountUsageLimit(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndAccountUsageLimitRequest(c.Server, accountId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RedeemAccountLimitResetWithBody Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 //
 // A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -14608,6 +14693,23 @@ func (c *Client) MoveAccountWithBody(ctx context.Context, accountId AccountID, c
 // Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 func (c *Client) MoveAccount(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewMoveAccountRequest(c.Server, accountId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+//
+// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+//
+// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+func (c *Client) CheckAccountWorkspace(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckAccountWorkspaceRequest(c.Server, accountId)
 	if err != nil {
 		return nil, err
 	}
@@ -17054,7 +17156,7 @@ func (c *Client) GetGatewayKeyValue(ctx context.Context, keyId string, reqEditor
 	return c.Client.Do(req)
 }
 
-// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -17982,7 +18084,7 @@ func (c *Client) CreateTodo(ctx context.Context, params *CreateTodoParams, body 
 
 // ListInboxChatSources The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 //
-// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 //
 // Corresponds with GET /inbox/chat-sources (the `ListInboxChatSources` operationId).
 func (c *Client) ListInboxChatSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -18304,9 +18406,9 @@ func (c *Client) CommentTodo(ctx context.Context, todoId TodoID, body CommentTod
 	return c.Client.Do(req)
 }
 
-// DoneTodoWithBody Close an open or doing to-do as done
+// DoneTodoWithBody Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18323,9 +18425,9 @@ func (c *Client) DoneTodoWithBody(ctx context.Context, todoId TodoID, contentTyp
 	return c.Client.Do(req)
 }
 
-// DoneTodo Close an open or doing to-do as done
+// DoneTodo Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -18526,7 +18628,7 @@ func (c *Client) ReopenTodo(ctx context.Context, todoId TodoID, body ReopenTodoJ
 
 // SendTodoDraftWithBody Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18545,7 +18647,7 @@ func (c *Client) SendTodoDraftWithBody(ctx context.Context, todoId TodoID, conte
 
 // SendTodoDraft Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -18859,7 +18961,7 @@ func (c *Client) DeleteIntegrationConnection(ctx context.Context, integration In
 
 // PatchIntegrationConnectionWithBody Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes any type of body and a specified content type.
 //
@@ -18878,7 +18980,7 @@ func (c *Client) PatchIntegrationConnectionWithBody(ctx context.Context, integra
 
 // PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -20462,6 +20564,38 @@ func (c *Client) ApplyProviderWithBody(ctx context.Context, name Name, contentTy
 // Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 func (c *Client) ApplyProvider(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewApplyProviderRequest(c.Server, name, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ShowProviderModel Show a hidden model of a provider again; only the owner
+//
+// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+func (c *Client) ShowProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewShowProviderModelRequest(c.Server, name, model)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+//
+// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+//
+// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+func (c *Client) HideProviderModel(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewHideProviderModelRequest(c.Server, name, model)
 	if err != nil {
 		return nil, err
 	}
@@ -22612,6 +22746,40 @@ func NewGetAccountLimitsRequest(server string, accountId AccountID, params *GetA
 	return req, nil
 }
 
+// NewEndAccountUsageLimitRequest constructs an http.Request for the EndAccountUsageLimit method
+func NewEndAccountUsageLimitRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s/limits/back", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewRedeemAccountLimitResetRequest calls the generic RedeemAccountLimitReset builder with application/json body
 func NewRedeemAccountLimitResetRequest(server string, accountId AccountID, body RedeemAccountLimitResetJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -22702,6 +22870,40 @@ func NewMoveAccountRequestWithBody(server string, accountId AccountID, contentTy
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCheckAccountWorkspaceRequest constructs an http.Request for the CheckAccountWorkspace method
+func NewCheckAccountWorkspaceRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/accounts/%s/workspace-check", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -33937,6 +34139,88 @@ func NewApplyProviderRequestWithBody(server string, name Name, contentType strin
 	return req, nil
 }
 
+// NewShowProviderModelRequest constructs an http.Request for the ShowProviderModel method
+func NewShowProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/hidden-models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewHideProviderModelRequest constructs an http.Request for the HideProviderModel method
+func NewHideProviderModelRequest(server string, name Name, model string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "model", model, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/providers/%s/hidden-models/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewWaitPullRequestCIRequest constructs an http.Request for the WaitPullRequestCI method
 func NewWaitPullRequestCIRequest(server string, params *WaitPullRequestCIParams) (*http.Request, error) {
 	var err error
@@ -37686,6 +37970,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /accounts/{account_id}/limits (the `GetAccountLimits` operationId).
 	GetAccountLimitsWithResponse(ctx context.Context, accountId AccountID, params *GetAccountLimitsParams, reqEditors ...RequestEditorFn) (*GetAccountLimitsResponse, error)
 
+	// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	//
+	// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+	EndAccountUsageLimitWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*EndAccountUsageLimitResponse, error)
+
 	// RedeemAccountLimitResetWithBodyWithResponse Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	//
 	// A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -37717,6 +38010,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /accounts/{account_id}/move (the `MoveAccount` operationId).
 	MoveAccountWithResponse(ctx context.Context, accountId AccountID, body MoveAccountJSONRequestBody, reqEditors ...RequestEditorFn) (*MoveAccountResponse, error)
+
+	// CheckAccountWorkspaceWithResponse Read the limits of an account of a deactivated workspace once, now; only the owner
+	//
+	// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+	CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error)
 
 	// ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
@@ -38876,7 +39178,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/keys/{key_id}/value (the `GetGatewayKeyValue` operationId).
 	GetGatewayKeyValueWithResponse(ctx context.Context, keyId string, reqEditors ...RequestEditorFn) (*GetGatewayKeyValueResponse, error)
 
-	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	//
 	// Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 	//
@@ -39320,7 +39622,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListInboxChatSourcesWithResponse The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 	//
-	// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+	// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -39470,18 +39772,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /inbox/{todo_id}/comments (the `CommentTodo` operationId).
 	CommentTodoWithResponse(ctx context.Context, todoId TodoID, body CommentTodoJSONRequestBody, reqEditors ...RequestEditorFn) (*CommentTodoResponse, error)
 
-	// DoneTodoWithBodyWithResponse Close an open or doing to-do as done
+	// DoneTodoWithBodyWithResponse Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /inbox/{todo_id}/done (the `DoneTodo` operationId).
 	DoneTodoWithBodyWithResponse(ctx context.Context, todoId TodoID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoneTodoResponse, error)
 
-	// DoneTodoWithResponse Close an open or doing to-do as done
+	// DoneTodoWithResponse Close a to-do as done
 	//
-	// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+	// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39572,7 +39874,7 @@ type ClientWithResponsesInterface interface {
 
 	// SendTodoDraftWithBodyWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39581,7 +39883,7 @@ type ClientWithResponsesInterface interface {
 
 	// SendTodoDraftWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 	//
-	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+	// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39733,7 +40035,7 @@ type ClientWithResponsesInterface interface {
 
 	// PatchIntegrationConnectionWithBodyWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39742,7 +40044,7 @@ type ClientWithResponsesInterface interface {
 
 	// PatchIntegrationConnectionWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	//
-	// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+	// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -40495,6 +40797,22 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /providers/{name} (the `ApplyProvider` operationId).
 	ApplyProviderWithResponse(ctx context.Context, name Name, body ApplyProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*ApplyProviderResponse, error)
+
+	// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+	ShowProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*ShowProviderModelResponse, error)
+
+	// HideProviderModelWithResponse Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	//
+	// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+	HideProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*HideProviderModelResponse, error)
 
 	// WaitPullRequestCIWithResponse Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	//
@@ -41779,6 +42097,54 @@ func (r GetAccountLimitsResponse) ContentType() string {
 	return ""
 }
 
+type EndAccountUsageLimitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Account
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EndAccountUsageLimitResponse) GetJSON200() *Account {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r EndAccountUsageLimitResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r EndAccountUsageLimitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EndAccountUsageLimitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndAccountUsageLimitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndAccountUsageLimitResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type RedeemAccountLimitResetResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -41869,6 +42235,54 @@ func (r MoveAccountResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r MoveAccountResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckAccountWorkspaceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AccountLimits
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckAccountWorkspaceResponse) GetJSON200() *AccountLimits {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckAccountWorkspaceResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckAccountWorkspaceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckAccountWorkspaceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckAccountWorkspaceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckAccountWorkspaceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -52980,6 +53394,102 @@ func (r ApplyProviderResponse) ContentType() string {
 	return ""
 }
 
+type ShowProviderModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ShowProviderModelResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ShowProviderModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ShowProviderModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ShowProviderModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ShowProviderModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ShowProviderModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type HideProviderModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Provider
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r HideProviderModelResponse) GetJSON200() *Provider {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r HideProviderModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r HideProviderModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r HideProviderModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r HideProviderModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r HideProviderModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type WaitPullRequestCIResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -57087,6 +57597,21 @@ func (c *ClientWithResponses) GetAccountLimitsWithResponse(ctx context.Context, 
 	return ParseGetAccountLimitsResponse(rsp)
 }
 
+// EndAccountUsageLimitWithResponse Use an account again now that rests on a used-up limit whose quota came back; only the owner
+//
+// For a quota that came back another way than a reset used here, such as one used on the vendor's site (issue #1438). The account's limits are read again first, and it is put back in use only when that reading is made now, has windows and every window has quota left; the gateway's and the Tasks' waits that its rest caused end with it. No reset is used. An account that does not rest on a used-up limit, whose reading does not show its quota back, that met a limit again meanwhile, or whose vendor does not say its limits is 409, with why.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /accounts/{account_id}/limits/back (the `EndAccountUsageLimit` operationId).
+func (c *ClientWithResponses) EndAccountUsageLimitWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*EndAccountUsageLimitResponse, error) {
+	rsp, err := c.EndAccountUsageLimit(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndAccountUsageLimitResponse(rsp)
+}
+
 // RedeemAccountLimitResetWithBodyWithResponse Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 //
 // A reset that is used does not come back. The one used is `grant_id`'s; without it, one that starts a used-up window again, the vendor's next when it does (issue #841). `request_id` makes a repeated request the same use: sent again, it uses no second reset. Answers the account's limits as they are after it. An account with no reset to use, with no limit used up, with no reset that starts the used-up one again, with no usable reset of `grant_id`, or whose vendor asks to wait is 409.
@@ -57141,6 +57666,21 @@ func (c *ClientWithResponses) MoveAccountWithResponse(ctx context.Context, accou
 		return nil, err
 	}
 	return ParseMoveAccountResponse(rsp)
+}
+
+// CheckAccountWorkspaceWithResponse Read the limits of an account of a deactivated workspace once, now; only the owner
+//
+// "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes one limits call and answers what it said: windows when ChatGPT answers for the workspace again, unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that with enable.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /accounts/{account_id}/workspace-check (the `CheckAccountWorkspace` operationId).
+func (c *ClientWithResponses) CheckAccountWorkspaceWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*CheckAccountWorkspaceResponse, error) {
+	rsp, err := c.CheckAccountWorkspace(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckAccountWorkspaceResponse(rsp)
 }
 
 // ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
@@ -59141,7 +59681,7 @@ func (c *ClientWithResponses) GetGatewayKeyValueWithResponse(ctx context.Context
 	return ParseGetGatewayKeyValueResponse(rsp)
 }
 
-// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+// GetListeningWithResponse The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 //
 // Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed), unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on (switched off). A reading is a real search's or the daily live test's. `counts` counts each group.
 //
@@ -59897,7 +60437,7 @@ func (c *ClientWithResponses) CreateTodoWithResponse(ctx context.Context, params
 
 // ListInboxChatSourcesWithResponse The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
 //
-// Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
+// Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read, skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a chat he never set takes, the same for every source.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -60155,9 +60695,9 @@ func (c *ClientWithResponses) CommentTodoWithResponse(ctx context.Context, todoI
 	return ParseCommentTodoResponse(rsp)
 }
 
-// DoneTodoWithBodyWithResponse Close an open or doing to-do as done
+// DoneTodoWithBodyWithResponse Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60170,9 +60710,9 @@ func (c *ClientWithResponses) DoneTodoWithBodyWithResponse(ctx context.Context, 
 	return ParseDoneTodoResponse(rsp)
 }
 
-// DoneTodoWithResponse Close an open or doing to-do as done
+// DoneTodoWithResponse Close a to-do as done
 //
-// The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt, done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its chat as evidence.
+// The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording what the owner or a person delivered, with their message as evidence.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60329,7 +60869,7 @@ func (c *ClientWithResponses) ReopenTodoWithResponse(ctx context.Context, todoId
 
 // SendTodoDraftWithBodyWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60344,7 +60884,7 @@ func (c *ClientWithResponses) SendTodoDraftWithBodyWithResponse(ctx context.Cont
 
 // SendTodoDraftWithResponse Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
 //
-// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
+// The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source, a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60604,7 +61144,7 @@ func (c *ClientWithResponses) DeleteIntegrationConnectionWithResponse(ctx contex
 
 // PatchIntegrationConnectionWithBodyWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60619,7 +61159,7 @@ func (c *ClientWithResponses) PatchIntegrationConnectionWithBodyWithResponse(ctx
 
 // PatchIntegrationConnectionWithResponse Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 //
-// A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
+// A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while connecting (issue #1412). Allowed for chats, the coordinator may use it in any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its proxy (issue #850) is what its requests to its service go through, and its dial address where they are dialed instead of their host's; the next request uses them.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -61923,6 +62463,34 @@ func (c *ClientWithResponses) ApplyProviderWithResponse(ctx context.Context, nam
 		return nil, err
 	}
 	return ParseApplyProviderResponse(rsp)
+}
+
+// ShowProviderModelWithResponse Show a hidden model of a provider again; only the owner
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /providers/{name}/hidden-models/{model} (the `ShowProviderModel` operationId).
+func (c *ClientWithResponses) ShowProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*ShowProviderModelResponse, error) {
+	rsp, err := c.ShowProviderModel(ctx, name, model, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseShowProviderModelResponse(rsp)
+}
+
+// HideProviderModelWithResponse Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+//
+// The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models. A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the provider's list of models, so reading the vendor's list again does not show it again (issue #1401). Hiding a hidden model changes nothing.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /providers/{name}/hidden-models/{model} (the `HideProviderModel` operationId).
+func (c *ClientWithResponses) HideProviderModelWithResponse(ctx context.Context, name Name, model string, reqEditors ...RequestEditorFn) (*HideProviderModelResponse, error) {
+	rsp, err := c.HideProviderModel(ctx, name, model, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseHideProviderModelResponse(rsp)
 }
 
 // WaitPullRequestCIWithResponse Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
@@ -63705,6 +64273,39 @@ func ParseGetAccountLimitsResponse(rsp *http.Response) (*GetAccountLimitsRespons
 	return response, nil
 }
 
+// ParseEndAccountUsageLimitResponse parses an HTTP response from a EndAccountUsageLimitWithResponse call
+func ParseEndAccountUsageLimitResponse(rsp *http.Response) (*EndAccountUsageLimitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndAccountUsageLimitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Account
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseRedeemAccountLimitResetResponse parses an HTTP response from a RedeemAccountLimitResetWithResponse call
 func ParseRedeemAccountLimitResetResponse(rsp *http.Response) (*RedeemAccountLimitResetResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -63754,6 +64355,39 @@ func ParseMoveAccountResponse(rsp *http.Response) (*MoveAccountResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Account
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckAccountWorkspaceResponse parses an HTTP response from a CheckAccountWorkspaceWithResponse call
+func ParseCheckAccountWorkspaceResponse(rsp *http.Response) (*CheckAccountWorkspaceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckAccountWorkspaceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AccountLimits
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -71447,6 +72081,72 @@ func ParseApplyProviderResponse(rsp *http.Response) (*ApplyProviderResponse, err
 	return response, nil
 }
 
+// ParseShowProviderModelResponse parses an HTTP response from a ShowProviderModelWithResponse call
+func ParseShowProviderModelResponse(rsp *http.Response) (*ShowProviderModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ShowProviderModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseHideProviderModelResponse parses an HTTP response from a HideProviderModelWithResponse call
+func ParseHideProviderModelResponse(rsp *http.Response) (*HideProviderModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &HideProviderModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Provider
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseWaitPullRequestCIResponse parses an HTTP response from a WaitPullRequestCIWithResponse call
 func ParseWaitPullRequestCIResponse(rsp *http.Response) (*WaitPullRequestCIResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -74193,12 +74893,18 @@ type ServerInterface interface {
 	// GetAccountLimits How much of an account's limits is used, and when each starts again; only the owner
 	// (GET /accounts/{account_id}/limits)
 	GetAccountLimits(w http.ResponseWriter, r *http.Request, accountId AccountID, params GetAccountLimitsParams)
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	// (POST /accounts/{account_id}/limits/back)
+	EndAccountUsageLimit(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// RedeemAccountLimitReset Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	// (POST /accounts/{account_id}/limits/reset)
 	RedeemAccountLimitReset(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// MoveAccount Move an account one place up or down among the accounts of its runtime; only the owner
 	// (POST /accounts/{account_id}/move)
 	MoveAccount(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	// (POST /accounts/{account_id}/workspace-check)
+	CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -74502,7 +75208,7 @@ type ServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(w http.ResponseWriter, r *http.Request, keyId string)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(w http.ResponseWriter, r *http.Request)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -74640,7 +75346,7 @@ type ServerInterface interface {
 	// CommentTodo Comment in a to-do's thread; the owner, or a Bot on its own items
 	// (POST /inbox/{todo_id}/comments)
 	CommentTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	// (POST /inbox/{todo_id}/done)
 	DoneTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
 	// DropTodo Close a proposed, open or doing to-do as dropped, with its reason
@@ -74901,6 +75607,12 @@ type ServerInterface interface {
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(w http.ResponseWriter, r *http.Request, name Name)
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	// (DELETE /providers/{name}/hidden-models/{model})
+	ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	// (PUT /providers/{name}/hidden-models/{model})
+	HideProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string)
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(w http.ResponseWriter, r *http.Request, params WaitPullRequestCIParams)
@@ -75366,6 +76078,32 @@ func (siw *ServerInterfaceWrapper) GetAccountLimits(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// EndAccountUsageLimit operation middleware
+func (siw *ServerInterfaceWrapper) EndAccountUsageLimit(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndAccountUsageLimit(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RedeemAccountLimitReset operation middleware
 func (siw *ServerInterfaceWrapper) RedeemAccountLimitReset(w http.ResponseWriter, r *http.Request) {
 
@@ -75409,6 +76147,32 @@ func (siw *ServerInterfaceWrapper) MoveAccount(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MoveAccount(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckAccountWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) CheckAccountWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckAccountWorkspace(w, r, accountId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -82948,6 +83712,76 @@ func (siw *ServerInterfaceWrapper) ApplyProvider(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ShowProviderModel operation middleware
+func (siw *ServerInterfaceWrapper) ShowProviderModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "model" -------------
+	var model string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "model", r.PathValue("model"), &model, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ShowProviderModel(w, r, name, model)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// HideProviderModel operation middleware
+func (siw *ServerInterfaceWrapper) HideProviderModel(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name Name
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "model" -------------
+	var model string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "model", r.PathValue("model"), &model, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "model", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.HideProviderModel(w, r, name, model)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // WaitPullRequestCI operation middleware
 func (siw *ServerInterfaceWrapper) WaitPullRequestCI(w http.ResponseWriter, r *http.Request) {
 
@@ -85746,7 +86580,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/enable", wrapper.EnableAccount)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/disable", wrapper.DisableAccount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/accounts/{account_id}/limits", wrapper.GetAccountLimits)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/workspace-check", wrapper.CheckAccountWorkspace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/reset", wrapper.RedeemAccountLimitReset)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys", wrapper.ListGatewayKeys)
@@ -85871,6 +86707,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers", wrapper.ListProviders)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}", wrapper.DeleteProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}", wrapper.ApplyProvider)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.ShowProviderModel)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/providers/{name}/hidden-models/{model}", wrapper.HideProviderModel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tools", wrapper.ListTools)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/browser", wrapper.GetBrowser)
@@ -86302,6 +87140,45 @@ func (response GetAccountLimitsdefaultJSONResponse) VisitGetAccountLimitsRespons
 	return err
 }
 
+type EndAccountUsageLimitRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type EndAccountUsageLimitResponseObject interface {
+	VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error
+}
+
+type EndAccountUsageLimit200JSONResponse Account
+
+func (response EndAccountUsageLimit200JSONResponse) VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndAccountUsageLimitdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response EndAccountUsageLimitdefaultJSONResponse) VisitEndAccountUsageLimitResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RedeemAccountLimitResetRequestObject struct {
 	AccountId AccountID `json:"account_id"`
 	Body      *RedeemAccountLimitResetJSONRequestBody
@@ -86371,6 +87248,45 @@ type MoveAccountdefaultJSONResponse struct {
 }
 
 func (response MoveAccountdefaultJSONResponse) VisitMoveAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckAccountWorkspaceRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type CheckAccountWorkspaceResponseObject interface {
+	VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type CheckAccountWorkspace200JSONResponse AccountLimits
+
+func (response CheckAccountWorkspace200JSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckAccountWorkspacedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response CheckAccountWorkspacedefaultJSONResponse) VisitCheckAccountWorkspaceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -95740,6 +96656,86 @@ func (response ApplyProviderdefaultJSONResponse) VisitApplyProviderResponse(w ht
 	return err
 }
 
+type ShowProviderModelRequestObject struct {
+	Name  Name   `json:"name"`
+	Model string `json:"model"`
+}
+
+type ShowProviderModelResponseObject interface {
+	VisitShowProviderModelResponse(w http.ResponseWriter) error
+}
+
+type ShowProviderModel200JSONResponse Provider
+
+func (response ShowProviderModel200JSONResponse) VisitShowProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShowProviderModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ShowProviderModeldefaultJSONResponse) VisitShowProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HideProviderModelRequestObject struct {
+	Name  Name   `json:"name"`
+	Model string `json:"model"`
+}
+
+type HideProviderModelResponseObject interface {
+	VisitHideProviderModelResponse(w http.ResponseWriter) error
+}
+
+type HideProviderModel200JSONResponse Provider
+
+func (response HideProviderModel200JSONResponse) VisitHideProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HideProviderModeldefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response HideProviderModeldefaultJSONResponse) VisitHideProviderModelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type WaitPullRequestCIRequestObject struct {
 	Params WaitPullRequestCIParams
 }
@@ -99152,12 +100148,18 @@ type StrictServerInterface interface {
 	// GetAccountLimits How much of an account's limits is used, and when each starts again; only the owner
 	// (GET /accounts/{account_id}/limits)
 	GetAccountLimits(ctx context.Context, request GetAccountLimitsRequestObject) (GetAccountLimitsResponseObject, error)
+	// EndAccountUsageLimit Use an account again now that rests on a used-up limit whose quota came back; only the owner
+	// (POST /accounts/{account_id}/limits/back)
+	EndAccountUsageLimit(ctx context.Context, request EndAccountUsageLimitRequestObject) (EndAccountUsageLimitResponseObject, error)
 	// RedeemAccountLimitReset Use one of an account's limit resets, which starts its used-up limits again now; only the owner
 	// (POST /accounts/{account_id}/limits/reset)
 	RedeemAccountLimitReset(ctx context.Context, request RedeemAccountLimitResetRequestObject) (RedeemAccountLimitResetResponseObject, error)
 	// MoveAccount Move an account one place up or down among the accounts of its runtime; only the owner
 	// (POST /accounts/{account_id}/move)
 	MoveAccount(ctx context.Context, request MoveAccountRequestObject) (MoveAccountResponseObject, error)
+	// CheckAccountWorkspace Read the limits of an account of a deactivated workspace once, now; only the owner
+	// (POST /accounts/{account_id}/workspace-check)
+	CheckAccountWorkspace(ctx context.Context, request CheckAccountWorkspaceRequestObject) (CheckAccountWorkspaceResponseObject, error)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -99461,7 +100463,7 @@ type StrictServerInterface interface {
 	// GetGatewayKeyValue Read the stored value of an owner-made key; only the owner
 	// (GET /gateway/keys/{key_id}/value)
 	GetGatewayKeyValue(ctx context.Context, request GetGatewayKeyValueRequestObject) (GetGatewayKeyValueResponseObject, error)
-	// GetListening The social listening sources, each with its group, switch, backends in order, last success, items this week and last error with its fix; only the owner
+	// GetListening The social listening sources, each with its group, switch, backends in order, last success and last error with its fix; only the owner
 	// (GET /gateway/listening)
 	GetListening(ctx context.Context, request GetListeningRequestObject) (GetListeningResponseObject, error)
 	// SetListeningSource Switch a social listening source on or off; only the owner
@@ -99599,7 +100601,7 @@ type StrictServerInterface interface {
 	// CommentTodo Comment in a to-do's thread; the owner, or a Bot on its own items
 	// (POST /inbox/{todo_id}/comments)
 	CommentTodo(ctx context.Context, request CommentTodoRequestObject) (CommentTodoResponseObject, error)
-	// DoneTodo Close an open or doing to-do as done
+	// DoneTodo Close a to-do as done
 	// (POST /inbox/{todo_id}/done)
 	DoneTodo(ctx context.Context, request DoneTodoRequestObject) (DoneTodoResponseObject, error)
 	// DropTodo Close a proposed, open or doing to-do as dropped, with its reason
@@ -99860,6 +100862,12 @@ type StrictServerInterface interface {
 	// ApplyProvider Store a provider's YAML and the models it offers
 	// (PUT /providers/{name})
 	ApplyProvider(ctx context.Context, request ApplyProviderRequestObject) (ApplyProviderResponseObject, error)
+	// ShowProviderModel Show a hidden model of a provider again; only the owner
+	// (DELETE /providers/{name}/hidden-models/{model})
+	ShowProviderModel(ctx context.Context, request ShowProviderModelRequestObject) (ShowProviderModelResponseObject, error)
+	// HideProviderModel Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+	// (PUT /providers/{name}/hidden-models/{model})
+	HideProviderModel(ctx context.Context, request HideProviderModelRequestObject) (HideProviderModelResponseObject, error)
 	// WaitPullRequestCI Wait a while for the CI of a pull request on a repository the GitHub App is installed on (issue #1262, `hypomnema ci wait`), and answer it as it is then. The App's events end the wait; the control plane reads the checks when the first wait asks and once every five minutes without an event. Conflict when the App is not installed on the repository
 	// (GET /pull-requests/ci)
 	WaitPullRequestCI(ctx context.Context, request WaitPullRequestCIRequestObject) (WaitPullRequestCIResponseObject, error)
@@ -100408,6 +101416,32 @@ func (sh *strictHandler) GetAccountLimits(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// EndAccountUsageLimit operation middleware
+func (sh *strictHandler) EndAccountUsageLimit(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request EndAccountUsageLimitRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndAccountUsageLimit(ctx, request.(EndAccountUsageLimitRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndAccountUsageLimit")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndAccountUsageLimitResponseObject); ok {
+		if err := validResponse.VisitEndAccountUsageLimitResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RedeemAccountLimitReset operation middleware
 func (sh *strictHandler) RedeemAccountLimitReset(w http.ResponseWriter, r *http.Request, accountId AccountID) {
 	var request RedeemAccountLimitResetRequestObject
@@ -100467,6 +101501,32 @@ func (sh *strictHandler) MoveAccount(w http.ResponseWriter, r *http.Request, acc
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(MoveAccountResponseObject); ok {
 		if err := validResponse.VisitMoveAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckAccountWorkspace operation middleware
+func (sh *strictHandler) CheckAccountWorkspace(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request CheckAccountWorkspaceRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckAccountWorkspace(ctx, request.(CheckAccountWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckAccountWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckAccountWorkspaceResponseObject); ok {
+		if err := validResponse.VisitCheckAccountWorkspaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -107234,6 +108294,60 @@ func (sh *strictHandler) ApplyProvider(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ApplyProviderResponseObject); ok {
 		if err := validResponse.VisitApplyProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ShowProviderModel operation middleware
+func (sh *strictHandler) ShowProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string) {
+	var request ShowProviderModelRequestObject
+
+	request.Name = name
+	request.Model = model
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ShowProviderModel(ctx, request.(ShowProviderModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ShowProviderModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ShowProviderModelResponseObject); ok {
+		if err := validResponse.VisitShowProviderModelResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// HideProviderModel operation middleware
+func (sh *strictHandler) HideProviderModel(w http.ResponseWriter, r *http.Request, name Name, model string) {
+	var request HideProviderModelRequestObject
+
+	request.Name = name
+	request.Model = model
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.HideProviderModel(ctx, request.(HideProviderModelRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "HideProviderModel")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(HideProviderModelResponseObject); ok {
+		if err := validResponse.VisitHideProviderModelResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

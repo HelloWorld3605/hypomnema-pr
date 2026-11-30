@@ -62,6 +62,16 @@ export function sessionOf(approval: Approval): string | null {
   return null
 }
 
+// sessionScope says, on the answer itself, what approving for the session lets through (issue #1360): every later
+// request of the action from that chat with the Bot or that Run, whoever it goes to and whatever it says, as the
+// server grants it (CountSessionApprovals matches the action alone). A send as the owner on WhatsApp, Zalo or
+// Telegram may then go to any of his contacts.
+export function sessionScope(approval: Approval, session: string): string {
+  const where = session === "this chat" ? "this chat with the Bot" : session
+
+  return `Every later “${approval.action_name}” in ${where} runs without asking you, to any recipient, with any content.`
+}
+
 // readable turns a request's own field name (a JSON key such as "emailAddress" or "send_notification") into words
 // ("Email address"), as the mail's fields already read (From, To, Subject). A label the server wrote for people,
 // which starts with a capital, stays as it is; the raw name stays in the label's tooltip.

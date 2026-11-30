@@ -104,6 +104,8 @@ function show(tasks: TaskDetail[]) {
     questions: [],
     open: { run_1: true },
     setOpen: () => {},
+    listOpen: false,
+    setListOpen: () => {},
     dock: { docked: () => true, show: () => {}, task: () => undefined },
   }
   const root = createRootRoute({ component: () => <DockedRuns chatId="cht_1" work={work} /> })

@@ -84,12 +84,12 @@ var errNoHostTokens = fmt.Errorf("%w: this control plane keeps no git host token
 
 // connect keeps a token as a Connection of a host and returns the host. The
 // token is not logged and is not in the answer.
-func (s *Server) connect(ctx context.Context, host, label, token string) (openapi.GitHost, error) {
+func (s *Server) connect(ctx context.Context, host, label, token string, chats *bool) (openapi.GitHost, error) {
 	if s.hostTokens == nil {
 		return openapi.GitHost{}, errNoHostTokens
 	}
 
-	if err := s.hostTokens.Connect(ctx, host, label, token); err != nil {
+	if err := s.hostTokens.Connect(ctx, host, label, token, chats); err != nil {
 		return openapi.GitHost{}, err
 	}
 
@@ -121,7 +121,7 @@ func (s *Server) disconnect(ctx context.Context, host, label string) (openapi.Gi
 // PutGitHostConnection keeps a token as a Connection of a host, under a label.
 func (s *Server) PutGitHostConnection(ctx context.Context, req openapi.PutGitHostConnectionRequestObject,
 ) (openapi.PutGitHostConnectionResponseObject, error) {
-	h, err := s.connect(ctx, req.Host, req.Label, val(req.Body.Token))
+	h, err := s.connect(ctx, req.Host, req.Label, val(req.Body.Token), req.Body.Chats)
 	if err != nil {
 		return nil, err
 	}

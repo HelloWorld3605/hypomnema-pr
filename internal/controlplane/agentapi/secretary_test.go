@@ -115,7 +115,7 @@ func newSecretaryWorldOf(t *testing.T, accounts ...string) *secretaryWorld {
 		if integration == "lark" {
 			conn.AppLabel = "test-app"
 		}
-		_, err := sw.svc.SaveServiceConnection(ctx, conn)
+		_, err := sw.svc.SaveServiceConnection(ctx, conn, nil)
 		require.NoError(t, err)
 		_, err = sw.svc.SetConnectionChats(ctx, integration, label, true)
 		require.NoError(t, err)
@@ -513,7 +513,7 @@ func TestABotAddsFromWhatItReadInItsChat(t *testing.T) {
 
 	work := "work"
 	_, err := sw.svc.SaveServiceConnection(ctx, orchestration.Connection{Integration: "zalo", Label: work,
-		Secret: "test-zalo-" + work})
+		Secret: "test-zalo-" + work}, nil)
 	require.NoError(t, err)
 	_, err = sw.svc.SetConnectionChats(ctx, "zalo", "work", true)
 	require.NoError(t, err)

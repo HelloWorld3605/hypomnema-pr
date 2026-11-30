@@ -16,7 +16,8 @@ const { cases } = JSON.parse(readFileSync(join(here, "triage-cases.json"), "utf8
 test("the fake serves the server's tools and its Tools block", () => {
   const update = served.tools.find((t) => t.name === "inbox_update");
   assert.deepEqual(update.inputSchema.properties.why_open.enum, ["promised"]);
-  for (const name of ["inbox_drop", "meeting_get", "account_read", "zalo_messages", "whatsapp_messages", "memory"]) {
+  for (const name of ["inbox_drop", "meeting_get", "account_read", "zalo_messages", "whatsapp_messages",
+    "telegram_messages", "memory"]) {
     assert.ok(served.tools.some((t) => t.name === name), name);
   }
   assert.match(served.guide, /\n- Inbox: Keep the owner's to-dos/);
@@ -29,6 +30,7 @@ test("every case wakes the check with its conversation, and names only items it 
     const { wake, lines, text } = await checkLines(c, world);
     assert.ok(wake, `${c.name}:\n${text}`);
     assert.match(lines[0], /^- /, c.name);
+    for (const word of c.expect.unseen ?? []) assert.ok(!text.includes(word), `${c.name}: ${word} is skipped:\n${text}`);
     const ids = new Set((c.items ?? []).map((i) => i.id));
     const e = c.expect;
     for (const id of [...(e.done ?? []).map((d) => d.id), ...(e.open ?? []), ...(e.unmoved ?? []), ...(e.dropped ?? []),
@@ -145,4 +147,35 @@ test("the fake puts an item updated without a department in its chat's", () => {
     items: [{ id: "tdo_old", title: "a", state: "open", why_open: "asked_directly",
       source: { kind: "zalo", id: "g_data", account: "main" } }] });
   assert.equal(w.call("inbox_update", { id: "tdo_old", why_open: "promised" }).project, "Atlas");
+});
+
+// Issue #1410: the fake closes a Telegram item as the server does: the owner's telegram_sent or a person's
+// telegram_message of the item's own account and chat, a proposal as an open item (#1164); another account, another
+// chat (Telegram lists no members, inbox/sent.go), another service's kind or the wrong sender is refused.
+test("the fake closes a Telegram item only on its own chat's message, as the server does", () => {
+  const c = cases.find((x) => x.name.startsWith("28."));
+  const msg = { Chat: "user:5550001", ChatName: "Mira Okafor", At: "2026-11-29T03:30:00Z" };
+  const world = (state) => {
+    const w = worldOf(c);
+    w.items = w.items.map((i) => ({ ...i, state }));
+    w.chats = [...w.chats, { service: "telegram", id: "chat:6660001", name: "Festival crew", kind: "group" }];
+    w.messages = [...w.messages, { ...msg, ID: "45", SenderName: "Mira Okafor", FromMe: false },
+      { ...msg, Chat: "chat:6660001", ID: "46", FromMe: true }];
+    return w;
+  };
+  const mine = (l) => ({ id: "tdo_contract", for_owner: true, reason: "Anh: 'Here is the signed contract'",
+    evidence: [{ kind: "telegram_sent", ref: "43", account: "main", chat: "user:5550001", ...l }] });
+  for (const state of ["open", "proposed"]) {
+    for (const [name, l] of [["another account", { account: "work" }], ["another chat", { chat: "chat:6660001", ref: "46" }],
+      ["a whatsapp kind", { kind: "whatsapp_sent" }], ["a person's message", { ref: "45" }]]) {
+      assert.match(fakeWorld(world(state)).call("inbox_done", mine(l)).error ?? "", /^invalid request/, `${state}: ${name}`);
+    }
+    assert.equal(fakeWorld(world(state)).call("inbox_done", mine({})).done_by, "me", state);
+    const byMira = fakeWorld(world(state)).call("inbox_done", { id: "tdo_contract", done_by: "Mira", reason: "Mira: 'ok'",
+      evidence: [{ kind: "telegram_message", ref: "45", account: "main", chat: "user:5550001" }] });
+    assert.equal(byMira.done_by, "person Mira", state);
+    const notHers = fakeWorld(world(state)).call("inbox_done", { id: "tdo_contract", done_by: "Mira", reason: "x",
+      evidence: [{ kind: "telegram_message", ref: "43", account: "main", chat: "user:5550001" }] });
+    assert.match(notHers.error ?? "", /^invalid request/, `${state}: his own message is not hers`);
+  }
 });

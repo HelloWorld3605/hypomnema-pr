@@ -388,13 +388,17 @@ func TestTheReadingTakesTheCodeThenTheStatusThenTheWords(t *testing.T) {
 		"a 503's status beats a throttle's words": {503, nil, "rate limit, try later", "overloaded"},
 		"a 429's words beat a generic throttle code": {429, []string{"rate_limit_error"},
 			"5-hour usage limit reached. Resets in 2hr 15min.", "usage_limit"},
-		"a throttle code inside a stream":        {502, []string{"rate_limit_error"}, "slow down", "rate_limit"},
-		"Google's RESOURCE_EXHAUSTED on a 429":   {429, []string{"resource_exhausted"}, "too many", "rate_limit"},
-		"Google's quota used up":                 {429, []string{"resource_exhausted", "QUOTA_EXHAUSTED"}, "", "usage_limit"},
-		"a 402 whatever its code":                {402, []string{"api_key_invalid"}, "", "billing"},
-		"a throttle's words with no status":      {0, nil, "Rate limit exceeded", "rate_limit"},
-		"a server's words with no status":        {0, nil, "The server is overloaded", "overloaded"},
-		"words of a used-up plan on another 4xx": {400, nil, "usage limit reached", "unknown"},
+		"a throttle code inside a stream":      {502, []string{"rate_limit_error"}, "slow down", "rate_limit"},
+		"Google's RESOURCE_EXHAUSTED on a 429": {429, []string{"resource_exhausted"}, "too many", "rate_limit"},
+		"Google's quota used up":               {429, []string{"resource_exhausted", "QUOTA_EXHAUSTED"}, "", "usage_limit"},
+		"a 402 whatever its code":              {402, []string{"api_key_invalid"}, "", "billing"},
+		// Issue #1414: a deactivated workspace has its own code, set only by its exact code, before the 402 rule.
+		"a deactivated workspace's code":          {402, []string{"deactivated_workspace"}, "", "workspace_deactivated"},
+		"a known billing code on a 402":           {402, []string{"insufficient_quota"}, "", "billing"},
+		"a 402 that only names the code in words": {402, nil, "deactivated_workspace", "billing"},
+		"a throttle's words with no status":       {0, nil, "Rate limit exceeded", "rate_limit"},
+		"a server's words with no status":         {0, nil, "The server is overloaded", "overloaded"},
+		"words of a used-up plan on another 4xx":  {400, nil, "usage limit reached", "unknown"},
 	} {
 		assert.Equal(t, c.code, modelgateway.ClassifyFailure(c.status, c.codes, c.text), name)
 	}

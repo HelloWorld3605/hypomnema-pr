@@ -33,6 +33,9 @@ type deviceLink struct {
 	ctx    context.Context //nolint:containedctx // The linking's own lifetime, which a disconnect ends.
 	cancel context.CancelFunc
 	done   chan struct{}
+	// chats is the owner's choice of "Use in chats" made as he started it (issue #1412); nil when he made none. A
+	// linking given up keeps nothing, its choice included.
+	chats *bool
 
 	mu      sync.Mutex
 	code    string
@@ -101,25 +104,23 @@ func deviceKey(integration, label string) string { return integration + ":" + la
 
 // beginLink starts linking an account under a label and answers its first code. A label that has an account is
 // linked again: the new device replaces the old one once the phone scanned a code.
-func (s *Service) beginLink(ctx context.Context, d Definition, label string) (SignIn, error) {
-	return s.startLink(ctx, d, label, func(svc messaging.Service, linkCtx context.Context) (<-chan messaging.LinkStep,
-		error,
-	) {
+func (s *Service) beginLink(ctx context.Context, d Definition, label string, chats *bool) (SignIn, error) {
+	return s.startLink(ctx, d, label, chats, func(svc messaging.Service, linkCtx context.Context,
+	) (<-chan messaging.LinkStep, error) {
 		return svc.Link(linkCtx)
 	})
 }
 
 // LinkByPhone starts linking an account of a service that also links by phone number (Telegram, issue #1184), when
-// its QR code cannot be scanned: its first step asks for the number, which Answer gives.
-func (s *Service) LinkByPhone(ctx context.Context, integration, label string) (SignIn, error) {
+// its QR code cannot be scanned: its first step asks for the number, which Answer gives. chats is as Begin's.
+func (s *Service) LinkByPhone(ctx context.Context, integration, label string, chats *bool) (SignIn, error) {
 	d, err := s.definition(integration)
 	if err != nil {
 		return SignIn{}, err
 	}
 
-	return s.startLink(ctx, d, label, func(svc messaging.Service, linkCtx context.Context) (<-chan messaging.LinkStep,
-		error,
-	) {
+	return s.startLink(ctx, d, label, chats, func(svc messaging.Service, linkCtx context.Context,
+	) (<-chan messaging.LinkStep, error) {
 		byPhone, ok := svc.(messaging.PhoneLinker)
 		if !ok {
 			return nil, fmt.Errorf("%w: %s links by its QR code only", ErrInvalid, d.Name)
@@ -130,7 +131,7 @@ func (s *Service) LinkByPhone(ctx context.Context, integration, label string) (S
 }
 
 // startLink starts a linking with start and answers its first step: a code to show, or a question.
-func (s *Service) startLink(ctx context.Context, d Definition, label string,
+func (s *Service) startLink(ctx context.Context, d Definition, label string, chats *bool,
 	start func(svc messaging.Service, linkCtx context.Context) (<-chan messaging.LinkStep, error),
 ) (SignIn, error) {
 	if !d.IsDevice() {
@@ -155,6 +156,12 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 			return SignIn{}, fmt.Errorf("%w: %w", ErrSignInFailed, err)
 		}
 	}
+
+	// A new linking of a label ends the one it replaces (the owner left the QR code for his phone number, or started
+	// again), so that a phone accepting the old QR code late keeps nothing: saveDevice logs its account out. One
+	// linking at a time, as mautrix cancels a login process before another (bridgev2/commands/login.go, Cancel);
+	// issue #1360.
+	s.endLinks(d.ID, label)
 
 	// The linking outlives this request, up to the time any sign-in has.
 	linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInTimeout)
@@ -197,7 +204,7 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 	}
 
 	link := &deviceLink{
-		label: label, ctx: linkCtx, cancel: cancel, done: make(chan struct{}), moved: make(chan struct{}),
+		label: label, ctx: linkCtx, cancel: cancel, done: make(chan struct{}), moved: make(chan struct{}), chats: chats,
 	}
 	link.show(first)
 
@@ -212,6 +219,71 @@ func (s *Service) startLink(ctx context.Context, d Definition, label string,
 	s.mu.Unlock()
 
 	return link.signIn(id, signInTimeout), nil
+}
+
+// dropLinked lets go of an account a linking brought that is not kept: one no Connection uses is logged out, which
+// ends its new session and forgets what its service kept of it. One a Connection already uses (Telegram's same user
+// id, linked again) is not: the service has already replaced that Connection's session with the new one (telegram's
+// linked), so logging it out would end the Connection's session and delete its kept chats. It is held as the
+// Connection's session instead, as saveDevice holds a same account linked again (issue #1360, review of PR #1419).
+// s.deviceMu is held.
+func (s *Service) dropLinked(ctx context.Context, d Definition, acc messaging.Account) {
+	ctx = context.WithoutCancel(ctx)
+
+	label, ok := s.connectionOf(ctx, d, acc.ID())
+	switch {
+	case !ok:
+		_ = acc.Logout(ctx)
+
+		return
+	case label == "":
+		// The Connections could not be read: nothing is logged out, and the session is kept to be opened again.
+		acc.Close()
+
+		return
+	}
+
+	key := deviceKey(d.ID, label)
+
+	s.mu.Lock()
+	old := s.held[key]
+	s.held[key] = acc
+	s.mu.Unlock()
+
+	if old != nil && old != acc {
+		old.Close()
+	}
+}
+
+// connectionOf is the label of d's Connection whose device is the account id, as its vault secret names it. A
+// Connection whose secret cannot be read is taken as that account's, and when the Connections cannot be read the
+// label is empty, so that nothing one may use is logged out.
+func (s *Service) connectionOf(ctx context.Context, d Definition, id string) (string, bool) {
+	conns, err := s.store.ConnectionsOf(ctx, d.ID)
+	if err != nil {
+		return "", true
+	}
+
+	for _, c := range conns {
+		opened, err := s.vault.Open(ctx, c.Secret)
+		if err != nil || opened.Payload[vault.KeyValue] == id {
+			return c.Label, true
+		}
+	}
+
+	return "", false
+}
+
+// endLinks ends the linkings of a label still waiting.
+func (s *Service) endLinks(integration, label string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, p := range s.signIns {
+		if p.link != nil && p.def.ID == integration && p.link.label == label {
+			p.link.cancel()
+		}
+	}
 }
 
 // dropExpired forgets the sign-ins older than any can be; s.mu is held.
@@ -278,9 +350,9 @@ func (s *Service) saveDevice(ctx context.Context, d Definition, label string, li
 	s.deviceMu.Lock()
 	defer s.deviceMu.Unlock()
 
-	// A linking the owner gave up, or a disconnect of its label ended, keeps nothing.
+	// A linking the owner gave up, or a disconnect of its label ended, keeps nothing new.
 	if link.ctx.Err() != nil {
-		_ = acc.Logout(ctx)
+		s.dropLinked(ctx, d, acc)
 
 		return Connection{}, errors.New("the link was given up before the phone scanned the code")
 	}
@@ -300,16 +372,16 @@ func (s *Service) saveDevice(ctx context.Context, d Definition, label string, li
 	}
 
 	if err != nil {
-		_ = acc.Logout(ctx)
+		s.dropLinked(ctx, d, acc)
 
 		return Connection{}, vaultError(err)
 	}
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: acc.Name(), Secret: name,
-	})
+	}, link.chats)
 	if err != nil {
-		_ = acc.Logout(ctx)
+		s.dropLinked(ctx, d, acc)
 
 		return Connection{}, err
 	}
@@ -518,13 +590,9 @@ func (s *Service) forgetDevice(ctx context.Context, d Definition, conn orchestra
 
 	key := deviceKey(d.ID, conn.Label)
 
-	s.mu.Lock()
-	for _, p := range s.signIns {
-		if p.link != nil && p.def.ID == d.ID && p.link.label == conn.Label {
-			p.link.cancel()
-		}
-	}
+	s.endLinks(d.ID, conn.Label)
 
+	s.mu.Lock()
 	acc, svc := s.held[key], s.devices[d.ID]
 	s.mu.Unlock()
 
@@ -679,6 +747,22 @@ func (s *Service) Members(ctx context.Context, integration, label, chat string) 
 	}
 
 	return lister.Members(ctx, chat)
+}
+
+// KeptChat is a chat kept of a Connection of kind device by its id, listed or not (issue #1360); false when none is
+// kept or the service keeps no chat off its list.
+func (s *Service) KeptChat(ctx context.Context, integration, label, id string) (messaging.Chat, bool, error) {
+	acc, err := s.heldAccount(ctx, integration, label)
+	if err != nil {
+		return messaging.Chat{}, false, err
+	}
+
+	finder, ok := acc.(messaging.ChatFinder)
+	if !ok {
+		return messaging.Chat{}, false, nil
+	}
+
+	return finder.KeptChat(ctx, id)
 }
 
 // Messages lists the messages kept of a Connection of kind device, the latest first (issue #631).

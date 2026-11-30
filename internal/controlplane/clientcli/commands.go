@@ -298,6 +298,9 @@ var commands = []command{
 			fs.String("key", "main", "for aws: the name of the key that assumes the role")
 			fs.String("key-file", "", "for aws, when the key is new or replaced: the access key file the AWS "+
 				"console gives (.csv), or a file with ACCESS_KEY_ID:SECRET_ACCESS_KEY, or - for standard input")
+			fs.String("chats", "", "on or off: whether your Bots may use the account in chats, as `integrations "+
+				"chats` sets it (default: a new account of your own, a phone you link or yourself at lark, starts "+
+				"on, every other off; one connected again keeps its own)")
 			jsonFlag(fs)
 		},
 		run: integrationsConnect,
@@ -358,8 +361,9 @@ var commands = []command{
 	},
 	{
 		name: "integrations chats", args: "<integration>:<label> on|off", min: 2, max: 2,
-		summary: "let the coordinator use an account in chats, and give it to its Runs, or stop it (owner)",
-		flags:   jsonFlag, run: integrationsChats,
+		summary: "let the coordinator use an account in chats, and give it to its Runs, or stop it; first chosen " +
+			"while connecting, with --chats (owner)",
+		flags: jsonFlag, run: integrationsChats,
 	},
 	{
 		name: "integrations proxy", args: "<integration>:<label> <proxy>|off", min: 2, max: 2,
@@ -1257,7 +1261,8 @@ var commands = []command{
 			fs.String("state", "", "only these states, separated by commas: proposed, open, doing, review, done, "+
 				"dropped, duplicate")
 			fs.String("who", "", "only those of me, unknown, bot:<bot id> or a person's name")
-			fs.String("source", "", "only those from owner, chat, routine, lark or zalo")
+			fs.String("source", "", "only those from owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, "+
+				"meeting or github")
 			fs.String("project", "", "only those of this project, by its name or id; none for those without one")
 			fs.String("due-from", "", "only those due from this time (YYYY-MM-DD[ HH:MM], this machine's zone)")
 			fs.String("due-to", "", "only those due before this time")

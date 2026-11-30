@@ -30,6 +30,7 @@ var transitions = map[move][]string{
 	// opens one only through WaitOn, when a message shows the owner waits on a person for it (issue #1142; owner,
 	// 2026-11-25): Accept is the owner's alone.
 	{Proposed, Open}:      {Owner, Bot},
+	{Proposed, Done}:      {Bot}, // With the same delivery evidence as for an open item (owner, 2026-11-29).
 	{Proposed, Dropped}:   {Owner, Bot},
 	{Proposed, Duplicate}: {Owner},
 	// The Bot assigned starts (Chatwoot's assignee_agent_bot_id, Hermes kanban's running).
@@ -534,10 +535,10 @@ type Closing struct {
 	Evidence []Link
 }
 
-// Done closes an open or doing to-do as done. The owner closes any; closing a doing item fences its attempt. A Bot
-// closes the item of its own attempt, done by itself, with evidence; records for the owner what he did, done by
-// him, with his message as evidence; or records an open item a person did, done by them, with their message as
-// evidence and its words in the reason (issue #1204).
+// Done closes an open or doing to-do as done. Closing a doing item fences its attempt. A Bot closes the item of
+// its own attempt with evidence of its work, or records what the owner did with his message as evidence. It can
+// also record what a person did on an open item with their message and its words in the reason (issue #1204).
+// A Bot records what the owner or a person did on a proposed item with the same evidence (issue #1164).
 func (s *Store) Done(ctx context.Context, c Change, cl Closing) (Todo, error) {
 	cl.DoneBy.Name = strings.TrimSpace(cl.DoneBy.Name)
 
@@ -632,9 +633,9 @@ func (s *Store) Done(ctx context.Context, c Change, cl Closing) (Todo, error) {
 				}
 			}
 
-			// A person's work is recorded on an open item only: a doing one is a Bot's attempt, closed by that Bot.
-			if forPerson && cur.State != Open {
-				return nil, fmt.Errorf("%w: a Bot records as a person's only an open to-do, not a %s one",
+			// A doing item is a Bot's attempt. A person can deliver the work of an open item or a proposal.
+			if forPerson && cur.State != Open && cur.State != Proposed {
+				return nil, fmt.Errorf("%w: a Bot records a person's work on an open or proposed to-do, got %s",
 					storeerr.ErrConflict, cur.State)
 			}
 
@@ -794,8 +795,8 @@ func (s *Store) RecordSent(ctx context.Context, c Change, l Link) (Todo, error) 
 	case c.Actor.Kind != Bot:
 		return Todo{}, fmt.Errorf("%w: only a Bot records what it sent", storeerr.ErrForbidden)
 	case !personsMessage(l):
-		return Todo{}, fmt.Errorf("%w: a message sent is a zalo_message, whatsapp_message or lark_message with the "+
-			"account and the chat", storeerr.ErrInvalid)
+		return Todo{}, fmt.Errorf("%w: a message sent is a zalo_message, whatsapp_message, telegram_message or "+
+			"lark_message with the account and the chat", storeerr.ErrInvalid)
 	}
 
 	if err := checkEvidence([]Link{l}); err != nil {
@@ -887,7 +888,7 @@ func (s *Store) readFor(ctx context.Context, c Change) (Todo, error) {
 }
 
 // personsMessage says whether a Link is a person's message given as evidence: a LinkZaloMessage,
-// LinkWhatsAppMessage or LinkLarkMessage that names its account and chat (issue #1204).
+// LinkWhatsAppMessage, LinkTelegramMessage or LinkLarkMessage that names its account and chat (issue #1204).
 func personsMessage(l Link) bool { return messageService[l.Kind] != "" && l.Chat != "" }
 
 // personSent checks the evidence a Bot gives that a person did an item, or took the work of a proposal it added
@@ -942,9 +943,9 @@ func (s *Store) personSent(ctx context.Context, t Todo, evidence []Link) (doneIn
 	}
 
 	return "", fmt.Errorf("%w: a Bot recording a person's work gives as evidence their message (zalo_message, "+
-		"whatsapp_message or lark_message, with the account and the chat) sent after the to-do was made, in its own "+
-		"chat, in another chat of that account where the person who asked is a member, or, for a to-do waiting on "+
-		"them, anywhere on that account", storeerr.ErrInvalid)
+		"whatsapp_message, telegram_message or lark_message, with the account and the chat) sent after the to-do "+
+		"was made, in its own chat, in another chat of that account where the person who asked is a member, or, "+
+		"for a to-do waiting on them, anywhere on that account", storeerr.ErrInvalid)
 }
 
 // waitedOn is the id of the person an item waits on: the sender of the message that shows it, the latest
@@ -1045,12 +1046,13 @@ func ownersMessage(ctx context.Context, q *store.Queries, c Change, cur store.To
 
 	return fmt.Errorf("%w: a Bot recording for the owner gives as evidence his comment on the to-do (comment, by its "+
 		"revision), his message in the to-do's chat, or the message he sent himself after it was made in the to-do's "+
-		"Zalo, WhatsApp or Lark chat, or in another chat of that account where the person who asked is a member",
+		"Zalo, WhatsApp, Telegram or Lark chat, or in another chat of that account where the person who asked is a "+
+		"member",
 		storeerr.ErrInvalid)
 }
 
 // ownerSent says whether a message the owner sent is evidence that he answered the item (issue #1004; owner,
-// 2026-11-21: done when he sends): a LinkZaloSent, LinkWhatsAppSent or LinkLarkSent of the item's own account at
+// 2026-11-21: done when he sends): a LinkZaloSent, LinkWhatsAppSent, LinkTelegramSent or LinkLarkSent of the item's own account at
 // its service (an item without its account has none), that the server keeps of that account or the service's API
 // returns, that he sent himself and that is later than the item; in the item's own chat, or in another chat of that
 // account where the person who asked is a member when it is read (issue #1163; owner, 2026-11-25). For an answer in

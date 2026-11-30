@@ -35,7 +35,7 @@ type triageToolsFile struct {
 func TestTheTriageEvalHasTheBotsTools(t *testing.T) {
 	t.Parallel()
 
-	sw := newSecretaryWorldOf(t, "lark:me", "google:me", "zalo:main", "whatsapp:main")
+	sw := newSecretaryWorldOf(t, "lark:me", "google:me", "zalo:main", "whatsapp:main", "telegram:main")
 	pi := sw.wake()
 
 	var names []string
@@ -45,14 +45,16 @@ func TestTheTriageEvalHasTheBotsTools(t *testing.T) {
 
 	got := triageToolsFile{
 		About: "The tools a read run of the triage Routine lists and the Tools block of the Bot's prompt, as the " +
-			"control plane gives them to a Bot with lark:me, google:me, zalo:main, whatsapp:main and the meetings. " +
+			"control plane gives them to a Bot with lark:me, google:me, zalo:main, whatsapp:main, telegram:main and " +
+			"the meetings. " +
 			"Written by go test ./internal/controlplane/agentapi -run TestTheTriageEvalHasTheBotsTools -update; " +
 			"triage.eval.mjs gives them to the model.",
 		Guide: agenttool.ToolGuide(sw.api.BotTools(t.Context(), sw.bot)),
 		Tools: sw.tools(pi),
 	}
 	for _, want := range []string{agenttool.ToolInboxUpdate, agenttool.ToolInboxDrop, agenttool.ToolMeetingGet,
-		agenttool.ToolAccountRead, agenttool.ToolZaloMessages, agenttool.ToolWhatsAppMessages, agenttool.ToolMemory} {
+		agenttool.ToolAccountRead, agenttool.ToolZaloMessages, agenttool.ToolWhatsAppMessages,
+		agenttool.ToolTelegramMessages, agenttool.ToolMemory} {
 		require.Contains(t, names, want)
 	}
 	require.Contains(t, got.Guide, "- Inbox: ")

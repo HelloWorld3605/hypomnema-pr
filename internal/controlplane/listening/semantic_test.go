@@ -527,8 +527,9 @@ func byStory(call modelCall) (string, error) {
 }
 
 // Design row "2. Cheap model", the clusters: the model merges what one story says in other words, the code audits
-// each cluster (3 members, 2 authors, 2 core: radar audit_clusters.py), a failed one is capped at 54 and so thin
-// evidence, keeping its uncapped score, and each item says its fit.
+// each cluster (3 members, 2 authors, 2 core: radar audit_clusters.py), a failed one has its evidence confidence
+// capped, so thin evidence, while its rank keeps its score (radar references/clustering-contract.md:29,
+// scoring-contract.md:32; issue #1382), and each item says its fit.
 func TestTheReviewJoinsOneStoryToldInOtherWordsAndIsAudited(t *testing.T) {
 	t.Parallel()
 
@@ -566,28 +567,26 @@ func TestTheReviewJoinsOneStoryToldInOtherWordsAndIsAudited(t *testing.T) {
 	require.Len(t, a.Clusters, 2)
 	assert.Contains(t, a.Pass.Clusters.Detail, "1 passed the audit")
 
-	double, login := a.Clusters[0], a.Clusters[1]
+	login, double := a.Clusters[0], a.Clusters[1]
 	assert.Equal(t, "Bị trừ phí hai lần", double.Title, "the model's title is the cluster's")
 	assert.Len(t, double.Items, 3)
 	assert.Equal(t, []string{"board", "forum"}, double.Sources)
 	assert.Equal(t, &listening.Audit{Status: listening.AuditPassed, Members: 3, Authors: 3, Direct: 3, Core: 3},
 		double.Audit)
-	assert.Equal(t, "c1", double.ID)
+	assert.Equal(t, "c2", double.ID)
 
 	require.NotNil(t, login.Audit)
 	assert.Equal(t, listening.AuditFailed, login.Audit.Status)
 	assert.Equal(t, []string{"member_count"}, login.Audit.Failed)
-	require.NotNil(t, login.Audit.UncappedScore, "the model's best items made it the best cluster before the cap")
-	assert.Greater(t, *login.Audit.UncappedScore, double.Score)
-	assert.InDelta(t, 54.0, login.Score, 1e-9)
-	assert.Equal(t, "c2", login.ID, "capped, it falls behind the cluster that passed")
+	assert.Greater(t, login.Score, double.Score, "a failed audit does not cap the rank")
+	assert.Equal(t, "c1", login.ID, "its best items keep it the best cluster")
 
 	assert.Equal(t, listening.ThinEvidence, login.Uncertainty, "a failed audit is thin evidence")
 
 	for _, it := range a.Items {
-		want := "c1"
+		want := "c2"
 		if storyOf(it.Title) == "login" {
-			want = "c2"
+			want = "c1"
 		}
 
 		assert.Equal(t, want, it.Cluster)
@@ -675,7 +674,7 @@ func TestARefusedPlanKeepsTheCodesClusters(t *testing.T) {
 
 	for _, cl := range a.Clusters {
 		assert.Equal(t, listening.AuditFailed, cl.Audit.Status)
-		assert.LessOrEqual(t, cl.Score, 54.0)
+		assert.NotEmpty(t, cl.Uncertainty, "a failed audit is weak evidence")
 	}
 }
 
@@ -727,7 +726,7 @@ func TestTheFullReadKeepsOnlyQuotesFoundInThePost(t *testing.T) {
 		}})
 	})
 
-	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, http.DefaultClient)[1]
+	reddit := listening.Sources(listening.Endpoints{ArcticURL: arcticURL}, siteClient)[1]
 	thread := authored("abc123", "VETC trừ tiền hai lần ở trạm Long Thành", "u/an", 1)
 	thread.Text = "Qua trạm Long Thành bị trừ 2 lần, mất 2 lần phí."
 	thread.Direct = true // the source's own record: its post is read as the source gave it
@@ -752,7 +751,7 @@ func TestTheFullReadKeepsOnlyQuotesFoundInThePost(t *testing.T) {
 		{Name: "reddit", Backends: []listening.Backend{(&backend{items: []listening.Item{thread}}).spec("fake", "r")},
 			Read: reddit.Read},
 		{Name: "web", Backends: []listening.Backend{(&backend{items: []listening.Item{page}}).spec("fake", "w")},
-			Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read},
+			Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read},
 	}
 
 	read := func(call modelCall) (string, error) {
@@ -868,8 +867,10 @@ func TestJudgmentsAreKeptForALaterSearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, m.Calls("rerank"), 1, "the scores are kept")
 	assert.Len(t, m.Calls("read"), 1, "the readings are kept")
-	assert.Len(t, m.Calls("clusters"), 1, "the same set's review is kept, by the hash of what the model was given")
-	assert.Equal(t, 2, again.Pass.Clusters.Cached)
+	// The cluster review is asked again: its cache of whole sets hit 0 of 6 real searches repeated half an hour apart
+	// (issue #1382, review round 1 of PR #1398), so it was removed.
+	assert.Len(t, m.Calls("clusters"), 2, "the review of a whole set is asked each time")
+	assert.Zero(t, again.Pass.Clusters.Cached)
 	assert.Equal(t, 2, again.Pass.Rerank.Cached)
 	assert.Equal(t, 2, again.Pass.Read.Cached)
 	assert.Zero(t, again.Pass.Rerank.Calls)
@@ -884,7 +885,7 @@ func TestJudgmentsAreKeptForALaterSearch(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, m.Calls("rerank"), 2)
 	assert.Len(t, candidates(m.Calls("rerank")[1].User), 1, "only the changed item is asked")
-	assert.Len(t, m.Calls("clusters"), 2, "a changed set is reviewed again")
+	assert.Len(t, m.Calls("clusters"), 3, "each search reviews its set")
 
 	// A day later the scores are asked again.
 	c.Advance(25 * time.Hour)

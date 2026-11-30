@@ -30,6 +30,10 @@ type Account struct {
 	VerifyFailures     int64
 	VerifyRetryAt      sql.NullInt64
 	VerifyLoginVersion int64
+	FreedAt            sql.NullInt64
+	OffCode            sql.NullString
+	OffReason          sql.NullString
+	OffAt              sql.NullInt64
 }
 
 type AccountCooldown struct {
@@ -38,6 +42,7 @@ type AccountCooldown struct {
 	Until      int64
 	Reason     string
 	Code       string
+	Revision   int64
 }
 
 type ActionPolicy struct {
@@ -644,6 +649,11 @@ type GithubDelivery struct {
 	ReceivedAt int64
 }
 
+type HiddenModel struct {
+	Provider string
+	Model    string
+}
+
 type InboxChatRead struct {
 	Integration string
 	Label       string
@@ -685,12 +695,6 @@ type ListeningBackend struct {
 	LastCode    string
 	LastDetail  string
 	UpdatedAt   int64
-}
-
-type ListeningReading struct {
-	Source string
-	Day    string
-	Items  int64
 }
 
 type ListeningSource struct {

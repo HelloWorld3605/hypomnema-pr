@@ -1,6 +1,7 @@
 // fakeWorld is the owner's world as the triage's tools answer it, for triage-world.mjs (the MCP server the model
 // calls) and triage.eval.mjs (the check, new-messages.mjs, that names the conversations): his Inbox, which the
-// calls change, so that a case can check what it ends as; his Zalo and WhatsApp as the server keeps them, his Lark
+// calls change, so that a case can check what it ends as; his Zalo, WhatsApp and Telegram as the server keeps them, his
+// Lark
 // through account_read, his recorded meetings, and the memory tool. The tools are the server's own
 // (triage-tools.json, which a Go test writes; issue #1206): their names, descriptions and schemas, so that the model
 // sees what a read run of the triage sees. The Inbox's answers keep the server's rules that decide a case (who may
@@ -24,8 +25,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const served = JSON.parse(readFileSync(join(here, "triage-tools.json"), "utf8"));
 
 const bot = "bot bot_main";
-const sentKinds = ["zalo_sent", "whatsapp_sent", "lark_sent"];
-const messageKinds = ["zalo_message", "whatsapp_message", "lark_message"];
+const sentKinds = ["zalo_sent", "whatsapp_sent", "telegram_sent", "lark_sent"];
+const messageKinds = ["zalo_message", "whatsapp_message", "telegram_message", "lark_message"];
 // canonical is a value's JSON with its keys in order: a request as the server compares it once parsed, whatever the
 // order of its fields (inboxstore.requestHash).
 const canonical = (v) => (v && typeof v === "object" && !Array.isArray(v)
@@ -66,6 +67,16 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
     }
     const m = messages.find((x) => x.ID === l.ref && x.Chat === l.chat);
     return m && { fromMe: Boolean(m.FromMe) };
+  };
+  // ofItem says whether a Link of a message is of the item's own account at its service, as the server binds it
+  // (inboxstore ownerSent, personSent: an item without its account is never closed so): a Telegram one in the item's
+  // own chat too, since a Telegram account lists no members, and so the server counts no message in another chat of
+  // it (inbox/sent.go, issue #1410).
+  const ofItem = (item, l) => {
+    const service = l.kind.split("_")[0];
+    const src = item.source ?? {};
+    if (src.kind !== service || !src.account || l.account !== src.account) return false;
+    return service !== "telegram" || l.chat === src.id;
   };
   const meetings = world.meetings ?? [];
   // The Runs of the item's attempt, each { id, pulls }, as the control plane knows them.
@@ -218,14 +229,15 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
       if (args.for_owner && args.done_by) return refuse("invalid request: for_owner or done_by, not both");
       let doneBy = "me";
       if (args.for_owner) {
-        const his = evidence.some((l) => sentKinds.includes(l.kind) && l.account && l.chat && sent(l)?.fromMe) ||
+        const his = evidence.some((l) => sentKinds.includes(l.kind) && l.account && l.chat && ofItem(item, l) &&
+          sent(l)?.fromMe) ||
           evidence.some((l) => l.kind === "comment" && item.history.some((e) =>
             String(e.revision) === String(l.ref) && e.kind === "commented" && e.by === "owner"));
         if (!his) {
           return refuse("invalid request: a Bot recording for the owner gives as evidence his comment on the to-do " +
             "(comment, by its revision), his message in the to-do's chat, or the message he sent himself after it " +
-            "was made in the to-do's Zalo, WhatsApp or Lark chat, or in another chat of that account where the " +
-            "person who asked is a member");
+            "was made in the to-do's Zalo, WhatsApp, Telegram or Lark chat, or in another chat of that account where " +
+            "the person who asked is a member");
         }
       } else if (args.done_by) {
         if (item.created_by === "owner") {
@@ -233,9 +245,10 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
             "person's message");
         }
         if (!String(args.reason ?? "").trim()) return refuse("invalid request: quote their message in the reason");
-        if (!evidence.some((l) => messageKinds.includes(l.kind) && l.account && l.chat && sent(l)?.fromMe === false)) {
+        if (!evidence.some((l) => messageKinds.includes(l.kind) && l.account && l.chat && ofItem(item, l) &&
+          sent(l)?.fromMe === false)) {
           return refuse("invalid request: a Bot recording a person's work gives as evidence their message " +
-            "(zalo_message, whatsapp_message or lark_message, with the account and the chat)");
+            "(zalo_message, whatsapp_message, telegram_message or lark_message, with the account and the chat)");
         }
         doneBy = `person ${args.done_by}`;
       } else {
@@ -326,7 +339,7 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
   const call = (name, args = {}) => {
     if (inbox[name]) return inbox[name](args);
     const service = name.split("_")[0];
-    if (service === "zalo" || service === "whatsapp") return messaging(service, name, args);
+    if (service === "zalo" || service === "whatsapp" || service === "telegram") return messaging(service, name, args);
     switch (name) {
       case "account_read":
         if (args.host === "open.larksuite.com") return larkRead(args);

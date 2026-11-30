@@ -76,6 +76,9 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		return fmt.Errorf("%w: gateway model %s waits until %s", ErrCoolingDown, r.model, millis(until))
 	case profilestore.GatewayOnly(r.runtime) && !r.gateway:
 		return fmt.Errorf("%w: task %s: %s", ErrInvalid, task.ID, profilestore.NeedsGatewayMessage) // issue #381
+	case r.moved && spec.Continue:
+		// The routing moved the Task to another entry: its Conversation is of the model it left (issue #1446).
+		return fmt.Errorf("%w: task %s moved to %s: it needs a new conversation", ErrInvalid, task.ID, r.model)
 	case len(r.chain) > 0 && !spec.Continue && r.runtime != spec.Runtime:
 		return fmt.Errorf("%w: role routing selected runtime %s", ErrInvalid, r.runtime)
 	}

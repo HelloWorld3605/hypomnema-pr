@@ -101,21 +101,21 @@ func TestAConnectionIsRecordedForAKnownHost(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
 
-	_, err := w.s.SetConnection(ctx, "unknown.example", "work", "", "s1")
+	_, err := w.s.SetConnection(ctx, "unknown.example", "work", "", "s1", nil)
 	require.ErrorIs(t, err, ErrInvalid)
 
-	_, err = w.s.SetConnection(ctx, "github.com", "Work", "", "s1")
+	_, err = w.s.SetConnection(ctx, "github.com", "Work", "", "s1", nil)
 	require.ErrorIs(t, err, ErrInvalid)
 
-	_, err = w.s.SetConnection(ctx, "github.com", "work", "", "")
+	_, err = w.s.SetConnection(ctx, "github.com", "work", "", "", nil)
 	require.ErrorIs(t, err, ErrInvalid)
 
-	first, err := w.s.SetConnection(ctx, "github.com", "work", "", "s1")
+	first, err := w.s.SetConnection(ctx, "github.com", "work", "", "s1", nil)
 	require.NoError(t, err)
 
 	w.advance(UnplaceableAfter)
 
-	again, err := w.s.SetConnection(ctx, "github.com", "work", "octocat", "s2")
+	again, err := w.s.SetConnection(ctx, "github.com", "work", "octocat", "s2", nil)
 	require.NoError(t, err)
 	assert.Equal(t, [2]string{"s2", "octocat"}, [2]string{again.Secret, again.Account})
 	assert.Equal(t, first.CreatedAt, again.CreatedAt)

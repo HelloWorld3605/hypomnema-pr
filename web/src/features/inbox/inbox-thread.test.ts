@@ -388,3 +388,32 @@ test("a GitHub call is shown by its caller", () => {
       .words,
   ).toBe("The GitHub App reviewed the pull request")
 })
+
+// Scenario: issue #1410. A Telegram item is sent from as a WhatsApp one: its confirmation names the person and
+// Telegram with the account, and the message it waits on is the kept Telegram message of its own chat.
+test("a Telegram item is sent to and waits on its own chat", () => {
+  const mira = source({
+    kind: "telegram",
+    id: "user:5550001",
+    account: "main",
+    ref: { kind: "telegram_message", ref: "42" },
+  })
+  expect(canSend(mira)).toBe(true)
+  expect(sendQuestion(mira, "Mira Okafor")).toBe("Send to Mira Okafor on Telegram (main)?")
+  expect(canSend({ ...mira, state: "dropped" })).toBe(false)
+
+  expect(
+    waitingPlace(mira.source, {
+      by: "Tomas",
+      quote: "I'll send it tonight",
+      ref: { kind: "telegram_message", ref: "43" },
+    }),
+  ).toEqual({ kind: "message", integration: "telegram", chat: "user:5550001", id: "43" })
+  expect(
+    waitingPlace(mira.source, {
+      by: "Tomas",
+      quote: "I'll send it tonight",
+      ref: { kind: "whatsapp_message", ref: "43" },
+    }),
+  ).toEqual({ kind: "name" })
+})

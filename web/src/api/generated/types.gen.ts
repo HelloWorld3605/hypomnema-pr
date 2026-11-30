@@ -1175,10 +1175,6 @@ export type ListeningSource = {
    */
   checked_at?: string;
   last_success_at?: string;
-  /**
-   * Items real searches read in the last 7 UTC days, before duplicates are removed.
-   */
-  items_this_week: number;
   last_error?: ListeningFailure;
   /**
    * Its backends, in the order a search tries them.
@@ -2023,7 +2019,7 @@ export type IntegrationConnection = {
    */
   key?: string;
   /**
-   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner turns it on.
+   * Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an app) starts on, every other off.
    */
   chats: boolean;
   /**
@@ -2173,6 +2169,10 @@ export type NewAccountConnection = {
    */
   key?: string;
   access_key_id?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SupersetDashboardSummary = {
@@ -2484,6 +2484,10 @@ export type NewSignIn = {
    * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
    */
   flow?: 'qr' | 'phone';
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type SignIn = {
@@ -2554,9 +2558,9 @@ export type NewGitHost = {
 
 export type NewGitHostToken = {
   /**
-   * An access token of the host that can push branches and open pull requests.
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
    */
-  token: string;
+  chats?: boolean;
 };
 
 export type Repo = {
@@ -3258,6 +3262,22 @@ export type Account = {
    * The provider's own words for why it rests, while it rests; rate_limited for an account a node's run cooled after a limit.
    */
   cooling_reason?: string;
+  /**
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+   */
+  off_code?: 'workspace_deactivated';
+  /**
+   * The provider's code and short message for it, without secrets, with off_code.
+   */
+  off_reason?: string;
+  /**
+   * When it was taken out of use, with off_code.
+   */
+  off_at?: string;
+  /**
+   * The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
+   */
+  workspace?: string;
   email?: string;
   plan?: string;
   /**
@@ -3631,27 +3651,6 @@ export type GatewayUsage = {
   by_model: Array<GatewayUsageGroup>;
   by_key: Array<GatewayUsageGroup>;
   by_account: Array<GatewayUsageGroup>;
-  /**
-   * The requests the provider refused for its safety policy, by day and account, oldest day first (issue #1413), for the owner to see repeats. Nothing acts on them.
-   */
-  refusals: Array<GatewayRefusalCount>;
-};
-
-export type GatewayRefusalCount = {
-  /**
-   * The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-   */
-  day: string;
-  /**
-   * The subscription account that served the refused requests; empty for an API provider.
-   */
-  account_id: string;
-  account_label?: string;
-  /**
-   * The account's runtime, when it is still there.
-   */
-  runtime?: string;
-  count: number;
 };
 
 export type GatewayRequest = {
@@ -3882,9 +3881,9 @@ export type AccountLimits = {
    */
   read_at?: string;
   /**
-   * Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first.
+   * Why there are no windows, or, beside windows, why they are an earlier reading than now (read_at says when): this kind of account says none; the account has no sign-in here that can ask; the vendor asked to wait; the vendor refused the account's token (401 or 403: signed out, or the account disabled); the call failed; Google wants the account verified first; ChatGPT deactivated the account's workspace, whose accounts are not asked until the owner turns them on or presses "Check again" (issue #1414).
    */
-  unavailable?: 'not_given' | 'sign_in' | 'resting' | 'refused' | 'failed' | 'verification';
+  unavailable?: 'not_given' | 'sign_in' | 'resting' | 'refused' | 'failed' | 'verification' | 'workspace_deactivated';
   /**
    * What went wrong, in the server's words, when the call failed or was refused.
    */
@@ -3909,6 +3908,10 @@ export type GatewayModel = {
    * What a client calls the model.
    */
   name: string;
+  /**
+   * The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
+   */
+  hidden: boolean;
   /**
    * Where it is served from, tried in order.
    */
@@ -4812,6 +4815,10 @@ export type Provider = {
    */
   api_key_ref?: string;
   models: Array<string>;
+  /**
+   * The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from `models`: a name the vendor no longer lists stays here.
+   */
+  hidden_models: Array<string>;
   source: string;
   updated_at: string;
 };
@@ -4824,6 +4831,10 @@ export type Model = {
   provider: string;
   name: string;
   kind: string;
+  /**
+   * The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
+   */
+  hidden: boolean;
 };
 
 /**
@@ -5932,9 +5943,9 @@ export type TodoDue = {
 };
 
 /**
- * zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
+ * zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's message, the evidence a Bot gives that they did the item. comment is the owner's comment on the item itself, by the revision it made: the evidence a Bot gives that he did it.
  */
-export type TodoLinkKind = 'url' | 'chat_message' | 'mail' | 'run' | 'pull_request' | 'meeting_line' | 'lark_message' | 'zalo_message' | 'whatsapp_message' | 'zalo_sent' | 'whatsapp_sent' | 'lark_sent' | 'comment';
+export type TodoLinkKind = 'url' | 'chat_message' | 'mail' | 'run' | 'pull_request' | 'meeting_line' | 'lark_message' | 'zalo_message' | 'whatsapp_message' | 'telegram_message' | 'zalo_sent' | 'whatsapp_sent' | 'telegram_sent' | 'lark_sent' | 'comment';
 
 /**
  * A typed reference, to where an item came from or to what shows it is done.
@@ -5947,7 +5958,7 @@ export type TodoLink = {
   ref: string;
   label?: string;
   /**
-   * The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, lark_message).
+   * The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent, lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message, lark_message).
    */
   account?: string;
   /**
@@ -5957,18 +5968,18 @@ export type TodoLink = {
 };
 
 /**
- * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one.
+ * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
  */
-export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'gmail' | 'meeting' | 'github';
+export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github' | 'account';
 
 export type TodoSource = {
   kind: TodoSourceKind;
   /**
-   * The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
+   * The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
    */
   id?: string;
   /**
-   * The owner's account the chat or thread is in; zalo, whatsapp and gmail, and lark when given.
+   * The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
    */
   account?: string;
   /**
@@ -6158,7 +6169,7 @@ export type InboxChatDefaults = {
 
 export type InboxChatSource = {
   /**
-   * zalo, whatsapp or lark.
+   * zalo, whatsapp, telegram or lark.
    */
   integration: string;
   label: string;
@@ -6304,16 +6315,16 @@ export type InboxNeedsYou = {
 };
 
 /**
- * Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
+ * Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there, gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's and a chat's come from the token.
  */
 export type NewTodoSource = {
   kind?: TodoSourceKind;
   /**
-   * The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only.
+   * The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
    */
   id?: string;
   /**
-   * The owner's account the chat or thread is in; required for zalo, whatsapp and gmail.
+   * The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
    */
   account?: string;
   quote?: string;
@@ -6505,11 +6516,26 @@ export type NewAccountConnectionWritable = {
   key?: string;
   access_key_id?: string;
   secret_access_key?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewIntegrationClientWritable = {
   client_id: string;
   client_secret: string;
+};
+
+export type NewGitHostTokenWritable = {
+  /**
+   * An access token of the host that can push branches and open pull requests.
+   */
+  token: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts off, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewTokenAccountWritable = {
@@ -8521,7 +8547,7 @@ export type DeleteGitHostConnectionResponses = {
 export type DeleteGitHostConnectionResponse = DeleteGitHostConnectionResponses[keyof DeleteGitHostConnectionResponses];
 
 export type PutGitHostConnectionData = {
-  body: NewGitHostToken;
+  body: NewGitHostTokenWritable;
   path: {
     host: string;
     label: string;
@@ -10276,6 +10302,33 @@ export type GetAccountLimitsResponses = {
 
 export type GetAccountLimitsResponse = GetAccountLimitsResponses[keyof GetAccountLimitsResponses];
 
+export type CheckAccountWorkspaceData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/workspace-check';
+};
+
+export type CheckAccountWorkspaceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CheckAccountWorkspaceError = CheckAccountWorkspaceErrors[keyof CheckAccountWorkspaceErrors];
+
+export type CheckAccountWorkspaceResponses = {
+  /**
+   * What the call said, or the last reading with why it is old.
+   */
+  200: AccountLimits;
+};
+
+export type CheckAccountWorkspaceResponse = CheckAccountWorkspaceResponses[keyof CheckAccountWorkspaceResponses];
+
 export type RedeemAccountLimitResetData = {
   body: AccountLimitReset;
   path: {
@@ -10302,6 +10355,33 @@ export type RedeemAccountLimitResetResponses = {
 };
 
 export type RedeemAccountLimitResetResponse = RedeemAccountLimitResetResponses[keyof RedeemAccountLimitResetResponses];
+
+export type EndAccountUsageLimitData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/accounts/{account_id}/limits/back';
+};
+
+export type EndAccountUsageLimitErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EndAccountUsageLimitError = EndAccountUsageLimitErrors[keyof EndAccountUsageLimitErrors];
+
+export type EndAccountUsageLimitResponses = {
+  /**
+   * The account, in use again.
+   */
+  200: Account;
+};
+
+export type EndAccountUsageLimitResponse = EndAccountUsageLimitResponses[keyof EndAccountUsageLimitResponses];
 
 export type ListGatewayModelsData = {
   body?: never;
@@ -13820,6 +13900,68 @@ export type ApplyProviderResponses = {
 };
 
 export type ApplyProviderResponse = ApplyProviderResponses[keyof ApplyProviderResponses];
+
+export type ShowProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type ShowProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ShowProviderModelError = ShowProviderModelErrors[keyof ShowProviderModelErrors];
+
+export type ShowProviderModelResponses = {
+  /**
+   * The provider, the model no longer among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type ShowProviderModelResponse = ShowProviderModelResponses[keyof ShowProviderModelResponses];
+
+export type HideProviderModelData = {
+  body?: never;
+  path: {
+    name: string;
+    /**
+     * One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/providers/{name}/hidden-models/{model}';
+};
+
+export type HideProviderModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type HideProviderModelError = HideProviderModelErrors[keyof HideProviderModelErrors];
+
+export type HideProviderModelResponses = {
+  /**
+   * The provider, the model among its hidden ones.
+   */
+  200: Provider;
+};
+
+export type HideProviderModelResponse = HideProviderModelResponses[keyof HideProviderModelResponses];
 
 export type ListModelsData = {
   body?: never;

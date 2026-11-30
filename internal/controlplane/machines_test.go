@@ -95,7 +95,7 @@ func TestOwnerMovesAMachineProviderToAnAWSRole(t *testing.T) {
 	_, err = command(t, cfg, "machines", "providers", "key", "aws", "--key", "aws:main-machines")
 	require.ErrorContains(t, err, "connect the role first")
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
@@ -103,7 +103,7 @@ func TestOwnerMovesAMachineProviderToAnAWSRole(t *testing.T) {
 	_, err = svc.SaveServiceConnection(t.Context(), orchestration.Connection{
 		Integration: "aws", Label: "main-machines", Account: "123456789012", Secret: "integration-aws-main",
 		Address: "arn:aws:iam::123456789012:role/hypomnema/machines",
-	})
+	}, nil)
 	require.NoError(t, err)
 
 	out, err := command(t, cfg, "machines", "providers", "key", "aws", "--key", "aws:main-machines")

@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -316,9 +317,20 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 		return
 	}
 
+	if failure.WorkspaceDeactivated() && s.takeWorkspaceOff(ctx, codexRuntime, token, failure.Code, failure.Message) {
+		return
+	}
+
 	if model == "" || !failure.ModelCapacity() {
-		s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt, codexCode(failure),
-			failure.Message)
+		code, reason := codexCode(failure), failure.Message
+		if code == CoolingBilling && failure.Code != "" && !strings.Contains(reason, failure.Code) {
+			// The code that says credits are spent is kept with the words: the card offers "Add credits" only when a
+			// code or the words say so, as OpenAI's 402 also covers a payment or a workspace problem (issue #1414,
+			// row 7).
+			reason = failure.Code + ": " + reason
+		}
+
+		s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt, code, reason)
 
 		return
 	}
@@ -336,6 +348,45 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 	s.logger.WarnContext(ctx, "a model of an account rests",
 		slog.String("event", "modelgateway.model_rests"), slog.String("account_id", token.AccountID),
 		slog.String("model", model), slog.Time("until", until), slog.String("reason", failure.Reason()))
+}
+
+// WorkspaceAccounts is Subscriptions that can take every account of a vendor's workspace out of use at once, until
+// the owner turns them on again (issue #1414): sub2api stops every account with the same chatgpt_account_id and saves
+// that state (openai_team_linked_error.go), where a timed rest would let them back into use by themselves.
+type WorkspaceAccounts interface {
+	// TakeWorkspaceOff takes the account and every account of its runtime with the same vendor id (Codex: the
+	// ChatGPT workspace) out of use; reason is the provider's code and message, which it keeps short and without
+	// secrets.
+	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error
+}
+
+// takeWorkspaceOff takes an account's workspace out of use after ChatGPT said it was deactivated (issue #1414);
+// false when the accounts cannot, so the account rests as for the 402 it came with. Only the code is logged: the
+// message is the store's to keep short and clean of secrets.
+func (s *Server) takeWorkspaceOff(ctx context.Context, runtime string, token AccountToken, code, message string) bool {
+	workspaces, ok := s.accounts.(WorkspaceAccounts)
+	if !ok {
+		return false
+	}
+
+	reason := code
+	if message != "" {
+		reason += ": " + message
+	}
+
+	if err := workspaces.TakeWorkspaceOff(context.WithoutCancel(ctx), runtime, token.AccountID, reason); err != nil {
+		s.logger.ErrorContext(ctx, "taking a deactivated workspace's accounts out of use",
+			slog.String("event", "modelgateway.workspace_off_failed"), slog.String("account_id", token.AccountID),
+			slog.String("code", code), slog.String("error", err.Error()))
+
+		return false
+	}
+
+	s.logger.WarnContext(ctx, "a deactivated workspace's accounts are out of use",
+		slog.String("event", "modelgateway.workspace_off"), slog.String("account_id", token.AccountID),
+		slog.String("code", code))
+
+	return true
 }
 
 // codexResting is the answer of an account whose model rests (codexCool): a

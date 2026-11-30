@@ -1429,7 +1429,8 @@ paths:
       operationId: PatchIntegrationConnection
       summary: Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
       description: >-
-        A Connection is used by no agent until the owner says so. Allowed for chats, the coordinator may use it in
+        A Connection is used by no agent while it is off for chats; a new one starts as it was chosen while
+        connecting (issue #1412). Allowed for chats, the coordinator may use it in
         any chat and give it to the Runs it creates. A Run the owner creates names its Connections itself. Its
         proxy (issue #850) is what its requests to its service go through, and its dial address where they are
         dialed instead of their host's; the next request uses them.
@@ -2400,6 +2401,24 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountLimits" }
         default: { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/workspace-check:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: CheckAccountWorkspace
+      summary: Read the limits of an account of a deactivated workspace once, now; only the owner
+      description: >-
+        "Check again" on an account ChatGPT refused because its workspace was deactivated (issue #1414). It makes
+        one limits call and answers what it said: windows when ChatGPT answers for the workspace again,
+        unavailable workspace_deactivated while it still refuses it. It turns no account on: the owner does that
+        with enable.
+      responses:
+        "200":
+          description: What the call said, or the last reading with why it is old.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountLimits" }
+        default: { $ref: "#/components/responses/Error" }
   /accounts/{account_id}/limits/reset:
     parameters:
       - $ref: "#/components/parameters/AccountID"
@@ -2425,6 +2444,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountLimits" }
+        default: { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/limits/back:
+    parameters:
+      - $ref: "#/components/parameters/AccountID"
+    post:
+      operationId: EndAccountUsageLimit
+      summary: Use an account again now that rests on a used-up limit whose quota came back; only the owner
+      description: >-
+        For a quota that came back another way than a reset used here, such as
+        one used on the vendor's site (issue #1438). The account's limits are
+        read again first, and it is put back in use only when that reading is
+        made now, has windows and every window has quota left; the gateway's
+        and the Tasks' waits that its rest caused end with it. No reset is
+        used. An account that does not rest on a used-up limit, whose reading
+        does not show its quota back, that met a limit again meanwhile, or
+        whose vendor does not say its limits is 409, with why.
+      responses:
+        "200":
+          description: The account, in use again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
         default: { $ref: "#/components/responses/Error" }
   /gateway/models:
     get:
@@ -2850,8 +2891,8 @@ paths:
     get:
       operationId: GetListening
       summary: >-
-        The social listening sources, each with its group, switch, backends in order, last success, items this week
-        and last error with its fix; only the owner
+        The social listening sources, each with its group, switch, backends in order, last success and last error
+        with its fix; only the owner
       description: >-
         Each source is in one of four groups (issue #1290): working (its last reading in the last 24 hours passed),
         unverified (read in part, or not read in the last 24 hours), broken (its last reading failed) and could_be_on
@@ -4748,6 +4789,39 @@ paths:
       responses:
         "204": { description: The provider is removed. }
         default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/hidden-models/{model}:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+      - name: model
+        in: path
+        required: true
+        description: One of the provider's models, by the name its vendor gives it; a slash in it is sent as %2F.
+        schema: { type: string, minLength: 1, maxLength: 200 }
+    put:
+      operationId: HideProviderModel
+      summary: Hide one of a provider's models from the lists offered to clients and pickers; only the owner
+      description: >-
+        The model stays in the provider's list, marked hidden, and is left out of the gateway's GET /v1/models.
+        A request, a key, a Bot or a profile that names it is still served. The name is kept apart from the
+        provider's list of models, so reading the vendor's list again does not show it again (issue #1401).
+        Hiding a hidden model changes nothing.
+      responses:
+        "200":
+          description: The provider, the model among its hidden ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: ShowProviderModel
+      summary: Show a hidden model of a provider again; only the owner
+      responses:
+        "200":
+          description: The provider, the model no longer among its hidden ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
   /models:
     get:
       operationId: ListModels
@@ -5922,7 +5996,7 @@ paths:
       operationId: ListInboxChatSources
       summary: The owner's accounts whose chats the secretary may read, with how many it reads and skips; only the owner
       description: >-
-        Issue #1270. His Zalo and WhatsApp accounts and his own Lark sign-ins, each with its chats counted: read,
+        Issue #1270. His Zalo, WhatsApp and Telegram accounts and his own Lark sign-ins, each with its chats counted: read,
         skipped, and of each kind; an account whose chats cannot be listed now says why. The defaults are what a
         chat he never set takes, the same for every source.
       responses:
@@ -6097,11 +6171,11 @@ paths:
       - $ref: "#/components/parameters/TodoID"
     post:
       operationId: DoneTodo
-      summary: Close an open or doing to-do as done
+      summary: Close a to-do as done
       description: >-
-        The owner closes any, done by himself unless done_by says who. A Bot closes the item of its own attempt,
-        done by itself, with evidence; or records for the owner what he did (done_by me), with his message in its
-        chat as evidence.
+        The owner closes an open or doing item, done by himself unless done_by says who. A Bot closes the item
+        of its own attempt with evidence of its work. A Bot can also close an open or proposed item by recording
+        what the owner or a person delivered, with their message as evidence.
       requestBody:
         required: true
         content:
@@ -6279,7 +6353,7 @@ paths:
       summary: Send a reply as the owner to the to-do's own chat or thread, and close it; only the owner
       description: >-
         The owner presses Send on a draft (issue #1111): the text goes through his own account to the item's source,
-        a Zalo, WhatsApp or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and
+        a Zalo, WhatsApp, Telegram or Lark chat (lark:me when the item names no account) or a reply in its Gmail thread, and
         the item is closed done by him with the message sent as evidence. A Bot's token is refused: no Bot sends as
         the owner. The revision read is checked before the send; an item in review or closed is not closed by it.
       requestBody:
@@ -7826,7 +7900,7 @@ components:
         would share names with ErrorCode's in the generated code.
     ListeningSource:
       type: object
-      required: [name, label, adds, "on", group, regressed, items_this_week, backends]
+      required: [name, label, adds, "on", group, regressed, backends]
       properties:
         name: { type: string, description: "The source's name, as a plan names it." }
         label: { type: string }
@@ -7844,9 +7918,6 @@ components:
           description: It passed on an earlier day and fails today.
         checked_at: { type: string, format: date-time, description: Its last reading. }
         last_success_at: { type: string, format: date-time }
-        items_this_week:
-          type: integer
-          description: Items real searches read in the last 7 UTC days, before duplicates are removed.
         last_error: { $ref: "#/components/schemas/ListeningFailure" }
         backends:
           type: array
@@ -8683,8 +8754,9 @@ components:
         chats:
           type: boolean
           description: >-
-            Whether the coordinator may use the Connection in chats, and so give it to a Run. Off until the owner
-            turns it on.
+            Whether the coordinator may use the Connection in chats, and so give it to a Run. Chosen while
+            connecting (issue #1412): a new account of the owner's own (a device he links, his sign-in through an
+            app) starts on, every other off.
         proxy:
           type: string
           description: >-
@@ -8840,6 +8912,13 @@ components:
           type: string
           maxLength: 1024
           writeOnly: true
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so
+            it is never usable for a moment under another. Absent: a new account starts as its kind does, on for
+            the owner's own (a device he links, his sign-in through an app) and off for every other, and a label
+            connected again keeps its own.
     SupersetDashboardSummary:
       type: object
       required: [id, title, published]
@@ -9172,6 +9251,13 @@ components:
             For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a
             service that also links by phone number (Telegram, issue #1184), asks for the number first, then the
             code sent to it.
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so
+            it is never usable for a moment under another. Absent: a new account starts as its kind does, on for
+            the owner's own (a device he links, his sign-in through an app) and off for every other, and a label
+            connected again keeps its own.
     SignIn:
       type: object
       required: [id, url, expires_in_seconds]
@@ -9261,6 +9347,12 @@ components:
           maxLength: 4096
           writeOnly: true
           description: An access token of the host that can push branches and open pull requests.
+        chats:
+          type: boolean
+          description: >-
+            The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so
+            it is never usable for a moment under another. Absent: a new account starts off, and a label
+            connected again keeps its own.
     Repo:
       type: object
       required: [name, host, path, created_at]
@@ -9967,6 +10059,25 @@ components:
           description: >-
             The provider's own words for why it rests, while it rests; rate_limited for an account a node's run
             cooled after a limit.
+        off_code:
+          type: string
+          enum: [workspace_deactivated]
+          description: >-
+            Why the control plane took the account out of use (status disabled) for a cause only the owner ends
+            (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and
+            every account of the workspace is off. Enabling it clears this; nothing else does.
+        off_reason:
+          type: string
+          description: The provider's code and short message for it, without secrets, with off_code.
+        off_at:
+          type: string
+          format: date-time
+          description: When it was taken out of use, with off_code.
+        workspace:
+          type: string
+          description: >-
+            The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT
+            workspace id. Accounts of one workspace are taken out of use together.
         email: { type: string }
         plan: { type: string }
         sign_in:
@@ -10367,7 +10478,7 @@ components:
     GatewayUsage:
       type: object
       required: [since, until, bucket_seconds, totals, buckets, by_model, by_key, by_account, by_provider,
-        speed_by_account, ledger, refusals]
+        speed_by_account, ledger]
       properties:
         ledger:
           type: boolean
@@ -10398,28 +10509,6 @@ components:
         by_account:
           type: array
           items: { $ref: "#/components/schemas/GatewayUsageGroup" }
-        refusals:
-          type: array
-          description: >-
-            The requests the provider refused for its safety policy, by day and account, oldest day first (issue
-            #1413), for the owner to see repeats. Nothing acts on them.
-          items: { $ref: "#/components/schemas/GatewayRefusalCount" }
-    GatewayRefusalCount:
-      type: object
-      required: [day, account_id, count]
-      properties:
-        day:
-          type: string
-          format: date-time
-          description: The start of the day, the viewer's day, or a UTC day when read from the daily ledger.
-        account_id:
-          type: string
-          description: The subscription account that served the refused requests; empty for an API provider.
-        account_label: { type: string }
-        runtime:
-          type: string
-          description: The account's runtime, when it is still there.
-        count: { type: integer, format: int64 }
     GatewayRequest:
       type: object
       required: [id, created_at, key_id, key_name, model, provider, upstream_model, stream, attempts, outcome, status,
@@ -10698,14 +10787,16 @@ components:
           description: When the vendor gave this reading.
         unavailable:
           type: string
-          enum: [not_given, sign_in, resting, refused, failed, verification]
+          enum: [not_given, sign_in, resting, refused, failed, verification, workspace_deactivated]
           description: >-
             Why there are no windows, or, beside windows, why they are an
             earlier reading than now (read_at says when): this kind of account
             says none; the account has no sign-in here that can ask; the vendor
             asked to wait; the vendor refused the account's token (401 or 403:
             signed out, or the account disabled); the call failed; Google wants
-            the account verified first.
+            the account verified first; ChatGPT deactivated the account's
+            workspace, whose accounts are not asked until the owner turns them
+            on or presses "Check again" (issue #1414).
         detail:
           type: string
           description: What went wrong, in the server's words, when the call failed or was refused.
@@ -10726,11 +10817,16 @@ components:
         upstream_model: { type: string }
     GatewayModel:
       type: object
-      required: [name, targets, attributes, updated_at]
+      required: [name, targets, attributes, updated_at, hidden]
       properties:
         name:
           type: string
           description: What a client calls the model.
+        hidden:
+          type: boolean
+          description: >-
+            The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and
+            a request that names it is still served. A name made in the gateway's table is never hidden.
         targets:
           type: array
           description: Where it is served from, tried in order.
@@ -11763,7 +11859,7 @@ components:
           items: { $ref: "#/components/schemas/Profile" }
     Provider:
       type: object
-      required: [name, kind, models, source, updated_at]
+      required: [name, kind, models, hidden_models, source, updated_at]
       properties:
         name: { type: string }
         kind:
@@ -11784,6 +11880,12 @@ components:
         models:
           type: array
           items: { type: string }
+        hidden_models:
+          type: array
+          description: >-
+            The names the owner hid from the lists offered to clients and pickers (issue #1401), kept apart from
+            `models`: a name the vendor no longer lists stays here.
+          items: { type: string }
         source: { type: string }
         updated_at: { type: string, format: date-time }
     ProviderList:
@@ -11795,11 +11897,16 @@ components:
           items: { $ref: "#/components/schemas/Provider" }
     Model:
       type: object
-      required: [provider, name, kind]
+      required: [provider, name, kind, hidden]
       properties:
         provider: { type: string }
         name: { type: string }
         kind: { type: string }
+        hidden:
+          type: boolean
+          description: >-
+            The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It
+            is still served.
     ToolPreset:
       type: string
       enum: [full, report]
@@ -12853,14 +12960,15 @@ components:
     TodoLinkKind:
       type: string
       description: >-
-        zalo_sent, whatsapp_sent and lark_sent are a message the owner sent himself in a chat of his own account,
-        named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a lark_message,
-        zalo_message or whatsapp_message named by account and chat too is a person's message, the evidence a Bot
+        zalo_sent, whatsapp_sent, telegram_sent and lark_sent are a message the owner sent himself in a chat of his
+        own account, named by account, chat and its id: the evidence a Bot gives that he answered. As evidence, a
+        lark_message, zalo_message, whatsapp_message or telegram_message named by account and chat too is a person's
+        message, the evidence a Bot
         gives that they did the item. comment is the owner's comment on the item itself, by the revision it made:
         the evidence a Bot gives that he did it.
       enum:
         [url, chat_message, mail, run, pull_request, meeting_line, lark_message, zalo_message, whatsapp_message,
-         zalo_sent, whatsapp_sent, lark_sent, comment]
+         telegram_message, zalo_sent, whatsapp_sent, telegram_sent, lark_sent, comment]
     TodoLink:
       type: object
       required: [kind, ref]
@@ -12879,8 +12987,9 @@ components:
           type: string
           maxLength: 200
           description: >-
-            The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, lark_sent), or a
-            person's message given as evidence (zalo_message, whatsapp_message, lark_message).
+            The owner's account the message is in: a message he sent (zalo_sent, whatsapp_sent, telegram_sent,
+            lark_sent), or a person's message given as evidence (zalo_message, whatsapp_message, telegram_message,
+            lark_message).
         chat:
           type: string
           maxLength: 200
@@ -12889,13 +12998,16 @@ components:
     TodoSourceKind:
       type: string
       description: >-
-        owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo
-        and whatsapp, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his
+        owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo,
+        whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his
         Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or
-        pull request by someone who may write to its repository, only the control plane makes one.
-      enum: [owner, chat, routine, lark, zalo, whatsapp, gmail, meeting, github]
+        pull request by someone who may write to its repository, only the control plane makes one; account, a
+        problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace
+        deactivated (issue #1414), id what it is about, only the control plane makes one.
+      enum: [owner, chat, routine, lark, zalo, whatsapp, telegram, gmail, meeting, github, account]
       x-enum-varnames: [TodoSourceKindOwner, TodoSourceKindChat, TodoSourceKindRoutine, TodoSourceKindLark,
-        TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindGmail, TodoSourceKindMeeting, TodoSourceKindGithub]
+        TodoSourceKindZalo, TodoSourceKindWhatsapp, TodoSourceKindTelegram, TodoSourceKindGmail,
+        TodoSourceKindMeeting, TodoSourceKindGithub, TodoSourceKindAccount]
     TodoSource:
       type: object
       required: [kind]
@@ -12903,10 +13015,10 @@ components:
         kind: { $ref: "#/components/schemas/TodoSourceKind" }
         id:
           type: string
-          description: "The chat, the Routine's run, the chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number."
+          description: "The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number."
         account:
           type: string
-          description: The owner's account the chat or thread is in; zalo, whatsapp and gmail, and lark when given.
+          description: The owner's account the chat or thread is in; zalo, whatsapp, telegram and gmail, and lark when given.
         quote: { type: string, description: The words it came from. }
         ref: { $ref: "#/components/schemas/TodoLink" }
     TodoWhyOpen:
@@ -13073,7 +13185,7 @@ components:
       type: object
       required: [integration, label, account]
       properties:
-        integration: { type: string, description: "zalo, whatsapp or lark." }
+        integration: { type: string, description: "zalo, whatsapp, telegram or lark." }
         label: { type: string }
         account: { type: string, description: "The account as the owner knows it: a number, a name." }
         counts: { $ref: "#/components/schemas/InboxChatCounts" }
@@ -13213,7 +13325,7 @@ components:
     NewTodoSource:
       type: object
       description: >-
-        Where a Bot in a Routine's run found it: kind routine, or lark, zalo or whatsapp with the chat's id there,
+        Where a Bot in a Routine's run found it: kind routine, or lark, zalo, whatsapp or telegram with the chat's id there,
         gmail with the thread's id, meeting with the meeting's id (and the account but for a meeting). The owner's
         and a chat's come from the token.
       properties:
@@ -13221,11 +13333,11 @@ components:
         id:
           type: string
           maxLength: 200
-          description: "The chat's id at Lark, Zalo or WhatsApp, the Gmail thread's id, or the meeting's; those only."
+          description: "The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only."
         account:
           type: string
           maxLength: 200
-          description: The owner's account the chat or thread is in; required for zalo, whatsapp and gmail.
+          description: The owner's account the chat or thread is in; required for zalo, whatsapp, telegram and gmail.
         quote: { type: string, maxLength: 2000 }
         ref: { $ref: "#/components/schemas/TodoLink" }
     NewTodo:

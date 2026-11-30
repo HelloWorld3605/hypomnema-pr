@@ -92,7 +92,6 @@ func TestReviewerOffDuringSingleWebRequest(t *testing.T) {
 	assert.Empty(t, answer.Items)
 
 	st := stateOf(t, s, "web")
-	assert.Zero(t, st.ItemsThisWeek, "nothing of the read is kept")
 	assert.True(t, st.CheckedAt.IsZero(), "no reading is kept")
 }
 

@@ -291,7 +291,7 @@ func TestLivePagesSayWhenTheyWerePublished(t *testing.T) {
 
 	s := listening.New(listening.Config{
 		Platforms: []listening.Platform{{
-			Name: listening.SourceWeb, Read: listening.Sources(listening.Endpoints{}, http.DefaultClient)[0].Read,
+			Name: listening.SourceWeb, Read: listening.Sources(listening.Endpoints{}, siteClient)[0].Read,
 			Backends: []listening.Backend{{
 				Name: "fixture", Host: "fixture",
 				Search: func(context.Context, listening.Request) (listening.Result, error) {

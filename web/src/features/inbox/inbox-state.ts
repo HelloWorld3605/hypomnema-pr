@@ -163,7 +163,7 @@ function askRank(row: Row) {
 }
 
 // Origin is what the server keeps beside a to-do's source, read for the Inbox (issue #1110): the chat's name among the
-// owner's kept Zalo and WhatsApp chats; the kept message's sender, whether the owner sent it, and its time; a
+// owner's kept Zalo, WhatsApp and Telegram chats; the kept message's sender, whether the owner sent it, and its time; a
 // meeting's title and who said the line.
 export type Origin = {
   chat?: string
@@ -199,6 +199,7 @@ export function placeOf(
         return sourceNames.hand
       case "zalo":
       case "whatsapp":
+      case "telegram":
         return origin.chat || label
       case "meeting":
         return origin.meeting || label
@@ -253,6 +254,7 @@ export function askerOf(
       return "You"
     case "zalo":
     case "whatsapp":
+    case "telegram":
       if (origin.fromMe) return "You"
 
       return origin.sender || todo.source.ref?.label || origin.chat
@@ -451,7 +453,9 @@ export function nextAfter(keys: readonly string[], key: string): string | undefi
 
 // The sources the filter offers (issue #1093, section 5): where a to-do came from, as the owner names it. A mail
 // and a meeting have their own source kinds (issue #1105); an item a Routine's run found before them is named by its
-// reference. Telegram is a source of the chats the secretary reads (issue #1184), not yet of an item's.
+// reference. Telegram is a source of the chats the secretary reads (issue #1184) and of an item's (issue #1410).
+// An item about the owner's subscription accounts, such as a deactivated workspace, is the control plane's own (issue
+// #1414).
 export type Source =
   | "zalo"
   | "whatsapp"
@@ -460,6 +464,7 @@ export type Source =
   | "gmail"
   | "meeting"
   | "github"
+  | "account"
   | "chat"
   | "hand"
   | "routine"
@@ -472,6 +477,7 @@ export const sourceNames: Record<Source, string> = {
   gmail: "Gmail",
   meeting: "Meeting",
   github: "GitHub",
+  account: "Accounts",
   chat: "Chat",
   hand: "Added by you",
   routine: "Routine",
@@ -480,6 +486,7 @@ export const sourceNames: Record<Source, string> = {
 export const filterSources: Source[] = [
   "zalo",
   "whatsapp",
+  "telegram",
   "lark",
   "gmail",
   "meeting",
@@ -494,9 +501,11 @@ const sourceOfKind: Record<TodoSourceKind, Source> = {
   lark: "lark",
   zalo: "zalo",
   whatsapp: "whatsapp",
+  telegram: "telegram",
   gmail: "gmail",
   meeting: "meeting",
   github: "github",
+  account: "account",
 }
 
 export function sourceOf(row: Row): Source {
@@ -515,7 +524,7 @@ export type SourceTarget = { chat: string } | { href: string } | { meeting: stri
 
 // sourceTarget is where a to-do's source opens (issue #1105): the chat a Bot added it from; a Gmail thread in Gmail,
 // in the owner's account the Bot read it with, whose address mailOf gives by its Connection's label; a meeting at
-// the action's line; or the message's own link when it is a web address. A Zalo, WhatsApp or Lark chat has no web
+// the action's line; or the message's own link when it is a web address. A Zalo, WhatsApp, Telegram or Lark chat has no web
 // address to open.
 export function sourceTarget(
   todo: Pick<Todo, "source">,

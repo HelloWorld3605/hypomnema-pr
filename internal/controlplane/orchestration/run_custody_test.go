@@ -111,7 +111,7 @@ func TestAssigningARunDoesNotGrantTheDestinationAnUnallowedConnection(t *testing
 	ctx := t.Context()
 	parent, _, err := w.s.AddToken(ctx, "pi", bearertoken.Coordinator)
 	require.NoError(t, err)
-	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: "work", Secret: "vault:work"})
+	_, err = w.s.SaveServiceConnection(ctx, Connection{Integration: "google", Label: "work", Secret: "vault:work"}, nil)
 	require.NoError(t, err)
 	request := NewRun{Objective: "use work", CreatedBy: "owner", Uses: []string{"google:work"}}
 	old, err := w.s.CreateRun(ctx, request)

@@ -59,7 +59,7 @@ func newMusicWorld(t *testing.T, options ...func(*videos.Config)) *musicWorld {
 	w := &musicWorld{world: newWorld(t), dir: t.TempDir(), checked: make(chan struct{}, 64)}
 	w.free.Store(1 << 40)
 
-	db, err := sqlite.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 

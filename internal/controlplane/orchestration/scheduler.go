@@ -219,29 +219,70 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		recentExpiries[nodeID] = true
 	}
 
-	spec, reason, err := placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
+	held, stale, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
 		return err
 	}
 
-	// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
-	// (issue #1336).
-	if spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount) {
-		spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason)
+	// A Task held on a later entry of its chain goes back to an earlier one that is free again (issue #1424).
+	var spec *DispatchSpec
+	if r.chainIndex > 0 && (held || p.roleCoolingUntil(r) != 0) {
+		var back resolved
+		spec, back, err = placeEarlierEntry(ctx, q, p, task, r, host, recentExpiries)
 		if err != nil {
 			return err
 		}
+		if spec != nil {
+			r = back
+		}
+	}
+	// Held on its entry, it goes down the chain as it is now when that has an entry for it its chain did not have
+	// when the wait was set (issue #1446).
+	if spec == nil && held && !stale {
+		var down resolved
+		spec, down, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "")
+		if err != nil {
+			return err
+		}
+		if spec == nil {
+			return nil // its not_before holds it; why it waits was said when it was set
+		}
+		r = down
 	}
 
 	if spec == nil {
-		if p.gatewayCoolingUntil(r) != 0 {
-			shown := ReasonAccountsCooling
-			if until := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; until > now {
-				shown = gatewayCoolingReason(r.model, until)
-			}
-			return recordTaskWait(ctx, q, task, shown)
+		var reason string
+		spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
+		if err != nil {
+			return err
 		}
-		return s.wait(ctx, q, now, task, reason, out)
+
+		// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
+		// (issue #1336).
+		if spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount) {
+			spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason)
+			if err != nil {
+				return err
+			}
+		}
+
+		if spec == nil {
+			if p.gatewayCoolingUntil(r) != 0 {
+				shown := ReasonAccountsCooling
+				if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
+					shown = gatewayCoolingReason(r.model, wait.until)
+				}
+				return recordTaskWait(ctx, q, task, shown)
+			}
+			return s.wait(ctx, q, now, task, reason, out)
+		}
+	}
+
+	if held {
+		if err := q.SetTaskNotBefore(ctx, store.SetTaskNotBeforeParams{Now: now, ID: task.ID}); err != nil {
+			return fmt.Errorf("ending the wait of task %s: %w", task.ID, err)
+		}
+		task.NotBefore = sql.NullInt64{}
 	}
 
 	told := int64(1)
@@ -262,6 +303,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 	}
 
 	out.Created = append(out.Created, id)
+	if r.gateway {
+		p.unanswered[r.model] = now
+	}
 
 	if told == 0 {
 		fallback := r.profile
@@ -328,7 +372,7 @@ func runGroup(ctx context.Context, q *store.Queries, runID string) (string, int,
 // one machine; Orca and t3code keep the working directory when a session
 // moves to another agent, and here that directory is on one node (inferred).
 func placeHandoff(p *placement, conv store.Conversation, b resolved, host where) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(b) != 0 || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
+	if p.gatewayCoolingUntil(b) != 0 || p.asksAlone(b) || p.checkNodeFit(conv.NodeID, b.runtime, host) != nil {
 		return nil, ""
 	}
 
@@ -369,9 +413,25 @@ func mayHandOff(ctx context.Context, q *store.Queries, task store.Task) (bool, e
 		return false, err
 	}
 	if last.RoleChain != "" {
-		chain, err := dispatchRoleChain(last)
-		if err != nil || last.ChainEntry.Int64 >= int64(len(chain)) {
+		// The entries after its own in the chain as it is now, its own found by what it is, or the whole chain when
+		// the routing has it no more (issue #1446; omp, findRetryFallbackCandidates).
+		stored, err := dispatchRoleChain(last)
+		if err != nil {
 			return false, err
+		}
+		version, err := q.GetProfileVersion(ctx, last.ProfileVersionID.String)
+		if err != nil {
+			return false, notFound(err, "profile version", last.ProfileVersionID.String)
+		}
+		current, _, err := currentChain(ctx, q, task, version)
+		switch {
+		case errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) || errors.Is(err, profilestore.ErrRoleEntry):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		if entryIndex(current, stored[last.ChainEntry.Int64-1])+1 >= len(current) {
+			return false, nil
 		}
 		return handoffWithoutApprovedWrites(ctx, q, task.ID)
 	}
@@ -395,13 +455,20 @@ func handoffWithoutApprovedWrites(ctx context.Context, q *store.Queries, taskID 
 func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
 	recentExpiries map[string]bool,
 ) (*DispatchSpec, string, error) {
-	if p.gatewayCoolingUntil(r) != 0 {
+	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
 		return nil, "", nil
 	}
 
 	conv, open, err := openConversation(ctx, q, task.ID)
 	if err != nil {
 		return nil, "", err
+	}
+
+	// A Task the routing moved to another entry leaves its Conversation, which no model answered, for a new one in
+	// its worktree, as going back up its chain does (issue #1446).
+	if open && r.moved {
+		spec, reason := placeHandoff(p, conv, r, host)
+		return spec, reason, nil
 	}
 
 	if open {
@@ -450,7 +517,7 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 // placeNew chooses the node and the account of a Task's new Conversation.
 func placeNew(p *placement, task store.Task, r resolved, host where, recentExpiries map[string]bool,
 ) (*DispatchSpec, string) {
-	if p.gatewayCoolingUntil(r) != 0 {
+	if p.gatewayCoolingUntil(r) != 0 || p.asksAlone(r) {
 		return nil, ""
 	}
 	runtime := r.runtime
@@ -643,4 +710,101 @@ func or(a, b string) string {
 	}
 
 	return b
+}
+
+// heldByRateLimit reports whether a Task's not_before, set when its last Dispatch was rate limited, still holds it,
+// and whether that wait is stale: the gateway serves its model, and an account of the model's runtime became able to
+// serve since (placement.freedSince), with no Dispatch of the model asking yet (issue #1424). A back-off after another
+// failure is not one: the Task is not listed while it waits (ListSchedulableTaskIDs).
+func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
+) (held, stale bool, err error) {
+	if !task.NotBefore.Valid || task.NotBefore.Int64 <= p.now {
+		return false, false, nil
+	}
+	last, err := q.LastDispatchOfTask(ctx, task.ID)
+	if err != nil {
+		return false, false, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
+	}
+	if FailureClass(last.FailureClass.String) != FailureRateLimited {
+		return true, false, nil
+	}
+	if r.moved {
+		return true, true, nil // the wait was for the entry the routing moved it from (issue #1446)
+	}
+	since := last.SettledAt.Int64
+	return true, r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since), nil
+}
+
+// placeEarlierEntry places a Task that waits on an entry of its chain past the first on the first earlier entry that
+// is free now (issue #1424). The rules of going down the chain hold going back up: a Task the owner gave a runtime or
+// a model of its own stays on them, the chain was made without its author's vendor (chosenRoleChain), and a
+// Conversation a model answered in stays on its model, the Task's work there in its CLI's session, so only one whose
+// requests the gateway refused itself before any model answered (outcome no_account) is left, as a Conversation whose
+// worker never began is closed (CloseNeverStarted). Its worktree is kept, as a handoff keeps it, and a request to a
+// service approved for the Task keeps it where it is (mayHandOff). That a Task goes back up its chain is inference: no
+// reference has a chain held across attempts.
+func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
+	recentExpiries map[string]bool,
+) (*DispatchSpec, resolved, error) {
+	if r.chainIndex == 0 || task.Runtime.Valid || task.Model.Valid {
+		return nil, r, nil
+	}
+	conv, open, err := openConversation(ctx, q, task.ID)
+	if err != nil {
+		return nil, r, err
+	}
+	if open {
+		if conv.AccountRef != profilestore.GatewayAccountRef {
+			return nil, r, nil
+		}
+		answered, err := q.ConversationAnswered(ctx, conv.ID)
+		if err != nil {
+			return nil, r, fmt.Errorf("reading whether conversation %s was answered: %w", conv.ID, err)
+		}
+		if answered {
+			return nil, r, nil
+		}
+	}
+	if conv.ID != "" {
+		may, err := handoffWithoutApprovedWrites(ctx, q, task.ID)
+		if err != nil || !may {
+			return nil, r, err
+		}
+	}
+	last, err := q.LastDispatchOfTask(ctx, task.ID)
+	if err != nil {
+		return nil, r, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
+	}
+	version, err := q.GetProfileVersion(ctx, r.versionID)
+	if err != nil {
+		return nil, r, notFound(err, "profile version", r.versionID)
+	}
+	for index := range r.chainIndex {
+		earlier, err := resolveRoleEntry(ctx, q, version, task, r.chain, index)
+		if errors.Is(err, profilestore.ErrRoleEntry) {
+			continue
+		}
+		if err != nil {
+			return nil, r, err
+		}
+		earlier.stored, earlier.fresh = r.stored, len(r.stored) > 0 && entryIndex(r.stored, r.chain[index]) < 0
+		if p.roleCoolingUntil(earlier) != 0 {
+			continue
+		}
+		var spec *DispatchSpec
+		if open {
+			spec, _ = placeHandoff(p, conv, earlier, host.asking(earlier))
+		} else {
+			spec, _ = placeNew(p, task, earlier, host.asking(earlier), recentExpiries)
+		}
+		if spec == nil {
+			continue
+		}
+		earlier.handoff = open && last.Handoff == 1
+		if index > 0 {
+			earlier.fallbackFor, earlier.fallbackUntil = r.fallbackFor, r.fallbackUntil
+		}
+		return spec, earlier, nil
+	}
+	return nil, r, nil
 }

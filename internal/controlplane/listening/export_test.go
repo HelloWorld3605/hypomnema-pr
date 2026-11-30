@@ -20,3 +20,6 @@ func Named(source string) bool {
 
 	return ok
 }
+
+// Relevance is relevance, for the tests that compare it with last30days' token_overlap_relevance.
+var Relevance = relevance

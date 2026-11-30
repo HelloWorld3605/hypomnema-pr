@@ -396,6 +396,12 @@ func (s *Server) cool(
 	ctx context.Context, runtime string, token AccountToken, status int, quotaUsedUp bool, reset time.Time,
 	code CoolingCode, reason string,
 ) {
+	if code == CoolingWorkspaceDeactivated {
+		// A provider other than ChatGPT has no workspace the gateway takes off (codexCool): its refusal is the 402 it
+		// came with, a cooldown keeps no other code (issue #1414).
+		code = CoolingBilling
+	}
+
 	if until, ok := s.coolingUntil(token, status, quotaUsedUp, reset, code); ok {
 		s.park(ctx, runtime, token, until, code, reason)
 	}
