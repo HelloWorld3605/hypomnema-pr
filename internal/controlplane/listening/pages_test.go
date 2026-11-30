@@ -168,8 +168,11 @@ func TestYouTubeFailuresHaveTheirCodes(t *testing.T) {
 	t.Parallel()
 
 	for stderr, code := range map[string]string{
-		"ERROR: [youtube] abc: Sign in to confirm you're not a bot":    "refused",
-		"ERROR: unable to download: HTTP Error 429: Too Many Requests": "rate_limited",
+		"ERROR: [youtube] abc: Sign in to confirm you're not a bot": "refused",
+		"ERROR: [youtube] abc: Sign in to confirm your age":         "need_login",
+		"ERROR: [youtube] abc429defgh: Private video":               "not_found",
+		"ERROR: [youtube] abc: HTTP Error 429: Retry later":         "rate_limited",
+		"ERROR: [youtube] abc: Too Many Requests":                   "rate_limited",
 	} {
 		y := &ytdlp{stderr: stderr}
 		a := one(t, keyless(newClock(), listening.Endpoints{YtDlp: y.run}), listening.SourceYouTube, "VETC")
