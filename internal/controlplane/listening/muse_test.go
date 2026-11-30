@@ -505,7 +505,8 @@ func TestMuseLinksAreKnownByThePlatformsPostIdentity(t *testing.T) {
 
 	require.Len(t, got.Unverified, 1)
 	assert.Equal(t, "https://www.facebook.com/VETC.vn/posts/pfbid02abcdEFGH/", got.Unverified[0].URL)
-	assert.Contains(t, got.Unverified[0].Check, "date", "a Facebook post's date is read from its page only")
+	assert.Contains(t, got.Unverified[0].Check, "no og:url",
+		"a pfbid link's page must name its post by a numeric id (issue #1406)")
 	assert.NotContains(t, strings.Join(p.opened(), " "), "vnexpress", "a link that is no post is never opened")
 }
 

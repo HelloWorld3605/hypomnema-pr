@@ -221,7 +221,8 @@ func (mr *museReader) check(ctx context.Context, r Request, lane *museLane, p mu
 		return fail("not checked: %s", err.Error())
 	}
 
-	if why := pg.notThePost(mr.site, p.ref); why != "" {
+	storyID, why := pg.notThePost(mr.site, p.ref)
+	if why != "" {
 		return fail("%s", why)
 	}
 
@@ -253,7 +254,7 @@ func (mr *museReader) check(ctx context.Context, r Request, lane *museLane, p mu
 	}
 
 	if dated == nil && pg.label == "" && mr.site.source == SourceFacebook {
-		dated = facebookStoryTime(pg.raw, p.ref.id, r.now())
+		dated = facebookStoryTime(pg.raw, storyID, r.now())
 	}
 
 	switch {
@@ -287,26 +288,19 @@ func (mr *museReader) check(ctx context.Context, r Request, lane *museLane, p mu
 }
 
 // facebookStoryTime is a Facebook post's time from its page's embedded data: the creation_time of the story whose
-// post_id is the link's numeric id, the two beside each other in one object, never another story's; nil when the
-// id is not numeric (a pfbid), no such story is there, its stories give different times, or the time is not
-// plausible (before 2004, or more than two days ahead). It is read only when the page shows no time label, which a
-// reader who is not signed in never gets from Facebook (issue #1383: 3 of 3 public Page posts had none, and each had
-// its story's creation_time; the rendered page showed that same date 2 of 2 times). No reference matches a post's
-// story so: yt-dlp reads publish_time, then creation_time, of a video object (facebook.py:699), which supports the
-// field, not this match; it is kept on that measured evidence (the owner, 2026-11-29, on PR #1397).
+// post_id is the post's numeric id, the two beside each other in one object, never another story's; nil when the
+// id is not numeric, no such story is there, its stories give different times, or the time is not plausible (before
+// 2004, or more than two days ahead). The id is the link's own, or for a pfbid link the numeric id its page's og:url
+// names, which notThePost has matched to a story of the page (issue #1406). It is read only when the page shows no
+// time label, which a reader who is not signed in never gets from Facebook (issue #1383: 3 of 3 public Page posts
+// had none, and each had its story's creation_time; the rendered page showed that same date 2 of 2 times). No
+// reference matches a post's story so: yt-dlp reads publish_time, then creation_time, of a video object
+// (facebook.py:699), which supports the field, not this match; it is kept on that measured evidence (the owner,
+// 2026-11-29, on PR #1397), and for pfbid links on the live check of issue #1406 (the owner, 2026-11-30).
 func facebookStoryTime(raw []byte, id string, now time.Time) *time.Time {
-	if id == "" || strings.Trim(id, "0123456789") != "" {
-		return nil
-	}
-
-	quoted := regexp.QuoteMeta(id)
-	pattern := regexp.MustCompile(`"post_id":"` + quoted + `","creation_time":(\d+)\b|"creation_time":(\d+),"post_id":"` +
-		quoted + `"`)
-
 	var found string
 
-	for _, m := range pattern.FindAllSubmatch(raw, -1) {
-		at := string(m[1]) + string(m[2])
+	for _, at := range facebookStoryTimes(raw, id) {
 		if found != "" && at != found {
 			return nil
 		}
@@ -326,6 +320,27 @@ func facebookStoryTime(raw []byte, id string, now time.Time) *time.Time {
 
 	return &at
 }
+
+// facebookStoryTimes are the creation_times of the page's stories whose post_id is id, each beside its
+// creation_time in one object, as written; none when id is not numeric.
+func facebookStoryTimes(raw []byte, id string) []string {
+	if !numericID(id) {
+		return nil
+	}
+
+	quoted := regexp.QuoteMeta(id)
+	pattern := regexp.MustCompile(`"post_id":"` + quoted + `","creation_time":(\d+)\b|"creation_time":(\d+),"post_id":"` +
+		quoted + `"`)
+
+	var out []string
+	for _, m := range pattern.FindAllSubmatch(raw, -1) {
+		out = append(out, string(m[1])+string(m[2]))
+	}
+
+	return out
+}
+
+func numericID(id string) bool { return id != "" && strings.Trim(id, "0123456789") == "" }
 
 // date is the page's date: its time label when the label is one (radar's published_at,
 // run_facebook_opencli_capture.py:267), nil otherwise.
@@ -381,15 +396,19 @@ func quoteSource(from string) string {
 // run_facebook_opencli_capture.py:236-240). A password field alone is no sign-in page here: radar's rule is for its
 // signed-in browser, and a page read by one who is not signed in may carry the sign-in form beside the post (issue
 // #1383: on 2026-11-29 no public post page of 19 had one in its HTML, both sign-in pages also had /login in their
-// path, and Facebook's rendered page of a good post had two).
-func (pg page) notThePost(site museSite, want postRef) string {
+// path, and Facebook's rendered page of a good post had two). A Facebook pfbid link is checked by pfbidPost. When the
+// page is the post, it also gives the id of the post's story on the page, which dates it (facebookStoryTime): the
+// link's own id, or a pfbid link's numeric one.
+func (pg page) notThePost(site museSite, want postRef) (string, string) {
 	path := strings.ToLower(pg.final.Path)
 
 	switch {
 	case strings.HasPrefix(path, "/login"), strings.HasPrefix(path, "/accounts/login"):
-		return "the page asks for a sign-in"
+		return "", "the page asks for a sign-in"
 	case unavailable.MatchString(pg.description + "\n" + pg.title):
-		return "the post is not available"
+		return "", "the post is not available"
+	case site.source == SourceFacebook && strings.HasPrefix(want.id, "pfbid"):
+		return pg.pfbidPost(site, want)
 	}
 
 	observed := pg.ogURL
@@ -401,12 +420,69 @@ func (pg page) notThePost(site museSite, want postRef) string {
 
 	switch {
 	case !ok:
-		return "the page is not a " + site.name + " post"
+		return "", "the page is not a " + site.name + " post"
 	case got.id != want.id:
-		return "the page is another post (" + got.url + ")"
+		return "", "the page is another post (" + got.url + ")"
 	}
 
-	return ""
+	return want.id, ""
+}
+
+// pfbidPost says why the page of a Facebook pfbid link is not its post, empty when it is, with the numeric id of the
+// post's story. Read by one who is not signed in, a changed pfbid's page keeps its address and answers 200 as a good
+// one does, but has no og:url and no story of the post (issue #1406: the live check of 2026-11-30, one good link from
+// yt-dlp's test, facebook.py:257, and the same link changed), so the post must pass all of these:
+//   - the final address is a Facebook post with the link's pfbid (radar compares the requested id with the browser's
+//     location.href after loading, run_facebook_opencli_capture.py:236-240; the response's final address in its
+//     place is inference);
+//   - og:url is there and names a Facebook post by a numeric id, after a slug or not, with no fallback to the final
+//     address, and the page holds a story whose post_id is that id beside its creation_time in one object. No
+//     reference does this: it rests on that live check, and is inference the owner approved on 2026-11-30.
+func (pg page) pfbidPost(site museSite, want postRef) (string, string) {
+	got, ok := site.post(pg.final.String())
+
+	switch {
+	case !ok:
+		return "", "the page is not a " + site.name + " post"
+	case got.id != want.id:
+		return "", "the page is another post (" + got.url + ")"
+	case pg.ogURL == "":
+		return "", "the page has no og:url, which names a pfbid link's post by its numeric id"
+	}
+
+	id, ok := facebookNumericPost(pg.ogURL)
+
+	switch {
+	case !ok:
+		return "", "its og:url is not a Facebook post (" + pg.ogURL + ")"
+	case !numericID(id):
+		return "", "its og:url names no numeric post id (" + pg.ogURL + ")"
+	case len(facebookStoryTimes(pg.raw, id)) == 0:
+		return "", "the page holds no story of post " + id + " beside its creation_time"
+	}
+
+	return id, ""
+}
+
+// facebookNumericPost is the post id of a Facebook og:url, false when it is no post: a Page's or a group's post
+// named by a slug and then its numeric id (/<page>/posts/<slug>/<id>/, issue #1406's live check) is read as
+// /<page>/posts/<id>/. Only a pfbid link's page is read so.
+func facebookNumericPost(raw string) (string, bool) {
+	if u, err := url.Parse(raw); err == nil {
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		for i := 0; i+2 < len(parts); i++ {
+			if strings.EqualFold(parts[i], "posts") && !numericID(parts[i+1]) && numericID(parts[i+2]) {
+				u.Path = "/" + strings.Join(slices.Delete(parts, i+1, i+2), "/") + "/"
+				raw = u.String()
+
+				break
+			}
+		}
+	}
+
+	ref, ok := facebookPost(raw)
+
+	return ref.id, ok
 }
 
 // open reads a post's page, in its turn at the site, as a reader who is not signed in: the same request the probe of

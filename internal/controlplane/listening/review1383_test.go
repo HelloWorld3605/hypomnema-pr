@@ -403,7 +403,8 @@ func story(postID string, at time.Time) string {
 // A Facebook post page with no time label is dated by the creation_time of the story whose post_id is the link's
 // numeric id, never by another story's, and stays undated and unverified when no such story is there or such stories
 // disagree (the owner, 2026-11-29, on PR #1397; measured: 3 of 3 public pages had the field, and the rendered page
-// showed the same date 2 of 2 times). A pfbid link names no numeric id, so it is not dated this way.
+// showed the same date 2 of 2 times). A pfbid page whose og:url names no numeric id is not its post (issue #1406;
+// a good one is dated by its og:url's numeric story, review1406_test.go).
 func TestReview1383AFacebookPostWithNoLabelIsDatedByItsOwnStory(t *testing.T) {
 	t.Parallel()
 
@@ -423,7 +424,7 @@ func TestReview1383AFacebookPostWithNoLabelIsDatedByItsOwnStory(t *testing.T) {
 		"no story of its id": {link, fbPage(link, "VETC đã cập nhật", story("999", other)), "date cannot be read"},
 		"its stories disagree": {link, fbPage(link, "VETC đã cập nhật", story(id, own), story(id, other)),
 			"date cannot be read"},
-		"a pfbid link": {pfbid, fbPage(pfbid, "VETC đã cập nhật", story(id, own)), "date cannot be read"},
+		"a pfbid link": {pfbid, fbPage(pfbid, "VETC đã cập nhật", story(id, own)), "og:url names no numeric post id"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
