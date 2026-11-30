@@ -214,6 +214,8 @@ func TestAnOfferWaitsForItsTokensIdentityWrite(t *testing.T) {
 		{name: "write fails", rejectUpdate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			ctx := t.Context()
 			plain, svc, path := tokensWorld(t, true)
 			require.NoError(t, plain.Connect(ctx, githost.GitHubHost, "default", "ghp_octo", nil))
