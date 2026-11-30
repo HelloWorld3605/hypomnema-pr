@@ -138,7 +138,7 @@ not read goes again as the owner's next turn; one a pi that exited never read go
 whole queue as a `queue` frame when it opens and whenever it changes. The supervisor makes a pass (wake the chats
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
-scheduler's `Loop`: a pass waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
@@ -171,11 +171,29 @@ message of their own. Each cut turn is logged (`event=coordinator.cut_turn`) wit
 and `age_from`, which says whether the age runs from the cut (`cut`) or from the turn's start (`start`). A start that finds marks is recorded (`restart_boots`); when it is the third of starts no
 more than 5 minutes apart (Hermes's restart-loop guard, `gateway/restart_loop_guard.py`), nothing is continued, the
 marks stay and every undelivered `continued` line is voided. The supervisor lists the chats whose pi works on a
-turn (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
+turn or starts (`WorkingChats`), which the control socket gives `hypomnema update`, and while an update runs
 (`selfupdate.Updating`, below) it starts no pi and gives an idle pi no new turn (compactions included); a running
-turn goes on, and what is written waits for the update to end. A pi start holds the supervisor's lock from its last look for
-the update until pi has its token, and the update is marked under that same lock (`BeginUpdate`, below): a start
-that looked before the update began finishes first, and none starts after. Whether the control plane stops is read from `Run`'s context, not the one pi
+turn goes on, and what is written waits for the update to end. A pi start never holds the supervisor's lock while
+it runs (issue #1520, after Coder's `agent/x/agentmcp/manager.go` reload): the chat is claimed by a pending start
+under the lock, the key, the token and pi (the launcher and `set_auto_retry`) are made outside it, and pi is
+installed under the lock again, where the update is marked too (`BeginUpdate`, below). A second caller for the chat
+waits for that start, bounded by its own context, so one chat never starts two pis. A start that an update, a stop
+of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is stopped at its install, before it is
+given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
+`event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
+until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
+of its own, one at a time per chat (OpenClaw's session lanes of 1, `src/process/command-queue.state.ts`) and at most
+4 chats at once, the rest waiting for a free slot (owner, 2026-11-30, PR #1541: below OpenClaw's `main` lane floor of
+8, `src/config/agent-limits.ts`, since zm often has little CPU left and `set_auto_retry`'s 30 s cover the
+launcher's commands too). The limit bounds the deliveries in progress, not the pis that run, so it does not lower
+the memory of the pis once started; a delivery keeps its slot through its start and its prompt, and a chat whose
+delivery runs is skipped and gets a pass when it ends, so a slow start holds up neither other chats nor the rest of
+the pass, while fewer than 4 starts are slow at once.
+Measured on a test machine with pi 1.5.2 and a fake provider (2026-11-30, PR #1541): one start peaks at about 180 to
+210 MiB RSS (pi about 110, its `hypomnema mcp` about 56), 8 at once at about 1.33 GiB. The whole start, from the
+launcher's first command to pi's answer to `set_auto_retry`, which `commandTimeout`'s 30 s cover too, took a median
+of 15.1 s and at most 16.6 s for 4 at once on 4 cores saturated by 32 busy processes (14.8 s and 15.5 s one at a
+time), and 4.2 s and 4.9 s under a lighter load (2.7 s and 2.8 s one at a time). Whether the control plane stops is read from `Run`'s context, not the one pi
 reads with (a pi a compaction started reads with its own). An owner message may carry files (issue #343): each is kept on the
 message (`chat_messages.attachments`, a JSON array of name, path, size and type; migration 64) and must be a file of
 `attachments/<chat id>/` in the Bot's folder. pi gets the text and a line a file with that path, relative to the Bot's
@@ -1488,8 +1506,9 @@ sequenceDiagram
   folder through the folders' helper, then `run/<chat>` and `sessions/<chat>` through `HYPOMNEMA_CHAT_RM_COMMAND`; a
   file that stays is logged and named in the answer's `files_left`, and the chat stays deleted. Each
   event of such a Run that needs a coordinator (a Task ended or was blocked, a question to the coordinator, an
-  escalation, the Run ended) adds one wake-up to the chat, unique per event. A `task.status` event's `reason` is why
-  the Task is blocked, or why it failed. Reading a chat's messages (the list and the stream) joins each event-backed `wake` row
+  escalation, the Run ended) adds one wake-up to the chat, unique per event. In each chat's write transaction,
+  `ChatRunEvents` reads eligible events using the cursor from saved wake-ups in one query. A `task.status` event's
+  `reason` is why the Task is blocked, or why it failed. Reading a chat's messages (the list and the stream) joins each event-backed `wake` row
   with its event in the same query (issue #303) and sends it as `ChatMessage.wake`: the event, its Run, Task and
   question, the status, the reason and an escalation's kind; the event never changes, so nothing is kept in step.
   pi reads the row's text. The web draws a wake row as a card across the lane (after t3code's
@@ -5171,7 +5190,11 @@ calls, and each call is recorded on a gateway key.
   `Markdown Content:` unless Jina's own fetch failed, found under 100 characters, or copied a bot check: omp's
   fallback and its `BLOCK_PAGE_PHRASES`). A page whose server answers outside 2xx, such as a bot wall's 403, is read
   by Jina too, which fetches it from its own servers (issue #667; OpenClaw asks its fetch provider on `!res.ok`); a
-  404 or 410 fails without asking it (inferred), and an address the check refuses never reaches it. A page is read
+  404 or 410 fails without asking it (inferred), and an address the check refuses never reaches it. A caller may set
+  its own `websearch.PageRules` in the context, which carries them through the metered fetch: a host check for each
+  hop, and `NoReader`, the statuses whose page is never sent to Jina; such a page, and a 404 or 410, fail as a
+  `websearch.StatusError` (`ErrUnreadable` with the status). Only social listening's web source sets them; the
+  agents' `web_fetch` sets none (issues #1540, #1573). A page is read
   up to 750,000 bytes and its content cut at 20,000 characters, either marked `truncated`. A page's `Published` is
   the date its own metadata gives (Readability's JSON-LD `datePublished`, `article:published_time`, Dublin Core) or
   Jina's `Published Time:` line (Agent-Reach's reading), nil when it gives none (issue #1306).
@@ -5484,18 +5507,25 @@ writes no prose (last30days SKILL.md LAW 7).
   kept and marked `is_uploader` (last30days), each comment's address its video's, told apart in the dedupe by its own
   id. One request at a time, 12 s apart and 30 s more after every five
   (trend-opportunity-radar's TikTok pace). An empty body `refused` (TikTok taking the session for a bot), 401 or a
-  landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), kept as
-  `web_api`'s rest before TikTok's turn ends and read inside the turn by every later read and by a sign-in's check,
+  landing on `/login` `need_login`, 403 `refused`, 429 a rate limit until its Retry-After (else an hour), and 402 a
+  spent quota until midnight UTC. A refusal is saved on the account before TikTok's turn ends. The waits are kept
+  as `web_api`'s in-memory rest before the turn ends and read inside the turn by later reads and by sign-in checks,
   so the owner's tab sends nothing meanwhile (no other call's failure shortens or replaces a rest in force after a rate
   limit or a spent quota, any source's, and a TikTok read stopped while it waits for TikTok's turn sent nothing and
   records no rest); a 404, or an answer that is not JSON, has a non-zero `status_code` or no `item_list` (unless its
   `has_more` is 0, TikTok's empty answer), `broken` (a 404 is the endpoint's, so the next backend is still asked); a failure of a comment list after the videos keeps them as
-  a part read. `yt_dlp`, while the account cannot be read: `site:tiktok.com <query>` through the web search, the
+  a part read. `yt_dlp` uses `site:tiktok.com <query>` through the web search, the
   videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
   run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
-  pace; radar's is for browser reads); a video it cannot read ("Video unavailable" included) is that video's, and
-  when it reads none the failure is kept as the part not read, so `site_search` is still asked. It is stopped apart
-  from the account (host `yt-dlp:tiktok.com`), so an account's refusal still leaves it asked. `site_search`: the same web search's
+  pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
+  `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
+  and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
+  `not_found` for that video. The backend continues without resting, and if it reads none it reports the
+  failure and still asks `site_search`. The route has its own host label (`yt-dlp:tiktok.com`) and checks
+  `Session.Ready` in its probe, at search start and again in TikTok's turn before each video (#1571). It can run
+  with no account or an expired session. A refusal, an active account wait or an unreadable account state skips
+  yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
+  deadline and keeps any videos already read. `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
 - The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
@@ -5570,9 +5600,21 @@ writes no prose (last30days SKILL.md LAW 7).
   - The Vietnamese forums (Voz, Tinhte, Otofun) are no sources of their own: their threads come through `web`, and
     the social-listening skill and the tool's text ask for a `web` subquery with `site:voz.vn`, `site:tinhte.vn` or
     `site:otofun.net.vn` when forum opinion matters (issue #1373; they were sources with a thread reader from #1289
-    until then). A web item on voz.vn (or a subdomain) is never read in full: the full read refuses it before any fetch
-    (`referenceOnly`, `readWebPage`), and it keeps the search's excerpt and link, as voz.vn's robots.txt says
-    `use=reference` (owner, 2026-11-29). Migration `listening_drop_forums` dropped their stored rows.
+    until then). Migration `listening_drop_forums` dropped their stored rows.
+  - The web source's full read keeps only the search excerpt and link for Voz (`use=reference` in its robots.txt),
+    X, LinkedIn, TikTok, Zhihu, Weibo, Douyin, Xiaohongshu, Facebook, Instagram, Threads, Reddit and YouTube.
+    It checks the initial host and each redirect against `webReferenceSites`, including subdomains and listed
+    aliases. A skip leaves the item as a search card and adds a read note. The reserved page receives no request,
+    its URL stays out of Jina, and no site rest is set. Fetch calls that enter the metered path still record usage.
+    The check is scoped to this web-source read. See [option A's research note](docs/research/2026-11-30-listening-web-page-reads.md)
+    (issue #1540).
+  - The same full read never sends Jina a page whose final direct answer, after any redirect, is 401, 403 or 429
+    (`webNoReader`): the item stays a search card with its excerpt and link, not direct, and the read note gives
+    the code `HTTPFailure` gives the status (`need_login`, `refused`, `rate_limited`) and says Jina was not asked.
+    The code is the page's: it changes no account, tells no one to sign in, rests no site or source, adds no retry
+    and fails no search. A 5xx and a page with nothing readable still go to Jina; a 404, a 410 and a failed
+    connection do not, as in the web fetch. See the [research note](docs/research/2026-11-30-listening-refused-pages.md)
+    (owner, 2026-11-30; issue #1573).
   - A page a search named (a careers page, a role) is read through the web fetch's client
     (`websearch.PageClient`: public addresses only, each redirect followed by hand), as `hypomnema/1 (+…)`. A refusal
     or a rate limit rests that host's pages (`Retry-After` kept), so the next search sends nothing there.
@@ -5581,7 +5623,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `unverified`. With no item left, the failure is the stream's, never a clean zero, and rests the backend as any
   failure does. YouTube's recent-uploads search
   refused or rate limited stops that search's captions and comments and rests the backend; so does a bot check
-  or a 429 met while listing or reading the videos, even after yt-dlp printed some (they are kept).
+  or an HTTP 429 or "Too Many Requests" met while listing or reading the videos, even after yt-dlp printed some
+  (they are kept).
 - Ranking per source: engagement weights and references, YouTube on its view scale, a comment scored on its votes
   alone, and each source's quality from last30days' `signals.py`; arXiv, Techmeme, careers and the app stores
   have no engagement score.
@@ -7175,16 +7218,53 @@ Node (`internal/node`):
 - `init` writes `~/.hypomnema-node/config.json` (mode 0600, directory 0700) with the control plane's URL, the token
   read from a file, and the worktree root. An `accounts` key, where a node kept the paths of Claude token files
   until issue #381, is ignored when the file is read and dropped when it is written.
-- At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: omp and opencode
-  where the control plane had it install them, else on its PATH.
+- At connect the node finds `claude`, `codex`, `omp` and `opencode` and reads their `--version`: its own copy of
+  one (below), else a copy an older node installed for the version the control plane names, else the one on its
+  PATH. Once it has a copy of its own it never goes back to the PATH (issue #919): a copy of its own that is not
+  whole leaves that CLI unavailable.
 - Since issue #107 the control plane tells every node to have omp and opencode, as it
   tells it an Integration's tools (`agenttool.Runtimes`): omp 18.18.6 from its GitHub release (one binary per
   system), opencode 2.2.7 from npm's `@opencode/cli-<os>-<arch>` (linux x64: the baseline build, which needs no
-  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and installed under
+  AVX2, as opencode's own installer picks on such a CPU), each pinned by SHA-256 and size and installed under
   `tools/<name>/<version>/`. Once they are installed the node finds its runtimes again and says them in a heartbeat;
   the control plane records them as at hello. A release file that is no archive is the command itself; a release
-  file may be up to 512 MB (omp's is 286 MB). An older node is not told: it would fetch omp every 5 minutes and
-  fail.
+  file may be up to 512 MB (omp's is 286 MB), or the size the control plane names with it. An older node is not
+  told: it would fetch omp every 5 minutes and fail.
+- The node keeps its own copies of the four agent CLIs, Claude Code, Codex, omp and opencode, not pi
+  (`internal/node/agentcli`, issue #919, after Orca's managed runtimes and OpenMausBot's engine updates). A tool the
+  control plane names with one of their names is installed by it, not as an Integration's tool: into
+  `tools/<name>/.download-*/`, checked there, then renamed whole to `tools/<name>/<version>/`. The checks are the
+  release file's SHA-256, or the SHA-512 npm gives (`Tool.SHA512`); the command and, for Codex's whole package
+  (`Tool.Whole`, the `.tar.gz` unpacked as the version's folder, the command at `bin/codex`), the files it needs
+  beside it (`Tool.Requires`); `--version` naming the version as a word of its first line; and for omp and opencode
+  ACP's `initialize` answered with a protocol version. Each runs in a throwaway home with a clean environment, no
+  account and no model. A receipt, `.install-complete.json`, is written before the rename, with the size of each
+  checked file: a folder without a whole one is never used. A copy an older node installed for the same version is
+  taken over in place when its command was the release file itself (omp) and passes the same checks, hashed again;
+  one unpacked from an archive (opencode) is fetched again and published in its place, the old folder moved to
+  `.replaced-*` until nothing uses it. A `.replaced-*` folder whose version's own place is empty is the copy that
+  worked, left by a stop between the two renames: the node puts it back at its start (`agentcli.Recover`, before
+  it finds its CLIs), and an install and the cleanup do too; the cleanup never removes one. `tools/<name>/.agentcli.json` keeps the current version, which new Dispatches start, the previous one, and
+  the tries of the release named last. A release that fails is tried at most 3 times, an hour and then two hours
+  apart; a whole file with another checksum, a wrong `--version`, a CLI that exits on it or refuses `initialize`
+  ends the tries at once; a person's retry (`Tool.Retry`) or another release starts them again; a try the node's
+  stop cut short is not counted. An install starts only with room for the release file, and three times more for an
+  archive, above the disk floor; waiting for disk is not a try, also after an older node's copy failed its checks
+  (taking it over needs no room and is still tried). Meanwhile the node keeps the version it had, and
+  its heartbeat's `tools` say it: `version` is the version in use, `wanted` the one named, with `error`, `tries` and
+  `retry_at`. A new current version reaches the runtimes without a restart (`SetCLI`, `SetPaths`), so the next
+  Dispatch, a follow-up included, starts it while a running worker keeps the folder it started from; `runtimes`
+  mark the node's own copies `managed`. After each install the node removes a CLI's other version folders and
+  leftover downloads, keeping the current and previous versions, any a held Dispatch's `run/<id>/spec.json` names,
+  any a process uses (its command line, environment, working folder, open files or executable, from `/proc`;
+  nothing on a system without it), and the folder of the bubblewrap the workers' temp isolation found; it removes
+  through `diskguard.RemoveManagedTree`, never through a link, and before the node has a copy of its own only
+  leftover downloads. A worker of the node's own copy runs with the vendor's updater off: `DISABLE_AUTOUPDATER=1`
+  for Claude Code, `-c check_for_update_on_startup=false` for Codex, `OPENCODE_DISABLE_AUTOUPDATE=true` for
+  opencode; omp updates itself only in its interactive mode and leaves alone a copy whose root holds
+  `manager.json`, which the node writes in `tools/omp/`. A person's CLI keeps its updater. The node says
+  `managed_clis` at hello. The control plane still names only omp 18.18.6 and opencode 2.2.7, as above; naming
+  Claude Code and Codex, the fleet's version and the owner's choice of it come with the control plane's part.
 - Every runtime's workers have one lifecycle (`internal/node/runner`, issue #392, after Omnara's one map of
   processes and Orca's session host with a dialect per agent): a `Supervisor` with one map of jobs keeps the shim,
   the journal and its offset, the bridge, stop and release, and each CLI supplies a `Runtime` (`ClaudeRuntime`,
@@ -8559,6 +8639,7 @@ internal/node/bridge      the mailbox between a worker's tools and the Superviso
 internal/node/runner      the Supervisor: every worker's shim, journal and offset, bridge, stop and release, over a Runtime per CLI; the worker's prompt
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
+internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
 internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface

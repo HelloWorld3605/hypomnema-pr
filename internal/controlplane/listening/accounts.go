@@ -697,8 +697,8 @@ func (se *Session) Ready(ctx context.Context) *SourceError {
 		return f
 	}
 
-	// A rate limit's rest of the account's backend, for a source whose site sets no longer stop (stop), holds for a
-	// sign-in's check too: the owner's tab, which asks every two seconds, sends nothing until the site's wait ends
+	// A rate limit or spent quota on the account's backend also holds for a sign-in's check and for yt-dlp on TikTok
+	// (#1571). The owner's tab, which asks every two seconds, sends nothing until the site's wait ends
 	// (review round 1 of PR #1363; radar collection-pacing-contract.md:12, "waiting longer is not permission to
 	// retry").
 	if r := se.s.restOf(se.restID()); r != nil && (r.Code == CodeRateLimited || r.Code == CodeLimitReached) {
@@ -802,7 +802,7 @@ func (se *Session) Page(ctx context.Context) (Page, error) {
 // told flag, so the broken reading of the same search tells nothing more (health.go record), nor any later reading
 // whose code is the account's own state (review rounds 1 and 2 of PR #1359). A sign-in clears the flag (keep).
 func (se *Session) met(ctx context.Context, f *SourceError) {
-	if f == nil || f.resting || se.candidate != nil && f.Code != CodeRateLimited {
+	if f == nil || f.resting || f.accountMet || se.candidate != nil && f.Code != CodeRateLimited {
 		return
 	}
 

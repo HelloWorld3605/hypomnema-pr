@@ -27,17 +27,17 @@ func TestTheNodeSaysWhichToolsItHas(t *testing.T) {
 		installs = map[string]int{}
 	)
 
-	w := newToolWatch(func(_ context.Context, tool nodeproto.Tool) error {
+	w := newToolWatch(func(_ context.Context, tool nodeproto.Tool) nodeproto.ToolState {
 		mu.Lock()
 		defer mu.Unlock()
 
 		installs[tool.Name]++
 
 		if tool.Name == "lark-cli" && offline {
-			return errors.New("fetching tool lark-cli 1.0.0: no route to host")
+			return Installed(tool, errors.New("fetching tool lark-cli 1.0.0: no route to host"))
 		}
 
-		return nil
+		return Installed(tool, nil)
 	})
 	w.every = 20 * time.Millisecond
 
@@ -82,4 +82,23 @@ func TestTheNodeSaysWhichToolsItHas(t *testing.T) {
 
 	none.ask([]nodeproto.Tool{{Name: "gws", Version: "0.22.5"}})
 	assert.Nil(t, none.said())
+}
+
+// Scenario (issue #919): an agent CLI's install says more than an Integration's tool: the version the node keeps
+// using while the one asked is not installed, how often it was tried and when it is tried again. The heartbeat
+// carries it as the installer said it.
+func TestTheNodeSaysWhatItKeepsOfAnAgentCLI(t *testing.T) {
+	t.Parallel()
+
+	kept := nodeproto.ToolState{
+		Name: "codex", Version: "0.170.0", Wanted: "0.172.0", Error: "fetching codex 0.172.0: status 503", Tries: 1,
+		RetryAt: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC),
+	}
+
+	w := newToolWatch(func(context.Context, nodeproto.Tool) nodeproto.ToolState { return kept })
+	w.ask([]nodeproto.Tool{{Name: "codex", Version: "0.172.0"}})
+	w.try(t.Context())
+
+	require.NotNil(t, w.said())
+	assert.Equal(t, []nodeproto.ToolState{kept}, *w.said())
 }

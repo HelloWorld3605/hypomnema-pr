@@ -78,6 +78,9 @@ type Release struct {
 	SHA256 string
 	// Binary is the path of the command inside the file.
 	Binary string
+	// Size is the file's size in bytes, when it is pinned: an agent CLI's node keeps room for it above its disk
+	// floor and bounds the download by it (issue #919).
+	Size int64
 }
 
 // For returns the release of the tool for a system as the message a machine
@@ -90,6 +93,7 @@ func (d Def) For(os, arch string) (nodeproto.Tool, bool) {
 
 	return nodeproto.Tool{
 		Name: d.Name, Version: d.Version, URL: release.URL, SHA256: release.SHA256, Binary: release.Binary,
+		Size: release.Size,
 	}, true
 }
 

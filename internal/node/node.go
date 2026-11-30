@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/acp"
+	"github.com/kl3inIT/hypomnema/internal/node/agentcli"
 	"github.com/kl3inIT/hypomnema/internal/node/claude"
 	"github.com/kl3inIT/hypomnema/internal/node/codex"
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
@@ -209,21 +210,13 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		return fmt.Errorf("finding the node binary: %w", err)
 	}
 
+	// A CLI's version an install moved aside when the node stopped is put back before the CLIs are found (#919).
+	agentcli.Recover(home, logger)
+
 	runtimes := FindRuntimes(ctx, home, pinnedRuntimes())
 
-	claudePath, codexPath := "", ""
-	paths := map[string]string{}
-
-	for _, r := range runtimes {
-		paths[r.Runtime] = r.Path
-
-		switch r.Runtime {
-		case "claude":
-			claudePath = r.Path
-		case "codex":
-			codexPath = r.Path
-		}
-	}
+	paths, managed := runtimePaths(runtimes)
+	claudePath, codexPath := paths["claude"], paths["codex"]
 
 	db, err := statedb.Open(ctx, StatePath(home), time.Now)
 	if err != nil {
@@ -266,14 +259,15 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 
 	// The agents that speak ACP share one runtime (issue #107).
-	acpRuntime := &acp.ACPRuntime{Home: home, Exe: exe, Paths: paths, URL: cfg.URL}
+	acpRuntime := &acp.ACPRuntime{Home: home, Exe: exe, Paths: paths, Managed: managed, URL: cfg.URL}
+	claudeRuntime := &claude.ClaudeRuntime{Home: home, Exe: exe, URL: cfg.URL}
+	claudeRuntime.SetCLI(claudePath, managed["claude"])
+	// A Codex worker's model comes from the control plane's gateway (issue #107).
+	codexRuntime := &codex.CodexRuntime{Home: home, Exe: exe, URL: cfg.URL}
+	codexRuntime.SetCLI(codexPath, managed["codex"])
 
 	byRuntime, err := registry(
-		entry{"claude", &claude.ClaudeRuntime{
-			Home: home, Exe: exe, Claude: claudePath, URL: cfg.URL,
-		}},
-		// A Codex worker's model comes from the control plane's gateway (issue #107).
-		entry{"codex", &codex.CodexRuntime{Home: home, Exe: exe, Codex: codexPath, URL: cfg.URL}},
+		entry{"claude", claudeRuntime}, entry{"codex", codexRuntime},
 		entry{"omp", acpRuntime}, entry{"opencode", acpRuntime},
 	)
 	if err != nil {
@@ -306,6 +300,13 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	}
 	ceiling := &memlimit.Ceiling{Limit: memory, Logger: logger}
 
+	// The node's own copies of the agent CLIs (issue #919). The folder of the bubblewrap the workers' temp
+	// isolation found, which may be a Codex package's, is never removed while the node runs.
+	clis := &agentcli.Manager{
+		Home: home, Floor: cfg.Disk.FloorBytes, InUse: daemon.ProcessesUsing, Logger: logger,
+		Keep: func() []string { return []string{isolation.Bwrap} },
+	}
+
 	all := runners{
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
@@ -337,17 +338,23 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			CleanTemp: all.supervisor.CleanTemp, CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
 			CacheAges: caches.Ages,
 		},
-		Reach:       ReachHost,
-		InstallTool: agenttool.ToolInstaller{Home: home}.Install,
+		Reach: ReachHost,
+		// The agent CLIs are the node's own copies, kept by version (issue #919); an Integration's tool is one pin.
+		InstallTool: func(ctx context.Context, tool nodeproto.Tool) nodeproto.ToolState {
+			if agentcli.Managed(tool.Name) {
+				return clis.Install(ctx, tool)
+			}
+
+			return daemon.Installed(tool, agenttool.ToolInstaller{Home: home}.Install(ctx, tool))
+		},
+		// New Dispatches start the CLIs found last, without a restart; a worker that runs keeps its own (issue #919).
 		FindRuntimes: func(ctx context.Context, tools []nodeproto.ToolState) []nodeproto.RuntimeInfo {
 			found := FindRuntimes(ctx, home, tools)
 
-			paths := map[string]string{}
-			for _, r := range found {
-				paths[r.Runtime] = r.Path
-			}
-
-			acpRuntime.SetPaths(paths)
+			paths, managed := runtimePaths(found)
+			acpRuntime.SetPaths(paths, managed)
+			claudeRuntime.SetCLI(paths["claude"], managed["claude"])
+			codexRuntime.SetCLI(paths["codex"], managed["codex"])
 
 			return found
 		},
@@ -450,21 +457,42 @@ func LoadConfig(home string) (Config, error) {
 	return cfg, nil
 }
 
-// FindRuntimes finds the agent CLIs and reads their versions: one the control plane had the node install, under home's tools, else one on
-// the PATH (issue #107), so a node with its own copy keeps it until the installed one is there.
+// FindRuntimes finds the agent CLIs and reads their versions. A CLI the node keeps a copy of runs that copy's
+// current version, whatever an install of another said since (issue #919): the node never goes back to its PATH
+// once it has one. Before that, a copy an older node installed under home's tools for the version the control
+// plane names (issue #107), else the CLI on the PATH, so a node keeps its own CLI until a copy is there.
 func FindRuntimes(ctx context.Context, home string, installed []nodeproto.ToolState) []nodeproto.RuntimeInfo {
 	out := []nodeproto.RuntimeInfo{}
 
 	for _, name := range knownRuntimes {
+		// A copy of its own that is not whole leaves the CLI unavailable, never the PATH's (review of #1579, P2-1).
+		if home != "" {
+			if path, managed := agentcli.Current(home, name); managed {
+				if path != "" {
+					out = append(out, nodeproto.RuntimeInfo{
+						Runtime: name, Path: path, Version: cliVersion(ctx, path), Managed: true,
+					})
+				}
+
+				continue
+			}
+		}
+
 		path, err := exec.LookPath(name)
 
 		for _, t := range installed {
-			if t.Name != name || t.Version == "" || t.Error != "" || home == "" {
+			if t.Name != name || home == "" {
 				continue
 			}
 
-			if info, statErr := os.Stat(agenttool.ToolPath(home, name, t.Version)); statErr == nil && info.Mode().IsRegular() {
-				path, err = agenttool.ToolPath(home, name, t.Version), nil
+			for _, version := range []string{t.Version, t.Wanted} {
+				if version == "" {
+					continue
+				}
+
+				if info, statErr := os.Stat(agenttool.ToolPath(home, name, version)); statErr == nil && info.Mode().IsRegular() {
+					path, err = agenttool.ToolPath(home, name, version), nil
+				}
 			}
 		}
 
@@ -476,6 +504,17 @@ func FindRuntimes(ctx context.Context, home string, installed []nodeproto.ToolSt
 	}
 
 	return out
+}
+
+// runtimePaths are the binaries of the CLIs found, and which of them are the node's own copies.
+func runtimePaths(found []nodeproto.RuntimeInfo) (map[string]string, map[string]bool) {
+	paths, managed := map[string]string{}, map[string]bool{}
+
+	for _, r := range found {
+		paths[r.Runtime], managed[r.Runtime] = r.Path, r.Managed
+	}
+
+	return paths, managed
 }
 
 func cliVersion(ctx context.Context, path string) string {

@@ -121,9 +121,6 @@ func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string
 	go p.readStderr(stderr)
 	go p.read(ctx, stdout)
 
-	s.cfg.Logger.InfoContext(ctx, "pi started", slog.String("event", "coordinator.started"),
-		slog.String("chat_id", chatID), slog.Int("pid", cmd.Process.Pid))
-
 	if _, err := p.call(ctx, map[string]any{"type": "set_auto_retry", "enabled": false}); err != nil {
 		p.stop()
 

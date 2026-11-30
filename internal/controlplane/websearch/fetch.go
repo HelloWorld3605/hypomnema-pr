@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -108,6 +109,45 @@ func PageClient(rules egress.Rules) *http.Client {
 	}
 }
 
+type pageRulesKey struct{}
+
+// PageRules are a caller's own rules for the pages Fetch reads for it. The context carries them, as it carries
+// WithPace's pace, through the metered fetch that records usage, so only the reads of the caller that sets them
+// follow them: social listening's web source (issues #1540, #1573). The agents' web_fetch sets none.
+type PageRules struct {
+	// Host checks each hop's host, without its port, before a request is sent to it or its page passed to Jina; an
+	// error stops the read.
+	Host func(host string) error
+	// NoReader are the statuses of a final direct answer whose page is never sent to Jina Reader: the read fails
+	// with a StatusError instead.
+	NoReader []int
+}
+
+// WithPageRules supplies a caller's PageRules for Fetch.
+func WithPageRules(ctx context.Context, rules PageRules) context.Context {
+	return context.WithValue(ctx, pageRulesKey{}, rules)
+}
+
+func pageRules(ctx context.Context) PageRules {
+	rules, _ := ctx.Value(pageRulesKey{}).(PageRules)
+
+	return rules
+}
+
+// StatusError is a page not read because of its final direct answer's status, which a caller reads with errors.As;
+// it is ErrUnreadable.
+type StatusError struct {
+	Status int
+	// Detail is why the page was not asked for again, when it says more than the status.
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s: it answered %d%s", ErrUnreadable.Error(), e.Status, e.Detail)
+}
+
+func (e *StatusError) Unwrap() error { return ErrUnreadable }
+
 // Fetch reads a page as markdown.
 func (s *Service) Fetch(ctx context.Context, address string) (Page, error) {
 	target, err := url.Parse(strings.TrimSpace(address))
@@ -183,13 +223,20 @@ func (s *Service) Fetch(ctx context.Context, address string) (Page, error) {
 // when the response is not ok (src/agents/tools/web-fetch.ts, !res.ok) and
 // omp's remote readers get past a wall that refuses this host
 // (src/tools/fetch.ts, REMOTE_FETCH_PROVIDERS). A page that does not exist
-// (404, 410) is not asked for again (inferred: neither reference skips it).
-// A request the address check refused never gets here: get returns it as
-// ErrRefused, and Jina is not asked for a private address (OpenClaw rethrows
-// SsrFBlockedError).
+// (404, 410) is not asked for again (inferred: neither reference skips it),
+// nor one whose status the caller's PageRules.NoReader names: social
+// listening's 401, 403 and 429, which a fallback must not get around (owner,
+// 2026-11-30, issue #1573). This is the one place that decides by status;
+// both fail as a StatusError. A request the address check refused never gets
+// here: get returns it as ErrRefused, and Jina is not asked for a private
+// address (OpenClaw rethrows SsrFBlockedError).
 func (s *Service) refused(ctx context.Context, page *url.URL, status int) (Page, error) {
 	if status == http.StatusNotFound || status == http.StatusGone {
-		return Page{}, fmt.Errorf("%w: it answered %d", ErrUnreadable, status)
+		return Page{}, &StatusError{Status: status}
+	}
+
+	if slices.Contains(pageRules(ctx).NoReader, status) {
+		return Page{}, &StatusError{Status: status, Detail: ", and Jina Reader was not asked"}
 	}
 
 	text, published, err := s.jina(ctx, page)
@@ -211,7 +258,15 @@ func (s *Service) refused(ctx context.Context, page *url.URL, status int) (Page,
 // is checked as it connects, a hop to another scheme than http(s) is
 // refused, and credentials do not cross to another origin.
 func (s *Service) get(ctx context.Context, target *url.URL) (*http.Response, *url.URL, error) {
+	check := pageRules(ctx).Host
+
 	for hop := 0; ; hop++ {
+		if check != nil {
+			if err := check(target.Hostname()); err != nil {
+				return nil, nil, err
+			}
+		}
+
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrInvalid, err)

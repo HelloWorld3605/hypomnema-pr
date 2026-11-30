@@ -92,8 +92,8 @@ func SignedSources(e Endpoints, client *http.Client) []Platform {
 			},
 			Signed: &Signed{Site: tiktokSite, Consent: tiktokConsent, Backend: BackendWebAPI},
 			Adds: "TikTok videos with their author, date, views, likes, comments and shares, and the top comments of " +
-				"the most watched, searched as your account; without one, the TikTok videos the web search finds, " +
-				"read with yt-dlp.",
+				"the most watched, searched as your account. yt-dlp reads videos the web search finds when the " +
+				"account state allows it. While the account is refused or waiting, only web search cards are available.",
 		},
 	}
 }

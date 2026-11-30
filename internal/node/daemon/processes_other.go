@@ -2,5 +2,6 @@
 
 package daemon
 
-// processesUsing cannot tell without /proc, so nothing of a Conversation is removed there.
-func processesUsing(string) (inUse, known bool) { return false, false }
+// ProcessesUsing cannot tell without /proc, so nothing of a Conversation, and no agent CLI's old version, is removed
+// there.
+func ProcessesUsing(string) (inUse, known bool) { return false, false }

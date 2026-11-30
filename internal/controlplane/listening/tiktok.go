@@ -21,8 +21,8 @@ import (
 )
 
 // TikTok (issue #1294): read first as the owner's signed-in account through TikTok's own web API, the way
-// davidteather/TikTok-Api reads it (MIT; adapted parts noticed in third_party/tiktok-api), then, while the account
-// cannot be read, by the videos the web search finds read with yt-dlp, then by those videos' search cards alone
+// davidteather/TikTok-Api reads it (MIT; adapted parts noticed in third_party/tiktok-api), then by the videos the
+// web search finds read with yt-dlp when the account state allows it, then by those videos' search cards alone
 // (research note §2: "davidteather/TikTok-Api …, then yt-dlp, then `site:tiktok.com` web search"; no paid route,
 // owner 2026-11-27).
 //
@@ -82,9 +82,8 @@ const (
 	tiktokURL = "https://www.tiktok.com"
 	// tiktokHost is where the account's requests and yt-dlp's go, one at a time (pace.go).
 	tiktokHost = "tiktok.com"
-	// tiktokYtDlpHost is the yt-dlp route's host as the search stops one: TikTok refusing the account, or asking it to
-	// sign in, is the account's, and the route without one is still asked, the owner's "next free backend meanwhile"
-	// of issue #1291 (accounts.go); its calls are paced at tiktokHost with the account's.
+	// A separate registry host lets yt-dlp serve during need_login (#1291). Both routes take turns at tiktokHost,
+	// and yt-dlp checks the account's refusal or wait itself (#1571).
 	tiktokYtDlpHost = "yt-dlp:tiktok.com"
 	// tiktokLoad is how long TikTok's web client is waited for (tiktok.py:757, the longest of its waits); tiktokPoll
 	// how often the page is looked at meanwhile (inferred, as linkedInPoll).
@@ -266,8 +265,10 @@ func tiktokSearch(ctx context.Context, r Request) (Result, error) {
 		// read, and the backend rests (radar collection-pacing-contract.md:12; review round 2 of PR #1359: a throttle
 		// after posts still stops).
 		if stopsHost(f.Code) {
-			failed = &SourceError{Code: f.Code, Detail: "a comment list: " + f.Detail, Until: f.Until,
-				transient: f.transient, restBackend: true}
+			commentFailure := *f
+			commentFailure.Detail = "a comment list: " + f.Detail
+			commentFailure.restBackend = !f.pathRest && !f.resting
+			failed = &commentFailure
 		}
 	}
 
@@ -313,6 +314,8 @@ func tiktokCall(ctx context.Context, r Request, page Page, address string) ([]by
 	}
 
 	if f := tiktokOpen(ctx, r, page); f != nil {
+		tiktokKeepAccountStop(ctx, r.Session, f)
+
 		return nil, f
 	}
 
@@ -328,11 +331,28 @@ func tiktokCall(ctx context.Context, r Request, page Page, address string) ([]by
 
 	body, f := tiktokBody(got, address, r.now())
 
-	// A rate limit is kept before TikTok's turn ends, a sign-in's check's too, so a read or a check queued behind it
-	// sends nothing until TikTok's wait ends (accounts.go stop; linkedInSearch does the same, linkedin.go:144-150).
-	r.Session.stop(ctx, f)
+	tiktokKeepAccountStop(ctx, r.Session, f)
 
 	return body, f
+}
+
+// tiktokKeepAccountStop records the account's stop before the next read gets TikTok's turn (#1571), as Request.turn
+// keeps an account's failure before releasing its turn. TikTok uses the web_api backend's existing in-memory rest
+// for both waits. A candidate can start a rate-limit rest, as before.
+func tiktokKeepAccountStop(ctx context.Context, se *Session, f *SourceError) {
+	if f == nil {
+		return
+	}
+
+	switch {
+	case f.Code == CodeRefused:
+		se.met(ctx, f)
+		f.accountMet = true
+	case f.Code == CodeRateLimited || f.Code == CodeLimitReached && !se.verifying():
+		f.Until = se.s.rest(se.restID(), f)
+		f.pathRest = true
+		f.accountMet = true
+	}
 }
 
 // tiktokBody is a request's answer, or what it says of the session (the package comment's rules).
@@ -715,8 +735,19 @@ func tiktokPost(u *url.URL, now time.Time) (Item, bool) {
 // answer is then the same one.
 func tiktokYtDlpBackend(run Command) Backend {
 	return Backend{
-		Name: BackendYtDlp, Host: tiktokYtDlpHost, Probe: needsWeb,
+		Name: BackendYtDlp, Host: tiktokYtDlpHost,
+		Probe: func(r Request) *SourceError {
+			if f := tiktokYtDlpAccountStop(context.Background(), r.Session); f != nil {
+				return f
+			}
+
+			return needsWeb(r)
+		},
 		Search: func(ctx context.Context, r Request) (Result, error) {
+			if f := tiktokYtDlpAccountStop(ctx, r.Session); f != nil {
+				return Result{}, f
+			}
+
 			if !r.From.IsZero() {
 				ctx = websearch.WithWindow(ctx, r.From, r.To)
 			}
@@ -782,8 +813,8 @@ func tiktokYtDlpBackend(run Command) Backend {
 					return Result{}, f
 				}
 
-				if stopsHost(f.Code) {
-					f.restBackend = true
+				if f.resting || stopsHost(f.Code) {
+					f.restBackend = !f.resting
 					if len(res.Items) == 0 {
 						return Result{}, f
 					}
@@ -800,8 +831,8 @@ func tiktokYtDlpBackend(run Command) Backend {
 			}
 
 			// Nothing read and every read failed: the failure, never a clean zero (last30days "yt-dlp extracted 0
-			// posts", shortform_oss.py:747-749). It is the videos', each one's own (a video gone answers "Video
-			// unavailable", ytFailureAt's not_found), not the question's, so it is kept as the part not read and the
+			// posts", shortform_oss.py:747-749). Each failure belongs to its video (for example, ytFailureAt's
+			// not_found for a private video or status 10204), so it is kept as the part not read and the
 			// source's next route is still asked, where an error with not_found would end the source's chain
 			// (registry.go; review round 1 of PR #1363); last30days likewise drops a post yt-dlp cannot read and
 			// goes on (enrich_urls, --ignore-errors, shortform_oss.py:560-571 and 617-637).
@@ -822,6 +853,24 @@ func tiktokYtDlpBackend(run Command) Backend {
 			return res, nil
 		},
 	}
+}
+
+// tiktokYtDlpAccountStop shares the account's current refusal or wait with yt-dlp. A skipped read adds no rest
+// and sends no notice. An expired session still allows the next free backend (#1291, #1571).
+func tiktokYtDlpAccountStop(ctx context.Context, se *Session) *SourceError {
+	var f *SourceError
+	if se == nil {
+		f = Fail(CodeBroken, "this source's account cannot be read here")
+	} else {
+		f = se.Ready(ctx)
+	}
+
+	if f == nil || f.Code == CodeNeedLogin {
+		return nil
+	}
+
+	return &SourceError{Code: f.Code, Detail: "yt-dlp skipped because of the TikTok account: " + f.Detail,
+		Until: f.Until, resting: true, transient: true}
 }
 
 // nearWindow says a date is no more than a day outside the window (shortform_oss.py:168-179, "one day of slack on
@@ -849,6 +898,10 @@ func tiktokYtDlp(ctx context.Context, run Command, r Request, address string) (I
 		}
 
 		defer done()
+	}
+
+	if f := tiktokYtDlpAccountStop(ctx, r.Session); f != nil {
+		return Item{}, f
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, tiktokYtDlpTimeout)
