@@ -455,6 +455,54 @@ func (s *Service) Get(ctx context.Context, name string) (Secret, error) {
 	return s.describe(row, current)
 }
 
+// GetAll describes the secrets of names, by name, as Get describes each, read in two queries whatever their number
+// (issue #1582): a list of accounts reads its tokens' secrets this way, not two queries each. A name with no secret
+// is left out of the map; a secret whose current version cannot be read fails the whole read, as Get fails.
+func (s *Service) GetAll(ctx context.Context, names []string) (map[string]Secret, error) {
+	out := make(map[string]Secret, len(names))
+	if len(names) == 0 {
+		return out, nil
+	}
+
+	q := store.New(s.db)
+
+	rows, err := q.GetSecretsByName(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("reading the requested secrets: %w", err)
+	}
+
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.CurrentVersionID)
+	}
+
+	versions, err := q.GetSecretVersionsByID(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reading the versions of the requested secrets: %w", err)
+	}
+
+	byID := make(map[string]store.SecretVersion, len(versions))
+	for _, v := range versions {
+		byID[v.ID] = v
+	}
+
+	for _, row := range rows {
+		current, ok := byID[row.CurrentVersionID]
+		if !ok {
+			return nil, fmt.Errorf("reading the version of secret %q: %w", row.Name, sql.ErrNoRows)
+		}
+
+		sec, err := s.describe(row, current)
+		if err != nil {
+			return nil, err
+		}
+
+		out[row.Name] = sec
+	}
+
+	return out, nil
+}
+
 // List describes every secret, by name.
 func (s *Service) List(ctx context.Context) ([]Secret, error) {
 	q := store.New(s.db)

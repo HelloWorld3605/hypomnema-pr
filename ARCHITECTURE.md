@@ -139,6 +139,13 @@ whole queue as a `queue` frame when it opens and whenever it changes. The superv
 of their Runs' new events, deliver, stop idle pi) every 5 s and on each commit signal. A pass with nothing to do
 commits nothing, so it does not wake itself (issue #586). It keeps a signal that came during its pass, unlike the
 scheduler's `Loop`: a delivery waits on pi, and an owner's message or pi's own rows committed meanwhile go at once.
+
+New owner-role messages record their source in `chat_messages.via` and `chat_queue.via` (issue #1563).
+The client API sets `web` for an authenticated session cookie and `api` for an authenticated bearer token.
+Channel delivery sets `channel` for both its owner and other people. Moving a queued message copies its source.
+Older rows and paths without a source keep `NULL`. The column is storage metadata and has no effect on turn
+ownership or the public API.
+
 pi's activity is kept and relayed as Omnara does (issue #41 PR 4): each assistant `message_end` is kept as
 the coordinator's message with its text and thinking as parts, and each finished tool call as a `tool` message with
 its arguments and result (at most 16 KiB). Text as pi writes it, tools starting and ending, and working or idle go to
@@ -5518,14 +5525,22 @@ writes no prose (last30days SKILL.md LAW 7).
   videos it names (at most 12, none whose id dates it more than a day outside the window) each read by one yt-dlp
   run, from the control plane's PATH as YouTube's, at TikTok's host in turn, with no gap between runs (YouTube's
   pace; radar's is for browser reads). A redirect to TikTok's login page or HTTP 403 is `refused` and rests
-  `yt_dlp` for six hours. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
+  `yt_dlp` for six hours. So is TikTok's JavaScript challenge that yt-dlp could not pass: only yt-dlp's five full
+  messages for it (`Unable to solve JS challenge`, `Unable to extract challenge data`, `… challenge expected digest`,
+  `… challenge base hash`, `… challenge cookie name`), only for TikTok, and without changing the signed-in account
+  (#1583); "Unexpected response from webpage request" and "Unable to extract universal data for rehydration" stay
+  `broken`. HTTP 429 or "Too Many Requests" is `rate_limited`. Both stop further video reads
   and keep any videos already read. A missing, private or sensitive video, or TikTok status 10204, is
   `not_found` for that video. The backend continues without resting, and if it reads none it reports the
   failure and still asks `site_search`. The route has its own host label (`yt-dlp:tiktok.com`) and checks
   `Session.Ready` in its probe, at search start and again in TikTok's turn before each video (#1571). It can run
   with no account or an expired session. A refusal, an active account wait or an unreadable account state skips
   yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
-  deadline and keeps any videos already read. `site_search`: the same web search's
+  deadline and keeps any videos already read. yt-dlp refused on its own (asked and refused, or resting after it)
+  has its own fix text, on its line, the source's line, the notice and the coverage: yt-dlp, the route without the
+  account, was refused, and when it is asked again; no sign-in is asked (#1600). The account's sign-in text stays
+  for the account's refusal, for yt-dlp skipped because of it, and whenever the account is refused too.
+  `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
 - The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
@@ -5657,7 +5672,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `timeout`; another failure is `broken`.
 - Coverage, one line per source: `ok`, `partial` (some streams not read), `no_results` (every stream read, none found
   anything), `not_read`, or `off` (switched off while the search ran), with the most actionable code, `fix` (the
-  one step that fixes it, `listening.Fix`, the same words the Social listening page shows), and per stream the
+  one step that fixes it, `listening.Fix`, or TikTok's yt-dlp refusal's own step, the same words the Social
+  listening page shows), and per stream the
   backend that served and each backend tried with its result, detail and rest (`until`, `skipped`). Each source
   counts rejected candidates before deduplication in `dropped` (`missing_date`, `outside_window`, `off_topic`). The
   web source requests the UTC date window from the keyless chain. The answering provider and its `window_basis`

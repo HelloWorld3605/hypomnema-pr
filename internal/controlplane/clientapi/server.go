@@ -199,6 +199,8 @@ type Accounts interface {
 type GatewayModels interface {
 	ListModels(ctx context.Context) ([]modelgateway.Model, error)
 	Resolve(ctx context.Context, m modelgateway.Model) (modelgateway.Resolved, error)
+	// ResolveAll is Resolve of each model, in their order.
+	ResolveAll(ctx context.Context, models []modelgateway.Model) ([]modelgateway.Resolved, error)
 	SetAttributes(ctx context.Context, name string, a modelgateway.Attributes) (modelgateway.Model, error)
 }
 

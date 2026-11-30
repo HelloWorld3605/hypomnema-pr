@@ -436,27 +436,43 @@ func (s *Service) save(ctx context.Context, runtime string, login Login, label s
 }
 
 // List returns every account, those logged in here with the state of their
-// tokens.
+// tokens. The accounts' secrets are read in one batch (issue #1582). Within a request that reads them once
+// (WithAccountsRead), the first List's answer is given again.
 func (s *Service) List(ctx context.Context) ([]Account, error) {
+	if once, ok := ctx.Value(accountsReadKey{}).(*accountsRead); ok && once != nil {
+		return once.get(ctx, s.list)
+	}
+
+	return s.list(ctx)
+}
+
+func (s *Service) list(ctx context.Context) ([]Account, error) {
 	accounts, err := s.accounts.ListAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	out := make([]Account, 0, len(accounts))
+	// A Muse account is the Muse pool's (issue #782), shown on its own page.
+	accounts = slices.DeleteFunc(accounts, func(a orchestration.Account) bool {
+		return a.Runtime == orchestration.MuseRuntime
+	})
+
+	var names []string
 
 	for _, a := range accounts {
-		// A Muse account is the Muse pool's (issue #782), shown on its own page.
-		if a.Runtime == orchestration.MuseRuntime {
-			continue
+		if name, ok := vault.NameFromRef(a.SecretRef); ok {
+			names = append(names, name)
 		}
+	}
 
-		view, err := s.view(ctx, a)
-		if err != nil {
-			return nil, err
-		}
+	secrets, err := s.vault.GetAll(ctx, names)
+	if err != nil {
+		return nil, fmt.Errorf("reading the tokens of the accounts: %w", err)
+	}
 
-		out = append(out, view)
+	out := make([]Account, 0, len(accounts))
+	for _, a := range accounts {
+		out = append(out, view(a, secrets))
 	}
 
 	return out, nil
@@ -478,19 +494,16 @@ func (s *Service) Get(ctx context.Context, id string) (Account, error) {
 	return Account{}, fmt.Errorf("%w: account %s", orchestration.ErrNotFound, id)
 }
 
-func (s *Service) view(ctx context.Context, a orchestration.Account) (Account, error) {
+// view is an account with the state of its tokens, from the secrets read by name (vault.GetAll).
+func view(a orchestration.Account, secrets map[string]vault.Secret) Account {
 	name, ok := vault.NameFromRef(a.SecretRef)
 	if !ok {
-		return Account{Account: a}, nil
+		return Account{Account: a}
 	}
 
-	sec, err := s.vault.Get(ctx, name)
-
-	switch {
-	case errors.Is(err, vault.ErrNotFound):
-		return Account{Account: a, State: StateNoTokens}, nil
-	case err != nil:
-		return Account{}, fmt.Errorf("reading the tokens of account %s: %w", a.ID, err)
+	sec, ok := secrets[name]
+	if !ok {
+		return Account{Account: a, State: StateNoTokens}
 	}
 
 	state := StateActive
@@ -498,7 +511,7 @@ func (s *Service) view(ctx context.Context, a orchestration.Account) (Account, e
 		state = StateLoginRequired
 	}
 	return Account{Account: a, State: state, AccessTokenExpiresAt: sec.AccessTokenExpiresAt,
-		secretVersion: sec.Version, secretKind: sec.Kind}, nil
+		secretVersion: sec.Version, secretKind: sec.Kind}
 }
 
 // Refresh replaces an account's tokens now, whatever their age.

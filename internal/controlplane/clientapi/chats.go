@@ -194,9 +194,16 @@ func (s *Server) GetChat(ctx context.Context, req openapi.GetChatRequestObject,
 // the Bot's folder first; the supervisor gives it to pi.
 func (s *Server) SendChatMessage(ctx context.Context, req openapi.SendChatMessageRequestObject,
 ) (openapi.SendChatMessageResponseObject, error) {
-	msg := orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: req.Body.Text}
+	// The authenticated caller has a session ID when a web cookie won over a bearer token.
+	via := orchestration.ChatViaAPI
+	if callerOf(ctx).sessionID != "" {
+		via = orchestration.ChatViaWeb
+	}
 
-	msg.Attachments = fromAttachments(val(req.Body.Attachments))
+	msg := orchestration.NewChatMessage{
+		Role: orchestration.ChatOwner, Text: req.Body.Text, Attachments: fromAttachments(val(req.Body.Attachments)),
+		Via: via,
+	}
 
 	busy := s.coordinator != nil && s.coordinator.Working(req.ChatId)
 

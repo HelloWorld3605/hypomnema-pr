@@ -236,6 +236,10 @@ func (servedModels) Resolve(context.Context, modelgateway.Model) (modelgateway.R
 	return modelgateway.Resolved{}, nil
 }
 
+func (m servedModels) ResolveAll(context.Context, []modelgateway.Model) ([]modelgateway.Resolved, error) {
+	return make([]modelgateway.Resolved, len(m)), nil
+}
+
 func (servedModels) SetAttributes(context.Context, string, modelgateway.Attributes) (modelgateway.Model, error) {
 	return modelgateway.Model{}, modelgateway.ErrNotFound
 }

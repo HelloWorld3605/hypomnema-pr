@@ -2,6 +2,7 @@ package modelgateway_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -314,4 +315,60 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Scenario: the Models dialog lists every model with its attributes (issue #1582). ResolveAll gives each model what
+// Resolve gives it, in their order, a model of a provider that is gone and one with no target included, and reads
+// each provider once for the whole list.
+func TestResolveAllGivesWhatResolveGivesReadingEachProviderOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	_, err = orch.Profiles().ApplyProvider(ctx, "", "name: router\nkind: openai_compatible\n"+
+		"base_url: https://router.example/v1\napi_key_ref: vault:router\nmodels: [small]\n")
+	require.NoError(t, err)
+
+	reads := map[string]int{}
+	g := modelgateway.New(db, fixedClock{}, platform.NewID,
+		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
+			reads[name]++
+
+			p, err := orch.Profiles().GetProvider(ctx, name)
+			if err != nil {
+				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
+			}
+
+			return modelgateway.ProviderInfo{Name: p.Name, Kind: p.Kind}, nil
+		}, func(context.Context, string) (string, error) { return "", nil })
+
+	target := func(provider, model string) []modelgateway.Target {
+		return []modelgateway.Target{{Provider: provider, UpstreamModel: model}}
+	}
+	models := []modelgateway.Model{
+		{Name: "sol", Targets: target("codex-subscription", "gpt-6.1-sol")},
+		{Name: "small", Targets: target("router", "small")},
+		{Name: "astra", Targets: target("codex-subscription", "gpt-6.2-astra"),
+			Attributes: modelgateway.Attributes{ContextWindow: ptr(int64(1000))}},
+		{Name: "gone", Targets: target("gone", "x")},
+		{Name: "again", Targets: target("gone", "y")},
+		{Name: "nowhere"},
+	}
+
+	want := make([]modelgateway.Resolved, 0, len(models))
+	for _, m := range models {
+		r, err := g.Resolve(ctx, m)
+		require.NoError(t, err)
+		want = append(want, r)
+	}
+	clear(reads)
+
+	got, err := g.ResolveAll(ctx, models)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Equal(t, map[string]int{"codex-subscription": 1, "router": 1, "gone": 1}, reads)
 }

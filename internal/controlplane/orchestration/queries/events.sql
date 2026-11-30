@@ -21,6 +21,15 @@ SELECT CAST(coalesce((
     ORDER BY e.seq DESC LIMIT 1
 ), '{}') AS TEXT) AS payload;
 
+-- name: ListLatestTaskEventsOfOpenRuns :many
+SELECT r.id AS run_id, CAST(coalesce((
+    SELECT e.payload FROM events e
+    WHERE e.run_id = r.id AND e.kind IN ('task.created', 'task.status')
+    ORDER BY e.seq DESC LIMIT 1
+), '{}') AS TEXT) AS payload
+FROM runs r
+WHERE r.status = 'open' AND r.id IN (sqlc.slice('run_ids'));
+
 -- name: PullRequestEscalationOf :one
 -- Whether the pull request a Dispatch reported was already settled (issue #1053): its escalation of kind
 -- pull_request.

@@ -1,0 +1,60 @@
+package subscription
+
+import (
+	"context"
+	"slices"
+	"sync"
+)
+
+// accountsReadKey keys the accounts a request read once (WithAccountsRead).
+type accountsReadKey struct{}
+
+// accountsRead holds the accounts as the first List of a request read them.
+type accountsRead struct {
+	mu       sync.Mutex
+	read     bool
+	accounts []Account
+}
+
+// WithAccountsRead makes every List of the request of ctx, and every read built on it (servedOf, Get), give the
+// accounts its first List read (issue #1582): a request that asks once per model, as GET /gateway/models does, reads
+// them once, not once per model. It lives as long as the request: nothing is kept across requests. A request that
+// changes an account, or reads one again on purpose to see a change (tokenAmong's stillServes), must not use it, as
+// Gitea keeps its request cache to what does not change during the request (modules/cache/context.go,
+// WithCacheContext and the warning on GetWithContextCache). A failed read is not kept, as Gitea's
+// GetWithEphemeralCache keeps no error: the next List reads again.
+func WithAccountsRead(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(accountsReadKey{}).(*accountsRead); ok {
+		return ctx
+	}
+
+	return context.WithValue(ctx, accountsReadKey{}, &accountsRead{})
+}
+
+// withoutAccountsRead is ctx without the request's accounts (WithAccountsRead), for work that outlives the request:
+// a list of models read in the background reads the accounts as they are then.
+func withoutAccountsRead(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(accountsReadKey{}).(*accountsRead); !ok {
+		return ctx
+	}
+
+	return context.WithValue(ctx, accountsReadKey{}, (*accountsRead)(nil))
+}
+
+// get is the accounts the request's first List read, reading them with list when none did yet. Each caller is given
+// its own slice, so that one that sorts or trims it changes no other's.
+func (r *accountsRead) get(ctx context.Context, list func(context.Context) ([]Account, error)) ([]Account, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if !r.read {
+		accounts, err := list(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		r.accounts, r.read = accounts, true
+	}
+
+	return slices.Clone(r.accounts), nil
+}

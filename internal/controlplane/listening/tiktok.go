@@ -870,7 +870,7 @@ func tiktokYtDlpAccountStop(ctx context.Context, se *Session) *SourceError {
 	}
 
 	return &SourceError{Code: f.Code, Detail: "yt-dlp skipped because of the TikTok account: " + f.Detail,
-		Until: f.Until, resting: true, transient: true}
+		Until: f.Until, resting: true, transient: true, account: true}
 }
 
 // nearWindow says a date is no more than a day outside the window (shortform_oss.py:168-179, "one day of slack on

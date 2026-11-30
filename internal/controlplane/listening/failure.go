@@ -84,6 +84,9 @@ type SourceError struct {
 	// own: a part not read beside items is the backend's own call failing (YouTube's videos.list), so its attempt
 	// is kept as the backend's failure, not its success, its items still served (review round 2 of PR #1385).
 	own bool
+	// account: the failure is the signed-in account's own state, shared with a backend that reads without it
+	// (tiktokYtDlpAccountStop), not a refusal of that backend itself; its text is the account's (issue #1600).
+	account bool
 }
 
 func (f *SourceError) Error() string {

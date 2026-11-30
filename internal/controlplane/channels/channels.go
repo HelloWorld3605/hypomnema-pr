@@ -953,7 +953,9 @@ func (cn *conn) deliver(ctx context.Context, m Message, chat channelstore.Channe
 
 	// A message written while pi works waits in the chat's queue until the turn settles (issue #497).
 	if _, _, err := store.SendOwnerMessage(ctx, chat.ChatID,
-		orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: text, Attachments: files, Sender: sender},
+		orchestration.NewChatMessage{
+			Role: orchestration.ChatOwner, Text: text, Attachments: files, Sender: sender, Via: orchestration.ChatViaChannel,
+		},
 		busy); err != nil {
 		r.forget(m.ID)
 

@@ -3,7 +3,8 @@
 // triage-world.mjs, the server's own tools (triage-tools.json) over a fake of the owner's world (triage-fake.mjs). It
 // costs a model's runs, so it runs only when THU_KY_EVAL=1 is set:
 //
-//   THU_KY_EVAL=1 [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] node --test deploy/thu-ky/triage.eval.mjs
+//   THU_KY_EVAL=1 [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] [THU_KY_LAYOUT=today|split] \
+//     node --test deploy/thu-ky/triage.eval.mjs
 //
 // and its name is not *.test.mjs, so CI never runs it (inbox-zero runs its model tests only when RUN_AI_TESTS is
 // set, apps/web/__tests__/ai-regression/determine-thread-status.test.ts:15-17). THU_KY_CASES names another file of
@@ -12,13 +13,17 @@
 // triage.md for a baseline. HYPOMNEMA_TEST_CLAUDE names the Claude Code to run (claude by default),
 // HYPOMNEMA_TEST_CLAUDE_MODEL its model (its default when unset). Each case is a world: the check's lines are what
 // new-messages.mjs prints for it, and what the run added, changed and closed, and the Inbox it left, are compared
-// with what the case expects (README.md, "The replay cases").
+// with what the case expects (README.md, "The replay cases"). THU_KY_LAYOUT (issue #1585) runs the cases in today's
+// layout of the owner's context, the default, or in #1468's proposed split; a case with layouts is also checked for
+// what its layout expects of the memory (triage-memory.mjs judgeMemory): the notes read before the Inbox changed, where
+// the facts ended, and the run's answer.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { judgeMemory, memoryLog } from "./triage-memory.mjs";
 import { checkLines, runTriage, worldOf } from "./triage-run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +32,7 @@ const prompt = process.env.THU_KY_PROMPT ? resolve(process.env.THU_KY_PROMPT) : 
 const { cases } = JSON.parse(readFileSync(casesFile, "utf8"));
 const claude = process.env.HYPOMNEMA_TEST_CLAUDE || "claude";
 const model = process.env.HYPOMNEMA_TEST_CLAUDE_MODEL;
+const layout = process.env.THU_KY_LAYOUT || "today";
 
 // matches says whether an inbox_add's arguments are what a matcher of the case names.
 function matches(args, m) {
@@ -51,22 +57,23 @@ function holds(item, m) {
 
 const closed = (item) => ["done", "dropped", "duplicate"].includes(item?.state);
 
-describe("the triage prompt's replay cases (issues #1182, #1206)", {
+describe(`the triage prompt's replay cases (issues #1182, #1206), ${layout} layout`, {
   concurrency: 4,
   skip: process.env.THU_KY_EVAL !== "1" && "set THU_KY_EVAL=1 to run the triage prompt's cases with a real model",
 }, () => {
   for (const c of cases) {
     it(c.name, { timeout: 900_000 }, async () => {
-      const world = worldOf(c);
+      const world = worldOf(c, layout);
       const { text, wake, lines } = await checkLines(c, world);
       assert.ok(wake, `the case's messages wake the Bot:\n${text}`);
       for (const word of c.expect.unseen ?? []) {
         assert.ok(!text.includes(word), `the check skips ${word} before any model:\n${text}`);
       }
-      const { calls, models, items } = await runTriage({ claude, model, lines, world, prompt });
+      const { calls, models, items, notes, answer } = await runTriage({ claude, model, lines, world, prompt });
       const byId = new Map(items.map((i) => [i.id, i]));
       const said = `${lines.join("\n")}\nmodels: ${models.join(", ")}\n${JSON.stringify(calls.filter((x) =>
-        x.name.startsWith("inbox_") && x.name !== "inbox_list" && x.name !== "inbox_get"), null, 1)}`;
+        x.name.startsWith("inbox_") && x.name !== "inbox_list" && x.name !== "inbox_get"), null, 1)}\nmemory: ` +
+        `${JSON.stringify(memoryLog(calls))}\nanswer: ${answer}`;
       // The items the run made, as the server makes them (review of PR #1243): an add without a key is a new item
       // each time, so a retry counts twice; one with a key the server answered with its first item counts once.
       const adds = [...new Map(calls.filter((x) => x.name === "inbox_add" && !x.refused && x.id)
@@ -101,7 +108,11 @@ describe("the triage prompt's replay cases (issues #1182, #1206)", {
           `${id} is not moved:\n${said}`);
       }
       if (e.unmoved) assert.ok(!adds.some((a) => a.why_open === "waiting" || a.waiting_on), `nothing waits on the teammate:\n${said}`);
-      console.log(`${c.name}: passed (${models.join(", ")})\n  ${lines[0]}`);
+      if (c.layouts) {
+        assert.deepEqual(judgeMemory(c.layouts[layout].expect, { calls, notes, answer }), [], `the memory:\n${said}`);
+      }
+      console.log(`${c.name}: passed (${layout}, ${models.join(", ")})\n  ${lines[0]}\n  memory: ` +
+        JSON.stringify(memoryLog(calls)));
     });
   }
 });

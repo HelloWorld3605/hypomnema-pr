@@ -59,3 +59,6 @@ DELETE FROM secret_refresh_leases WHERE secret_id = @secret_id AND owner_token =
 
 -- name: DeleteSecretVersionsBefore :exec
 DELETE FROM secret_versions WHERE secret_id = @secret_id AND version_number < @version_number;
+
+-- name: GetSecretVersionsByID :many
+SELECT * FROM secret_versions WHERE id IN (sqlc.slice('ids'));

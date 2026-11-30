@@ -3,6 +3,7 @@ package vault_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -519,4 +520,53 @@ func TestParseKeyring(t *testing.T) {
 	k, err := vault.ParseKeyring(k1+" , "+newKey(t, "k2"), "k2")
 	require.NoError(t, err)
 	assert.NotContains(t, fmt.Sprintf("%v %+v", k, k), material, "a keyring must not format as its keys")
+}
+
+// Scenario: a list of accounts reads their secrets in one batch (issue #1582). Each secret it gives is the one Get
+// gives, at its current version and with its marks; a name with no secret is left out, and no names read nothing.
+func TestGetAllGivesWhatGetGivesForEachName(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := newDB(t)
+	v := newVault(db, keyring(t, "k1", newKey(t, "k1")), nil)
+
+	_, err := v.Create(ctx, generic("first"))
+	require.NoError(t, err)
+	_, err = v.Rotate(ctx, "router", vault.Payload{vault.KeyValue: "second"})
+	require.NoError(t, err)
+
+	ends := fixedClock{}.Now().Add(time.Hour)
+	for _, name := range []string{"account-a", "account-b"} {
+		_, err = v.Create(ctx, vault.NewSecret{
+			Name: name, Kind: vault.KindOAuthTokenSet, Metadata: map[string]string{"account": name},
+			Payload:              vault.Payload{vault.KeyAccessToken: "a", vault.KeyRefreshToken: "r"},
+			AccessTokenExpiresAt: ends,
+		})
+		require.NoError(t, err)
+	}
+	require.NoError(t, v.MarkLoginRequired(ctx, "account-b", 1))
+
+	names := []string{"router", "account-a", "account-b", "missing"}
+	all, err := v.GetAll(ctx, names)
+	require.NoError(t, err)
+
+	want := map[string]vault.Secret{}
+	for _, name := range names {
+		one, err := v.Get(ctx, name)
+		if errors.Is(err, vault.ErrNotFound) {
+			continue
+		}
+		require.NoError(t, err)
+		want[name] = one
+	}
+
+	assert.Equal(t, want, all)
+	assert.Equal(t, 2, all["router"].Version)
+	assert.True(t, all["account-b"].LoginRequired)
+	assert.NotContains(t, all, "missing")
+
+	none, err := v.GetAll(ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }

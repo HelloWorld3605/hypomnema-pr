@@ -8,21 +8,32 @@
 // close an item as done, and with what; one item per ask made a promise), with its words, as the store refuses them
 // (internal/controlplane/orchestration/inboxstore/transitions.go).
 //
-// A world is { items, chats, messages, lark, meetings }:
+// A world is { items, chats, messages, lark, meetings, memory, layout }:
 // - an item as inbox_get gives it, with created_by "bot bot_main" (the Bot of the run) or "owner", and its history,
 //   each event { at, revision, by, kind, after }, a comment { kind: "commented", after: { text } };
 // - a chat { service, id, name, kind } and a message as the server keeps it (messaging.Message), of a chat by its id;
 // - lark { me, chats, messages, threads, users }: the owner's open_id; his chats as im/v1/chats lists them; each
 //   chat's messages and each thread's ({ chat, list }) as im/v1/messages gives them; a name for each open_id;
-// - a meeting { id, title, notes_ready_at, summary, items, lines }, as meeting_get gives it.
+// - a meeting { id, title, notes_ready_at, summary, items, lines }, as meeting_get gives it;
+// - memory { index, user, notes }, the Bot's memory as triage-memory.mjs keeps it, and layout, "today" or "split"
+//   (issue #1585): which notes a read run may change, and the memory tool's text the run is given.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { memoryDir } from "./triage-memory.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 // The server's tools, as triage-tools.json holds them.
 export const served = JSON.parse(readFileSync(join(here, "triage-tools.json"), "utf8"));
+
+// splitTools is the server's tools with the memory tool's text proposed for the split (triage-split-tools.json): the
+// same commands as a read run's, a description that names the topic notes. The server's description stays as it is.
+export function splitTools() {
+  const { memory } = JSON.parse(readFileSync(join(here, "triage-split-tools.json"), "utf8"));
+  return served.tools.map((t) => (t.name === "memory" ? { ...t, description: memory.description } : t));
+}
 
 const bot = "bot bot_main";
 const sentKinds = ["zalo_sent", "whatsapp_sent", "telegram_sent", "lark_sent"];
@@ -79,6 +90,9 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
     return service !== "telegram" || l.chat === src.id;
   };
   const meetings = world.meetings ?? [];
+  const layout = world.layout ?? "today";
+  // The Bot's memory, its notes this world's own, so that cases and runs do not share them.
+  const memory = memoryDir(world.memory ?? {}, { layout });
   // The Runs of the item's attempt, each { id, pulls }, as the control plane knows them.
   const runs = world.runs ?? [];
   // The owner's departments, each { name, chats }: the chats he put in it, each { kind, account, id } (issue #1206).
@@ -370,7 +384,7 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
         return m ? { ...m, next_after_line: 0 } : refuse(`not found: no meeting ${args.id}`);
       }
       case "memory":
-        return args.command === "view" ? refuse("no such note") : { ok: true };
+        return memory.call(args);
     }
     return refuse(`no tool ${name}`);
   };
@@ -382,5 +396,5 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
     ...Object.values(lark.threads).flatMap((t) => t.list).map((m) => Number(m.create_time)),
     ...meetings.map((m) => Date.parse(m.notes_ready_at)));
 
-  return { call, items, latest, tools: served.tools };
+  return { call, items, latest, notes: memory.notes, tools: layout === "split" ? splitTools() : served.tools };
 }
