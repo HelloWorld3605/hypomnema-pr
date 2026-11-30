@@ -1,8 +1,10 @@
 package orchestration
 
 import (
+	"database/sql"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -15,27 +17,15 @@ import (
 // the secret being given again; it talks to the first Bot; and its people,
 // its chat, the messages it took and the card are the Channel's. The way back
 // restores the one bot.
+//
+// The way back is testLarkBotGoesBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationTurnsTheLarkBotIntoTheChannelMain(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 46)
-	var err error
-
-	for _, stmt := range []string{
-		`INSERT INTO lark_bot (id, app_id, secret, mode, owner_open_id, enabled, updated_at)
-			VALUES (1, 'cli_a1b2', 'lark-bot-app', 'allowlist', 'ou_owner', 1, 500)`,
-		`INSERT INTO lark_bot_people (open_id, email, name, created_at) VALUES ('ou_linh', 'linh@example.com', 'Linh', 600)`,
-		`INSERT INTO chats (id, title, created_at, updated_at) VALUES ('cht_1', 'Fix the login page', 700, 700)`,
-		`INSERT INTO lark_bot_chats (lark_chat_id, open_id, chat_id, sent_seq, created_at)
-			VALUES ('oc_owner_dm', 'ou_owner', 'cht_1', 4, 700)`,
-		`INSERT INTO lark_bot_messages (message_id, created_at) VALUES ('om_1', 700)`,
-		`INSERT INTO lark_bot_questions (question_id, card_id, message_id, seq, created_at)
-			VALUES ('q_1', 'card_1', 'om_card_1', 2, 800)`,
-	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
+	db, _ := databaseAt(t, 46)
+	seedLarkBot(t, db)
 
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
@@ -77,9 +67,16 @@ func TestMigrationTurnsTheLarkBotIntoTheChannelMain(t *testing.T) {
 		QuestionID: "q_1", Channel: "main", CardID: "card_1", MessageID: "om_card_1", Seq: 2,
 	},
 		card)
+}
 
-	// The way back: the Channel main is the one bot again.
-	_, err = p.DownTo(ctx, 46)
+// testLarkBotGoesBack is TestMigrationTurnsTheLarkBotIntoTheChannelMain's way back, a step of TestMigrationChain at
+// 46: the Channel main is the one bot again.
+func testLarkBotGoesBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedLarkBot(t, db)
+	upOne(t, p, 47)
+
+	_, err := p.DownTo(ctx, 46)
 	require.NoError(t, err)
 
 	var app, secret, linh, chat string
@@ -89,6 +86,26 @@ func TestMigrationTurnsTheLarkBotIntoTheChannelMain(t *testing.T) {
 	assert.Equal(t, "ou_linh", linh)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT chat_id FROM lark_bot_chats`).Scan(&chat))
 	assert.Equal(t, "cht_1", chat)
+}
+
+// seedLarkBot writes, at version 46, the one Lark bot with a person, a chat, a message taken and a question's card.
+func seedLarkBot(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	for _, stmt := range []string{
+		`INSERT INTO lark_bot (id, app_id, secret, mode, owner_open_id, enabled, updated_at)
+			VALUES (1, 'cli_a1b2', 'lark-bot-app', 'allowlist', 'ou_owner', 1, 500)`,
+		`INSERT INTO lark_bot_people (open_id, email, name, created_at) VALUES ('ou_linh', 'linh@example.com', 'Linh', 600)`,
+		`INSERT INTO chats (id, title, created_at, updated_at) VALUES ('cht_1', 'Fix the login page', 700, 700)`,
+		`INSERT INTO lark_bot_chats (lark_chat_id, open_id, chat_id, sent_seq, created_at)
+			VALUES ('oc_owner_dm', 'ou_owner', 'cht_1', 4, 700)`,
+		`INSERT INTO lark_bot_messages (message_id, created_at) VALUES ('om_1', 700)`,
+		`INSERT INTO lark_bot_questions (question_id, card_id, message_id, seq, created_at)
+			VALUES ('q_1', 'card_1', 'om_card_1', 2, 800)`,
+	} {
+		_, err := db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
 }
 
 // Scenario: the owner keeps two Channels in the store, one for each of two

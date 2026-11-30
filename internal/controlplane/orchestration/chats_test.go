@@ -1,8 +1,10 @@
 package orchestration
 
 import (
+	"database/sql"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -291,24 +293,15 @@ func TestAnAnsweredApprovalStaysInItsChatAsARow(t *testing.T) {
 // Scenario: a database from before system rows had a kind. After the
 // migration a wake-up is a wake row, an Approval's notice an approval row, a
 // failed call a failed row, and other rows have none.
+//
+// The way back is testChatKindsGoBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationGivesSystemRowsTheirKind(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 53)
-
-	_, err := db.ExecContext(ctx, `INSERT INTO chats (id, title, bot, created_at, updated_at)
-		VALUES ('cht_1', 'Chat', 'coordinator', 1, 1)`)
-	require.NoError(t, err)
-
-	_, err = db.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, text, event_seq, to_coordinator, created_at)
-		VALUES ('cht_1', 'owner', 'pi''s model call failed, says the owner', NULL, 0, 1),
-		       ('cht_1', 'system', 'Run r1 is finished: hypomnema runs show r1 --json', 7, 0, 2),
-		       ('cht_1', 'system', 'The owner approved "X" (apr_1).', NULL, 1, 3),
-		       ('cht_1', 'system', 'pi''s model call failed: overloaded', NULL, 0, 4),
-		       ('cht_1', 'system', 'pi ran bash: ls', NULL, 0, 5),
-		       ('cht_1', 'coordinator', 'Done.', NULL, 0, 6)`)
-	require.NoError(t, err)
+	db, _ := databaseAt(t, 53)
+	seedChatRowsBeforeKinds(t, db)
 
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
@@ -324,14 +317,40 @@ func TestMigrationGivesSystemRowsTheirKind(t *testing.T) {
 	}
 
 	assert.Equal(t, []ChatKind{"", ChatWake, ChatApproval, ChatFailed, "", ""}, kinds)
+}
 
-	// The way back drops the kind and keeps the rows.
-	_, err = p.DownTo(ctx, 53)
+// testChatKindsGoBack is TestMigrationGivesSystemRowsTheirKind's way back, a step of TestMigrationChain at 53: the way
+// back drops the kind and keeps the rows.
+func testChatKindsGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedChatRowsBeforeKinds(t, db)
+	upOne(t, p, 54)
+
+	_, err := p.DownTo(ctx, 53)
 	require.NoError(t, err)
 
 	var n int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages`).Scan(&n))
 	assert.Equal(t, 6, n)
+}
+
+// seedChatRowsBeforeKinds writes, at version 53, a chat whose system rows have no kind yet.
+func seedChatRowsBeforeKinds(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	ctx := t.Context()
+	_, err := db.ExecContext(ctx, `INSERT INTO chats (id, title, bot, created_at, updated_at)
+		VALUES ('cht_1', 'Chat', 'coordinator', 1, 1)`)
+	require.NoError(t, err)
+
+	_, err = db.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, text, event_seq, to_coordinator, created_at)
+		VALUES ('cht_1', 'owner', 'pi''s model call failed, says the owner', NULL, 0, 1),
+		       ('cht_1', 'system', 'Run r1 is finished: hypomnema runs show r1 --json', 7, 0, 2),
+		       ('cht_1', 'system', 'The owner approved "X" (apr_1).', NULL, 1, 3),
+		       ('cht_1', 'system', 'pi''s model call failed: overloaded', NULL, 0, 4),
+		       ('cht_1', 'system', 'pi ran bash: ls', NULL, 0, 5),
+		       ('cht_1', 'coordinator', 'Done.', NULL, 0, 6)`)
+	require.NoError(t, err)
 }
 
 // Scenario: the owner sends files with a message (issue #343). The message keeps them, is read back with them and
@@ -398,18 +417,15 @@ func TestAnOwnerMessageKeepsItsAttachments(t *testing.T) {
 
 // Scenario: a database from before attachments (migration 64). Its messages read back with none, a message with
 // files is kept after it, and the way back drops the column and keeps the rows.
+//
+// The way back is testAttachmentsGoBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationAddsAttachments(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 63)
-
-	_, err := db.ExecContext(ctx, `INSERT INTO chats (id, title, bot, created_at, updated_at)
-		VALUES ('cht_1', 'Chat', 'coordinator', 1, 1)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, text, created_at)
-		VALUES ('cht_1', 'owner', 'before', 1)`)
-	require.NoError(t, err)
+	db, _ := databaseAt(t, 63)
+	seedChatBeforeAttachments(t, db)
 
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
@@ -417,7 +433,7 @@ func TestMigrationAddsAttachments(t *testing.T) {
 	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
 
 	file := ChatAttachment{Name: "a.png", Path: "attachments/cht_1/a.png", Size: 3, Type: "image/png"}
-	_, err = s.AddChatMessages(ctx, "cht_1", NewChatMessage{Role: ChatOwner, Text: "after",
+	_, err := s.AddChatMessages(ctx, "cht_1", NewChatMessage{Role: ChatOwner, Text: "after",
 		Attachments: []ChatAttachment{file}})
 	require.NoError(t, err)
 
@@ -426,6 +442,19 @@ func TestMigrationAddsAttachments(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Nil(t, msgs[0].Attachments)
 	assert.Equal(t, []ChatAttachment{file}, msgs[1].Attachments)
+}
+
+// testAttachmentsGoBack is TestMigrationAddsAttachments' way back, a step of TestMigrationChain at 63: with a message
+// before attachments and one with a file after them, the way back drops the column and keeps the rows.
+func testAttachmentsGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedChatBeforeAttachments(t, db)
+	upOne(t, p, 64)
+
+	_, err := db.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, text, attachments, created_at)
+		VALUES ('cht_1', 'owner', 'after',
+		        '[{"name":"a.png","path":"attachments/cht_1/a.png","size":3,"type":"image/png"}]', 2)`)
+	require.NoError(t, err)
 
 	_, err = p.DownTo(ctx, 63)
 	require.NoError(t, err)
@@ -433,6 +462,19 @@ func TestMigrationAddsAttachments(t *testing.T) {
 	var n int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages`).Scan(&n))
 	assert.Equal(t, 2, n)
+}
+
+// seedChatBeforeAttachments writes, at version 63, a chat with a message from before attachments.
+func seedChatBeforeAttachments(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	ctx := t.Context()
+	_, err := db.ExecContext(ctx, `INSERT INTO chats (id, title, bot, created_at, updated_at)
+		VALUES ('cht_1', 'Chat', 'coordinator', 1, 1)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO chat_messages (chat_id, role, text, created_at)
+		VALUES ('cht_1', 'owner', 'before', 1)`)
+	require.NoError(t, err)
 }
 
 // Scenario: a chat chooses its own model and effort (issue #369). It starts with what the New chat page chose, or
@@ -616,12 +658,51 @@ func TestAChatARoutinePostsIntoIsNotDeleted(t *testing.T) {
 // first notice of an answered Approval is matched to it by the id in its
 // text and shows it; a repeated notice, and one whose Approval is not known,
 // stay plain approval rows.
+//
+// The way back is testApprovalRowsGoBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationGivesApprovalRowsTheirApproval(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 82)
+	db, _ := databaseAt(t, 82)
+	seedApprovalRowsBeforeTheirApproval(t, db)
 
+	require.NoError(t, Migrate(ctx, db))
+	require.NoError(t, CheckSchema(ctx, db))
+
+	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
+
+	msgs, err := s.ListChatMessages(ctx, "cht_1", 0, 0)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, []string{"apr_1", "", ""}, []string{msgs[0].ApprovalID, msgs[1].ApprovalID, msgs[2].ApprovalID})
+	require.NotNil(t, msgs[0].Approval)
+	assert.Equal(t, ScopeOnce, msgs[0].Approval.Scope)
+	assert.Nil(t, msgs[1].Approval)
+}
+
+// testApprovalRowsGoBack is TestMigrationGivesApprovalRowsTheirApproval's way back, a step of TestMigrationChain at
+// 82: down to 80, as the test went, the rows are kept.
+func testApprovalRowsGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedApprovalRowsBeforeTheirApproval(t, db)
+	upOne(t, p, 83)
+
+	_, err := p.DownTo(ctx, 80)
+	require.NoError(t, err)
+
+	var n int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages`).Scan(&n))
+	assert.Equal(t, 3, n)
+}
+
+// seedApprovalRowsBeforeTheirApproval writes, at version 82, an answered Approval and the approval rows that tell
+// of it, before a row named its Approval.
+func seedApprovalRowsBeforeTheirApproval(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	ctx := t.Context()
 	_, err := db.ExecContext(ctx, `INSERT INTO chats (id, title, bot, created_at, updated_at)
 		VALUES ('cht_1', 'Chat', 'coordinator', 1, 1)`)
 	require.NoError(t, err)
@@ -637,24 +718,4 @@ func TestMigrationGivesApprovalRowsTheirApproval(t *testing.T) {
 		       ('cht_1', 'system', 'approval', 'The owner approved "Send mail: X" (apr_1).', 1, 4),
 		       ('cht_1', 'system', 'approval', 'The owner approved "Y" (apr_gone).', 1, 5)`)
 	require.NoError(t, err)
-
-	require.NoError(t, Migrate(ctx, db))
-	require.NoError(t, CheckSchema(ctx, db))
-
-	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
-
-	msgs, err := s.ListChatMessages(ctx, "cht_1", 0, 0)
-	require.NoError(t, err)
-	require.Len(t, msgs, 3)
-	assert.Equal(t, []string{"apr_1", "", ""}, []string{msgs[0].ApprovalID, msgs[1].ApprovalID, msgs[2].ApprovalID})
-	require.NotNil(t, msgs[0].Approval)
-	assert.Equal(t, ScopeOnce, msgs[0].Approval.Scope)
-	assert.Nil(t, msgs[1].Approval)
-
-	_, err = p.DownTo(ctx, 80)
-	require.NoError(t, err)
-
-	var n int
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages`).Scan(&n))
-	assert.Equal(t, 3, n)
 }

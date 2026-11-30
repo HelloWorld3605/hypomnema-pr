@@ -1,9 +1,11 @@
 package orchestration
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -87,22 +89,17 @@ func TestTheOwnerSortsHisBotsIntoDepartments(t *testing.T) {
 // Scenario: a control plane whose owner pinned a Bot (issue #470) takes the migration that brings departments. The
 // pinned Bot goes into a department named Pinned, so it stays where it was in the sidebar; one not pinned is in
 // none; a control plane with no pinned Bot gets no department. Taken back, the Bot is pinned again.
+//
+// The way back is testDepartmentsGoBack, a step of TestMigrationChain, so that this test never goes down from the
+// latest version (issue #1433).
 func TestMigrationTurnsPinsIntoADepartment(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	db, p := databaseAt(t, 148)
-	var err error
+	db, _ := databaseAt(t, 148)
+	seedAPinnedBot(t, db)
 
-	for _, stmt := range []string{
-		`INSERT INTO bots (id, name, position, pinned, created_at, updated_at)
-			VALUES ('bot_vmapaaaaaaaaaaaaaaaaaaaaaa', 'vmap', 1, 1, 100, 100)`,
-		`INSERT INTO bots (id, name, position, pinned, created_at, updated_at)
-			VALUES ('bot_pilotaaaaaaaaaaaaaaaaaaaaa', 'pilot', 2, 0, 100, 100)`,
-	} {
-		_, err = db.ExecContext(ctx, stmt)
-		require.NoError(t, err, stmt)
-	}
+	var err error
 
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
@@ -120,6 +117,17 @@ func TestMigrationTurnsPinsIntoADepartment(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM bots WHERE department IS NULL`).Scan(&none))
 	assert.Equal(t, 3, none, "a removed department's Bots go back to none")
+}
+
+// testDepartmentsGoBack is TestMigrationTurnsPinsIntoADepartment's way back, a step of TestMigrationChain at 148: with
+// the department Pinned made again, as the test left it, taken back, the Bot is pinned again.
+func testDepartmentsGoBack(t *testing.T, db *sql.DB, p *goose.Provider) {
+	ctx := t.Context()
+	seedAPinnedBot(t, db)
+	upTo(t, p, "_bot_departments.sql")
+
+	_, err := db.ExecContext(ctx, `DELETE FROM departments`)
+	require.NoError(t, err)
 
 	_, err = db.ExecContext(ctx,
 		`UPDATE bots SET department = NULL; INSERT INTO departments (id, name, position, created_at)
@@ -133,4 +141,19 @@ func TestMigrationTurnsPinsIntoADepartment(t *testing.T) {
 	var pinned int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT pinned FROM bots WHERE name = 'vmap'`).Scan(&pinned))
 	assert.Equal(t, 1, pinned, "taken back, it is pinned again")
+}
+
+// seedAPinnedBot writes, at version 148, a pinned Bot and one not pinned.
+func seedAPinnedBot(t *testing.T, db *sql.DB) {
+	t.Helper()
+
+	for _, stmt := range []string{
+		`INSERT INTO bots (id, name, position, pinned, created_at, updated_at)
+			VALUES ('bot_vmapaaaaaaaaaaaaaaaaaaaaaa', 'vmap', 1, 1, 100, 100)`,
+		`INSERT INTO bots (id, name, position, pinned, created_at, updated_at)
+			VALUES ('bot_pilotaaaaaaaaaaaaaaaaaaaaa', 'pilot', 2, 0, 100, 100)`,
+	} {
+		_, err := db.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
 }
