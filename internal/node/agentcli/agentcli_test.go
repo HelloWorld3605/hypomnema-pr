@@ -8,12 +8,14 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -258,8 +261,53 @@ func (w *world) manager() *Manager {
 
 			return w.free, nil
 		},
-		InUse: daemon.ProcessesUsing,
+		// A folder found in use is logged with who uses it and how, so a failure says why a version was kept;
+		// the manager's warnings go to the test's output too (issue #1594).
+		InUse: func(dir string) (bool, bool) {
+			inUse, known := daemon.ProcessesUsing(dir)
+			if inUse {
+				w.t.Logf("in use: %s by:\n%s", dir, users(dir))
+			}
+			return inUse, known
+		}, Logger: slog.New(slog.NewTextHandler(w.t.Output(), nil)),
 	}
+}
+
+// users says which processes name dir and how, by the same reads as daemon.ProcessesUsing, with each one's
+// /proc stat (parent, group, state).
+func users(dir string) string {
+	var out []string
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		proc := filepath.Join("/proc", e.Name())
+		var how []string
+		for _, f := range []string{"cmdline", "environ"} {
+			raw, err := os.ReadFile(filepath.Join(proc, f)) //nolint:gosec // a process's own record
+			if err == nil && bytes.Contains(raw, []byte(dir)) {
+				how = append(how, f)
+			}
+		}
+		links := []string{"cwd", "exe"}
+		fds, _ := os.ReadDir(filepath.Join(proc, "fd"))
+		for _, fd := range fds {
+			links = append(links, filepath.Join("fd", fd.Name()))
+		}
+		for _, l := range links {
+			if t, err := os.Readlink(filepath.Join(proc, l)); err == nil && (t == dir || strings.HasPrefix(t, dir+"/")) {
+				how = append(how, l+"->"+t)
+			}
+		}
+		if len(how) > 0 {
+			stat, _ := os.ReadFile(filepath.Join(proc, "stat"))   //nolint:gosec // a process's own record
+			cmd, _ := os.ReadFile(filepath.Join(proc, "cmdline")) //nolint:gosec // a process's own record
+			out = append(out, fmt.Sprintf("pid %s (self %d) stat %q cmdline %q: %v", e.Name(), os.Getpid(),
+				strings.TrimSpace(string(stat)), cmd, how))
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func (w *world) current(name string) string {
@@ -270,18 +318,32 @@ func (w *world) current(name string) string {
 
 func folder(home, name, version string) string { return filepath.Join(home, "tools", name, version) }
 
-// startWorker runs a CLI's command as a worker does, until the test ends or stops it.
+// startWorker runs a CLI's command as a worker does, in a process group of its own as the shim's session is, until
+// the test ends or stops it.
 func startWorker(t *testing.T, path string) *exec.Cmd {
 	t.Helper()
 
 	cmd := exec.CommandContext(t.Context(), path, "work")
+	detach(cmd)
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		_ = shim.Kill(cmd.Process.Pid)
 		_ = cmd.Wait()
 	})
 
 	return cmd
+}
+
+// stopWorker ends a worker as the node does: its whole group is killed (shim.Kill) and it has ended once the group
+// is gone (shim.GroupGone). Killing only the command's own process left what it had started, such as the fake CLI's
+// shell between vfork and exec of its sleep, which still names the folder (issue #1594).
+func stopWorker(t *testing.T, worker *exec.Cmd) {
+	t.Helper()
+
+	require.NoError(t, shim.Kill(worker.Process.Pid))
+	_ = worker.Wait()
+	require.Eventually(t, func() bool { return shim.GroupGone(worker.Process.Pid) }, 10*time.Second,
+		10*time.Millisecond, "the worker's group ends")
 }
 
 func linuxOnly(t *testing.T) {
@@ -327,8 +389,7 @@ func TestANewReleaseReachesARunningNode(t *testing.T) {
 			assert.FileExists(t, oldPath, "1.0.0 is neither current nor previous, but a worker runs it")
 			assert.Nil(t, worker.ProcessState, "the worker still runs")
 
-			require.NoError(t, worker.Process.Kill())
-			_ = worker.Wait()
+			stopWorker(t, worker)
 			m.Clean(t.Context(), name)
 
 			assert.NoDirExists(t, folder(w.home, name, "1.0.0"), "once nothing uses it, it is removed")
@@ -692,8 +753,7 @@ func TestAnOlderNodesUnpackedCopyIsFetchedAgain(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, aside, 1, "the running worker's file is kept aside")
 
-	require.NoError(t, worker.Process.Kill())
-	_ = worker.Wait()
+	stopWorker(t, worker)
 	m.Clean(t.Context(), "opencode")
 
 	assert.NoFileExists(t, aside[0], "and removed once nothing uses it")
