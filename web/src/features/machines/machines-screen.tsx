@@ -10,6 +10,7 @@ import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { AddMachine } from "./add-machine"
+import { AgentClis } from "./agent-clis"
 import { RemoveMachine } from "./machine-actions"
 import { IndicatorDot, MachineProblem, StateText } from "./machine-cells"
 import { OnCard } from "./on-card"
@@ -130,6 +131,7 @@ export function MachinesScreen() {
             ))}
           </div>
         )}
+        <AgentClis />
       </div>
     </main>
   )

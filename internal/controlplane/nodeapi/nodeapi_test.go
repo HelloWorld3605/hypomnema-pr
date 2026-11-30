@@ -55,6 +55,8 @@ type plane struct {
 	memoryLimit *nodeproto.MemoryLimit
 	cpus        int
 	memoryBytes int64
+	// managedCLIs is what the node says at hello: it keeps its own copies of the agent CLIs (issue #919).
+	managedCLIs bool
 }
 
 func newPlane(t *testing.T) *plane {
@@ -95,7 +97,7 @@ func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.H
 		Runtimes: []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}},
 		System:   nodeproto.SystemInfo{OS: "linux", Arch: "arm64", CPUs: p.cpus, MemoryBytes: p.memoryBytes},
 		Claims:   claims, TempIsolation: p.tempIsolation, QuestionParts: p.questionParts, GitHubApp: p.githubApp,
-		MemoryLimit: p.memoryLimit,
+		MemoryLimit: p.memoryLimit, ManagedCLIs: p.managedCLIs,
 	})
 	require.NoError(p.t, err)
 
@@ -1241,18 +1243,117 @@ func TestANodeIsToldWhichToolsToHave(t *testing.T) {
 	assert.Equal(t, []orchestration.NodeTool{{Name: "gws", Version: "0.22.5"}}, nodes[0].Tools)
 }
 
+// fleet is a fake of the fleet's agent CLIs (internal/controlplane/agentclis): it names one release to a node that
+// keeps its own copies and another to an older node, and keeps what nodes said they use.
+type fleet struct {
+	mu     sync.Mutex
+	asked  []bool
+	passed []nodeproto.ToolState
+}
+
+func (f *fleet) Tools(_ context.Context, _, _ string, managed bool) []nodeproto.Tool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.asked = append(f.asked, managed)
+
+	if managed {
+		return []nodeproto.Tool{{Name: "codex", Version: "0.172.0", Whole: true}}
+	}
+
+	return []nodeproto.Tool{{Name: "omp", Version: "18.18.6"}}
+}
+
+func (f *fleet) Passed(_ context.Context, states []nodeproto.ToolState) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.passed = append(f.passed, states...)
+}
+
 // A node is told to have the agent CLIs before the Integrations' tools (issue #107).
 func TestANodeIsToldToHaveTheAgentCLIsFirst(t *testing.T) {
 	t.Parallel()
 
-	omp := nodeproto.Tool{Name: "omp", Version: "18.18.6"}
 	gws := nodeproto.Tool{Name: "gws", Version: "0.22.5"}
 
 	s := New(nil, nil).
 		WithTools(func(context.Context, string, string) []nodeproto.Tool { return []nodeproto.Tool{gws} }).
-		WithRuntimeTools(func(string, string) []nodeproto.Tool { return []nodeproto.Tool{omp} })
+		WithAgentCLIs(&fleet{})
 
-	assert.Equal(t, []nodeproto.Tool{omp, gws}, s.toolsFor(t.Context(), "linux", "amd64"))
+	assert.Equal(t, []nodeproto.Tool{{Name: "omp", Version: "18.18.6"}, gws},
+		s.toolsFor(t.Context(), "node_x", "linux", "amd64"))
+}
+
+// Scenario: a node that says at hello it keeps its own copies of the agent CLIs is told the fleet's release of
+// them, at hello and in each heartbeat's answer; an older node is told only what it knows (issue #919). The node's
+// heartbeat says what it uses of each, the release it was told when that is another, why, its tries and when it
+// tries again: all kept for the Machines page. What a node that keeps its own copies uses has passed its checks
+// there, which the fleet records; an older node's copies did not take those checks.
+func TestTheFleetsAgentCLIsReachOnlyTheNodesThatKeepTheirOwn(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	f := &fleet{}
+	p.api.WithAgentCLIs(f)
+
+	status, hello := p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []nodeproto.Tool{{Name: "omp", Version: "18.18.6"}}, hello.Tools, "an older node")
+
+	p.managedCLIs = true
+	status, hello = p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, []nodeproto.Tool{{Name: "codex", Version: "0.172.0", Whole: true}}, hello.Tools)
+
+	conn, _, err := p.dial(p.token)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.CloseNow() })
+
+	retryAt := time.Date(2026, 11, 30, 11, 0, 0, 0, time.UTC)
+	states := []nodeproto.ToolState{
+		{Name: "codex", Version: "0.170.0", Wanted: "0.172.0", Error: "waiting for disk", Tries: 2, RetryAt: retryAt},
+		{Name: "omp", Version: "18.18.6"},
+	}
+	runtimes := []nodeproto.RuntimeInfo{
+		{Runtime: "codex", Path: "/home/n/tools/codex/0.170.0/bin/codex", Version: "0.170.0", Managed: true},
+	}
+	p.send(conn, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{Tools: &states, Runtimes: &runtimes})
+
+	var ack nodeproto.HeartbeatAck
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeHeartbeatAck).Payload, &ack))
+	assert.Equal(t, []nodeproto.Tool{{Name: "codex", Version: "0.172.0", Whole: true}}, ack.Tools)
+
+	nodes, err := p.svc.ListNodes(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []orchestration.NodeTool{
+		{Name: "codex", Version: "0.170.0", Wanted: "0.172.0", Error: "waiting for disk", Tries: 2, RetryAt: &retryAt},
+		{Name: "omp", Version: "18.18.6"},
+	}, nodes[0].Tools)
+	assert.Equal(t, []orchestration.RuntimeInfo{
+		{Runtime: "codex", Path: "/home/n/tools/codex/0.170.0/bin/codex", Version: "0.170.0", Managed: true},
+	}, nodes[0].Runtimes)
+
+	f.mu.Lock()
+	assert.Equal(t, states, f.passed)
+	assert.Equal(t, []bool{false, true, true}, f.asked)
+	f.mu.Unlock()
+
+	// The same node, an older release of it again: its use is not recorded as passed.
+	p.managedCLIs = false
+	status, _ = p.hello(p.token)
+	require.Equal(t, http.StatusOK, status)
+
+	old, _, err := p.dial(p.token)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = old.CloseNow() })
+
+	p.send(old, nodeproto.TypeHeartbeat, nodeproto.Heartbeat{Tools: &states})
+	p.next(old, nodeproto.TypeHeartbeatAck)
+
+	f.mu.Lock()
+	assert.Len(t, f.passed, len(states))
+	f.mu.Unlock()
 }
 
 // Scenario: a node installs the agent CLIs the control plane named, then says the runtimes it now has in a

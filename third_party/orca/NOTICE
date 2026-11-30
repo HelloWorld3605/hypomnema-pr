@@ -32,3 +32,15 @@ messages' encoding (scrcpy-control-protocol.ts, scrcpy-control-input.ts,
 android-input-mapping.ts: touch, key code, text split at 300 bytes, a point
 from 0 to 1 in pixels), and the picture's size read from an SPS
 (h264-sps-picture-size.ts, sps.go), with its test fixtures.
+
+What is adapted from it here (issue #919, PR 2), in Go, in
+internal/controlplane/agentclis: the hourly lookup of an agent CLI's latest
+release whose failure keeps the last answer
+(src/main/node-runtime/managed-runtime-latest-release.ts), a GitHub
+release's asset checked against its checksum list and GitHub's own digest
+(github-latest-release.ts), Claude Code's channel and manifest
+(claude/managed-runtime/claude-managed-runtime.ts), Codex's whole package
+and the helpers it needs (codex/managed-runtime/codex-managed-runtime.ts),
+omp's release assets (omp/omp-managed-runtime.ts) and an npm package's
+SHA-512 integrity as hex with its tarball's size
+(grok/grok-managed-runtime.ts, runtime-download-size.ts), at 4b75a7e070.

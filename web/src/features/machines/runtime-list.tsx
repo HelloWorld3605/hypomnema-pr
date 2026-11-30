@@ -71,7 +71,10 @@ export function RuntimeList({ runtimes }: { runtimes: Node["runtimes"] }) {
       <TooltipContent>
         <span className="flex flex-col gap-1">
           {runtimes.map((r) => (
-            <span key={r.runtime}>{`${r.runtime} ${r.version ?? ""}`.trim()}</span>
+            <span key={r.runtime}>
+              {`${r.runtime} ${r.version ?? ""}`.trim()}
+              {r.managed && " (Hypomnema's copy)"}
+            </span>
           ))}
         </span>
       </TooltipContent>
