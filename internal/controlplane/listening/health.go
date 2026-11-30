@@ -151,6 +151,34 @@ type sourceRead struct {
 	off bool
 	// untested: a live test that asked no backend, every one being opt-in (issue #1289's Toutiao): it is not kept.
 	untested bool
+	// route: TikTok's refusal is yt-dlp's own, not its account's, and until is when yt-dlp is asked again
+	// (tiktokRefusal, issue #1600).
+	route bool
+	until time.Time
+}
+
+// tiktokCause names a TikTok refusal by its cause (tiktokRefusal): the attempt the reading is kept under, so the page
+// names yt-dlp only for yt-dlp's own refusal or the account's refusal it was skipped for (Service.keptFix), and
+// whether it is yt-dlp's own (issue #1600).
+func (r sourceRead) tiktokCause(streams []Stream) sourceRead {
+	if r.source != SourceTikTok || r.code != CodeRefused {
+		return r
+	}
+
+	if cause, route, until, ok := tiktokRefusal(streams); ok {
+		r.detail, r.backend, r.route, r.until = cause.Detail, cause.Backend, route, until
+	}
+
+	return r
+}
+
+// fix is the step the reading's notice gives.
+func (r sourceRead) fix() string {
+	if r.route {
+		return tiktokRouteFix(r.until)
+	}
+
+	return Fix(r.source, r.code, time.Time{})
 }
 
 // tells says the reading tells the owner the source broke: it failed with a code a person must act on, and no backend
@@ -189,8 +217,7 @@ func coverageReading(c Coverage) sourceRead {
 	}
 
 	r.detail, r.backend = attemptFailure(r.tried, r.code)
-
-	return r
+	return r.tiktokCause(c.Streams)
 }
 
 // attemptFailure is the detail and the backend of the first attempt that failed with the code, else of the first that
@@ -310,7 +337,7 @@ func (s *Service) record(ctx context.Context, r sourceRead) {
 	}
 
 	if flagged && s.tell != nil {
-		s.tell(ctx, Broken{Source: r.source, Code: r.code, Detail: r.detail, Fix: Fix(r.source, r.code, time.Time{})})
+		s.tell(ctx, Broken{Source: r.source, Code: r.code, Detail: r.detail, Fix: r.fix()})
 	}
 }
 
@@ -347,7 +374,7 @@ func (s *Service) States(ctx context.Context) ([]SourceState, error) {
 			code := Code(src.LastErrorCode)
 			st.LastError = &Failure{
 				Code: code, Detail: src.LastErrorDetail, Backend: src.LastErrorBackend, At: at(src.LastErrorAt),
-				Fix: Fix(p.Name, code, s.untilOf(p, src.LastErrorBackend)),
+				Fix: s.keptFix(p, code, src.LastErrorBackend, signed[p.Name]),
 			}
 		}
 
@@ -367,7 +394,7 @@ func (s *Service) States(ctx context.Context) ([]SourceState, error) {
 				code := Code(row.LastCode)
 				bs.LastError = &Failure{
 					Code: code, Detail: row.LastDetail, Backend: b.Name, At: at(row.LastErrorAt),
-					Fix: Fix(p.Name, code, s.untilOf(p, b.Name)),
+					Fix: s.keptFix(p, code, b.Name, signed[p.Name]),
 				}
 			}
 
@@ -401,6 +428,23 @@ func groupOf(on bool, src store.ListeningSource, now time.Time) (string, Code, b
 	}
 
 	return GroupBroken, code, src.PreviousResult == resultPassed
+}
+
+// keptFix is the step for a kept failure of a source's backend. A TikTok refusal kept under yt-dlp is yt-dlp's own
+// unless the account is refused now (issue #1600): yt-dlp's own line keeps only its asked calls (record leaves a
+// skipped attempt out), and a reading is kept under yt-dlp for the account's refusal only when yt-dlp was skipped for
+// it (tiktokCause), which happens only while the account is refused (tiktokYtDlpAccountStop). While it is refused, the
+// account's step is shown, a person having to act. Departure: a reading kept for the account's refusal shows yt-dlp's
+// own step once the account is signed in again, the refusal it named being over (inference).
+func (s *Service) keptFix(p Platform, code Code, backend string, signed *SignedState) string {
+	until := s.untilOf(p, backend)
+
+	refused := signed != nil && signed.Account != nil && signed.Account.State == AccountRefused
+	if p.Name == SourceTikTok && code == CodeRefused && backend == BackendYtDlp && !refused {
+		return tiktokRouteFix(until)
+	}
+
+	return Fix(p.Name, code, until)
 }
 
 // untilOf is when a source's backend's rest ends; zero when it does not rest.
@@ -543,6 +587,8 @@ func (s *Service) test(ctx context.Context, p Platform, web WebSearch) sourceRea
 		}
 
 		r.detail, r.backend = attemptFailure(r.tried, r.code)
+		r = r.tiktokCause([]Stream{{Tried: r.tried}})
+
 		if r.code == CodeNoResults && r.detail == "" {
 			r.detail = "the live test's search found nothing"
 		}

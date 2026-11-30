@@ -169,6 +169,8 @@ type Attempt struct {
 	// failure is the backend's own failure beside the items it served (SourceError.own): kept as its error, not its
 	// success (record).
 	failure *SourceError
+	// account: its failure is the account's state, shared with a backend that reads without it (SourceError.account).
+	account bool
 }
 
 const resultOK = "ok"
@@ -215,7 +217,10 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 
 		id := p.Name + "/" + b.Name
 		skip := func(f *SourceError) {
-			a := Attempt{Backend: b.Name, Result: string(f.Code), Detail: f.Detail, Skipped: true, transient: f.transient}
+			a := Attempt{
+				Backend: b.Name, Result: string(f.Code), Detail: f.Detail, Skipped: true, transient: f.transient,
+				account: f.account,
+			}
 			if !f.Until.IsZero() {
 				a.Until = f.Until.UTC().Format(time.RFC3339)
 			}
@@ -372,6 +377,7 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 			// Read in part: the stream keeps the failure's code, so its source is partial.
 			st.report.Code = f.Code
 			attempt.Detail = joinDetail(res.Detail, "part not read: "+f.Error())
+			attempt.account = f.account
 
 			// The backend's own call failing is its attempt's result, in the search's answer as on its settings
 			// line (issue #1395), its items still serving the stream.

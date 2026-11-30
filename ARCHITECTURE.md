@@ -5536,7 +5536,11 @@ writes no prose (last30days SKILL.md LAW 7).
   `Session.Ready` in its probe, at search start and again in TikTok's turn before each video (#1571). It can run
   with no account or an expired session. A refusal, an active account wait or an unreadable account state skips
   yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
-  deadline and keeps any videos already read. `site_search`: the same web search's
+  deadline and keeps any videos already read. yt-dlp refused on its own (asked and refused, or resting after it)
+  has its own fix text, on its line, the source's line, the notice and the coverage: yt-dlp, the route without the
+  account, was refused, and when it is asked again; no sign-in is asked (#1600). The account's sign-in text stays
+  for the account's refusal, for yt-dlp skipped because of it, and whenever the account is refused too.
+  `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
 - The keyless sources of issue #1289, each one backend (YouTube two since issue #1293), on by default (no backend is opt-in), each in its file:
@@ -5668,7 +5672,8 @@ writes no prose (last30days SKILL.md LAW 7).
   `timeout`; another failure is `broken`.
 - Coverage, one line per source: `ok`, `partial` (some streams not read), `no_results` (every stream read, none found
   anything), `not_read`, or `off` (switched off while the search ran), with the most actionable code, `fix` (the
-  one step that fixes it, `listening.Fix`, the same words the Social listening page shows), and per stream the
+  one step that fixes it, `listening.Fix`, or TikTok's yt-dlp refusal's own step, the same words the Social
+  listening page shows), and per stream the
   backend that served and each backend tried with its result, detail and rest (`until`, `skipped`). Each source
   counts rejected candidates before deduplication in `dropped` (`missing_date`, `outside_window`, `off_topic`). The
   web source requests the UTC date window from the keyless chain. The answering provider and its `window_basis`

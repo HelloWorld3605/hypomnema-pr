@@ -101,6 +101,12 @@ func (c Coverage) settle() Coverage {
 	if len(failed) > 0 {
 		c.Code = slices.MinFunc(failed, func(a, b Code) int { return specificity(a) - specificity(b) })
 		c.Fix = Fix(c.Source, c.Code, c.until())
+
+		if c.Source == SourceTikTok && c.Code == CodeRefused {
+			if _, route, until, _ := tiktokRefusal(c.Streams); route {
+				c.Fix = tiktokRouteFix(until)
+			}
+		}
 	}
 
 	return c
