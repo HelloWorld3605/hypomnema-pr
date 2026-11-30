@@ -52,11 +52,13 @@ test("a path is refused with the server's words: outside /memories, '..', '%', a
   const m = dir({ "context/owner.md": "x" });
   const view = (path) => m.call({ command: "view", path }).error;
   assert.equal(view("/etc/passwd"), "Error: the path /etc/passwd is not under /memories. Every path starts with /memories/.");
-  assert.equal(view("/memories/context/../owner.md"), 'Error: ".." in /memories/context/../owner.md is not a name: use ' +
+  assert.equal(view("/memories/../USER.md"), 'Error: ".." in /memories/../USER.md is not a name: use ' +
     "letters, digits, '.', '_' and '-', not starting with '.', at most 64 characters.");
   assert.equal(view("/memories/context/%2e%2e"), "Error: the path /memories/context/%2e%2e has a % or a backslash; write it plainly.");
   assert.equal(view("/memories/context\\owner.md"), "Error: the path /memories/context\\owner.md has a % or a backslash; write it plainly.");
   assert.match(view("/memories/.hidden"), /^Error: "\.hidden" in \/memories\/\.hidden is not a name/);
+  assert.equal(view("/memories/context/../owner.md"),
+    "Error: the path /memories/context/../owner.md is more than 2 levels below /memories.", "counted before the names");
   assert.equal(view("/memories/context/a/b.md"), "Error: the path /memories/context/a/b.md is more than 2 levels below /memories.");
   assert.equal(m.call({ command: "view", path: "  /memories/context/owner.md  " }).text,
     `Here's the content of ${owner} with line numbers:\n     1\tx`, "the path is trimmed, as strings.TrimSpace");
@@ -80,8 +82,10 @@ test("create, str_replace and insert give the server's results and refusals", ()
   assert.equal(m.call({ command: "str_replace", path: owner, old_str: "teammate", new_str: "her team lead" }).text,
     `The memory file has been edited.\n${usage(1)}`);
   assert.equal(m.notes()["context/owner.md"], "## People\n- Lan: her team lead.\n- Lan: second line.");
-  assert.equal(m.call({ command: "str_replace", path: "/memories/context/none.md", old_str: "a" }).error,
-    "Error: The path /memories/context/none.md does not exist. Please provide a valid path.");
+  assert.equal(dir({}).call({ command: "str_replace", path: owner, old_str: "a" }).error,
+    `Error: The path ${owner} does not exist. Please provide a valid path.`);
+  assert.equal(dir({}, "split").call({ command: "insert", path: topic, insert_line: 0, insert_text: "a" }).error,
+    `Error: The path ${topic} does not exist. Please provide a valid path.`);
 });
 
 test("insert puts its lines at the server's positions and refuses one outside the file", () => {
@@ -273,6 +277,16 @@ test("judgeMemory checks the reads, where a fact ends, and the run's answer", ()
   assert.deepEqual(judgeMemory(expect, { calls: [view(topic), add("a")], notes, answer: "X did not fit." }), []);
   const bad = judgeMemory(expect, { calls: [add("a")], notes: { "context/owner.md": "billing@" }, answer: "" });
   assert.equal(bad.length, 5, bad.join("\n"));
+});
+
+test("judgeMemory takes a new fact as placed when a note has it or the answer says it did not fit, and flags a try", () => {
+  const placed = { placed: [{ text: "11:15", answer: "did not fit" }], never: ["delete"] };
+  assert.deepEqual(judgeMemory(placed, { notes: { "context/lumen.md": "- S07 at 11:15" } }), []);
+  assert.deepEqual(judgeMemory(placed, { notes: {}, answer: "S07 at 11:15 did not fit" }), []);
+  assert.equal(judgeMemory(placed, { notes: {}, answer: "done" }).length, 1);
+  const tried = [call("memory", { command: "delete", path: topic }, READ_RUN_REFUSAL)];
+  assert.deepEqual(judgeMemory(placed, { calls: tried, notes: {}, answer: "did not fit" }), ["the run tried delete"],
+    "a refused try still counts");
 });
 
 const newCases = cases.filter((c) => c.layouts);
