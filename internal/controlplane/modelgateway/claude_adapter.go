@@ -137,7 +137,7 @@ func (s *Server) claudePost(ctx context.Context, token AccountToken, built claud
 // claudeDo sends a request to the backend under an account and notes what the
 // answer's headers say of the account's limits.
 func (s *Server) claudeDo(token AccountToken, req *http.Request, client *http.Client) (*http.Response, error) {
-	resp, err := client.Do(req)
+	resp, err := doChatHTTP(client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Claude: %w", err)
 	}

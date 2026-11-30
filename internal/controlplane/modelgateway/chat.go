@@ -134,7 +134,7 @@ func (openAICompatible) do(ctx context.Context, s *Server, call chatCall) (*http
 		req.Header.Set("Accept", "application/json")
 	}
 
-	resp, err := s.chatClient(call.req.stream).Do(req)
+	resp, err := doChatHTTP(s.chatClient(call.req.stream), req)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider %q: %w", u.Provider, err)
 	}
@@ -368,7 +368,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: req.stream, started: started}
 	serving, served := withServed(withKey(r, key))
-	s.serveChat(w, serving, req, model, key, &record)
+	s.serveChat(w, serving, req, model, key, &record, served)
 	record.AccountID = served.id
 	record.Duration = s.svc.clock.Now().Sub(started)
 
@@ -379,54 +379,89 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// serveChat tries the model's targets in order until one gives an answer to
-// pass on, and fills the record. The next target is tried only while nothing
-// has been sent to the client, as every reference does. When the model's last
-// target ends on a code that moves on (movesOn), the Bot's fallbacks are tried in
-// order (issue #870), each as its own model.
+// serveChat tries the model's targets and then the Bot's fallbacks (issues #870
+// and #1550). It selects a reply before writing anything to the client.
 func (s *Server) serveChat(
-	w http.ResponseWriter, r *http.Request, req chatRequest, model Model, key Key, record *Usage,
+	w http.ResponseWriter, r *http.Request, req chatRequest, model Model, key Key, record *Usage, account *served,
 ) {
 	ctx := r.Context()
+	reply := chatReply{account: account, bot: key.ChatID != ""}
+	defer reply.close()
 
-	resp, exhausted, code := s.tryChat(ctx, req, model, key.ID, record)
+	exhausted, code := s.tryChat(ctx, req, model, key.ID, record, &reply)
 	if exhausted {
 		for _, fallback := range s.botFallbacks(ctx, key, model) {
 			if ctx.Err() != nil {
 				break
 			}
-			if resp != nil {
-				drain(resp)
-			}
 			record.Model = fallback.Name
 			record.movedOn(code)
-			resp, exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record)
+			exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record, &reply)
 			if !exhausted {
 				break
 			}
 		}
 	}
 
-	if resp != nil {
-		if record.Outcome == OutcomeNoAccount {
-			relayCooling(w, resp)
-			_ = resp.Body.Close()
-			return
-		}
-		s.relay(w, r, req, resp, record)
-		_ = resp.Body.Close()
+	if ctx.Err() != nil {
+		record.Outcome, record.Error = OutcomeClientGone, ""
 
 		return
 	}
-	if ctx.Err() != nil {
-		record.Outcome = OutcomeClientGone
+
+	reply.restore(record)
+	if resp := reply.response; resp != nil {
+		if record.Outcome == OutcomeNoAccount {
+			relayCooling(w, resp)
+
+			return
+		}
+		s.relay(w, r, req, resp, record)
 
 		return
 	}
 
 	record.Outcome = OutcomeTransportError
-	writeError(w, http.StatusBadGateway, typeServer, "upstream_unavailable",
-		fmt.Sprintf("no provider of model %q could be reached", record.Model))
+	message := fmt.Sprintf("no provider of model %q could be reached", record.Model)
+	if record.Error != "" {
+		message = record.Error
+	}
+	writeError(w, http.StatusBadGateway, typeServer, "upstream_unavailable", message)
+}
+
+// chatReply retains the last provider answer or send error while the remaining
+// candidates are tried. A candidate that was skipped cannot replace it.
+type chatReply struct {
+	response  *http.Response
+	usage     Usage
+	account   *served
+	served    served
+	attempted bool
+	bot       bool
+}
+
+func (r *chatReply) close() {
+	if r.response != nil {
+		_ = r.response.Body.Close()
+	}
+}
+
+func (r *chatReply) keep(usage Usage, response *http.Response, attempted bool) {
+	if r.bot && r.attempted && !attempted {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+
+		return
+	}
+	r.close()
+	r.response, r.usage, r.served, r.attempted = response, usage, *r.account, attempted
+}
+
+func (r *chatReply) restore(record *Usage) {
+	r.usage.Attempts = record.Attempts
+	r.usage.CoolingCode = record.CoolingCode
+	*record, *r.account = r.usage, r.served
 }
 
 // botFallbacks are the chat models the Bot of a chat's key falls back to after model, in its order (issue #870).
@@ -453,12 +488,12 @@ func (s *Server) botFallbacks(ctx context.Context, key Key, model Model) []Model
 	return models
 }
 
-// tryChat tries a model's targets in order. It returns the answer to pass on, whether the model's last target ended
-// on a code that moves on, its accounts all resting included, so the Bot's fallback may be tried (issue #1335, row
-// 2), and that code. The record keeps the code of each move to the next target (row 6).
+// tryChat tries a model's targets in order. It reports whether the last target
+// ended on a network failure or a code that moves on, including resting
+// accounts, and returns that code (issues #1335 and #1550).
 func (s *Server) tryChat(
-	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage,
-) (*http.Response, bool, CoolingCode) {
+	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage, reply *chatReply,
+) (bool, CoolingCode) {
 	var (
 		cooling   modelCooling
 		exhausted bool
@@ -466,6 +501,9 @@ func (s *Server) tryChat(
 	)
 	record.Outcome, record.Error = "", ""
 	for i, target := range model.Targets {
+		if ctx.Err() != nil {
+			return false, ""
+		}
 		last := i == len(model.Targets)-1
 		noteServed(ctx, "")
 		record.Attempts++
@@ -473,10 +511,14 @@ func (s *Server) tryChat(
 		record.Status = 0
 
 		resp, err := s.send(ctx, chatCall{req: req, keyID: keyID, model: model.Name}, target)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, false, ""
+		if ctx.Err() != nil {
+			if resp != nil {
+				_ = resp.Body.Close()
 			}
+
+			return false, ""
+		}
+		if err != nil {
 			if cooling.add(err) {
 				// Every account of the target rests, or none serves the model: the next target is tried, as before.
 				// A skip that names no code keeps the code of the move before it (review of PR #1342).
@@ -490,7 +532,14 @@ func (s *Server) tryChat(
 
 				continue
 			}
-			exhausted, code = false, ""
+			network, moves := errors.AsType[*chatTransportError](err)
+			exhausted, code = moves, ""
+			failed := *record
+			failed.Outcome = OutcomeTransportError
+			if moves && reply.bot {
+				failed.Error = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+			}
+			reply.keep(failed, nil, true)
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", target.Provider),
@@ -503,17 +552,21 @@ func (s *Server) tryChat(
 		cooling.other = true
 
 		var moves bool
-		if code, moves = targetMovesOn(resp); moves && !last {
+		code, moves = targetMovesOn(resp)
+		reply.keep(*record, resp, true)
+		if moves && !last {
 			record.movedOn(code)
-			drain(resp)
 
 			continue
 		}
 
-		return resp, moves, code
+		return moves, code
 	}
 
-	return s.coolingResponse(ctx, "/v1/chat/completions", cooling, record), exhausted, code
+	resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record) //nolint:bodyclose // chatReply owns the body.
+	reply.keep(*record, resp, false)
+
+	return exhausted, code
 }
 
 // movedOn keeps in the record the code the request moved on for (issue #1335, row 6); a move that names none, such

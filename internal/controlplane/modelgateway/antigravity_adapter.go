@@ -251,7 +251,7 @@ func (s *Server) antigravityPost(
 		return nil, err
 	}
 
-	resp, err := s.client.Do(req)
+	resp, err := doChatHTTP(s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Antigravity: %w", err)
 	}
