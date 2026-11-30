@@ -251,9 +251,6 @@ importers:
       monaco-yaml:
         specifier: 5.5.1
         version: 5.5.1(monaco-editor@0.52.2)
-      pdfjs-dist:
-        specifier: 6.5.438
-        version: 6.5.438
       qrcode:
         specifier: 1.5.4
         version: 1.5.4

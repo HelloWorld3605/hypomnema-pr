@@ -1,5 +1,9 @@
 packages: []
 
+# React-PDF's pnpm setup exposes its own PDF.js worker to the app (#435).
+publicHoistPattern:
+  - pdfjs-dist
+
 allowBuilds:
   esbuild: true
   # pdfjs-dist (react-pdf) names it as an optional dependency for rendering in Node; the browser does not use it.
