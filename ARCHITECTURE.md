@@ -6888,6 +6888,12 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
     `/var/lib/hypomnema-update`, requires the manifest's SHA-256 and the version the binary reports, and runs that
     binary's `update install`, so the steps are the release's own. The control plane's own binary belongs to its
     user and is never run as root.
+  - A fetch of the manifest or the binary (`internal/shared/release`, also the node's) answered with a status that
+    is not an HTTP status, as GitHub's asset host answers 618 to an expired signed link, is asked again from the
+    first URL after 2 s and then 5 s, three tries in all; every other status fails at once (issue #1628, after
+    Memry PR 1623 and mise PR 16283). A status error names the file, the first host and the tries, and for each
+    redirect hop its host, status, `Date`, `Age`, `Cache-Control`, `X-Cache` and the seconds the signed link's
+    `jwt` had left; never a URL, a query or a token.
   - `update install` first waits, at most 5 minutes, until no Bot's turn runs (issue #716, as Hermes's update
     drains a gateway's turns before it stops it): it asks the control plane every second on its control socket,
     `data/control.sock` next to the database (after Hermes's `gateway/control_socket.py`: a local socket, never a
