@@ -2912,15 +2912,19 @@ flowchart LR
       code span so it mentions nobody) and the web links of its evidence (the review, the pull request); an item whose reply GitHub refused is tried
       again a minute later without holding back the others, and one GitHub refuses for good (404, 410, 422) or of a
       repository the App no longer covers is marked answered with no address.
-    - **Waiting for CI** (`hypomnema ci wait <pr> [--timeout 2h]`, `internal/shared/ciwait`): the command asks
+    - **Waiting for CI** (`hypomnema ci wait <pr> [--timeout 2h] [--interval 60]`, `internal/shared/ciwait`; the
+      interval is taken as `gh pr checks --watch` takes it and changes nothing): the command asks
       `GET /pull-requests/ci` (client API, for the coordinator) or `GET /agent/v1/ci/wait` (a worker, through its
       `hypomnema` script) again and again, each ask held up to 50 s, under a reverse proxy's minute. The first wait
       for a pull request reads its checks (`pull_request_ci`: head, state, failed checks, when read); after that
       only the App's events change it, and a read when none came for five minutes, of a passed or failed state too,
-      whose head may have moved; a merge or a close is final until a reopen. The checks waited for are the
-      required ones, or every one when none is required, as `gh pr checks --watch` waits for all of them; pending
-      while one runs or before any is reported, else failed when one failed, else passed. It exits as gh does: 0
-      passed or merged, 1 failed or closed, 8 still pending at the timeout. A repository the App does not cover,
+      whose head may have moved; a merge or a close is final until a reopen. It is pending while any check of the
+      head runs, required or not, as `gh pr checks --watch` without `--required` waits for all of them, while a
+      workflow run of the head has not completed (its check suite, queued before any of its check runs exists;
+      another App's suite without a workflow run, which GitHub leaves queued, is not waited for), or before any
+      check is reported (issue #1456); else failed when a required check failed, or any when none is required,
+      else passed. It exits as gh does: 0 passed or merged, 1 failed or closed, 8 still pending at the timeout. A
+      repository the App does not cover,
       or a control plane without the route, is waited for with `gh pr checks <pr> --required --watch --interval
       60` (once a minute, for GitHub's shared limit) within the same timeout, gh being stopped at its end.
   - An Integration that is not a git host signs in with OAuth (`internal/controlplane/integration`, step 2 of

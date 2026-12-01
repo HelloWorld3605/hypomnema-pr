@@ -83,7 +83,9 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    the author a follow-up to merge the base, resolve any conflict, rerun checks, and report the new head. A head
    past the verdict's `Head:` gets what step 7 says for its change.
    For red checks, follow step 1 and have the author report the updated head once the failure is resolved.
-   For pending checks, have the author use `gh pr checks <url> --required --watch --interval 60`.
+   For pending checks, have the author use `gh pr checks <url> --required --watch --interval 60`, or
+   `hypomnema ci wait <url>` on a repository the owner's GitHub App is installed on, which takes the same
+   `--interval` and waits for every check and workflow run of the head.
    For an unmet policy or permission the author cannot fix, tell the owner what is blocking the PR and
    leave the Run open. A correct verdict with green checks on a mergeable PR: send the author a follow-up that
    the review passed and asks it to turn on auto-merge only if the spec permits it, as its rules say for its

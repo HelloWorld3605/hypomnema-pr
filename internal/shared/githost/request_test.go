@@ -88,6 +88,59 @@ func TestReadRequest(t *testing.T) {
 	assert.Contains(t, err.Error(), "HTTP 401")
 }
 
+// Scenario (issue #1456): a pull request's CI is pending while any check of its head runs, required or not, and while
+// a workflow run of its head has not completed, before its first check run exists too; the required status of a
+// quick side workflow, green, does not make it passed. A check suite with no workflow run, which an installed App
+// without a run of its own leaves QUEUED for ever, is not waited for. Failures are still the required checks'.
+func TestReadRequestPendsOnEveryRunningCheckAndWorkflowRun(t *testing.T) {
+	t.Parallel()
+
+	rollup := func(contexts, suites string) string {
+		return `{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc1234",
+			"commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[` + contexts + `]}},
+			"checkSuites":{"nodes":[` + suites + `]}}}]}}}}}`
+	}
+
+	const (
+		side = `{"__typename":"StatusContext","context":"migrations-current","state":"SUCCESS",
+			"createdAt":"2026-11-29T19:32:48Z","isRequired":true}`
+		sideSuite = `{"status":"COMPLETED","workflowRun":{"workflow":{"name":"Migration numbers on main"}}}`
+		otherApp  = `{"status":"QUEUED","workflowRun":null}`
+	)
+
+	r := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 1454}
+	read := func(body string) RequestState {
+		t.Helper()
+
+		got, err := ReadRequest(t.Context(), &http.Client{Transport: &answering{body: body}}, GitHub, r, "the-token")
+		require.NoError(t, err)
+
+		return got
+	}
+
+	// The CI workflow's run is queued: none of its check runs exists yet.
+	got := read(rollup(side, sideSuite+`,{"status":"QUEUED","workflowRun":{"workflow":{"name":"CI"}}},`+otherApp))
+	assert.Equal(t, []string{"CI"}, got.Pending, "the CI workflow's run has not completed")
+
+	// Its jobs run; Required waits for them, so its check run does not exist yet.
+	got = read(rollup(side+`,{"__typename":"CheckRun","name":"Static","status":"IN_PROGRESS",
+		"startedAt":"2026-11-29T19:34:17Z","isRequired":false},{"__typename":"CheckRun","name":"Race (clients)",
+		"status":"QUEUED","isRequired":false}`,
+		sideSuite+`,{"status":"IN_PROGRESS","workflowRun":{"workflow":{"name":"CI"}}},`+otherApp))
+	assert.Equal(t, []string{"CI", "Race (clients)", "Static"}, got.Pending)
+
+	// Every check and workflow run ended; a check that is not required failed, the required ones passed.
+	got = read(rollup(side+`,{"__typename":"CheckRun","name":"Static","status":"COMPLETED","conclusion":"FAILURE",
+		"startedAt":"2026-11-29T19:34:17Z","isRequired":false},{"__typename":"CheckRun","name":"Required",
+		"status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-11-29T19:40:00Z",
+		"completedAt":"2026-11-29T19:40:09Z","isRequired":true}`,
+		sideSuite+`,{"status":"COMPLETED","workflowRun":{"workflow":{"name":"CI"}}},`+otherApp))
+	assert.Empty(t, got.Pending, "another App's queued suite is not waited for")
+	assert.Empty(t, got.Failing, "only the required checks fail the wait")
+	assert.Equal(t, 2, got.Checks)
+	assert.Equal(t, "2026-11-29T19:40:09Z", got.Completed)
+}
+
 // paging answers GitHub's GraphQL by the cursor asked for: the first page without one, the next with it.
 type paging struct {
 	pages  map[string]string
