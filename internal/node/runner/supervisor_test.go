@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -31,6 +33,7 @@ import (
 // and a fake CLI (FAKE_CLI set) that speaks a protocol of its own.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == "shim" && os.Args[2] == "--dir" {
+		endWithTheTests()
 		if err := shim.Main(context.Background(), os.Args[3]); err != nil {
 			os.Exit(2)
 		}
@@ -47,7 +50,34 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeCLI(mode))
 	}
 
+	// The shims this binary starts inherit its environment and, with it, the pid they end with.
+	if err := os.Setenv(testsPIDEnv, strconv.Itoa(os.Getpid())); err != nil {
+		os.Exit(2)
+	}
+
 	os.Exit(m.Run())
+}
+
+// testsPIDEnv names the pid of the test binary that started a shim.
+const testsPIDEnv = "HYPOMNEMA_RUNNER_TESTS_PID"
+
+// endWithTheTests is a watchdog for a shim the tests started: once the test binary is gone, killed or timed out
+// before its cleanups ran, it kills the shim's process group, its worker included (issue #1525). Only the test
+// binary's shim has it: the node's own shim outlives the daemon that started it, by design.
+func endWithTheTests() {
+	pid, err := strconv.Atoi(os.Getenv(testsPIDEnv))
+	if err != nil || pid <= 1 {
+		return
+	}
+
+	go func() {
+		for shim.Alive(pid) {
+			time.Sleep(100 * time.Millisecond)
+		}
+
+		_ = shim.Kill(os.Getpid())
+		os.Exit(3)
+	}()
 }
 
 // line is a line of the fake CLI, either way.
@@ -464,8 +494,56 @@ func socketTestHome(t *testing.T) string {
 	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+	// Registered after the removal, so it runs before it and after every cleanup the test registers later.
+	t.Cleanup(func() { noShimLeft(t, home) })
 
 	return home
+}
+
+// noShimLeft fails the test when a shim it started under home still runs once the test and its other cleanups are
+// done, whether the test passed or failed, and kills that shim's process group, its worker included: a shim runs
+// in a session of its own to outlive the daemon, so nothing else ends it (issue #1525).
+func noShimLeft(t *testing.T, home string) {
+	t.Helper()
+
+	var left []int
+	var err error
+	if assert.Eventually(t, func() bool {
+		left, err = shimsUnder(home)
+		return err == nil && len(left) == 0
+	}, 10*time.Second, 50*time.Millisecond) {
+		return
+	}
+
+	require.NoError(t, err)
+	t.Errorf("shims left running under %s after the test: %v", home, left)
+	for _, pid := range left {
+		assert.NoError(t, shim.Kill(pid))
+	}
+}
+
+// shimsUnder lists the running shims over a directory under home, found by their command line,
+// `shim --dir <home>/run/<id>`, which outlives the run directory.
+func shimsUnder(home string) ([]int, error) {
+	procs, err := process.Processes()
+	if err != nil {
+		return nil, err
+	}
+
+	var pids []int
+	for _, p := range procs {
+		args, err := p.CmdlineSlice()
+		if err != nil || len(args) != 4 || args[1] != "shim" || args[2] != "--dir" ||
+			!strings.HasPrefix(args[3], home+string(filepath.Separator)) {
+			continue
+		}
+		if status, err := p.Status(); err == nil && slices.Contains(status, process.Zombie) {
+			continue
+		}
+		pids = append(pids, int(p.Pid))
+	}
+
+	return pids, nil
 }
 
 func newRig(t *testing.T, mode string) *rig {
