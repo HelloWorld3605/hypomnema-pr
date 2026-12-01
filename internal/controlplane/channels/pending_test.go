@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/channels"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 )
 
@@ -167,4 +168,117 @@ func waitWrites(t *testing.T, writes <-chan struct{}, n int) {
 			t.Fatal("a message was not written into its chat")
 		}
 	}
+}
+
+// Scenario (review of #1645): the owner answers a question by replying to its
+// card, and the mark of his reply as done fails, as when the control plane
+// stops right after the answer. The answer and the mark are one write, so the
+// next start has nothing to handle again: the answer is recorded once, he is
+// told once that it was taken, and his reply never reaches a chat or the Bot,
+// though the card, closed by then, no longer catches it as an answer.
+func TestACardsAnswerIsNotHandledAgainAfterAStop(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	w.asks.ask(orchestration.Question{ID: "q_1", Text: "What should the page be called?"})
+	require.Eventually(t, func() bool {
+		_, ok := w.lark.askedCard("ask-1")
+
+		return ok
+	}, eventual, tick)
+
+	w.asks.failFinishing(1)
+
+	reply := direct("om_r1", ownerDM, ownerID, "Sign in")
+	reply.ReplyTo = "om_ask-1"
+	w.lark.say(reply)
+
+	require.Eventually(t, func() bool {
+		c, _ := w.lark.askedCard("ask-1")
+
+		return c.Note == "Answered by the owner: Sign in"
+	}, eventual, tick, "the card is closed")
+
+	w.restart()
+
+	assert.Equal(t, 1, w.asks.answered("q_1"), "the answer is recorded once")
+	assert.Empty(t, w.larkChats(), "the reply reaches no chat and no Bot")
+	assert.Equal(t, []string{ownerDM + ": Answered."}, w.lark.noticed())
+}
+
+// Scenario (review of #1645): the owner's /new starts his chat over, and the
+// mark of it as done fails, as when the control plane stops right after. The
+// new start and the mark are one write, so the next start does not start his
+// chat over again: it is the chat /new made, and he is told once.
+func TestNewIsNotHandledAgainAfterAStop(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "fix the login page"))
+	first := w.chatOf(ownerDM)
+
+	w.asks.failFinishing(1)
+	w.lark.say(direct("om_2", ownerDM, ownerID, "/new"))
+
+	var started string
+
+	require.Eventually(t, func() bool {
+		started = w.chatOf(ownerDM)
+
+		return started != first
+	}, eventual, tick, "/new starts a new chat")
+
+	w.restart()
+
+	assert.Equal(t, started, w.chatOf(ownerDM), "the chat is not started over a second time")
+	assert.Equal(t, []string{ownerDM + ": A new conversation has started."}, w.lark.noticed())
+}
+
+// Scenario (review of #1645): the owner's /stop stops the turn pi works on,
+// and the mark of it as done fails once. The /stop is done before pi is told
+// to stop, so it is tried again and stops the turn once; a turn pi starts
+// after it, and a restart, are not stopped by it again.
+func TestStopIsNotHandledAgainAfterAStop(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.setUp(channelstore.ChannelOwner)
+
+	w.lark.say(direct("om_1", ownerDM, ownerID, "fix the login page"))
+	chat := w.chatOf(ownerDM)
+	w.pi.works(chat, true)
+
+	w.asks.failFinishing(1)
+	w.lark.say(direct("om_2", ownerDM, ownerID, "/stop"))
+
+	require.Eventually(t, func() bool { return len(w.pi.stopped()) == 1 }, eventual, tick)
+	require.Eventually(t, func() bool {
+		pending, err := w.orch.Channels().PendingChannelMessages(t.Context(), main)
+
+		return err == nil && len(pending) == 0
+	}, eventual, tick, "the /stop is done once pi was told to stop")
+
+	w.pi.works(chat, true)
+	w.restart()
+
+	assert.Equal(t, []string{chat}, w.pi.stopped(), "the turn after it is not stopped")
+	assert.Equal(t, []string{ownerDM + ": Stopped."}, w.lark.noticed())
+}
+
+// restart is the control plane stopping and starting again, and nothing more
+// reaching Lark or a chat for a little while.
+func (w *world) restart() {
+	w.t.Helper()
+
+	w.stop()
+	w.start()
+	w.run(main)
+
+	chats := len(w.larkChats())
+	time.Sleep(500 * time.Millisecond)
+	assert.Len(w.t, w.larkChats(), chats, "no chat is started after the restart")
 }
