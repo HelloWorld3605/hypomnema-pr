@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,5 +53,31 @@ func TestAThreadsHistoryThatNeverLoadsSendsNothing(t *testing.T) {
 		require.ErrorIs(t, err, ErrPageNotReady)
 		assert.False(t, sent)
 		assert.NotContains(t, page.took(), "click", "nothing was sent")
+	})
+}
+
+// Issue #1542 (review of PR #1531): opening a continued thread and waiting for its history share one window of
+// ready, as www's _open_saved has one page_ready_timeout for the whole reopen. A page that reads ready late in it
+// leaves the history only the rest; the wait does not start a second window of its own, which let a question spend
+// twice ready before its send.
+func TestAThreadsHistoryIsWaitedForWithinTheOpeningsWindow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		m := site()
+		m.path = "/thread/" + aThread
+		// The page reads ready about two thirds into ready (a read a poll), and its history never shows.
+		m.readyAfter = int(2 * fastTimings.ready / fastTimings.poll / 3)
+		m.historyAfter = 1 << 30
+
+		page := &navigating{fakePage: &fakePage{answer: m.eval}, site: m}
+		start := time.Now()
+
+		_, sent, err := newDriver(page).ask(t.Context(), "and then?", aThread, "what came before?", deadline())
+		require.ErrorIs(t, err, ErrPageNotReady)
+		assert.False(t, sent)
+		assert.Positive(t, m.historyReads, "the history was waited for")
+		assert.LessOrEqual(t, time.Since(start), fastTimings.ready+2*fastTimings.poll,
+			"the opening and the history's wait took one window of ready, not two")
 	})
 }
