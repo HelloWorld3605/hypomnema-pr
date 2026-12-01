@@ -98,7 +98,7 @@ function world({
       draft: "Hi Sam, I will send the signed contract this afternoon.",
       source: {
         kind: "whatsapp",
-        id: "15550100001@s.whatsapp.net",
+        id: "contact-sam@s.whatsapp.net",
         account: "main",
         quote: "Hi Alex, any news on the contract? We need it before Friday.",
         ref: { kind: "whatsapp_message", ref: "3EB0C1" },
@@ -773,7 +773,7 @@ function world({
                     kind: "whatsapp_sent",
                     ref: "3EB0SENT",
                     account: "main",
-                    chat: "15550100001@s.whatsapp.net",
+                    chat: "contact-sam@s.whatsapp.net",
                   }
             t.revision += 1
             Object.assign(t, { state: "done", closed_at: at(0), evidence: [sentLink] })
@@ -896,7 +896,7 @@ function world({
                   name: "WhatsApp",
                   kind: "device",
                   connections: [
-                    { integration: "whatsapp", label: "main", account: "+15550100002" },
+                    { integration: "whatsapp", label: "main", account: "alex-whatsapp" },
                   ],
                 },
                 {
@@ -910,7 +910,7 @@ function world({
                   name: "Telegram",
                   kind: "device",
                   connections: [
-                    { integration: "telegram", label: "main", account: "+999 66 1 0001" },
+                    { integration: "telegram", label: "main", account: "alex-telegram" },
                   ],
                 },
               ],
@@ -946,7 +946,7 @@ function world({
             return json({
               data: [
                 {
-                  id: "15550100001@s.whatsapp.net",
+                  id: "contact-sam@s.whatsapp.net",
                   kind: "dm",
                   name: "Sam Carter",
                   last_message_at: at(-2 * hour),
@@ -966,9 +966,9 @@ function world({
                   ? [
                       {
                         id: "3EB0C1",
-                        chat: "15550100001@s.whatsapp.net",
+                        chat: "contact-sam@s.whatsapp.net",
                         chat_name: "Sam Carter",
-                        sender: "15550100001@s.whatsapp.net",
+                        sender: "contact-sam@s.whatsapp.net",
                         sender_name: "Sam Carter",
                         at: at(-2 * hour),
                         from_me: false,
@@ -1320,7 +1320,7 @@ test("the owner copies a reply's draft, marks it done, and the next item opens",
     /Log in again: lark:me/,
   ])
   const sam = rowsOf(page, "Needs you").filter({ hasText: "Reply to Sam Carter" })
-  await expect(sam).not.toContainText("15550100001")
+  await expect(sam).not.toContainText("contact-sam")
   await expect(sam.locator('[data-source="whatsapp"]')).toHaveText("WhatsApp")
   await expect(rowsOf(page, "Working")).toHaveText([/Draft the weekly report.*Thư ký/])
   await expect(rowsOf(page, "Open")).toHaveText([/Send the invoice to Acme.*Acme.*Due tomorrow/])
