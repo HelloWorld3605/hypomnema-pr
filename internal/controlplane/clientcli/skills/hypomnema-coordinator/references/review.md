@@ -118,7 +118,12 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    ```text
    hypomnema tasks follow-up <review_task_id> --note-file <file> --json
    ```
-   Its new verdict at that head replaces the old one. Step 7's new review Task is for a head that moved.
+   Its new verdict at that head replaces the old one. The reviewer only reviews again: it never pushes.
+   When that follow-up is refused (the review's conversation was closed), do not create a new review Task nor a
+   `continues` Task for that head: the head already has a verdict, so a new review of it is refused too. Tell the
+   owner in one line that the head's review cannot be run again and why, and leave the Run and pull request open
+   with auto-merge off (Polly stops and escalates to the user with specifics when it cannot go on, omnigent
+   `examples/polly/skills/cross-review/SKILL.md:60-61`). Step 7's new review Task is for a head that moved.
 
    A verdict of `blocked` is not a pass and not a fix round. When its cause is gone, create one new review Task
    with the same spec and `## Blocked review (Task <review_task_id>)`, that review's summary word for word. When

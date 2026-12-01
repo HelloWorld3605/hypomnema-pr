@@ -374,14 +374,22 @@ func autoMerge(kind, host, path, base, branch string, followed, app bool) string
 // the same worktree, so the worker updates its own pull request (Polly sends
 // fixes "to the SAME implementer conversation ... so the worker keeps its
 // worktree/branch context and updates its existing PR", omnigent
-// examples/polly/skills/cross-review/SKILL.md:50-56).
+// examples/polly/skills/cross-review/SKILL.md:50-56). A read-only worker,
+// such as a reviewer asked to review the same head again (references/review.md
+// step 6), reports again and never pushes: Polly's reviewer "SURFACES issues;
+// it does not fix them" and "never edits; only the implementer opens a PR"
+// (SKILL.md:49,74-75; issue #1479).
 func followUp(d statedb.Dispatch) string {
 	if d.Accepted == nil || strings.TrimSpace(d.Accepted.FollowUp) == "" {
 		return ""
 	}
 
 	next := "Continue in this directory, then call `finish` again.\n"
-	if d.Offer.Repo != "" {
+	switch {
+	case d.Offer.Repo != "" && d.Offer.RoleRouted && d.Offer.Profile != "implementer":
+		next = "Continue in this worktree and leave it unchanged: do not edit, commit or push. " +
+			"Report through `finish` again.\n"
+	case d.Offer.Repo != "":
 		next = "Continue in this worktree and on this branch; update the same pull request, then call `finish` again.\n"
 	}
 
