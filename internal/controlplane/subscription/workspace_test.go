@@ -92,7 +92,7 @@ func TestALimitsCallWithAPaddedCodeTakesNoWorkspaceOff(t *testing.T) {
 
 	_, err := w.subs.Limits(t.Context(), account.ID, true)
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, subscription.ErrWorkspaceDeactivated)
+	require.NotErrorIs(t, err, subscription.ErrWorkspaceDeactivated)
 	assert.Contains(t, err.Error(), "(deactivated_workspace)", "shown trimmed")
 	assert.Equal(t, orchestration.AccountActive, w.account(account.ID).Status)
 }

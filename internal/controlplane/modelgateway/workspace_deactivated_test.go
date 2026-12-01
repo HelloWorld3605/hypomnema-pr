@@ -83,7 +83,7 @@ func TestACodex402BodyIsNotPassedOnToTheClient(t *testing.T) {
 	t.Parallel()
 
 	const (
-		bearer = "Bearer eyJhbGciOiJIUzI1NiJ9.c2VjcmV0.c2lnbg"
+		bearer = "Bearer eyJhbGciOiJIUzI1NiJ9.c2VjcmV0.c2lnbg" //nolint:gosec // a made-up token the test looks for
 		key    = "sk-proj-abcdef0123456789"
 		failed = `{"type":"billing_error","code":"insufficient_quota","status":402,` +
 			`"message":"no credits for ` + bearer + ` or ` + key + `"}`
