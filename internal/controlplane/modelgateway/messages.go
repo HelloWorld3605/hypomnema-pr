@@ -442,9 +442,9 @@ func (s *Server) claudeMessages(ctx context.Context, call messagesCall, upstream
 				return s.claudeRefused(ctx, token, resp), nil
 			}
 
-			s.accountState.served(token.AccountID)
-
-			return resp, nil
+			// The account's failures in a row are forgotten once the answer is over, unless its client left first
+			// (issue #1621).
+			return whenOpened(ctx, resp, func() { s.accountState.served(token.AccountID) }), nil
 		})
 }
 

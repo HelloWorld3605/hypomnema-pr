@@ -4726,13 +4726,19 @@ capabilities do not exist yet.
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
     Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
     wait, or the `Retry-After` it names, never the window's reset that every answer carries.
-  - A call of the in-process `Complete` that its caller ends, by its own deadline or cancel, is no failure of the
-    account (issue #1620): when the read of the answer fails because the caller's context ended, the account rests
-    neither whole nor for the model, its failures in a row are neither cleared nor counted, no other account or target
-    is tried, and the call returns the context's error, recorded `client_gone` with no provider error. A failure or an
-    end the provider sent before still counts and rests as above, and so do the gateway's own limits. The HTTP routes
-    keep their behavior: a Codex answer whose client leaves after the headers and before any text, streamed or not,
-    still rests the account (CLIProxyAPI `isConnectionLifecycleError`, Bifrost `newBifrostCtxDoneError`).
+  - A call that its caller ends is no failure of the account: a call of the in-process `Complete` ended by its own
+    deadline or cancel (issue #1620), and a request on an HTTP route (`/v1/chat/completions`, `/v1/messages`,
+    `/v1/responses`) whose client leaves (issue #1621). When the read of the answer fails because the caller's context
+    ended, the account rests neither whole nor for the model, no other account or target is tried, and the call ends
+    with the context's error, recorded `client_gone` with no provider error. An account's failures in a row are
+    cleared once its answer is over, not at its 200: for a stream, once the provider ended or failed it, or it ended
+    while the client was still there. So a caller that leaves first neither clears nor counts them. A failure or an
+    end the provider sent before still counts and rests as above, and so do the gateway's own limits (CLIProxyAPI
+    `isConnectionLifecycleError` and its stream's success only while the context lives, Bifrost
+    `newBifrostCtxDoneError`). A known limit: a provider read error at the same instant as the caller leaving is
+    taken for the caller's (issue #1623). An answer that a route passes on whole, as the provider sent it and not as a stream (an
+    OpenAI-compatible or OpenCode Go chat answer, a Claude or OpenCode Go Messages answer) keeps its record, `ok`,
+    when its client leaves while it is read.
   - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
     under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
     not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
