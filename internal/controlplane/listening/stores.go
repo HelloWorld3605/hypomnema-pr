@@ -267,6 +267,11 @@ var (
 // _page, appstore.py:119-140).
 var errNoSpelling = errors.New("no feed at this spelling")
 
+// errNotAFeed marks a form whose 200 is not the reviews feed (XHTML, say): that form's broken answer, so the next form
+// and spelling are still asked, as obsei asks them after a form without reviews (appstore._page, appstore.py:126-140),
+// and the page is broken only when none of them holds reviews (issue #1390, #1530).
+var errNotAFeed = errors.New("not the reviews feed")
+
 // appStoreFeed reads one spelling of the feed in one form, XML or JSON, and gives its entries.
 func appStoreFeed(ctx context.Context, client *http.Client, r Request, host, address, form string) (
 	[]appStoreEntry, error,
@@ -317,7 +322,8 @@ func appStoreFeed(ctx context.Context, client *http.Client, r Request, host, add
 
 	entries, err := appStoreXML(a.body)
 	if err != nil {
-		return nil, Fail(CodeBroken, "the answer is not the App Store's reviews feed: %s", err.Error())
+		return nil, errors.Join(errNotAFeed,
+			Fail(CodeBroken, "the answer is not the App Store's reviews feed: %s", err.Error()))
 	}
 
 	return entries, nil
@@ -446,7 +452,10 @@ func appStoreBackend(e Endpoints, client *http.Client) Backend {
 					}
 				}
 
-				var entries []appStoreEntry
+				var (
+					entries []appStoreEntry
+					broken  *SourceError
+				)
 
 			spelling:
 				for _, spelled := range spellings {
@@ -454,6 +463,14 @@ func appStoreBackend(e Endpoints, client *http.Client) Backend {
 						got, err := appStoreFeed(ctx, client, r, host,
 							fmt.Sprintf("%s/%s/rss/customerreviews/%s/%s", e.ITunesURL, storeCountry, spelled, form), form)
 						if errors.Is(err, errNoSpelling) {
+							continue
+						}
+
+						if errors.Is(err, errNotAFeed) {
+							if broken == nil {
+								broken = AsFailure(err)
+							}
+
 							continue
 						}
 
@@ -465,6 +482,15 @@ func appStoreBackend(e Endpoints, client *http.Client) Backend {
 							break spelling
 						}
 					}
+				}
+
+				// A page no form of which is the feed fails the read, beside the reviews earlier pages gave (Result.Failed).
+				if len(entries) == 0 && broken != nil {
+					if len(items) == 0 {
+						return Result{}, broken
+					}
+
+					return Result{Items: items, Detail: "app " + app, Failed: broken}, nil
 				}
 
 				if len(entries) == 0 {
