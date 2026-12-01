@@ -528,6 +528,31 @@ type asking struct {
 	questions map[string]orchestration.Question
 	// changed wakes the Channels as a commit does.
 	changed func()
+	// writing, when set, is called before a person's message is written into a chat, and an error it returns is
+	// the write's: the store fails, or the control plane stops before the write.
+	writing func(ctx context.Context) error
+}
+
+// beforeWrite sets what is called before a person's message is written into a chat; nil writes it at once.
+func (a *asking) beforeWrite(f func(ctx context.Context) error) {
+	a.mu.Lock()
+	a.writing = f
+	a.mu.Unlock()
+}
+
+func (a *asking) SendOwnerMessage(ctx context.Context, chatID string, m orchestration.NewChatMessage, busy bool,
+) (*orchestration.ChatMessage, *orchestration.QueuedMessage, error) {
+	a.mu.Lock()
+	writing := a.writing
+	a.mu.Unlock()
+
+	if writing != nil {
+		if err := writing(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return a.Service.SendOwnerMessage(ctx, chatID, m, busy)
 }
 
 func (a *asking) ask(q orchestration.Question) {
@@ -653,8 +678,11 @@ type world struct {
 	pi       *pi
 	hearing  *hearing
 	channels *channels.Channels
-	// running says the Channels of this start are being run.
+	// running says the Channels of this start are being run, which runAll does until stop ends them: the
+	// control plane stops.
 	running bool
+	runAll  func()
+	stop    context.CancelFunc
 	svc     *larkchannel.Service
 }
 
@@ -729,6 +757,9 @@ func (w *world) start() {
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
 		WithFiles(w.bots).WithHearer(w.hearing)
 	w.running = false
+	ctx, stop := context.WithCancel(w.t.Context())
+	started := w.channels
+	w.runAll, w.stop = func() { _ = started.Run(ctx) }, stop
 	w.svc = larkchannel.NewService(channels.NewService(w.asks, w.vault, w.channels))
 }
 
@@ -775,7 +806,7 @@ func (w *world) run(channel string) {
 	if !w.running {
 		w.running = true
 
-		go func() { _ = w.channels.Run(w.t.Context()) }()
+		go w.runAll()
 	}
 
 	require.Eventually(w.t, func() bool { return w.channels.State(channel).Connected }, eventual, tick)
