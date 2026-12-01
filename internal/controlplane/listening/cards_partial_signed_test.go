@@ -336,7 +336,11 @@ func TestXCardsAfterTheAccountFailed(t *testing.T) {
 }
 
 // Reddit's JSON refused: the web search's threads alone, the archive not read, are partial and refused; one thread
-// the archive filled is a copy that was read, and nothing changes.
+// the archive filled is a copy that was read, and nothing changes. Issue #1611's third Reddit case, a part not read by
+// the archive itself keeping its own code when every item is a card, has no Reddit test: webArcticBackend
+// (sources.go) gives the archive's failure as its error only when no thread is left, and never as Result.Failed beside
+// threads, so Reddit's route cannot reach that case today. The registry's rule for any backend that serves with a
+// Result.Failed is TestAPartialReadKeepsItsOwnCode (cards_partial_test.go; issue #1618).
 func TestRedditCardsAfterItsJSONRefused(t *testing.T) {
 	t.Parallel()
 
