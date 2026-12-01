@@ -545,3 +545,62 @@ func TestADeletionDuringACatchUpIsKept(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.False(t, msgs[0].Revoked, "a message not deleted stays")
 }
+
+// Review round 3 of #1324, P2 (issue #1345): a history reply Telegram made before the account lost a channel, with
+// the channel's full entity, arrives after gotd reported the loss (CHANNEL_PRIVATE, OnChannelInaccessible,
+// telegram/updates/config.go:66-70): the channel stays off the list, the reply's messages kept.
+func TestAHistoryReplyMadeBeforeALossDoesNotListTheChannelAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		fetched string
+		fetch   func(t *testing.T, a *Account, server *fakeTelegram)
+	}{
+		{"backfill", "9", func(t *testing.T, a *Account, server *fakeTelegram) {
+			t.Helper()
+
+			_, err := a.backfill(t.Context(), server, "channel:9", 50)
+			require.NoError(t, err)
+		}},
+		{"gap", "11", func(t *testing.T, a *Account, server *fakeTelegram) {
+			t.Helper()
+
+			require.NoError(t, a.fillGap(t.Context(), server, 10, updates.ChannelGap{ChannelID: 9, AccessHash: 9000,
+				TopMessage: 13, Messages: []tg.MessageClass{message(&tg.PeerChannel{ChannelID: 9}, 13, "x")}}))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			a := testAccount(t)
+			ctx := t.Context()
+			peer := &tg.PeerChannel{ChannelID: 9}
+			server := newFakeTelegram()
+			server.add(peer, ids(1, 12)...)
+			server.chats = []tg.ChatClass{channel(9, "Platform Team")}
+
+			require.NoError(t, a.handler().Handle(ctx, &tg.Updates{
+				Updates: []tg.UpdateClass{&tg.UpdateNewChannelMessage{Message: message(peer, 10, "x")}},
+				Chats:   []tg.ChatClass{channel(9, "Platform Team")},
+			}))
+			require.Len(t, mustChats(t, a), 1)
+
+			jobs := &background{}
+			jobs.start(ctx, server.conn())
+			cfg := a.updatesConfig(jobs, nil)
+			server.beforeHistoryReply = func(attempt int) {
+				if attempt == 1 {
+					cfg.OnChannelInaccessible(9)
+				}
+			}
+
+			tc.fetch(t, a, server)
+			jobs.wg.Wait()
+			jobs.stop()
+
+			assert.Empty(t, mustChats(t, a))
+			assert.Contains(t, keptIDs(t, a, "channel:9"), tc.fetched, "the reply's messages are kept")
+		})
+	}
+}

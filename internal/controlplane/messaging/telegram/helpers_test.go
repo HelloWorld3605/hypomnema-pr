@@ -82,6 +82,9 @@ type fakeTelegram struct {
 	served    int
 	// historyAsked counts the history requests of every chat.
 	historyAsked int
+	// beforeHistoryReply, when set, runs once a history reply is made and before it is returned, with the attempt's
+	// count: what happens on Telegram's side while the reply is on its way.
+	beforeHistoryReply func(attempt int)
 	// asked are the history requests, by chat; dialogsAsked the dialogs requests.
 	asked        map[string][]tg.MessagesGetHistoryRequest
 	dialogsAsked []tg.MessagesGetDialogsRequest
@@ -152,7 +155,17 @@ func (f *fakeTelegram) MessagesGetHistory(_ context.Context, req *tg.MessagesGet
 		}
 	}
 
-	return &tg.MessagesMessagesSlice{Messages: page, Count: len(all), Users: f.users, Chats: f.chats}, nil
+	res := &tg.MessagesMessagesSlice{Messages: page, Count: len(all), Users: f.users, Chats: f.chats}
+
+	if hook := f.beforeHistoryReply; hook != nil {
+		attempt := f.historyAsked
+
+		f.mu.Unlock()
+		hook(attempt)
+		f.mu.Lock()
+	}
+
+	return res, nil
 }
 
 func (f *fakeTelegram) MessagesGetDialogs(_ context.Context, req *tg.MessagesGetDialogsRequest,
