@@ -91,12 +91,19 @@ function sameKey(a: ArrayBuffer | null, b: Uint8Array) {
 // handles no fetch, so it changes nothing of how the app loads. When the owner clicks a push for a part of the page
 // this window shows, the worker asks it to show that part: show goes there in the open page, so nothing typed in it
 // is lost, and the page says so through the port it is given, as OpenClaw's pages hear its worker
-// (ui/src/build-info.ts; issue #1377).
+// (ui/src/build-info.ts; issue #1377). The worker asks it which page it is on the same way (issue #1393).
 export function registerServiceWorker(show: (url: string) => void, env: PushEnv = browserEnv()) {
   if (!("serviceWorker" in env.navigator)) return
 
   env.navigator.serviceWorker.addEventListener("message", (event: MessageEvent) => {
     const asked = event.data as { type?: unknown; url?: unknown } | null
+    // The worker asks which page this window is on, which its WindowClient.url may not say after the app went
+    // there itself (issue #1393).
+    if (asked?.type === "where") {
+      const { pathname, search, hash } = env.window.location
+      event.ports[0]?.postMessage(pathname + search + hash)
+      return
+    }
     if (asked?.type !== "show" || typeof asked.url !== "string") return
 
     event.ports[0]?.postMessage(true)
