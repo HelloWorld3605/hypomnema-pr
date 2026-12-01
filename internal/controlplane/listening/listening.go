@@ -409,18 +409,26 @@ func (s *Service) Search(ctx context.Context, plan Plan, c Caller) (Answer, erro
 	wg.Wait()
 
 	// What backends read after every stream's first pass (Result.Then), in the sources' and subqueries' order, then
-	// each source's coverage. A source switched off while the search ran is answered off as it is.
+	// each source's coverage. A source switched off while the search ran, or before or during a Then read, is answered
+	// off as it is.
 	for i := range runs {
 		if runs[i].coverage.State == StateOff {
 			continue
 		}
 
 		for j := range runs[i].streams {
-			s.runThen(ctx, &runs[i].streams[j])
+			if s.runThen(ctx, &runs[i].streams[j]); runs[i].streams[j].off {
+				runs[i] = sourceRun{coverage: Coverage{Source: runs[i].coverage.Source, State: StateOff, Streams: []Stream{}}}
+
+				break
+			}
+
 			runs[i].coverage.Streams[j] = runs[i].streams[j].report
 		}
 
-		runs[i].coverage = runs[i].coverage.settle()
+		if runs[i].coverage.State != StateOff {
+			runs[i].coverage = runs[i].coverage.settle()
+		}
 	}
 
 	// Each source's reading is kept for the Social listening page, and tells the owner when it broke it.
@@ -494,7 +502,8 @@ func (s *Service) Search(ctx context.Context, plan Plan, c Caller) (Answer, erro
 
 // offMeanwhile answers off, with none of its items, a source the owner switched off while the semantic pass ran, as
 // one switched off during its last search request is (registry.go): the switch is read again once the pass's last
-// call answered, as after each request (issue #1350). The reading its search kept before stands: it was read on.
+// call answered, as after each request (issue #1350). The reading its search kept before stands: it was read on. A
+// post a source left on also found stays, as that source's (withoutOff).
 func (s *Service) offMeanwhile(ctx context.Context, a *Answer, topic string) {
 	off := map[string]bool{}
 
@@ -511,9 +520,8 @@ func (s *Service) offMeanwhile(ctx context.Context, a *Answer, topic string) {
 		return
 	}
 
-	theirs := func(it Item) bool { return off[it.Source] }
-	a.Items = slices.DeleteFunc(a.Items, theirs)
-	a.Unverified = slices.DeleteFunc(a.Unverified, theirs)
+	a.Items = withoutOff(a.Items, off)
+	a.Unverified = withoutOff(a.Unverified, off)
 
 	clusters, notes := regroup(a.Clusters, a.Items, topic)
 	a.Clusters = clusters
@@ -521,6 +529,43 @@ func (s *Service) offMeanwhile(ctx context.Context, a *Answer, topic string) {
 	for _, n := range notes {
 		a.Pass.Clusters.Detail = joinReason(a.Pass.Clusters.Detail, n)
 	}
+}
+
+// withoutOff is items without what the switched-off sources alone found. Dedupe folded each address's copies into
+// the first and noted the others' sources in SeenIn, so an item a source left on also found stays, as that source's:
+// the first on source of its SeenIn takes the place of a switched-off Source, and no switched-off source stays in
+// SeenIn (issue #1530).
+func withoutOff(items []Item, off map[string]bool) []Item {
+	out := items[:0]
+
+	for _, it := range items {
+		var on []string
+
+		for _, src := range it.SeenIn {
+			if !off[src] {
+				on = append(on, src)
+			}
+		}
+
+		if off[it.Source] {
+			if len(on) == 0 {
+				continue
+			}
+
+			it.Source, on = on[0], on[1:]
+		}
+
+		if len(on) == 0 {
+			on = nil
+		}
+
+		it.SeenIn = on
+		out = append(out, it)
+	}
+
+	clear(items[len(out):])
+
+	return out
 }
 
 // searchContext is the context a search's backends run in. The web searches it makes wait for their route's turn, one

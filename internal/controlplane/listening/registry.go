@@ -495,7 +495,21 @@ func (s *Service) runThen(ctx context.Context, st *stream) {
 		return
 	}
 
+	// A Then read is a read: the switch is read again before it starts and once it answered, as around each search
+	// request (runStream), so a source switched off meanwhile answers nothing (issue #1530).
+	if s.switchedOff(ctx, st.source) {
+		st.off = true
+
+		return
+	}
+
 	res := st.then(ctx)
+
+	if s.switchedOff(ctx, st.source) {
+		st.off = true
+
+		return
+	}
 
 	st.unverified = append(st.unverified,
 		s.stampUnverified(res.Unverified, st.source, st.thenBackend, st.subquery.Label, st.req)...)
