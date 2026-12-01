@@ -199,7 +199,8 @@ func TestWithoutAnAppTokenTheWorkersGhFailsClosed(t *testing.T) {
 
 // Scenario (issue #1262, review round 1): the App does not cover the pull request's repository, so the worker's
 // `hypomnema ci wait` waits with gh, polling once a minute (--interval 60). Its --timeout still bounds the wait: a
-// gh that does not answer is stopped, and the command says the checks are pending (exit 8).
+// gh that does not answer is stopped, and the command says the checks are pending (exit 8). The command takes
+// --interval as gh pr checks --watch does (issue #1456).
 func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -221,7 +222,7 @@ func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 
 	start := time.Now()
 	cmd := exec.CommandContext(t.Context(), "sh", "-c",
-		"hypomnema ci wait https://github.com/kl3inIT/hypomnema/pull/1 --timeout 1s")
+		"hypomnema ci wait https://github.com/kl3inIT/hypomnema/pull/1 --timeout 1s --interval 60")
 	cmd.Env = env
 
 	out, err := cmd.CombinedOutput()

@@ -561,7 +561,8 @@ func TestANewHeadResetsTheCIWaitedFor(t *testing.T) {
 
 // Scenario (issue #1262, review round 1): the App does not cover the pull request's repository, so `hypomnema ci
 // wait` waits with gh, polling once a minute (--interval 60, GitHub's shared limit). Its --timeout still bounds
-// the wait: a gh that does not answer is stopped, and the command says the checks are pending (exit 8).
+// the wait: a gh that does not answer is stopped, and the command says the checks are pending (exit 8). The command
+// takes --interval as gh pr checks --watch does (issue #1456).
 func TestTheGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	w := newAppWorld(t)
 
@@ -575,7 +576,7 @@ func TestTheGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	start := time.Now()
 
 	err := clientcli.Command(t.Context(), home,
-		[]string{"ci", "wait", "https://github.com/kl3inIT/hypomnema/pull/1262", "--timeout", "1s"},
+		[]string{"ci", "wait", "https://github.com/kl3inIT/hypomnema/pull/1262", "--timeout", "1s", "--interval", "60"},
 		strings.NewReader(""), io.Discard)
 
 	var exit *agenttool.ExitError
