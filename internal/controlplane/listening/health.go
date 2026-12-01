@@ -408,17 +408,22 @@ func (s *Service) States(ctx context.Context) ([]SourceState, error) {
 }
 
 // groupOf is a source's group from its last reading, with that reading's code when it did not pass, and whether it
-// regressed: it fails and the reading right before it passed (Agent-Reach regressed(), manage.py:211-216).
+// regressed: it fails and the reading right before it passed (Agent-Reach regressed(), manage.py:211-216). A source
+// not read for a day is unverified, still with its last reading's code, so the card can tell an error from a reading
+// read in part from one before a pass (listening-state.ts failureShown; issue #1530).
 func groupOf(on bool, src store.ListeningSource, now time.Time) (string, Code, bool) {
 	if !on {
 		return GroupCouldBeOn, "", false
 	}
 
-	if !src.LastReadAt.Valid || now.Sub(at(src.LastReadAt)) >= Fresh {
-		return GroupUnverified, "", false
+	code := Code(src.LastCode)
+	if src.LastResult == resultPassed {
+		code = ""
 	}
 
-	code := Code(src.LastCode)
+	if !src.LastReadAt.Valid || now.Sub(at(src.LastReadAt)) >= Fresh {
+		return GroupUnverified, code, false
+	}
 
 	switch src.LastResult {
 	case resultPassed:
