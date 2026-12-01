@@ -71,6 +71,8 @@ func fakeClaude(mode string) int {
 	in.Buffer(make([]byte, 64<<10), 4<<20)
 
 	exit := 0
+	// resulted says the turn's real result was written, so a notice mode can say whether stdin closed before it.
+	resulted := false
 
 	for in.Scan() {
 		var msg struct {
@@ -114,6 +116,12 @@ func fakeClaude(mode string) int {
 
 			if mode == "die" {
 				return 3
+			}
+
+			if strings.HasPrefix(mode, "notice") {
+				if emitNotice(out, mode) {
+					continue
+				}
 			}
 
 			emit(out, map[string]any{
@@ -187,6 +195,7 @@ func fakeClaude(mode string) int {
 				})
 			}
 
+			resulted = true
 			emit(out, map[string]any{"type": "result", "subtype": "success", "is_error": false,
 				"result": "did it; https://github.com/kl3inIT/second-bite/pull/7",
 				"usage":  map[string]any{"input_tokens": 1200, "output_tokens": 300, "cache_read_input_tokens": 9000}})
@@ -199,11 +208,46 @@ func fakeClaude(mode string) int {
 		}
 	}
 
-	if mode == "stuck-after-eof" {
+	if strings.HasPrefix(mode, "notice") {
+		closed := "before the result"
+		if resulted {
+			closed = "after the result"
+		}
+		_ = os.WriteFile("eof.txt", []byte(closed), 0o600)
+	}
+	if mode == "stuck-after-eof" || mode == "notice-idle-stuck" {
 		_ = os.WriteFile("input-closed.txt", []byte("yes"), 0o600)
 		time.Sleep(time.Minute)
 	}
 	return exit
+}
+
+// emitNotice writes the result Claude Code gives a stale task notification when it resumes a session (issue #1604),
+// or, for the modes named after one field, that result with the field changed. It says whether the turn stops there:
+// every mode but "notice" waits for stdin to close, so a result that closes it is seen without racing a request.
+func emitNotice(out *json.Encoder, mode string) bool {
+	notice := map[string]any{"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "result": "",
+		"stop_reason": nil, "origin": map[string]any{"kind": "task-notification"}}
+	switch mode {
+	case "notice-error":
+		notice["subtype"], notice["is_error"] = "error_during_execution", true
+	case "notice-text":
+		notice["result"] = "notified"
+	case "notice-turns":
+		notice["num_turns"] = 1
+	case "notice-unnumbered":
+		delete(notice, "num_turns")
+	case "notice-human":
+		notice["origin"] = map[string]any{"kind": "human"}
+	}
+	emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "running"})
+	emit(out, notice)
+	if mode == "notice-idle" || mode == "notice-idle-stuck" {
+		// No real turn follows: the CLI goes idle and waits for input.
+		emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
+	}
+
+	return mode != "notice"
 }
 
 func emitInterimResult(out *json.Encoder, mode string) {
@@ -667,6 +711,75 @@ func TestRecoversOnlyAnExplicitFinishWithAClosedPermissionStream(t *testing.T) {
 			assert.Equal(t, test.class, r.finished[0].Class)
 			assert.Equal(t, test.summary, r.finished[0].Summary)
 			assert.Equal(t, test.evidence, r.finished[0].Evidence)
+		})
+	}
+}
+
+// Scenario: a resumed session first answers a stale task notification with an empty result (issue #1604). That
+// result ends no turn: stdin stays open, so the prompt's permission is answered and the worker's finish is accepted.
+func TestEmptyTaskNotificationResultKeepsInputOpen(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "notice")
+	r := newReporter("dsp_1")
+	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	r.wait(t)
+
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class)
+	assert.Equal(t, "added the button", r.finished[0].Summary)
+	assert.Equal(t, "after the result", g.file("eof.txt"), "stdin closed only after the real result")
+}
+
+// Scenario: a notification result that failed, said something, ran a model turn, or came from elsewhere is a result
+// as before: it closes stdin. The fake waits for that close; a result taken for an empty notification's would leave
+// the worker open.
+func TestOtherNotificationResultsCloseInput(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"notice-error", "notice-text", "notice-turns", "notice-unnumbered", "notice-human"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t, mode)
+			r := newReporter("dsp_1")
+			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+			r.wait(t)
+
+			require.Len(t, r.finished, 1)
+			assert.Equal(t, "worker_error", r.finished[0].Class)
+			assert.Equal(t, "before the result", g.file("eof.txt"))
+		})
+	}
+}
+
+// Scenario: no real result follows the empty notification result, and Claude Code goes idle. Its idle closes stdin
+// after the settle wait, as the Claude Agent SDK ends a run at "idle" after a result (query.py _on_session_state),
+// and the turn ends as the empty result ended it before: without finish. A CLI that ignores the close is killed
+// after the close grace.
+func TestEmptyNotificationResultThenIdleEndsTheTurn(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct{ mode, summary string }{
+		{mode: "notice-idle", summary: "stopped without finish:"},
+		{mode: "notice-idle-stuck", summary: "Claude Code did not exit after its input was closed"},
+	} {
+		t.Run(test.mode, func(t *testing.T) {
+			t.Parallel()
+			g := newRig(t, test.mode)
+			g.rt.closeGrace = 500 * time.Millisecond
+			r := newReporter("dsp_1")
+			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+			t.Cleanup(func() { g.sup.Release(r.ID()) })
+			select {
+			case <-r.done:
+			case <-time.After(6 * time.Second):
+				t.Fatal("the worker stayed open after the empty notification result and idle")
+			}
+
+			require.Len(t, r.finished, 1)
+			assert.Equal(t, "worker_error", r.finished[0].Class)
+			assert.Equal(t, test.summary, r.finished[0].Summary)
+			assert.Equal(t, "before the result", g.file("eof.txt"))
 		})
 	}
 }
