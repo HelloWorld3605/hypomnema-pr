@@ -4707,7 +4707,10 @@ capabilities do not exist yet.
     whose list cannot be read is never picked for a model (issue #814).
     When none serves, the client gets the last refusal; a Codex 402 keeps its status, type and code but says the
     gateway's own words, never the backend's body, which may echo a secret (issue #1485; sub2api's message for an
-    upstream 402, `openai_gateway_upstream_errors.go:792-795`); when none could even be tried, a 429 with `Retry-After` to
+    upstream 402, `openai_gateway_upstream_errors.go:792-795`), on the Chat Completions and Messages routes and a
+    Chat Completions stream's refusal; the next account or target, the usage row and a policy refusal, whose words
+    the client still gets, are read from the backend's body (`hideCodex402`, `forClient`). A 402 frame inside a
+    `/v1/responses` stream answered 200 is passed on as sent; when none could even be tried, a 429 with `Retry-After` to
     the time the first is free (CLIProxyAPI). For Codex accounts, when the first is free in more than a minute
     (OpenClaw's `maxRetryDelayMs`, past which a 429 fails over), that 429 has the backend's own shape for a used-up
     plan, `{"error":{"type":"usage_limit_reached","code":"account_unavailable","resets_at":<unix>}}` (issue #756):
