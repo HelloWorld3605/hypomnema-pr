@@ -679,9 +679,11 @@ func unixOf(raw json.RawMessage) (time.Time, bool) {
 	return time.Unix(int64(n), 0).UTC(), true
 }
 
-// countOf is a count given as a number or as a string of digits (statsV2 gives strings, video.py:240).
+// countOf is a count given as a number or as a string of digits (statsV2 gives strings, video.py:240). A JSON null
+// is no count: json.Unmarshal leaves a number untouched on null (encoding/json Unmarshal), which would read as 0
+// (issue #1366).
 func countOf(raw json.RawMessage) (float64, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || string(raw) == "null" {
 		return 0, false
 	}
 

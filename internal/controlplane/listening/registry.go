@@ -289,6 +289,22 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 		attempt := Attempt{Backend: b.Name, Detail: res.Detail, Provider: res.provider, WindowBasis: res.windowBasis}
 		if err != nil {
 			f := AsFailure(err)
+
+			// The search itself was stopped: the backend did not fail on its own, so nothing rests on it, and no
+			// further backend is asked with a context already done, as the web search chain neither rests a route
+			// nor asks the next once its caller's context ends (websearch.go search; issue #1366).
+			if ctx.Err() != nil {
+				if !f.resting {
+					f = &SourceError{
+						Code: CodeTimeout, Detail: "the search was stopped before this source answered", transient: true,
+					}
+				}
+
+				skip(f)
+
+				break
+			}
+
 			if f.resting {
 				skip(f)
 
@@ -297,10 +313,6 @@ func (s *Service) runStream(ctx context.Context, p Platform, pin string, sq Subq
 				}
 
 				continue
-			}
-
-			if ctx.Err() != nil {
-				f = Fail(CodeTimeout, "the search was stopped before this source answered")
 			}
 
 			// A path's failure rests that path only (Request.Rest): the archive's 429 leaves web_arctic's web
