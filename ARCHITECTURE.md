@@ -7880,7 +7880,9 @@ Node (`internal/node`):
   until it is freed (the kernel's `cgroup-v2.rst`, "Memory Ownership"): the ceiling covers what an adopted worker uses
   after it. With the worker, a holder process (`sleep infinity`, kept in the run directory's `scope-holder.json` with
   its start time) is put in the scope, so the scope and its `memory.events` outlive the worker until the Supervisor
-  has read its end, then it is stopped. A process whose cgroup cannot be read counts as not moved, and only a
+  has read its end, then it is stopped. The holder waits on a pipe for the daemon's word that it is recorded before
+  it becomes that sleep, so a daemon that dies before recording it leaves no holder behind (issue #1465; runc's
+  init waits for its parent's `procRun` the same way, `libcontainer/init_linux.go` `syncParentReady`). A process whose cgroup cannot be read counts as not moved, and only a
   listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
   written, fails the adoption: it is logged (`node.memory_scope_failed`), and the worker is stopped and fails
   (`worker_error`, "the worker could not be moved into hypomnema-workers.slice: …") rather than run outside the
