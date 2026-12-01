@@ -14,7 +14,9 @@ import (
 
 // reviewHeldOnTheDefaultChainsLastEntry is a review of a Claude author whose first Dispatch went to the last entry of
 // the default chain: Codex and DeepSeek rest, the author's own vendor is left out of its chain.
-func reviewHeldOnTheDefaultChainsLastEntry(t *testing.T, w *world, codexUntil, goUntil time.Time) (Task, Dispatch, NodeCall) {
+func reviewHeldOnTheDefaultChainsLastEntry(
+	t *testing.T, w *world, codexUntil, goUntil time.Time,
+) (Task, Dispatch, NodeCall) {
 	t.Helper()
 	author := w.tasks(NewTask{Ref: "author", Runtime: "claude", Model: "claude-subscription/claude-opus-5-5",
 		Spec: "work"})[0]
