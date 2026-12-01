@@ -18,7 +18,10 @@ import (
 // runs: such a child holds a copy of the node's own descriptors, which name the folder the node is checking, and
 // made a free Conversation look in use (issue #1528). Go forks holding the lock for writing and, with vfork, lets
 // it go only once the child has exec'd (syscall/exec_unix.go, forkExec; exec_linux.go, CLONE_VFORK); a child is
-// then judged by what it runs, its own working directory and the descriptors exec left it.
+// then judged by what it runs, its own working directory and the descriptors exec left it. That holds only while
+// no start sets CLONE_NEWUSER in Cloneflags or Unshareflags: Go then forks without vfork (exec_linux.go:308) and
+// lets the lock go when StartProcess returns, before the child's exec. The node sets neither today; a start that
+// does must find another way to keep such a child out of the scan (issue #1555).
 //
 // An agent CLI's old version is judged the same way (issue #919), and by the file a process runs.
 func ProcessesUsing(dir string) (inUse, known bool) {

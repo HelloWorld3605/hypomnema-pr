@@ -7824,7 +7824,11 @@ Node (`internal/node`):
   or has its working directory or an open file there (Linux `/proc`; elsewhere it is kept); both are checked again
   right before the removal; the first `/proc` scan is one for all the pass's Conversations (issue #1517). The
   `/proc` scan holds Go's `syscall.ForkLock`, so no child the node is starting is
-  between its fork and its exec, when it would hold a copy of the node's own open folders (issue #1528). The rest
+  between its fork and its exec, when it would hold a copy of the node's own open folders (issue #1528). This holds
+  while no start the node makes uses `CLONE_NEWUSER`, which none does: with it Go forks without vfork and lets the
+  lock go before the child's exec (`syscall/exec_linux.go:308`; issue #1555). Each scan, 25 to 80 ms measured,
+  delays the node's process starts by as long; a pass takes one for all its Conversations and one more for each
+  folder it removes, an accepted cost (issue #1555). The rest
   of a Conversation, its CLI's sessions and databases, stays (issue #1472).
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
   `conversation-temp`, `go-cache`), what it removed (count and bytes), what it kept and why (`in-use`,
