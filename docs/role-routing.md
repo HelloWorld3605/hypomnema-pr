@@ -23,9 +23,22 @@ each Dispatch keeps the chain it ran with, so `roles metrics` counts every attem
 
 The reviewer's chain must name at least two vendors and none of unknown vendor (`profilestore.ModelVendor`, by the
 model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `glm-`, Tencent `hy3`, `hy4`, `hy4-...`).
-`opencode-go/hy4-flash-free` is the reviewer's last entry, so a used-up Codex and DeepSeek do not block a review
-(owner, 2026-11-30, issue #1437). In the first trial round (#1425) Hy4 found none of the 8 known blockers, so it
-runs only when the entries before it cannot; if it is not free or not served any more, the entry stays unavailable.
+`opencode-go/hy4-flash-free` was the reviewer's last entry, so a used-up Codex and DeepSeek would not block a review
+(owner, 2026-11-30, issue #1437). In the first trial round (#1425) Hy4 found none of the 8 known blockers. It was
+removed on 2026-12-01: OpenCode Go no longer offers it (see the live mapping below).
+
+## Live mapping on zm (owner, 2026-12-01)
+
+The owner changed the live routing on zm on 2026-12-01 with `roles routing-apply`. It differs from the built-in
+mapping:
+
+- **implementer** `broad` and `narrow`, and **planner** (all kinds): Opus 5.5 only. Codex is removed, with no
+  fallback. If the Claude accounts reach their limit, these Tasks wait.
+- **implementer** `quick` and **explorer**: unchanged (Sonnet 5.5, then DeepSeek V4.1 Flash, then GLM 5.3 Flash).
+- **reviewer**: Codex, then Opus, then DeepSeek. Codex now only reviews.
+- **`opencode-go/hy4-flash-free` is gone**: OpenCode Go no longer offers it.
+
+The built-in mapping in the code is unchanged. `hypomnema roles routing` prints the effective one.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).
