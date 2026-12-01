@@ -29,7 +29,7 @@ func TestCleanupPrintsTheLastRecord(t *testing.T) {
 		At:      time.Date(2026, 11, 30, 5, 0, 0, 0, time.UTC),
 		Removed: []daemon.RemovedClass{{Class: daemon.ClassDispatchTemp, Count: 2, Bytes: 3 << 30}},
 		Kept:    []daemon.ReportItem{{Class: daemon.ClassWorktree, ID: "run_1/tsk_1", Reason: daemon.KeepOpenRun}},
-		Blocked: true, GoCache: &diskguard.CacheAges{UnderHourBytes: 7 << 30},
+		Blocked: true, GoCache: &diskguard.CacheAges{UnderHourBytes: 7 << 30, OverFiveDaysBytes: 1 << 30},
 	}
 	raw, err := json.Marshal(record)
 	require.NoError(t, err)
@@ -43,6 +43,7 @@ func TestCleanupPrintsTheLastRecord(t *testing.T) {
 	assert.Regexp(t, `dispatch-temp\s+2\s+3\.0 GiB`, text)
 	assert.Regexp(t, `worktree\s+run_1/tsk_1\s+open-run`, text)
 	assert.Contains(t, text, "under 1 h 7.0 GiB")
+	assert.Contains(t, text, "over 5 days 1 h 1.0 GiB", "the label of the trim's own cut")
 	assert.Contains(t, text, "takes no new work")
 }
 

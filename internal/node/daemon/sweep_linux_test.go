@@ -170,9 +170,19 @@ func decisions(r CleanupReport) CleanupReport {
 func TestConversationTempGoesOnlyWhenNothingUsesIt(t *testing.T) {
 	t.Parallel()
 	w := newSweepWorld(t)
+	var scans [][]string
+	w.d.cfg.Maintenance.ProcessesUsing = func(dirs []string) (map[string]bool, bool) {
+		scans = append(scans, dirs)
+		return ProcessesUsingAny(dirs)
+	}
 	ctx := diskguard.WithProtection(t.Context())
 	var r CleanupReport
 	w.d.cleanConversationTemps(ctx, &r)
+
+	// Issue #1517, point 5: one scan of the processes for all three, and one again before the free one goes.
+	require.Len(t, scans, 2)
+	assert.ElementsMatch(t, []string{w.freeConv, w.liveConv, w.busyConv}, scans[0])
+	assert.Equal(t, []string{w.freeConv}, scans[1])
 
 	assert.NoDirExists(t, filepath.Join(w.freeConv, "codex", ".tmp"))
 	assert.DirExists(t, filepath.Join(w.liveConv, "codex", ".tmp"), "a live Dispatch's Conversation")
