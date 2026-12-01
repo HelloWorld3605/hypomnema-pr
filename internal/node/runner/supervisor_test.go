@@ -10,12 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/process"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -466,6 +468,30 @@ func socketTestHome(t *testing.T) string {
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
 
 	return home
+}
+
+// shimsUnder lists the running shims over a directory under home, found by their command line,
+// `shim --dir <home>/run/<id>`, which outlives the run directory.
+func shimsUnder(home string) ([]int, error) {
+	procs, err := process.Processes()
+	if err != nil {
+		return nil, err
+	}
+
+	var pids []int
+	for _, p := range procs {
+		args, err := p.CmdlineSlice()
+		if err != nil || len(args) != 4 || args[1] != "shim" || args[2] != "--dir" ||
+			!strings.HasPrefix(args[3], home+string(filepath.Separator)) {
+			continue
+		}
+		if status, err := p.Status(); err == nil && slices.Contains(status, process.Zombie) {
+			continue
+		}
+		pids = append(pids, int(p.Pid))
+	}
+
+	return pids, nil
 }
 
 func newRig(t *testing.T, mode string) *rig {
