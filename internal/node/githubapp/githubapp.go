@@ -64,7 +64,7 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 	}
 
 	for name, body := range scripts {
-		if err := WriteExecutable(filepath.Join(bin, name), body); err != nil {
+		if err := platform.WriteExecutable(filepath.Join(bin, name), body); err != nil {
 			return nil, fmt.Errorf("writing the GitHub App's %s: %w", name, err)
 		}
 	}
@@ -86,11 +86,6 @@ func Prepare(dir, exe, apiURL, key, path string) ([]string, error) {
 		"GIT_CONFIG_KEY_1=credential.https://" + githost.GitHubHost + ".helper", "GIT_CONFIG_VALUE_1=" + helper,
 		agenttool.EnvURL + "=" + apiURL, agenttool.EnvKey + "=" + key,
 	}, nil
-}
-
-// WriteExecutable writes a helper script before the node runs it alongside other Dispatches.
-func WriteExecutable(path, body string) error {
-	return platform.WriteExecutable(path, body)
 }
 
 // quote quotes s for a POSIX shell.
