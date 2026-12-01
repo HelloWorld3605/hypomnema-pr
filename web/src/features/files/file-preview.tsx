@@ -1,13 +1,13 @@
-import { code } from "@streamdown/code"
 import { Streamdown } from "streamdown"
 import "streamdown/styles.css"
 
 import { InlineSvg } from "@/features/preview/image-view"
+import { codePlugin } from "@/lib/code-plugin"
 
 import { useObjectURL } from "@/hooks/use-object-url"
 import { imageType, inFolder, useImage, useSvgText } from "./files-state"
 
-const plugins = { code }
+const plugins = { code: codePlugin }
 const controls = { table: true, code: { copy: true, download: false } } as const
 
 // FilePreview shows a Markdown file of a chat's folder as it reads (issue #297), with the renderer of the chat

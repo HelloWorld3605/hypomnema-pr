@@ -30,7 +30,10 @@ describe("code plugin", () => {
     for (const { scope, foreground, background } of rules(readableLightTheme)) {
       for (const surface of background ? [background] : lightSurfaces) {
         expect
-          .soft(contrast(foreground, surface), `${JSON.stringify(scope)} ${foreground} on ${surface}`)
+          .soft(
+            contrast(foreground, surface),
+            `${JSON.stringify(scope)} ${foreground} on ${surface}`,
+          )
           .toBeGreaterThanOrEqual(4.5)
       }
     }

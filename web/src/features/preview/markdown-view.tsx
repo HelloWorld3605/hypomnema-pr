@@ -1,10 +1,11 @@
-import { code } from "@streamdown/code"
 import { Streamdown } from "streamdown"
 import "streamdown/styles.css"
 
+import { codePlugin } from "@/lib/code-plugin"
+
 import { CutNote } from "./preview-surface"
 
-const plugins = { code }
+const plugins = { code: codePlugin }
 const controls = { table: true, code: { copy: true, download: false } } as const
 
 // MarkdownView is a Markdown file read as the document it is: headings, paragraphs and tables. Copied from

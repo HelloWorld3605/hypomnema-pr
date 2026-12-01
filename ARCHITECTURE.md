@@ -8391,8 +8391,10 @@ Node (`internal/node`):
     0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
     failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
     Docked Run strips and the status text on wake-ups and answered approvals retain a plain surface over the image.
-    Dark Markdown code uses Shiki's `github-dark-default` palette for readable comments with or without an
-    image (issue #1466).
+    Markdown code, in the chat and in a file's or an artifact's preview, is coloured by one Shiki plugin
+    (`web/src/lib/code-plugin.ts`): dark uses `github-dark-default` for readable comments with or without an
+    image (issue #1466); light uses `github-light` with each syntax colour darkened to 4.5:1 on the darkest light
+    code surface, as t3code darkens its light syntax theme (issue #1474).
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
