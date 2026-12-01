@@ -7468,6 +7468,12 @@ Node (`internal/node`):
       Within a held continuation, the shim stops the worker and records its exit if Claude stays
       alive for 30 s after stdin closes. There is no elapsed-time cutoff while work remains pending; the control
       plane's 4-hour mark only warns (issue #867).
+    - a resumed session can first answer a stale task notification with an empty `result` (`success`, `origin.kind`
+      `task-notification`, `num_turns` 0, `result` ""), before the prompt's turn. That result ends no turn: it does not
+      close stdin, so the turn's permission prompts still get answers, as OpenClaw and t3code drop it. If Claude then
+      reports `idle` with no real result, the node closes stdin after 2 s and kills Claude if it stays alive 30 s
+      after, as the Claude Agent SDK ends a run at `idle` after a result; the turn ends without `finish`, as before
+      (issue #1604).
     - if Claude's journal matches an explicit `finish` call to a closed-stdio permission error, the node validates
       the same tool arguments and records a fallback in the bridge. A normal finish takes precedence. The node
       sends the chosen report through the same durable outbox; prose or a PR alone is not a final report.
