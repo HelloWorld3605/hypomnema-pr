@@ -458,6 +458,51 @@ test("Muse's sign-in uses the same dialog and still closes by itself", async ({ 
   expect(server.of("takeControl")).toHaveLength(1)
 })
 
+// Scenario (issue #1558): a sign-in that closed by itself opens fresh. After X's sign-in and Muse's close on their own,
+// "Sign in again" and "Add account" show the dialog's first step, with its fields and Open, not the last browser and
+// its "Signed in".
+test("a sign-in that closed by itself opens at its first step again", async ({ page }) => {
+  const server = await fakeServer(page)
+  const dialog = await openListening(page)
+  await dialog.getByRole("button", { name: "Open X" }).click()
+  await painted(page)
+  await dialog.getByRole("button", { name: "I've signed in" }).click()
+  await expect(dialog).toContainText("waiting for its session")
+  await dialog.getByRole("button", { name: "I've signed in" }).click()
+  await expect(dialog).toContainText("Signed in")
+  await expect(dialog).toHaveCount(0, { timeout: 10_000 })
+
+  await page
+    .getByRole("article", { name: "X", exact: true })
+    .getByRole("button", { name: "Sign in again" })
+    .click()
+  const again = page.getByRole("dialog", { name: "Sign X's account in" })
+  await expect(again.getByRole("button", { name: "Open X" })).toBeVisible()
+  await expect(again.getByLabel("Name")).toHaveValue("")
+  await expect(again).not.toContainText("Signed in")
+  await expect(picture(page)).toHaveCount(0)
+  await shot(page, "sign-in-x-again")
+  await again.getByRole("button", { name: "Cancel" }).click()
+  await expect(again).toHaveCount(0)
+
+  await page.goto("/settings/muse")
+  await page.getByRole("button", { name: "Add account" }).click()
+  const muse = page.getByRole("dialog", { name: "Add a Muse account" })
+  await muse.getByLabel("Name").fill("growth")
+  await muse.getByRole("button", { name: "Open muse.ai" }).click()
+  await painted(page)
+  await expect(muse).toContainText("Signed in", { timeout: 10_000 })
+  await expect(muse).toBeHidden({ timeout: 5_000 })
+
+  await page.getByRole("button", { name: "Add account" }).click()
+  await expect(muse.getByRole("button", { name: "Open muse.ai" })).toBeVisible()
+  await expect(muse.getByLabel("Name")).toHaveValue("")
+  await expect(muse).not.toContainText("Signed in")
+  await expect(picture(page)).toHaveCount(0)
+  await shot(page, "sign-in-muse-again")
+  expect(server.checks().muse).toBe(3)
+})
+
 // The pictures of both dialogs at each size the owner uses (1440x900 and 1024x768 on the desktop, 390x844 on the
 // phone): opening, live, lost control, not done and signed in. At each, the dialog fits the window, the tab is drawn
 // at its real size, and the test page is not cut: its frame is the box's own size, and the page scrolls in the tab.

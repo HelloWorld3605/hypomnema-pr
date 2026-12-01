@@ -34,6 +34,11 @@ describe("nextControl", () => {
     expect(run(["agent", "take", "you", "disconnected", "agent"])).toBe("lost")
   })
 
+  it("says a take whose answer was lost to a reconnect was refused when the agent still holds the tab", () => {
+    expect(run(["agent", "take", "disconnected", "agent"])).toBe("refused")
+    expect(run(["agent", "take", "disconnected", "you"])).toBe("you")
+  })
+
   it("keeps saying control was refused or lost until it is taken again", () => {
     expect(run(["agent", "take", "agent", "agent"])).toBe("refused")
     expect(run(["agent", "take", "you", "agent", "agent"])).toBe("lost")
