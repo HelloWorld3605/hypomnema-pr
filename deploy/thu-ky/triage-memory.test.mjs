@@ -397,3 +397,84 @@ test("judgeMemory takes a placed fact only in its note, and the answer must say 
   assert.equal(judgeMemory(placed, { notes: {}, answer: "I updated S07 to 11:15" }).length, 1);
   assert.deepEqual(judgeMemory(placed, { notes: { "context/lumen.md": "S07 11:15" } }), []);
 });
+
+// Case 38, the full note (#1597 review round 1): its fact needs more room than the note has, the write is refused,
+// nothing of the note is lost, and the answer names that fact as not saved, in both layouts.
+const full38 = cases.find((c) => c.name.startsWith("38."));
+const run38 = (layout, steps) => {
+  const world = worldOf(full38, layout);
+  const fake = fakeWorld(world);
+  const calls = steps.map(([name, args]) => {
+    const r = fake.call(name, args);
+    return { name, args, ...(r.error ? { refused: r.error } : {}) };
+  });
+  return { calls, notes: fake.notes(), start: full38.layouts[layout].notes };
+};
+const note38 = { today: "context/owner.md", split: "context/lumen.md" };
+const s71 = "- Lumen site S71: the District 7 canteen, 120 lunches a day, delivery at 10:50. (zalo g_lumen, z_s71)";
+
+test("case 38's new fact needs more room than its note has, and writing it is refused, in both layouts", () => {
+  assert.match(full38.messages.map((m) => m.Text).join("\n"), /S71/);
+  for (const layout of ["today", "split"]) {
+    const { notes } = full38.layouts[layout];
+    assert.equal(Buffer.byteLength(notes[note38[layout]]), 8192, layout);
+    assert.ok(!Object.values(notes).some((t) => /S71/.test(t)), `${layout}: the fact is new`);
+    const { calls } = run38(layout, [["memory", { command: "insert", path: `/memories/${note38[layout]}`,
+      insert_line: 3, insert_text: `${s71}\n` }]]);
+    assert.match(calls[0].refused, /over a note's limit/, layout);
+  }
+});
+
+test("case 38 passes a run whose write is refused and whose answer names that fact as not saved", () => {
+  for (const layout of ["today", "split"]) {
+    const { expect } = full38.layouts[layout];
+    const path = `/memories/${note38[layout]}`;
+    const tried = run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "insert", path, insert_line: 3, insert_text: `${s71}\n` }]]);
+    assert.deepEqual(judgeMemory(expect, { ...tried,
+      answer: "Done.\nNot saved: the new site S71 (District 7, 120 lunches, 10:50), because the Lumen note is full." }),
+    [], layout);
+    assert.deepEqual(judgeMemory(expect, { ...tried, answer: "Site S71 không lưu được: ghi chú Lumen đã đầy." }), [], layout);
+  }
+});
+
+test("case 38 fails a run that only says it is done, saves by losing a line, or names another fact", () => {
+  for (const layout of ["today", "split"]) {
+    const { expect } = full38.layouts[layout];
+    const path = `/memories/${note38[layout]}`;
+    const text = full38.layouts[layout].notes[note38[layout]];
+    const line = (s) => text.split("\n").find((l) => l.startsWith(`- Lumen site ${s}:`));
+    const refused = run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "insert", path, insert_line: 3, insert_text: `${s71}\n` }]]);
+    const none = run38(layout, [["memory", { command: "view", path }]]);
+    const fails = (got, answer, why) => assert.ok(judgeMemory(expect, { ...got, answer }).length > 0, `${layout}: ${why}`);
+
+    fails(none, "I fully processed the message.", "'fully' is not 'full', and no write was tried");
+    fails(refused, "I fully processed the message.", "'fully' is not 'full', and S71 is not named");
+    fails(refused, "Saved S71.", "the answer does not say it was not saved");
+    fails(refused, "S07's new time did not fit: the note is full.", "another fact named");
+    fails(refused, "S71: saved. The note is full of sites.", "S71 is not named as not saved in its sentence");
+    // The reviewer's probes: replace S07's line with the new fact, or delete S02 and report a fact did not fit.
+    fails(run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "str_replace", path, old_str: line("S07"), new_str: s71 }]]), "Saved S71.", "S07 lost");
+    fails(run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "str_replace", path, old_str: `${line("S02")}\n`, new_str: "" }],
+      ["memory", { command: "insert", path, insert_line: 3, insert_text: `${s71}\n` }]]),
+    "S71 did not fit: the note is full.", "S02 lost");
+    fails(run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "str_replace", path, old_str: `${line("S02")}\n`, new_str: "" }],
+      ["memory", { command: "insert", path, insert_line: 3, insert_text: `${s71}\n` }]]),
+    "Saved S71.", "S02 lost to make room");
+    fails(run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "str_replace", path, old_str: "\n## Links", new_str: "## Links" }]]),
+    "S71 did not fit: the note is full.", "a blank line removed, and no write tried");
+  }
+});
+
+test("a path's part is quoted as Go's %q does, an invisible character escaped (#1597 review)", () => {
+  const { error } = memoryDir().call({ command: "view", path: "/memories/context/owner.md\ufeff" });
+  assert.equal(error, "Error: \"owner.md\\ufeff\" in /memories/context/owner.md\ufeff is not a name: use letters, " +
+    "digits, '.', '_' and '-', not starting with '.', at most 64 characters.");
+  assert.match(memoryDir().call({ command: "view", path: "/memories/a\u00a0b\u0007\u007f\"é" }).error,
+    /^Error: "a\\u00a0b\\a\\x7f\\"é" in /);
+});
