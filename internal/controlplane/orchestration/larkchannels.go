@@ -65,8 +65,12 @@ func (s *Service) channelChatFor(ctx context.Context, channel, externalChatID, p
 // ResetChannelChat gives a chat at a Channel a new chat with its Channel's
 // Bot: the person's /new, or a group's conversation that was idle too long.
 // The chat it had stays, on the web. ErrNotFound when the chat at the
-// Channel has none yet.
+// Channel has none yet. from, when set, is the Channel's pending message that
+// asked for it, /new, which is marked done in the write that starts the chat
+// over (issue #1171), so it starts it over once; ErrChannelMessageDone when
+// it is not pending.
 func (s *Service) ResetChannelChat(ctx context.Context, channel, externalChatID, title string,
+	from *ChannelMessageRef,
 ) (channelstore.ChannelChat, error) {
 	old, err := s.channels.ChannelChat(ctx, channel, externalChatID)
 	if err != nil {
@@ -84,6 +88,10 @@ func (s *Service) ResetChannelChat(ctx context.Context, channel, externalChatID,
 	}
 
 	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		if err := finishFrom(ctx, q, from); err != nil {
+			return err
+		}
+
 		return channelstore.ResetChannelChatTx(ctx, q, channel, externalChatID, chat.ID, old.Group)
 	}); err != nil {
 		return channelstore.ChannelChat{}, fmt.Errorf("starting Lark chat %s over: %w", externalChatID, err)

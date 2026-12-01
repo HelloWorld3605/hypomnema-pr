@@ -260,6 +260,18 @@ func (s *Service) AckAnswer(ctx context.Context, call NodeCall, questionID strin
 // wins). The coordinator answers only questions addressed to it; the owner
 // answers any. Answering a Gate makes its Task ready.
 func (s *Service) AnswerQuestion(ctx context.Context, id string, by Addressee, a Answer) (Question, error) {
+	return s.AnswerQuestionFrom(ctx, id, by, a, nil)
+}
+
+// AnswerQuestionFrom is AnswerQuestion for an answer that came as a Channel's
+// pending message, the owner's reply to a question's card (issue #1171): the
+// message is marked done in the write that records the answer, so the answer
+// is acted on once, and an answer refused marks nothing. It fails with
+// ErrChannelMessageDone when the message is not pending, as a chat message
+// written From one does.
+func (s *Service) AnswerQuestionFrom(ctx context.Context, id string, by Addressee, a Answer,
+	from *ChannelMessageRef,
+) (Question, error) {
 	if by != AddressCoordinator && by != AddressOwner {
 		return Question{}, fmt.Errorf("%w: an answer comes from the coordinator or the owner", ErrInvalid)
 	}
@@ -270,6 +282,10 @@ func (s *Service) AnswerQuestion(ctx context.Context, id string, by Addressee, a
 	}
 
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
+		if err := finishFrom(ctx, q, from); err != nil {
+			return err
+		}
+
 		row, err := q.GetQuestion(ctx, id)
 		if err != nil {
 			return notFound(err, "question", id)

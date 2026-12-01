@@ -3808,6 +3808,21 @@ flowchart LR
       cannot read (a sticker, a card, a shared chat) and a pi that is not running are answered with a short
       notice; a voice message (Lark `audio`) is heard first and its transcript taken as the message (issue #723,
       see "Incoming voice" under "An agent's tools").
+    - A message, a group's that mentions anyone and a press of the menu are kept before Lark is acknowledged
+      ([#1171](https://github.com/kl3inIT/hypomnema/issues/1171), after OpenClaw's durable receive journal):
+      `channel_messages.payload` holds what Lark sent while the message is pending and is NULL once it is done.
+      It is handled on its own goroutine, one at a time per message id. The write that does what it asked marks it
+      done in the same transaction, so it is done once: putting it in its chat or queue (`NewChatMessage.From`),
+      answering a question's card (`AnswerQuestionFrom`) and `/new` (`ResetChannelChat`'s `from`); `/stop` is
+      marked done before pi is told to stop, so a stop of the control plane between the two loses the `/stop`,
+      which the person sends again. Any other ending marks it done before its notices and marks are
+      sent, so a restart repeats none. A handling
+      that fails is tried again up to eight times, the wait doubling from a second to at most three minutes
+      (OpenClaw's retry policy), and an invalid message is not; then it is done and the person gets the
+      "could not be taken" notice. One the control plane stopped during stays pending, and each Channel handles
+      its pending messages, oldest first, once it is connected. A message pending a day is forgotten with the
+      rest. A voice message handled again after a stop is heard again, and a group's idle start-over may leave an
+      empty chat.
     - A rich-text post, an image, a file and a video (issue #829) are read too, after OpenClaw
       (`extensions/feishu/src/post.ts`, `bot-content.ts`) and Hermes (`plugins/platforms/feishu/adapter.py`): a
       post's title and rows are its text, a mention kept as the placeholder its mentions name, so a post that
@@ -3841,7 +3856,8 @@ flowchart LR
       it mentions the bot (`@all` is not a mention; the bot's `open_id` is read once from
       `GET /open-apis/bot/v3/info`) and its sender passes the Channel's mode: the owner, the people he added, or
       every member of the group, of the organization or not; the organization check is for direct messages
-      only. Anything else, commands included, is dropped without a word and not recorded. A group mentioning the
+      only. Anything else, commands included, is dropped without a word and not written into a chat; only its id
+      is kept, as every message's is. A group mentioning the
       bot before any listing is put on the roster, off. The bot's mention is taken out of the text and another
       person's is written as `@name`.
     - A group has one chat with the Bot, marked `chats.channel_group`, which stays on a chat the group no longer

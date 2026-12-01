@@ -67,8 +67,22 @@ WHERE channel = @channel AND external_chat_id = @external_chat_id;
 DELETE FROM channel_chats WHERE chat_id = @chat_id;
 
 -- name: InsertChannelMessage :execrows
-INSERT INTO channel_messages (message_id, channel, created_at) VALUES (@message_id, @channel, @now)
+-- A message is kept pending, with what the service sent, before any work is done on it (issue #1171).
+INSERT INTO channel_messages (message_id, channel, payload, created_at) VALUES (@message_id, @channel, @payload, @now)
 ON CONFLICT DO NOTHING;
+
+-- name: GetPendingChannelMessage :one
+SELECT payload FROM channel_messages
+WHERE channel = @channel AND message_id = @message_id AND payload IS NOT NULL;
+
+-- name: ListPendingChannelMessages :many
+SELECT message_id FROM channel_messages WHERE channel = @channel AND payload IS NOT NULL
+ORDER BY created_at, message_id;
+
+-- name: FinishChannelMessage :execrows
+-- A pending message is done: what it said is dropped, its id stays so a delivery again is not taken.
+UPDATE channel_messages SET payload = NULL
+WHERE channel = @channel AND message_id = @message_id AND payload IS NOT NULL;
 
 -- name: DeleteChannelMessagesBefore :exec
 DELETE FROM channel_messages WHERE created_at < @before;

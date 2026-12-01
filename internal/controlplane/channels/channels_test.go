@@ -528,6 +528,74 @@ type asking struct {
 	questions map[string]orchestration.Question
 	// changed wakes the Channels as a commit does.
 	changed func()
+	// writing, when set, is called before a person's message is written into a chat, and an error it returns is
+	// the write's: the store fails, or the control plane stops before the write.
+	writing func(ctx context.Context) error
+	// failFinish is how many of the next marks of a Channel's message as done fail: the store fails, or the
+	// control plane stops before the mark.
+	failFinish int
+	// answers counts the answers each question was given.
+	answers map[string]int
+}
+
+// failFinishing has the next n marks of a Channel's message as done fail.
+func (a *asking) failFinishing(n int) {
+	a.mu.Lock()
+	a.failFinish = n
+	a.mu.Unlock()
+}
+
+func (a *asking) FinishChannelMessage(ctx context.Context, channel, messageID string) (bool, error) {
+	a.mu.Lock()
+	fail := a.failFinish > 0
+	if fail {
+		a.failFinish--
+	}
+	a.mu.Unlock()
+
+	if fail {
+		return false, errors.New("database is locked")
+	}
+
+	return a.Store.FinishChannelMessage(ctx, channel, messageID)
+}
+
+// finishFailing is how many of the marks failFinishing set to fail are left.
+func (a *asking) finishFailing() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.failFinish
+}
+
+// answered is how many answers a question was given.
+func (a *asking) answered(id string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.answers[id]
+}
+
+// beforeWrite sets what is called before a person's message is written into a chat; nil writes it at once.
+func (a *asking) beforeWrite(f func(ctx context.Context) error) {
+	a.mu.Lock()
+	a.writing = f
+	a.mu.Unlock()
+}
+
+func (a *asking) SendOwnerMessage(ctx context.Context, chatID string, m orchestration.NewChatMessage, busy bool,
+) (*orchestration.ChatMessage, *orchestration.QueuedMessage, error) {
+	a.mu.Lock()
+	writing := a.writing
+	a.mu.Unlock()
+
+	if writing != nil {
+		if err := writing(ctx); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	return a.Service.SendOwnerMessage(ctx, chatID, m, busy)
 }
 
 func (a *asking) ask(q orchestration.Question) {
@@ -566,7 +634,15 @@ func (a *asking) GetQuestion(_ context.Context, id string) (orchestration.Questi
 	return q, nil
 }
 
-func (a *asking) AnswerQuestion(_ context.Context, id string, by orchestration.Addressee, ans orchestration.Answer,
+func (a *asking) AnswerQuestion(ctx context.Context, id string, by orchestration.Addressee, ans orchestration.Answer,
+) (orchestration.Question, error) {
+	return a.AnswerQuestionFrom(ctx, id, by, ans, nil)
+}
+
+// AnswerQuestionFrom takes the answer and, as the store does in the same write, marks the Channel's message it came
+// in done: the mark is the store's own, never one failFinishing fails, and an answer refused marks nothing.
+func (a *asking) AnswerQuestionFrom(ctx context.Context, id string, by orchestration.Addressee,
+	ans orchestration.Answer, from *orchestration.ChannelMessageRef,
 ) (orchestration.Question, error) {
 	a.mu.Lock()
 
@@ -587,8 +663,27 @@ func (a *asking) AnswerQuestion(_ context.Context, id string, by orchestration.A
 		return orchestration.Question{}, fmt.Errorf("%w: choose one of the options", orchestration.ErrInvalid)
 	}
 
+	if from != nil {
+		done, err := a.Store.FinishChannelMessage(ctx, from.Channel, from.MessageID)
+		if err == nil && !done {
+			err = orchestration.ErrChannelMessageDone
+		}
+
+		if err != nil {
+			a.mu.Unlock()
+
+			return orchestration.Question{}, err
+		}
+	}
+
 	q.Status, q.Answer, q.AnsweredBy = orchestration.QuestionAnswered, &ans, by
 	a.questions[id] = q
+
+	if a.answers == nil {
+		a.answers = map[string]int{}
+	}
+
+	a.answers[id]++
 	a.mu.Unlock()
 
 	a.changed()
@@ -653,8 +748,11 @@ type world struct {
 	pi       *pi
 	hearing  *hearing
 	channels *channels.Channels
-	// running says the Channels of this start are being run.
+	// running says the Channels of this start are being run, which runAll does until stop ends them: the
+	// control plane stops.
 	running bool
+	runAll  func()
+	stop    context.CancelFunc
 	svc     *larkchannel.Service
 }
 
@@ -729,6 +827,9 @@ func (w *world) start() {
 	w.channels = channels.New(w.asks, w.pi, registry, w.vault, logger).WithWebURL(w.web).WithClock(w.clock).
 		WithFiles(w.bots).WithHearer(w.hearing)
 	w.running = false
+	ctx, stop := context.WithCancel(w.t.Context())
+	started := w.channels
+	w.runAll, w.stop = func() { _ = started.Run(ctx) }, stop
 	w.svc = larkchannel.NewService(channels.NewService(w.asks, w.vault, w.channels))
 }
 
@@ -775,7 +876,7 @@ func (w *world) run(channel string) {
 	if !w.running {
 		w.running = true
 
-		go func() { _ = w.channels.Run(w.t.Context()) }()
+		go w.runAll()
 	}
 
 	require.Eventually(w.t, func() bool { return w.channels.State(channel).Connected }, eventual, tick)
