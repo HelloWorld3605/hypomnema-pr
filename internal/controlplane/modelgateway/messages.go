@@ -790,13 +790,15 @@ func messagesTokens(u claude.PassUsage) Tokens {
 
 // passMessagesRefusal passes a refusal on with its status, Retry-After and
 // body. A refusal the gateway made itself in OpenAI's shape (every account
-// resting) is put in Anthropic's.
+// resting) is put in Anthropic's, and so is the body the client is told in
+// place of the provider's (forClient); the provider's is returned.
 func passMessagesRefusal(w http.ResponseWriter, resp *http.Response) []byte {
 	if retry := resp.Header.Get("Retry-After"); retry != "" {
 		w.Header().Set("Retry-After", retry)
 	}
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+	shown, _ := forClient(resp, body)
 
 	var shape struct {
 		Type  string `json:"type"`
@@ -806,7 +808,7 @@ func passMessagesRefusal(w http.ResponseWriter, resp *http.Response) []byte {
 		} `json:"error"`
 	}
 
-	if json.Unmarshal(body, &shape) == nil && shape.Type == "" && shape.Error != nil && shape.Error.Message != "" {
+	if json.Unmarshal(shown, &shape) == nil && shape.Type == "" && shape.Error != nil && shape.Error.Message != "" {
 		writeAnthropicError(w, resp.StatusCode, shape.Error.Type, "", shape.Error.Message)
 
 		return body
@@ -819,7 +821,7 @@ func passMessagesRefusal(w http.ResponseWriter, resp *http.Response) []byte {
 
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body) // The client went away; nothing is left to tell it.
+	_, _ = w.Write(shown) // The client went away; nothing is left to tell it.
 
 	return body
 }

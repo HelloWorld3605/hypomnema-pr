@@ -278,11 +278,9 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 // and its body, as 9router-go does. The account, or that model of it, cools
 // down for as long as the kind of failure calls for (codexCool).
 //
-// A 402's body is not passed on: a provider may echo a secret in it, so the
-// client gets the gateway's own words with the backend's type and code, as
-// sub2api answers an upstream 402 with a message of its own
-// (backend/internal/service/openai_gateway_upstream_errors.go:792-795; issue
-// #1485).
+// A 402 is passed on to the gateway as the backend sent it, so the next
+// account or target, the usage row and a policy refusal are read from the
+// backend's own words; only the client is told the gateway's (hideCodex402).
 func (s *Server) codexRefused(
 	ctx context.Context, token AccountToken, model string, resp *http.Response,
 ) *http.Response {
@@ -291,10 +289,6 @@ func (s *Server) codexRefused(
 
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
-
-	if resp.StatusCode == http.StatusPaymentRequired {
-		body = codexErrorBody(&codex.Failure{Status: http.StatusPaymentRequired, Type: failure.Type, Code: failure.Code})
-	}
 
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
@@ -307,7 +301,24 @@ func (s *Server) codexRefused(
 		out.Header.Set("Retry-After", retry)
 	}
 
+	hideCodex402(out, resp.StatusCode, failure, refusedForPolicy(body))
+
 	return out
+}
+
+// hideCodex402 gives a Codex 402 the body its client is told in place of the backend's (clientBodyHeader): a
+// provider may echo a secret in it, so the client gets the gateway's own words with the backend's type and code, as
+// sub2api answers an upstream 402 with a message of its own
+// (backend/internal/service/openai_gateway_upstream_errors.go:792-795; issue #1485). A refusal for the provider's
+// safety policy keeps its words, which tell the client why (issue #1413).
+func hideCodex402(out *http.Response, status int, failure *codex.Failure, policy bool) {
+	if status != http.StatusPaymentRequired || policy || failure.PolicyRefusal() != policyrefusal.None {
+		return
+	}
+
+	out.Header.Set(clientBodyHeader, string(codexErrorBody(&codex.Failure{
+		Type: failure.Type, Code: failure.Code, Message: codexPaymentRequired,
+	})))
 }
 
 // codexCool keeps an account out of use after the backend refused it a request
@@ -456,7 +467,10 @@ func (s *Server) codexAnswer(
 			// Read only when the refusal is the answer, before any output.
 			noteStreamRefusal(ctx, failure.Text())
 
-			return codexRefusal(failure, now)
+			out := codexRefusal(failure, now)
+			hideCodex402(out, failure.Status, failure, false)
+
+			return out
 		},
 	})
 }
@@ -476,18 +490,13 @@ func codexRefusal(failure *codex.Failure, now time.Time) *http.Response {
 }
 
 // codexErrorBody is a failure as an OpenAI error body; a failure of no type is
-// a server error. A 402 says the gateway's words, never the backend's
-// (codexRefused).
+// a server error.
 func codexErrorBody(failure *codex.Failure) []byte {
 	var body errorBody
 
 	body.Error.Message, body.Error.Type, body.Error.Code = failure.Message, failure.Type, failure.Code
 	if body.Error.Type == "" {
 		body.Error.Type = typeServer
-	}
-
-	if failure.Status == http.StatusPaymentRequired {
-		body.Error.Message = codexPaymentRequired
 	}
 
 	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
