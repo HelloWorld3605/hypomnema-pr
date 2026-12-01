@@ -105,7 +105,7 @@
   come after: `pnpm --dir web install --frozen-lockfile`, then `pnpm --dir web exec playwright install chromium`;
   `pnpm --dir web exec playwright install-deps --dry-run chromium` names the system libraries it lacks, which take
   sudo. Without `make` (it takes sudo too), run the recipes of the Makefile's targets by hand: `make verify` is
-  `verify-static` (`tidy-check`, `lint`, `deps-check`, `sqlc-check`, `openapi-check`,
+  `verify-static` (`tidy-check`, `lint`, `deps-check` (with `cross-build-check`), `sqlc-check`, `openapi-check`,
   `migration-check`, `goose-version-check`), `unit` and `race`, with `go` for `$(GO)`. What needs sudo, such as gcc for `make race` and
   Chromium's libraries, is left to CI and said in the pull request
   ([research](docs/research/2026-11-12-a-repository-tools-for-workers.md); owner, 2026-11-12; issue #718).
@@ -131,6 +131,7 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 | Go files are gofmt-formatted; `go.mod` and `go.sum` of each module are tidy | `make lint`, `make tidy-check` (CI Static) |
 | Import boundaries, no wall clock in the orchestration core, the banned packages ([conventions](docs/conventions.md#layout-and-boundaries)) | `make lint`, `.golangci.yml` depguard and forbidigo (CI Static) |
 | The node links no control plane code, and the control plane no node code | `make deps-check` (CI Static) |
+| The node builds for Windows and macOS, not only Linux | `make cross-build-check`, run by `make deps-check` (CI Static) |
 | Generated code is what its source generates, never edited by hand | `make sqlc-check`, `make openapi-check`, `make web-api-check` (CI Static, Web) |
 | A numbered migration on main never changes; no two share a number; a new one comes after main's last | `make migration-check` against main, or on a push the commit before (CI Static); `migrations-current` on PR heads (`migrations-current.yml`) |
 | A migration named by its time never reaches main or a release | `make migration-check MIGRATION_TIMESTAMPS=refuse` on a push to main (`ci.yml`); `release.yml` releases only a green commit |

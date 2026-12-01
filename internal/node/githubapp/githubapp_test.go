@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // helperEnv makes this test binary run as the node binary's helpers, as the scripts Prepare writes call it.
@@ -103,7 +104,7 @@ func worker(t *testing.T, apiURL, script string) []string {
 	t.Helper()
 
 	fake := t.TempDir()
-	require.NoError(t, githubapp.WriteExecutable(filepath.Join(fake, "gh"), script))
+	require.NoError(t, platform.WriteExecutable(filepath.Join(fake, "gh"), script))
 
 	src, err := worktree.SourceOf("github.com", "github", "kl3inIT/hypomnema", "")
 	require.NoError(t, err)

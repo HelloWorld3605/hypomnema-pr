@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // sudo is given the node's password as Hermes gives it
@@ -83,7 +85,8 @@ func newAskpass(password string) (*askpass, error) {
 
 	// The folder is named in single quotes; os.MkdirTemp makes no name with one.
 	script := "#!/bin/sh\nexec cat '" + filepath.Join(dir, "p") + "'\n"
-	if err := os.WriteFile(a.path(), []byte(script), 0o700); err != nil { //nolint:gosec // G306: the helper runs
+	// sudo execs the helper while the node may fork for other Dispatches (issue #1510).
+	if err := platform.WriteExecutable(a.path(), script); err != nil {
 		a.remove()
 
 		return nil, err

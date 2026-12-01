@@ -20,11 +20,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
-	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // The test binary plays three parts: the tests, the shim (`shim --dir D`),
@@ -754,7 +754,7 @@ func TestStopRevokesShimLaunchBeforePID(t *testing.T) {
 while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
 exec "` + realExe + `" "$@"
 `
-	require.NoError(t, githubapp.WriteExecutable(wrapper, command))
+	require.NoError(t, platform.WriteExecutable(wrapper, command))
 	g.sup.Exe = wrapper
 	dispatch := g.dispatch()
 	dir := g.sup.dir(dispatch.ID)
@@ -1330,7 +1330,7 @@ func TestAWorkerRunsInItsScopeInTheWorkersSlice(t *testing.T) {
 	systemdRun := filepath.Join(bin, "systemd-run")
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args +
 		"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n"
-	require.NoError(t, githubapp.WriteExecutable(systemdRun, script))
+	require.NoError(t, platform.WriteExecutable(systemdRun, script))
 
 	g := newRig(t, "hang")
 	g.sup.Memory = memlimit.Limit{SystemdRun: systemdRun, Systemctl: "systemctl", OOMPolicy: true}
