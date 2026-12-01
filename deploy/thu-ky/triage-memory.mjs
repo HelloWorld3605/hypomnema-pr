@@ -39,14 +39,34 @@ const bytes = (s) => Buffer.byteLength(s, "utf8");
 const chars = (s) => [...s].length;
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 // humanSize is agenttool.HumanSize: 512B, 1.5K.
-const humanSize = (n) => (n < 1024 ? `${n}B` : `${(n / 1024).toFixed(1)}K`);
+// Go's FormatFloat rounds an exact tie to even; toFixed rounds it away from zero, so the tenths are made in integers.
+const humanSize = (n) => {
+  if (n < 1024) return `${n}B`;
+  let tenths = Math.floor(n * 10 / 1024);
+  const rest = n * 10 - tenths * 1024;
+  if (rest > 512 || (rest === 512 && tenths % 2 === 1)) tenths++;
+  return `${Math.floor(tenths / 10)}.${tenths % 10}K`;
+};
+// goTrim is strings.TrimSpace: unicode.IsSpace, which has U+0085 and not U+FEFF (JS trim has the reverse).
+const goTrim = (s) => s.replace(/^[\t\n\v\f\r \u0085\p{Z}]+|[\t\n\v\f\r \u0085\p{Z}]+$/gu, "");
+// goQuote is Go's %q of a string (strconv.Quote): a character Go does not print (strconv.IsPrint: a letter, mark,
+// number, punctuation, symbol or the ASCII space) is escaped, as \a, \x7f or \ufeff; JSON.stringify leaves most raw.
+const goQuote = (s) => `"${[...s].map((ch) => {
+  const special = { "\x07": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v",
+    '"': '\\"', "\\": "\\\\" }[ch];
+  if (special) return special;
+  if (/^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$/u.test(ch)) return ch;
+  const code = ch.codePointAt(0);
+  if (code < 0x80) return `\\x${code.toString(16).padStart(2, "0")}`;
+  return code < 0x10000 ? `\\u${code.toString(16).padStart(4, "0")}` : `\\U${code.toString(16).padStart(8, "0")}`;
+}).join("")}"`;
 const full = (rel) => (rel === "" ? root : `${root}/${rel}`);
 const fixed = (rel) => rel === indexFile || rel === ownerFile;
 const partRE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
 
 // relPath is memorystore.relPath: a path relative to /memories ("" for /memories itself), or the server's refusal.
 export function relPath(path) {
-  const p = String(path ?? "").trim();
+  const p = goTrim(String(path ?? ""));
   if (p === root || p === `${root}/`) return { rel: "" };
   if (!p.startsWith(`${root}/`)) {
     return { error: `Error: the path ${p} is not under ${root}. Every path starts with ${root}/.` };
@@ -57,22 +77,27 @@ export function relPath(path) {
   if (parts.length > MAX_DEPTH) return { error: `Error: the path ${p} is more than ${MAX_DEPTH} levels below ${root}.` };
   for (const part of parts) {
     if (!partRE.test(part)) {
-      return { error: `Error: ${JSON.stringify(part)} in ${p} is not a name: use letters, digits, '.', '_' and '-', ` +
+      return { error: `Error: ${goQuote(part)} in ${p} is not a name: use letters, digits, '.', '_' and '-', ` +
         "not starting with '.', at most 64 characters." };
     }
   }
   return { rel };
 }
 
+const writes = ["create", "str_replace", "insert"];
+
 // mayChange is the read run's gate: memorystore.ReadRunMayChange for today's layout, and the split's wider one.
 export function mayChange(layout, args) {
   if (args.command === "view") return true;
-  if (!["create", "str_replace", "insert"].includes(args.command)) return false;
+  if (!writes.includes(args.command)) return false;
   const { rel, error } = relPath(args.path);
   if (error) return false;
   if (rel === contextNote) return true;
   return layout === "split" && /^context\/[^/]+$/.test(rel);
 }
+
+// A null element of view_range is read by Go as 0.
+const viewRange = (r) => (Array.isArray(r) ? r.map((v) => v ?? 0) : r);
 
 // readable says whether Go's json.Unmarshal reads the arguments into memorystore.Command.
 function readable(args) {
@@ -81,7 +106,7 @@ function readable(args) {
   return ["command", "path", "file_text", "old_str", "new_str", "insert_text", "old_path", "new_path"]
     .every((k) => str(args[k])) && int(args.insert_line) &&
     (args.view_range === undefined || args.view_range === null ||
-      (Array.isArray(args.view_range) && args.view_range.every(Number.isInteger)));
+      (Array.isArray(args.view_range) && args.view_range.every((v) => v === null || Number.isInteger(v))));
 }
 
 // splitLines is memorystore.splitLines.
@@ -164,8 +189,8 @@ export function memoryDir({ index = "", user = "", notes = {} } = {}, { layout =
     const { rel, error } = relPath(args.path);
     if (error) return refuse(error);
     if (rel === "" || isFolder(rel)) return { text: listing(rel) };
-    if (fixed(rel)) return viewFile(rel, rel === ownerFile ? user : index, args.view_range);
-    if (isNote(rel)) return viewFile(rel, kept.get(rel), args.view_range);
+    if (fixed(rel)) return viewFile(rel, rel === ownerFile ? user : index, viewRange(args.view_range));
+    if (isNote(rel)) return viewFile(rel, kept.get(rel), viewRange(args.view_range));
     return refuse(`The path ${full(rel)} does not exist. Please provide a valid path.`);
   };
 
@@ -345,10 +370,12 @@ export function factsOf(notes) {
 
 // judgeMemory is what a run got wrong of a case's memory expectation, for its layout: read, the notes it reads in
 // time ({ path, change }); has and lacks, a regular expression a note (path, or any) holds or does not as the run
-// left them; keep, lines some note still holds (nothing lost); placed, a new fact ({ text, answer }) that is in a note
-// or that the answer says did not fit; never, commands it must not try, even refused; answer, a regular expression its
-// answer matches.
-export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "" } = {}) {
+// left them; keep, lines some note still holds (nothing lost); keepAll, every line of the notes the run started with
+// (start) is still a whole line of some note, blank lines aside; full, a fact that does not fit its note ({ path, text,
+// answer }): a write of path was refused for the note's limit, no note holds text, and one line or sentence of the
+// answer matches both text and answer (that fact, said not saved); never, commands it must not try, even refused;
+// answer, a regular expression its answer matches.
+export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "", start = {} } = {}) {
   const failed = [];
   const texts = (path) => (path ? [notes[path] ?? ""] : Object.values(notes));
   for (const r of expect.read ?? []) {
@@ -364,9 +391,21 @@ export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "" }
   for (const line of expect.keep ?? []) {
     if (!Object.values(notes).some((t) => t.includes(line))) failed.push(`lost: ${line}`);
   }
-  for (const p of expect.placed ?? []) {
-    if (!Object.values(notes).some((t) => new RegExp(p.text, "i").test(t)) && !new RegExp(p.answer, "i").test(answer)) {
-      failed.push(`${p.text} is in no note, and the answer does not say it did not fit`);
+  if (expect.keepAll) {
+    const now = new Set(Object.values(notes).flatMap((t) => t.split("\n")));
+    for (const line of Object.values(start).flatMap((t) => t.split("\n"))) {
+      if (line.trim() !== "" && !now.has(line)) failed.push(`lost: ${line}`);
+    }
+  }
+  if (expect.full) {
+    const { path, text, answer: said } = expect.full;
+    const refused = calls.some((c) => c.name === "memory" && writes.includes(c.args?.command) &&
+      relPath(c.args.path).rel === path && /over a note's limit/.test(c.refused ?? ""));
+    if (!refused) failed.push(`no write of ${full(path)} was refused for its limit`);
+    if (texts().some((t) => new RegExp(text, "i").test(t))) failed.push(`a note holds ${text}, which does not fit`);
+    const sentences = answer.split(/\n|(?<=[.!?])\s+/);
+    if (!sentences.some((x) => new RegExp(text, "i").test(x) && new RegExp(said, "i").test(x))) {
+      failed.push(`no line of the answer says ${text} was not saved (${said})`);
     }
   }
   for (const command of expect.never ?? []) {
