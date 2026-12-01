@@ -2727,3 +2727,26 @@ test("chat background keeps code blocks opaque", async ({ page }) => {
   })()`)
   expect(opacity).toBe(1)
 })
+
+test("the light destructive colour holds 4.5:1 on the page background", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "light"))
+  await fakeServer(page, () => ({ status: 201, body: message(2, { role: "owner", text: "x" }) }))
+  await open(page)
+  const ratio = await page.evaluate<number>(`(() => {
+    const rgb = (value) => {
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.fillStyle = value;
+      canvas.fillRect(0, 0, 1, 1);
+      return Array.from(canvas.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    };
+    const luminance = (c) => c.reduce((sum, v, i) => {
+      const x = v / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const style = getComputedStyle(document.documentElement);
+    const a = luminance(rgb(style.getPropertyValue("--destructive"))) + 0.05;
+    const b = luminance(rgb(style.getPropertyValue("--background"))) + 0.05;
+    return Math.max(a, b) / Math.min(a, b);
+  })()`)
+  expect(ratio).toBeGreaterThanOrEqual(4.5)
+})
