@@ -632,31 +632,49 @@ var errStartStopped = fmt.Errorf("%w: the chat's pi was stopped while it started
 // and token end, outside the lock. So a slow start holds up only its own chat, as Coder's MCP manager classifies
 // under its lock, connects outside it and installs under it again, closing what it connected if it closed meanwhile
 // (agent/x/agentmcp/manager.go doReload, installServers). A second caller for the chat waits for the start, bounded
-// by its own context, as Coder's reload callers share one reload (Reload, startReloadIfNeeded).
+// by its own context, as Coder's reload callers share one reload (Reload, startReloadIfNeeded). A pi that exited
+// before the caller woke is not given: the caller looks again, and finds a fresh one or starts it, as it would have
+// found the chat's pi exited without a start in progress (review of PR #1541, P3-3).
 func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) {
+	for {
+		p, pending, err := s.procOrStart(ctx, chatID)
+		if pending == nil {
+			return p, err
+		}
+
+		select {
+		case <-pending.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+
+		if pending.err != nil || !pending.p.exited() {
+			return pending.p, pending.err
+		}
+	}
+}
+
+// procOrStart returns the chat's running pi, or the start in progress that a caller waits for, or else starts the
+// chat's pi (procFor).
+func (s *Supervisor) procOrStart(ctx context.Context, chatID string) (*proc, *pendingStart, error) {
 	s.mu.Lock()
 
 	if p := s.procs[chatID]; p != nil && !p.exited() {
 		s.mu.Unlock()
 
-		return p, nil
+		return p, nil, nil
 	}
 
 	if pending := s.starting[chatID]; pending != nil {
 		s.mu.Unlock()
 
-		select {
-		case <-pending.done:
-			return pending.p, pending.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		return nil, pending, nil
 	}
 
 	if s.updating() {
 		s.mu.Unlock()
 
-		return nil, errUpdating
+		return nil, nil, errUpdating
 	}
 
 	pending := &pendingStart{gen: s.gen, done: make(chan struct{})}
@@ -673,7 +691,7 @@ func (s *Supervisor) procFor(ctx context.Context, chatID string) (*proc, error) 
 
 	close(pending.done)
 
-	return pending.p, pending.err
+	return pending.p, nil, pending.err
 }
 
 // startPending starts the chat's pi for its pending start and installs it (procFor). Only the install takes the

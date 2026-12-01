@@ -184,10 +184,14 @@ turn goes on, and what is written waits for the update to end. A pi start never 
 it runs (issue #1520, after Coder's `agent/x/agentmcp/manager.go` reload): the chat is claimed by a pending start
 under the lock, the key, the token and pi (the launcher and `set_auto_retry`) are made outside it, and pi is
 installed under the lock again, where the update is marked too (`BeginUpdate`, below). A second caller for the chat
-waits for that start, bounded by its own context, so one chat never starts two pis. A start that an update, a stop
+waits for that start, bounded by its own context, so one chat never starts two pis; a pi that exited before that
+caller woke is not given to it, and it looks again (issue #1570). A start that an update, a stop
 of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is stopped at its install, before it is
 given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
-`event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
+`event=coordinator.start_dropped` for one stopped there. A pi is stopped by closing its stdin and killed 30 s later;
+its stdout and stderr are copied by `os/exec` and the launcher is waited for from its start, so pipes that something
+the launcher left behind still holds (a child of an owner's own launcher; the default one's box ends with it) are
+given up 30 s after it exited (`Cmd.WaitDelay`, as a Routine's script is run; issue #1570). The update thus no longer waits for a start, as it did
 until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
 of its own, one at a time per chat (OpenClaw's session lanes of 1, `src/process/command-queue.state.ts`) and at most
 4 chats at once, the rest waiting for a free slot (owner, 2026-11-30, PR #1541: below OpenClaw's `main` lane floor of
