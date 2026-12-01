@@ -7094,7 +7094,9 @@ The owner's commands:
     system instruction only, as CLIProxyAPI's `sensitive-words-replace`; `gateway usage [--limit N]` lists the
     latest requests it served.
 - From any machine, over the client API (`internal/controlplane/clientcli`):
-  - `login --url URL --token-file FILE` checks the token and keeps both in `~/.hypomnema/client.json` (0600);
+  - `login --url URL --token-file FILE` refuses locally a malformed token or one the client API never takes (only
+    owner, coordinator and bot tokens pass), checks the rest with the control plane and keeps both in
+    `~/.hypomnema/client.json` (0600);
   - `run --repo owner/name <objective>` creates a Run with one Task and prints its events (and any question to the
     owner) until the Task ends, then finishes the Run; each read waits for the next event;
   - `answer <question> <number or text>`, and `questions` lists the open questions to the owner;
