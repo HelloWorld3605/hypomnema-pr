@@ -657,7 +657,9 @@ func copyBody(w http.ResponseWriter, resp *http.Response, contentType string, li
 	// (9router-go, handlers/chat/chat.go).
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(shown) // The client went away; nothing is left to tell it.
+	// The client went away when it fails; nothing is left to tell it. The gateway's own body is JSON it encoded,
+	// served as application/json, not a page.
+	_, _ = w.Write(shown) //nolint:gosec // G705: an API's JSON body, never HTML
 
 	return body
 }
