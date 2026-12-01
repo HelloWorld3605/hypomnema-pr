@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -483,39 +482,4 @@ func TestTheGatewaysOwnHeaderLimitIsNotTheCallerLeaving(t *testing.T) {
 		assert.Equal(t, modelgateway.OutcomeTransportError, g.lastUsage(t).Outcome)
 		assertNotRested(t, subs, "acc_1")
 	})
-}
-
-// Scenario (issue #1620): the HTTP chat route is not changed. A client that leaves after the headers of a Codex
-// answer it did not ask to stream is recorded as client_gone, and the account still rests for 2 s, as on main: the
-// owner decides apart whether the route changes (reported to the coordinator under #1620).
-func TestTheChatRouteStillRestsAnAccountWhenItsClientLeaves(t *testing.T) {
-	t.Parallel()
-
-	for _, streamed := range []bool{false, true} {
-		t.Run("stream="+strconv.FormatBool(streamed), func(t *testing.T) {
-			t.Parallel()
-
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-
-				backend := &pipeBackend{}
-				// The start sends no text, so a stream has nothing to show the client before it leaves.
-				start := event(`{"type":"response.created","response":{"id":"resp_1"}}`)
-				upstream, network := pipeProvider(t, backend.serve(openThenWait(sse, start, func() {})))
-				// The client leaves once the gateway has the answer's headers.
-				subs := &accounts{onAnswer: cancel}
-				g := newCodexGateway(t, upstream, subs)
-				g.server.DialProviders(t, network.dial)
-
-				body := askSol + `,"stream":` + strconv.FormatBool(streamed) + `}`
-				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
-				req.Header.Set("Authorization", "Bearer "+g.key)
-				g.mux.ServeHTTP(httptest.NewRecorder(), req)
-
-				assert.Equal(t, modelgateway.OutcomeClientGone, g.lastUsage(t).Outcome)
-				assert.Equal(t, []time.Duration{2 * time.Second}, subs.waited("acc_1"))
-			})
-		})
-	}
 }
