@@ -221,7 +221,15 @@ func TestLoginRefusesOtherTokenKindsLocally(t *testing.T) {
 	owner, err := bearertoken.Generate(bearertoken.Owner)
 	require.NoError(t, err)
 
-	for _, token := range []string{"hyp_not_a_token", owner[:len(owner)-1] + "x", "hyn_legacy", "sk-other"} {
+	// The last checksum character is swapped for one that always differs, so the checksum never matches.
+	flipped := byte('x')
+	if owner[len(owner)-1] == flipped {
+		flipped = 'y'
+	}
+
+	badChecksum := owner[:len(owner)-1] + string(flipped)
+
+	for _, token := range []string{"hyp_not_a_token", badChecksum, "hyn_legacy", "sk-other"} {
 		err := loginWithToken(t, home, hs.URL, token)
 		require.ErrorContains(t, err, "does not hold a client token", token)
 	}
