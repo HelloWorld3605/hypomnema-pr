@@ -45,8 +45,13 @@ const (
 // Kinds lists every kind.
 var Kinds = []Kind{Owner, Coordinator, Gateway, Session, Bot, Node, Run}
 
-// ClientKinds lists the kinds the client API accepts.
+// ClientKinds lists the kinds an owner adds and the database keeps as client
+// tokens.
 var ClientKinds = []Kind{Owner, Coordinator}
+
+// ClientAPIKinds lists the kinds the client API accepts: the stored client
+// tokens and a Bot's key.
+var ClientAPIKinds = []Kind{Owner, Coordinator, Bot}
 
 const (
 	alphabet       = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

@@ -3,13 +3,15 @@ package clientcli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 )
 
 // Config is where the client API is and the token it is called with.
@@ -49,8 +51,8 @@ func login(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	cfg := Config{URL: strings.TrimSuffix(rawURL, "/"), Token: strings.TrimSpace(string(raw))}
-	if !strings.HasPrefix(cfg.Token, "hyp_") {
-		return errors.New("the token file does not hold a client token (hyp_…)")
+	if err := checkClientToken(cfg.Token); err != nil {
+		return err
 	}
 
 	c, err := newClient(cfg, requestTimeout)
@@ -72,6 +74,22 @@ func login(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	}
 
 	e.printf("logged in to %s as %s (%s)\n", cfg.URL, me.JSON200.Name, me.JSON200.Kind)
+
+	return nil
+}
+
+// checkClientToken refuses, before the control plane is called, a token the
+// client API never takes: a malformed one or one of another kind, as the
+// model gateway and the agent API parse a key and check its kind first.
+func checkClientToken(token string) error {
+	kind, err := bearertoken.Parse(token)
+	if err != nil {
+		return fmt.Errorf("the token file does not hold a client token (hyp_owner_v1_…): %w", err)
+	}
+
+	if !slices.Contains(bearertoken.ClientAPIKinds, kind) {
+		return fmt.Errorf("the token file holds a %s token; the client API takes an owner, coordinator or bot token", kind)
+	}
 
 	return nil
 }
