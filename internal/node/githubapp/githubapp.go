@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -339,10 +340,10 @@ func MainCredential(ctx context.Context, args []string, in io.Reader, out io.Wri
 // of the repositories' CI takes.
 const timeoutDefault = 2 * time.Hour
 
-// MainCLI is the worker's `hypomnema`: `hypomnema-node hypomnema <bin> ci wait <pr> [--timeout 2h]`. Any other
-// command goes to the `hypomnema` that follows on PATH, when there is one. The wait asks the agent API; a control
-// plane without the route, or a repository the App no longer covers, is waited for with `gh pr checks <pr>
-// --required --watch`, as before.
+// MainCLI is the worker's `hypomnema`: `hypomnema-node hypomnema <bin> ci wait <pr> [--timeout 2h] [--interval
+// 60]`. Any other command goes to the `hypomnema` that follows on PATH, when there is one. The wait asks the agent
+// API; a control plane without the route, or a repository the App no longer covers, is waited for with `gh pr
+// checks <pr> --required --watch`, as before.
 func MainCLI(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("usage: hypomnema-node hypomnema <dir> ci wait <pr>")
@@ -387,7 +388,12 @@ func MainCLI(ctx context.Context, args []string, out, errOut io.Writer) error {
 	}, out, errOut)
 }
 
-// waitArgs reads `ci wait`'s arguments: the pull request, and --timeout.
+// waitUsage is `ci wait`'s usage.
+const waitUsage = "usage: hypomnema ci wait <pr> [--timeout 2h] [--interval 60]"
+
+// waitArgs reads `ci wait`'s arguments: the pull request, --timeout, and --interval, a number of seconds as `gh pr
+// checks --watch --interval` takes it (cli/cli pkg/cmd/pr/checks/checks.go:120), which changes nothing: the App's
+// events end the wait, and its gh fallback asks once a minute (issue #1456).
 func waitArgs(args []string) (string, time.Duration, error) {
 	var (
 		pr      string
@@ -410,16 +416,33 @@ func waitArgs(args []string) (string, time.Duration, error) {
 			}
 
 			timeout = d
+		case a == "--interval" && i+1 < len(args):
+			if !seconds(args[i+1]) {
+				return "", 0, errors.New("--interval is a number of seconds such as 60")
+			}
+
+			i++
+		case strings.HasPrefix(a, "--interval="):
+			if !seconds(strings.TrimPrefix(a, "--interval=")) {
+				return "", 0, errors.New("--interval is a number of seconds such as 60")
+			}
 		case pr == "" && !strings.HasPrefix(a, "-"):
 			pr = a
 		default:
-			return "", 0, errors.New("usage: hypomnema ci wait <pr> [--timeout 2h]")
+			return "", 0, errors.New(waitUsage)
 		}
 	}
 
 	if pr == "" {
-		return "", 0, errors.New("usage: hypomnema ci wait <pr> [--timeout 2h]")
+		return "", 0, errors.New(waitUsage)
 	}
 
 	return pr, timeout, nil
+}
+
+// seconds says s is a whole number of seconds, not negative.
+func seconds(s string) bool {
+	n, err := strconv.Atoi(s)
+
+	return err == nil && n >= 0
 }
