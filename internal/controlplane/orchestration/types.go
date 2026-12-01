@@ -145,7 +145,8 @@ type NewRun struct {
 	// whose token creates the Run: a named chat is kept whatever Bot owns the Run's repository (issue #1334). It is
 	// left out of the request's hash, which ChatID already holds: a retry of a create made before the field existed,
 	// with or without --chat, still matches its receipt and returns the first Run (review rounds 1 and 2 of PR #1343).
-	// Only a Bot's token both names its own chat and leaves it out, and its two requests then hash as one.
+	// Only a Bot's token both names its own chat and leaves it out: its two requests hash as one, and sameRoute
+	// tells them apart by the Run the key made (issue #1358).
 	ChatNamed bool `json:"-"`
 	// Uses are the Connections the Run's workers may use ("google:work").
 	Uses []string
