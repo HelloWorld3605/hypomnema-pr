@@ -164,6 +164,26 @@ func TestRound2LinkedInIgnoresTheLastDateFacet(t *testing.T) {
 		coverageOf(t, a, listening.SourceLinkedIn).Streams[0].Tried[0].Result)
 }
 
+// The last search's date filter still shown when the load time ends: its posts are not this search's, and the read
+// fails as one whose page never showed (issue #1361, item 2).
+func TestLinkedInExpiredWaitDoesNotTakeTheLastDateFacet(t *testing.T) {
+	rig := newSignedRig(t)
+	urn := fmt.Sprintf("urn:li:activity:%d", time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC).UnixMilli()<<22)
+	page := &pageFake{snapshot: func(address string, _ int) map[string]any {
+		week := strings.Replace(address, "past-month", "past-week", 1)
+
+		return map[string]any{"href": week, "status": 200, "ready": "complete", "empty": false,
+			"posts": []any{map[string]any{"text": "last week's post", "urn": urn}}}
+	}}
+	signInLinkedIn(t, rig, page)
+
+	a := rig.search(t, listening.SourceLinkedIn)
+
+	cov := coverageOf(t, a, listening.SourceLinkedIn)
+	assert.Equal(t, string(listening.CodeBroken), cov.Streams[0].Tried[0].Result)
+	assert.Zero(t, cov.Streams[0].Items, "the last search's posts are not this one's")
+}
+
 // P2: X's bundle answers a redirect to another host: it is not followed, as X's page's redirects are not.
 func TestRound2XDiscoveryRedirectPolicyCoversBundles(t *testing.T) {
 	var hits atomic.Int32
