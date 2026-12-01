@@ -12,7 +12,7 @@ import {
   UserRound,
   Wrench,
 } from "lucide-react"
-import { useEffect, useId, useState, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react"
 
 import "@/api/client"
 import {
@@ -300,6 +300,8 @@ function AddAccountDialog({ again }: { again?: MuseAccount }) {
     onSuccess: () => setOpened(true),
   })
 
+  const close = useEffectEvent(() => change(false))
+
   // Every two seconds while the tab is open, until the sign-in is kept: each answer is set from its callback.
   useEffect(() => {
     if (!open || !opened || done) return
@@ -321,7 +323,8 @@ function AddAccountDialog({ again }: { again?: MuseAccount }) {
             ? `${again.label} is signed in again`
             : `${data.account?.label ?? "The account"} is added`,
         )
-        setTimeout(() => setOpen(false), 1200)
+        // Closed as the owner closes it, so that the next sign-in starts at its first step (issue #1558).
+        setTimeout(() => close(), 1200)
       } catch (err) {
         if (!stopped) setFailed(err)
       }

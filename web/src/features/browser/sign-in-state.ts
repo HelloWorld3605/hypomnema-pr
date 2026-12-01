@@ -28,6 +28,9 @@ export function nextControl(now: OwnerControl, event: ControlEvent): OwnerContro
 
       return { state: "watching", had: false }
     case "disconnected":
+      // A take still unanswered stays asked: the reconnect's answer is its answer (issue #1558).
+      if (now.state === "taking") return now
+
       return { ...now, state: "connecting" }
     case "take":
       return { ...now, state: "taking" }
