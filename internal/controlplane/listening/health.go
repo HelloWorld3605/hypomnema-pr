@@ -151,10 +151,10 @@ type sourceRead struct {
 	off bool
 	// untested: a live test that asked no backend, every one being opt-in (issue #1289's Toutiao): it is not kept.
 	untested bool
-	// route: TikTok's refusal is yt-dlp's own, not its account's, and until is when yt-dlp is asked again
-	// (tiktokRefusal, issue #1600).
-	route bool
-	until time.Time
+	// routes: TikTok's refusal is its routes' own without the account, not its account's, and until is when they are
+	// asked again (tiktokRefusal, issues #1600 and #1603).
+	routes []string
+	until  time.Time
 }
 
 // tiktokCause names a TikTok refusal by its cause (tiktokRefusal): the attempt the reading is kept under, so the page
@@ -165,8 +165,8 @@ func (r sourceRead) tiktokCause(streams []Stream) sourceRead {
 		return r
 	}
 
-	if cause, route, until, ok := tiktokRefusal(streams); ok {
-		r.detail, r.backend, r.route, r.until = cause.Detail, cause.Backend, route, until
+	if cause, routes, until, ok := tiktokRefusal(streams); ok {
+		r.detail, r.backend, r.routes, r.until = cause.Detail, cause.Backend, routes, until
 	}
 
 	return r
@@ -174,8 +174,8 @@ func (r sourceRead) tiktokCause(streams []Stream) sourceRead {
 
 // fix is the step the reading's notice gives.
 func (r sourceRead) fix() string {
-	if r.route {
-		return tiktokRouteFix(r.until)
+	if len(r.routes) > 0 {
+		return tiktokRouteFix(r.routes, restWhen(r.until, " after its rest"), otherBackends(r.tried, r.routes))
 	}
 
 	return Fix(r.source, r.code, time.Time{})
@@ -216,21 +216,29 @@ func coverageReading(c Coverage) sourceRead {
 		r.tried = append(r.tried, st.Tried...)
 	}
 
-	r.detail, r.backend = attemptFailure(r.tried, r.code)
+	r.detail, r.backend = attemptFailure(c.Streams, r.code)
 	return r.tiktokCause(c.Streams)
 }
 
-// attemptFailure is the detail and the backend of the first attempt that failed with the code, else of the first that
-// failed at all.
-func attemptFailure(tried []Attempt, code Code) (detail, backend string) {
+// attemptFailure is the detail and the backend of the first attempt that failed with the code, the one that served a
+// stream in part beside that failure included (servedInPart), else of the first that failed at all. A reading served in
+// part is so kept under the backend whose failure its code is, and the page's rest end is that backend's, not one that
+// failed otherwise before it (issue #1603).
+func attemptFailure(streams []Stream, code Code) (detail, backend string) {
 	for _, pass := range []bool{true, false} {
-		for _, a := range tried {
-			if a.Result == resultOK || a.Result == string(CodeNoResults) && code != CodeNoResults {
-				continue
-			}
+		for _, st := range streams {
+			for i, a := range st.Tried {
+				if pass && servedInPart(st, i, code) {
+					return a.Detail, a.Backend
+				}
 
-			if !pass || a.Result == string(code) {
-				return a.Detail, a.Backend
+				if a.Result == resultOK || a.Result == string(CodeNoResults) && code != CodeNoResults {
+					continue
+				}
+
+				if !pass || a.Result == string(code) {
+					return a.Detail, a.Backend
+				}
 			}
 		}
 	}
@@ -435,18 +443,21 @@ func groupOf(on bool, src store.ListeningSource, now time.Time) (string, Code, b
 	return GroupBroken, code, src.PreviousResult == resultPassed
 }
 
-// keptFix is the step for a kept failure of a source's backend. A TikTok refusal kept under yt-dlp is yt-dlp's own
-// unless the account is refused now (issue #1600): yt-dlp's own line keeps only its asked calls (record leaves a
-// skipped attempt out), and a reading is kept under yt-dlp for the account's refusal only when yt-dlp was skipped for
-// it (tiktokCause), which happens only while the account is refused (tiktokYtDlpAccountStop). While it is refused, the
-// account's step is shown, a person having to act. Departure: a reading kept for the account's refusal shows yt-dlp's
-// own step once the account is signed in again, the refusal it named being over (inference).
+// keptFix is the step for a kept failure of a source's backend. A TikTok refusal kept under one of its routes without
+// the account, yt-dlp or the web search of its site, is that route's own unless the account is refused now (issues
+// #1600 and #1603): a route's own line keeps only its asked calls (record leaves a skipped attempt out), the web search
+// is never skipped for the account, and a reading is kept under yt-dlp for the account's refusal only when yt-dlp was
+// skipped for it (tiktokCause), which happens only while the account is refused (tiktokYtDlpAccountStop). While it is
+// refused, the account's step is shown, a person having to act. Departure: a reading kept for the account's refusal
+// shows yt-dlp's own step once the account is signed in again, the refusal it named being over, its detail still
+// naming the account (inference). A route not resting now is asked on the next search: rests are kept in memory only
+// (rest.go), so after a restart none is known, and one that ended is over (issue #1603).
 func (s *Service) keptFix(p Platform, code Code, backend string, signed *SignedState) string {
 	until := s.untilOf(p, backend)
 
 	refused := signed != nil && signed.Account != nil && signed.Account.State == AccountRefused
-	if p.Name == SourceTikTok && code == CodeRefused && backend == BackendYtDlp && !refused {
-		return tiktokRouteFix(until)
+	if p.Name == SourceTikTok && code == CodeRefused && tiktokRouted(Attempt{Backend: backend}) && !refused {
+		return tiktokRouteFix([]string{backend}, restWhen(until, " on the next search"), true)
 	}
 
 	return Fix(p.Name, code, until)
@@ -591,7 +602,7 @@ func (s *Service) test(ctx context.Context, p Platform, web WebSearch) sourceRea
 			r.code = slices.MinFunc(failed, func(a, b Code) int { return specificity(a) - specificity(b) })
 		}
 
-		r.detail, r.backend = attemptFailure(r.tried, r.code)
+		r.detail, r.backend = attemptFailure([]Stream{{Tried: r.tried}}, r.code)
 		r = r.tiktokCause([]Stream{{Tried: r.tried}})
 
 		if r.code == CodeNoResults && r.detail == "" {

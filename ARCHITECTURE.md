@@ -5557,8 +5557,14 @@ writes no prose (last30days SKILL.md LAW 7).
   yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
   deadline and keeps any videos already read. yt-dlp refused on its own (asked and refused, or resting after it)
   has its own fix text, on its line, the source's line, the notice and the coverage: yt-dlp, the route without the
-  account, was refused, and when it is asked again; no sign-in is asked (#1600). The account's sign-in text stays
-  for the account's refusal, for yt-dlp skipped because of it, and whenever the account is refused too.
+  account, was refused, and when it is asked again; no sign-in is asked (#1600). `site_search` refused, alone or
+  beside yt-dlp, is the same kind of route refusal and is named by its own words (#1603). The text says that
+  other backends serve meanwhile only when another backend was asked, not on a plan pinned to that route. On the
+  page, a route that is not resting is "asked again on the next search", because rests live in memory and are
+  lost on a restart (#1603). The account's sign-in text stays for the account's refusal, for yt-dlp skipped
+  because of it, and whenever the account is refused too, in any order. Departure: after a new sign-in, a reading
+  kept for the account's refusal shows yt-dlp's route text, while its kept detail still names the account, until
+  the next reading. With no account set up, the web API's `need_login` still outranks a route's `refused`.
   `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
@@ -5876,7 +5882,10 @@ writes no prose (last30days SKILL.md LAW 7).
   #1350).
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
   success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
-  counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
+  counts (`listening_readings`) were dropped in issue #1382. The source's last error is kept under the backend whose
+  failure its code is. A backend that served a stream in part, beside a failure of its own, counts as that backend
+  even when another one failed in some other way before it. The page's rest end is then the serving backend's
+  (#1603). API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
   (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (the registry drops
