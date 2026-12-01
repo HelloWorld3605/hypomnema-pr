@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -30,6 +31,10 @@ var (
 	version   = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
 	described = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)-\d+-g[0-9a-f]+$`)
 	hexSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+	// retryWaits are the waits before the second and the third try of a request answered with a status that is not
+	// an HTTP status (issue #1628).
+	retryWaits = []time.Duration{2 * time.Second, 5 * time.Second}
 )
 
 // Manifest is a release's manifest for one platform.
