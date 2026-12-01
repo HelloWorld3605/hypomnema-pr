@@ -280,12 +280,19 @@ func xiaohongshuPageRead(ctx context.Context, r Request, page Page) (Result, err
 	look := func() (xiaohongshuState, *SourceError) {
 		var got xiaohongshuState
 
-		if page.Evaluate(ctx, xiaohongshuReadiness+"("+jsArgs(r.Query)+")", &got) != nil {
-			// A navigation makes the page's context go for a moment (search_ready.go:166-185): looked at again.
-			return xiaohongshuState{}, nil //nolint:nilerr // Not a failure of the read: the next look reads it.
-		}
-
 		for tries := 1; ; tries++ {
+			// The page is read again at each try: while a body is waited for, it may move from a sign-in to a captcha.
+			var now xiaohongshuState
+
+			if page.Evaluate(ctx, xiaohongshuReadiness+"("+jsArgs(r.Query)+")", &now) != nil {
+				if tries == 1 {
+					// A navigation makes the page's context go for a moment (search_ready.go:166-185): looked at again.
+					return xiaohongshuState{}, nil
+				}
+			} else {
+				got = now
+			}
+
 			searched.read(ctx, page, seen, r.now())
 
 			if f := siteThrottled(ctx, page, xiaohongshuSite, r.now(), xiaohongshuRefused...); f != nil {

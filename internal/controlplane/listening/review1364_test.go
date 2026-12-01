@@ -325,3 +325,48 @@ func TestReview1364LinkedInIsVerifiedAgainWhenItsOtherCookiesChange(t *testing.T
 
 	assert.Len(t, check.visits, 2)
 }
+
+// Issue #1369: an answer that says there are no more, logged while the read waited for its next turn, ends the read
+// before another scroll.
+func TestIssue1369DouyinDoesNotScrollAfterTheTerminalAnswerQueued(t *testing.T) {
+	rig := newCNRig(t)
+	signInDouyin(t, rig)
+
+	video := func(id string) map[string]any {
+		return map[string]any{"aweme_info": map[string]any{
+			"aweme_id": id, "desc": "越南 " + id, "create_time": start.Add(-time.Hour).Unix(),
+		}}
+	}
+	calls := 0
+	page := &pageFake{
+		respond: func(string, int) []browser.Response {
+			calls++
+
+			out := []browser.Response{{URL: "https://www.douyin.com/aweme/v1/web/search/item/?a=1", Status: 200,
+				RequestID: "d1"}}
+			if calls >= 2 {
+				out = append(out, browser.Response{URL: "https://www.douyin.com/aweme/v1/web/search/item/?a=2",
+					Status: 200, RequestID: "d2"})
+			}
+
+			return out
+		},
+		bodies: map[string]string{
+			"d1": asJSON(t, map[string]any{"status_code": 0, "has_more": 1, "data": []any{video("7300000000000000009")}}),
+			"d2": asJSON(t, map[string]any{"status_code": 0, "has_more": 0, "data": []any{video("7300000000000000010")}}),
+		},
+		eval: func(string, string) any {
+			return map[string]any{"href": "https://www.douyin.com/search/x", "ready": "complete", "text": ""}
+		},
+	}
+	rig.page("listening:douyin", page)
+
+	a := rig.search(t, listening.SourceDouyin)
+
+	page.mu.Lock()
+	scrolls := page.scrolls
+	page.mu.Unlock()
+
+	assert.Equal(t, 0, scrolls, "no scroll once the log says there are no more")
+	assert.Len(t, a.Items, 2)
+}
