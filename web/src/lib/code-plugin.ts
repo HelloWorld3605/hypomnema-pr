@@ -40,23 +40,14 @@ function darkened(color: string, against: number) {
 }
 
 // Each syntax colour is darkened until it reads on light code. A scope with a dark fill of its own
-// (carriage-return, untracked markup) draws light text on it: its fill is darkened until that text reads instead.
+// (carriage-return, untracked markup) draws light text on it and is kept as github-light has it.
 export const readableLightTheme: ThemeRegistrationRaw = {
   ...githubLight,
   name: "hypomnema-light",
   tokenColors: githubLight.tokenColors?.map((rule) => {
     const { foreground, background } = rule.settings
-    if (!foreground) return rule
     const fill = background && rgbOf(background)
-    if (fill && luminance(fill) < darkestSurfaceLuminance) {
-      const text = rgbOf(foreground)
-      return text
-        ? {
-            ...rule,
-            settings: { ...rule.settings, background: darkened(background, luminance(text)) },
-          }
-        : rule
-    }
+    if (!foreground || (fill && luminance(fill) < darkestSurfaceLuminance)) return rule
     return {
       ...rule,
       settings: { ...rule.settings, foreground: darkened(foreground, darkestSurfaceLuminance) },

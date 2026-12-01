@@ -7,7 +7,7 @@ export const highlightTimeout = 15_000
 const tokens = '[data-streamdown="code-block"] code span[style*="--sdm-c"]'
 
 // highlighted finds a highlighted token of a Markdown code block by its text, waiting for Shiki to colour it.
-export async function highlighted(scope: Locator, text: string) {
+async function highlighted(scope: Locator, text: string) {
   const token = scope.locator(tokens).getByText(text, { exact: true })
   await expect(token).toBeVisible({ timeout: highlightTimeout })
   return token
@@ -29,7 +29,7 @@ export async function codeContrast(scope: Locator, split: string) {
 // textContrast is the lowest WCAG contrast of an element's text colour over what is painted under it: the element
 // is captured with its glyphs hidden and each pixel of the capture is a backdrop the text sits on, as
 // chat.spec.ts's renderedChatContrast samples the chat.
-export async function textContrast(target: Locator) {
+async function textContrast(target: Locator) {
   await target.evaluate((element) => element.setAttribute("data-contrast-sample", ""))
   const backdrop = await target.screenshot({
     scale: "css",

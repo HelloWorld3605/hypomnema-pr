@@ -28,6 +28,8 @@ const rules = (theme: typeof githubLight) =>
 describe("code plugin", () => {
   it("highlights light code at 4.5:1 on every light code surface", () => {
     for (const { scope, foreground, background } of rules(readableLightTheme)) {
+      // A scope with a dark fill draws light text on it and keeps github-light's colours (the next test).
+      if (background && !lightSurfaces.includes(background)) continue
       for (const surface of background ? [background] : lightSurfaces) {
         expect
           .soft(
@@ -45,6 +47,9 @@ describe("code plugin", () => {
     expect(readable.map(({ scope }) => scope)).toEqual(base.map(({ scope }) => scope))
     const distinct = (list: typeof base) => new Set(list.map(({ foreground }) => foreground)).size
     expect(distinct(readable)).toBe(distinct(base))
+    const filled = (list: typeof base) =>
+      list.filter(({ background }) => background && !lightSurfaces.includes(background))
+    expect(filled(readable)).toEqual(filled(base))
   })
 
   it("pairs the light theme with github-dark-default", () => {
