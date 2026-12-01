@@ -429,7 +429,9 @@ func TestListTasksFillsABoard(t *testing.T) {
 		INSERT INTO task_follow_ups (id, task_id, note, asked_by, created_at)
 			SELECT 'first-note', id, 'First note', 'owner', 1 FROM tasks WHERE spec = 'open a'
 			UNION ALL
-			SELECT 'second-note', id, 'Second note', 'coordinator', 1 FROM tasks WHERE spec = 'open a';
+			SELECT 'second-note', id, 'Second note', 'coordinator', 1 FROM tasks WHERE spec = 'open a'
+			UNION ALL
+			SELECT 'earliest-note', id, 'Earliest note', 'owner', 0 FROM tasks WHERE spec = 'open a';
 		INSERT INTO events (kind, run_id, task_id, payload, created_at)
 			SELECT 'task.status', run_id, id, json_object('review', json_object('task_id', id)), 1
 			FROM tasks WHERE spec IN ('open a', 'closed a');
@@ -456,9 +458,11 @@ func TestListTasksFillsABoard(t *testing.T) {
 	require.NotNil(t, first.LatestDispatch)
 	assert.Equal(t, "retry-attempt", first.LatestDispatch.Id)
 	require.NotNil(t, first.FollowUps)
-	require.Len(t, *first.FollowUps, 2)
-	assert.Equal(t, "first-note", (*first.FollowUps)[0].Id)
-	assert.Equal(t, "second-note", (*first.FollowUps)[1].Id)
+	require.Len(t, *first.FollowUps, 3)
+	// Oldest first by created_at, then insertion order: the last row inserted has the oldest time.
+	assert.Equal(t, "earliest-note", (*first.FollowUps)[0].Id)
+	assert.Equal(t, "first-note", (*first.FollowUps)[1].Id)
+	assert.Equal(t, "second-note", (*first.FollowUps)[2].Id)
 	assert.Equal(t, []string{"open", "closed"}, objectives(board.JSON200.Runs))
 	for _, run := range board.JSON200.Runs {
 		detail, err := c.GetRunWithResponse(ctx, run.Id)

@@ -72,15 +72,16 @@ export function BrowserSignInDialog({
   const [take, setTake] = useState(1)
   const [control, setControl] = useState<OwnerControl["state"]>("connecting")
   const gone = control === "refused" || control === "lost"
+  // However the dialog closed, by the owner or on its own once signed in, the next one starts connecting (issue #1558):
+  // reset as the prop changes, during render (react.dev, "Adjusting some state when a prop changes").
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (!open) setControl("connecting")
+  }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) setControl("connecting")
-        onOpenChange(next)
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       {trigger}
       <DialogContent size={opened ? "full" : "lg"}>
         <DialogHeader>

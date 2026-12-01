@@ -320,6 +320,71 @@ test("a click on a push for the chat in a tab keeps that tab as it is", async ({
   expect(await kept(page)).toBe(true)
 })
 
+// Scenario: the owner opens Settings, goes to General from its menu, types in About you, and clicks the test push
+// twice (review of PR #1384, issue #1393). The tab came to General inside the app, so the browser may still give the
+// worker the address it loaded (Chromium's WindowClient.url stays /settings, as OpenClaw's sw.js:698 notes): each
+// click still finds that tab on General and scrolls it to Notifications, without loading it again, so the edit stays.
+test("a click on the test push finds a General opened from the Settings menu", async ({ page }) => {
+  await fakeServer(page, [laptop])
+  await page.goto("/settings")
+  await page.evaluate("navigator.serviceWorker.ready")
+  await page.reload()
+  await expect.poll(() => page.evaluate("!!navigator.serviceWorker.controller")).toBe(true)
+  await page.getByRole("link", { name: "General", exact: true }).click()
+  await expect(page).toHaveURL(/\/settings\/general$/)
+  const field = page.getByRole("textbox", { name: "Memory" })
+  await expect(field).toHaveValue(ownerMemory)
+  await field.fill(`${ownerMemory}\nA rule not saved yet.`)
+  await keep(page)
+
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole("heading", { name: "General", level: 1 }).scrollIntoViewIfNeeded()
+    await expect(card(page)).not.toBeInViewport({ ratio: 1 })
+
+    await clickIn(page, "/settings/general#notifications")
+
+    await expect(page).toHaveURL(/\/settings\/general#notifications$/)
+    await expect(card(page)).toBeInViewport({ ratio: 1 })
+    await expect(field).toHaveValue(`${ownerMemory}\nA rule not saved yet.`)
+    expect(await kept(page)).toBe(true)
+  }
+  await shot(page, "general-from-menu")
+})
+
+// Scenario: the owner went from Team to a chat with a Task open beside it inside the app, and another tab on Team is
+// in front when he clicks a push for that chat (review of PR #1384, issue #1393): the tab on the chat is the one on
+// its page, though the browser may still give the worker the address it loaded; the Team tab stays where it is.
+test("a click on a push for a chat finds the tab that went there inside the app", async ({
+  page,
+}) => {
+  await fakeServer(page, [laptop])
+  await page.goto("/team")
+  await page.evaluate("navigator.serviceWorker.ready")
+  await page.reload()
+  await expect.poll(() => page.evaluate("!!navigator.serviceWorker.controller")).toBe(true)
+  // The app goes to the chat as its links do, through the history, without loading the page again.
+  await page.evaluate(
+    "history.pushState(history.state, '', '/chats/cht_1?task=tsk_3'); dispatchEvent(new PopStateEvent('popstate', { state: history.state }))",
+  )
+  await expect(page).toHaveURL(/\/chats\/cht_1\?task=tsk_3$/)
+  const address = page.url()
+  await keep(page)
+
+  const other = await page.context().newPage()
+  await other.goto("/team")
+  await expect.poll(() => other.evaluate("!!navigator.serviceWorker.controller")).toBe(true)
+  await other.bringToFront()
+  const otherAddress = other.url()
+  await keep(other)
+
+  await clickIn(page, "/chats/cht_1")
+
+  expect(page.url()).toBe(address)
+  expect(await kept(page)).toBe(true)
+  expect(other.url()).toBe(otherAddress)
+  expect(await kept(other)).toBe(true)
+})
+
 test.describe("renewal against the control plane", () => {
   test.use({ baseURL: "http://127.0.0.1:4180" })
 

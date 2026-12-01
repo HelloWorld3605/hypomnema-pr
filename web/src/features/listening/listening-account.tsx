@@ -214,7 +214,8 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
       setDone(true)
       void queryClient.invalidateQueries({ queryKey: getListeningQueryKey() })
       said(`${source.label}'s account is signed in`)
-      setTimeout(() => setOpen(false), 1200)
+      // Closed as the owner closes it, so that the next sign-in starts at its first step (issue #1558).
+      setTimeout(() => change(false), 1200)
     },
   })
 

@@ -31,9 +31,9 @@ type Maintenance struct {
 	// CacheAges measures the build caches by age, for the record of a pass that left the node blocked or of a
 	// dry run (issue #1472, section 6).
 	CacheAges func(ctx context.Context) *diskguard.CacheAges
-	// ProcessesUsing says whether a process uses a directory, and whether that could be known; ProcessesUsing
-	// when nil.
-	ProcessesUsing func(dir string) (inUse, known bool)
+	// ProcessesUsing says which of the directories a process uses, and whether that could be known, in one scan;
+	// ProcessesUsingAny when nil.
+	ProcessesUsing func(dirs []string) (inUse map[string]bool, known bool)
 }
 
 func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
@@ -76,6 +76,10 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 			d.cleanConversationTemps(guarded, &r)
 			if r.DryRun {
 				r.notLookedAt(ClassGoCache, "a dry run trims no cache")
+				// What the last real trim found, which a heartbeat's recovery clears (issue #1517).
+				d.diskMu.Lock()
+				r.Blocked = d.diskBlocked
+				d.diskMu.Unlock()
 			} else {
 				r.Blocked = d.trimCaches(guarded)
 			}

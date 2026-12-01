@@ -41,8 +41,12 @@ type GitHub struct {
 	Repositories []string
 
 	mu sync.Mutex
-	// checks is the conclusion of the head's one required check: "" while it runs.
+	// checks is the conclusion of the head's one required check: "" while it runs. queued says the CI workflow's
+	// run waits for a runner (Queue): its check suite is QUEUED and it has no check run yet. side says the quick
+	// side workflow's required status is on the head, from the first Queue on.
 	checks string
+	queued bool
+	side   bool
 	// completedAt is when the head's required check ended, as GitHub says it; state is the pull request's, OPEN,
 	// CLOSED or MERGED.
 	completedAt string
@@ -189,7 +193,17 @@ func (g *GitHub) Push(sha string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	g.head, g.checks = sha, ""
+	g.head, g.checks, g.queued = sha, "", false
+}
+
+// Queue makes the head's CI workflow run wait for a runner, as GitHub has it before its first job starts (issue
+// #1456): the run's check suite is QUEUED and none of its check runs, the required one among them, exists yet. The
+// quick side workflow's required status is there and green from then on. Conclude ends it.
+func (g *GitHub) Queue() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.checks, g.queued, g.side = "", true, true
 }
 
 // New returns a GitHub with a fresh App key, whose installation covers kl3inIT/hypomnema and kl3inIT/MemoryOS.
@@ -220,7 +234,7 @@ func (g *GitHub) ConcludeAt(conclusion, completedAt string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	g.checks, g.completedAt = conclusion, completedAt
+	g.checks, g.completedAt, g.queued = conclusion, completedAt, false
 }
 
 // SetState sets the pull request's state: OPEN, CLOSED or MERGED.
@@ -360,9 +374,38 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		g.reads++
 		g.asked = append(g.asked, auth)
 
-		status, conclusion, completed := "IN_PROGRESS", any(nil), any(nil)
+		status, conclusion, completed, suite := "IN_PROGRESS", any(nil), any(nil), "IN_PROGRESS"
 		if g.checks != "" {
-			status, conclusion, completed = "COMPLETED", g.checks, g.completedAt
+			status, conclusion, completed, suite = "COMPLETED", g.checks, g.completedAt, "COMPLETED"
+		}
+
+		// The rollup as this repository's has it: the side workflow's required status, green at once (once Queue
+		// was called), and the CI workflow's required check run, absent while its run is queued.
+		var contexts []any
+		if g.side {
+			contexts = append(contexts, map[string]any{
+				"__typename": "StatusContext", "context": "migrations-current", "state": "SUCCESS",
+				"createdAt": "2026-11-27T09:59:00Z", "isRequired": true,
+			})
+		}
+
+		if g.queued {
+			suite = "QUEUED"
+		} else {
+			contexts = append(contexts, map[string]any{
+				"__typename": "CheckRun", "name": "Required", "status": status, "conclusion": conclusion,
+				"startedAt": "2026-11-27T10:00:00Z", "completedAt": completed, "isRequired": true,
+			})
+		}
+
+		// The head's check suites: each workflow run's, and one an installed App without a run of its own leaves
+		// QUEUED for ever, as GitHub makes one for every App with the checks permission.
+		suites := []any{
+			map[string]any{"status": "COMPLETED", "workflowRun": map[string]any{
+				"workflow": map[string]any{"name": "Migration numbers on main"},
+			}},
+			map[string]any{"status": suite, "workflowRun": map[string]any{"workflow": map[string]any{"name": "CI"}}},
+			map[string]any{"status": "QUEUED", "workflowRun": nil},
 		}
 
 		resp, err := answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
@@ -370,12 +413,9 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 				"state": g.prState(), "mergeable": "MERGEABLE", "headRefOid": g.head, "headRefName": "hyp/tsk_1",
 				"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 					"statusCheckRollup": map[string]any{"contexts": map[string]any{
-						"pageInfo": map[string]any{"hasNextPage": false},
-						"nodes": []any{map[string]any{
-							"__typename": "CheckRun", "name": "Required", "status": status, "conclusion": conclusion,
-							"startedAt": "2026-11-27T10:00:00Z", "completedAt": completed, "isRequired": true,
-						}},
+						"pageInfo": map[string]any{"hasNextPage": false}, "nodes": contexts,
 					}},
+					"checkSuites": map[string]any{"nodes": suites},
 				}}}},
 			},
 		}}})

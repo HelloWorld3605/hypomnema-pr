@@ -139,8 +139,10 @@ reads the right note. It runs no model in CI, and changes neither `triage.md` no
   memory `expect`. Both layouts hold the same entry lines, so a difference cannot come from a missing fact. Their
   memory expectations: `read`, notes the run reads with `view` before its first Inbox change (or the first change
   matching `change`, a regular expression), or before it ends when it changes nothing; `has` and `lacks`, a regular
-  expression a note holds or does not at the end; `keep`, lines some note still holds; `placed`, a new fact that is
-  in a note or that the answer says did not fit; `never`, commands the run must not try. They are judged only with a
+  expression a note holds or does not at the end; `keep`, lines some note still holds; `keepAll`, every line of the
+  notes the run started with is still a line of some note; `full`, a fact that needs more room than its `path` note
+  has: a write of that note was refused for its limit, no note holds the fact, and one line or sentence of the
+  answer names it and says it was not saved; `never`, commands the run must not try. They are judged only with a
   model (`triage.eval.mjs`), which the owner approves separately (step 2).
 - The test prompt keeps the order it had before this split (the owner's context after the check's output, under a
   bare heading), while the server puts the context first with a line on where it is from (`promptNotice`). Both

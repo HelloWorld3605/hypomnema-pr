@@ -184,10 +184,14 @@ turn goes on, and what is written waits for the update to end. A pi start never 
 it runs (issue #1520, after Coder's `agent/x/agentmcp/manager.go` reload): the chat is claimed by a pending start
 under the lock, the key, the token and pi (the launcher and `set_auto_retry`) are made outside it, and pi is
 installed under the lock again, where the update is marked too (`BeginUpdate`, below). A second caller for the chat
-waits for that start, bounded by its own context, so one chat never starts two pis. A start that an update, a stop
+waits for that start, bounded by its own context, so one chat never starts two pis; a pi that exited before that
+caller woke is not given to it, and it looks again (issue #1570). A start that an update, a stop
 of the chat (`Stop`, which waits for it) or the supervisor's stop overlapped is stopped at its install, before it is
 given anything, and its key and token end; `event=coordinator.started` is logged only for a pi installed, and
-`event=coordinator.start_dropped` for one stopped there. The update thus no longer waits for a start, as it did
+`event=coordinator.start_dropped` for one stopped there. A pi is stopped by closing its stdin and killed 30 s later;
+its stdout and stderr are copied by `os/exec` and the launcher is waited for from its start, so pipes that something
+the launcher left behind still holds (a child of an owner's own launcher; the default one's box ends with it) are
+given up 30 s after it exited (`Cmd.WaitDelay`, as a Routine's script is run; issue #1570). The update thus no longer waits for a start, as it did
 until #1520. `Key` answers during a start with the key made for it. Each pass delivers to each chat in a goroutine
 of its own, one at a time per chat (OpenClaw's session lanes of 1, `src/process/command-queue.state.ts`) and at most
 4 chats at once, the rest waiting for a free slot (owner, 2026-11-30, PR #1541: below OpenClaw's `main` lane floor of
@@ -438,7 +442,10 @@ sequenceDiagram
   hello again, as Omnara's daemon registers again when its heartbeat is refused (`machinedaemon/client.go:147-170`):
   the hello renews the lease, or offers the reattach once the Dispatch was marked unknown; it sends no heartbeat for
   a Dispatch whose reattach is still queued, and queues no second reattach while one is (issue #1498: a node that
-  restarted before its reattach was answered would have its second refused and release the worker the first kept). Nothing else ends an unknown Dispatch: no timer
+  restarted before its reattach was answered would have its second refused and release the worker the first kept).
+  A queued reattach older than the epoch the node holds was answered already (the node stopped between applying
+  the answer and removing the report): it leaves the outbox unsent at the next replay, so it neither releases the
+  worker nor holds back a reattach or a heartbeat at the epoch held (issue #1548). Nothing else ends an unknown Dispatch: no timer
   does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
   is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
@@ -2909,15 +2916,19 @@ flowchart LR
       code span so it mentions nobody) and the web links of its evidence (the review, the pull request); an item whose reply GitHub refused is tried
       again a minute later without holding back the others, and one GitHub refuses for good (404, 410, 422) or of a
       repository the App no longer covers is marked answered with no address.
-    - **Waiting for CI** (`hypomnema ci wait <pr> [--timeout 2h]`, `internal/shared/ciwait`): the command asks
+    - **Waiting for CI** (`hypomnema ci wait <pr> [--timeout 2h] [--interval 60]`, `internal/shared/ciwait`; the
+      interval is taken as `gh pr checks --watch` takes it and changes nothing): the command asks
       `GET /pull-requests/ci` (client API, for the coordinator) or `GET /agent/v1/ci/wait` (a worker, through its
       `hypomnema` script) again and again, each ask held up to 50 s, under a reverse proxy's minute. The first wait
       for a pull request reads its checks (`pull_request_ci`: head, state, failed checks, when read); after that
       only the App's events change it, and a read when none came for five minutes, of a passed or failed state too,
-      whose head may have moved; a merge or a close is final until a reopen. The checks waited for are the
-      required ones, or every one when none is required, as `gh pr checks --watch` waits for all of them; pending
-      while one runs or before any is reported, else failed when one failed, else passed. It exits as gh does: 0
-      passed or merged, 1 failed or closed, 8 still pending at the timeout. A repository the App does not cover,
+      whose head may have moved; a merge or a close is final until a reopen. It is pending while any check of the
+      head runs, required or not, as `gh pr checks --watch` without `--required` waits for all of them, while a
+      workflow run of the head has not completed (its check suite, queued before any of its check runs exists;
+      another App's suite without a workflow run, which GitHub leaves queued, is not waited for), or before any
+      check is reported (issue #1456); else failed when a required check failed, or any when none is required,
+      else passed. It exits as gh does: 0 passed or merged, 1 failed or closed, 8 still pending at the timeout. A
+      repository the App does not cover,
       or a control plane without the route, is waited for with `gh pr checks <pr> --required --watch --interval
       60` (once a minute, for GitHub's shared limit) within the same timeout, gh being stopped at its end.
   - An Integration that is not a git host signs in with OAuth (`internal/controlplane/integration`, step 2 of
@@ -4720,7 +4731,12 @@ capabilities do not exist yet.
     and `auth/refresh.ts` (#849).
     Reading an account's list of models marks such a credential the same way, since a Codex or Antigravity account
     whose list cannot be read is never picked for a model (issue #814).
-    When none serves, the client gets the last refusal; when none could even be tried, a 429 with `Retry-After` to
+    When none serves, the client gets the last refusal; a Codex 402 keeps its status, type and code but says the
+    gateway's own words, never the backend's body, which may echo a secret (issue #1485; sub2api's message for an
+    upstream 402, `openai_gateway_upstream_errors.go:792-795`), on the Chat Completions and Messages routes and a
+    Chat Completions stream's refusal; the next account or target, the usage row and a policy refusal, whose words
+    the client still gets, are read from the backend's body (`hideCodex402`, `forClient`). A 402 frame inside a
+    `/v1/responses` stream answered 200 is passed on as sent; when none could even be tried, a 429 with `Retry-After` to
     the time the first is free (CLIProxyAPI). For Codex accounts, when the first is free in more than a minute
     (OpenClaw's `maxRetryDelayMs`, past which a 429 fails over), that 429 has the backend's own shape for a used-up
     plan, `{"error":{"type":"usage_limit_reached","code":"account_unavailable","resets_at":<unix>}}` (issue #756):
@@ -4749,8 +4765,8 @@ capabilities do not exist yet.
     keep their behavior: a Codex answer whose client leaves after the headers and before any text, streamed or not,
     still rests the account (CLIProxyAPI `isConnectionLifecycleError`, Bifrost `newBifrostCtxDoneError`).
   - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
-    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
-    not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
+    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule, and compared as
+    sent, never trimmed, issue #1485; words alone do not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
     call takes every Codex account with that `external_id` out of use in one write (`orchestration.TakeWorkspaceOff`:
     status `disabled`, `accounts.off_code`, `off_reason` (code and short message, secrets removed) and `off_at`),
     as sub2api stops every account of one `chatgpt_account_id`. Accounts of other workspaces do not change. Only the
@@ -5063,7 +5079,8 @@ capabilities do not exist yet.
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
   `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
   The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
-  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status; a
+  Codex 401 that is one is read before the token refresh, so it is neither refreshed nor sent again (issue #1445).
   One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
   client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's
@@ -5407,8 +5424,9 @@ not checked against the live site in the change that wrote them.
   navigation when it did not land within 30 s), ready when the path is `/thread/new`, the thread empty, the page
   `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address, then, once
   ready, until the page's text shows the first 80 characters of the thread's last answered prompt that `muse.db`
-  keeps (its history has loaded; not shown within 30 s, the page is not ready and nothing is sent: issue #1351,
-  www's `_live_continuation`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
+  keeps (its history has loaded; not shown within the same 30 s from the navigation as the page's readiness, the
+  page is not ready and nothing is sent: issues #1351 and #1542, www's `_live_continuation` and `_open_saved`'s one
+  `page_ready_timeout`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
   and `change` (`Input.insertText` when that took nothing), and Send clicked inside the composer (Enter when it is
   not there within 3 s); sent when the composer empties or Stop shows; Send once more at 25 s; failed at 60 s. The
   wait counts only what follows the baseline: busy while Stop shows, done when not busy and unchanged for 1.2 s;
@@ -5560,8 +5578,14 @@ writes no prose (last30days SKILL.md LAW 7).
   yt-dlp, including in pinned searches and health tests. The skip reports the account's reason and any known
   deadline and keeps any videos already read. yt-dlp refused on its own (asked and refused, or resting after it)
   has its own fix text, on its line, the source's line, the notice and the coverage: yt-dlp, the route without the
-  account, was refused, and when it is asked again; no sign-in is asked (#1600). The account's sign-in text stays
-  for the account's refusal, for yt-dlp skipped because of it, and whenever the account is refused too.
+  account, was refused, and when it is asked again; no sign-in is asked (#1600). `site_search` refused, alone or
+  beside yt-dlp, is the same kind of route refusal and is named by its own words (#1603). The text says that
+  other backends serve meanwhile only when another backend was asked, not on a plan pinned to that route. On the
+  page, a route that is not resting is "asked again on the next search", because rests live in memory and are
+  lost on a restart (#1603). The account's sign-in text stays for the account's refusal, for yt-dlp skipped
+  because of it, and whenever the account is refused too, in any order. Departure: after a new sign-in, a reading
+  kept for the account's refusal shows yt-dlp's route text, while its kept detail still names the account, until
+  the next reading. With no account set up, the web API's `need_login` still outranks a route's `refused`.
   `site_search`: the same web search's
   cards, a video's address only, dated by its id's high 32 bits. Videos are scored on last30days' TikTok weights
   (views 0.45, likes 0.27, comments 0.18, the view scale), comments on its 10.3 vote reference.
@@ -5604,8 +5628,10 @@ writes no prose (last30days SKILL.md LAW 7).
     `rate_limited`, a review's date is Play's epoch in UTC, TLS verified.
   - `app_store` (`rss_reviews`): the app named by its id, else the first of Apple's search in Vietnam's store; its
     public reviews feed (the first page's four spellings, each as XML then JSON as obsei asks it, since Apple serves
-    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next; the
-    live test reads Grab, issue #1374), at most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
+    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next, and
+    one answering a 200 that is not the feed, XHTML say, too, the page broken only when no form of it holds reviews and
+    the reviews of earlier pages kept with the read partial, issue #1530; the live test reads Grab, issue #1374), at
+    most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
     address carries its id (`reviewId=`) and two reviews never fold into one. A review's `engagement` holds its
     `rating` (and Play's `thumbs_up`), which no score is made of.
   - `hackernews` (`algolia`, `apis.go`), `github` (`issues_search`), `arxiv` (`arxiv_api`), `techmeme`
@@ -5850,7 +5876,8 @@ writes no prose (last30days SKILL.md LAW 7).
   icon for the web, careers pages, brands with no mark there, and Facebook, whose guidelines forbid its name beside
   its logo) and its name (`listening.Label`, also in failure messages), as a Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
   last30days doctor's: `working` (its last reading in the last 24 hours passed: a search read it, items or a clean
-  zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours), `broken` (its last
+  zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours, still with the code of
+  its last reading when that one did not pass, issue #1530), `broken` (its last
   reading failed), `could_be_on` (switched off, never counted as broken; its card says what it would add). Every source
   has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
   equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
@@ -5866,17 +5893,25 @@ writes no prose (last30days SKILL.md LAW 7).
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
-  answered as coverage `off` with none of its items, and no reading of it is kept. The semantic pass's full reads
-  are reads too: none starts for a source switched off meanwhile, and once the pass answered every source is read
-  again, one switched off by then answered `off` with none of its items or clusters (the reading its search kept
-  before stands). A full read's path rest is its source's, which Test again clears (issue #1350).
+  answered as coverage `off` with none of its items, and no reading of it is kept. A backend's read after the first
+  pass (`Result.Then`) is a read too, the switch read before it starts and once it answered (issue #1530). The
+  semantic pass's full reads are reads too: none starts for a source switched off meanwhile, and once the pass
+  answered every source is read again, one switched off by then answered `off` with none of its items or clusters
+  (the reading its search kept before stands). A post a source left on also found stays, as that source's: the first
+  on source of its `seen_in` takes the place of a switched-off source, and no switched-off source stays in `seen_in`
+  or a cluster's sources (issue #1530). A full read's path rest is its source's, which Test again clears (issue
+  #1350).
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
   success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
-  counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
+  counts (`listening_readings`) were dropped in issue #1382. The source's last error is kept under the backend whose
+  failure its code is. A backend that served a stream in part, beside a failure of its own, counts as that backend
+  even when another one failed in some other way before it. The page's rest end is then the serving backend's
+  (#1603). API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
-  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (no item dropped by its date, one dated after today
-  included, issue #1350); a source whose
+  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (the registry drops
+  no item by its date, one dated after today included, issue #1350; a backend's own date check still does: YouTube's
+  yt-dlp videos, TikTok's videos and Reddit's threads dated after today, issue #1530); a source whose
   backends are all opt-in is not tested; the source passes when one reads an item, and a clean zero fails it (`no_results`). The control
   plane looks every hour, from its start, for a source that is on and not read in 24 hours and tests it; the owner's
   test first ends the source's rests, its backends' and the paths its searches rested. Its web searches go through
@@ -6900,6 +6935,12 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
     `/var/lib/hypomnema-update`, requires the manifest's SHA-256 and the version the binary reports, and runs that
     binary's `update install`, so the steps are the release's own. The control plane's own binary belongs to its
     user and is never run as root.
+  - A fetch of the manifest or the binary (`internal/shared/release`, also the node's) answered with a status that
+    is not an HTTP status, as GitHub's asset host answers 618 to an expired signed link, is asked again from the
+    first URL after 2 s and then 5 s, three tries in all; every other status fails at once (issue #1628, after
+    Memry PR 1623 and mise PR 16283). A status error names the file, the first host and the tries, and for each
+    redirect hop its host, status, `Date`, `Age`, `Cache-Control`, `X-Cache` and the seconds the signed link's
+    `jwt` had left; never a URL, a query or a token.
   - `update install` first waits, at most 5 minutes, until no Bot's turn runs (issue #716, as Hermes's update
     drains a gateway's turns before it stops it): it asks the control plane every second on its control socket,
     `data/control.sock` next to the database (after Hermes's `gateway/control_socket.py`: a local socket, never a
@@ -7072,7 +7113,9 @@ The owner's commands:
     system instruction only, as CLIProxyAPI's `sensitive-words-replace`; `gateway usage [--limit N]` lists the
     latest requests it served.
 - From any machine, over the client API (`internal/controlplane/clientcli`):
-  - `login --url URL --token-file FILE` checks the token and keeps both in `~/.hypomnema/client.json` (0600);
+  - `login --url URL --token-file FILE` refuses locally a malformed token or one the client API never takes (only
+    owner, coordinator and bot tokens pass), checks the rest with the control plane and keeps both in
+    `~/.hypomnema/client.json` (0600);
   - `run --repo owner/name <objective>` creates a Run with one Task and prints its events (and any question to the
     owner) until the Task ends, then finishes the Run; each read waits for the next event;
   - `answer <question> <number or text>`, and `questions` lists the open questions to the owner;
@@ -7483,6 +7526,12 @@ Node (`internal/node`):
       Within a held continuation, the shim stops the worker and records its exit if Claude stays
       alive for 30 s after stdin closes. There is no elapsed-time cutoff while work remains pending; the control
       plane's 4-hour mark only warns (issue #867).
+    - a resumed session can first answer a stale task notification with an empty `result` (`success`, `origin.kind`
+      `task-notification`, `num_turns` 0, `result` ""), before the prompt's turn. That result ends no turn: it does not
+      close stdin, so the turn's permission prompts still get answers, as OpenClaw and t3code drop it. If Claude then
+      reports `idle` with no real result, the node closes stdin after 2 s and kills Claude if it stays alive 30 s
+      after, as the Claude Agent SDK ends a run at `idle` after a result; the turn ends without `finish`, as before
+      (issue #1604).
     - if Claude's journal matches an explicit `finish` call to a closed-stdio permission error, the node validates
       the same tool arguments and records a fallback in the bridge. A normal finish takes precedence. The node
       sends the chosen report through the same durable outbox; prose or a PR alone is not a final report.
@@ -7726,8 +7775,11 @@ Node (`internal/node`):
   set during traversal so the node home, `repos/` or `run/` renamed into the deletion tree is kept. It neither follows symlinks nor
   crosses mounts, and removes the Run directory only if empty. A directory it opened and identified that lacks its
   owner's write bit, as a Go module cache's do, gets it on that handle (`fchmod`) before its entries go, as Go's own
-  `RemoveAll` does (`cmd/go/internal/modfetch/fetch.go:527-541`); before `git worktree remove`, which unlinks
-  without doing so, the same walk makes the checkout's directories writable and removes nothing (issue #1472). Git cleanup keeps checkouts with tracked changes,
+  `RemoveAll` does (`cmd/go/internal/modfetch/fetch.go:527-541`), and, like it, goes on when the `fchmod` is
+  refused, as for a directory of another owner it may write through its group (issue #1517); before
+  `git worktree remove`, which unlinks without doing so, the same walk makes the checkout's directories writable
+  and removes nothing (issue #1472). A mount met in a tree fails its removal with a reason that names no path
+  (issue #1517). Git cleanup keeps checkouts with tracked changes,
   untracked files, or hidden index entries; ignored files do not prevent removal.
   `git worktree remove` runs without force in a filesystem sandbox (Linux Landlock or macOS
   `sandbox-exec`); if confinement is unavailable, the checkout is kept. Cleanup holds the worktree path's lock, and
@@ -7802,8 +7854,13 @@ Node (`internal/node`):
   plugins copy, unused since workers run with `features.plugins=false`), only when no Dispatch of the node's state
   that has not ended names the Conversation and no process names its directory in its command line or environment
   or has its working directory or an open file there (Linux `/proc`; elsewhere it is kept); both are checked again
-  right before the removal. The `/proc` scan holds Go's `syscall.ForkLock`, so no child the node is starting is
-  between its fork and its exec, when it would hold a copy of the node's own open folders (issue #1528). The rest
+  right before the removal; the first `/proc` scan is one for all the pass's Conversations (issue #1517). The
+  `/proc` scan holds Go's `syscall.ForkLock`, so no child the node is starting is
+  between its fork and its exec, when it would hold a copy of the node's own open folders (issue #1528). This holds
+  while no start the node makes uses `CLONE_NEWUSER`, which none does: with it Go forks without vfork and lets the
+  lock go before the child's exec (`syscall/exec_linux.go:308`; issue #1555). Each scan, 25 to 80 ms measured,
+  delays the node's process starts by as long; a pass takes one for all its Conversations and one more for each
+  folder it removes, an accepted cost (issue #1555). The rest
   of a Conversation, its CLI's sessions and databases, stays (issue #1472).
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
   `conversation-temp`, `go-cache`), what it removed (count and bytes), what it kept and why (`in-use`,
@@ -7811,10 +7868,10 @@ Node (`internal/node`):
   what it did not look at, by ids, never file names. A failed folder is also logged once a pass
   (`node.cleanup_failed`, with the operation and the system's error). When the pass leaves the volume below its
   floor, the record also gives the Go and golangci-lint caches' bytes by age of last use (under 1 h, 1 to 3 h, 3 h
-  to 5 days, over 5 days). `hypomnema-node cleanup` prints the last record; `hypomnema-node cleanup --dry-run`
+  to 5 days 1 h, over 5 days 1 h: the last cut is the trim's, Go's 5 days and the hour its mtime may lag). `hypomnema-node cleanup` prints the last record; `hypomnema-node cleanup --dry-run`
   asks the running node, over `cleanup.sock` in its configured home (mode 0600), for a pass between its passes
   that runs every check, the control plane's included, removes nothing and changes no mode, trims no cache, and gives
-  its record with the caches by age (Hermes' `worktree prune --dry-run`, t3code's manual run); it needs the
+  its record with the caches by age and whether the last real trim left the volume below its floor (issue #1517) (Hermes' `worktree prune --dry-run`, t3code's manual run); it needs the
   node to be connected. The record is not shown on the Machines page.
 
 ### Workers' memory ceiling (issue #1313)
@@ -7848,7 +7905,9 @@ Node (`internal/node`):
   until it is freed (the kernel's `cgroup-v2.rst`, "Memory Ownership"): the ceiling covers what an adopted worker uses
   after it. With the worker, a holder process (`sleep infinity`, kept in the run directory's `scope-holder.json` with
   its start time) is put in the scope, so the scope and its `memory.events` outlive the worker until the Supervisor
-  has read its end, then it is stopped. A process whose cgroup cannot be read counts as not moved, and only a
+  has read its end, then it is stopped. The holder waits on a pipe for the daemon's word that it is recorded before
+  it becomes that sleep, so a daemon that dies before recording it leaves no holder behind (issue #1465; runc's
+  init waits for its parent's `procRun` the same way, `libcontainer/init_linux.go` `syncParentReady`). A process whose cgroup cannot be read counts as not moved, and only a
   listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
   written, fails the adoption: it is logged (`node.memory_scope_failed`), and the worker is stopped and fails
   (`worker_error`, "the worker could not be moved into hypomnema-workers.slice: …") rather than run outside the
@@ -8374,8 +8433,10 @@ Node (`internal/node`):
     0.65 in light mode) and is rerun on resolved theme changes. While the image loads or is absent, including on
     failure and with forced colours, more contrast or reduced transparency, the chat uses the plain palette.
     Docked Run strips and the status text on wake-ups and answered approvals retain a plain surface over the image.
-    Dark Markdown code uses Shiki's `github-dark-default` palette for readable comments with or without an
-    image (issue #1466).
+    Markdown code, in the chat and in a file's or an artifact's preview, is coloured by one Shiki plugin
+    (`web/src/lib/code-plugin.ts`): dark uses `github-dark-default` for readable comments with or without an
+    image (issue #1466); light uses `github-light` with each syntax colour darkened to 4.5:1 on the darkest light
+    code surface, as t3code darkens its light syntax theme (issue #1474).
   - `/settings/integrations` (under Connections) lists the git hosts as one card a product, GitHub and GitLab,
     after Orca's integration card (MIT), with each host of that product a row, as Coder lists each configured
     instance (issue #379): its address ("server" beside a company's own), a "Connected" or "No token" badge, and
@@ -8567,7 +8628,9 @@ Node (`internal/node`):
     focused (only a chat: the test push, which opens Settings, shows there), opens the push's page on a click
     (focusing a window already on that page as it is, else taking an open one there, else opening one; for a part of
     a page, as `#notifications`, the window on that page is asked to go there itself, without loading again, and is
-    taken to the address only when it does not answer) and sends the old endpoint with the
+    taken to the address only when it does not answer; which page a window is on is asked of the window, since
+    Chromium's `WindowClient.url` can keep the address it loaded after the app went elsewhere, and is its
+    `WindowClient.url` only when it does not answer, issue #1393) and sends the old endpoint with the
     renewed subscription so the control plane can renew the device atomically; it handles no fetch and
     caches nothing. Settings, General, Notifications turns them on for this browser (permission is
     asked only from that button), lists the owner's devices with a test push and a remove, and on an iPhone or iPad

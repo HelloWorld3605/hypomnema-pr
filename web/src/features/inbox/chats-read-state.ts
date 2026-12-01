@@ -40,7 +40,7 @@ export const kindNames: Record<InboxChat["kind"], string> = {
 export const defaultsOf = (
   d: InboxChatDefaults,
   integration: string | undefined,
-): InboxChatSourceDefaults => (integration ? d.sources[integration] : undefined) ?? d
+): InboxChatSourceDefaults => (integration ? d.sources?.[integration] : undefined) ?? d
 
 // why says why a chat is in its state: its source's default (for a bot, its kind's when a bot's differs from a
 // person's), or the owner's choice and when.

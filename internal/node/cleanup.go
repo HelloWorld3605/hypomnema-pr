@@ -156,9 +156,10 @@ func printReport(stdout io.Writer, r daemon.CleanupReport) error {
 		_, _ = fmt.Fprintln(w, "The worktree volume is still below its floor: the node takes no new work.")
 	}
 	if ages := r.GoCache; ages != nil {
-		_, _ = fmt.Fprintf(w, "Go build caches by age: under 1 h %s, 1 to 3 h %s, 3 h to 5 days %s, over 5 days %s.\n",
-			bytesText(ages.UnderHourBytes), bytesText(ages.HourToThreeBytes), bytesText(ages.ThreeHoursToFiveBytes),
-			bytesText(ages.OverFiveDaysBytes))
+		// The last cut is the trim's, Go's 5 days and the hour its mtime may lag (diskguard's goCacheAge; issue #1517).
+		_, _ = fmt.Fprintf(w, "Go build caches by age: under 1 h %s, 1 to 3 h %s, 3 h to 5 days 1 h %s, "+
+			"over 5 days 1 h %s.\n", bytesText(ages.UnderHourBytes), bytesText(ages.HourToThreeBytes),
+			bytesText(ages.ThreeHoursToFiveBytes), bytesText(ages.OverFiveDaysBytes))
 	}
 	return w.Flush()
 }

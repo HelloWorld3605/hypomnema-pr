@@ -37,9 +37,11 @@ type RequestState struct {
 	AutoMerge bool
 	Conflict  bool
 	Failed    []string
-	// Checks counts the checks of the head a wait for its CI looks at (issue #1262): the required ones, or every
-	// one when none is required, as `gh pr checks --watch` waits for every check without --required. Pending names
-	// those still running and Failing those that failed, each by its newest run. Read on GitHub only.
+	// Checks counts the checks of the head a wait for its CI judges (issue #1262): the required ones, or every
+	// one when none is required. Failing names those that failed, each by its newest run. Pending names every
+	// check of the head still running, required or not, as `gh pr checks --watch` without --required waits for
+	// all of them, and every workflow run of the head not completed yet, by its workflow's name, a queued one
+	// before its first check run exists too (issue #1456). Read on GitHub only.
 	Checks  int
 	Pending []string
 	Failing []string
@@ -218,6 +220,7 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 	var (
 		state  RequestState
 		checks []githubCheck
+		runs   []string
 		after  string
 	)
 
@@ -232,13 +235,14 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 			return RequestState{}, err
 		}
 
-		got, more, next, err := githubRequestPage(body)
+		got, more, running, next, err := githubRequestPage(body)
 		if err != nil {
 			return RequestState{}, err
 		}
 
+		// Every page answers the same check suites.
 		if page == 0 {
-			state = got
+			state, runs = got, running
 		}
 
 		checks = append(checks, more...)
@@ -251,7 +255,7 @@ func githubReadRequest(ctx context.Context, client *http.Client, r Request, toke
 	}
 
 	state.Failed = failedRequired(checks)
-	state.Checks, state.Pending, state.Failing, state.Completed = ciOf(checks)
+	state.Checks, state.Pending, state.Failing, state.Completed = ciOf(checks, runs)
 
 	return state, nil
 }
@@ -312,6 +316,7 @@ const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: In
                 }
               }
             }
+            checkSuites(first: 100) { nodes { status workflowRun { workflow { name } } } }
           }
         }
       }
@@ -373,9 +378,19 @@ type githubCheck struct {
 	} `json:"checkSuite"`
 }
 
-// githubRequestPage reads one answer: the pull request's state, this page's checks, and the cursor of the next
-// page, "" when there is none.
-func githubRequestPage(body []byte) (RequestState, []githubCheck, string, error) {
+// githubCheckSuite is a check suite of the head: a workflow run's when WorkflowRun is set.
+type githubCheckSuite struct {
+	Status      string `json:"status"`
+	WorkflowRun *struct {
+		Workflow struct {
+			Name string `json:"name"`
+		} `json:"workflow"`
+	} `json:"workflowRun"`
+}
+
+// githubRequestPage reads one answer: the pull request's state, this page's checks, the workflows whose run on the
+// head has not completed, and the cursor of the next page, "" when there is none.
+func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, string, error) {
 	var answer struct {
 		Data struct {
 			Repository struct {
@@ -397,6 +412,9 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, string, error)
 										Nodes []githubCheck `json:"nodes"`
 									} `json:"contexts"`
 								} `json:"statusCheckRollup"`
+								CheckSuites struct {
+									Nodes []githubCheckSuite `json:"nodes"`
+								} `json:"checkSuites"`
 							} `json:"commit"`
 						} `json:"nodes"`
 					} `json:"commits"`
@@ -407,12 +425,12 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, string, error)
 	}
 
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return RequestState{}, nil, "", fmt.Errorf("reading GitHub's pull request: %w", err)
+		return RequestState{}, nil, nil, "", fmt.Errorf("reading GitHub's pull request: %w", err)
 	}
 
 	pr := answer.Data.Repository.PullRequest
 	if len(answer.Errors) > 0 || pr == nil {
-		return RequestState{}, nil, "", fmt.Errorf("GitHub answered no pull request (%d errors)", len(answer.Errors))
+		return RequestState{}, nil, nil, "", fmt.Errorf("GitHub answered no pull request (%d errors)", len(answer.Errors))
 	}
 
 	state := RequestState{
@@ -430,11 +448,14 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, string, error)
 	}
 
 	var (
-		checks []githubCheck
-		next   string
+		checks  []githubCheck
+		running []string
+		next    string
 	)
 
 	for _, n := range pr.Commits.Nodes {
+		running = append(running, runningWorkflows(n.Commit.CheckSuites.Nodes)...)
+
 		if rollup := n.Commit.StatusCheckRollup; rollup != nil {
 			checks = append(checks, rollup.Contexts.Nodes...)
 
@@ -444,7 +465,25 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, string, error)
 		}
 	}
 
-	return state, checks, next, nil
+	return state, checks, running, next, nil
+}
+
+// runningWorkflows names the workflows whose run on the head has not completed (issue #1456): a check suite of a
+// workflow run whose status is not COMPLETED (QUEUED, IN_PROGRESS, REQUESTED, WAITING or PENDING, gh's run
+// statuses, pkg/cmd/run/shared/shared.go:26-31), which `gh run watch` waits for until it is completed
+// (pkg/cmd/run/watch/watch.go:162). A queued run has its suite before any of its check runs exists. A suite
+// without a workflow run is another App's, which GitHub makes QUEUED for every App with the checks permission and
+// which stays so when the App never runs one: it is not waited for.
+func runningWorkflows(suites []githubCheckSuite) []string {
+	var running []string
+
+	for _, s := range suites {
+		if s.WorkflowRun != nil && s.Status != "COMPLETED" {
+			running = append(running, s.WorkflowRun.Workflow.Name)
+		}
+	}
+
+	return running
 }
 
 // failedRequired names the required checks that failed, each check by its newest run (gh's eliminateDuplicates
@@ -500,11 +539,15 @@ func failedRequired(checks []githubCheck) []string {
 	return failed
 }
 
-// ciOf is what a wait for the head's CI reads of its checks: how many it looks at, which are pending and which
-// failed, each check by its newest run, in gh's buckets (aggregate.go:38-120): a check run not COMPLETED or a status
-// PENDING or EXPECTED is pending; a failure, an error, a time-out, an action required or a cancel fails. The required checks
-// are looked at, or every check when none is required.
-func ciOf(checks []githubCheck) (int, []string, []string, string) {
+// ciOf is what a wait for the head's CI reads of its checks and of its workflow runs not completed (running): how
+// many checks it judges, which are pending and which failed, each check by its newest run, in gh's buckets
+// (aggregate.go:38-120): a check run not COMPLETED or a status PENDING or EXPECTED is pending; a failure, an error,
+// a time-out, an action required or a cancel fails. The required checks are judged, or every check when none is
+// required. Every check of the head is waited for, as `gh pr checks --watch` without --required waits (checks.go:
+// 218, counts.Pending over all of them), and every running workflow: a required check whose job waits for others
+// has no check run until they end, so the required ones alone may all be green while the rest of the CI runs
+// (issue #1456).
+func ciOf(checks []githubCheck, running []string) (int, []string, []string, string) {
 	newest := newestRuns(checks)
 
 	looked := make([]githubCheck, 0, len(newest))
@@ -519,31 +562,30 @@ func ciOf(checks []githubCheck) (int, []string, []string, string) {
 	}
 
 	var (
-		pending, failing []string
-		completed        string
+		pending   = slices.Clone(running)
+		failing   []string
+		completed string
 	)
 
+	for _, c := range newest {
+		if checkPending(c) {
+			pending = append(pending, checkName(c))
+		}
+	}
+
 	for _, c := range looked {
-		name := c.Name
-		if name == "" {
-			name = c.Context
+		if checkPending(c) {
+			continue
 		}
 
 		state := c.State
 		if c.Context == "" {
 			state = c.Conclusion
-			if c.Status != "COMPLETED" {
-				state = "PENDING"
-			}
 		}
 
 		switch state {
-		case "PENDING", "EXPECTED", "":
-			pending = append(pending, name)
-
-			continue
 		case "ERROR", "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED": //nolint:misspell // GitHub's value
-			failing = append(failing, name)
+			failing = append(failing, checkName(c))
 		}
 
 		ended := c.CompletedAt
@@ -556,9 +598,34 @@ func ciOf(checks []githubCheck) (int, []string, []string, string) {
 	}
 
 	slices.Sort(pending)
+	pending = slices.Compact(pending)
 	slices.Sort(failing)
 
 	return len(looked), pending, failing, completed
+}
+
+// checkName is a check's name: a check run's, or a status's context.
+func checkName(c githubCheck) string {
+	if c.Name == "" {
+		return c.Context
+	}
+
+	return c.Name
+}
+
+// checkPending says a check has not ended: a check run not COMPLETED or without a conclusion, or a status PENDING,
+// EXPECTED or without a state (gh's pending bucket, aggregate.go:38-120).
+func checkPending(c githubCheck) bool {
+	if c.Context == "" {
+		return c.Status != "COMPLETED" || c.Conclusion == ""
+	}
+
+	switch c.State {
+	case "PENDING", "EXPECTED", "":
+		return true
+	}
+
+	return false
 }
 
 // newestRuns keeps each check's newest run (gh's eliminateDuplicates, aggregate.go:96-120).

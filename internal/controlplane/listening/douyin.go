@@ -189,6 +189,11 @@ func douyinPageRead(ctx context.Context, r Request, page Page) (Result, error) {
 				return f
 			}
 
+			// An answer that says there are no more, read in that wait, ends the read before another scroll.
+			if !more {
+				return nil
+			}
+
 			if page.Evaluate(ctx, "window.scrollBy(0, 2400)", nil) != nil {
 				return Fail(CodeBroken, "scrolling Douyin's search")
 			}

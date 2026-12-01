@@ -842,6 +842,10 @@ func (m NewChatMessage) check(chatID string) error {
 		return fmt.Errorf("%w: only an owner message has attachments", ErrInvalid)
 	case m.Sender != nil && m.Role != ChatOwner:
 		return fmt.Errorf("%w: only a person's message has a sender", ErrInvalid)
+	case m.Via != "" && m.Role != ChatOwner:
+		return fmt.Errorf("%w: only a person's message has a source", ErrInvalid)
+	case m.Via != "" && m.Via != ChatViaWeb && m.Via != ChatViaAPI && m.Via != ChatViaChannel:
+		return fmt.Errorf("%w: unknown source of chat message %q", ErrInvalid, m.Via)
 	case strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 && (m.Parts == nil || m.Role == ChatOwner):
 		return fmt.Errorf("%w: a message needs text", ErrInvalid)
 	case len(m.Text) > MaxChatText:

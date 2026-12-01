@@ -25,8 +25,10 @@ type proc struct {
 	token string
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
-	done  chan struct{}
-	mu    sync.Mutex
+	// done closes once pi's output was read to its end and the command waited for; waited once it was waited for.
+	done   chan struct{}
+	waited chan struct{}
+	mu     sync.Mutex
 	// keys are the model gateway's key this pi asks for and its token; each
 	// is empty when the supervisor makes none. The key is made again for
 	// another model when the chat's choice changes (model.go).
@@ -77,6 +79,13 @@ type gatewayKey struct {
 // retries off. The key and the token are held with the process and end with
 // it; the token is written first on its stdin, one line before pi's
 // commands, for the launcher to read.
+//
+// pi's stdout and stderr are copied by os/exec, and the command is waited for
+// from its start: once it exits, what it wrote is read to the end, and pipes
+// that something it left behind still holds, such as a child of an owner's
+// own launcher, are given up after WaitDelay (os/exec Cmd.WaitDelay, as
+// routines.go runs a Routine's script; issue #1570). The default launcher's
+// box ends with it (deploy/coordinator/hypomnema-pi --die-with-parent).
 func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string, key gatewayKey) (*proc, error) {
 	argv := append(append(append([]string{}, s.cfg.Command...), chatID), modelArgs...)
 	//nolint:gosec // the owner's configured command
@@ -88,15 +97,9 @@ func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string
 		return nil, fmt.Errorf("opening stdin: %w", err)
 	}
 
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("opening stdout: %w", err)
-	}
-
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, fmt.Errorf("opening stderr: %w", err)
-	}
+	stdout, outW := io.Pipe()
+	stderr, errW := io.Pipe()
+	cmd.Stdout, cmd.Stderr = outW, errW
 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("running %s: %w", argv[0], err)
@@ -104,15 +107,28 @@ func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string
 
 	p := &proc{
 		s: s, chatID: chatID, token: fmt.Sprintf("%d-%d", cmd.Process.Pid, time.Now().UnixNano()), cmd: cmd,
-		stdin: stdin, done: make(chan struct{}), lastActive: time.Now(),
+		stdin: stdin, done: make(chan struct{}), waited: make(chan struct{}), lastActive: time.Now(),
 		keys: key, waiting: map[string]chan response{}, calls: map[string]json.RawMessage{},
 	}
+
+	// The readers see the end of pi's output once the command was waited for.
+	go func() {
+		_ = cmd.Wait()
+
+		_ = outW.Close()
+		_ = errW.Close()
+
+		close(p.waited)
+	}()
 
 	if key.token != "" {
 		if _, err := io.WriteString(stdin, key.token+"\n"); err != nil {
 			_ = stdin.Close()
+			_ = stdout.Close()
+			_ = stderr.Close()
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+
+			<-p.waited
 
 			return nil, fmt.Errorf("giving pi its token: %w", err)
 		}
@@ -227,7 +243,7 @@ func (p *proc) exchange(ctx context.Context, cmd map[string]any, timeout time.Du
 // pi's rpc.md requires.
 func (p *proc) read(ctx context.Context, stdout io.Reader) {
 	defer func() {
-		_ = p.cmd.Wait()
+		<-p.waited
 
 		// Exited before not working, so that a pi that exited during a turn never reads as Idle.
 		close(p.done)
@@ -382,7 +398,8 @@ func (p *proc) exited() bool {
 }
 
 // stop closes pi's stdin, which asks it to finish and exit (rpc.md), and
-// kills it after stopTimeout.
+// kills it after stopTimeout. It returns once pi's output was read: at most
+// WaitDelay after pi exited, when something left behind holds it (start).
 func (p *proc) stop() {
 	_ = p.stdin.Close()
 

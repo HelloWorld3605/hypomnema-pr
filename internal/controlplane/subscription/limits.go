@@ -105,7 +105,9 @@ type limitsRefusedError struct {
 	status int
 	// wait is the Retry-After of a 429, zero when it named none.
 	wait time.Duration
-	// said is the vendor's own message, when its answer had one, and code its code (ChatGPT's detail.code).
+	// said is the vendor's own message, when its answer had one, and code its code (ChatGPT's detail.code) as sent:
+	// it is compared exactly, as a model call's code is (codex.Failure.WorkspaceDeactivated), and trimmed only where
+	// it is shown (issue #1485, item 2).
 	said string
 	code string
 }
@@ -124,8 +126,8 @@ func (e *limitsRefusedError) Error() string {
 		return fmt.Sprintf("the vendor refused the account's token for its limits (%d)%s; a token added by hand may "+
 			"lack what this call needs: log the account in with `accounts login` to see its limits", e.status, said)
 	default:
-		if e.code != "" {
-			return fmt.Sprintf("the vendor answered %d (%s) to the limits call", e.status, e.code)
+		if code := clip(e.code); code != "" {
+			return fmt.Sprintf("the vendor answered %d (%s) to the limits call", e.status, code)
 		}
 
 		return fmt.Sprintf("the vendor answered %d to the limits call", e.status)
@@ -150,10 +152,10 @@ const codeDeactivatedWorkspace = "deactivated_workspace"
 // reason is the vendor's code and message, as an account taken off keeps them.
 func (e *limitsRefusedError) reason() string {
 	if e.said == "" {
-		return e.code
+		return clip(e.code)
 	}
 
-	return e.code + ": " + e.said
+	return clip(e.code) + ": " + e.said
 }
 
 // limitsEntry is what the service keeps of an account's limits, in memory as
@@ -522,7 +524,7 @@ func getLimits(ctx context.Context, client *http.Client, endpoint string, header
 			}
 
 			if json.Unmarshal(answer.Detail, &detail) == nil {
-				refused.code = clip(strings.TrimSpace(detail.Code))
+				refused.code = detail.Code
 				if refused.said == "" {
 					refused.said = clip(strings.TrimSpace(detail.Message))
 				}

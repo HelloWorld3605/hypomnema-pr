@@ -241,6 +241,44 @@ func TestARunCreateRetriedAcrossTheUpgradeReturnsTheFirstRun(t *testing.T) {
 	}
 }
 
+// Scenario: issue #1358. A Bot's create on a repository another Bot owns, retried with the same key but now naming
+// its own chat (`runs create --chat`), asks for another route than the Run the key made, which went to the owning
+// Bot: it is refused as a key used for another request, and so is the reverse, a create that named the chat retried
+// without it. A retry with the same intent returns the first Run.
+func TestARunCreateRetriedWithAnotherRouteOnTheSameKeyIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newRepoWorld(t)
+	ctx := t.Context()
+
+	create := func(key string, named bool) (Run, error) {
+		return w.s.CreateRunOnce(ctx, Once{Caller: "tok_pi", Key: key}, NewRun{
+			Objective: "Fix the report", CreatedBy: "pi", Repo: "acme/atlas", ChatID: w.main.ID, ChatNamed: named,
+			Bot: DefaultBotID, CoordinatorTokenID: w.parent.ID,
+		})
+	}
+
+	for _, c := range []struct {
+		key         string
+		first, then bool
+		route       RoutedBy
+	}{
+		{"routed-then-named", false, true, RoutedRepoOwner},
+		{"named-then-routed", true, false, RoutedChat},
+	} {
+		first, err := create(c.key, c.first)
+		require.NoError(t, err, c.key)
+		assert.Equal(t, c.route, first.RoutedBy, c.key)
+
+		again, err := create(c.key, c.first)
+		require.NoError(t, err, c.key)
+		assert.Equal(t, first.ID, again.ID, c.key)
+
+		_, err = create(c.key, c.then)
+		require.ErrorIs(t, err, ErrIdempotencyConflict, c.key)
+	}
+}
+
 // Scenario: issue #1334, decision 6. The main Bot, given a to-do no project Bot fits, keeps it and says why: the item
 // carries its reason, shown as not passed. A project Bot cannot say it, nor the main Bot on an item it does not have;
 // passing the item on clears the reason.

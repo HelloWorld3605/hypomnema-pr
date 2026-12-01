@@ -180,9 +180,15 @@ func Recover(home string, logger *slog.Logger) {
 // recoverReplaced renames a moved-aside version folder back to its place when that place is empty, and removes the
 // folder it was moved into once it is empty.
 func recoverReplaced(dir string, logger *slog.Logger) {
-	asides, _ := filepath.Glob(filepath.Join(dir, replacedPrefix+"*"))
+	entries, _ := os.ReadDir(dir) // not a glob: a home path may hold glob characters
 
-	for _, aside := range asides {
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), replacedPrefix) {
+			continue
+		}
+
+		aside := filepath.Join(dir, entry.Name())
+
 		if info, err := os.Lstat(aside); err != nil || !info.IsDir() {
 			continue
 		}

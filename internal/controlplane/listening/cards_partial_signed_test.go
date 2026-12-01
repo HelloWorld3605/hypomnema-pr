@@ -119,11 +119,12 @@ func TestTikTokCardsAfterYtDlpRefusedArePartial(t *testing.T) {
 	assertRouteFix(t, cov.Fix, restEnd)
 	assert.Zero(t, rig.told.Count(), "a partial reading sends no notice")
 
+	// After a restart no rest is known, so yt-dlp is asked on the next search (issue #1603).
 	rig.svc = listening.New(rig.cfg)
 	src = stateOf(t, rig.svc, listening.SourceTikTok)
 	require.NotNil(t, src.LastError)
 	assert.Equal(t, listening.BackendYtDlp, src.LastError.Backend)
-	assertRouteFix(t, src.LastError.Fix, " after its rest")
+	assertRouteFix(t, src.LastError.Fix, " on the next search")
 }
 
 // No TikTok account was ever signed in: that alone changes nothing, but a yt-dlp failure beside it makes the cards
@@ -335,7 +336,11 @@ func TestXCardsAfterTheAccountFailed(t *testing.T) {
 }
 
 // Reddit's JSON refused: the web search's threads alone, the archive not read, are partial and refused; one thread
-// the archive filled is a copy that was read, and nothing changes.
+// the archive filled is a copy that was read, and nothing changes. Issue #1611's third Reddit case, a part not read by
+// the archive itself keeping its own code when every item is a card, has no Reddit test: webArcticBackend
+// (sources.go) gives the archive's failure as its error only when no thread is left, and never as Result.Failed beside
+// threads, so Reddit's route cannot reach that case today. The registry's rule for any backend that serves with a
+// Result.Failed is TestAPartialReadKeepsItsOwnCode (cards_partial_test.go; issue #1618).
 func TestRedditCardsAfterItsJSONRefused(t *testing.T) {
 	t.Parallel()
 

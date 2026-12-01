@@ -16,8 +16,8 @@ import (
 // provide (last30days' ytdlp_missing fix, prescriptions.py:278-282; Agent-Reach "needs_setup", manage.py:225), and
 // anything else is tested again, then
 // reported (Agent-Reach docs/troubleshooting.md:18). until is when its rest ends, zero when it does not rest. A signed
-// source's refusal is its account's; TikTok's yt-dlp refused on its own, its route without the account, has its own
-// step instead (tiktokRouteFix, chosen by tiktokRefusal and Service.keptFix, issue #1600).
+// source's refusal is its account's; TikTok's routes without the account refused on their own have their own
+// steps instead (tiktokRouteFix, chosen by tiktokRefusal and Service.keptFix, issues #1600 and #1603).
 func Fix(source string, code Code, until time.Time) string {
 	name := Label(source)
 	at := atTime(until)
@@ -84,47 +84,86 @@ func Fix(source string, code Code, until time.Time) string {
 	}
 }
 
-// tiktokRouteFix is the step for TikTok's yt-dlp refused on its own (a login redirect, a 403 or a challenge it could
-// not pass, #1538 and #1583; or its web search refused), which is no refusal of the account: it says that yt-dlp, the
-// route without the account, was refused and when it is asked again, in the words of a refusal without an account
-// above, and asks no one to sign in nor says the account works (owner, 2026-11-30, issue #1600). No reference separates
-// a route's refusal from an account's, so the words are inference.
-func tiktokRouteFix(until time.Time) string {
-	at := atTime(until)
-	if at == "" {
-		at = " after its rest"
+// tiktokRouteFix is the step for TikTok's routes without the account refused on their own: yt-dlp (a login redirect, a
+// 403 or a challenge it could not pass, #1538 and #1583; or its web search refused) or the web search of TikTok's site
+// (issue #1603), which are no refusal of the account. It says which route was refused and when it is asked again, in
+// the words of a refusal without an account above, and asks no one to sign in nor says the account works (owner,
+// 2026-11-30, issue #1600). when is the rest's end as a Fix says it (atTime), or what is known without one (restWhen);
+// others says another backend was asked beside them, so it serves meanwhile, which a plan pinned to one route does not
+// (issue #1603). No reference separates a route's refusal from an account's, so the words are inference.
+func tiktokRouteFix(routes []string, when string, others bool) string {
+	names := make([]string, 0, len(routes))
+	for _, b := range routes {
+		name := "yt-dlp"
+		if b == BackendSiteSearch {
+			name = "the web search of " + Label(SourceTikTok) + "'s site"
+		}
+
+		names = append(names, name)
 	}
 
-	return "yt-dlp, " + Label(SourceTikTok) + "'s route without the account, was refused. It is asked again" + at +
-		"; test it again on the Social listening page to try it now. Its other backends serve meanwhile."
+	// yt-dlp keeps its own spelling at the start of a sentence; the web search's article is capitalised.
+	subject := strings.Join(names, " and ")
+	subject = strings.TrimPrefix(subject, "the ")
+	if subject != strings.Join(names, " and ") {
+		subject = "The " + subject
+	}
+
+	fix := subject + ", " + Label(SourceTikTok) + "'s route without the account, was refused. It is asked again"
+	if len(names) > 1 {
+		fix = subject + ", " + Label(SourceTikTok) + "'s routes without the account, were refused. They are asked again"
+	}
+
+	fix += when + "; test it again on the Social listening page to try it now."
+	if others {
+		fix += " Its other backends serve meanwhile."
+	}
+
+	return fix
+}
+
+// restWhen is when a route is asked again as a Fix says it: at its rest's end, else what is known without one.
+func restWhen(until time.Time, unknown string) string {
+	if at := atTime(until); at != "" {
+		return at
+	}
+
+	return unknown
+}
+
+// tiktokRouted says an attempt is one of TikTok's routes without the account, yt-dlp or the web search of its site
+// (issue #1603), and failed on its own, not for the account's state shared with it (#1571's skip).
+func tiktokRouted(a Attempt) bool {
+	return (a.Backend == BackendYtDlp || a.Backend == BackendSiteSearch) && !a.account
 }
 
 // tiktokRefusal reads a TikTok refusal's cause from the attempts of a reading (issue #1600): the attempt that names it,
-// whether it is yt-dlp's own refusal, and when yt-dlp is asked again. An attempt refused is one whose result is the
-// refusal, or the one that served a stream in part beside it (Result.Failed). It is yt-dlp's own only when every
-// attempt refused is yt-dlp's and none was the account's state shared with it (#1571's skip); any other is the
-// account's, and wins, a person having to act (inference: no reference has both). ok is false when none refused.
-func tiktokRefusal(streams []Stream) (cause Attempt, route bool, until time.Time, ok bool) {
+// the routes without the account refused on their own when it is theirs, and when they are asked again. An attempt
+// refused is one whose result is the refusal, or the one that served a stream in part beside it (servedInPart). It is
+// the routes' own only when every attempt refused is a route's (tiktokRouted); any other is the account's, and wins, a
+// person having to act (inference: no reference has both), whatever order they came in. ok is false when none
+// refused; routes is empty for the account's.
+func tiktokRefusal(streams []Stream) (cause Attempt, routes []string, until time.Time, ok bool) {
 	var own, other *Attempt
 
 	for _, st := range streams {
 		for i := range st.Tried {
 			a := &st.Tried[i]
-			// The attempt that served in part beside a refusal of its own; not the one whose search cards served after
-			// an earlier refusal (Stream.cards), the refusal being that earlier attempt's (issue #1611).
-			served := st.Code == CodeRefused && !st.cards && a.Result == resultOK && a.Backend == st.ServedBy &&
-				i == len(st.Tried)-1
 
 			switch {
-			case a.Result != string(CodeRefused) && !served:
+			case a.Result != string(CodeRefused) && !servedInPart(st, i, CodeRefused):
 				continue
-			case a.Backend != BackendYtDlp || a.account:
+			case !tiktokRouted(*a):
 				if other == nil {
 					other = a
 				}
 			default:
 				if own == nil {
 					own = a
+				}
+
+				if !slices.Contains(routes, a.Backend) {
+					routes = append(routes, a.Backend)
 				}
 
 				if t, err := time.Parse(time.RFC3339, a.Until); err == nil && until.IsZero() {
@@ -136,12 +175,28 @@ func tiktokRefusal(streams []Stream) (cause Attempt, route bool, until time.Time
 
 	switch {
 	case other != nil:
-		return *other, false, time.Time{}, true
+		return *other, nil, time.Time{}, true
 	case own != nil:
-		return *own, true, until, true
+		return *own, routes, until, true
 	default:
-		return Attempt{}, false, time.Time{}, false
+		return Attempt{}, nil, time.Time{}, false
 	}
+}
+
+// servedInPart says the stream's attempt i served it in part beside a failure of its own with the code
+// (Result.Failed), its result being ok: not the one whose search cards served after an earlier failure (Stream.cards),
+// the failure being that earlier attempt's (issue #1611).
+func servedInPart(st Stream, i int, code Code) bool {
+	a := st.Tried[i]
+
+	return st.Code == code && !st.cards && a.Result == resultOK && a.Backend == st.ServedBy && i == len(st.Tried)-1
+}
+
+// otherBackends says an attempt of a backend other than routes was made or skipped beside them.
+func otherBackends(tried []Attempt, routes []string) bool {
+	return slices.ContainsFunc(tried, func(a Attempt) bool {
+		return a.Backend != "" && !slices.Contains(routes, a.Backend)
+	})
 }
 
 // atTime is a rest's end as a Fix says it; empty when it does not rest.

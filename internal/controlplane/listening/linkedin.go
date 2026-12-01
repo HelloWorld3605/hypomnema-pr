@@ -138,9 +138,7 @@ func linkedInSearch(ctx context.Context, r Request) (Result, error) {
 	}
 
 	if f := r.Session.Ready(ctx); f != nil {
-		// Not asked: skipped, and no new stop is made of the old one.
-		return Result{}, &SourceError{Code: f.Code, Detail: f.Detail, Until: f.Until, resting: true,
-			transient: f.transient}
+		return Result{}, notAsked(f)
 	}
 
 	res, err := linkedInRead(ctx, r, page)
@@ -165,6 +163,13 @@ func linkedInRead(ctx context.Context, r Request, page Page) (Result, error) {
 	snap, err := linkedInWait(ctx, r, page, address, func(s linkedInPage) bool { return len(s.Posts) > 0 || s.Empty })
 	if err != nil {
 		return Result{}, err
+	}
+
+	// The load time ended on another search's page, such as the last one's date filter still shown: its posts are not
+	// this search's, so the read fails before they are taken (issue #1361; radar facebook-topic-adapter.md:7-9, as
+	// linkedInWait). linkedInWait has looked for a throttle on each look at a page not ours.
+	if !linkedInOurs(snap, address) {
+		return Result{}, Fail(CodeBroken, "LinkedIn's tab did not show this search's results in time")
 	}
 
 	for i := 0; i < linkedInScrolls && len(linkedInItems(snap, r.now())) < r.Limit && !snap.Empty; i++ {
@@ -221,8 +226,6 @@ func linkedInRead(ctx context.Context, r Request, page Page) (Result, error) {
 	switch {
 	case len(items) > 0:
 		return Result{Items: items, Detail: fmt.Sprintf("LinkedIn's Posts search showed %d posts", len(items))}, nil
-	case !linkedInOurs(snap, address):
-		return Result{}, Fail(CodeBroken, "LinkedIn's tab did not show this search's results in time")
 	case snap.Empty:
 		return Result{Detail: "LinkedIn's Posts search shows no result"}, nil
 	default:

@@ -243,6 +243,8 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   with `Supersedes #n`, and do not write a branch to check out in the spec. It is refused while a Task that pushes
   to that branch is unfinished; its own pull request is found with `gh pr list --head <its push_branch>`, the
   `push_branch` that `tasks show` gives.
+  A refused follow-up of a review Task at a head that already has a verdict is not this case: see step 6 of the
+  `review` reference.
 - `failed` or `blocked`: load the `recovery` reference before acting.
 - Report a failed, blocked or canceled Task as exactly that, with what is left.
 - Never merge a pull request, nor turn on its auto-merge: the worker that made it does, or the owner. A worker that

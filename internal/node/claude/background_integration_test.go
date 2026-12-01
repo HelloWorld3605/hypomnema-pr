@@ -298,3 +298,98 @@ func agentModel(t *testing.T) *httptest.Server {
 
 	return server
 }
+
+// A session resumed after a Monitor expired while its process was gone (issue #1604): Claude Code first answers the
+// stale task notification with an empty result (num_turns 0, origin task-notification), and only then runs the
+// prompt's turn, whose permission prompts still need stdin.
+func TestRealClaudeStaleNotice(t *testing.T) {
+	t.Parallel()
+
+	name := os.Getenv("HYPOMNEMA_TEST_CLAUDE")
+	if name == "" {
+		t.Skip("set HYPOMNEMA_TEST_CLAUDE=claude to run with a local Claude Code CLI")
+	}
+	cli, err := exec.LookPath(name)
+	require.NoError(t, err)
+	cli, err = filepath.Abs(cli)
+	require.NoError(t, err)
+
+	g := newRig(t, "")
+	resumed := atomic.Bool{}
+	api := resumeModel(t, &resumed)
+	g.rt.Claude, g.rt.URL = cli, api.URL
+	g.rt.Env = []string{
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ENABLE_TOOL_SEARCH=false",
+		"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=1000", "TMPDIR=" + t.TempDir(),
+	}
+	run := func(id, session string) (*reporter, string) {
+		r := newReporter(id)
+		dispatch := g.dispatch(id)
+		dispatch.Offer.Model, dispatch.Offer.Effort, dispatch.Offer.CLISessionRef = "claude-sonnet-4-6", "", session
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, dispatch, r))
+		t.Cleanup(func() { g.sup.Stop(id) })
+		select {
+		case <-r.done:
+		case <-time.After(40 * time.Second):
+			t.Fatal("the worker did not end")
+		}
+		journal, err := os.ReadFile(filepath.Join(g.rt.Home, "run", id, shim.JournalFile)) //nolint:gosec // the test's own run directory
+		require.NoError(t, err)
+
+		return r, string(journal)
+	}
+
+	first, journal := run("dsp_1", "")
+	require.Len(t, first.started, 1, "journal: %s", journal)
+	session := first.started[0][strings.LastIndex(first.started[0], " ")+1:]
+	require.NotEmpty(t, session)
+	// The Monitor expires once the first process is gone.
+	time.Sleep(4 * time.Second)
+
+	resumed.Store(true)
+	second, journal := run("dsp_2", session)
+	require.Len(t, second.finished, 1, "journal: %s", journal)
+	assert.Contains(t, journal, `"task-notification"`, "the resumed session replays the stale notification")
+	assert.NotContains(t, journal, "Stream closed")
+	assert.Empty(t, second.finished[0].Class, "journal: %s", journal)
+	assert.Equal(t, "finished after resume", second.finished[0].Summary)
+	assert.FileExists(t, filepath.Join(g.worktree, "after-resume"))
+}
+
+// resumeModel starts a Monitor in the first session, then, once resumed, runs Bash and finish.
+func resumeModel(t *testing.T, resumed *atomic.Bool) *httptest.Server {
+	t.Helper()
+	first, second := atomic.Int32{}, atomic.Int32{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{}`)
+
+			return
+		}
+		name, args, text := "", "", "done"
+		if !resumed.Load() {
+			index := first.Add(1)
+			switch index {
+			case 1:
+				name, args = "Monitor", `{"command":"sleep 30","description":"watch","timeout_ms":3000}`
+			case 2:
+				text = "waiting"
+			}
+			serveClaudeMessage(w, index, name, args, text, false)
+
+			return
+		}
+		index := second.Add(1)
+		switch index {
+		case 1:
+			name, args = "Bash", `{"command":"touch after-resume"}`
+		case 2:
+			name, args = "mcp__hypomnema__finish", `{"summary":"finished after resume"}`
+		}
+		serveClaudeMessage(w, 200+index, name, args, text, false)
+	}))
+	t.Cleanup(server.Close)
+
+	return server
+}
