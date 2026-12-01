@@ -74,3 +74,38 @@ func TestACodex402KeepsItsBillingCodeWithItsWords(t *testing.T) {
 	assert.Equal(t, "billing", string(subs.codeOf("acc_1")))
 	assert.Equal(t, "insufficient_quota: You exceeded your current quota.", subs.lastReason())
 }
+
+// Scenario (issue #1485, item 1): a Codex 402 whose body echoes a bearer token and an sk- key reaches the client
+// without either, as an answer or as a failure inside the stream: the gateway answers with its own words, the status
+// and the backend's code, as sub2api answers an upstream 402 with a message of its own
+// (backend/internal/service/openai_gateway_upstream_errors.go:792-795).
+func TestACodex402BodyIsNotPassedOnToTheClient(t *testing.T) {
+	t.Parallel()
+
+	const (
+		bearer = "Bearer eyJhbGciOiJIUzI1NiJ9.c2VjcmV0.c2lnbg"
+		key    = "sk-proj-abcdef0123456789"
+		failed = `{"type":"billing_error","code":"insufficient_quota","status":402,` +
+			`"message":"no credits for ` + bearer + ` or ` + key + `"}`
+	)
+
+	for name, backend := range map[string]http.HandlerFunc{
+		"answer": plain(http.StatusPaymentRequired, `{"error":`+failed+`,"echo":"`+key+`"}`),
+		"stream": stream(
+			event(`{"type":"response.created","response":{}}`),
+			event(`{"type":"response.failed","response":{"error":`+failed+`}}`)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := codexBackend(t, backend)
+			g := newCodexGateway(t, srv, &accounts{})
+
+			status, _, answer := g.call(t, g.key, askSol+`,"stream":true}`)
+			require.Equal(t, http.StatusPaymentRequired, status, answer)
+			assert.NotContains(t, answer, "eyJhbGciOiJIUzI1NiJ9")
+			assert.NotContains(t, answer, "sk-proj")
+			assert.Contains(t, answer, "insufficient_quota", "the backend's code still reaches the client")
+		})
+	}
+}
