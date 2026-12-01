@@ -174,7 +174,7 @@ func BuildRequest(chat []byte, opt Options) (Request, error) {
 }
 
 // SupportsJSONSchema identifies Anthropic model IDs with native structured outputs.
-// The capability is per model, as in LiteLLM's supports_response_schema catalog.
+// The capability is per model, as in LiteLLM's supports_native_structured_output flag (anthropic/chat/transformation.py).
 func SupportsJSONSchema(model string) bool {
 	switch model {
 	case "claude-haiku-4-5", "claude-haiku-4-5-20251001", "claude-haiku-5-5",
