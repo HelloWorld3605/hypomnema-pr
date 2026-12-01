@@ -498,3 +498,22 @@ func TestAZenModelGoesToAKeyWhoseWorkspaceHasIt(t *testing.T) {
 	headers, _ := zen.got.last(t)
 	assert.Equal(t, "Bearer acc_2-access-0", headers.Get("Authorization"))
 }
+
+// Scenario (review round 1 of PR #1634): a Zen model on the Responses wire refuses inside its stream with a 402 before
+// any output. The client of the chat route gets the provider's words, as before #1485, which changed Codex's 402 only.
+func TestAZenStreamed402KeepsItsWords(t *testing.T) {
+	t.Parallel()
+
+	zen := newGoBackend(t, stream(
+		event(`{"type":"response.created","response":{}}`),
+		event(`{"type":"response.failed","response":{"error":{"type":"billing_error","code":"insufficient_quota",`+
+			`"status":402,"message":"Your Zen balance is empty."}}}`)))
+	goRoot := newGoBackend(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "Go is not Zen", http.StatusTeapot)
+	})
+	g := newZenGateway(t, zen, goRoot, &accounts{})
+
+	status, _, body := g.call(t, g.key, fmt.Sprintf(askZen, "gpt-6.1-sol"))
+	require.Equal(t, http.StatusPaymentRequired, status, body)
+	assert.Contains(t, body, "Your Zen balance is empty.")
+}

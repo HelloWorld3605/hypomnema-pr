@@ -4712,7 +4712,12 @@ capabilities do not exist yet.
     and `auth/refresh.ts` (#849).
     Reading an account's list of models marks such a credential the same way, since a Codex or Antigravity account
     whose list cannot be read is never picked for a model (issue #814).
-    When none serves, the client gets the last refusal; when none could even be tried, a 429 with `Retry-After` to
+    When none serves, the client gets the last refusal; a Codex 402 keeps its status, type and code but says the
+    gateway's own words, never the backend's body, which may echo a secret (issue #1485; sub2api's message for an
+    upstream 402, `openai_gateway_upstream_errors.go:792-795`), on the Chat Completions and Messages routes and a
+    Chat Completions stream's refusal; the next account or target, the usage row and a policy refusal, whose words
+    the client still gets, are read from the backend's body (`hideCodex402`, `forClient`). A 402 frame inside a
+    `/v1/responses` stream answered 200 is passed on as sent; when none could even be tried, a 429 with `Retry-After` to
     the time the first is free (CLIProxyAPI). For Codex accounts, when the first is free in more than a minute
     (OpenClaw's `maxRetryDelayMs`, past which a 429 fails over), that 429 has the backend's own shape for a used-up
     plan, `{"error":{"type":"usage_limit_reached","code":"account_unavailable","resets_at":<unix>}}` (issue #756):
@@ -4741,8 +4746,8 @@ capabilities do not exist yet.
     keep their behavior: a Codex answer whose client leaves after the headers and before any text, streamed or not,
     still rests the account (CLIProxyAPI `isConnectionLifecycleError`, Bifrost `newBifrostCtxDoneError`).
   - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
-    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule; words alone do
-    not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
+    under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule, and compared as
+    sent, never trimmed, issue #1485; words alone do not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
     call takes every Codex account with that `external_id` out of use in one write (`orchestration.TakeWorkspaceOff`:
     status `disabled`, `accounts.off_code`, `off_reason` (code and short message, secrets removed) and `off_at`),
     as sub2api stops every account of one `chatgpt_account_id`. Accounts of other workspaces do not change. Only the

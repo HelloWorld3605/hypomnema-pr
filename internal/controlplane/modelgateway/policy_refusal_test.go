@@ -96,10 +96,13 @@ func TestAPolicyRefusalRestsNothingAndMovesNowhere(t *testing.T) {
 		code   bool
 		words  string
 	}{
-		"typed, 400":          {plain(http.StatusBadRequest, `{"error":`+cyberError+`}`), http.StatusBadRequest, true, cyberMessage},
-		"typed, 403":          {plain(http.StatusForbidden, `{"error":`+cyberError+`}`), http.StatusForbidden, true, cyberMessage},
-		"words only, 403":     {plain(http.StatusForbidden, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusForbidden, false, cyberWords},
-		"words only, 400":     {plain(http.StatusBadRequest, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusBadRequest, false, cyberWords},
+		"typed, 400":      {plain(http.StatusBadRequest, `{"error":`+cyberError+`}`), http.StatusBadRequest, true, cyberMessage},
+		"typed, 403":      {plain(http.StatusForbidden, `{"error":`+cyberError+`}`), http.StatusForbidden, true, cyberMessage},
+		"words only, 403": {plain(http.StatusForbidden, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusForbidden, false, cyberWords},
+		"words only, 400": {plain(http.StatusBadRequest, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusBadRequest, false, cyberWords},
+		// Review round 1 of PR #1634: a 402 is a policy refusal too, its words passed on (issue #1485).
+		"typed, 402":          {plain(http.StatusPaymentRequired, `{"error":`+cyberError+`}`), http.StatusPaymentRequired, true, cyberMessage},
+		"words only, 402":     {plain(http.StatusPaymentRequired, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusPaymentRequired, false, cyberWords},
 		"stream, first event": {stream(refusalOpening...), http.StatusBadRequest, true, cyberMessage},
 		"stream, first event, no type": {
 			stream(refusalOpeningUntyped...), http.StatusBadRequest, true, cyberMessage,

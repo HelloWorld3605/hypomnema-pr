@@ -74,3 +74,78 @@ func TestACodex402KeepsItsBillingCodeWithItsWords(t *testing.T) {
 	assert.Equal(t, "billing", string(subs.codeOf("acc_1")))
 	assert.Equal(t, "insufficient_quota: You exceeded your current quota.", subs.lastReason())
 }
+
+// Scenario (issue #1485, item 1): a Codex 402 whose body echoes a bearer token and an sk- key reaches the client
+// without either, as an answer or as a failure inside the stream: the gateway answers with its own words, the status
+// and the backend's code, as sub2api answers an upstream 402 with a message of its own
+// (backend/internal/service/openai_gateway_upstream_errors.go:792-795).
+func TestACodex402BodyIsNotPassedOnToTheClient(t *testing.T) {
+	t.Parallel()
+
+	const (
+		bearer = "Bearer eyJhbGciOiJIUzI1NiJ9.c2VjcmV0.c2lnbg" //nolint:gosec // a made-up token the test looks for
+		key    = "sk-proj-abcdef0123456789"
+		failed = `{"type":"billing_error","code":"insufficient_quota","status":402,` +
+			`"message":"no credits for ` + bearer + ` or ` + key + `"}`
+	)
+
+	for name, backend := range map[string]http.HandlerFunc{
+		"answer": plain(http.StatusPaymentRequired, `{"error":`+failed+`,"echo":"`+key+`"}`),
+		"stream": stream(
+			event(`{"type":"response.created","response":{}}`),
+			event(`{"type":"response.failed","response":{"error":`+failed+`}}`)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := codexBackend(t, backend)
+			g := newCodexGateway(t, srv, &accounts{})
+
+			status, _, answer := g.call(t, g.key, askSol+`,"stream":true}`)
+			require.Equal(t, http.StatusPaymentRequired, status, answer)
+			assert.NotContains(t, answer, "eyJhbGciOiJIUzI1NiJ9")
+			assert.NotContains(t, answer, "sk-proj")
+			assert.Contains(t, answer, "insufficient_quota", "the backend's code still reaches the client")
+
+			// Only the client's words change: the usage row keeps the backend's (review round 1 of PR #1634).
+			assert.Contains(t, g.lastUsage(t).Error, "no credits for")
+		})
+	}
+}
+
+// Scenario (review round 1 of PR #1634): the only Codex account answers 402 deactivated_workspace and the model has a
+// healthy second target. The workspace is taken off and the request goes on to that target, as before #1485: only the
+// words the client sees of a 402 change, never what the gateway decides from the backend's answer.
+func TestADeactivatedWorkspaceStillMovesOnToTheNextTarget(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := codexBackend(t, plain(http.StatusPaymentRequired,
+		`{"detail":{"code":"deactivated_workspace","message":"Workspace deactivated."}}`))
+	second, secondCalls := provider(t, plain(http.StatusOK, answer))
+	subs := &accounts{}
+	g := newCodexGateway(t, backend, subs, second)
+
+	status, _, body := g.call(t, g.key, askSol+`}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, secondCalls.calls())
+
+	off, _ := subs.workspacesOff()
+	assert.Equal(t, []string{"acc_1"}, off)
+}
+
+// Scenario (issue #1485, item 1): Claude Code asks for a Codex model on the Messages route, and the only account's
+// workspace is deactivated, with a made-up sk- key echoed in the 402. The account does not rest, so the 402 itself is
+// the answer: the client gets it in Anthropic's shape with the gateway's words; the usage row keeps the backend's.
+func TestACodex402OnTheMessagesRouteHidesTheBackendsWords(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := codexBackend(t, plain(http.StatusPaymentRequired,
+		`{"detail":{"code":"deactivated_workspace","message":"Workspace of sk-proj-abcdef0123456789 deactivated."}}`))
+	g := newCodexGateway(t, backend, &accounts{})
+
+	status, _, answer := g.send(t, "/v1/messages", claudeCodeAsk, claudeCodeHeaders(g.key)...)
+	require.Equal(t, http.StatusPaymentRequired, status, answer)
+	assert.NotContains(t, answer, "sk-proj")
+	assert.Contains(t, answer, "payment required")
+	assert.Contains(t, g.lastUsage(t).Error, "Workspace of")
+}
