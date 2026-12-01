@@ -447,7 +447,7 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		kinds[x.DispatchID] = x.Kind
 	}
 
-	reattaching, err := d.reattaching(ctx)
+	reattaching, err := d.reattaching(ctx, held)
 	if err != nil {
 		return err
 	}
@@ -465,7 +465,8 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		case nodeproto.DispositionReattach:
 			// A reattach still queued, from before a restart, is the one sent: a second would be refused once the
 			// first is taken, and its refusal would release the worker the first kept (issue #1498; Omnara keeps one
-			// report per slot, statedb reportBySlotTx).
+			// report per slot, statedb reportBySlotTx). One older than the epoch held was answered already and is
+			// not sent, so it does not stand for this one (issue #1548).
 			if !reattaching[h.ID] {
 				if err := d.submit(ctx, nodeproto.Report{
 					Kind: nodeproto.ReportReattach, DispatchID: h.ID, Epoch: h.Epoch,
@@ -660,9 +661,27 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 		return nil, err
 	}
 
+	held, err := d.db.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	epochs := heldEpochs(held)
 	out := make(chan nodeproto.Message, len(pending)+256)
 	starting := map[string]bool{}
 	for _, r := range pending {
+		if staleReattach(r, epochs) {
+			d.logger.InfoContext(ctx, "an answered reattach left in the outbox is not sent again",
+				slog.String("event", "node.reattach_stale"), slog.String("dispatch_id", r.DispatchID),
+				slog.Int("epoch", r.Epoch), slog.Int("held_epoch", epochs[r.DispatchID]))
+
+			if err := d.db.Done(ctx, r.ReportID); err != nil {
+				return nil, err
+			}
+
+			continue
+		}
+
 		if starting[r.DispatchID] && waitsForStart(r) {
 			continue
 		}
@@ -690,7 +709,7 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
-	reattaching, err := d.reattaching(ctx)
+	reattaching, err := d.reattaching(ctx, held)
 	if err != nil {
 		return err
 	}
@@ -704,21 +723,43 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	return nil
 }
 
-// reattaching lists the Dispatches whose reattach waits in the outbox.
-func (d *Daemon) reattaching(ctx context.Context) (map[string]bool, error) {
+// reattaching lists the Dispatches of held whose reattach at the epoch held waits in the outbox.
+func (d *Daemon) reattaching(ctx context.Context, held []statedb.Dispatch) (map[string]bool, error) {
 	pending, err := d.db.Pending(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	epochs := heldEpochs(held)
 	out := map[string]bool{}
 	for _, r := range pending {
-		if r.Kind == nodeproto.ReportReattach {
+		if r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
 			out[r.DispatchID] = true
 		}
 	}
 
 	return out, nil
+}
+
+// heldEpochs maps each Dispatch held to the epoch it is held at.
+func heldEpochs(held []statedb.Dispatch) map[string]int {
+	epochs := make(map[string]int, len(held))
+	for _, h := range held {
+		epochs[h.ID] = h.Epoch
+	}
+
+	return epochs
+}
+
+// staleReattach says a queued reattach is older than the epoch its Dispatch is held at: the answer that moved the
+// epoch was applied, and the node stopped before it removed the report (issue #1548). Sent again it is refused, and
+// the refusal would release a worker the control plane holds running. A queued message stamped with an older epoch
+// or index is not acted on once a newer one is held (Nomad client.go updateAlloc's AllocModifyIndex check; Omnara
+// report_outbox.go skips on replay what the local state says is settled).
+func staleReattach(r nodeproto.Report, epochs map[string]int) bool {
+	epoch, held := epochs[r.DispatchID]
+
+	return r.Kind == nodeproto.ReportReattach && held && r.Epoch < epoch
 }
 
 func (d *Daemon) closeOut() {
