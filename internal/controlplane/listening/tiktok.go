@@ -309,8 +309,7 @@ func tiktokCall(ctx context.Context, r Request, page Page, address string) ([]by
 	}
 
 	if f := r.Session.Ready(ctx); f != nil {
-		// Not asked: skipped.
-		return nil, &SourceError{Code: f.Code, Detail: f.Detail, Until: f.Until, resting: true, transient: f.transient}
+		return nil, notAsked(f)
 	}
 
 	if f := tiktokOpen(ctx, r, page); f != nil {

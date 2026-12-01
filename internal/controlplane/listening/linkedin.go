@@ -138,9 +138,7 @@ func linkedInSearch(ctx context.Context, r Request) (Result, error) {
 	}
 
 	if f := r.Session.Ready(ctx); f != nil {
-		// Not asked: skipped, and no new stop is made of the old one.
-		return Result{}, &SourceError{Code: f.Code, Detail: f.Detail, Until: f.Until, resting: true,
-			transient: f.transient}
+		return Result{}, notAsked(f)
 	}
 
 	res, err := linkedInRead(ctx, r, page)
