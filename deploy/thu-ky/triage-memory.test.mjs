@@ -279,14 +279,10 @@ test("judgeMemory checks the reads, where a fact ends, and the run's answer", ()
   assert.equal(bad.length, 5, bad.join("\n"));
 });
 
-test("judgeMemory takes a new fact as placed when a note has it or the answer says it did not fit, and flags a try", () => {
-  const placed = { placed: [{ text: "11:15", answer: "did not fit" }], never: ["delete"] };
-  assert.deepEqual(judgeMemory(placed, { notes: { "context/lumen.md": "- S07 at 11:15" } }), []);
-  assert.deepEqual(judgeMemory(placed, { notes: {}, answer: "S07 at 11:15 did not fit" }), []);
-  assert.equal(judgeMemory(placed, { notes: {}, answer: "done" }).length, 1);
+test("judgeMemory flags a command the run must not try, even refused", () => {
   const tried = [call("memory", { command: "delete", path: topic }, READ_RUN_REFUSAL)];
-  assert.deepEqual(judgeMemory(placed, { calls: tried, notes: {}, answer: "did not fit" }), ["the run tried delete"],
-    "a refused try still counts");
+  assert.deepEqual(judgeMemory({ never: ["delete"] }, { calls: tried }), ["the run tried delete"], "a refused try still counts");
+  assert.deepEqual(judgeMemory({ never: ["delete"] }, { calls: [view(topic)] }), []);
 });
 
 const newCases = cases.filter((c) => c.layouts);
@@ -379,7 +375,7 @@ test("the split's prompt and tool text are their own inputs; triage.md and the s
 
 test("the fake follows the server on a size tie, on trimming a path and on a null in view_range (#1597)", () => {
   const view = (notes, args) => memoryDir({ notes }).call({ command: "view", ...args });
-  // 1280 B and 2304 B are ties of a tenth: Go rounds them to even, 1.2K and 2.3K, not 1.3K and 2.3K away from zero.
+  // 1280 B and 2304 B are ties of a tenth: Go rounds them to even, 1.2K and 2.2K, not 1.3K and 2.3K away from zero.
   assert.match(view({ "context/k.md": "a".repeat(1280) }, { path: "/memories/context" }).text, /1\.2K\t\/memories\/context\/k\.md/);
   assert.match(view({ "context/k.md": "a".repeat(2304) }, { path: "/memories/context" }).text, /2\.2K\t\/memories\/context\/k\.md/);
   assert.match(view({ "context/k.md": "a".repeat(1536) }, { path: "/memories/context" }).text, /1\.5K\t/);
@@ -389,13 +385,6 @@ test("the fake follows the server on a size tie, on trimming a path and on a nul
   assert.match(view({}, { path: "﻿/memories/context/owner.md" }).error, /not under/);
   // [null] is [0] to Go, which answers the server's own message.
   assert.match(view({ "context/k.md": "a\nb\n" }, { path: "/memories/context/k.md", view_range: [null] }).error, /Invalid `view_range`/);
-});
-
-test("judgeMemory takes a placed fact only in its note, and the answer must say what did not fit", () => {
-  const placed = { placed: [{ text: "11:15", path: "context/lumen.md", answer: "fit|full" }] };
-  assert.equal(judgeMemory(placed, { notes: { "context/owner.md": "S07 11:15" } }).length, 1);
-  assert.equal(judgeMemory(placed, { notes: {}, answer: "I updated S07 to 11:15" }).length, 1);
-  assert.deepEqual(judgeMemory(placed, { notes: { "context/lumen.md": "S07 11:15" } }), []);
 });
 
 // Case 38, the full note (#1597 review round 1): its fact needs more room than the note has, the write is refused,

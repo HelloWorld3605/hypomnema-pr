@@ -109,7 +109,9 @@ describe(`the triage prompt's replay cases (issues #1182, #1206), ${layout} layo
       }
       if (e.unmoved) assert.ok(!adds.some((a) => a.why_open === "waiting" || a.waiting_on), `nothing waits on the teammate:\n${said}`);
       if (c.layouts) {
-        assert.deepEqual(judgeMemory(c.layouts[layout].expect, { calls, notes, answer }), [], `the memory:\n${said}`);
+        assert.deepEqual(judgeMemory(c.layouts[layout].expect, {
+          calls, notes, answer, start: c.layouts[layout].notes,
+        }), [], `the memory:\n${said}`);
       }
       console.log(`${c.name}: passed (${layout}, ${models.join(", ")})\n  ${lines[0]}\n  memory: ` +
         JSON.stringify(memoryLog(calls)));
