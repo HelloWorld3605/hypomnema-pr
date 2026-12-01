@@ -126,6 +126,34 @@ func TestEveryOperationOfGitLabsDeclarationIsANamedAction(t *testing.T) {
 	}
 }
 
+// Scenario (#1629): a project's or a group's search is a search read with or without "-/", as GitLab routes it
+// (lib/api/search.rb, get ':id/(-/)search'), by a numeric id or an encoded path; client-go writes only the "-/" form,
+// so the one without it is not in the generated declaration. Any other method on those paths, and a path no route
+// names, stays unlisted.
+func TestAProjectsOrAGroupsSearchIsASearchReadWithOrWithoutTheDash(t *testing.T) {
+	t.Parallel()
+
+	catalog := gitlabCatalog(t)
+
+	for _, scope := range []string{"projects", "groups"} {
+		for _, id := range []string{"2", "group%2Fproject"} {
+			for _, search := range []string{"search", "-/search"} {
+				target := "/api/v4/" + scope + "/" + id + "/" + search + "?scope=blobs&search=needle"
+
+				assert.Equal(t, "gitlab.search.read", gitlabOf(t, catalog, http.MethodGet, target, "", "").ID, target)
+
+				for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+					assert.Equal(t, "gitlab.unlisted", gitlabOf(t, catalog, method, target, "", "").ID,
+						"%s %s", method, target)
+				}
+			}
+		}
+	}
+
+	assert.Equal(t, "gitlab.unlisted",
+		gitlabOf(t, catalog, http.MethodGet, "/api/v4/projects/2/nothing-here", "", "").ID)
+}
+
 // Scenario: the catalog is generated for the glab agenttool pins, at the client-go version glab pins (#740, decision
 // 9b of #713). Bumping glab fails here until `make catalogs-generate SERVICE=gitlab` has been run for the new
 // version.
