@@ -33,7 +33,8 @@ func TestAShimDoesNotOutliveItsTest(t *testing.T) {
 			t.Parallel()
 
 			report := filepath.Join(t.TempDir(), "home")
-			child := exec.Command(os.Args[0], "-test.run=^TestShimFixture$", "-test.count=1", "-test.v") //nolint:gosec,noctx // the test binary, killed below
+			args := []string{"-test.run=^TestShimFixture$", "-test.count=1", "-test.v"}
+			child := exec.Command(os.Args[0], args...) //nolint:gosec,noctx // the test binary, killed below
 			child.Env = append(os.Environ(), fixtureEndEnv+"="+end, fixtureHomeEnv+"="+report)
 			var out strings.Builder
 			child.Stdout, child.Stderr = &out, &out
@@ -86,19 +87,19 @@ func TestAShimDoesNotOutliveItsTest(t *testing.T) {
 // TestShimFixture is the child of TestAShimDoesNotOutliveItsTest: it starts a worker that never ends, says where,
 // and then fails, or is killed, without stopping it.
 func TestShimFixture(t *testing.T) {
-	end, report := os.Getenv(fixtureEndEnv), os.Getenv(fixtureHomeEnv)
-	if end == "" || report == "" {
+	end, report := os.Getenv(fixtureEndEnv), filepath.Clean(os.Getenv(fixtureHomeEnv))
+	if end == "" || report == "." {
 		t.Skip("the child of TestAShimDoesNotOutliveItsTest")
 	}
 
 	g := newRig(t, "hang")
 	g.start(newReporter())
-	require.NoError(t, os.WriteFile(report+".tmp", []byte(g.sup.Home), 0o600))
-	require.NoError(t, os.Rename(report+".tmp", report))
+	require.NoError(t, os.WriteFile(report+".tmp", []byte(g.sup.Home), 0o600)) //nolint:gosec // the parent's file
+	require.NoError(t, os.Rename(report+".tmp", report))                       //nolint:gosec // the parent's file
 
 	// The parent fails it once it has seen the shim, or kills it.
 	for {
-		if _, err := os.Stat(report + ".fail"); err == nil {
+		if _, err := os.Stat(report + ".fail"); err == nil { //nolint:gosec // the parent's file
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
