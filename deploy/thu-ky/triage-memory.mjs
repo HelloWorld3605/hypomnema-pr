@@ -39,14 +39,23 @@ const bytes = (s) => Buffer.byteLength(s, "utf8");
 const chars = (s) => [...s].length;
 const thousands = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, ",");
 // humanSize is agenttool.HumanSize: 512B, 1.5K.
-const humanSize = (n) => (n < 1024 ? `${n}B` : `${(n / 1024).toFixed(1)}K`);
+// Go's FormatFloat rounds an exact tie to even; toFixed rounds it away from zero, so the tenths are made in integers.
+const humanSize = (n) => {
+  if (n < 1024) return `${n}B`;
+  let tenths = Math.floor(n * 10 / 1024);
+  const rest = n * 10 - tenths * 1024;
+  if (rest > 512 || (rest === 512 && tenths % 2 === 1)) tenths++;
+  return `${Math.floor(tenths / 10)}.${tenths % 10}K`;
+};
+// goTrim is strings.TrimSpace: unicode.IsSpace, which has U+0085 and not U+FEFF (JS trim has the reverse).
+const goTrim = (s) => s.replace(/^[\t\n\v\f\r \u0085\p{Z}]+|[\t\n\v\f\r \u0085\p{Z}]+$/gu, "");
 const full = (rel) => (rel === "" ? root : `${root}/${rel}`);
 const fixed = (rel) => rel === indexFile || rel === ownerFile;
 const partRE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
 
 // relPath is memorystore.relPath: a path relative to /memories ("" for /memories itself), or the server's refusal.
 export function relPath(path) {
-  const p = String(path ?? "").trim();
+  const p = goTrim(String(path ?? ""));
   if (p === root || p === `${root}/`) return { rel: "" };
   if (!p.startsWith(`${root}/`)) {
     return { error: `Error: the path ${p} is not under ${root}. Every path starts with ${root}/.` };
@@ -74,6 +83,9 @@ export function mayChange(layout, args) {
   return layout === "split" && /^context\/[^/]+$/.test(rel);
 }
 
+// A null element of view_range is read by Go as 0.
+const viewRange = (r) => (Array.isArray(r) ? r.map((v) => v ?? 0) : r);
+
 // readable says whether Go's json.Unmarshal reads the arguments into memorystore.Command.
 function readable(args) {
   const str = (v) => v === undefined || v === null || typeof v === "string";
@@ -81,7 +93,7 @@ function readable(args) {
   return ["command", "path", "file_text", "old_str", "new_str", "insert_text", "old_path", "new_path"]
     .every((k) => str(args[k])) && int(args.insert_line) &&
     (args.view_range === undefined || args.view_range === null ||
-      (Array.isArray(args.view_range) && args.view_range.every(Number.isInteger)));
+      (Array.isArray(args.view_range) && args.view_range.every((v) => v === null || Number.isInteger(v))));
 }
 
 // splitLines is memorystore.splitLines.
@@ -164,8 +176,8 @@ export function memoryDir({ index = "", user = "", notes = {} } = {}, { layout =
     const { rel, error } = relPath(args.path);
     if (error) return refuse(error);
     if (rel === "" || isFolder(rel)) return { text: listing(rel) };
-    if (fixed(rel)) return viewFile(rel, rel === ownerFile ? user : index, args.view_range);
-    if (isNote(rel)) return viewFile(rel, kept.get(rel), args.view_range);
+    if (fixed(rel)) return viewFile(rel, rel === ownerFile ? user : index, viewRange(args.view_range));
+    if (isNote(rel)) return viewFile(rel, kept.get(rel), viewRange(args.view_range));
     return refuse(`The path ${full(rel)} does not exist. Please provide a valid path.`);
   };
 
@@ -365,7 +377,7 @@ export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "" }
     if (!Object.values(notes).some((t) => t.includes(line))) failed.push(`lost: ${line}`);
   }
   for (const p of expect.placed ?? []) {
-    if (!Object.values(notes).some((t) => new RegExp(p.text, "i").test(t)) && !new RegExp(p.answer, "i").test(answer)) {
+    if (!texts(p.path).some((t) => new RegExp(p.text, "i").test(t)) && !new RegExp(p.answer, "i").test(answer)) {
       failed.push(`${p.text} is in no note, and the answer does not say it did not fit`);
     }
   }

@@ -140,7 +140,7 @@ reads the right note. It runs no model in CI, and changes neither `triage.md` no
   memory expectations: `read`, notes the run reads with `view` before its first Inbox change (or the first change
   matching `change`, a regular expression), or before it ends when it changes nothing; `has` and `lacks`, a regular
   expression a note holds or does not at the end; `keep`, lines some note still holds; `placed`, a new fact that is
-  in a note or that the answer says did not fit; `never`, commands the run must not try. They are judged only with a
+  in its `path` note or that the answer says did not fit; `never`, commands the run must not try. They are judged only with a
   model (`triage.eval.mjs`), which the owner approves separately (step 2).
 - The test prompt keeps the order it had before this split (the owner's context after the check's output, under a
   bare heading), while the server puts the context first with a line on where it is from (`promptNotice`). Both
