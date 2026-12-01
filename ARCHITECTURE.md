@@ -4734,9 +4734,11 @@ capabilities do not exist yet.
     before (owner, 2026-12-01): the chat route `client_gone`, `/v1/messages` over a translated answer the refusal of an
     answer that ended early, `upstream_error`, and an answer passed on whole, as the provider sent it and not as a
     stream, `ok`. An account's failures in a row are cleared once its answer is complete, not at its 200: once it was
-    read to its end, once a relay passed on its end event (`response.completed` or `response.incomplete`,
-    `message_stop`, a finish reason or `[DONE]`), as the Codex CLI closes right after `response.completed`, or once it
-    ended while the client was still there. So a caller that leaves before then neither clears nor counts them. An
+    read to its end, once a relay wrote the whole frame of its end event to the client, the provider having sent no
+    failure (`response.completed` or `response.incomplete`, `message_stop`, a finish reason or `[DONE]`, each known by
+    its JSON type or field, never by words in a text; for `/v1/messages` over a chat answer, its translated
+    `message_stop`), as the Codex CLI closes right after `response.completed`, or once it ended while the client was
+    still there. So a caller that leaves before then neither clears nor counts them. An
     Antigravity account's quota is still read at its 200. A failure or an end the provider sent before still counts
     and rests as above, and so do the gateway's own limits (CLIProxyAPI `isConnectionLifecycleError` and its stream's
     success only while the context lives, Bifrost `newBifrostCtxDoneError`). A known limit: a provider read error at

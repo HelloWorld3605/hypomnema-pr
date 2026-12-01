@@ -2,6 +2,7 @@ package modelgateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -53,13 +54,31 @@ func whenOpened(ctx context.Context, resp *http.Response, opened func()) *http.R
 	return resp
 }
 
-// answerEnded says a relay passed on the event that completes the provider's answer (response.completed or
-// response.incomplete, message_stop, a finish reason or [DONE]): the answer was the provider's own, whenever its
-// client closes after it, as the Codex CLI does once it reads response.completed (issue #1621, review of PR #1627).
+// answerEnded says a relay wrote the whole frame of the event that completes the provider's answer to its client
+// (response.completed or response.incomplete, message_stop, a finish reason or [DONE]), the provider having sent no
+// failure: the answer was the provider's own, whenever its client closes after it, as the Codex CLI does once it reads
+// response.completed (issue #1621, reviews of PR #1627). A client that leaves while that frame is written did not get
+// the answer.
 func answerEnded(body io.Reader) {
-	if b, ok := body.(*openedBody); ok {
-		b.complete.Store(true)
+	if b, ok := body.(answerEnder); ok {
+		b.answerEnded()
 	}
+}
+
+// answerEnder is a provider's answer that can be told its end event was passed on: an answer passed on as it came,
+// or one read through a translation of it (chatAsResponses).
+type answerEnder interface{ answerEnded() }
+
+// eventType is the type an event's JSON names, its "type" field: an end event is known by it, never by words its
+// text may hold (review round 2 of PR #1627).
+func eventType(payload []byte) string {
+	var event struct {
+		Type string `json:"type"`
+	}
+
+	_ = json.Unmarshal(payload, &event)
+
+	return event.Type
 }
 
 // openedBody is a provider's 200 passed on as it came: closing it runs opened, unless the caller left before the
@@ -84,6 +103,8 @@ func (b *openedBody) Read(p []byte) (int, error) {
 
 	return n, err
 }
+
+func (b *openedBody) answerEnded() { b.complete.Store(true) }
 
 func (b *openedBody) Close() error {
 	b.once.Do(func() {

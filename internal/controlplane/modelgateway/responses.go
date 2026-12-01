@@ -463,7 +463,6 @@ func (s *Server) relayResponses(
 			if json.Unmarshal(payload, &event) == nil &&
 				(event.Type == "response.completed" || event.Type == "response.incomplete") {
 				completed = true
-				answerEnded(resp.Body)
 				usage := event.Response.Usage
 				record.Tokens = Tokens{
 					Prompt: usage.InputTokens, Completion: usage.OutputTokens,
@@ -485,6 +484,11 @@ func (s *Server) relayResponses(
 		if len(line) == 0 {
 			flush()
 			record.firstChunk(s.svc.clock.Now())
+
+			if completed && failure == "" {
+				// The frame of the event that completes the answer was written whole (issue #1621).
+				answerEnded(resp.Body)
+			}
 		}
 	}
 

@@ -530,6 +530,11 @@ func (s *Server) relayFromChat(
 
 				break
 			}
+
+			if stream.Ended() && failure == "" {
+				// The translated end, message_stop, was written whole (issue #1621).
+				answerEnded(resp.Body)
+			}
 		}
 	}
 
@@ -707,6 +712,8 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 	var (
 		usage                 claude.PassUsage
 		completed, clientGone bool
+		// stopped says the event passed on is message_stop, by its type.
+		stopped bool
 		// answered is when the event that completes the answer was passed on (issue #635).
 		answered bool
 		sent     int
@@ -727,7 +734,8 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 				usage.Note(payload)
 			case bytes.Contains(payload, []byte(`"message_stop"`)):
 				completed = true
-				answerEnded(resp.Body)
+				// The end is known by the event's type, not by words a text may hold (issue #1621).
+				stopped = eventType(payload) == "message_stop"
 			}
 		}
 
@@ -744,6 +752,11 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 		if len(line) == 0 {
 			flush()
 			record.firstChunk(s.svc.clock.Now())
+
+			if stopped && failure == "" {
+				// The frame of message_stop was written whole (issue #1621).
+				answerEnded(resp.Body)
+			}
 		}
 	}
 
