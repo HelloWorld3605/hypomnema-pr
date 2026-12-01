@@ -755,18 +755,23 @@ func TestOtherNotificationResultsCloseInput(t *testing.T) {
 // Scenario: no real result follows the empty notification result, and Claude Code goes idle. Its idle closes stdin
 // after the settle wait, as the Claude Agent SDK ends a run at "idle" after a result (query.py _on_session_state),
 // and the turn ends as the empty result ended it before: without finish. A CLI that ignores the close is killed
-// after the close grace.
+// after the close grace. Only that case shortens the grace: a CLI that exits on the close keeps the real one, since
+// its exit can take longer than a short grace under the race detector (issue #1604).
 func TestEmptyNotificationResultThenIdleEndsTheTurn(t *testing.T) {
 	t.Parallel()
 
-	for _, test := range []struct{ mode, summary string }{
+	for _, test := range []struct {
+		mode, summary string
+		closeGrace    time.Duration
+	}{
 		{mode: "notice-idle", summary: "stopped without finish:"},
-		{mode: "notice-idle-stuck", summary: "Claude Code did not exit after its input was closed"},
+		{mode: "notice-idle-stuck", summary: "Claude Code did not exit after its input was closed",
+			closeGrace: 500 * time.Millisecond},
 	} {
 		t.Run(test.mode, func(t *testing.T) {
 			t.Parallel()
 			g := newRig(t, test.mode)
-			g.rt.closeGrace = 500 * time.Millisecond
+			g.rt.closeGrace = test.closeGrace
 			r := newReporter("dsp_1")
 			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
 			t.Cleanup(func() { g.sup.Release(r.ID()) })
