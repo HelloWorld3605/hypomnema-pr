@@ -296,3 +296,17 @@ func TestDryRunIsAnsweredByTheSessionsLoop(t *testing.T) {
 	assert.Equal(t, ClassConversationTemp, dry.Removed[0].Class, "what the next pass would remove")
 	assert.DirExists(t, filepath.Join(w.freeConv, "codex", ".tmp"))
 }
+
+// Scenario: issue #1517, point 3. A dry run trims no cache, so it says whether the volume is below its floor by
+// what the last real trim found: `cleanup --dry-run` on a blocked node says it takes no new work.
+func TestDryRunSaysTheNodeIsStillBlocked(t *testing.T) {
+	t.Parallel()
+	w := newSweepWorld(t)
+	w.d.cfg.Maintenance.TrimCaches = func(context.Context, func(func())) bool { return true }
+
+	require.True(t, w.pass(t, t.Context()).Blocked)
+	dry := w.pass(t, diskguard.WithDryRun(t.Context()))
+
+	assert.True(t, dry.DryRun)
+	assert.True(t, dry.Blocked, "the last real trim left the volume below its floor")
+}
