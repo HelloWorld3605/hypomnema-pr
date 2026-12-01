@@ -5601,8 +5601,10 @@ writes no prose (last30days SKILL.md LAW 7).
     `rate_limited`, a review's date is Play's epoch in UTC, TLS verified.
   - `app_store` (`rss_reviews`): the app named by its id, else the first of Apple's search in Vietnam's store; its
     public reviews feed (the first page's four spellings, each as XML then JSON as obsei asks it, since Apple serves
-    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next; the
-    live test reads Grab, issue #1374), at most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
+    one form of a spelling empty while the other holds the reviews; one answering 400 or 404 passed for the next, and
+    one answering a 200 that is not the feed, XHTML say, too, the page broken only when no form of it holds reviews and
+    the reviews of earlier pages kept with the read partial, issue #1530; the live test reads Grab, issue #1374), at
+    most 10 pages 300 ms apart, until the window ends. The feed links every review to its app's page, so a review's
     address carries its id (`reviewId=`) and two reviews never fold into one. A review's `engagement` holds its
     `rating` (and Play's `thumbs_up`), which no score is made of.
   - `hackernews` (`algolia`, `apis.go`), `github` (`issues_search`), `arxiv` (`arxiv_api`), `techmeme`
@@ -5847,7 +5849,8 @@ writes no prose (last30days SKILL.md LAW 7).
   icon for the web, careers pages, brands with no mark there, and Facebook, whose guidelines forbid its name beside
   its logo) and its name (`listening.Label`, also in failure messages), as a Grid or a Table (the Machines page's switch, kept in the browser), under four counted groups that filter it,
   last30days doctor's: `working` (its last reading in the last 24 hours passed: a search read it, items or a clean
-  zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours), `broken` (its last
+  zero, or its live test read an item), `unverified` (read in part, or not read in 24 hours, still with the code of
+  its last reading when that one did not pass, issue #1530), `broken` (its last
   reading failed), `could_be_on` (switched off, never counted as broken; its card says what it would add). Every source
   has a name and an `Adds` line, and every backend a name on the page: `web/src/features/listening/sources.json`, kept
   equal to the registry by a Go test, is read by the web client's tests (issue #1373). A card
@@ -5863,17 +5866,22 @@ writes no prose (last30days SKILL.md LAW 7).
   source that is off is neither read nor may a plan name it, and `listen_search` lists only the sources that are on
   (none on: no tool). The switch is read again before each read starts and again once each read answered: a search
   under way starts no read of a source switched off meanwhile, and a source switched off during its last request is
-  answered as coverage `off` with none of its items, and no reading of it is kept. The semantic pass's full reads
-  are reads too: none starts for a source switched off meanwhile, and once the pass answered every source is read
-  again, one switched off by then answered `off` with none of its items or clusters (the reading its search kept
-  before stands). A full read's path rest is its source's, which Test again clears (issue #1350).
+  answered as coverage `off` with none of its items, and no reading of it is kept. A backend's read after the first
+  pass (`Result.Then`) is a read too, the switch read before it starts and once it answered (issue #1530). The
+  semantic pass's full reads are reads too: none starts for a source switched off meanwhile, and once the pass
+  answered every source is read again, one switched off by then answered `off` with none of its items or clusters
+  (the reading its search kept before stands). A post a source left on also found stays, as that source's: the first
+  on source of its `seen_in` takes the place of a switched-off source, and no switched-off source stays in `seen_in`
+  or a cluster's sources (issue #1530). A full read's path rest is its source's, which Test again clears (issue
+  #1350).
   Each reading, a real search's coverage or a live test's, is kept: the source's last and previous results, last
   success and last error (`listening_sources`) and each backend's last answer (`listening_backends`); the per-day item
   counts (`listening_readings`) were dropped in issue #1382. API, only the owner's: `GET /gateway/listening`,
   `PUT /gateway/listening/sources/{source}` (`on`), `PUT …/{source}/order` (each backend once), `POST …/{source}/test`.
 - The live test (Agent-Reach's `check`): each backend that is not opt-in is asked the source's own `LiveQuery`
-  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (no item dropped by its date, one dated after today
-  included, issue #1350); a source whose
+  (issue #1289; `python` for a source that names none), 2 results, with no date window, in turn (the registry drops
+  no item by its date, one dated after today included, issue #1350; a backend's own date check still does: YouTube's
+  yt-dlp videos, TikTok's videos and Reddit's threads dated after today, issue #1530); a source whose
   backends are all opt-in is not tested; the source passes when one reads an item, and a clean zero fails it (`no_results`). The control
   plane looks every hour, from its start, for a source that is on and not read in 24 hours and tests it; the owner's
   test first ends the source's rests, its backends' and the paths its searches rested. Its web searches go through

@@ -124,6 +124,53 @@ func TestAppStoreXHTMLIsNotAnEmptyFeed(t *testing.T) {
 	assert.NotEqual(t, listening.StateNoResults, cov.State)
 }
 
+// Issue #1530, P3: an XHTML 200 on one spelling's XML form is that form's broken answer, not the feed's: the same
+// spelling's JSON form is still asked, as obsei asks it after an XML form without reviews (appstore._page,
+// appstore.py:126-140), and its reviews serve the source. A later page no form of which is the feed keeps the
+// reviews read before it, the read partial.
+func TestAppStoreXHTMLOnTheXMLFormStillAsksTheJSONForm(t *testing.T) {
+	t.Parallel()
+
+	for name, everyPage := range map[string]bool{"on the first page": false, "on every page": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, base := startSite(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/search":
+					jsonAnswer(w, map[string]any{"results": []map[string]any{{"trackId": 1179408386, "trackName": "VETC"}}})
+				case strings.HasSuffix(r.URL.Path, "/xml") && (everyPage || strings.Contains(r.URL.Path, "/page=1/")):
+					w.Header().Set("Content-Type", "application/xhtml+xml")
+					_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>` +
+						`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Made-up page</title></head>` +
+						`<body><p>Not a feed.</p></body></html>`))
+				case strings.HasSuffix(r.URL.Path, "/xml"):
+					emptyAppStoreXML(w)
+				case strings.Contains(r.URL.Path, "/page=1/"):
+					jsonAnswer(w, map[string]any{"feed": map[string]any{"entry": []any{
+						appStoreEntry("a1", "minh", "Lỗi", "VETC trừ tiền sai", "1", "2026-11-26T19:42:23-07:00"),
+					}}})
+				default:
+					jsonAnswer(w, map[string]any{"feed": map[string]any{}})
+				}
+			})
+
+			a := one(t, keyless(newClock(), listening.Endpoints{ITunesURL: base}), listening.SourceAppStore, "VETC")
+			assert.Equal(t, []string{"Lỗi"}, ids(a.Items), "the first page's JSON reviews are read")
+
+			cov := coverageOf(t, a, listening.SourceAppStore)
+			if !everyPage {
+				assert.Equal(t, listening.StateOK, cov.State, "code %s", cov.Code)
+
+				return
+			}
+
+			assert.Equal(t, listening.StatePartial, cov.State)
+			assert.Equal(t, listening.CodeBroken, cov.Code, "the second page was not the feed")
+		})
+	}
+}
+
 // dataAPIBackend is the Data API backend's line on the Social listening page.
 func dataAPIBackend(t *testing.T, s *listening.Service) listening.BackendState {
 	t.Helper()
@@ -271,6 +318,108 @@ func TestASourceSwitchedOffDuringTheSemanticPassIsAnsweredOff(t *testing.T) {
 	}
 }
 
+// Issue #1530, the two P2s of offMeanwhile: two sources find the same address and the owner switches one off while
+// the model ranks. Whichever copy Dedupe kept, the post the source left on read stays in the answer as that source's
+// alone: the switched-off source names neither the item nor its cluster.
+func TestASharedPostOfASourceSwitchedOffStaysTheOnSources(t *testing.T) {
+	t.Parallel()
+
+	for name, order := range map[string][]string{
+		"the switched-off source's copy kept": {"forum", "board"},
+		"the on source's copy kept":           {"board", "forum"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				s    *listening.Service
+				once sync.Once
+			)
+
+			platforms := make([]listening.Platform, 0, len(order))
+			for _, n := range order {
+				platforms = append(platforms, forum(n, post("shared-page", "VETC trừ tiền hai lần", 1)))
+			}
+
+			s = listening.New(listening.Config{Platforms: platforms, Now: newClock().Now, Sleep: noSleep, DB: migrated(t)})
+
+			m := &fakeModel{answer: steps(func(call modelCall) (string, error) {
+				once.Do(func() { require.NoError(t, s.SetSource(context.Background(), "forum", false)) })
+
+				return scoresBy(nil)(call)
+			}, keepClusters, readWith(map[string]string{
+				"VETC trừ tiền hai lần": `"quotes":["VETC trừ tiền hai lần"],"claims":[]`,
+			}))}
+
+			a, err := s.Search(t.Context(), plan(order, "VETC"), listening.Caller{Model: m.Model})
+			require.NoError(t, err)
+
+			assert.Equal(t, listening.StateOff, coverageOf(t, a, "forum").State)
+			assert.Equal(t, listening.StateOK, coverageOf(t, a, "board").State)
+
+			require.Len(t, a.Items, 1, "the on source read the post")
+			assert.Equal(t, "board", a.Items[0].Source)
+			assert.Empty(t, a.Items[0].SeenIn, "the switched-off source is no contributor")
+
+			require.Len(t, a.Clusters, 1)
+			assert.Equal(t, []string{a.Items[0].ID}, a.Clusters[0].Items)
+			assert.Equal(t, []string{"board"}, a.Clusters[0].Sources)
+		})
+	}
+}
+
+// thenSource is a source whose one backend answers item at once and reads again after every stream's first pass
+// (Result.Then), counting its Then reads and running then before each answers.
+func thenSource(name string, item listening.Item, reads *atomic.Int32, then func()) listening.Platform {
+	search := func(context.Context, listening.Request) (listening.Result, error) {
+		return listening.Result{Items: []listening.Item{item}, Then: func(context.Context) listening.Result {
+			reads.Add(1)
+
+			if then != nil {
+				then()
+			}
+
+			return listening.Result{}
+		}}, nil
+	}
+
+	p := forum(name)
+	p.Backends = []listening.Backend{{Name: "fake", Host: name, Search: search}}
+
+	return p
+}
+
+// Issue #1530, P3: a Then read is a read, so the switch is read before it starts, as before each search request
+// (registry.go): the owner switches a source off while another source's Then read is out, and the source's own Then
+// read never starts; the answer has it off with none of its items.
+func TestNoThenReadStartsForASourceSwitchedOff(t *testing.T) {
+	t.Parallel()
+
+	var (
+		s                    *listening.Service
+		boardReads, offReads atomic.Int32
+	)
+
+	s = listening.New(listening.Config{
+		Platforms: []listening.Platform{
+			thenSource("board", post("b1", "VETC nạp tiền nhanh", 2), &boardReads, func() {
+				require.NoError(t, s.SetSource(context.Background(), "forum", false))
+			}),
+			thenSource("forum", post("f1", "VETC trừ tiền hai lần", 1), &offReads, nil),
+		},
+		Now: newClock().Now, Sleep: noSleep, DB: migrated(t),
+	})
+
+	a, err := s.Search(t.Context(), plan([]string{"board", "forum"}, "VETC"), listening.Caller{})
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(1), boardReads.Load())
+	assert.Zero(t, offReads.Load(), "no Then read of a source switched off starts")
+	assert.Equal(t, listening.StateOff, coverageOf(t, a, "forum").State)
+	assert.Equal(t, listening.StateOK, coverageOf(t, a, "board").State)
+	assert.Equal(t, []string{"VETC nạp tiền nhanh"}, ids(a.Items))
+}
+
 // Issue #1350, P2: a full read's path rest (Arctic Shift's comments answering 429) is the source's, so Test again
 // clears it as it clears the search's: the next search's read asks the path again.
 func TestTestAgainClearsAFullReadsPathRest(t *testing.T) {
@@ -331,4 +480,45 @@ func TestTheLiveTestKeepsAFutureDatedWebResult(t *testing.T) {
 
 	st := stateOf(t, s, listening.SourceWeb)
 	assert.Equal(t, listening.GroupWorking, st.Group, "code %s", st.Code)
+}
+
+// Issue #1530, P3: a source not read for a day is unverified, and keeps the code of its last reading when that one did
+// not pass (SourceState.Code: why the last reading did not pass), so the card can tell a reading read in part from one
+// that passed when its error and its success have the same time (listening-state.ts failureShown).
+func TestAStaleSourceKeepsItsLastReadingsCode(t *testing.T) {
+	t.Parallel()
+
+	c := newClock()
+	half := listening.Backend{
+		Name: "api", Host: "half.example",
+		Search: func(_ context.Context, r listening.Request) (listening.Result, error) {
+			if r.Query == "ETC" {
+				return listening.Result{}, listening.Fail(listening.CodeRefused, "HTTP 403")
+			}
+
+			return listening.Result{Items: []listening.Item{post("h1", "VETC", 1)}}, nil
+		},
+	}
+	ok := &backend{items: []listening.Item{post("p1", "VETC", 1)}}
+
+	s := kept(t, c, nil,
+		listening.Platform{Name: "half", Backends: []listening.Backend{half}},
+		listening.Platform{Name: "ok", Backends: []listening.Backend{ok.spec("api", "ok.example")}},
+	)
+
+	_, err := s.Search(t.Context(), listening.Plan{
+		Sources: []string{"half"}, Subqueries: []listening.Subquery{{Query: "VETC"}, {Query: "ETC"}},
+	}, listening.Caller{})
+	require.NoError(t, err)
+	search(t, s, "ok")
+
+	c.Advance(listening.Fresh + time.Minute)
+
+	st := stateOf(t, s, "half")
+	assert.Equal(t, listening.GroupUnverified, st.Group)
+	assert.Equal(t, listening.CodeRefused, st.Code, "why its last reading was read in part")
+
+	st = stateOf(t, s, "ok")
+	assert.Equal(t, listening.GroupUnverified, st.Group)
+	assert.Empty(t, st.Code, "its last reading passed")
 }
