@@ -5060,7 +5060,8 @@ capabilities do not exist yet.
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
   `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
   The daily ledger keeps the count (`policy_refusals`) after the request rows expire. Such a refusal rests no Codex
-  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status.
+  account, whole or for the model, and moves to no other account, target or Bot fallback whatever its status; a
+  Codex 401 that is one is read before the token refresh, so it is neither refreshed nor sent again (issue #1445).
   One inside a Codex stream with no status reads as a 400, and on the chat route one after some output reaches the
   client as an error frame with its code and message.
   Since migration 00060 it also holds the tokens written to the provider's cache (`cache_write_tokens`, Anthropic's

@@ -225,12 +225,16 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 
 // codexCall sends a built request for model under an account. A token the
 // backend refuses is refreshed once and the request sent again; token is then
-// the new one.
+// the new one. A 401 that is the provider's refusal for its safety policy is
+// the request's, not the token's: it is passed on as it came, with no refresh
+// and no second call (issue #1445), as Codex never retries its typed
+// CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs,
+// RetryPolicy::Never).
 func (s *Server) codexCall(
 	ctx context.Context, token *AccountToken, model forModel, built codex.Request,
 ) (*http.Response, error) {
 	resp, err := s.codexPost(ctx, *token, built)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || refusedForPolicy(peekBody(resp)) {
 		return resp, err
 	}
 
@@ -527,6 +531,18 @@ func retryAfter(failure *codex.Failure, now time.Time) string {
 	}
 
 	return strconv.Itoa(int(failure.ResetsAt.Sub(now).Seconds()) + 1)
+}
+
+// peekBody is the start of an error answer's body, at most maxErrorBytes, which
+// the answer's body still gives in full to whoever reads it next.
+func peekBody(resp *http.Response) []byte {
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+
+	return head
 }
 
 func drain(resp *http.Response) {
