@@ -11,6 +11,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 )
 
 // Review round 1 of PR #1363: each finding's probe, failing before its fix.
@@ -174,4 +175,45 @@ func TestReviewTikTokMoreWithoutAListKeepsNoSignIn(t *testing.T) {
 	err := rig.svc.PasteCookies(t.Context(), listening.SourceTikTok, "sessionid=made-up; msToken=made-up", "")
 	require.ErrorIs(t, err, listening.ErrInvalid)
 	assert.False(t, rig.vault.has("listening-tiktok"))
+}
+
+// Issue #1366: has_more null without item_list says nothing of TikTok's results, so a sign-in is not kept on it.
+func TestReviewTikTokNullMoreWithoutAListKeepsNoSignIn(t *testing.T) {
+	rig := newTikTokRig(t)
+	require.NoError(t, rig.svc.Consent(t.Context(), listening.SourceTikTok))
+	rig.check.answer = func(string) map[string]any {
+		return tiktokBody(map[string]any{"status_code": 0, "has_more": nil})
+	}
+
+	err := rig.svc.PasteCookies(t.Context(), listening.SourceTikTok, "sessionid=made-up; msToken=made-up", "")
+	require.ErrorIs(t, err, listening.ErrInvalid)
+	assert.False(t, rig.vault.has("listening-tiktok"))
+}
+
+// Issue #1366: a search stopped while yt-dlp's discovery asked the web search rests neither fallback, and asks no
+// further backend; the next search reads TikTok through yt-dlp at once.
+func TestReviewTikTokCancelledSearchRestsNoFallback(t *testing.T) {
+	rig, _ := tiktokYtDlpSearchRig(t)
+	serve := rig.web
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var asks int
+
+	rig.web = func(context.Context, string, int) (websearch.Answer, error) {
+		asks++
+		cancel()
+
+		return websearch.Answer{}, ctx.Err()
+	}
+
+	p := plan([]string{listening.SourceTikTok}, "VETC")
+	p.WindowDays = 30
+	_, _ = rig.svc.Search(ctx, p, listening.Caller{Web: rig.web})
+	assert.Equal(t, 1, asks, "no backend is asked once the search was stopped")
+
+	rig.web = serve
+	st := coverageOf(t, rig.search(t), listening.SourceTikTok).Streams[0]
+	assert.Equal(t, listening.BackendYtDlp, st.ServedBy, "the stopped search rested no fallback: %+v", st.Tried)
 }
