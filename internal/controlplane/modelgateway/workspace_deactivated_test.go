@@ -106,6 +106,29 @@ func TestACodex402BodyIsNotPassedOnToTheClient(t *testing.T) {
 			assert.NotContains(t, answer, "eyJhbGciOiJIUzI1NiJ9")
 			assert.NotContains(t, answer, "sk-proj")
 			assert.Contains(t, answer, "insufficient_quota", "the backend's code still reaches the client")
+
+			// Only the client's words change: the usage row keeps the backend's (review round 1 of PR #1634).
+			assert.Contains(t, g.lastUsage(t).Error, "no credits for")
 		})
 	}
+}
+
+// Scenario (review round 1 of PR #1634): the only Codex account answers 402 deactivated_workspace and the model has a
+// healthy second target. The workspace is taken off and the request goes on to that target, as before #1485: only the
+// words the client sees of a 402 change, never what the gateway decides from the backend's answer.
+func TestADeactivatedWorkspaceStillMovesOnToTheNextTarget(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := codexBackend(t, plain(http.StatusPaymentRequired,
+		`{"detail":{"code":"deactivated_workspace","message":"Workspace deactivated."}}`))
+	second, secondCalls := provider(t, plain(http.StatusOK, answer))
+	subs := &accounts{}
+	g := newCodexGateway(t, backend, subs, second)
+
+	status, _, body := g.call(t, g.key, askSol+`}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, secondCalls.calls())
+
+	off, _ := subs.workspacesOff()
+	assert.Equal(t, []string{"acc_1"}, off)
 }
