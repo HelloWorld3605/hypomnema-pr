@@ -1,8 +1,8 @@
 // Package ciwait is `hypomnema ci wait <pr>` (issue #1262), for the coordinator's CLI and a worker's alike: it waits
-// for the required checks of a pull request's head to end by asking the control plane again and again, each ask
-// held there until the GitHub App's events change the pull request's CI or a while passes. The command calls no
-// GitHub itself; the control plane reads the checks when an event says CI ended, and once every five minutes when
-// none comes.
+// for the checks and workflow runs of a pull request's head to end (issue #1456) by asking the control plane again
+// and again, each ask held there until the GitHub App's events change the pull request's CI or a while passes. The
+// command calls no GitHub itself; the control plane reads the checks when an event says CI ended, and once every
+// five minutes when none comes.
 package ciwait
 
 import (
