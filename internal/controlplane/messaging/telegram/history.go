@@ -94,8 +94,24 @@ func (a *Account) backfill(ctx context.Context, client api, chat string, count i
 // fetch at a time, as mautrix's fetchMessagesSema (client.go:209).
 func (a *Account) fetch(ctx context.Context, client api, peer tg.InputPeerClass, minID, offsetID, count int,
 ) (int, bool, error) {
-	return a.pages(ctx, client, peer, minID, offsetID, count,
+	stop := a.losses.watch()
+	added, complete, err := a.pages(ctx, client, peer, minID, offsetID, count,
 		func(res tg.MessagesMessagesClass) ([]tg.MessageClass, int, error) { return a.keepPage(ctx, res) })
+
+	return added, complete, errors.Join(err, a.unlistLost(ctx, stop()))
+}
+
+// unlistLost takes off the list again the channels lost while a fetch waited for its answers: an answer Telegram made
+// before the loss names the channel as the account still in it, and arrives after the loss was kept
+// (OnChannelInaccessible), as the deletions a catch-up applies again (catchUp).
+func (a *Account) unlistLost(ctx context.Context, lost []string) error {
+	var errs []error
+
+	for _, chat := range lost {
+		errs = append(errs, a.store.unlist(ctx, a.key, chat))
+	}
+
+	return errors.Join(errs...)
 }
 
 // catchUp fills a gap: it fetches up to maxCatchUp messages of a peer between minID, the last message known before
@@ -105,19 +121,20 @@ func (a *Account) fetch(ctx context.Context, client api, peer tg.InputPeerClass,
 // caller held back. The caller holds fetchMu.
 //
 // The updates manager goes on while the pages are fetched, and a deletion it hands over meanwhile finds no row of
-// them yet: the deletions kept during the catch-up (revokeLog) are applied again once the pages are kept, so that what
-// was deleted is not kept again with its text.
+// them yet: the deletions kept during the catch-up (revokes) are applied again once the pages are kept, so that what
+// was deleted is not kept again with its text, and the channels lost meanwhile are taken off the list again
+// (unlistLost).
 func (a *Account) catchUp(ctx context.Context, client api, peer tg.InputPeerClass, minID, offsetID int,
 	then func() error,
 ) error {
-	stop := a.revokes.watch()
+	stop, stopLosses := a.revokes.watch(), a.losses.watch()
 	err := a.fetchAndKeep(ctx, client, peer, minID, offsetID, then)
 
 	for _, r := range stop() {
 		err = errors.Join(err, a.store.revoke(ctx, a.key, r.chat, r.ids))
 	}
 
-	return err
+	return errors.Join(err, a.unlistLost(ctx, stopLosses()))
 }
 
 func (a *Account) fetchAndKeep(ctx context.Context, client api, peer tg.InputPeerClass, minID, offsetID int,

@@ -65,37 +65,38 @@ func (a *Account) handler() updateHandler {
 
 // revoke marks deleted messages, and has a catch-up running apply them again once it kept its pages (catchUp).
 func (a *Account) revoke(ctx context.Context, chat string, ids []int) error {
-	a.revokes.record(chat, ids)
+	a.revokes.record(revocation{chat: chat, ids: slices.Clone(ids)})
 
 	return a.store.revoke(ctx, a.key, chat, ids)
 }
 
-// revokeLog keeps the deletions that arrive while a catch-up holds messages it has not kept yet: a revocation each,
-// its chat as store.revoke names it.
-type revokeLog struct {
+// watchLog keeps what the updates manager hands over (a deletion, a channel lost) while a fetch holds an answer it
+// has not kept yet, for the fetch to apply again once it kept it: a watch each, from its start to its stop.
+type watchLog[T any] struct {
 	mu       sync.Mutex
-	watchers map[*[]revocation]struct{}
+	watchers map[*[]T]struct{}
 }
 
+// revocation is a deletion as store.revoke names its chat.
 type revocation struct {
 	chat string
 	ids  []int
 }
 
-// watch keeps the deletions from now on, until the stop it gives, which says what they were.
-func (l *revokeLog) watch() (stop func() []revocation) {
-	got := new([]revocation)
+// watch keeps what is recorded from now on, until the stop it gives, which says what it was.
+func (l *watchLog[T]) watch() (stop func() []T) {
+	got := new([]T)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	if l.watchers == nil {
-		l.watchers = map[*[]revocation]struct{}{}
+		l.watchers = map[*[]T]struct{}{}
 	}
 
 	l.watchers[got] = struct{}{}
 
-	return func() []revocation {
+	return func() []T {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 
@@ -105,12 +106,12 @@ func (l *revokeLog) watch() (stop func() []revocation) {
 	}
 }
 
-func (l *revokeLog) record(chat string, ids []int) {
+func (l *watchLog[T]) record(v T) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	for w := range l.watchers {
-		*w = append(*w, revocation{chat: chat, ids: slices.Clone(ids)})
+		*w = append(*w, v)
 	}
 }
 
