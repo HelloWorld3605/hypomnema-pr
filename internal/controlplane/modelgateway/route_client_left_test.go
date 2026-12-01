@@ -2,6 +2,7 @@ package modelgateway_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -147,6 +148,16 @@ var (
 	}
 )
 
+// translatedChat is /v1/messages over a chat answer passed on as the provider sent it (relayFromChat): an answer not
+// streamed that cannot be read whole is the provider's error, and a stream the client left is client_gone.
+var translatedChat = func(streamed, _ bool) modelgateway.Outcome {
+	if streamed {
+		return modelgateway.OutcomeClientGone
+	}
+
+	return modelgateway.OutcomeUpstreamError
+}
+
 func routeCases() []routeCase {
 	both, stream := []bool{false, true}, []bool{true}
 
@@ -173,6 +184,7 @@ func routeCases() []routeCase {
 			translatedMessages, true},
 		routeCase{"count_tokens/Claude", "/v1/messages/count_tokens", messagesBody, completePaths[1], []bool{false},
 			nil, false},
+		routeCase{"messages/OpenCode Go chat", "/v1/messages", messagesBody, completePaths[3], both, translatedChat, true},
 		routeCase{"responses/Codex", "/v1/responses", responsesBody, completePaths[0], stream, clientGone, true},
 		routeCase{"responses/OpenCode Go responses", "/v1/responses", responsesBody, completePaths[5], stream,
 			clientGone, true},
@@ -187,14 +199,21 @@ func routeCases() []routeCase {
 func (c routeCase) ask(ctx context.Context, t *testing.T, g chatGateway, streamed bool) *httptest.ResponseRecorder {
 	t.Helper()
 
+	got := httptest.NewRecorder()
+	c.askInto(ctx, t, g, streamed, got)
+
+	return got
+}
+
+// askInto is ask with the client's own writer w.
+func (c routeCase) askInto(ctx context.Context, t *testing.T, g chatGateway, streamed bool, w http.ResponseWriter) {
+	t.Helper()
+
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, c.route,
 		strings.NewReader(c.body(c.path.model, streamed)))
 	req.Header.Set("Authorization", "Bearer "+g.key)
 
-	got := httptest.NewRecorder()
-	g.mux.ServeHTTP(got, req)
-
-	return got
+	g.mux.ServeHTTP(w, req)
 }
 
 // overloadedThen is a provider that answers 503 to its first two requests and with third to the third.
@@ -276,8 +295,9 @@ func TestAClientThatLeavesARouteRestsNoAccountAndKeepsTheBackOff(t *testing.T) {
 	}
 }
 
-// Scenario (issue #1621, review of PR #1627): a client that has the whole answer closes before the provider's body
-// ends, as the Codex CLI does once it reads response.completed (and Claude Code message_stop). The answer was the
+// Scenario (issue #1621, reviews of PR #1627): a client that has the whole answer closes before the provider's body
+// ends, as the Codex CLI does once it reads response.completed (and Claude Code message_stop), also when /v1/messages
+// translated it from a chat answer, whose message_stop follows the provider's [DONE] (review round 2). The answer was the
 // provider's own: the record is ok and the account's failures in a row are forgotten, so the overload after it rests
 // it for the first level, 2 s. Before the fix to the review, a stream passed on as it came kept the level, 8 s.
 func TestAClientThatClosesAfterTheWholeAnswerClearsTheBackOff(t *testing.T) {
@@ -314,7 +334,15 @@ func TestAClientThatClosesAfterTheWholeAnswerClearsTheBackOff(t *testing.T) {
 				}
 
 				c.ask(ctx, t, g, true)
-				assert.Equal(t, modelgateway.OutcomeOK, g.lastUsage(t).Outcome)
+
+				want := modelgateway.OutcomeOK
+				if c.name == "messages/OpenCode Go chat" {
+					// relayFromChat reads on after the end until the provider's stream ends, so the client's leaving
+					// is on the record, as on main.
+					want = modelgateway.OutcomeClientGone
+				}
+
+				assert.Equal(t, want, g.lastUsage(t).Outcome)
 
 				c.ask(t.Context(), t, g, true)
 
@@ -404,5 +432,141 @@ func TestAFailureTheProviderSentStillRestsTheAccountOnTheChatRoute(t *testing.T)
 				})
 			})
 		}
+	}
+}
+
+// caseNamed is the route case of that name.
+func caseNamed(t *testing.T, name string) routeCase {
+	t.Helper()
+
+	for _, c := range routeCases() {
+		if c.name == name {
+			return c
+		}
+	}
+
+	t.Fatalf("no route case %q", name)
+
+	return routeCase{}
+}
+
+// keepsTheBackOff runs a provider that answers 503 twice, then 200 with start and holds its stream open, and the
+// client's third request, which leaves once the gateway has start, then a fourth overload; it returns the account's
+// rests.
+func keepsTheBackOff(t *testing.T, c routeCase, start string) []time.Duration {
+	t.Helper()
+
+	ctx, leave := clientLeaves(t)
+	backend := &pipeBackend{}
+	upstream, network := pipeProvider(t, backend.serve(overloadedThen(openThenWait(sse, start, leave))))
+	g, subs := c.path.gateway(t, upstream)
+	subs.keepCooling = true
+	g.server.DialProviders(t, network.dial)
+
+	for range 2 {
+		c.ask(t.Context(), t, g, true)
+	}
+
+	c.ask(ctx, t, g, true)
+	c.ask(t.Context(), t, g, true)
+
+	return subs.waited("acc_1")
+}
+
+// Scenario (issue #1621, review round 2 of PR #1627): an answer's text that names its end event is no end. The
+// provider sends part of an answer whose text says "message_stop" (or "response.completed", "[DONE]",
+// "finish_reason") and holds its stream open, and the client leaves: the account keeps its level, 8 s. Before the fix,
+// a Claude text matched message_stop by its words and the level was forgotten, 2 s.
+func TestAnEndNamedInTheTextIsNotTheAnswersEnd(t *testing.T) {
+	t.Parallel()
+
+	claudeText := event(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"message_stop"}}`)
+
+	for _, c := range []struct{ name, start string }{
+		{"messages/Claude", claudeHello[0] + claudeHello[1] + claudeText},
+		{"messages/OpenCode Go messages", claudeHello[0] + claudeHello[1] + claudeText},
+		{"responses/Codex", helloEvents[0] +
+			event(`{"type":"response.output_text.delta","item_id":"msg_1","delta":"response.completed"}`)},
+		{"chat/OpenCode Go chat", "data: " + `{"id":"c1","object":"chat.completion.chunk",` +
+			`"choices":[{"index":0,"delta":{"content":"[DONE] finish_reason"}}]}` + "\n\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				waits := keepsTheBackOff(t, caseNamed(t, c.name), c.start)
+
+				assert.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}, waits)
+			})
+		})
+	}
+}
+
+// leavingWriter is a client that leaves while the frame holding marker is written to it: that write and every one
+// after it fail.
+type leavingWriter struct {
+	*httptest.ResponseRecorder
+
+	marker string
+	leave  func()
+	gone   bool
+}
+
+func (w *leavingWriter) Write(p []byte) (int, error) {
+	if !w.gone && strings.Contains(string(p), w.marker) {
+		w.gone = true
+		w.leave()
+	}
+
+	if w.gone {
+		return 0, errors.New("the client left")
+	}
+
+	return w.ResponseRecorder.Write(p)
+}
+
+// Scenario (issue #1621, review round 2 of PR #1627): a client that leaves while the answer's end frame is written to
+// it did not get the answer: the account keeps its level, 8 s, and the record is client_gone. Before the fix, the
+// relays forgot the level as they read the end event, before writing it.
+func TestAClientThatLeavesWhileTheEndIsWrittenKeepsTheBackOff(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct{ name, whole, marker string }{
+		{"responses/Codex", strings.Join(helloEvents, ""), "response.completed"},
+		{"messages/Claude", strings.Join(claudeHello, ""), "message_stop"},
+		{"chat/OpenCode Go chat", chatChunk + chatEnd, "finish_reason"},
+		{"messages/OpenCode Go chat", chatChunk + chatEnd, "message_stop"},
+		{"responses/OpenCode Go chat", chatChunk + chatEnd, "response.completed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+
+				rc := caseNamed(t, c.name)
+				w := &leavingWriter{ResponseRecorder: httptest.NewRecorder(), marker: c.marker, leave: cancel}
+
+				backend := &pipeBackend{}
+				upstream, network := pipeProvider(t, backend.serve(overloadedThen(openThenWait(sse, c.whole, func() {}))))
+				g, subs := rc.path.gateway(t, upstream)
+				subs.keepCooling = true
+				g.server.DialProviders(t, network.dial)
+
+				for range 2 {
+					rc.ask(t.Context(), t, g, true)
+				}
+
+				rc.askInto(ctx, t, g, true, w)
+				require.True(t, w.gone, "the client left on the end frame")
+				assert.Equal(t, modelgateway.OutcomeClientGone, g.lastUsage(t).Outcome)
+
+				rc.ask(t.Context(), t, g, true)
+
+				assert.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second},
+					subs.waited("acc_1"))
+			})
+		})
 	}
 }
