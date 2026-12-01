@@ -223,7 +223,8 @@ func fakeClaude(mode string) int {
 }
 
 // emitNotice writes the result Claude Code gives a stale task notification when it resumes a session (issue #1604),
-// or, for the modes named after one field, that result with the field changed. It says whether the turn stops there.
+// or, for the modes named after one field, that result with the field changed. It says whether the turn stops there:
+// every mode but "notice" waits for stdin to close, so a result that closes it is seen without racing a request.
 func emitNotice(out *json.Encoder, mode string) bool {
 	notice := map[string]any{"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "result": "",
 		"stop_reason": nil, "origin": map[string]any{"kind": "task-notification"}}
@@ -244,13 +245,9 @@ func emitNotice(out *json.Encoder, mode string) bool {
 	if mode == "notice-idle" || mode == "notice-idle-stuck" {
 		// No real turn follows: the CLI goes idle and waits for input.
 		emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
-		return true
 	}
-	// The node's close and its answer to the next request come over separate connections: the close is given time
-	// to land first, so a result that closes stdin always does so before the permission prompt.
-	time.Sleep(300 * time.Millisecond)
 
-	return false
+	return mode != "notice"
 }
 
 func emitInterimResult(out *json.Encoder, mode string) {
@@ -735,7 +732,8 @@ func TestEmptyTaskNotificationResultKeepsInputOpen(t *testing.T) {
 }
 
 // Scenario: a notification result that failed, said something, ran a model turn, or came from elsewhere is a result
-// as before: stdin closes at once, and the permission that follows finds it closed.
+// as before: it closes stdin. The fake waits for that close; a result taken for an empty notification's would leave
+// the worker open.
 func TestOtherNotificationResultsCloseInput(t *testing.T) {
 	t.Parallel()
 
