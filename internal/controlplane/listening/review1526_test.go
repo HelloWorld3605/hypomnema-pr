@@ -33,6 +33,10 @@ func TestReview1526APfbidLinksOGURLSlugIsReadAfterPermalinkAndWhenAllDigits(t *t
 			link:  "https://www.facebook.com/examplepage/posts/" + pfbid + "/",
 			ogURL: "https://www.facebook.com/examplepage/posts/123/" + id + "/",
 		},
+		"a Page named permalink": {
+			link:  "https://www.facebook.com/permalink/posts/" + pfbid + "/",
+			ogURL: "https://www.facebook.com/permalink/posts/a-made-up-slug/" + id + "/",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
