@@ -43,7 +43,10 @@ type Store interface {
 	Channel(ctx context.Context, name string) (channelstore.Channel, error)
 	ListChannels(ctx context.Context) ([]channelstore.Channel, error)
 	ChannelPerson(ctx context.Context, channel, personID string) (channelstore.ChannelPerson, error)
-	TakeChannelMessage(ctx context.Context, channel, messageID string) (bool, error)
+	KeepChannelMessage(ctx context.Context, channel, messageID string, payload []byte) (bool, error)
+	PendingChannelMessage(ctx context.Context, channel, messageID string) ([]byte, error)
+	PendingChannelMessages(ctx context.Context, channel string) ([]string, error)
+	FinishChannelMessage(ctx context.Context, channel, messageID string) (bool, error)
 	ForgetChannelMessagesBefore(ctx context.Context, before time.Time) error
 	ChannelChatFor(ctx context.Context, channel, externalChatID, personID, title string,
 	) (channelstore.ChannelChat, error)
@@ -144,6 +147,13 @@ const (
 	// could not connect.
 	retryEvery  = 30 * time.Second
 	sendTimeout = 30 * time.Second
+	// takeAttempts is how many times a message is handled before the person
+	// is told it could not be taken, and retryFirst and retryMost the wait
+	// before the second attempt, which doubles up to the most (OpenClaw
+	// src/channels/message/ingress-retry-policy.ts, DEFAULT_INGRESS_RETRY_*).
+	takeAttempts = 8
+	retryFirst   = time.Second
+	retryMost    = 3 * time.Minute
 	// mediaTimeout is how long sending a file may take (OpenClaw
 	// extensions/feishu/src/media.ts, FEISHU_MEDIA_HTTP_TIMEOUT_MS).
 	mediaTimeout = 2 * time.Minute
@@ -204,6 +214,10 @@ type conn struct {
 	selfID string
 	// turns let one message of each group at a time choose its chat.
 	turns map[string]*sync.Mutex
+	// handling are the messages being handled, so that one is handled by one
+	// goroutine at a time: the one it came to, or the one that drains those a
+	// restart left.
+	handling map[string]bool
 }
 
 // WithWebURL sets the web client's address; a reply then ends with a link to
@@ -394,7 +408,10 @@ func (c *Channels) connect(ctx context.Context) {
 // start opens one Channel's connection. A Channel whose kind is not
 // registered does not connect, and says why.
 func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
-	cn := &conn{all: c, name: ch.Name, appID: ch.AppID, relays: map[string]*relay{}, turns: map[string]*sync.Mutex{}}
+	cn := &conn{
+		all: c, name: ch.Name, appID: ch.AppID, relays: map[string]*relay{}, turns: map[string]*sync.Mutex{},
+		handling: map[string]bool{},
+	}
 
 	caps, err := c.Capabilities(ch.Kind)
 	if err == nil {
@@ -445,6 +462,7 @@ func (c *Channels) start(ctx context.Context, ch channelstore.Channel) {
 
 	go cn.questions(ctx)
 	go cn.roster(ctx)
+	go cn.drain(ctx)
 }
 
 // roster keeps the Channel's groups: the service's whole list of the
@@ -521,80 +539,274 @@ func (cn *conn) left(ctx context.Context, chatID string) {
 	}
 }
 
-// take handles one message from the service. It is called from the
+// received is a message as it is kept until it is done (issue #1171): what the
+// service sent, a message or a press of the menu.
+type received struct {
+	Message *Message   `json:"message,omitempty"`
+	Menu    *MenuPress `json:"menu,omitempty"`
+}
+
+// take is given one message from the service. It is called from the
 // connection, which must acknowledge the event soon (Lark: within three
-// seconds), so it does its work on its own goroutine. A message that arrives before the connection is known to be
-// open is taken all the same.
+// seconds): the message is kept, pending, before it returns, so the service
+// is told it was had only once it is kept, and it is handled on its own
+// goroutine (issue #1171; OpenClaw spools the raw update before its handler
+// acknowledges it, extensions/telegram/src/telegram-ingress-drain.ts). A
+// message that arrives before the connection is known to be open is taken
+// all the same.
 func (cn *conn) take(ctx context.Context, m Message) {
-	go func() {
-		if err := cn.taken(ctx, m); err != nil {
-			cn.all.logger.WarnContext(ctx, "a message was not taken", slog.String("event", "channels.take_failed"),
-				slog.String("channel", cn.name), slog.String("message_id", m.ID), slog.Any("error", err))
-			cn.notice(ctx, m.ChatID, noticeFailed)
-		}
-	}()
+	// Only what a person wrote: another app's message is never an instruction. A group message that mentions
+	// nobody is not for the bot, and is dropped without being kept (Hermes, MemoryOS).
+	if !m.FromPerson || m.ID == "" || m.ChatID == "" || (!m.Direct && len(m.Mentions) == 0) {
+		return
+	}
+
+	cn.accept(ctx, m.ID, m.ChatID, received{Message: &m})
 }
 
-func (cn *conn) taken(ctx context.Context, m Message) error {
-	store := cn.all.store
-
-	ch, err := store.Channel(ctx, cn.name)
-	if err != nil || !ch.Enabled {
-		return nil //nolint:nilerr // A Channel that was switched off or removed takes nothing and says nothing.
-	}
-
-	// Only what a person wrote: another app's message is never an instruction.
-	if !m.FromPerson || m.ID == "" || m.ChatID == "" {
-		return nil
-	}
-
-	if !m.Direct {
-		return cn.inGroup(ctx, ch, m)
-	}
-
-	first, err := store.TakeChannelMessage(ctx, cn.name, m.ID)
-	if err != nil || !first {
-		return err
-	}
-
-	return cn.direct(ctx, ch, m)
-}
-
-// menu handles a press of the bot's menu (issue #312): it is a message
+// menu is given a press of the bot's menu (issue #312): it is a message
 // "/menu <key>" from who pressed, in their direct chat with the bot, through
 // the same rules as one they typed (OpenClaw, monitor.account.ts
-// handleBotMenu). Like a message, it is done on its own goroutine.
+// handleBotMenu). Like a message, it is kept before it is handled.
 func (cn *conn) menu(ctx context.Context, p MenuPress) {
-	go func() {
-		if err := cn.menued(ctx, p); err != nil {
-			cn.all.logger.WarnContext(ctx, "a press of the menu was not taken",
-				slog.String("event", "channels.take_failed"), slog.String("channel", cn.name), slog.Any("error", err))
-		}
-	}()
-}
-
-func (cn *conn) menued(ctx context.Context, p MenuPress) error {
-	store := cn.all.store
-
-	ch, err := store.Channel(ctx, cn.name)
-	if err != nil || !ch.Enabled {
-		return nil //nolint:nilerr // A Channel that was switched off or removed takes nothing and says nothing.
-	}
-
 	key := speaker(p.Key)
 	if p.Operator == "" || key == "" {
-		return nil
+		return
 	}
 
 	// A press has no message id, so one is made of its key and when it was pressed, as OpenClaw makes it, which
 	// the service's repeated delivery of the press repeats.
-	id := "bot-menu:" + key + ":" + p.At
+	cn.accept(ctx, menuID(p), "", received{Menu: &p})
+}
 
-	first, err := store.TakeChannelMessage(ctx, cn.name, id)
-	if err != nil || !first {
+// menuID is the id a press of the menu is kept by.
+func menuID(p MenuPress) string {
+	return "bot-menu:" + speaker(p.Key) + ":" + p.At
+}
+
+// accept keeps a message the service gave, pending, and has it handled
+// (OpenClaw's accept). One the
+// service gave before, pending or done, is not taken again; one a Channel
+// that is switched off or removed is given is not kept. chatID is where the
+// person is told a message could not be kept; none for a press of the menu.
+func (cn *conn) accept(ctx context.Context, id, chatID string, in received) {
+	ch, err := cn.all.store.Channel(ctx, cn.name)
+	if err != nil || !ch.Enabled {
+		return // A Channel that was switched off or removed takes nothing and says nothing.
+	}
+
+	payload, err := json.Marshal(in)
+
+	first := false
+	if err == nil {
+		first, err = cn.all.store.KeepChannelMessage(ctx, cn.name, id, payload)
+	}
+
+	switch {
+	case err != nil:
+		cn.all.logger.WarnContext(ctx, "a message was not taken", slog.String("event", "channels.take_failed"),
+			slog.String("channel", cn.name), slog.String("message_id", id), slog.Any("error", err))
+
+		if chatID != "" {
+			go cn.notice(ctx, chatID, noticeFailed)
+		}
+	case first:
+		go cn.handle(ctx, id)
+	}
+}
+
+// drain handles the messages a restart left pending, once the Channel is
+// connected (OpenClaw re-drains pending() at start), the oldest first.
+func (cn *conn) drain(ctx context.Context) {
+	ids, err := cn.all.store.PendingChannelMessages(ctx, cn.name)
+	if err != nil {
+		if ctx.Err() == nil {
+			cn.all.logger.WarnContext(ctx, "a channel's pending messages were not read",
+				slog.String("event", "channels.drain_failed"), slog.String("channel", cn.name), slog.Any("error", err))
+		}
+
+		return
+	}
+
+	for _, id := range ids {
+		cn.handle(ctx, id)
+	}
+}
+
+// errHandled is a message another goroutine wrote into its chat meanwhile.
+var errHandled = errors.New("the message was handled already")
+
+// handle handles a pending message, then marks it done (OpenClaw's replay
+// guard: claim, process, then commit, src/plugin-sdk/channel-replay-guard.ts).
+// A message written into its chat is marked done in the same write. What the
+// handling says at the service, its notices and marks, is sent only once the
+// message is done, so a message handled again after a restart says nothing
+// twice. A handling that fails is tried again, waiting longer each time, and
+// after the last attempt the message is done and the person told it could not
+// be taken; one the control plane stopped during is left pending for its next
+// start.
+func (cn *conn) handle(ctx context.Context, id string) {
+	if !cn.claim(id) {
+		return
+	}
+
+	defer cn.unclaim(id)
+
+	wait := retryFirst
+
+	for attempt := 1; ; attempt++ {
+		in, pending, err := cn.pending(ctx, id)
+		if err == nil && !pending {
+			return
+		}
+
+		var out said
+
+		if err == nil {
+			err = cn.handled(ctx, &out, id, in)
+		}
+
+		if errors.Is(err, errHandled) {
+			return
+		}
+
+		if err == nil {
+			if cn.finish(ctx, id) {
+				out.send(ctx)
+			}
+
+			return
+		}
+
+		if ctx.Err() != nil {
+			return
+		}
+
+		final := attempt >= takeAttempts || errors.Is(err, orchestration.ErrInvalid)
+		cn.all.logger.WarnContext(ctx, "a message was not taken", slog.String("event", "channels.take_failed"),
+			slog.String("channel", cn.name), slog.String("message_id", id), slog.Int("attempt", attempt),
+			slog.Bool("final", final), slog.Any("error", err))
+
+		if final {
+			if cn.finish(ctx, id) && in.Message != nil {
+				cn.notice(ctx, in.Message.ChatID, noticeFailed)
+			}
+
+			return
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+
+		wait = min(2*wait, retryMost)
+	}
+}
+
+// claim says whether this goroutine may handle a message: no other one does.
+func (cn *conn) claim(id string) bool {
+	cn.mu.Lock()
+	defer cn.mu.Unlock()
+
+	if cn.handling[id] {
+		return false
+	}
+
+	cn.handling[id] = true
+
+	return true
+}
+
+func (cn *conn) unclaim(id string) {
+	cn.mu.Lock()
+	delete(cn.handling, id)
+	cn.mu.Unlock()
+}
+
+// pending reads a message that is still pending again once it is claimed:
+// another goroutine may have handled it since it was listed. It says whether
+// the message is pending; one whose kept form cannot be read is made done.
+func (cn *conn) pending(ctx context.Context, id string) (received, bool, error) {
+	payload, err := cn.all.store.PendingChannelMessage(ctx, cn.name, id)
+	if errors.Is(err, orchestration.ErrNotFound) {
+		return received{}, false, nil
+	}
+
+	if err != nil {
+		return received{}, false, err
+	}
+
+	var in received
+	if err := json.Unmarshal(payload, &in); err != nil || (in.Message == nil) == (in.Menu == nil) {
+		cn.all.logger.WarnContext(ctx, "a pending message could not be read", slog.String("event", "channels.take_failed"),
+			slog.String("channel", cn.name), slog.String("message_id", id), slog.Any("error", err))
+		cn.finish(ctx, id)
+
+		return received{}, false, nil
+	}
+
+	return in, true, nil
+}
+
+// finish marks a message done, unless the write that put it in its chat did,
+// and says whether it is done: what its handling says is sent only then.
+func (cn *conn) finish(ctx context.Context, id string) bool {
+	if _, err := cn.all.store.FinishChannelMessage(ctx, cn.name, id); err != nil {
+		if ctx.Err() == nil {
+			cn.all.logger.WarnContext(ctx, "a message was not marked done", slog.String("event", "channels.take_failed"),
+				slog.String("channel", cn.name), slog.String("message_id", id), slog.Any("error", err))
+		}
+
+		return false
+	}
+
+	return true
+}
+
+// said is what a message's handling says at the service, its notices and
+// marks, sent once the message is done.
+type said []func(context.Context)
+
+// notice is a notice to a chat, sent once the message is done.
+func (s *said) notice(cn *conn, chatID, text string) {
+	*s = append(*s, func(ctx context.Context) { cn.notice(ctx, chatID, text) })
+}
+
+// then is anything else said at the service, done once the message is done.
+func (s *said) then(f func(context.Context)) {
+	*s = append(*s, f)
+}
+
+func (s *said) send(ctx context.Context) {
+	for _, f := range *s {
+		f(ctx)
+	}
+}
+
+// handled handles a kept message: who may send it, then what it is.
+func (cn *conn) handled(ctx context.Context, out *said, id string, in received) error {
+	ch, err := cn.all.store.Channel(ctx, cn.name)
+	if errors.Is(err, orchestration.ErrNotFound) || (err == nil && !ch.Enabled) {
+		return nil // A Channel that was switched off or removed takes nothing and says nothing.
+	}
+
+	if err != nil {
 		return err
 	}
 
+	switch {
+	case in.Menu != nil:
+		return cn.menued(ctx, out, ch, id, *in.Menu)
+	case !in.Message.Direct:
+		return cn.inGroup(ctx, out, ch, *in.Message)
+	default:
+		return cn.direct(ctx, out, ch, *in.Message)
+	}
+}
+
+func (cn *conn) menued(ctx context.Context, out *said, ch channelstore.Channel, id string, p MenuPress) error {
 	known, err := cn.directChat(ctx, p.Operator)
 	if err != nil {
 		return err
@@ -610,9 +822,9 @@ func (cn *conn) menued(ctx context.Context, p MenuPress) error {
 		chatID = p.Operator
 	}
 
-	return cn.direct(ctx, ch, Message{
-		ID: id, ChatID: chatID, Direct: true, Text: commandMenu + " " + key, IsText: true, Sender: p.Operator,
-		FromPerson: true, SenderOrg: p.Org, Org: p.Org, Menu: true,
+	return cn.direct(ctx, out, ch, Message{
+		ID: id, ChatID: chatID, Direct: true, Text: commandMenu + " " + speaker(p.Key), IsText: true,
+		Sender: p.Operator, FromPerson: true, SenderOrg: p.Org, Org: p.Org, Menu: true,
 	})
 }
 
@@ -636,13 +848,13 @@ func (cn *conn) directChat(ctx context.Context, personID string) (string, error)
 
 // direct handles a direct message that was taken: who may send it, then what
 // it is.
-func (cn *conn) direct(ctx context.Context, ch channelstore.Channel, m Message) error {
+func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, m Message) error {
 	store := cn.all.store
 
 	if refusal := cn.refusal(ctx, ch, m); refusal != "" {
 		cn.all.logger.InfoContext(ctx, "a message was refused", slog.String("event", "channels.refused"),
 			slog.String("channel", cn.name), slog.String("sender", m.Sender), slog.String("reason", refusal))
-		cn.notice(ctx, m.ChatID, refusal)
+		out.notice(cn, m.ChatID, refusal)
 
 		return nil
 	}
@@ -650,7 +862,7 @@ func (cn *conn) direct(ctx context.Context, ch channelstore.Channel, m Message) 
 	recorder, voice := cn.voice(m)
 
 	if !voice && !readable(m) {
-		cn.notice(ctx, m.ChatID, noticeTextOnly)
+		out.notice(cn, m.ChatID, noticeTextOnly)
 
 		return nil
 	}
@@ -658,7 +870,7 @@ func (cn *conn) direct(ctx context.Context, ch channelstore.Channel, m Message) 
 	// The owner's reply to a question's card is his answer in his own words, not a message for the Bot.
 	if !voice && m.Sender == ch.OwnerID && m.ReplyTo != "" {
 		if card, err := store.QuestionCardByMessage(ctx, cn.name, m.ReplyTo); err == nil {
-			cn.notice(ctx, m.ChatID, cn.answer(ctx, card.QuestionID, orchestration.Answer{Text: m.Text}))
+			out.notice(cn, m.ChatID, cn.answer(ctx, card.QuestionID, orchestration.Answer{Text: m.Text}))
 
 			return nil
 		}
@@ -666,9 +878,9 @@ func (cn *conn) direct(ctx context.Context, ch channelstore.Channel, m Message) 
 
 	switch strings.ToLower(strings.TrimSpace(m.Text)) {
 	case commandNew:
-		return cn.startOver(ctx, m, "")
+		return cn.startOver(ctx, out, m, "")
 	case commandStop:
-		return cn.stop(ctx, m)
+		return cn.stop(ctx, out, m)
 	}
 
 	title, name := "", ""
@@ -706,7 +918,7 @@ func (cn *conn) direct(ctx context.Context, ch channelstore.Channel, m Message) 
 			platform, name, defuseLabels(body, platform))
 	}
 
-	return cn.deliver(ctx, m, chat, text, files, sender)
+	return cn.deliver(ctx, out, m, chat, text, files, sender)
 }
 
 // voice says whether a message is a voice message the Channels can hear:
@@ -747,9 +959,10 @@ func (cn *conn) heard(ctx context.Context, recorder Recorder, chatID string, m M
 // message mentions the bot, @all being no mention (OpenClaw, MemoryOS), and
 // the Channel's mode lets its sender ask, applied to each sender (Hermes,
 // OpenClaw's groupSenderAllowFrom). Anything else is dropped without a word
-// and is not recorded (Hermes, MemoryOS). A command needs the mention too
-// (OpenClaw).
-func (cn *conn) inGroup(ctx context.Context, ch channelstore.Channel, m Message) error {
+// and is not written into a chat (Hermes, MemoryOS): only its id is kept, as
+// every message's is, so a delivery again is not taken (issue #1171). A
+// command needs the mention too (OpenClaw).
+func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel, m Message) error {
 	store := cn.all.store
 
 	text, mentioned, err := cn.addressed(ctx, m)
@@ -775,13 +988,8 @@ func (cn *conn) inGroup(ctx context.Context, ch channelstore.Channel, m Message)
 		return nil
 	}
 
-	first, err := store.TakeChannelMessage(ctx, cn.name, m.ID)
-	if err != nil || !first {
-		return err
-	}
-
 	if !m.IsText && len(m.Files) == 0 {
-		cn.notice(ctx, m.ChatID, noticeTextOnly)
+		out.notice(cn, m.ChatID, noticeTextOnly)
 
 		return nil
 	}
@@ -797,7 +1005,7 @@ func (cn *conn) inGroup(ctx context.Context, ch channelstore.Channel, m Message)
 	}
 
 	if strings.ToLower(strings.TrimSpace(text)) == commandStop {
-		return cn.stop(ctx, m)
+		return cn.stop(ctx, out, m)
 	}
 
 	// Which chat a group's message goes to, and whether that one is over, is decided for one message of the group
@@ -808,7 +1016,7 @@ func (cn *conn) inGroup(ctx context.Context, ch channelstore.Channel, m Message)
 
 	if strings.ToLower(strings.TrimSpace(text)) == commandNew {
 		// The group's one conversation starts over for every member (OpenClaw's /new, MemoryOS).
-		return cn.startOver(ctx, m, title)
+		return cn.startOver(ctx, out, m, title)
 	}
 
 	if g, err = store.ChannelGroup(ctx, cn.name, m.ChatID); err != nil {
@@ -846,7 +1054,7 @@ func (cn *conn) inGroup(ctx context.Context, ch channelstore.Channel, m Message)
 	files, unread := cn.received(ctx, chat.Bot, chat.ChatID, m)
 	text = withUnread(text, unread)
 
-	return cn.deliver(ctx, m, chat, "["+name+"]: "+defuseLabels(text, cn.caps.Platform), files, sender)
+	return cn.deliver(ctx, out, m, chat, "["+name+"]: "+defuseLabels(text, cn.caps.Platform), files, sender)
 }
 
 // addressed is a group message's text without the account's own mentions,
@@ -935,7 +1143,9 @@ func (cn *conn) self(ctx context.Context) (string, error) {
 // deliver gives a person's message to the Bot of its chat and marks it as
 // being worked on, with the files it carried, kept in the chat's attachments
 // (issue #829). sender is who wrote it when it is not the Channel's owner.
-func (cn *conn) deliver(ctx context.Context, m Message, chat channelstore.ChannelChat, text string,
+// The message is marked done in the write that puts it in the chat (issue
+// #1171), so it is put there once.
+func (cn *conn) deliver(ctx context.Context, out *said, m Message, chat channelstore.ChannelChat, text string,
 	files []orchestration.ChatAttachment, sender *orchestration.ChatSender,
 ) error {
 	store := cn.all.store
@@ -955,9 +1165,14 @@ func (cn *conn) deliver(ctx context.Context, m Message, chat channelstore.Channe
 	if _, _, err := store.SendOwnerMessage(ctx, chat.ChatID,
 		orchestration.NewChatMessage{
 			Role: orchestration.ChatOwner, Text: text, Attachments: files, Sender: sender, Via: orchestration.ChatViaChannel,
+			From: &orchestration.ChannelMessageRef{Channel: cn.name, MessageID: m.ID},
 		},
 		busy); err != nil {
 		r.forget(m.ID)
+
+		if errors.Is(err, orchestration.ErrChannelMessageDone) {
+			return errHandled
+		}
 
 		return err
 	}
@@ -966,17 +1181,17 @@ func (cn *conn) deliver(ctx context.Context, m Message, chat channelstore.Channe
 	case !cn.all.coord.Enabled():
 		// Nothing will answer it, so no reply quotes it.
 		r.forget(m.ID)
-		cn.notice(ctx, m.ChatID, fmt.Sprintf(noticeNoAnswer, botName(ctx, store, chat.Bot)))
+		out.notice(cn, m.ChatID, fmt.Sprintf(noticeNoAnswer, botName(ctx, store, chat.Bot)))
 
 		return nil
 	case busy:
 		// The message waits for the turn that is running, and the person is told, as Hermes tells one who
 		// writes while it works.
-		cn.notice(ctx, m.ChatID, fmt.Sprintf(noticeQueued, botName(ctx, store, chat.Bot)))
+		out.notice(cn, m.ChatID, fmt.Sprintf(noticeQueued, botName(ctx, store, chat.Bot)))
 	}
 
 	if !m.Menu {
-		r.asked(ctx, m.ID)
+		out.then(func(ctx context.Context) { r.asked(ctx, m.ID) })
 	}
 
 	return nil
@@ -984,12 +1199,12 @@ func (cn *conn) deliver(ctx context.Context, m Message, chat channelstore.Channe
 
 // startOver is /new: the next message in the service's chat starts a new chat with
 // the Channel's Bot, titled title.
-func (cn *conn) startOver(ctx context.Context, m Message, title string) error {
+func (cn *conn) startOver(ctx context.Context, out *said, m Message, title string) error {
 	if err := cn.restart(ctx, m.ChatID, title); err != nil {
 		return err
 	}
 
-	cn.notice(ctx, m.ChatID, noticeNew)
+	out.notice(cn, m.ChatID, noticeNew)
 
 	return nil
 }
@@ -1021,13 +1236,13 @@ func (cn *conn) restart(ctx context.Context, externalChatID, title string) error
 // stop is /stop: the Bot stops the turn it is running in the person's chat.
 // The server ends that turn with a stopped row, which closes its card as
 // stopped, not as failed.
-func (cn *conn) stop(ctx context.Context, m Message) error {
+func (cn *conn) stop(ctx context.Context, out *said, m Message) error {
 	cn.mu.Lock()
 	r := cn.relays[m.ChatID]
 	cn.mu.Unlock()
 
 	if r == nil || !cn.all.coord.Working(r.chat.ChatID) {
-		cn.notice(ctx, m.ChatID, noticeIdle)
+		out.notice(cn, m.ChatID, noticeIdle)
 
 		return nil
 	}
@@ -1036,7 +1251,7 @@ func (cn *conn) stop(ctx context.Context, m Message) error {
 		return err
 	}
 
-	cn.notice(ctx, m.ChatID, noticeStopped)
+	out.notice(cn, m.ChatID, noticeStopped)
 
 	return nil
 }

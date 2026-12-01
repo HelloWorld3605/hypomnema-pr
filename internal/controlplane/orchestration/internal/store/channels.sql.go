@@ -112,6 +112,25 @@ func (q *Queries) DeleteChannelPerson(ctx context.Context, arg DeleteChannelPers
 	return result.RowsAffected()
 }
 
+const finishChannelMessage = `-- name: FinishChannelMessage :execrows
+UPDATE channel_messages SET payload = NULL
+WHERE channel = ?1 AND message_id = ?2 AND payload IS NOT NULL
+`
+
+type FinishChannelMessageParams struct {
+	Channel   string
+	MessageID string
+}
+
+// A pending message is done: what it said is dropped, its id stays so a delivery again is not taken.
+func (q *Queries) FinishChannelMessage(ctx context.Context, arg FinishChannelMessageParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, finishChannelMessage, arg.Channel, arg.MessageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const firstEnabledChannel = `-- name: FirstEnabledChannel :one
 SELECT name FROM channels WHERE enabled = 1 ORDER BY created_at, name LIMIT 1
 `
@@ -285,6 +304,23 @@ func (q *Queries) GetChannelQuestionByMessage(ctx context.Context, arg GetChanne
 	return i, err
 }
 
+const getPendingChannelMessage = `-- name: GetPendingChannelMessage :one
+SELECT payload FROM channel_messages
+WHERE channel = ?1 AND message_id = ?2 AND payload IS NOT NULL
+`
+
+type GetPendingChannelMessageParams struct {
+	Channel   string
+	MessageID string
+}
+
+func (q *Queries) GetPendingChannelMessage(ctx context.Context, arg GetPendingChannelMessageParams) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, getPendingChannelMessage, arg.Channel, arg.MessageID)
+	var payload sql.NullString
+	err := row.Scan(&payload)
+	return payload, err
+}
+
 const insertChannelChat = `-- name: InsertChannelChat :exec
 INSERT INTO channel_chats (external_chat_id, channel, person_id, chat_id, sent_seq, created_at)
 VALUES (?1, ?2, ?3, ?4, 0, ?5)
@@ -310,18 +346,25 @@ func (q *Queries) InsertChannelChat(ctx context.Context, arg InsertChannelChatPa
 }
 
 const insertChannelMessage = `-- name: InsertChannelMessage :execrows
-INSERT INTO channel_messages (message_id, channel, created_at) VALUES (?1, ?2, ?3)
+INSERT INTO channel_messages (message_id, channel, payload, created_at) VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT DO NOTHING
 `
 
 type InsertChannelMessageParams struct {
 	MessageID string
 	Channel   string
+	Payload   sql.NullString
 	Now       int64
 }
 
+// A message is kept pending, with what the service sent, before any work is done on it (issue #1171).
 func (q *Queries) InsertChannelMessage(ctx context.Context, arg InsertChannelMessageParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, insertChannelMessage, arg.MessageID, arg.Channel, arg.Now)
+	result, err := q.db.ExecContext(ctx, insertChannelMessage,
+		arg.MessageID,
+		arg.Channel,
+		arg.Payload,
+		arg.Now,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -529,6 +572,34 @@ func (q *Queries) ListOpenChannelQuestions(ctx context.Context, channel string) 
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingChannelMessages = `-- name: ListPendingChannelMessages :many
+SELECT message_id FROM channel_messages WHERE channel = ?1 AND payload IS NOT NULL
+ORDER BY created_at, message_id
+`
+
+func (q *Queries) ListPendingChannelMessages(ctx context.Context, channel string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingChannelMessages, channel)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var message_id string
+		if err := rows.Scan(&message_id); err != nil {
+			return nil, err
+		}
+		items = append(items, message_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

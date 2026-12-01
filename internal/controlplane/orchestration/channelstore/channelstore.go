@@ -349,29 +349,88 @@ func channelPersonFromRow(r store.ChannelPerson) ChannelPerson {
 	return ChannelPerson{PersonID: r.PersonID, Email: r.Email, Name: r.Name, CreatedAt: storeutil.Millis(r.CreatedAt)}
 }
 
-// TakeChannelMessage records that a Channel took a Lark message and says
-// whether it is the first time. Lark delivers an event again when it was not
-// acknowledged within three seconds, so a second delivery is dropped here.
-func (s *Store) TakeChannelMessage(ctx context.Context, channel, messageID string) (first bool, err error) {
+// KeepChannelMessage keeps a message a Channel was given, pending, with what
+// the service sent of it, and says whether it is the first time (issue
+// #1171). It is kept before any work is done on it, so a restart before it is
+// done finds it again (OpenClaw's durable receive journal,
+// src/channels/message/durable-receive.ts accept). A service delivers an
+// event again when it was not acknowledged in time (Lark: within three
+// seconds), so a second delivery, of a message pending or done, is dropped
+// here.
+func (s *Store) KeepChannelMessage(ctx context.Context, channel, messageID string, payload []byte,
+) (first bool, err error) {
 	var inserted int64
 
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
 		var err error
 
 		inserted, err = q.InsertChannelMessage(ctx, store.InsertChannelMessageParams{
-			MessageID: messageID, Channel: channel, Now: now,
+			MessageID: messageID, Channel: channel, Payload: sql.NullString{String: string(payload), Valid: true},
+			Now: now,
 		})
 
 		return err
 	}); err != nil {
-		return false, fmt.Errorf("taking Lark message %s: %w", messageID, err)
+		return false, fmt.Errorf("keeping message %s of channel %s: %w", messageID, channel, err)
 	}
 
 	return inserted == 1, nil
 }
 
+// PendingChannelMessage returns what the service sent of a message a Channel
+// keeps that is not done yet, or ErrNotFound when it is done or not kept.
+func (s *Store) PendingChannelMessage(ctx context.Context, channel, messageID string) ([]byte, error) {
+	payload, err := s.read().GetPendingChannelMessage(ctx, store.GetPendingChannelMessageParams{
+		Channel: channel, MessageID: messageID,
+	})
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, fmt.Errorf("%w: pending message %s of channel %s", storeerr.ErrNotFound, messageID, channel)
+	case err != nil:
+		return nil, fmt.Errorf("reading message %s of channel %s: %w", messageID, channel, err)
+	}
+
+	return []byte(payload.String), nil
+}
+
+// PendingChannelMessages lists the ids of a Channel's messages that are not
+// done, the oldest first: those a restart left (OpenClaw's pending()).
+func (s *Store) PendingChannelMessages(ctx context.Context, channel string) ([]string, error) {
+	ids, err := s.read().ListPendingChannelMessages(ctx, channel)
+	if err != nil {
+		return nil, fmt.Errorf("listing the pending messages of channel %s: %w", channel, err)
+	}
+
+	return ids, nil
+}
+
+// FinishChannelMessage marks a Channel's pending message done and says
+// whether it was pending; one done or not kept is left as it is. What the
+// service sent of it is dropped; its id stays, so a delivery again is not
+// taken.
+func (s *Store) FinishChannelMessage(ctx context.Context, channel, messageID string) (bool, error) {
+	var done int64
+
+	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
+		var err error
+
+		done, err = q.FinishChannelMessage(ctx, store.FinishChannelMessageParams{Channel: channel, MessageID: messageID})
+
+		return err
+	}); err != nil {
+		return false, fmt.Errorf("finishing message %s of channel %s: %w", messageID, channel, err)
+	}
+
+	return done == 1, nil
+}
+
 // ForgetChannelMessagesBefore drops the record of messages taken before a time:
 // Lark's last delivery of an event comes about seven hours after the first.
+// A message still pending a day after it came is dropped too, as OpenClaw
+// gives an event up once it is a day old
+// (src/channels/message/ingress-retry-policy.ts,
+// DEFAULT_INGRESS_RETRY_DEAD_LETTER_MIN_AGE_MS).
 func (s *Store) ForgetChannelMessagesBefore(ctx context.Context, before time.Time) error {
 	if err := s.write(ctx, func(q *store.Queries, _ int64) error {
 		return q.DeleteChannelMessagesBefore(ctx, before.UnixMilli())

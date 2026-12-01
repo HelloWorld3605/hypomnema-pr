@@ -252,6 +252,7 @@ type ChannelMessage struct {
 	MessageID string
 	Channel   string
 	CreatedAt int64
+	Payload   sql.NullString
 }
 
 type ChannelPerson struct {

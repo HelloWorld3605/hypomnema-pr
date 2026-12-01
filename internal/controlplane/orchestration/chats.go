@@ -794,6 +794,40 @@ type NewChatMessage struct {
 	Sender *ChatSender
 	// Via is the source of a person's message, set by the server at ingress.
 	Via ChatVia
+	// From is the pending message of a Channel it is written from (issue #1171), which is marked done in the
+	// same write, so it is written into the chat once: the write fails with ErrChannelMessageDone when it is not
+	// pending, as OpenClaw completes an inbound event when its dispatch is adopted, not after
+	// (src/channels/message/ingress-drain.ts, onAdopted).
+	From *ChannelMessageRef
+}
+
+// ChannelMessageRef names a message a Channel keeps: the Channel's name and the message's id at its service.
+type ChannelMessageRef struct {
+	Channel   string
+	MessageID string
+}
+
+// ErrChannelMessageDone is a Channel's message written into a chat once already, or no longer kept.
+var ErrChannelMessageDone = fmt.Errorf("%w: the channel's message was handled already", ErrConflict)
+
+// finishFrom marks the Channel's message a chat message is written from done, in the write that writes it.
+func finishFrom(ctx context.Context, q *store.Queries, from *ChannelMessageRef) error {
+	if from == nil {
+		return nil
+	}
+
+	done, err := q.FinishChannelMessage(ctx, store.FinishChannelMessageParams{
+		Channel: from.Channel, MessageID: from.MessageID,
+	})
+	if err != nil {
+		return fmt.Errorf("finishing message %s of channel %s: %w", from.MessageID, from.Channel, err)
+	}
+
+	if done != 1 {
+		return fmt.Errorf("%w: message %s of channel %s", ErrChannelMessageDone, from.MessageID, from.Channel)
+	}
+
+	return nil
 }
 
 func (m NewChatMessage) check(chatID string) error {
@@ -869,6 +903,10 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 
 			if i == 0 {
 				first = seq
+			}
+
+			if err := finishFrom(ctx, q, m.From); err != nil {
+				return err
 			}
 
 			if m.Role == ChatOwner {
