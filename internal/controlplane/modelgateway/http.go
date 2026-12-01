@@ -347,7 +347,17 @@ func (s *Server) readRequest(w http.ResponseWriter, r *http.Request, key Key, st
 	return raw, err
 }
 
+// internal answers a failure of the gateway's own: logged at ERROR and answered 500. A request its own client
+// canceled, failing with that cancel, is logged at DEBUG and not answered, as the gateway's routes leave a client
+// that left (webFailed) and as Coder checks both (coderd/exp_chats.go:224; issue #1625).
 func (s *Server) internal(w http.ResponseWriter, r *http.Request, event string, err error) {
+	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+		s.logger.DebugContext(r.Context(), "the client canceled the request",
+			slog.String("event", event), slog.String("error", err.Error()))
+
+		return
+	}
+
 	s.logger.ErrorContext(r.Context(), "the model gateway failed",
 		slog.String("event", event), slog.String("error", err.Error()))
 	writeError(w, http.StatusInternalServerError, typeServer, "internal_error", "internal error")
