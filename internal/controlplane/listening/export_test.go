@@ -1,5 +1,7 @@
 package listening
 
+import "context"
+
 // WithoutTopic is withoutTopic, for the tests that compare texts as clustering does.
 var WithoutTopic = withoutTopic
 
@@ -36,3 +38,24 @@ func WithBody(it Item) Item {
 
 	return it
 }
+
+// NotReadyInTurn is what each read that asks the account's state again inside its turn answers when source's account
+// is not ready there: Request.turn (the Chinese sites' reads), linkedInSearch and tiktokCall (issue #1618).
+func NotReadyInTurn(ctx context.Context, s *Service, source string) map[string]*SourceError {
+	r := Request{Session: s.session(source)}
+	_, tiktok := tiktokCall(ctx, r, nil, "")
+	out := map[string]*SourceError{"tiktok": tiktok, "turn": nil, "linkedin": nil}
+
+	if _, err := r.turn(ctx, "", Cadence{}); err != nil {
+		out["turn"] = AsFailure(err)
+	}
+
+	if _, err := linkedInSearch(ctx, r); err != nil {
+		out["linkedin"] = AsFailure(err)
+	}
+
+	return out
+}
+
+// Unset says the failure is a setup never done (SourceError.unset).
+func Unset(f *SourceError) bool { return f != nil && f.unset }
