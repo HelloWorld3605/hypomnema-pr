@@ -1771,6 +1771,8 @@ func TestHelloLogsARebootWhenTheDispatchStepFails(t *testing.T) {
 	p.exec(`CREATE TRIGGER cut_dispatch_step BEFORE UPDATE ON dispatches
 		BEGIN SELECT RAISE(ABORT, 'the Dispatch step is cut'); END`)
 	assert.Equal(t, http.StatusInternalServerError, connect("boot-2"), "the Dispatch step failed")
+	assert.Equal(t, 1, strings.Count(logged.String(), "event=nodeapi.node_rebooted"),
+		"the reboot is logged by the failing call, before the retry")
 	p.exec("DROP TRIGGER cut_dispatch_step")
 
 	require.Equal(t, http.StatusOK, connect("boot-2"), "the node's retry")
