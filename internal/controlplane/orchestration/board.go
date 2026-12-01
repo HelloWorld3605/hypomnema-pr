@@ -57,7 +57,11 @@ func (s *Service) ListBoardTasks(ctx context.Context, since time.Time, limit int
 		return nil, nil, fmt.Errorf("listing board task follow-ups: %w", err)
 	}
 	for _, row := range followUps {
-		task := &tasks[taskIndex[row.TaskID]]
+		i, ok := taskIndex[row.TaskID]
+		if !ok {
+			continue // A note of a Task outside the page; the map would give element 0.
+		}
+		task := &tasks[i]
 		task.FollowUps = append(task.FollowUps, followUpFromRow(row))
 	}
 
@@ -70,7 +74,11 @@ func (s *Service) ListBoardTasks(ctx context.Context, since time.Time, limit int
 		if err != nil {
 			return nil, nil, err
 		}
-		tasks[taskIndex[row.TaskID]].LatestDispatch = &dispatch
+		i, ok := taskIndex[row.TaskID]
+		if !ok {
+			continue
+		}
+		tasks[i].LatestDispatch = &dispatch
 	}
 
 	runs, err := listBoardRuns(ctx, q, runIDs)
