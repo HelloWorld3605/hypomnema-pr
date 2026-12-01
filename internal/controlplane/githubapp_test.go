@@ -447,6 +447,50 @@ func TestAPullRequestThatMergesEndsItsWait(t *testing.T) {
 	assert.Zero(t, w.gh.Reads(), "the event said it; GitHub was not read")
 }
 
+// Scenario (issue #1456): a quick side workflow posts its required status green while the CI workflow's run is still
+// queued, so none of its check runs, the required one among them, exists yet; an App's check suite with no run stays
+// QUEUED for ever. The wait is pending until the CI workflow's run ends, the side workflow's completed event
+// included, and passed once it ended green; the other App's suite does not hold it.
+func TestTheCIWaitIsPendingWhileTheMainWorkflowIsQueued(t *testing.T) {
+	t.Parallel()
+
+	w := newAppWorld(t)
+	resp, _ := w.register()
+	require.Equal(t, http.StatusSeeOther, resp.StatusCode)
+	w.install()
+
+	const ref = "https://github.com/kl3inIT/hypomnema/pull/1262"
+
+	w.gh.Queue()
+
+	st, err := w.app.WaitCI(t.Context(), ref, 50*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", st.State, "the CI workflow's run is queued")
+	require.Equal(t, 1, w.gh.Reads())
+
+	// The side workflow's run completed: GitHub says so, and the checks are read again.
+	status := w.deliver("workflow_run", "delivery-side", githubapptest.WorkflowRunCompleted(1262, "success"),
+		w.gh.Secret)
+	require.Equal(t, http.StatusAccepted, status)
+	require.Eventually(t, func() bool { return w.gh.Reads() == 2 }, 10*time.Second, 10*time.Millisecond)
+
+	st, err = w.app.WaitCI(t.Context(), ref, 50*time.Millisecond)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", st.State, "the side workflow ended; the CI workflow's run is still queued")
+
+	w.gh.Conclude("SUCCESS")
+	status = w.deliver("workflow_run", "delivery-ci", githubapptest.WorkflowRunCompleted(1262, "success"),
+		w.gh.Secret)
+	require.Equal(t, http.StatusAccepted, status)
+
+	require.Eventually(t, func() bool {
+		st, err = w.app.WaitCI(t.Context(), ref, 10*time.Millisecond)
+
+		return err == nil && st.State == "passed"
+	}, 10*time.Second, 10*time.Millisecond, "the CI workflow's run ended green; another App's queued suite does "+
+		"not hold the wait")
+}
+
 // Scenario (issue #1262, review round 1): the App is installed on several repositories. A worker's token is made
 // for its Task's repository alone (repository_ids, as Omnara's mintInstallationToken asks), so it cannot read or
 // write the installation's other repositories; each repository has its own token.
