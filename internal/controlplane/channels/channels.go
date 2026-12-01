@@ -58,13 +58,16 @@ type Store interface {
 	ListedChannelGroups(ctx context.Context, channel string, listed []channelstore.ChannelGroup,
 		readAt time.Time) ([]string, error)
 	AskedInChannelGroup(ctx context.Context, channel, chatID string) error
-	ResetChannelChat(ctx context.Context, channel, externalChatID, title string) (channelstore.ChannelChat, error)
+	ResetChannelChat(ctx context.Context, channel, externalChatID, title string, from *orchestration.ChannelMessageRef,
+	) (channelstore.ChannelChat, error)
 	MarkChannelSent(ctx context.Context, externalChatID string, seq int64) error
 	RenameChannelChat(ctx context.Context, channel, oldID, newID string) error
 	ListQuestions(ctx context.Context, f orchestration.QuestionFilter) ([]orchestration.Question, error)
 	GetQuestion(ctx context.Context, id string) (orchestration.Question, error)
 	AnswerQuestion(ctx context.Context, id string, by orchestration.Addressee, a orchestration.Answer,
 	) (orchestration.Question, error)
+	AnswerQuestionFrom(ctx context.Context, id string, by orchestration.Addressee, a orchestration.Answer,
+		from *orchestration.ChannelMessageRef) (orchestration.Question, error)
 	ChannelForRun(ctx context.Context, runID string) (string, error)
 	RecordQuestionCard(ctx context.Context, c channelstore.QuestionCard) error
 	QuestionCardOf(ctx context.Context, questionID string) (channelstore.QuestionCard, error)
@@ -638,7 +641,11 @@ var errHandled = errors.New("the message was handled already")
 
 // handle handles a pending message, then marks it done (OpenClaw's replay
 // guard: claim, process, then commit, src/plugin-sdk/channel-replay-guard.ts).
-// A message written into its chat is marked done in the same write. What the
+// A handling that commits what the message asked for, writing it into its
+// chat, answering a question's card or starting a chat over, marks it done in
+// that same write; /stop marks it done before pi is told to stop, so pi is
+// told once (OpenClaw marks an event adopted before its side effects can be
+// replayed, src/channels/message/ingress-drain.ts). What the
 // handling says at the service, its notices and marks, is sent only once the
 // message is done, so a message handled again after a restart says nothing
 // twice. A handling that fails is tried again, waiting longer each time, and
@@ -671,7 +678,7 @@ func (cn *conn) handle(ctx context.Context, id string) {
 		}
 
 		if err == nil {
-			if cn.finish(ctx, id) {
+			if out.done || cn.finish(ctx, id) {
 				out.send(ctx)
 			}
 
@@ -750,10 +757,12 @@ func (cn *conn) pending(ctx context.Context, id string) (received, bool, error) 
 	return in, true, nil
 }
 
-// finish marks a message done, unless the write that put it in its chat did,
-// and says whether it is done: what its handling says is sent only then.
+// finish marks a pending message done and says whether this mark did it: one
+// done already, or a mark that failed, says false, and what its handling says
+// is then not sent.
 func (cn *conn) finish(ctx context.Context, id string) bool {
-	if _, err := cn.all.store.FinishChannelMessage(ctx, cn.name, id); err != nil {
+	done, err := cn.all.store.FinishChannelMessage(ctx, cn.name, id)
+	if err != nil {
 		if ctx.Err() == nil {
 			cn.all.logger.WarnContext(ctx, "a message was not marked done", slog.String("event", "channels.take_failed"),
 				slog.String("channel", cn.name), slog.String("message_id", id), slog.Any("error", err))
@@ -762,25 +771,34 @@ func (cn *conn) finish(ctx context.Context, id string) bool {
 		return false
 	}
 
-	return true
+	return done
+}
+
+// ref names a kept message, for the write that marks it done.
+func (cn *conn) ref(m Message) *orchestration.ChannelMessageRef {
+	return &orchestration.ChannelMessageRef{Channel: cn.name, MessageID: m.ID}
 }
 
 // said is what a message's handling says at the service, its notices and
-// marks, sent once the message is done.
-type said []func(context.Context)
+// marks, sent once the message is done; done says the handling's own write
+// marked it done.
+type said struct {
+	sends []func(context.Context)
+	done  bool
+}
 
 // notice is a notice to a chat, sent once the message is done.
 func (s *said) notice(cn *conn, chatID, text string) {
-	*s = append(*s, func(ctx context.Context) { cn.notice(ctx, chatID, text) })
+	s.sends = append(s.sends, func(ctx context.Context) { cn.notice(ctx, chatID, text) })
 }
 
 // then is anything else said at the service, done once the message is done.
 func (s *said) then(f func(context.Context)) {
-	*s = append(*s, f)
+	s.sends = append(s.sends, f)
 }
 
 func (s *said) send(ctx context.Context) {
-	for _, f := range *s {
+	for _, f := range s.sends {
 		f(ctx)
 	}
 }
@@ -870,7 +888,15 @@ func (cn *conn) direct(ctx context.Context, out *said, ch channelstore.Channel, 
 	// The owner's reply to a question's card is his answer in his own words, not a message for the Bot.
 	if !voice && m.Sender == ch.OwnerID && m.ReplyTo != "" {
 		if card, err := store.QuestionCardByMessage(ctx, cn.name, m.ReplyTo); err == nil {
-			out.notice(cn, m.ChatID, cn.answer(ctx, card.QuestionID, orchestration.Answer{Text: m.Text}))
+			// The answer marks the reply done in its own write: once the card is closed, a reply handled again
+			// would no longer be taken as an answer and would go to the Bot.
+			said, err := cn.answer(ctx, card.QuestionID, orchestration.Answer{Text: m.Text}, cn.ref(m))
+			if errors.Is(err, orchestration.ErrChannelMessageDone) {
+				return errHandled
+			}
+
+			out.done = err == nil
+			out.notice(cn, m.ChatID, said)
 
 			return nil
 		}
@@ -1027,7 +1053,10 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 	// the one of a group nobody asked in since it was added: the bot left it and came back, which starts as a
 	// group never seen does (MemoryOS, ChannelGroupRoster).
 	if g.AskedAt == nil || cn.all.now().Sub(*g.AskedAt) >= groupIdle {
-		if err := cn.restart(ctx, m.ChatID, title); err != nil {
+		// It is not marked done here: the message goes on into the new chat. Handled again after a stop, it
+		// starts the chat over once more only if the group was not marked asked, which comes before anything is
+		// written into the chat this one made, so that chat is left empty and the message still goes in once.
+		if _, err := cn.restart(ctx, m.ChatID, title, nil); err != nil {
 			return err
 		}
 	}
@@ -1165,7 +1194,7 @@ func (cn *conn) deliver(ctx context.Context, out *said, m Message, chat channels
 	if _, _, err := store.SendOwnerMessage(ctx, chat.ChatID,
 		orchestration.NewChatMessage{
 			Role: orchestration.ChatOwner, Text: text, Attachments: files, Sender: sender, Via: orchestration.ChatViaChannel,
-			From: &orchestration.ChannelMessageRef{Channel: cn.name, MessageID: m.ID},
+			From: cn.ref(m),
 		},
 		busy); err != nil {
 		r.forget(m.ID)
@@ -1176,6 +1205,8 @@ func (cn *conn) deliver(ctx context.Context, out *said, m Message, chat channels
 
 		return err
 	}
+
+	out.done = true
 
 	switch {
 	case !cn.all.coord.Enabled():
@@ -1198,27 +1229,37 @@ func (cn *conn) deliver(ctx context.Context, out *said, m Message, chat channels
 }
 
 // startOver is /new: the next message in the service's chat starts a new chat with
-// the Channel's Bot, titled title.
+// the Channel's Bot, titled title. The /new is marked done in the write that
+// starts the chat over, so it starts it over once.
 func (cn *conn) startOver(ctx context.Context, out *said, m Message, title string) error {
-	if err := cn.restart(ctx, m.ChatID, title); err != nil {
+	reset, err := cn.restart(ctx, m.ChatID, title, cn.ref(m))
+	if errors.Is(err, orchestration.ErrChannelMessageDone) {
+		return errHandled
+	}
+
+	if err != nil {
 		return err
 	}
 
+	out.done = reset
 	out.notice(cn, m.ChatID, noticeNew)
 
 	return nil
 }
 
 // restart gives a chat at the service a new chat with the Channel's Bot, and
-// relays that one. A chat at the service with no chat yet needs none.
-func (cn *conn) restart(ctx context.Context, externalChatID, title string) error {
-	chat, err := cn.all.store.ResetChannelChat(ctx, cn.name, externalChatID, title)
+// relays that one, and says whether it did: a chat at the service with no chat
+// yet needs none. from, when set, is the message marked done in the same
+// write.
+func (cn *conn) restart(ctx context.Context, externalChatID, title string, from *orchestration.ChannelMessageRef,
+) (bool, error) {
+	chat, err := cn.all.store.ResetChannelChat(ctx, cn.name, externalChatID, title, from)
 	if errors.Is(err, orchestration.ErrNotFound) {
-		return nil
+		return false, nil
 	}
 
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	cn.mu.Lock()
@@ -1230,7 +1271,7 @@ func (cn *conn) restart(ctx context.Context, externalChatID, title string) error
 	cn.relayLocked(ctx, chat)
 	cn.mu.Unlock()
 
-	return nil
+	return true, nil
 }
 
 // stop is /stop: the Bot stops the turn it is running in the person's chat.
@@ -1247,8 +1288,25 @@ func (cn *conn) stop(ctx context.Context, out *said, m Message) error {
 		return nil
 	}
 
-	if err := cn.all.coord.Abort(ctx, r.chat.ChatID); err != nil {
+	// Telling pi to stop is no write the mark can join, so the /stop is marked done first: handled again after a
+	// stop or a failure, it would stop a turn that began after it. A mark that fails is tried again.
+	done, err := cn.all.store.FinishChannelMessage(ctx, cn.name, m.ID)
+	if err != nil {
 		return err
+	}
+
+	if !done {
+		return errHandled
+	}
+
+	out.done = true
+
+	if err := cn.all.coord.Abort(ctx, r.chat.ChatID); err != nil {
+		cn.all.logger.WarnContext(ctx, "a turn was not stopped", slog.String("event", "channels.take_failed"),
+			slog.String("channel", cn.name), slog.String("message_id", m.ID), slog.Any("error", err))
+		out.notice(cn, m.ChatID, noticeFailed)
+
+		return nil
 	}
 
 	out.notice(cn, m.ChatID, noticeStopped)
@@ -2183,18 +2241,24 @@ func (cn *conn) press(ctx context.Context, p Press) string {
 		return ""
 	}
 
-	return cn.answer(ctx, p.Value[buttonQuestion], orchestration.Answer{Option: &option})
+	said, _ := cn.answer(ctx, p.Value[buttonQuestion], orchestration.Answer{Option: &option}, nil)
+
+	return said
 }
 
-// answer records the owner's answer and returns what he is told.
-func (cn *conn) answer(ctx context.Context, questionID string, a orchestration.Answer) string {
-	if _, err := cn.all.store.AnswerQuestion(ctx, questionID, orchestration.AddressOwner, a); err != nil {
+// answer records the owner's answer and returns what he is told, and why it
+// was not taken. from, when set, is the Channel's message it came in, marked
+// done in the write that records it.
+func (cn *conn) answer(ctx context.Context, questionID string, a orchestration.Answer,
+	from *orchestration.ChannelMessageRef,
+) (string, error) {
+	if _, err := cn.all.store.AnswerQuestionFrom(ctx, questionID, orchestration.AddressOwner, a, from); err != nil {
 		cn.all.logger.InfoContext(ctx, "an answer from a channel was not taken",
 			slog.String("event", "channels.answer_refused"),
 			slog.String("channel", cn.name), slog.String("question_id", questionID), slog.Any("error", err))
 
-		return "That answer was not taken: " + err.Error()
+		return "That answer was not taken: " + err.Error(), err
 	}
 
-	return answered
+	return answered, nil
 }

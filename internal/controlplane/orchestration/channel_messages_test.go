@@ -121,3 +121,104 @@ func TestAChannelsMessageIsWrittenIntoItsChatOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, queued)
 }
+
+// Scenario (review of #1645): the owner answers a question by replying to its
+// card through a Channel. The answer marks his reply done in the same write,
+// so it is acted on once: the reply handled again is refused and changes
+// nothing. An answer the question refuses marks nothing, so the reply is
+// still pending, and so does an answer from a reply that is not kept.
+func TestAChannelsAnswerToAQuestionMarksItsMessageDoneInTheSameWrite(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	store := w.s.Channels()
+
+	//nolint:gosec // G101: the name of a vault secret, not a credential
+	_, err := store.SetChannel(ctx, channelstore.Channel{
+		Name: "lark", AppID: "cli_a", Secret: "lark-channel-lark", Bot: DefaultBotID,
+		Mode: channelstore.ChannelOwner, OwnerID: "ou_owner", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+	_, c := w.start(task.ID)
+	id := w.ask(c, libraryChoice(AddressOwner))
+
+	for _, m := range []string{"om_refused", "om_reply"} {
+		first, err := store.KeepChannelMessage(ctx, "lark", m, []byte(`{"message":{}}`))
+		require.NoError(t, err)
+		require.True(t, first)
+	}
+
+	_, err = w.s.AnswerQuestionFrom(ctx, id, AddressOwner, Answer{Text: "goth"}, &ChannelMessageRef{
+		Channel: "lark", MessageID: "om_refused",
+	})
+	require.ErrorIs(t, err, ErrInvalid, "a question with options takes one of them")
+
+	pending, err := store.PendingChannelMessages(ctx, "lark")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"om_refused", "om_reply"}, pending, "an answer refused marks nothing")
+
+	reply := &ChannelMessageRef{Channel: "lark", MessageID: "om_reply"}
+	_, err = w.s.AnswerQuestionFrom(ctx, id, AddressOwner, Answer{Option: choice(0)}, reply)
+	require.NoError(t, err)
+	assert.Equal(t, QuestionAnswered, w.question(id).Status)
+
+	pending, err = store.PendingChannelMessages(ctx, "lark")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"om_refused"}, pending, "the answer marked its reply done")
+
+	_, err = w.s.AnswerQuestionFrom(ctx, id, AddressOwner, Answer{Option: choice(0)}, reply)
+	require.ErrorIs(t, err, ErrChannelMessageDone, "the reply handled again is refused")
+
+	_, err = w.s.AnswerQuestionFrom(ctx, id, AddressOwner, Answer{Option: choice(0)}, &ChannelMessageRef{
+		Channel: "lark", MessageID: "om_never_kept",
+	})
+	require.ErrorIs(t, err, ErrChannelMessageDone)
+}
+
+// Scenario (review of #1645): the owner's /new through a Channel starts his
+// chat over and is marked done in the same write, so it starts it over once:
+// handled again it is refused and his chat stays the one it made. A group
+// that is idle starts over with no message marked.
+func TestNewThroughAChannelIsMarkedDoneInTheWriteThatStartsTheChatOver(t *testing.T) {
+	t.Parallel()
+
+	w := newSeedWorld(t)
+	ctx := t.Context()
+	store := w.s.Channels()
+
+	//nolint:gosec // G101: the name of a vault secret, not a credential
+	_, err := store.SetChannel(ctx, channelstore.Channel{
+		Name: "lark", AppID: "cli_a", Secret: "lark-channel-lark", Bot: DefaultBotID,
+		Mode: channelstore.ChannelOwner, OwnerID: "ou_owner", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	_, err = w.s.ChannelChatFor(ctx, "lark", "oc_dm", "ou_owner", "")
+	require.NoError(t, err)
+
+	first, err := store.KeepChannelMessage(ctx, "lark", "om_new", []byte(`{"message":{}}`))
+	require.NoError(t, err)
+	require.True(t, first)
+
+	from := &ChannelMessageRef{Channel: "lark", MessageID: "om_new"}
+	started, err := w.s.ResetChannelChat(ctx, "lark", "oc_dm", "", from)
+	require.NoError(t, err)
+
+	pending, err := store.PendingChannelMessages(ctx, "lark")
+	require.NoError(t, err)
+	assert.Empty(t, pending, "the /new is done")
+
+	_, err = w.s.ResetChannelChat(ctx, "lark", "oc_dm", "", from)
+	require.ErrorIs(t, err, ErrChannelMessageDone)
+
+	now, err := store.ChannelChat(ctx, "lark", "oc_dm")
+	require.NoError(t, err)
+	assert.Equal(t, started.ChatID, now.ChatID, "the chat is started over once")
+
+	idle, err := w.s.ResetChannelChat(ctx, "lark", "oc_dm", "", nil)
+	require.NoError(t, err)
+	assert.NotEqual(t, started.ChatID, idle.ChatID)
+}
