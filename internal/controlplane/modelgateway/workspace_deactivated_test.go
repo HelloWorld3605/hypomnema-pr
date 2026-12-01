@@ -132,3 +132,20 @@ func TestADeactivatedWorkspaceStillMovesOnToTheNextTarget(t *testing.T) {
 	off, _ := subs.workspacesOff()
 	assert.Equal(t, []string{"acc_1"}, off)
 }
+
+// Scenario (issue #1485, item 1): Claude Code asks for a Codex model on the Messages route, and the only account's
+// workspace is deactivated, with a made-up sk- key echoed in the 402. The account does not rest, so the 402 itself is
+// the answer: the client gets it in Anthropic's shape with the gateway's words; the usage row keeps the backend's.
+func TestACodex402OnTheMessagesRouteHidesTheBackendsWords(t *testing.T) {
+	t.Parallel()
+
+	backend, _ := codexBackend(t, plain(http.StatusPaymentRequired,
+		`{"detail":{"code":"deactivated_workspace","message":"Workspace of sk-proj-abcdef0123456789 deactivated."}}`))
+	g := newCodexGateway(t, backend, &accounts{})
+
+	status, _, answer := g.send(t, "/v1/messages", claudeCodeAsk, claudeCodeHeaders(g.key)...)
+	require.Equal(t, http.StatusPaymentRequired, status, answer)
+	assert.NotContains(t, answer, "sk-proj")
+	assert.Contains(t, answer, "payment required")
+	assert.Contains(t, g.lastUsage(t).Error, "Workspace of")
+}
