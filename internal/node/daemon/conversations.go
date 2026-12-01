@@ -19,48 +19,59 @@ var regenerableConversationDirs = []string{filepath.Join("codex", ".tmp")}
 
 // cleanConversationTemps removes the regenerable folders of Conversations that no live Dispatch and no process
 // uses: the two checks of the by-hand cleanup (issue #1472, section 3A; Hermes prunes its terminal temp_dir,
-// hermes_cli/config_defaults.py:294-296).
+// hermes_cli/config_defaults.py:294-296). The processes are read once for all the Conversations, and again for
+// each folder right before it goes (issue #1517).
 func (d *Daemon) cleanConversationTemps(ctx context.Context, r *CleanupReport) {
 	home := d.cfg.Maintenance.NodeHome
 	if home == "" {
 		return
 	}
 	root := filepath.Join(home, "conversations")
-	ids := listedDirs(root, "cnv")
-	if len(ids) == 0 {
-		return
-	}
 	using := d.cfg.Maintenance.ProcessesUsing
 	if using == nil {
-		using = ProcessesUsing
+		using = ProcessesUsingAny
 	}
-	for _, id := range ids {
+	type candidate struct{ id, conversation, path string }
+	var candidates []candidate
+	for _, id := range listedDirs(root, "cnv") {
 		for _, name := range regenerableConversationDirs {
-			if ctx.Err() != nil {
-				return
-			}
 			path := filepath.Join(root, id, name)
-			if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-				continue
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				candidates = append(candidates, candidate{id: id, conversation: filepath.Join(root, id), path: path})
 			}
-			conversation := filepath.Join(root, id)
-			unused := func() bool {
-				held, err := d.db.List(ctx)
-				if err != nil || slices.ContainsFunc(held, func(h statedb.Dispatch) bool {
-					return h.State != statedb.StateEnded && h.Offer.ConversationID == id
-				}) {
-					return false
-				}
-				inUse, known := using(conversation)
-				return known && !inUse
-			}
-			if !unused() {
-				r.kept(ClassConversationTemp, id, KeepInUse)
-				continue
-			}
-			_, bytes := diskguard.TreeSize(ctx, path)
-			err := diskguard.RemoveManagedTree(ctx, path, home, path, unused)
-			d.outcome(ctx, r, ClassConversationTemp, id, path, bytes, err)
 		}
+	}
+	if len(candidates) == 0 {
+		return
+	}
+	live := func(id string) bool {
+		held, err := d.db.List(ctx)
+		return err != nil || slices.ContainsFunc(held, func(h statedb.Dispatch) bool {
+			return h.State != statedb.StateEnded && h.Offer.ConversationID == id
+		})
+	}
+	var dirs []string
+	for _, c := range candidates {
+		dirs = append(dirs, c.conversation)
+	}
+	inUse, known := using(dirs)
+	for _, c := range candidates {
+		if ctx.Err() != nil {
+			return
+		}
+		if !known || inUse[c.conversation] || live(c.id) {
+			r.kept(ClassConversationTemp, c.id, KeepInUse)
+			continue
+		}
+		unused := func() bool {
+			if live(c.id) {
+				return false
+			}
+			inUse, known := using([]string{c.conversation})
+			return known && !inUse[c.conversation]
+		}
+		_, bytes := diskguard.TreeSize(ctx, c.path)
+		err := diskguard.RemoveManagedTree(ctx, c.path, home, c.path, unused)
+		d.outcome(ctx, r, ClassConversationTemp, c.id, c.path, bytes, err)
 	}
 }

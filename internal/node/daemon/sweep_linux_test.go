@@ -170,9 +170,19 @@ func decisions(r CleanupReport) CleanupReport {
 func TestConversationTempGoesOnlyWhenNothingUsesIt(t *testing.T) {
 	t.Parallel()
 	w := newSweepWorld(t)
+	var scans [][]string
+	w.d.cfg.Maintenance.ProcessesUsing = func(dirs []string) (map[string]bool, bool) {
+		scans = append(scans, dirs)
+		return ProcessesUsingAny(dirs)
+	}
 	ctx := diskguard.WithProtection(t.Context())
 	var r CleanupReport
 	w.d.cleanConversationTemps(ctx, &r)
+
+	// Issue #1517, point 5: one scan of the processes for all three, and one again before the free one goes.
+	require.Len(t, scans, 2)
+	assert.ElementsMatch(t, []string{w.freeConv, w.liveConv, w.busyConv}, scans[0])
+	assert.Equal(t, []string{w.freeConv}, scans[1])
 
 	assert.NoDirExists(t, filepath.Join(w.freeConv, "codex", ".tmp"))
 	assert.DirExists(t, filepath.Join(w.liveConv, "codex", ".tmp"), "a live Dispatch's Conversation")
@@ -295,4 +305,18 @@ func TestDryRunIsAnsweredByTheSessionsLoop(t *testing.T) {
 	require.Len(t, dry.Removed, 1, "kept %+v failed %+v not looked at %+v", dry.Kept, dry.Failed, dry.NotLookedAt)
 	assert.Equal(t, ClassConversationTemp, dry.Removed[0].Class, "what the next pass would remove")
 	assert.DirExists(t, filepath.Join(w.freeConv, "codex", ".tmp"))
+}
+
+// Scenario: issue #1517, point 3. A dry run trims no cache, so it says whether the volume is below its floor by
+// what the last real trim found: `cleanup --dry-run` on a blocked node says it takes no new work.
+func TestDryRunSaysTheNodeIsStillBlocked(t *testing.T) {
+	t.Parallel()
+	w := newSweepWorld(t)
+	w.d.cfg.Maintenance.TrimCaches = func(context.Context, func(func())) bool { return true }
+
+	require.True(t, w.pass(t, t.Context()).Blocked)
+	dry := w.pass(t, diskguard.WithDryRun(t.Context()))
+
+	assert.True(t, dry.DryRun)
+	assert.True(t, dry.Blocked, "the last real trim left the volume below its floor")
 }
