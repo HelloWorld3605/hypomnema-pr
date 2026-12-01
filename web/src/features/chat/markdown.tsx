@@ -1,9 +1,9 @@
-import { createCodePlugin } from "@streamdown/code"
 import { defaultRemarkPlugins, Streamdown, type Components, type StreamdownProps } from "streamdown"
 import "streamdown/styles.css"
 
-// Shiki's github-dark-default keeps comments readable on the dark code surface.
-const plugins = { code: createCodePlugin({ themes: ["github-light", "github-dark-default"] }) }
+import { codePlugin } from "@/lib/code-plugin"
+
+const plugins = { code: codePlugin }
 // Tables read as prose (t3code's diagnostics style), so their toolbar goes; code keeps copy.
 const controls = { table: false, code: { copy: true, download: false } } as const
 const textOnlyComponents: Components = { img: ({ alt }) => <>{alt}</> }
