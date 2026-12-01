@@ -319,6 +319,9 @@ func (s *Service) reading(ctx context.Context, runtime, accountID string, deadli
 // read reads an account's list of models and keeps it (reading).
 func (s *Service) read(ctx context.Context, runtime, accountID string, started time.Time, done chan struct{}) {
 	models, err := s.Models(ctx, accountID)
+	// Reading the list may have refreshed the account's token, or found its login refused (issue #1595): a request
+	// waiting for it reads the accounts again (accountsRead).
+	s.listsRead.Add(1)
 
 	s.servedMu.Lock()
 

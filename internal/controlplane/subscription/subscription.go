@@ -241,6 +241,9 @@ type Service struct {
 	// served is the last reading of the models each account is served (served.go); servedMu guards it.
 	served   map[string]servedReading
 	servedMu sync.Mutex
+	// listsRead counts the reads of an account's list of models that ended (served.go): such a read may have changed
+	// the account, so a request's accounts read before it are read again (accountsRead; issue #1595).
+	listsRead atomic.Uint64
 	// servedWait bounds the wait for an account's first reading in flight (served.go).
 	servedWait time.Duration
 	// firstGood is, by runtime, the last list answered of a runtime whose list is not each account's own (served.go).
@@ -440,7 +443,7 @@ func (s *Service) save(ctx context.Context, runtime string, login Login, label s
 // (WithAccountsRead), the first List's answer is given again.
 func (s *Service) List(ctx context.Context) ([]Account, error) {
 	if once, ok := ctx.Value(accountsReadKey{}).(*accountsRead); ok && once != nil {
-		return once.get(ctx, s.list)
+		return once.get(ctx, s.listsRead.Load(), s.list)
 	}
 
 	return s.list(ctx)
