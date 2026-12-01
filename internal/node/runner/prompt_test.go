@@ -231,6 +231,28 @@ func TestPromptCarriesTheFollowUp(t *testing.T) {
 		"without a repository there is no pull request to update")
 }
 
+// Scenario: the coordinator sends a reviewer a follow-up to review the same
+// head again (references/review.md step 6; issue #1479). A read-only worker
+// reports again and is never told to update the pull request, after Polly's
+// reviewer, which "SURFACES issues; it does not fix them" and "never edits;
+// only the implementer opens a PR" (omnigent
+// examples/polly/skills/cross-review/SKILL.md:49,74-75).
+func TestPromptFollowUpOfAReviewerAsksForAReport(t *testing.T) {
+	t.Parallel()
+
+	d := offered()
+	d.Offer.RoleRouted, d.Offer.Profile = true, "reviewer"
+	d.Offer.Repo, d.Offer.Base = "kl3inIT/second-bite", "main"
+	d.Offer.RepoHost, d.Offer.RepoKind = "github.com", "github"
+	d.Accepted = &nodeproto.Accepted{Epoch: 1, FollowUp: "The author answered: the test is in auth_test.go."}
+
+	p := Prompt(d)
+	assert.Contains(t, p, "The author answered: the test is in auth_test.go.\n"+
+		"Continue in this worktree and leave it unchanged: do not edit, commit or push. Report through `finish` "+
+		"again.\n")
+	assert.NotContains(t, p, "update the same pull request", "a reviewer never pushes")
+}
+
 // Scenario: a worker ends with a report the coordinator can act on (issue
 // #666): the answer first, what was done, found and left, the checks run and
 // skipped, then the evidence.
