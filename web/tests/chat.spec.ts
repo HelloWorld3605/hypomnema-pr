@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 
 import { expect, test, type Locator, type Page } from "@playwright/test"
 
+import { highlightTimeout } from "./code-contrast.js"
 import { openMenu } from "./menu.js"
 import { pasteImage } from "./paste-image.js"
 import { shot } from "./shot.js"
@@ -2398,7 +2399,9 @@ async function drawLongChat(page: Page) {
   await expect(page.getByRole("table")).toBeInViewport()
   // Streamdown's fallback renders whole lines while Shiki loads. Wait for the
   // standalone keyword so the contrast check measures the highlighted tokens.
-  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible()
+  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible({
+    timeout: highlightTimeout,
+  })
   await expect(commentToken(page)).toBeInViewport()
   await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
 }
@@ -2690,8 +2693,10 @@ for (const mode of ["light", "dark"] as const) {
     for (const [id, contrast] of Object.entries(results)) {
       expect(Object.keys(contrast).sort()).toEqual([...classes].sort())
       for (const kind of classes) {
-        const minimum =
-          kind === "link" || kind === "code comment" ? 4.5 : Math.min(4.5, baseline[kind]!)
+        // Code is coloured by code-plugin.ts at 4.5:1 in both themes (issue #1474).
+        const minimum = ["link", "code comment", "code text"].includes(kind)
+          ? 4.5
+          : Math.min(4.5, baseline[kind]!)
         expect
           .soft(contrast[kind]!, `${id} ${kind} (None: ${baseline[kind]})`)
           .toBeGreaterThanOrEqual(minimum - 0.000001)

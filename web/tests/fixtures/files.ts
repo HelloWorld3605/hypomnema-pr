@@ -125,6 +125,7 @@ export const markdown = [
   "| TP.HCM | 1,220 |",
   "",
   "```python",
+  "# Totals by region",
   "total = df.groupby('region')['q3'].sum()",
   "```",
   "",
