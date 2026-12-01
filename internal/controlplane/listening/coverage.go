@@ -109,8 +109,13 @@ func (c Coverage) settle() Coverage {
 		c.Fix = Fix(c.Source, c.Code, c.until())
 
 		if c.Source == SourceTikTok && c.Code == CodeRefused {
-			if _, route, until, _ := tiktokRefusal(c.Streams); route {
-				c.Fix = tiktokRouteFix(until)
+			if _, routes, until, _ := tiktokRefusal(c.Streams); len(routes) > 0 {
+				var tried []Attempt
+				for _, st := range c.Streams {
+					tried = append(tried, st.Tried...)
+				}
+
+				c.Fix = tiktokRouteFix(routes, restWhen(until, " after its rest"), otherBackends(tried, routes))
 			}
 		}
 	}
@@ -118,11 +123,12 @@ func (c Coverage) settle() Coverage {
 	return c
 }
 
-// until is when the first attempt that failed with the source's code may be asked again; zero when none says.
+// until is when the first attempt that failed with the source's code may be asked again, the one that served a stream
+// in part beside that failure included (servedInPart, issue #1603); zero when none says.
 func (c Coverage) until() time.Time {
 	for _, s := range c.Streams {
-		for _, a := range s.Tried {
-			if a.Result != string(c.Code) || a.Until == "" {
+		for i, a := range s.Tried {
+			if a.Result != string(c.Code) && !servedInPart(s, i, c.Code) || a.Until == "" {
 				continue
 			}
 

@@ -119,11 +119,12 @@ func TestTikTokCardsAfterYtDlpRefusedArePartial(t *testing.T) {
 	assertRouteFix(t, cov.Fix, restEnd)
 	assert.Zero(t, rig.told.Count(), "a partial reading sends no notice")
 
+	// After a restart no rest is known, so yt-dlp is asked on the next search (issue #1603).
 	rig.svc = listening.New(rig.cfg)
 	src = stateOf(t, rig.svc, listening.SourceTikTok)
 	require.NotNil(t, src.LastError)
 	assert.Equal(t, listening.BackendYtDlp, src.LastError.Backend)
-	assertRouteFix(t, src.LastError.Fix, " after its rest")
+	assertRouteFix(t, src.LastError.Fix, " on the next search")
 }
 
 // No TikTok account was ever signed in: that alone changes nothing, but a yt-dlp failure beside it makes the cards

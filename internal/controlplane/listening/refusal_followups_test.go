@@ -2,7 +2,6 @@ package listening_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +126,5 @@ func TestAPartialReadKeepsTheServingBackend(t *testing.T) {
 	require.NotNil(t, src.LastError)
 	assert.Equal(t, listening.CodeRefused, src.LastError.Code)
 	assert.Equal(t, "site_search", src.LastError.Backend)
-	assert.True(t, strings.Contains(src.LastError.Detail, "the next page refused"), src.LastError.Detail)
+	assert.Contains(t, src.LastError.Detail, "the next page refused")
 }
