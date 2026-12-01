@@ -5404,8 +5404,9 @@ not checked against the live site in the change that wrote them.
   navigation when it did not land within 30 s), ready when the path is `/thread/new`, the thread empty, the page
   `complete`, the composer enabled, the shell `hydrated` and no "Connecting..."; or the thread's address, then, once
   ready, until the page's text shows the first 80 characters of the thread's last answered prompt that `muse.db`
-  keeps (its history has loaded; not shown within 30 s, the page is not ready and nothing is sent: issue #1351,
-  www's `_live_continuation`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
+  keeps (its history has loaded; not shown within the same 30 s from the navigation as the page's readiness, the
+  page is not ready and nothing is sent: issues #1351 and #1542, www's `_live_continuation` and `_open_saved`'s one
+  `page_ready_timeout`). The answers shown are the baseline. The composer is clicked, its value set through the native setter with `input`
   and `change` (`Input.insertText` when that took nothing), and Send clicked inside the composer (Enter when it is
   not there within 3 s); sent when the composer empties or Stop shows; Send once more at 25 s; failed at 60 s. The
   wait counts only what follows the baseline: busy while Stop shows, done when not busy and unchanged for 1.2 s;
