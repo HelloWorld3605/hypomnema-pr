@@ -194,6 +194,53 @@ func TestLoginChecksAndKeepsTheToken(t *testing.T) {
 	require.ErrorContains(t, err, "hypomnema login")
 }
 
+// TestLoginRefusesOtherTokenKindsLocally: a token the client API never takes,
+// such as a node's, a Routine run's or a malformed one, is refused before the
+// control plane is called, and nothing is saved (issue #1505).
+func TestLoginRefusesOtherTokenKindsLocally(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int64
+	hs := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		rw.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(hs.Close)
+
+	home := filepath.Join(t.TempDir(), "home")
+
+	for _, kind := range []bearertoken.Kind{bearertoken.Node, bearertoken.Run, bearertoken.Gateway, bearertoken.Session} {
+		token, err := bearertoken.Generate(kind)
+		require.NoError(t, err)
+
+		err = loginWithToken(t, home, hs.URL, token)
+		require.ErrorContains(t, err, "a "+string(kind)+" token", kind)
+		require.ErrorContains(t, err, "owner, coordinator or bot", kind)
+	}
+
+	owner, err := bearertoken.Generate(bearertoken.Owner)
+	require.NoError(t, err)
+
+	for _, token := range []string{"hyp_not_a_token", owner[:len(owner)-1] + "x", "hyn_legacy", "sk-other"} {
+		err := loginWithToken(t, home, hs.URL, token)
+		require.ErrorContains(t, err, "does not hold a client token", token)
+	}
+
+	assert.Zero(t, calls.Load(), "the control plane is never called")
+
+	_, err = LoadConfig(home)
+	require.Error(t, err, "a refused login saves nothing")
+}
+
+func loginWithToken(t *testing.T, home, url, token string) error {
+	t.Helper()
+
+	file := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(file, []byte(token+"\n"), 0o600))
+
+	return Command(t.Context(), home, []string{"login", "--url", url, "--token-file", file}, nil, io.Discard)
+}
+
 func TestUnknownCommandsAndHelp(t *testing.T) {
 	t.Parallel()
 
