@@ -3814,7 +3814,8 @@ flowchart LR
       It is handled on its own goroutine, one at a time per message id. The write that does what it asked marks it
       done in the same transaction, so it is done once: putting it in its chat or queue (`NewChatMessage.From`),
       answering a question's card (`AnswerQuestionFrom`) and `/new` (`ResetChannelChat`'s `from`); `/stop` is
-      marked done before pi is told to stop. Any other ending marks it done before its notices and marks are
+      marked done before pi is told to stop, so a stop of the control plane between the two loses the `/stop`,
+      which the person sends again. Any other ending marks it done before its notices and marks are
       sent, so a restart repeats none. A handling
       that fails is tried again up to eight times, the wait doubling from a second to at most three minutes
       (OpenClaw's retry policy), and an invalid message is not; then it is done and the person gets the

@@ -171,10 +171,11 @@ func waitWrites(t *testing.T, writes <-chan struct{}, n int) {
 }
 
 // Scenario (review of #1645): the owner answers a question by replying to its
-// card, and the mark of his reply as done fails, as when the control plane
-// stops right after the answer. The answer and the mark are one write, so the
-// next start has nothing to handle again: the answer is recorded once, he is
-// told once that it was taken, and his reply never reaches a chat or the Bot,
+// card while a mark of a message as done, made apart from the answer, would
+// fail, as when the control plane stops right after the answer. The answer
+// marks his reply done in its own write, so no such mark is made, and the next
+// start has nothing to handle again: the answer is recorded once, he is told
+// once that it was taken, and his reply never reaches a chat or the Bot,
 // though the card, closed by then, no longer catches it as an answer.
 func TestACardsAnswerIsNotHandledAgainAfterAStop(t *testing.T) {
 	t.Parallel()
@@ -206,6 +207,7 @@ func TestACardsAnswerIsNotHandledAgainAfterAStop(t *testing.T) {
 	assert.Equal(t, 1, w.asks.answered("q_1"), "the answer is recorded once")
 	assert.Empty(t, w.larkChats(), "the reply reaches no chat and no Bot")
 	assert.Equal(t, []string{ownerDM + ": Answered."}, w.lark.noticed())
+	assert.Equal(t, 1, w.asks.finishFailing(), "the reply was marked done by the answer, never apart from it")
 }
 
 // Scenario (review of #1645): the owner's /new starts his chat over, and the

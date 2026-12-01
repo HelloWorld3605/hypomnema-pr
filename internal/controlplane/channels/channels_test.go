@@ -560,6 +560,14 @@ func (a *asking) FinishChannelMessage(ctx context.Context, channel, messageID st
 	return a.Store.FinishChannelMessage(ctx, channel, messageID)
 }
 
+// finishFailing is how many of the marks failFinishing set to fail are left.
+func (a *asking) finishFailing() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.failFinish
+}
+
 // answered is how many answers a question was given.
 func (a *asking) answered(id string) int {
 	a.mu.Lock()
