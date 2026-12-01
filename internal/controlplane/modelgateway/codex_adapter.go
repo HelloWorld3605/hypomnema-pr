@@ -277,6 +277,12 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 // codexRefused passes on a request for model the backend refused: its status
 // and its body, as 9router-go does. The account, or that model of it, cools
 // down for as long as the kind of failure calls for (codexCool).
+//
+// A 402's body is not passed on: a provider may echo a secret in it, so the
+// client gets the gateway's own words with the backend's type and code, as
+// sub2api answers an upstream 402 with a message of its own
+// (backend/internal/service/openai_gateway_upstream_errors.go:792-795; issue
+// #1485).
 func (s *Server) codexRefused(
 	ctx context.Context, token AccountToken, model string, resp *http.Response,
 ) *http.Response {
@@ -285,6 +291,10 @@ func (s *Server) codexRefused(
 
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
+
+	if resp.StatusCode == http.StatusPaymentRequired {
+		body = codexErrorBody(&codex.Failure{Status: http.StatusPaymentRequired, Type: failure.Type, Code: failure.Code})
+	}
 
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
@@ -453,17 +463,9 @@ func (s *Server) codexAnswer(
 
 // codexRefusal is an error of the backend as an answer in OpenAI's shape.
 func codexRefusal(failure *codex.Failure, now time.Time) *http.Response {
-	var body errorBody
-
-	body.Error.Message, body.Error.Type, body.Error.Code = failure.Message, failure.Type, failure.Code
-	if body.Error.Type == "" {
-		body.Error.Type = typeServer
-	}
-
-	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
 	resp := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
-		Body: io.NopCloser(bytes.NewReader(encoded)),
+		Body: io.NopCloser(bytes.NewReader(codexErrorBody(failure))),
 	}
 
 	if retry := retryAfter(failure, now); retry != "" {
@@ -472,6 +474,31 @@ func codexRefusal(failure *codex.Failure, now time.Time) *http.Response {
 
 	return resp
 }
+
+// codexErrorBody is a failure as an OpenAI error body; a failure of no type is
+// a server error. A 402 says the gateway's words, never the backend's
+// (codexRefused).
+func codexErrorBody(failure *codex.Failure) []byte {
+	var body errorBody
+
+	body.Error.Message, body.Error.Type, body.Error.Code = failure.Message, failure.Type, failure.Code
+	if body.Error.Type == "" {
+		body.Error.Type = typeServer
+	}
+
+	if failure.Status == http.StatusPaymentRequired {
+		body.Error.Message = codexPaymentRequired
+	}
+
+	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
+
+	return encoded
+}
+
+// codexPaymentRequired is what the client is told of a Codex 402 in place of
+// the backend's words, sub2api's message for an upstream 402
+// (openai_gateway_upstream_errors.go:792-795).
+const codexPaymentRequired = "upstream payment required: insufficient balance or billing issue"
 
 // accountsCoolingMessage is what the gateway says when every account of a
 // runtime waits for a limit to reset.
