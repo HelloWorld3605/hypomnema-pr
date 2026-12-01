@@ -74,6 +74,10 @@ func (c *copyChrome) answer(method, session string, params json.RawMessage) (str
 		select {
 		case <-c.served:
 		case <-time.After(5 * time.Second):
+			// Never served: a navigation that reports success here would hide a missing fulfill (issue #1392).
+			c.state.Lock()
+
+			return `!navigation timed out before its request was served`, nil
 		}
 
 		c.state.Lock()
