@@ -41,8 +41,8 @@ var chatPaths = append(append([]completePath{}, completePaths...), zenPaths...)
 
 // chatChunk and chatEnd are a chat stream as a provider passed on as it is sends it: a chunk of text, then its end.
 var (
-	chatChunk = "data: " + `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hel"}}]}` +
-		"\n\n"
+	chatChunk = "data: " + `{"id":"c1","object":"chat.completion.chunk",` +
+		`"choices":[{"index":0,"delta":{"content":"hel"}}]}` + "\n\n"
 	chatEnd = "data: " + `{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"lo"},` +
 		`"finish_reason":"stop"}]}` + "\n\n" + "data: [DONE]\n\n"
 )

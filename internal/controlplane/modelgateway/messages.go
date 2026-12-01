@@ -727,6 +727,7 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 				usage.Note(payload)
 			case bytes.Contains(payload, []byte(`"message_stop"`)):
 				completed = true
+				answerEnded(resp.Body)
 			}
 		}
 

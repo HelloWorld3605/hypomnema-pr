@@ -718,6 +718,7 @@ func (s *Server) relayStream(
 		notePolicyRefusal(record, payload)
 		if string(payload) == "[DONE]" {
 			done = true
+			answerEnded(resp.Body)
 
 			break
 		}
@@ -738,6 +739,9 @@ func (s *Server) relayStream(
 			}) bool {
 				return c.FinishReason != nil
 			})
+			if finished {
+				answerEnded(resp.Body)
+			}
 		}
 
 		// The usage frame was asked for by the gateway; a client that did not

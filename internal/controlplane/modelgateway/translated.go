@@ -28,9 +28,11 @@ type translation struct {
 	// completion is the whole answer as one chat completion.
 	completion func() []byte
 	// refusal is the answer for a stream that failed or ended early before
-	// anything was shown. It also does what the failure calls for, such as
-	// cooling an account down.
-	refusal func() *http.Response
+	// anything was shown. With rest, the failure is the provider's, and it also
+	// does what the failure calls for, such as cooling an account down; without
+	// it, the same answer is made for a client that left, and nothing rests
+	// (issue #1621).
+	refusal func(rest bool) *http.Response
 	// release is called once the answer is over, however it ends; may be nil.
 	release func()
 	// opened is called once the provider's 200 is its own answer: once the read ended other than by its caller
@@ -45,8 +47,7 @@ type translation struct {
 // promised to the client before the provider has sent something to show: an
 // error that comes first becomes an error status, so the model's next target
 // can still be tried. A read its caller ends, a client of a route or a caller
-// of Complete, is no answer: the caller's context error, with nothing rested
-// (issues #1620 and #1621).
+// of Complete, rests nothing (issues #1620 and #1621).
 func (s *Server) translated(
 	ctx context.Context, call chatCall, resp *http.Response, t translation,
 ) (*http.Response, error) {
@@ -100,25 +101,22 @@ func (s *Server) translated(
 
 		release()
 
-		return t.refusal(), nil
+		return t.refusal(true), nil
 	}
 
-	// ended decides, once the read before anything is promised has stopped, whose end it is: a read its caller ended
-	// is the caller's context error, with nothing more done; otherwise the provider's 200 was its own. A failure or an
-	// end the provider sent stops the read with no error, and stays the provider's even when the caller leaves right
-	// after (issue #1620).
-	ended := func() error {
-		if !callerLeft(ctx, events.Err()) {
-			opened()
-
-			return nil
-		}
-
+	// left answers a read its caller ended: nothing rests and nothing more is tried. Complete's caller gets its
+	// context's error (issue #1620). A route's client gets the refusal of an answer that ended early, as before, so
+	// the route records what it did; only the rest and the back-off change (issue #1621; owner, 2026-12-01).
+	left := func() (*http.Response, error) {
 		_ = resp.Body.Close()
 
 		release()
 
-		return ctx.Err()
+		if inProcess(ctx) {
+			return nil, ctx.Err()
+		}
+
+		return t.refusal(false), nil
 	}
 
 	if !call.req.stream {
@@ -128,9 +126,13 @@ func (s *Server) translated(
 			}
 		}
 
-		if err := ended(); err != nil {
-			return nil, err
+		// What ended the read decides: a failure or an end the provider sent stops the read with no error, and stays
+		// the provider's even when the caller leaves right after (issue #1620).
+		if callerLeft(ctx, events.Err()) {
+			return left()
 		}
+
+		opened()
 
 		if !t.finished() {
 			return fail()
@@ -149,9 +151,11 @@ func (s *Server) translated(
 
 	first := next()
 	if len(first) == 0 {
-		if err := ended(); err != nil {
-			return nil, err
+		if callerLeft(ctx, events.Err()) {
+			return left()
 		}
+
+		opened()
 
 		return fail()
 	}
@@ -197,7 +201,7 @@ func (s *Server) translated(
 		if t.failed() {
 			// The refusal is not sent, a 200 being on its way already, but
 			// what the failure calls for is still done.
-			refusal := t.refusal()
+			refusal := t.refusal(true)
 			frame := policyRefusalFrame(refusal)
 			_ = refusal.Body.Close()
 

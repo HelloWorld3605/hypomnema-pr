@@ -463,6 +463,7 @@ func (s *Server) relayResponses(
 			if json.Unmarshal(payload, &event) == nil &&
 				(event.Type == "response.completed" || event.Type == "response.incomplete") {
 				completed = true
+				answerEnded(resp.Body)
 				usage := event.Response.Usage
 				record.Tokens = Tokens{
 					Prompt: usage.InputTokens, Completion: usage.OutputTokens,

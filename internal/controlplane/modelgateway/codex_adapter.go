@@ -433,7 +433,7 @@ func (s *Server) codexAnswer(
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed: func() bool { return stream.Failed() != nil },
 		opened: func() { s.accountState.served(token.AccountID) },
-		refusal: func() *http.Response {
+		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {
 				failure = &codex.Failure{
@@ -442,7 +442,9 @@ func (s *Server) codexAnswer(
 				}
 			}
 
-			s.codexCool(ctx, token, call.upstream.Model, failure)
+			if rest {
+				s.codexCool(ctx, token, call.upstream.Model, failure)
+			}
 			// Read only when the refusal is the answer, before any output.
 			noteStreamRefusal(ctx, failure.Text())
 
