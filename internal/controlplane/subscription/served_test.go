@@ -230,6 +230,34 @@ func TestAnAccountFoundUnusableWhileItsListIsReadIsNotPicked(t *testing.T) {
 	assert.Equal(t, subscription.StateLoginRequired, a.State)
 }
 
+// Scenario (issue #1595): a request that reads the accounts once (WithAccountsRead), as GET /gateway/models does,
+// reads the Pro account's list again, and the refresh of its due token is refused. The rest of the request sees the
+// account as it is now, needing a new login, not as its first List read it.
+func TestARequestThatReadsTheAccountsOnceSeesWhatAListReadChanged(t *testing.T) {
+	t.Parallel()
+
+	w := newAntigravityWorld(t, ideSecret)
+	pro, _ := twoAccounts(t, w)
+
+	_, ok := w.subs.ServedNames(t.Context(), "antigravity")
+	require.True(t, ok)
+
+	w.google.set(func(g *google) { g.revokedUsers["pro"] = true })
+	w.clock.advance(time.Hour) // both lists are read again, and both tokens are due
+
+	ctx := subscription.WithAccountsRead(t.Context())
+	before, err := w.subs.Get(ctx, pro.ID)
+	require.NoError(t, err)
+	require.Equal(t, subscription.StateActive, before.State)
+
+	_, ok = w.subs.ServedNames(ctx, "antigravity")
+	require.True(t, ok)
+
+	after, err := w.subs.Get(ctx, pro.ID)
+	require.NoError(t, err)
+	assert.Equal(t, subscription.StateLoginRequired, after.State)
+}
+
 // Scenario (review of #832, round 2): the Ultra account's first list is still being read after the wait, and the
 // Ultra account is in reserve. A request for Carbon is not sent to the Pro account, whose list is known not to have
 // it: it is told to try again soon. The gateway's list is not given meanwhile, so Carbon is not taken off it.
