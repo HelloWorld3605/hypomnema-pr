@@ -1853,3 +1853,67 @@ for (const theme of ["light", "dark"] as const) {
     expect(await fits(page)).toBe(true)
   })
 }
+
+// Scenario (issue #1750): OpenCode Free has no account and no key, yet the gateway serves its models: the page lists it
+// as a free provider of its own, with OpenCode's mark, the plain facts and its models, each with its maker's mark,
+// as 9router lists its keyless free providers (open-sse/providers/registry/opencode.js noAuth).
+for (const theme of ["light", "dark"] as const) {
+  test(`OpenCode Free is listed as a free provider with its models in ${theme}`, async ({
+    page,
+  }) => {
+    await fakeServer(page)
+    await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
+    const free = ["big-pickle", "nemotron-3-super-free", "hy4-turbo-free", "iceman"]
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: { data: [...providers, provider("opencode-free", "opencode_free", free)] },
+      }),
+    )
+    await page.route("**/api/v1/gateway/models", (route) =>
+      route.fulfill({
+        json: {
+          data: free.map((m) => ({
+            name: `opencode-free/${m}`,
+            targets: [{ provider: "opencode-free", upstream_model: m }],
+            hidden: false,
+            updated_at: iso(now),
+            attributes: {
+              context_window: { value: 200000, source: "models_dev" },
+              max_output: { source: "unknown" },
+              input: { source: "unknown" },
+              reasoning: { source: "unknown" },
+              efforts: { source: "unknown" },
+            },
+          })),
+        },
+      }),
+    )
+    await page.goto("/settings/models")
+
+    // The picture is of the page's end, where the free providers are, taken first so that a build without them
+    // gives its own.
+    const rows = page.getByTestId("provider-row")
+    await expect(rows.first()).toBeVisible()
+    await rows.last().scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-opencode-free-closed-${theme}`)
+
+    await expect(page.getByRole("heading", { name: "Free providers" })).toBeVisible()
+    await expect(row(page, "OpenCode Free")).toContainText("No account, no key")
+    const go = await card(page, "OpenCode Free")
+    await openModels(go)
+    await expect(go.getByLabel("Model opencode-free/big-pickle")).toBeVisible()
+    await go.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-opencode-free-${theme}`)
+
+    await expect(go.getByText("Free", { exact: true })).toBeVisible()
+    await expect(
+      go.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
+    ).toBeVisible()
+    for (const name of free) {
+      await expect(
+        go.getByLabel(`Model opencode-free/${name}`).locator("svg:not(.lucide)"),
+      ).toBeVisible()
+    }
+    expect(await fits(page)).toBe(true)
+  })
+}

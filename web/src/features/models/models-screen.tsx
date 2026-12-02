@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Crown,
   ExternalLink,
+  Gift,
   KeyRound,
   Mail,
   MonitorSmartphone,
@@ -86,6 +87,8 @@ import {
   needsFix,
   subscriptionState,
   subscriptionsOf,
+  freeProvidersOf,
+  freeProviders,
   tryDue,
   type Subscription,
   type Tone,
@@ -123,6 +126,7 @@ export function ModelsScreen() {
 
   const subscriptions = subscriptionsOf(providers.data ?? [], accounts.data ?? [])
   const apis = apiProvidersOf(providers.data ?? [])
+  const free = freeProvidersOf(providers.data ?? [])
   const gateway = gatewayModels.data ?? []
   const loading = accounts.isPending || providers.isPending
 
@@ -156,6 +160,21 @@ export function ModelsScreen() {
               </ProviderList>
             )}
           </SettingsSection>
+
+          {free.length > 0 && (
+            <SettingsSection
+              id="free-providers"
+              icon={Gift}
+              title="Free providers"
+              note="Served by the gateway with no account and no key."
+            >
+              <ProviderList>
+                {free.map((provider) => (
+                  <FreeProviderRow key={provider.name} provider={provider} gateway={gateway} />
+                ))}
+              </ProviderList>
+            </SettingsSection>
+          )}
 
           {apis.length > 0 && (
             <SettingsSection
@@ -918,6 +937,28 @@ function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode 
       <Icon className="size-3" aria-hidden />
       {children}
     </span>
+  )
+}
+
+// FreeProviderRow is a provider served with no account and no key (OpenCode Free, issue #1750): closed, those plain
+// facts and its models' count, and the status Free, as 9router's ProviderCard marks a noAuth provider ready with a
+// green badge and its page shows no connections ([id]/page.js isFreeNoAuth); open, its models.
+function FreeProviderRow({ provider, gateway }: { provider: Provider; gateway: GatewayModel[] }) {
+  const rows = modelRowsOf(provider, gateway)
+
+  return (
+    <ProviderRow
+      kind={provider.kind}
+      name={freeProviders[provider.kind] ?? provider.name}
+      meta={["No account, no key", modelsText(rows)]}
+      status={{ label: "Free", tone: "success" }}
+      startsOpen={false}
+    >
+      <span className="text-xs text-muted-foreground">
+        Free models, served by the gateway with no account and no key.
+      </span>
+      <ProviderModels provider={provider} rows={rows} />
+    </ProviderRow>
   )
 }
 

@@ -57,6 +57,17 @@ export function apiProvidersOf(providers: Provider[]): Provider[] {
   )
 }
 
+// freeProvidersOf are the providers the gateway serves with no account and no key, which no other list keeps: OpenCode
+// Free (issue #1750). 9router lists its keyless free providers in a group of their own (registry category "free" with
+// noAuth, open-sse/providers/registry/opencode.js), each marked ready with no connection to add
+// (src/app/(dashboard)/dashboard/providers/page.js ProviderCard, [id]/page.js isFreeNoAuth).
+export function freeProvidersOf(providers: Provider[]): Provider[] {
+  return providers.filter((provider) => provider.kind in freeProviders)
+}
+
+// freeProviders are the names of the keyless free providers, as their vendors call them.
+export const freeProviders: Record<string, string> = { opencode_free: "OpenCode Free" }
+
 export type Tone = "success" | "warning" | "destructive" | "outline"
 
 // action is what the owner does to end a rest that does not end by itself (issue #1335, row 4).
