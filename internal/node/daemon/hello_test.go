@@ -84,3 +84,18 @@ func TestAConnectingNodeSaysItsBootID(t *testing.T) {
 	_, raw = said("", false)
 	assert.NotContains(t, raw, "boot_id", "an ID that could not be read")
 }
+
+// Scenario (issues #1548 and #1553, compatibility): a control plane of a later release answers the hello with fields
+// this node does not know, such as asks_across_epochs; the node reads the rest of the answer as before.
+func TestANodeReadsTheHelloAnswerOfALaterControlPlane(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"node_id":"nod_1","asks_across_epochs":true,"a_field_of_a_later_release":{"x":1}}`))
+	}))
+	defer srv.Close()
+
+	resp, err := New(Config{URL: srv.URL, Token: "t"}, nil, nil, nil).hello(t.Context(), nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "nod_1", resp.NodeID)
+}
