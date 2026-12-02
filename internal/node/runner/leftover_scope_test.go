@@ -367,6 +367,99 @@ func TestAStopRecordThatCannotBeSavedLeavesNone(t *testing.T) {
 	assert.DirExists(t, filepath.Join(e.dir, "stopped.json"), "nothing replaced what was there")
 }
 
+// Scenario (review round 1 of PR #1731, P1-2): the scope's kill ran but its proof was never saved: a process outside
+// the shim's group outlives the kill, or the node stops between the kill and the record. The next cleanup keeps the
+// Dispatch's temp directory and says its stop is not proven, rather than take the shim's group being gone for proof.
+func TestAKillWithoutItsProofKeepsTheTemp(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a process outside the shim's group outlives the kill", func(t *testing.T) {
+		t.Parallel()
+
+		scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), stays: true}
+		e := endedWorker(t, "group", false, scopes)
+		e.follow(t, false)
+
+		require.Eventually(t, func() bool { return scopes.killed() == 1 }, 10*time.Second, 20*time.Millisecond)
+		require.True(t, lives(e.left))
+
+		require.ErrorIs(t, e.sup.CleanTemp(t.Context(), "dsp_1"), diskguard.ErrStopUnproven)
+		assert.DirExists(t, filepath.Join(e.dir, "tmp"))
+	})
+
+	t.Run("the node stops between the kill and its proof", func(t *testing.T) {
+		t.Parallel()
+
+		scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+		e := endedWorker(t, "same", false, scopes)
+		killing, stopped := make(chan struct{}), make(chan struct{})
+		scopes.before = func() {
+			_ = syscall.Kill(e.left, syscall.SIGKILL)
+			close(killing)
+			<-stopped
+		}
+		t.Cleanup(func() { close(stopped) })
+		e.follow(t, false)
+
+		select {
+		case <-killing:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the scope was not killed")
+		}
+		require.Eventually(t, func() bool { return reaped(e.left) }, 10*time.Second, 20*time.Millisecond)
+
+		require.ErrorIs(t, e.sup.CleanTemp(t.Context(), "dsp_1"), diskguard.ErrStopUnproven)
+		assert.DirExists(t, filepath.Join(e.dir, "tmp"))
+	})
+}
+
+// Scenario (review round 1 of PR #1731, P1-1, the design's I2): a start is canceled by a release or by the daemon's
+// shutdown after systemd opened its scope but before its shim claimed the launch. The launch is revoked, which
+// confirms the worker never started, and that end is reported; no scope is killed for it.
+func TestAStartCanceledBeforeItsShimClaimedKillsNoScope(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{name: "a release", cause: daemon.ErrReleased},
+		{name: "a shutdown", cause: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newRig(t, "hang")
+			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+			g.sup.scopes = scopes
+			wrapper := filepath.Join(g.sup.Home, "delayed-shim")
+			require.NoError(t, platform.WriteExecutable(wrapper, `#!/bin/sh
+: > "$3/spawned"
+while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
+exec "`+g.sup.Exe+`" "$@"
+`))
+			g.sup.Exe = wrapper
+			dir := g.sup.dir("dsp_1")
+			t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "proceed"), nil, 0o600) })
+
+			r := newReporter()
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			done := make(chan error, 1)
+			go func() { done <- g.sup.Start(ctx, g.rt, g.dispatch(), r) }()
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(filepath.Join(dir, "spawned"))
+				return err == nil
+			}, 10*time.Second, 10*time.Millisecond)
+			cancel(tc.cause)
+
+			require.NoError(t, <-done)
+			r.wait(t)
+			assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
+		})
+	}
+}
+
 // syncBuffer is a log's buffer the Supervisor's goroutines write while the test reads it.
 type syncBuffer struct {
 	mu  sync.Mutex
