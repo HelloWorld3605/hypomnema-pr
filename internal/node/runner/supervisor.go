@@ -148,6 +148,10 @@ type Supervisor struct {
 
 	mu   sync.Mutex
 	jobs map[string]*Worker
+	// emptying are the Dispatches whose end was confirmed and whose scope the node may still kill by itself
+	// (emptyAfterEnd): the count of leftovers leaves them out and the owner's command refuses them, so the owner is
+	// never shown, to stop by hand, what the node is about to stop (review round 1 of PR #1743).
+	emptying map[string]bool
 
 	// scopes finds and kills a Dispatch's scope for a stop; nil: the host's, through Memory.
 	scopes scopeOps
@@ -383,6 +387,32 @@ func (s *Supervisor) drop(id string) *Worker {
 	delete(s.jobs, id)
 
 	return w
+}
+
+// setEmptying says whether the node may still kill the scope of the Dispatch id by itself after its end.
+func (s *Supervisor) setEmptying(id string, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !on {
+		delete(s.emptying, id)
+
+		return
+	}
+
+	if s.emptying == nil {
+		s.emptying = map[string]bool{}
+	}
+
+	s.emptying[id] = true
+}
+
+// isEmptying says the node may still kill the scope of the Dispatch id by itself after its end (setEmptying).
+func (s *Supervisor) isEmptying(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.emptying[id]
 }
 
 // forget drops w, unless its Dispatch was started again since.
@@ -1550,6 +1580,8 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	held, holder := s.heldScope(w)
 	defer s.emptyAfterEnd(ctx, w, held, holder)
 
+	// Marked before the worker is forgotten, so no look finds it neither followed nor being emptied.
+	s.setEmptying(w.id, true)
 	s.forget(w)
 
 	w.mu.Lock()
@@ -1645,10 +1677,14 @@ func (s *Supervisor) heldScope(w *Worker) (string, int) {
 // is no proof.
 func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string, holder int) {
 	if !s.scopeOps().on() || ctx.Err() != nil || w.spared() {
+		s.setEmptying(w.id, false)
+
 		return
 	}
 
 	s.ending.Go(func() {
+		defer s.setEmptying(w.id, false)
+
 		lookup := context.WithoutCancel(ctx)
 
 		dir := held

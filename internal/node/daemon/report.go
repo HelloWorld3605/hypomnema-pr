@@ -74,8 +74,9 @@ type DispatchLeftovers struct {
 }
 
 // LeftoverProcess is one process a Dispatch left: its pid and command, the process's name as GitHub's runner names the
-// processes it finds by its tag (src/Runner.Worker/JobExtension.cs:926 at a5af204a8578, ProcessName, which keeps
-// arguments that may hold a token out), its start (omp's session-processes.ts:36-42 at 211e18d957be) and its RSS
+// processes it finds by its tag (src/Runner.Worker/JobExtension.cs:926 at a5af204a8578, ProcessName); here the
+// kernel's name alone, /proc/<pid>/comm, at most 15 bytes, never read from its arguments, which may hold a token
+// (empty off Linux), its start (omp's session-processes.ts:36-42 at 211e18d957be) and its RSS
 // (Nomad's procstats, client/lib/procstats/getstats.go:86-99 at e69216abad09). Tagged says it was found by its tag,
 // outside the Dispatch's verified scope.
 type LeftoverProcess struct {

@@ -57,10 +57,15 @@ func (s *Supervisor) tagged(ids ...string) map[string][]int {
 const uncountedReason = "untagged processes outside a verified scope: those of a worker an older node started, " +
 	"of an adopted worker whose holder is gone, or of one that cleared " + DispatchTag + " from its environment"
 
+// emptyingReason is why a Dispatch whose end the node is still following up is neither counted nor killed by hand:
+// the node kills what is left in its scope by itself (D2a).
+const emptyingReason = "the node is emptying its scope after its end"
+
 // Leftovers counts what the Dispatches that are not live left running (issue #1705, D5), for the cleanup's dry run.
 // Only Dispatches whose run directory is under this node's home are counted, so another node's on the same machine
 // and a test's are left out; a Dispatch the Supervisor follows, or that live says the node holds and has not ended,
-// is live. For each, the processes of its verified scope and every cgroup under it, its holder left out, and the live
+// is live. A Dispatch whose scope the node may still kill by itself after its end (emptyAfterEnd) is not counted,
+// and the count says so: it is no leftover for the owner to stop. For each, the processes of its verified scope and every cgroup under it, its holder left out, and the live
 // processes outside the scope that carry its tag, each pid once. It only reads: it never signals and never writes.
 func (s *Supervisor) Leftovers(ctx context.Context, live func(id string) bool) daemon.Leftovers {
 	count := daemon.Leftovers{Uncounted: []string{uncountedReason}}
@@ -73,7 +78,11 @@ func (s *Supervisor) Leftovers(ctx context.Context, live func(id string) bool) d
 
 	var ids []string
 	for _, id := range runDirs(filepath.Join(s.Home, "run")) {
-		if s.get(id) == nil && !live(id) {
+		switch {
+		case s.get(id) != nil || live(id):
+		case s.isEmptying(id):
+			count.Uncounted = append(count.Uncounted, id+": "+emptyingReason)
+		default:
 			ids = append(ids, id)
 		}
 	}
@@ -180,10 +189,7 @@ func describe(pid int) (daemon.LeftoverProcess, bool) {
 		return daemon.LeftoverProcess{}, false
 	}
 
-	out := daemon.LeftoverProcess{PID: pid}
-	if name, err := proc.Name(); err == nil {
-		out.Command = name
-	}
+	out := daemon.LeftoverProcess{PID: pid, Command: kernelName(pid)}
 
 	if ms, err := proc.CreateTime(); err == nil && ms > 0 {
 		out.Started = time.UnixMilli(ms).UTC()
@@ -220,11 +226,12 @@ type ScopeKill struct {
 // KillScope is the owner's command on one Dispatch (issue #1705; the owner's decision 3, 2026-12-02): it kills the
 // Dispatch's verified scope, the one found by its unit's name and checked as its own in the workers' slice
 // (memlimit.OwnScope), or an adopted worker's holder's (memlimit.Held), and nothing else. It refuses a Dispatch that
-// is live on this node (the Supervisor follows it, or live says the node holds it and it has not ended), one with no
-// run directory under this node's home, and one with no verified scope. Without yes it says what it would kill and
-// does nothing. With yes it reads the scope's kills for memory, then kills the scope with the one kill every caller
-// uses (emptyScope, which reads them again first, as runc does, and keeps the proof in the stop record), and says the
-// proof and whether the cleanup now takes the stop as proven. Nothing in the daemon calls it: only the owner, by hand.
+// is live on this node (the Supervisor follows it, or live says the node holds it and it has not ended), one whose
+// scope the node may still kill by itself after its end, one with no run directory under this node's home, and one
+// with no verified scope. Without yes it says what it would kill and does nothing. With yes it reads the scope's
+// kills for memory, then kills the scope with the one kill every caller uses (emptyScope, which reads them again
+// first, as runc does, and keeps the proof in the stop record), and says the proof and whether the cleanup now takes
+// the stop as proven. Nothing in the daemon calls it: only the owner, by hand.
 func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id string) bool, yes bool) (ScopeKill, error) {
 	if !platform.IsID("dsp", id) {
 		return ScopeKill{}, fmt.Errorf("%q is not a Dispatch id", id)
@@ -232,6 +239,10 @@ func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id stri
 
 	if s.get(id) != nil || live(id) {
 		return ScopeKill{}, fmt.Errorf("the Dispatch %s is live on this node: its scope is not killed", id)
+	}
+
+	if s.isEmptying(id) {
+		return ScopeKill{}, fmt.Errorf("%s: %s; its scope is not killed by hand", id, emptyingReason)
 	}
 
 	dir := s.dir(id)
@@ -269,7 +280,7 @@ func (s *Supervisor) KillScope(ctx context.Context, id string, live func(id stri
 	}
 
 	w := &Worker{id: id, dir: dir, adopted: adopted, logger: s.Logger}
-	mine := func() bool { return s.get(id) == nil && !live(id) }
+	mine := func() bool { return s.get(id) == nil && !s.isEmptying(id) && !live(id) }
 	if !s.emptyScope(context.WithoutCancel(ctx), w, scope, "a Dispatch the owner's command named", mine) {
 		return kill, errors.New("the scope was not killed: the Dispatch became live, or its stop record or the kill " +
 			"could not be written; the node's log says which")

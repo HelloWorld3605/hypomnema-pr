@@ -19,6 +19,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // cleanupSocketFile is where the daemon answers `hypomnema-node cleanup --dry-run`, in the node's home as
@@ -132,6 +133,11 @@ func answerKill(ctx context.Context, conn net.Conn, args []string, kill scopeKil
 // of 2026-12-02): it asks the running node to kill the verified scope of one Dispatch that is not live there, and
 // prints what it found and did. Without yes it prints what it would kill, and kills nothing.
 func KillScope(ctx context.Context, home, id string, yes bool, stdout io.Writer) error {
+	// Checked before the request is built, so no id can carry a word the node reads as a confirmation (review round 1
+	// of PR #1743).
+	if !platform.IsID("dsp", id) {
+		return fmt.Errorf("%q is not a Dispatch id", id)
+	}
 	configured, err := filepath.Abs(home)
 	if err != nil {
 		return err

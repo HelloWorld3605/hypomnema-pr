@@ -433,7 +433,7 @@ func TestReviewD5CommandUsesOnlyKernelProcessName(t *testing.T) {
 	require.NoError(t, err)
 	link := filepath.Join(t.TempDir(), "hypomnema-worker")
 	require.NoError(t, os.Symlink(sleep, link))
-	cmd := exec.Command(link, "60") //nolint:noctx // it must outlive the call
+	cmd := exec.Command(link, "60") //nolint:noctx,gosec // the test's own link to sleep; it must outlive the call
 	cmd.Args[0] = "hypomnema-worker synthetic-tail"
 	require.NoError(t, cmd.Start())
 	go func() { _ = cmd.Wait() }()
