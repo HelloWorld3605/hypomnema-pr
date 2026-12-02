@@ -15,7 +15,9 @@ import (
 
 // Stream is what one stream of the fake was sent.
 type Stream struct {
-	Auth  string
+	Auth string
+	// URL is the path and query the stream was opened with.
+	URL   string
 	Start map[string]any
 	// Audio is every binary frame's bytes, in order; Texts every text frame after the start ("" is the end).
 	Audio []byte
@@ -91,7 +93,7 @@ func (f *Realtime) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream := &Stream{Auth: r.Header.Get("Authorization")}
+	stream := &Stream{Auth: r.Header.Get("Authorization"), URL: r.URL.RequestURI()}
 	_ = json.Unmarshal(data, &stream.Start)
 
 	f.mu.Lock()
