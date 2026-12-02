@@ -54,6 +54,14 @@ func (f *fakeProviders) SetProviderModels(_ context.Context, name string, models
 	return models, []string{"gemini-old"}, nil
 }
 
+func (f *fakeProviders) ReplaceProviderModels(
+	_ context.Context, name string, models []string,
+) ([]string, []string, error) {
+	f.asked["replace "+name] = models
+
+	return models, nil, nil
+}
+
 func (f *fakeProviders) RemoveProviderModel(_ context.Context, name, model string) (bool, error) {
 	if slices.Contains(f.pinned, model) {
 		return false, errors.New("a profile uses " + model)

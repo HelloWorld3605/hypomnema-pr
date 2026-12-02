@@ -12037,6 +12037,7 @@ components:
             - antigravity_subscription
             - opencode_go
             - opencode_zen
+            - opencode_free
             - openrouter
             - model_gateway
         base_url: { type: string }

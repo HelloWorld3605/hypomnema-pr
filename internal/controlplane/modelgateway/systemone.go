@@ -66,7 +66,7 @@ const (
 
 // decisionOrder is the order of the decision models a request without a model is asked of (issue #1216, decision
 // 8a): the free Perplexity decider, then TypeSafe's Jev, paid, each when the one before is limited or fails. The
-// design puts OpenCode's free Jev first, once its keyless provider is on main (#1706).
+// design puts OpenCode's free Jev first, on the keyless opencode-free provider (#1706); it is not in the order yet.
 var decisionOrder = []string{"openrouter/perplexity/pplx-decider-v1.3:free", "openrouter/typesafe/jev-1.13"}
 
 // The map a decision model takes beside the state: a decision model's typed questions, or an extraction model's

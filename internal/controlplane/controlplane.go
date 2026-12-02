@@ -898,9 +898,11 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}()
 
 	// The subscription providers are given the models their vendors serve (issue #623), and again as soon as an
-	// account's first list of models is read (issue #814).
+	// account's first list of models is read (issue #814); OpenCode Free its free models, with no account (issue
+	// #1706).
 	vendorModelsDone := make(chan struct{})
-	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger)
+	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger).
+		WithFreeModels(subscription.NewOpenCodeFree("").Models)
 
 	subscriptions.OnFirstList(func(string) { vendor.Update(ctx) })
 

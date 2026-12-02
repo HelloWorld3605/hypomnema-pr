@@ -17,11 +17,11 @@ import (
 //     wire it is served on, its window and its price (opencode
 //     services/site/src/docs/content/console/api/models.mdx, "Use the Console
 //     list when your client should offer the same models OpenCode does");
-//   - a model priced 0 is a free model, which OpenCode serves only to OpenCode
-//     itself and answers 403 to any other client, even with a key (opencode
-//     console/api/inference.mdx "Authentication"): it is left out, as
-//     omniroute tells a free model by its price
-//     (open-sse/executors/opencodeFreeTierContract.ts, cost 0 in and out);
+//   - a model priced 0 is a free model, which OpenCode answers 403 to under a
+//     key (opencode console/api/inference.mdx "Authentication"): it is left
+//     out, as omniroute tells a free model by its price
+//     (open-sse/executors/opencodeFreeTierContract.ts, cost 0 in and out), and
+//     served with no key by OpenCode Free (opencode_free.go, issue #1706);
 //   - there is no usage or balance call to read (left out by issue #965).
 
 const (

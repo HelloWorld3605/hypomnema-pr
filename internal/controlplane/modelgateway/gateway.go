@@ -342,9 +342,11 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 // subscriptionKinds are the providers whose accounts are logged in on the control plane: the gateway serves each
 // one's models under "<provider>/<model>" without a row in its table (issue #549), as 9router-go lists the models
 // of every active connection (internal/handlers/chat/models_list.go) and CLIProxyAPI's registry fills from its
-// logged-in accounts (internal/registry/model_registry.go). The table is left for a name made on purpose.
+// logged-in accounts (internal/registry/model_registry.go). The table is left for a name made on purpose. OpenCode
+// Free has no account but is served the same way, from the list its hourly reading gives it (issue #1706).
 var subscriptionKinds = []string{
 	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind, openCodeZenKind,
+	openCodeFreeKind,
 }
 
 // subscriptionModel is the model a subscription offers under "<provider>/<model>", or ok false when the name is
