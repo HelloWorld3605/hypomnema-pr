@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // Scenario: issue #1472, section 7. `hypomnema-node cleanup` prints the last pass's record by classes and ids.
@@ -123,12 +124,13 @@ func TestADryRunPrintsTheLeftovers(t *testing.T) {
 func TestKillScopeAsksTheRunningNode(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
+	id, liveID := platform.NewID("dsp"), platform.NewID("dsp")
 	socket := cleanupSocket(home)
 	if len(socket) >= maxSocketPath {
 		t.Skip("the temporary path is too long for a Unix socket")
 	}
 	var out bytes.Buffer
-	require.ErrorContains(t, KillScope(t.Context(), home, "dsp_1", false, &out), "not running")
+	require.ErrorContains(t, KillScope(t.Context(), home, id, false, &out), "not running")
 
 	db, err := statedb.Open(t.Context(), filepath.Join(home, "state.db"), time.Now)
 	require.NoError(t, err)
@@ -140,14 +142,14 @@ func TestKillScopeAsksTheRunningNode(t *testing.T) {
 	}
 	calls := make(chan call, 4)
 	plan := runner.ScopeKill{
-		ID: "dsp_1", Scope: "hypomnema-worker-dsp_1.scope",
+		ID: id, Scope: "hypomnema-worker-" + id + ".scope",
 		Processes: []daemon.LeftoverProcess{{PID: 4242, Command: "gradle", RSS: 300 << 20}},
 		Tagged:    []daemon.LeftoverProcess{{PID: 4250, Command: "node", RSS: 2 << 20, Tagged: true}},
 	}
-	kill := func(_ context.Context, id string, yes bool) (runner.ScopeKill, error) {
-		calls <- call{id, yes}
-		if id == "dsp_live" {
-			return runner.ScopeKill{}, errors.New("the Dispatch dsp_live is live on this node")
+	kill := func(_ context.Context, asked string, yes bool) (runner.ScopeKill, error) {
+		calls <- call{asked, yes}
+		if asked == liveID {
+			return runner.ScopeKill{}, errors.New("the Dispatch is live on this node")
 		}
 		if !yes {
 			return plan, nil
@@ -177,23 +179,36 @@ func TestKillScopeAsksTheRunningNode(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 
 	out.Reset()
-	require.NoError(t, KillScope(t.Context(), home, "dsp_1", false, &out))
-	assert.Equal(t, call{"dsp_1", false}, <-calls)
+	require.NoError(t, KillScope(t.Context(), home, id, false, &out))
+	assert.Equal(t, call{id, false}, <-calls)
 	text := out.String()
-	assert.Contains(t, text, "Would kill the scope hypomnema-worker-dsp_1.scope of dsp_1")
+	assert.Contains(t, text, "Would kill the scope hypomnema-worker-"+id+".scope of "+id)
 	assert.Regexp(t, `4242\s+-\s+300\.0 MiB\s+scope\s+gradle`, text)
 	assert.Regexp(t, `4250\s+-\s+2\.0 MiB\s+tag\s+node`, text)
 	assert.Contains(t, text, "Nothing was killed. Run it again with --yes to kill this scope.")
 
 	out.Reset()
-	require.NoError(t, KillScope(t.Context(), home, "dsp_1", true, &out))
-	assert.Equal(t, call{"dsp_1", true}, <-calls)
+	require.NoError(t, KillScope(t.Context(), home, id, true, &out))
+	assert.Equal(t, call{id, true}, <-calls)
 	text = out.String()
 	assert.Contains(t, text, "Read the scope's kills for memory first: 1.")
-	assert.Contains(t, text, "Killed the scope hypomnema-worker-dsp_1.scope of dsp_1")
+	assert.Contains(t, text, "Killed the scope hypomnema-worker-"+id+".scope of "+id)
 	assert.Contains(t, text, "Proof: scope-emptied")
 	assert.Contains(t, text, "Cleanup: the stop is proven")
 
-	require.ErrorContains(t, KillScope(t.Context(), home, "dsp_live", true, &out), "live on this node")
-	assert.Equal(t, call{"dsp_live", true}, <-calls)
+	require.ErrorContains(t, KillScope(t.Context(), home, liveID, true, &out), "live on this node")
+	assert.Equal(t, call{liveID, true}, <-calls)
+}
+
+// Scenario (review round 1 of PR #1743, P2): `cleanup kill-scope` checks the Dispatch's id before it builds its
+// request, so an id with a space, as "<id> yes", can never be read by the node as a confirmation; it never asks the
+// node.
+func TestReviewKillScopeRejectsMalformedIDWithoutConfirmation(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	for _, id := range []string{"dsp_1 yes", platform.NewID("dsp") + " yes", "../dsp_1", platform.NewID("run")} {
+		err := KillScope(t.Context(), t.TempDir(), id, false, &out)
+		require.ErrorContains(t, err, "is not a Dispatch id", id)
+	}
+	assert.Empty(t, out.String())
 }

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
@@ -368,4 +371,79 @@ func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 	}
 	assert.Equal(t, proofScopeEmptied, proofIn(dir))
 	assert.True(t, lives(background), "only the scope's processes are killed")
+}
+
+// Scenario (review round 1 of PR #1743, P1): a worker's end is reported while a process of its is still in its
+// verified scope, and the node then kills that scope by itself (issue #1705, D2a). While that kill is pending or
+// running, the count leaves the Dispatch out, saying so, and the owner's command refuses it: the owner is never shown
+// as a leftover, to stop by hand, what the node is about to stop itself (the owner's decision 3, 2026-12-02).
+func TestReviewD5LeavesCountedScopeForOwner(t *testing.T) {
+	t.Parallel()
+
+	id := platform.NewID("dsp")
+	scope := fakeScope(t, id, false)
+	entered, release := make(chan struct{}), make(chan struct{})
+	// Only the end's own lookup waits; the count's and the command's go on.
+	var first atomic.Bool
+	scopes := &fakeScopes{dir: scope, gone: true}
+	scopes.finding = func() {
+		if first.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	}
+	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes}
+	t.Cleanup(sup.settle)
+	var released sync.Once
+	letGo := func() { released.Do(func() { close(release) }) }
+	t.Cleanup(letGo) // before settle, as cleanups run last first, should the test stop early
+	dir := runDir(t, sup, id, false)
+	_, left := deadShim(t, dir, "group")
+	procs(t, scope, left)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+	r := newReporter()
+	pid, err := shim.PID(dir)
+	require.NoError(t, err)
+	sup.watch(t.Context(), &Worker{id: id, dir: dir, socketDir: dir, pid: pid, r: r, turn: &fakeTurn{}, started: true})
+	r.wait(t)
+	<-entered
+
+	count := sup.Leftovers(t.Context(), notLive)
+	for _, d := range count.Dispatches {
+		assert.NotEqual(t, id, d.ID, "a scope the node is still emptying after its end is no leftover")
+	}
+	assert.Contains(t, strings.Join(count.Uncounted, "\n"), id+": the node is emptying its scope after its end")
+	_, err = sup.KillScope(t.Context(), id, notLive, true)
+	require.ErrorContains(t, err, "the node is emptying its scope after its end")
+
+	letGo()
+	sup.settle()
+	assert.Equal(t, 1, scopes.killed(), "the node's own kill after the end (D2a) is unchanged")
+	assert.Empty(t, sup.Leftovers(t.Context(), notLive).Dispatches, "nothing is left once the node emptied it")
+}
+
+// Scenario (review round 1 of PR #1743, P1): the count's command is the kernel's name of the process
+// (/proc/<pid>/comm, at most 15 bytes), never its arguments: a process whose 15-byte name is the start of a longer
+// argv[0], as one that set its title, is listed by that name alone.
+func TestReviewD5CommandUsesOnlyKernelProcessName(t *testing.T) {
+	t.Parallel()
+
+	sleep, err := exec.LookPath("sleep")
+	require.NoError(t, err)
+	link := filepath.Join(t.TempDir(), "hypomnema-worker")
+	require.NoError(t, os.Symlink(sleep, link))
+	cmd := exec.Command(link, "60") //nolint:noctx // it must outlive the call
+	cmd.Args[0] = "hypomnema-worker synthetic-tail"
+	require.NoError(t, cmd.Start())
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+	comm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "comm"))
+	require.NoError(t, err)
+	require.Equal(t, "hypomnema-worke", strings.TrimSpace(string(comm)))
+
+	p, ok := describe(cmd.Process.Pid)
+	require.True(t, ok)
+	assert.Equal(t, "hypomnema-worke", p.Command)
 }
