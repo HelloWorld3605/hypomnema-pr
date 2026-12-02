@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -260,14 +262,15 @@ func TestTheDecisionsKindIsAKeysToUse(t *testing.T) {
 
 // Scenario: requests the gateway checks itself, before anything is asked (9Router validateSystemonePayload,
 // 9router-go HandleSystemone): no state, no questions or fields, questions that are not a map, a model that is no
-// decision model (a chat model of OpenCode Go, an unknown provider, a provider's name alone). Each is a 400 and
-// OpenRouter is not called. An extraction model's fields are taken in place of questions.
+// decision model (a chat model of OpenCode Go, a chat model of OpenRouter's, an unknown provider, a provider's name
+// alone), and fields sent to a decision model, which takes questions (fields are an extraction model's; OpenRouter's
+// /systemone requires questions). Each is a 400 and OpenRouter is not called (review round 1 of PR #1713).
 func TestADecisionIsCheckedBeforeItIsSent(t *testing.T) {
 	t.Parallel()
 
 	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
-		"typesafe/jev-1.13":     plain(http.StatusOK, jevAnswer),
-		"vendor/some-extractor": plain(http.StatusOK, `{"model":"vendor/some-extractor","answers":{},"usage":{}}`),
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+		"openai/gpt-4o":     plain(http.StatusOK, `{"model":"openai/gpt-4o","answers":{},"usage":{}}`),
 	})
 	g := newDecisionGateway(t, upstream, &accounts{})
 
@@ -278,6 +281,9 @@ func TestADecisionIsCheckedBeforeItIsSent(t *testing.T) {
 		"no questions":         `{"model":"openrouter/typesafe/jev-1.13","state":"x"}`,
 		"questions not a map":  `{"model":"openrouter/typesafe/jev-1.13","state":"x","questions":["q"]}`,
 		"a chat model":         decisionAsk("opencode-go/glm-5.3"),
+		"OpenRouter's chat":    decisionAsk("openrouter/openai/gpt-4o"),
+		"fields for Jev":       `{"model":"openrouter/typesafe/jev-1.13","state":"x","fields":{"date":{"type":"string"}}}`,
+		"fields, no model":     `{"state":"x","fields":{"date":{"type":"string"}}}`,
 		"an unknown provider":  decisionAsk("nowhere/typesafe/jev-1.13"),
 		"a provider alone":     decisionAsk("openrouter"),
 		"a provider's prefix":  decisionAsk("openrouter/"),
@@ -289,10 +295,6 @@ func TestADecisionIsCheckedBeforeItIsSent(t *testing.T) {
 	}
 
 	assert.Zero(t, upstream.got.calls(), "nothing invalid reaches OpenRouter")
-
-	status, _, answer := g.decide(t, g.key,
-		`{"model":"openrouter/vendor/some-extractor","state":"x","fields":{"date":{"type":"string"}}}`)
-	assert.Equal(t, http.StatusOK, status, answer)
 }
 
 // Scenario: OpenRouter refuses; its status and words reach the caller as they are (9Router parseUpstreamError).
@@ -436,5 +438,137 @@ func TestADecisionModelIsNeverChat(t *testing.T) {
 		"name: decider\ntargets:\n  - provider: openrouter\n    model: typesafe/jev-1.13\n")
 	require.ErrorIs(t, err, modelgateway.ErrInvalid)
 
+	assert.Zero(t, upstream.got.calls())
+}
+
+// notServed is OpenRouter's answer for a model it has no endpoint for, as the design's live check saw it for
+// inception/mercury-decide:free.
+const notServed = `{"error":{"message":"No endpoints found for perplexity/pplx-decider-v1.3:free.","code":404}}`
+
+// Scenario (review round 1 of PR #1713, P1): with no model, a free decider that cannot serve the request (OpenRouter
+// has no endpoint for it now) is passed over and Jev answers; the record says two were asked. A caller that names
+// the free decider gets OpenRouter's own 404, as decision 7 keeps a status.
+func TestTheDefaultOrderPassesOverAModelNotServed(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusNotFound, notServed),
+		"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, jevAnswer, body)
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked())
+	assert.Equal(t, 2, g.lastUsage(t).Attempts)
+
+	status, _, body = g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.JSONEq(t, notServed, body)
+}
+
+// Scenario (review round 1 of PR #1713, P1): the free decider answers 200, then its body breaks off, or it is no
+// System One answer (OpenRouter's DecisionsResponse requires model, answers and usage). The gateway reads the whole
+// answer before it answers, so nothing reaches the caller from it: with no model Jev answers; a caller that named
+// the decider gets 502.
+func TestADecisionWhoseAnswerBreaksIsNotPassedOn(t *testing.T) {
+	t.Parallel()
+
+	cut := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(pplxAnswer)))
+		w.WriteHeader(http.StatusOK)
+		// Less than the length said: the server closes the connection, and the reader meets an unexpected EOF.
+		_, _ = io.WriteString(w, pplxAnswer[:24])
+	}
+
+	for name, handle := range map[string]http.HandlerFunc{
+		"cut off":       cut,
+		"not an answer": plain(http.StatusOK, `{"error":{"message":"upstream ended early","code":502}}`),
+	} {
+		upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+			"perplexity/pplx-decider-v1.3:free": handle,
+			"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+		})
+		g := newDecisionGateway(t, upstream, &accounts{})
+
+		status, _, body := g.decide(t, g.key, decisionAsk(""))
+		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+		assert.JSONEq(t, jevAnswer, body, name)
+		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked(), name)
+
+		status, _, body = g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
+		assert.Equal(t, http.StatusBadGateway, status, "%s: %s", name, body)
+		assert.Contains(t, body, "upstream_failed", name)
+		assert.NotContains(t, body, "needs_reply", name)
+	}
+}
+
+// Scenario: a refusal for the provider's safety policy is the request's, whatever its status (issue #1413): it never
+// moves to the next model, on a 404 as on any other.
+func TestASafetyRefusalNeverMovesToTheNextModel(t *testing.T) {
+	t.Parallel()
+
+	const refusal = `{"error":{"message":"This request has been flagged for possible cybersecurity risk.",` +
+		`"code":"cyber_policy"}}`
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusNotFound, refusal),
+		"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.JSONEq(t, refusal, body)
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked())
+	assert.Equal(t, modelgateway.RefusalPolicy, g.lastUsage(t).Refusal)
+}
+
+// Scenario (review round 1 of PR #1713, P2): OpenRouter echoes the key it was sent in its refusal. The key reaches
+// neither the caller nor the usage row (OmniRoute open-sse/handlers/systemOne.ts redactConnectionSecrets: the whole
+// configured value is always removed).
+func TestAKeyEchoedInARefusalIsNotPassedOn(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": func(w http.ResponseWriter, r *http.Request) {
+			plain(http.StatusPaymentRequired, `{"error":{"message":"Insufficient credits for key `+
+				strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+`","code":402}}`)(w, r)
+		},
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, body := g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusPaymentRequired, status)
+	assert.NotContains(t, body, "access-0")
+	assert.Contains(t, body, "Insufficient credits")
+
+	u := g.lastUsage(t)
+	assert.NotContains(t, u.Error, "access-0")
+	assert.Contains(t, u.Error, "Insufficient credits")
+}
+
+// Scenario (review round 1 of PR #1713, P2): the owner had named an API provider openrouter before, so the
+// migration left it as it is and seeded none. A decision says why it cannot be asked: the name is held by a provider
+// of another kind.
+func TestADecisionSaysWhenTheNameOpenRouterIsTaken(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	_, err := g.db.ExecContext(t.Context(), `UPDATE providers SET kind = 'openai_compatible' WHERE name = 'openrouter'`)
+	require.NoError(t, err)
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	assert.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Contains(t, body, `provider \"openrouter\" is of kind openai_compatible`)
+
+	status, _, body = g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusBadRequest, status, body)
 	assert.Zero(t, upstream.got.calls())
 }
