@@ -47,12 +47,8 @@ type Model struct {
 	Efforts []string `json:"efforts"`
 }
 
-// priced reports whether the gateway uses this model's price.
-func (m Model) priced() bool {
-	// models.dev's opencode rows are kept in the book (gen's vendors) but never
-	// priced: a model of theirs is priced from its maker's row.
-	return m.Vendor != "opencode" && m.Input != nil && m.Output != nil
-}
+// priced reports whether models.dev gives the model a price.
+func (m Model) priced() bool { return m.Input != nil && m.Output != nil }
 
 // Tokens are a request's counts. Input includes what was read from and
 // written to the cache, as the gateway records it. CacheWrite1h is the part of
