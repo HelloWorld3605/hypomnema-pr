@@ -30,7 +30,7 @@ func TestAFinishWaitsForItsStartToBeAcknowledged(t *testing.T) {
 	added, err := db.AddOffer(ctx, offer, accept)
 	require.NoError(t, err)
 	require.True(t, added)
-	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1})
+	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1}, false)
 	require.NoError(t, err)
 	require.NoError(t, db.Done(ctx, accept.ReportID))
 
@@ -98,7 +98,7 @@ func TestAQuestionIsFoldedForAControlPlaneThatKeepsOne(t *testing.T) {
 	added, err := db.AddOffer(ctx, offer, accept)
 	require.NoError(t, err)
 	require.True(t, added)
-	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1})
+	_, err = db.Accept(ctx, offer.DispatchID, nodeproto.Accepted{Epoch: 1}, false)
 	require.NoError(t, err)
 	require.NoError(t, db.Done(ctx, accept.ReportID))
 

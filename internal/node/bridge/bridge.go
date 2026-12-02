@@ -220,7 +220,16 @@ func Reject(dir, reportID, reason string) error {
 // than waiting for an answer that cannot come (issue #1518).
 func Refused(dir string, seq int) (string, bool) {
 	reportID, sent := Marked(dir, seq, "report")
-	if !sent || !filepath.IsLocal(reportID) || filepath.Base(reportID) != reportID {
+	if !sent {
+		return "", false
+	}
+
+	return RefusedReport(dir, reportID)
+}
+
+// RefusedReport returns the reason Reject kept for the question sent with a report id.
+func RefusedReport(dir, reportID string) (string, bool) {
+	if !filepath.IsLocal(reportID) || filepath.Base(reportID) != reportID {
 		return "", false
 	}
 
@@ -314,4 +323,18 @@ func writeFile(dir, name string, v any) error {
 	}
 
 	return os.Rename(tmp, filepath.Join(dir, name))
+}
+
+// withdrawnKey is the mark of a question whose ask was cancelled before an answer came (issue #1553, Q4).
+const withdrawnKey = "withdrawn"
+
+// Withdraw records that the worker's ask of a question was cancelled: the daemon never sends it, and takes it out of
+// its outbox if it waits there (issue #1553, Q4; the owner's rule on that issue).
+func Withdraw(dir string, seq int) error { return Mark(dir, seq, withdrawnKey, "") }
+
+// Withdrawn says the worker's ask of a question was cancelled.
+func Withdrawn(dir string, seq int) bool {
+	_, ok := Marked(dir, seq, withdrawnKey)
+
+	return ok
 }
