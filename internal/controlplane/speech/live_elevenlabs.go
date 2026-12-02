@@ -208,13 +208,17 @@ func (e *elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data
 		return false
 	}
 
-	e.stopQuiet()
-
 	switch m.MessageType {
 	case "partial_transcript":
+		// A partial does not hold the stop: only a commit restarts the wait (the review of #1733, round 2).
 		l.preview("", m.Text)
 
 		return true
+	}
+
+	e.stopQuiet()
+
+	switch m.MessageType {
 	case "committed_transcript":
 		// The commit's copy without timestamps: its words come with its timestamped copy.
 		e.pending++
