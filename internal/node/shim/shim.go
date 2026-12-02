@@ -222,47 +222,86 @@ func Main(ctx context.Context, socketDir string) error {
 	}
 }
 
-// outputWait bounds how long the shim reads the worker's stdout once the worker has exited, while a process it left
-// holds the pipe: then the pipe is closed and the leftovers are killed. Gitea waits 10 s (treekill.go:20); this is
-// shorter, as issue #1705's acceptance check 1 wants the exit recorded within 3 s.
+// outputWait bounds how long the shim waits for more of the worker's stdout once its tree is drained and the pipe is
+// empty but still held, by a process that left the tree. Gitea waits 10 s (treekill.go:20); this is shorter, as issue
+// #1705's acceptance check 1 wants the exit recorded within 3 s.
 const outputWait = time.Second
 
 // ended waits for the worker's exit and makes its record (issue #1705, D1): the kills for memory are read first, as
 // runc reads them before it kills (process_linux.go:802-805 at 7403426c0f95); then what is left of the worker's tree
-// is killed and reaped to ECHILD, so no process the worker started still holds its stdout, and the journal is
-// completed and synced. Only then may the record be written: the reader reads one more batch after it.
+// is killed and reaped to ECHILD, so no process the worker started still writes to its stdout, and the journal gets
+// all that is left in the pipe and is synced. Only then may the record be written: the reader reads one more batch
+// after it.
 func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *output) Exit {
-	err := cmd.Wait()
-	// A leftover holding a successful worker's stdout does not fail it (Gitea treekill.go:80-89); the journal's own
-	// error, which stopped the copy, is the one finish reports.
-	if errors.Is(err, exec.ErrWaitDelay) || (out.journal.err != nil && errors.Is(err, out.journal.err)) {
-		err = nil
-	}
-	exit := exitOf(cmd, bwrap, err)
+	exit := exitOf(cmd, bwrap, cmd.Wait())
 	exit.OOMKills = oom.since()
 	exit.Reaped = stop.drain()
 	return exit.with(out.finish())
 }
 
-// output carries the worker's stdout to the journal. Its stdout goes to a writer, so Wait returns once the worker has
-// exited, at most outputWait after it, even when a process it left holds the pipe open (Gitea act_runner
-// host_environment.go:268,275 and treekill.go:57,80-89 at ff4f626; t3code #21299 observes the exit apart from stdio).
+// output carries the worker's stdout to the journal, apart from its exit: the worker writes to a pipe the shim made,
+// so Wait returns when the worker exits, even when a process it left holds the pipe (t3code #21299 observes the exit
+// apart from stdio). The copy runs on its own, as slowly as the journal syncs, and is bounded only once the worker's
+// tree is drained, and then only while the pipe stays empty: a slow copy loses nothing, as data still in the pipe is
+// read at once, and a holder that left the tree ends it after outputWait (the bound Gitea's WaitDelay puts on the
+// pipes after the exit, act_runner treekill.go:16-20,57 at ff4f626).
 type output struct {
-	journal *journalWriter
+	read, write *os.File
+	journal     *journalWriter
+	bounded     chan struct{}
+	copied      chan error
 }
 
-// newOutput sends cmd's stdout to the journal; call it before the worker starts.
+// newOutput gives cmd a pipe for its stdout; call it before the worker starts.
 func newOutput(cmd *exec.Cmd, journal syncWriter) (*output, error) {
-	o := &output{journal: &journalWriter{file: journal}}
-	cmd.Stdout, cmd.WaitDelay = o.journal, outputWait
-	return o, nil
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("making the output pipe: %w", err)
+	}
+	cmd.Stdout = write
+	return &output{read: read, write: write, journal: &journalWriter{file: journal},
+		bounded: make(chan struct{}), copied: make(chan error, 1)}, nil
 }
 
-// started is called once the worker was started, or failed to start.
-func (o *output) started() {}
+// started closes the shim's copy of the worker's end, so the pipe ends with the last process that holds it, and
+// starts the copy; it is called once the worker was started, or failed to start.
+func (o *output) started() {
+	_ = o.write.Close()
+	go func() { o.copied <- o.copy() }()
+}
 
-// finish ends the journal once the worker was waited for and its tree drained.
-func (o *output) finish() error { return o.journal.close() }
+func (o *output) copy() error {
+	buf := make([]byte, 32<<10)
+	for {
+		select {
+		case <-o.bounded:
+			_ = o.read.SetReadDeadline(time.Now().Add(outputWait))
+		default:
+		}
+		n, err := o.read.Read(buf)
+		if n > 0 {
+			if _, werr := o.journal.Write(buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		switch {
+		case errors.Is(err, io.EOF), errors.Is(err, os.ErrDeadlineExceeded):
+			return nil
+		case err != nil:
+			return fmt.Errorf("reading the worker's output: %w", err)
+		}
+	}
+}
+
+// finish reads what is left in the pipe, until it ends or stays empty for outputWait, then ends the journal and syncs
+// it; it is called once the worker was waited for and its tree drained.
+func (o *output) finish() error {
+	close(o.bounded)
+	_ = o.read.SetReadDeadline(time.Now().Add(outputWait))
+	err := <-o.copied
+	_ = o.read.Close()
+	return errors.Join(err, o.journal.close())
+}
 
 // with is e with err added to its error.
 func (e Exit) with(err error) Exit {
