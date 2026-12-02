@@ -190,6 +190,24 @@ func reaped(pid int) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
+// proofIn is the proof the run directory's stop record says, read without failing the test: empty when there is
+// none yet, as the record is written first when the kill starts and again once the scope is seen empty.
+func proofIn(dir string) string {
+	raw, err := os.ReadFile(filepath.Join(dir, "stopped.json")) //nolint:gosec // the test's own run directory
+	if err != nil {
+		return ""
+	}
+
+	var record struct {
+		Proof string `json:"proof"`
+	}
+	if json.Unmarshal(raw, &record) != nil {
+		return ""
+	}
+
+	return record.Proof
+}
+
 // recordIn is the run directory's stop record, as JSON.
 func recordIn(t *testing.T, dir string) map[string]any {
 	t.Helper()
@@ -272,8 +290,7 @@ func TestAnEndKillsWhatIsLeftInTheVerifiedScope(t *testing.T) {
 			close(holding)
 
 			require.Eventually(t, func() bool {
-				_, err := os.Stat(filepath.Join(e.dir, "stopped.json"))
-				return err == nil && reaped(e.left)
+				return proofIn(e.dir) == "scope-emptied" && reaped(e.left)
 			}, 10*time.Second, 20*time.Millisecond, "the scope is killed and its proof kept")
 			assert.Equal(t, 1, scopes.killed())
 			assert.Equal(t, 1, e.r.exited, "one end, reported before the kill")
@@ -307,10 +324,8 @@ func TestAStopRecordWithALiveSessionMemberKeepsTheTemp(t *testing.T) {
 	e := endedWorker(t, "group", true, &fakeScopes{dir: fakeScope(t, "dsp_1", true)})
 	e.follow(t, true)
 
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(e.dir, "stopped.json"))
-		return err == nil
-	}, 10*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return proofIn(e.dir) == "scope-emptied" }, 10*time.Second,
+		20*time.Millisecond)
 	require.True(t, lives(e.left))
 
 	assert.False(t, e.sup.Stopped("dsp_1", false))
@@ -455,6 +470,38 @@ exec "`+g.sup.Exe+`" "$@"
 			assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
 		})
 	}
+}
+
+// Scenario (review round 2 of PR #1731, P1): a start fails by its own error, as its socket never opens, before its
+// shim claimed the launch, and the daemon shuts down while the rollback looks the Dispatch's scope up. The rollback
+// kills nothing, the revoked launch confirms the end, and that end kills no scope either: the shutdown came before any
+// kill (I2).
+func TestAShutdownDuringTheRollbacksLookupKillsNoScope(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	var once sync.Once
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), finding: func() {
+		once.Do(func() { cancel(context.Canceled) })
+	}}
+	g.sup.scopes = scopes
+	wrapper := filepath.Join(g.sup.Home, "delayed-shim")
+	require.NoError(t, platform.WriteExecutable(wrapper, `#!/bin/sh
+: > "$3/spawned"
+while [ ! -f "$3/proceed" ]; do /bin/sleep 0.01; done
+exec "`+g.sup.Exe+`" "$@"
+`))
+	g.sup.Exe = wrapper
+	dir := g.sup.dir("dsp_1")
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "proceed"), nil, 0o600) })
+
+	r := newReporter()
+	require.NoError(t, g.sup.Start(ctx, g.rt, g.dispatch(), r), "the start fails at its socket, after socketWait")
+	r.wait(t)
+
+	assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
 }
 
 // syncBuffer is a log's buffer the Supervisor's goroutines write while the test reads it.
