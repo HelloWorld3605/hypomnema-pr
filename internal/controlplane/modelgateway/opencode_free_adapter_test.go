@@ -1,11 +1,14 @@
 package modelgateway_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +31,27 @@ type freeGateway struct {
 	backup *seen
 	bot    string
 	orch   *orchestration.Service
+	logs   *lockedLog
+}
+
+// lockedLog keeps what the gateway logs; a stream's goroutine may write while the test reads.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.buf.String()
 }
 
 func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
@@ -71,16 +95,19 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
 
 	backend := newGoBackend(t, relay)
 
+	logs := &lockedLog{}
 	mux := http.NewServeMux()
-	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"), modelgateway.Config{
-		OpenCodeFreeRelayURL: backend.URL,
-		ChatFallbacks: func(context.Context, string, string) ([]string, error) {
-			return []string{"backup"}, nil
-		},
-	}).Register(mux)
+	modelgateway.NewServer(svc, platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test"),
+		modelgateway.Config{
+			OpenCodeFreeRelayURL: backend.URL,
+			ChatFallbacks: func(context.Context, string, string) ([]string, error) {
+				return []string{"backup"}, nil
+			},
+		}).Register(mux)
 
 	g := freeGateway{
 		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,
+		logs: logs,
 	}
 	g.chat(t, "chat_free", "")
 
@@ -322,6 +349,13 @@ func TestFreeModelsAreServedOnChatCompletionsOnly(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status, body)
 
 	assert.Zero(t, g.relay.got.calls())
+
+	// Refused before any target was tried, so nothing is recorded (review round 2 of PR #1711): no usage row, and
+	// none that the table refuses (attempts > 0).
+	rows, err := g.svc.ListUsage(t.Context(), 10)
+	require.NoError(t, err)
+	assert.Empty(t, rows)
+	assert.NotContains(t, g.logs.String(), "modelgateway.usage_failed")
 }
 
 // Scenario: review of PR #1711 (the relay's options). The relay takes an upstream proxy and a token from its caller's
