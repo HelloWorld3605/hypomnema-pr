@@ -87,9 +87,14 @@ func TestOpenCodeFreeListsTheFreeChatModels(t *testing.T) {
 	assert.Equal(t, "hypomnema/"+platform.Version, list.headers[0].Get("User-Agent"))
 }
 
-// Scenario: issue #1706, decision 2. Each update makes the seeded opencode-free provider's list OpenCode's free
-// models now, so a model the free tier stopped giving is no longer served; a list that cannot be read, or names
-// none, leaves the provider as it was.
+// paidOnly is OpenCode's public list on a day the free tier gives nothing: an answer, with no free chat model in it.
+const paidOnly = `{"object":"list","data":[{"id":"glm-5.3","type":"chat","api":{"chat-completions":{}},
+  "cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}}]}`
+
+// Scenario: issue #1706, decision 2 (review of PR #1711, finding 1). A Bot uses the free model iceman-free. Each read
+// OpenCode answers makes the seeded opencode-free provider's list what the free tier gives now, the Bot's model
+// leaving it all the same (the gateway then refuses that model, as any model off the list), and an answer with no
+// free model empties it. Only a read that fails leaves the list as it was.
 func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 	t.Parallel()
 
@@ -110,12 +115,19 @@ func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 
 	require.Contains(t, models(), "iceman-free", "seeded by the migration")
 
+	_, err = orch.PutBot(ctx, orchestration.Bot{
+		Name:      "free",
+		AgentSpec: orchestration.AgentSpec{Provider: "opencode-free", Model: "iceman-free"},
+	})
+	require.NoError(t, err)
+
 	list := &publicList{body: freeList}
 	v := NewVendorModels(&zenReadings{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
 		WithFreeModels(NewOpenCodeFree(list.serve(t)).Models)
 
 	v.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(), "the list is the free tier's now")
+	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(),
+		"the list is the free tier's now, though a Bot used iceman-free")
 
 	list.mu.Lock()
 	list.status, list.body = http.StatusBadGateway, `{"error":"down"}`
@@ -123,13 +135,14 @@ func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 	v.Update(ctx)
 	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(), "an unread list changes nothing")
 
-	empty := NewVendorModels(&zenReadings{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
-		WithFreeModels(func(context.Context) ([]string, error) { return nil, nil })
-	empty.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(), "nor does an empty one")
-
 	failing := NewVendorModels(&zenReadings{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
 		WithFreeModels(func(context.Context) ([]string, error) { return nil, errors.New("offline") })
 	failing.Update(ctx)
 	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models())
+
+	list.mu.Lock()
+	list.status, list.body = http.StatusOK, paidOnly
+	list.mu.Unlock()
+	v.Update(ctx)
+	assert.Empty(t, models(), "an answer with no free model leaves none")
 }

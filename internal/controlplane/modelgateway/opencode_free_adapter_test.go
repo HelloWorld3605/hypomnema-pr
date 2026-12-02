@@ -27,6 +27,7 @@ type freeGateway struct {
 	relay  *goBackend
 	backup *seen
 	bot    string
+	orch   *orchestration.Service
 }
 
 func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
@@ -78,7 +79,9 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
 		},
 	}).Register(mux)
 
-	g := freeGateway{chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup}
+	g := freeGateway{
+		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,
+	}
 	g.chat(t, "chat_free", "")
 
 	_, g.bot, err = svc.AddChatKey(ctx, "chat_free", "", "opencode-free/hy4-flash-free")
@@ -266,4 +269,77 @@ func TestAFreeModelNotInTheListIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status, body)
 	assert.Contains(t, body, "model_not_found")
 	assert.Zero(t, g.relay.got.calls())
+}
+
+// Scenario: issue #1706, decision 2 (review of PR #1711, finding 2). The owner made gateway names for a free model,
+// one with only that target and one with a backup after it, and the hourly reading then took the model off the
+// list. A call to either never reaches the free tier: the first is refused as a model no list serves, the second is
+// served by its backup.
+func TestAGatewayNameForAFreeModelOffTheListIsRefused(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	g := newFreeGateway(t, freeAnswer)
+
+	for _, source := range []string{
+		"name: fast\ntargets: [{provider: opencode-free, model: hy4-flash-free}]\n",
+		"name: fast-or-backup\ntargets: [{provider: opencode-free, model: hy4-flash-free}, {provider: p1, model: up-1}]\n",
+	} {
+		_, err := g.svc.ApplyModel(ctx, source)
+		require.NoError(t, err)
+	}
+
+	removed, err := g.orch.Profiles().RemoveProviderModel(ctx, "opencode-free", "hy4-flash-free")
+	require.NoError(t, err)
+	require.True(t, removed)
+
+	status, _, body := g.call(t, g.key, `{"model":"fast","messages":[]}`)
+	assert.Equal(t, http.StatusNotFound, status, body)
+	assert.Contains(t, body, "model_not_served")
+
+	status, _, body = g.call(t, g.key, `{"model":"fast-or-backup","messages":[]}`)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, answer, body, "the backup serves it")
+
+	assert.Zero(t, g.relay.got.calls(), "the free tier is never asked for a model off the list")
+}
+
+// Scenario: issue #1706, decision 3 (review of PR #1711, finding 3). Free models are served on chat completions only:
+// a Messages or Responses request for one is refused and never reaches the free tier.
+func TestFreeModelsAreServedOnChatCompletionsOnly(t *testing.T) {
+	t.Parallel()
+
+	g := newFreeGateway(t, freeAnswer)
+
+	status, _, body := g.send(t, "/v1/messages",
+		`{"model":"opencode-free/hy4-flash-free","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`,
+		claudeCodeHeaders(g.key)...)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "/v1/chat/completions")
+
+	status, _, body = g.send(t, "/v1/responses", `{"model":"opencode-free/hy4-flash-free","input":"hi"}`,
+		"Authorization", "Bearer "+g.key)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+
+	assert.Zero(t, g.relay.got.calls())
+}
+
+// Scenario: review of PR #1711 (the relay's options). The relay takes an upstream proxy and a token from its caller's
+// headers; the gateway never sends either, whatever its client sent, so the relay's loopback, direct path is the
+// only one it is used on.
+func TestTheGatewaySendsTheRelayNoControlHeader(t *testing.T) {
+	t.Parallel()
+
+	g := newFreeGateway(t, freeAnswer)
+
+	status, _, body := g.send(t, "/v1/chat/completions",
+		`{"model":"opencode-free/hy4-flash-free","messages":[{"role":"user","content":"hi"}]}`,
+		"Authorization", "Bearer "+g.key,
+		"X-Opencode-Relay-Proxy", "http://proxy.example:3128", "X-Opencode-Relay-Auth", "client-token")
+	require.Equal(t, http.StatusOK, status, body)
+
+	header, _ := g.relay.got.last(t)
+	assert.Empty(t, header.Get("X-Opencode-Relay-Proxy"))
+	assert.Empty(t, header.Get("X-Opencode-Relay-Auth"))
+	assert.Equal(t, "Bearer public", header.Get("Authorization"), "the client's gateway key is not passed on either")
 }

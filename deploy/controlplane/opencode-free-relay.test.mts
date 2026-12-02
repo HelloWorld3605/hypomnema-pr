@@ -141,6 +141,23 @@ test("only a loopback bind starts without a token", () => {
   assert.throws(() => relay.assertSafeUpstream("http://opencode.ai"), /https/);
 });
 
+// Review of PR #1711 (the relay's options): the copied relay can bind off loopback with a token, take another upstream
+// and use a proxy a caller names. The unit setup-controlplane.sh writes pins the loopback host and the port the
+// gateway calls, and clears the variables that would open the other paths, whatever its user's environment holds.
+test("the relay's unit binds 127.0.0.1:20199 and clears the token, the proxy list and the upstream", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const setup = await readFile(path.join(path.dirname(relayPath), "setup-controlplane.sh"), "utf8");
+  const unit = /hypomnema-opencode-relay\.service" >\/dev\/null <<'UNIT'\n([\s\S]*?)\nUNIT\n/.exec(setup)?.[1];
+  assert.ok(unit, "setup-controlplane.sh writes the relay's unit");
+  assert.match(unit, /^Environment=OPENCODE_FREE_RELAY_HOST=127\.0\.0\.1$/m);
+  assert.match(unit, /^Environment=OPENCODE_FREE_RELAY_PORT=20199$/m);
+  assert.match(
+    unit,
+    /^UnsetEnvironment=OPENCODE_FREE_RELAY_TOKEN OPENCODE_FREE_RELAY_PROXY_ALLOWLIST OPENCODE_FREE_RELAY_UPSTREAM$/m,
+  );
+  assert.match(unit, /^ExecStart=%h\/\.local\/bin\/bun \/usr\/local\/lib\/hypomnema\/opencode-free-relay\.ts$/m);
+});
+
 // Bun, when the machine has it: the relay the unit starts.
 const bun = process.env.BUN || "bun";
 const hasBun = spawnSync(bun, ["--version"], { encoding: "utf8" }).status === 0;
