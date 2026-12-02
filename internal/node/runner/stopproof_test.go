@@ -369,3 +369,37 @@ func TestARealScopeWithOnlyItsHolderProvesTheStop(t *testing.T) {
 	}
 	assert.True(t, sup.Stopped(id, false), "a later check confirms from the record")
 }
+
+// Scenario (review round 1 of PR #1735, P1): a worker launched in its own scope recorded that scope in its identity;
+// a new daemon adopted it, reusing that scope, and then released it, which stops its holder. The scope is gone. An
+// adopted worker is proven only through its holder's scope (the design's Diff 1), never through the scope its shim
+// recorded at launch: with no holder left, and no other boot, no never-written pid and no stop record, the cleanup
+// keeps the temp directory and says why.
+func TestReviewReleasedAdoptedScopeStillRequiresProof(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	g.start(newReporter())
+	dir := g.sup.dir("dsp_1")
+
+	again := g.restart()
+	scope := fakeScope(t, "dsp_1", false)
+	again.sup.scopes = &fakeScopes{dir: scope, heldVerified: true}
+	recordScope(t, dir, scope)
+	d := again.dispatch()
+	d.StartQueued = true
+	require.NoError(t, again.sup.Adopt(t.Context(), again.rt, d, newReporter()))
+
+	again.sup.Release("dsp_1")
+	require.NoError(t, os.RemoveAll(scope), "systemd removes the scope with its last process")
+	require.Eventually(t, func() bool { return shim.SessionGone(dir) }, 10*time.Second, 20*time.Millisecond)
+
+	stopErr := again.sup.CheckStopped("dsp_1", false)
+	cleanErr := again.sup.CleanTemp(t.Context(), "dsp_1")
+	_, missing := os.Stat(filepath.Join(dir, "tmp"))
+	require.ErrorIs(t, stopErr, diskguard.ErrStopUnproven, "CheckStopped=%v, CleanTemp=%v, temp missing=%v",
+		stopErr, cleanErr, os.IsNotExist(missing))
+	require.ErrorIs(t, cleanErr, diskguard.ErrStopUnproven)
+	assert.Contains(t, cleanErr.Error(), "adopted")
+	assert.DirExists(t, filepath.Join(dir, "tmp"))
+}
