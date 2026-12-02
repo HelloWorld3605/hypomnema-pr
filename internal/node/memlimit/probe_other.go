@@ -41,3 +41,17 @@ func HeldScope(string) string { return "" }
 
 // StopHolder is never asked off Linux.
 func StopHolder(string) {}
+
+// OwnCgroup is never asked off Linux.
+func OwnCgroup() (string, error) { return "", errors.New("cgroups are Linux's") }
+
+// ScopeDir is never asked off Linux, where the limit is off.
+func (Limit) ScopeDir(context.Context, string) (string, error) {
+	return "", errors.New("cgroups are Linux's")
+}
+
+// KillScope is never asked off Linux.
+func KillScope(string) error { return errors.New("cgroups are Linux's") }
+
+// Held is never asked off Linux.
+func Held(string) (string, int) { return "", 0 }

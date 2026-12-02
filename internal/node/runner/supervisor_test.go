@@ -121,6 +121,10 @@ func fakeCLI(mode string) int {
 			}
 			say(line{Type: "started", Session: "ses_fake"})
 
+			if mode == "linger" && !linger() {
+				return 7
+			}
+
 			if mode == "hog" {
 				hog()
 			}
@@ -155,6 +159,17 @@ func fakeCLI(mode string) int {
 	}
 
 	return 0
+}
+
+// linger starts a process that outlives the fake CLI in its shim's group and session, as a tool's daemon may, and
+// leaves its pid in linger.pid in the worktree.
+func linger() bool {
+	child := exec.Command("sleep", "60") //nolint:noctx // it must outlive the fake CLI
+	if child.Start() != nil {
+		return false
+	}
+
+	return os.WriteFile("linger.pid", []byte(strconv.Itoa(child.Process.Pid)), 0o600) == nil
 }
 
 // hog takes 2 GiB, a page at a time, as a test binary that leaks does; the kernel kills it at its slice's limit.
@@ -857,7 +872,7 @@ exec "` + realExe + `" "$@"
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
 	cancel()
-	require.ErrorIs(t, <-done, context.Canceled)
+	require.NoError(t, <-done, "a start that failed after its shim launched is handed to the reader (C8)")
 	require.NoFileExists(t, filepath.Join(dir, shim.LaunchingFile), "the canceled Start revokes the launch")
 	require.NoError(t, os.WriteFile(proceed, nil, 0o600))
 	require.Eventually(t, func() bool {

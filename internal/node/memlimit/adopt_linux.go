@@ -84,7 +84,7 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 	// Reuse that scope and run the same freeze, move and thaw sequence (issue #1348). Only this Dispatch's own scope
 	// is reused: another one in the slice, such as the scope of a worker that runs these tests, is never frozen or
 	// filled (PR #1404 review round 1).
-	if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
+	if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(got, dispatchID) {
 		dir = got
 	} else {
 		callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -99,7 +99,7 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 
 	// The scope's job moves the processes; wait for the shim to be in it.
 	for dir == "" {
-		if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
+		if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(got, dispatchID) {
 			dir = got
 
 			break
@@ -155,11 +155,6 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 			return dir, nil
 		}
 	}
-}
-
-// ownScope reports whether dir is the Dispatch's own scope in WorkerSlice.
-func ownScope(dir, dispatchID string) bool {
-	return inSlice(dir) && filepath.Base(dir) == ScopeName(dispatchID)
 }
 
 // startScope is the busctl call that makes a Dispatch's scope with these processes.
@@ -292,17 +287,26 @@ func StartHolder(dir string) (Holder, error) {
 
 // HeldScope is the scope a worker's holder is in, from its run directory; empty when it has none in the slice.
 func HeldScope(dir string) string {
+	scope, _ := Held(dir)
+
+	return scope
+}
+
+// Held is the scope a worker's holder is in and the holder's pid, from its run directory; empty and 0 when it has
+// none in the slice. A stop takes the holder for the one process that may be left in the scope of a worker that
+// ended (the joint design for issues #1546 and #1548, N3 (b)).
+func Held(dir string) (string, int) {
 	h, ok := readHolder(dir)
 	if !ok {
-		return ""
+		return "", 0
 	}
 
 	scope, err := cgroupOf(h.PID)
 	if err != nil || !inSlice(scope) {
-		return ""
+		return "", 0
 	}
 
-	return scope
+	return scope, h.PID
 }
 
 // StopHolder stops the worker's holder, if it still runs, and forgets it; its scope then goes with its last process.

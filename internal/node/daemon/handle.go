@@ -282,6 +282,7 @@ func (d *Daemon) start(h statedb.Dispatch) {
 		defer func() {
 			d.mu.Lock()
 			delete(d.starts, h.ID)
+			delete(d.released, h.ID)
 			d.mu.Unlock()
 			cancel()
 		}()
@@ -314,9 +315,14 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	}
 	err := d.runner.Start(ctx, h, d.worker(h.ID))
 	if ctx.Err() != nil && d.base.Err() == nil {
-		if err != nil {
+		switch {
+		case err != nil:
 			_ = d.worker(h.ID).Stopped(d.base) //nolint:contextcheck // report with the uncanceled daemon context
-		} else {
+		case d.wasReleased(h.ID):
+			// The control plane took the Dispatch back while it started: its worker is released, never stopped, so
+			// no stop retries the kill of its scope (N4; review round 1 of PR #1709).
+			d.runner.Release(h.ID)
+		default:
 			d.runner.Stop(h.ID)
 		}
 		return nil
@@ -334,13 +340,31 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 }
 
 func (d *Daemon) stop(id string) {
+	d.cancelStart(id, false)
+	d.runner.Stop(id)
+}
+
+// cancelStart cancels the start of id if it runs, and keeps any later one from starting. released says the control
+// plane took the Dispatch back: the start that returns then releases its worker rather than stop it.
+func (d *Daemon) cancelStart(id string, released bool) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+
 	d.stops[id] = true
 	if cancel := d.starts[id]; cancel != nil {
+		if released {
+			d.released[id] = true
+		}
 		cancel()
 	}
-	d.mu.Unlock()
-	d.runner.Stop(id)
+}
+
+// wasReleased says the start of id was canceled by a release.
+func (d *Daemon) wasReleased(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.released[id]
 }
 
 // beat acts on a lease renewal's answer: a stop requested, answers waiting.
@@ -431,7 +455,11 @@ func (w *Worker) finish(ctx context.Context, f nodeproto.Finished) error {
 }
 
 // Exited reports that the worker's process ended without a final report.
-func (w *Worker) Exited(ctx context.Context) error { return w.end(ctx, nodeproto.ReportExited, nil) }
+// The report says it was queued from a confirmed exit record, which is what the Runner reports from (review
+// round 1 of PR #1709), so a later hello's confirms_exits covers it and never an earlier release's.
+func (w *Worker) Exited(ctx context.Context) error {
+	return w.end(ctx, nodeproto.ReportExited, nodeproto.Exited{Confirmed: true})
+}
 
 // Stopped confirms a requested stop.
 func (w *Worker) Stopped(ctx context.Context) error { return w.end(ctx, nodeproto.ReportStopped, nil) }

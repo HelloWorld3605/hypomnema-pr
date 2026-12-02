@@ -1780,3 +1780,29 @@ func TestHelloLogsARebootWhenTheDispatchStepFails(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logged.String(), "event=nodeapi.node_rebooted"))
 	assert.Contains(t, logged.String(), "event=nodeapi.node_rebooted node_id="+p.node.ID)
 }
+
+// Scenario (issues #1546 and #1548, N2 of the joint design): a node of this release says it confirms its exits at
+// hello, and one of an earlier release says nothing. A control plane that does not read the field yet takes both
+// hellos as before, and an earlier node's hello reads as not confirming them, so its exited report during a stop
+// that could not be confirmed is refused, as before.
+func TestHelloFromNodesThatDoAndDoNotSayTheyConfirmExits(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	hello := func(extra map[string]any) map[string]any {
+		body := map[string]any{"instance_id": "inst_1", "daemon_version": "test", "worktree_root": "/srv/wt",
+			"runtimes": []any{}, "claims": []any{}, "held": []any{}, "lists_held": true}
+		maps.Copy(body, extra)
+
+		return body
+	}
+
+	assert.Equal(t, http.StatusOK, p.rawHello(hello(map[string]any{"confirms_exits": true})), "a node of this release")
+	assert.Equal(t, http.StatusOK, p.rawHello(hello(nil)), "a node of an earlier release")
+
+	raw, err := json.Marshal(hello(nil))
+	require.NoError(t, err)
+	var earlier nodeproto.HelloRequest
+	require.NoError(t, json.Unmarshal(raw, &earlier))
+	assert.False(t, earlier.ConfirmsExits)
+}
