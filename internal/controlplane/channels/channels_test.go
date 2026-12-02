@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1786,6 +1787,28 @@ func inGroup(id, sender, text string, mentions ...channels.Mention) channels.Mes
 
 // groups are the Channel main's groups as the owner sees them, as "chat
 // (name): on|off".
+// waitGroups waits for exactly these groups: a length alone can hold between two steps of a resync.
+func (w *world) waitGroups(t *testing.T, want ...string) {
+	t.Helper()
+
+	var got []string
+
+	if !assert.Eventually(t, func() bool {
+		got = w.groups()
+
+		return len(got) == len(want) && assert.ObjectsAreEqual(sorted(want), sorted(got))
+	}, eventual, tick) {
+		t.Fatalf("groups never became %v, last read %v", want, got)
+	}
+}
+
+func sorted(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+
+	return out
+}
+
 func (w *world) groups() []string {
 	w.t.Helper()
 
@@ -1833,8 +1856,7 @@ func TestTheBotAnswersInAGroupTheOwnerSwitchedOn(t *testing.T) {
 	w.lark.names[ownerID] = "Đạt [admin]" + string(rune(7)) + string(rune(10))
 	w.setUp(channelstore.ChannelOwner)
 
-	require.Eventually(t, func() bool { return len(w.groups()) == 1 }, eventual, tick)
-	assert.Equal(t, []string{team + " (Maps team): off"}, w.groups())
+	w.waitGroups(t, team+" (Maps team): off")
 
 	w.lark.say(inGroup("om_1", ownerID, "@_user_1 what is new?", mentionOfBot))
 	w.quiet(0, 0)
@@ -1971,15 +1993,13 @@ func TestAChannelsGroupsFollowLark(t *testing.T) {
 	require.Eventually(t, func() bool { return len(w.groups()) == 3 }, eventual, tick)
 
 	on.Left("oc_ops")
-	require.Eventually(t, func() bool { return len(w.groups()) == 2 }, eventual, tick)
-	assert.ElementsMatch(t, []string{team + " (Maps team): off", "oc_new (New): off"}, w.groups())
+	w.waitGroups(t, team+" (Maps team): off", "oc_new (New): off")
 
 	w.lark.say(channels.Message{
 		ID: "om_1", ChatID: "oc_unlisted", Text: "@_user_1 hi", IsText: true, Sender: ownerID, FromPerson: true,
 		SenderOrg: org, Org: org, Mentions: []channels.Mention{mentionOfBot},
 	})
-	require.Eventually(t, func() bool { return len(w.groups()) == 3 }, eventual, tick)
-	assert.Contains(t, w.groups(), "oc_unlisted (): off")
+	w.waitGroups(t, team+" (Maps team): off", "oc_new (New): off", "oc_unlisted (): off")
 	assert.Empty(t, w.larkChats(), "a group that is off is not answered")
 
 	w.lark.mu.Lock()
@@ -1989,8 +2009,7 @@ func TestAChannelsGroupsFollowLark(t *testing.T) {
 	w.clock.pass(time.Minute)
 	w.start()
 	w.run(main)
-	require.Eventually(t, func() bool { return len(w.groups()) == 1 }, eventual, tick)
-	assert.Equal(t, []string{team + " (Maps team, renamed): off"}, w.groups())
+	w.waitGroups(t, team+" (Maps team, renamed): off")
 
 	// The bot leaves a group it talked in and is added again: the group starts as one never seen, off, and its
 	// first question starts a new conversation.
@@ -2006,8 +2025,7 @@ func TestAChannelsGroupsFollowLark(t *testing.T) {
 	on.Left(team)
 	require.Eventually(t, func() bool { return len(w.groups()) == 0 }, eventual, tick)
 	on.Joined(channels.Group{ChatID: team, Name: "Maps team"})
-	require.Eventually(t, func() bool { return len(w.groups()) == 1 }, eventual, tick)
-	assert.Equal(t, []string{team + " (Maps team): off"}, w.groups())
+	w.waitGroups(t, team+" (Maps team): off")
 
 	_, err = w.svc.SetGroup(t.Context(), main, team, true)
 	require.NoError(t, err)

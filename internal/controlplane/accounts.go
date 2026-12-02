@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -39,7 +40,7 @@ func newSubscriptions(
 	return subscription.New(svc, secrets, clock, logger,
 		subscription.NewCodex(cfg.CodexIssuer, clock), subscription.NewAntigravity(cfg.Antigravity, clock),
 		subscription.NewClaude(cfg.Claude, clock), subscription.NewOpenCodeGo("", clock),
-		subscription.NewOpenRouter())
+		subscription.NewOpenRouter(), subscription.NewQoder(qoder.Endpoints{}, clock))
 }
 
 func (o *owner) accounts(ctx context.Context, args []string) error {

@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}
+
+data: {"id":"qoder-error-1796215560059","object":"chat.completion.chunk","created":1796215560,"model":"qmodel_latest","qoder_error":{"status":500,"message":"{\"code\":\"500\",\"message\":\"model backend error\"}"},"choices":[]}
+
+data: [DONE]
+

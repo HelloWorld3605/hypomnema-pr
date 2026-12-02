@@ -65,6 +65,8 @@ linters:
       default-signifies-exhaustive: true
     misspell:
       locale: US
+      # COSY is the name of Qoder's request signing and its Cosy-* headers (issue #1736), not "cozy".
+      ignore-rules: [cosy]
     lll:
       line-length: 120
       tab-width: 1

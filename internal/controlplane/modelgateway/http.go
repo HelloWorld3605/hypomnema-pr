@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/cloudcode"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/speech"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/websearch"
 	"github.com/kl3inIT/hypomnema/internal/shared/agentconfig"
@@ -54,6 +55,9 @@ type Config struct {
 	// OpenCodeFreeRelayURL is where OpenCode Free's Bun relay listens (issue #1706); empty: its loopback address.
 	// Tests name their own.
 	OpenCodeFreeRelayURL string
+	// Qoder are the origins Qoder is reached at (issue #1736); zero: its international deployment, qoder.sh. Tests
+	// name their own.
+	Qoder qoder.Endpoints
 	// Web searches the web and reads pages for /v1/search and /v1/web/fetch
 	// (issue #354); nil: those routes answer that there is none.
 	Web *websearch.Service
@@ -85,6 +89,8 @@ type Server struct {
 	// freeRelayURL is OpenCode Free's relay (issue #1706); freeRests, its models that rest.
 	freeRelayURL string
 	freeRests    *freeRests
+	// qoder calls Qoder (issue #1736), keeping its accounts' job tokens and model lists.
+	qoder *qoder.Client
 	// accountState is what is remembered of every built-in provider's accounts.
 	accountState *accountState
 	// web serves the web's search and pages; nil when the control plane gave none.
@@ -144,6 +150,10 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenCodeFreeRelayURL = openCodeFreeRelayURL
 	}
 
+	if cfg.Qoder == (qoder.Endpoints{}) {
+		cfg.Qoder = qoder.International
+	}
+
 	if cfg.AntigravityBaseURL == "" {
 		cfg.AntigravityBaseURL = cloudcode.DailyHost
 	}
@@ -160,6 +170,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		freeDecisionURL: strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
 		freeRelayURL:    strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
 		freeRests:       newFreeRests(),
+		qoder:           qoder.New(nil, cfg.Qoder, svc.clock.Now),
 		accountState:    newAccountState(),
 		web:             cfg.Web,
 		wholeChatClient: &http.Client{Transport: wholeChatTransport},

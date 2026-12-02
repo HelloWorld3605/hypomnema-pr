@@ -9,14 +9,15 @@ import (
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 // A Claude subscription token the control plane keeps (issue #150): the
 // owner pastes the token of `claude setup-token` once and it is a secret of
 // the vault, as OpenClaw's `models auth paste-token` keeps one. An OpenCode Go
-// key is kept the same way (issue #854), one account a key, and so is an
-// OpenRouter key (issue #1216). The model
+// key is kept the same way (issue #854), one account a key, and so are an
+// OpenRouter key (issue #1216) and a Qoder Personal Access Token (issue #1736). The model
 // gateway serves the account with it; it never leaves the control plane, and
 // a Claude Code worker gets only its Dispatch's gateway key (issue #381,
 // docs/decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md).
@@ -67,7 +68,7 @@ func (a accountTokens) Add(ctx context.Context, runtime, label, token string) (s
 	token = strings.TrimSpace(token)
 	if !tokenForm(token) {
 		return "", fmt.Errorf("%w: the token is one line without spaces, as `claude setup-token` "+
-			"prints it or OpenCode's Console or OpenRouter shows a key", orchestration.ErrInvalid)
+			"prints it or OpenCode's Console, OpenRouter or Qoder shows a key", orchestration.ErrInvalid)
 	}
 
 	added, err := addTokenAccount(ctx, a.svc, a.vault, runtime, label, token)
@@ -82,6 +83,13 @@ func (a accountTokens) Add(ctx context.Context, runtime, label, token string) (s
 func addTokenAccount(ctx context.Context, svc *orchestration.Service, v *vault.Service,
 	runtime, label, token string,
 ) (orchestration.Account, error) {
+	// A Qoder account is a Personal Access Token, which the gateway exchanges for a job token (issue #1736): a token
+	// of Qoder's OAuth login, which is left out, is refused here rather than at its first chat. The token is not said.
+	if runtime == orchestration.QoderRuntime && !qoder.IsPAT(token) {
+		return orchestration.Account{}, fmt.Errorf("%w: a Qoder account is a Personal Access Token, which starts "+
+			"with pt-; make one in Qoder's settings", orchestration.ErrInvalid)
+	}
+
 	a, err := svc.AddTokenAccount(ctx, runtime, label, func(id string) string {
 		return vault.Ref(accountSecretName(id))
 	})
