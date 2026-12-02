@@ -439,8 +439,9 @@ func (s *Service) elevenLabsModelsOf(ctx context.Context, k Key) ([]ModelInfo, e
 }
 
 // Models lists the models the owner may choose from, for Settings → Audio, of each provider that is on and has a
-// key, read with its first key that answers: ElevenLabs's speech models (issue #1283), Soniox's speech and
-// transcription models (issue #1285, row 1). A list that cannot be read is left out, and its reason returned.
+// key, read with its first key that answers: ElevenLabs's speech models (issue #1283) and its realtime models for a
+// meeting recorded live (issue #1732), Soniox's speech and transcription models (issue #1285, row 1). A list that
+// cannot be read is left out, and its reason returned.
 func (s *Service) Models(ctx context.Context) ([]ModelInfo, []Failure, error) {
 	set, err := s.settings(ctx)
 	if err != nil {
@@ -479,6 +480,9 @@ func (s *Service) Models(ctx context.Context) ([]ModelInfo, []Failure, error) {
 			}
 
 			out = append(out, models...)
+			if p == ProviderElevenLabs {
+				out = append(out, elevenLabsRealtimeInfo()...)
+			}
 
 			break
 		}

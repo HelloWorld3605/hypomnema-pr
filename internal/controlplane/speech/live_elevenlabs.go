@@ -42,6 +42,16 @@ const ElevenLabsRealtimeModel = "scribe_v2_realtime"
 // ElevenLabs's GET /v1/models lists the text-to-speech models, with no flag for transcription.
 func ElevenLabsRealtimeModels() []string { return []string{ElevenLabsRealtimeModel, "scribe_v3_live"} }
 
+// elevenLabsRealtimeInfo are the realtime models, for the owner's choice of the live kind.
+func elevenLabsRealtimeInfo() []ModelInfo {
+	out := make([]ModelInfo, 0, len(ElevenLabsRealtimeModels()))
+	for _, m := range ElevenLabsRealtimeModels() {
+		out = append(out, ModelInfo{ID: m, Name: m, Provider: ProviderElevenLabs, Kind: KindLive, Languages: []string{}})
+	}
+
+	return out
+}
+
 const (
 	// elevenLabsMaxKeyterms and elevenLabsMaxKeyterm bound the realtime keyterms (elevenlabs-python realtime/scribe.py:
 	// "maximum 50, each at most 20 characters").

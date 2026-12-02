@@ -286,7 +286,7 @@ func (s *Server) ListAudioModels(ctx context.Context, _ openapi.ListAudioModelsR
 	}
 	for _, m := range models {
 		out.Models = append(out.Models, openapi.AudioModelInfo{
-			Provider: openapi.AudioProvider(m.Provider), Kind: openapi.AudioKind(m.Kind), Id: m.ID, Name: m.Name,
+			Provider: openapi.AudioProvider(m.Provider), Kind: openapi.AudioModelKind(m.Kind), Id: m.ID, Name: m.Name,
 			Languages: m.Languages,
 		})
 	}
@@ -449,6 +449,11 @@ func (s *Server) audioProviders(ctx context.Context) (openapi.Audio, error) {
 				Provider: openapi.AudioProvider(p), On: on[p], Model: set.Model(p, kind),
 				Usage: openapi.AudioUsage{Today: audioTally(c.Today), Month: audioTally(c.Month)},
 			})
+
+			if kind == speech.KindSTT {
+				// A meeting recorded live asks them in this order too, with its realtime model (issue #1732).
+				list[len(list)-1].LiveModel = ptr(set.Model(p, speech.KindLive))
+			}
 		}
 
 		return list

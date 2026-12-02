@@ -17,6 +17,7 @@ type GatewayAudioProvider struct {
 	Voice       string
 	TtsModel    string
 	SttModel    string
+	LiveModel   string
 }
 
 type GatewayImageProvider struct {

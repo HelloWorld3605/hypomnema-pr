@@ -56,6 +56,14 @@ func (s *Service) AudioSettings(ctx context.Context) (speech.Settings, error) {
 
 			out.STTModels[r.Provider] = r.SttModel
 		}
+
+		if r.LiveModel != "" {
+			if out.LiveModels == nil {
+				out.LiveModels = map[string]string{}
+			}
+
+			out.LiveModels[r.Provider] = r.LiveModel
+		}
 	}
 
 	placed := func(position func(store.GatewayAudioProvider) sql.NullInt64) []string {
@@ -132,30 +140,40 @@ func (s *Service) SetAudioVoice(ctx context.Context, provider, voice string) err
 const MaxModel = 100
 
 // SetAudioModel keeps the model a provider is asked with for a kind, as the owner picked it from the provider's
-// list: its text-to-speech model (issue #1283, row 1; Soniox's too, issue #1285, row 1), or Soniox's transcription
-// model (issue #1285, row 1); empty: its default. ElevenLabs hears with Scribe alone.
+// list: its text-to-speech model (issue #1283, row 1; Soniox's too, issue #1285, row 1), Soniox's transcription
+// model (issue #1285, row 1), or ElevenLabs's realtime model for a meeting recorded live (issue #1732); empty: its
+// default. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting to stt-rt-v6 alone.
 func (s *Service) SetAudioModel(ctx context.Context, provider, kind, model string) error {
 	model = strings.TrimSpace(model)
 
 	switch {
 	case !slices.Contains(speech.Providers(), provider):
 		return fmt.Errorf("%w: no audio provider %q", ErrNotFound, provider)
-	case !slices.Contains(speech.Kinds(), kind):
-		return fmt.Errorf("%w: the kind is %s", ErrInvalid, strings.Join(speech.Kinds(), " or "))
+	case !slices.Contains(speech.ModelKinds(), kind):
+		return fmt.Errorf("%w: the kind is %s", ErrInvalid, strings.Join(speech.ModelKinds(), ", "))
 	case kind == speech.KindSTT && provider != speech.ProviderSoniox:
 		return fmt.Errorf("%w: %s hears with one model, %s", ErrInvalid, provider,
 			speech.Model(provider, speech.KindSTT))
+	case kind == speech.KindLive && provider != speech.ProviderElevenLabs:
+		return fmt.Errorf("%w: %s streams a meeting to one model, %s", ErrInvalid, provider,
+			speech.Model(provider, speech.KindLive))
 	case len(model) > MaxModel || strings.ContainsFunc(model, func(r rune) bool { return r <= ' ' }):
 		return fmt.Errorf("%w: a model is an id of at most %d characters, without spaces", ErrInvalid, MaxModel)
 	}
 
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		var err error
-		if kind == speech.KindSTT {
+
+		switch kind {
+		case speech.KindSTT:
 			err = q.SetGatewayAudioSTTModel(ctx, store.SetGatewayAudioSTTModelParams{
 				Provider: provider, Model: model, Now: now,
 			})
-		} else {
+		case speech.KindLive:
+			err = q.SetGatewayAudioLiveModel(ctx, store.SetGatewayAudioLiveModelParams{
+				Provider: provider, Model: model, Now: now,
+			})
+		default:
 			err = q.SetGatewayAudioModel(ctx, store.SetGatewayAudioModelParams{
 				Provider: provider, Model: model, Now: now,
 			})

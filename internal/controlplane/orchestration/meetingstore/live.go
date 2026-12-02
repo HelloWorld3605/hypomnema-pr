@@ -159,12 +159,24 @@ func (s *Store) AppendLine(ctx context.Context, id, track string, h HeardLine) (
 	return line, err
 }
 
-// Ended is what a live meeting's end keeps: its recording and who heard it.
+// Ended is what a live meeting's end keeps: its recording and who heard it, when no stream said who did (Heard).
 type Ended struct {
 	Size     int64
 	Duration time.Duration
 	Provider string
 	Model    string
+}
+
+// Heard keeps who hears a meeting being recorded: the provider and model a track's stream opened on (issue #1732).
+// The meeting shows it once ended; a meeting no longer recording keeps what it had.
+func (s *Store) Heard(ctx context.Context, id, provider, model string) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		if err := q.HeardLiveMeeting(ctx, store.HeardLiveMeetingParams{Provider: provider, Model: model, ID: id}); err != nil {
+			return fmt.Errorf("keeping who hears meeting %s: %w", id, err)
+		}
+
+		return nil
+	})
 }
 
 // EndLive ends a meeting being recorded: in one transaction it moves from recording to transcribed and its notes from

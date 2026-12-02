@@ -19,8 +19,9 @@ import (
 
 // A meeting recorded live from the browser (issue #820), as MemoryOS records one
 // (memoryos-core/.../meeting/MeetingService.java openTrack and end; docs/specs/meeting.md "Recording a track"): the
-// owner's microphone, and online a shared tab, each a track streamed to Soniox's realtime transcription
-// (speech.Live), its lines kept as they are final. Unlike MemoryOS the audio is kept (owner, 2026-11-18): each
+// owner's microphone, and online a shared tab, each a track streamed to the realtime transcription of the first
+// speech-to-text provider that answers, in the owner's order (speech.Live; issue #1732), its lines kept as they are
+// final, and who heard it kept on the meeting. Unlike MemoryOS the audio is kept (owner, 2026-11-18): each
 // track's PCM is written at its place on the meeting's clock, so a gap stays silent and audio sent again is written
 // over itself, and the tracks are mixed into one WAV when the meeting ends (wav.go).
 
@@ -221,6 +222,13 @@ func (s *Service) openTrack(ctx context.Context, t *Track, m meetingstore.Meetin
 	return s.cfg.Speech.Live(ctx, speech.LiveRequest{
 		Language: m.Language, Speakers: diarize, Terms: words, Offset: offset, After: after,
 	}, speech.LiveListener{
+		Opened: func(provider, model string) {
+			// The meeting says which provider heard it (issue #1732): the one its tracks last streamed to.
+			if err := s.cfg.Store.Heard(kept, id, provider, model); err != nil {
+				s.cfg.Logger.WarnContext(kept, "keeping who hears a meeting", slog.String("event", "meetings.heard_failed"),
+					slog.String("meeting_id", id), slog.String("error", err.Error()))
+			}
+		},
 		Preview: l.Preview,
 		Segment: func(seg speech.Segment) {
 			line, err := s.cfg.Store.AppendLine(kept, id, track, meetingstore.HeardLine{
@@ -353,13 +361,14 @@ func (t *Track) end(ctx context.Context) bool {
 
 	t.svc.forget(t)
 
-	// The audio heard is counted as each track closes (MemoryOS's usage when a stream closes), as an upload's is; a
-	// track that never opened heard none.
+	// The audio heard is counted as each track closes (MemoryOS's usage when a stream closes), as an upload's is, on
+	// each provider that heard some of it (issue #1732); a track that never opened heard none.
 	if live != nil {
-		t.svc.record(ctx, modelgateway.AudioCall{
-			Kind: speech.KindSTT, Provider: live.Provider(), Model: live.Model(), Audio: live.Sent(),
-			Duration: time.Since(t.opened),
-		})
+		for _, u := range live.Usage() {
+			t.svc.record(ctx, modelgateway.AudioCall{
+				Kind: speech.KindSTT, Provider: u.Provider, Model: u.Model, Audio: u.Audio, Duration: time.Since(t.opened),
+			})
+		}
 	}
 
 	close(t.done)
@@ -452,6 +461,7 @@ func (s *Service) end(ctx context.Context, id string, tracks []*Track) (bool, er
 		return false, fmt.Errorf("keeping the recording: %w", err)
 	}
 
+	// Who heard it is what its tracks' streams said (Track's Opened); Soniox, as before issue #1732, when none opened.
 	ended, err := s.cfg.Store.EndLive(ctx, id, meetingstore.Ended{
 		Size: size, Duration: duration, Provider: speech.ProviderSoniox, Model: speech.SonioxRealtimeModel,
 	})
