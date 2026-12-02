@@ -7686,9 +7686,11 @@ Node (`internal/node`):
     stops one; an adopted worker's holder's scope is read before the end stops the holder); the report does not wait
     for it (the owner's decision, 2026-12-02). A start that fails after its shim launched, by its own error or a stop
     the control plane asked, kills the verified scope before it stops the shim, as runc destroys what a failed start
-    made; one a release or the daemon's shutdown canceled kills none, not even once its revoked launch confirms its
-    end (the daemon gives the cause with the cancel). A stop that kills the scope proves it empty with the scope it
-    found before the kill, as the kill takes an adopted worker's holder with it.
+    made; one a release or the daemon's shutdown canceled, at any point before a kill, kills none, not even once its
+    revoked launch confirms its end (the daemon gives the cause with the cancel, and the worker keeps its start's
+    context to read it at each kill). A stop that kills the scope proves it empty with the scope it found before the
+    kill, as the kill takes an adopted worker's holder with it, and once confirmed it rewrites the record as
+    `scope-emptied` if that scope is empty by then.
     Each kill first writes the run directory's `stopped.json` saying the scope was killed (the proof's kind and the
     boot id, through a temporary file and a rename; a kill whose record cannot be written is not made), reads the
     scope's kills for memory, kills, waits up to 2 s for the scope's subtree to read `populated 0` or for the scope

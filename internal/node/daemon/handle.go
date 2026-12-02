@@ -277,6 +277,8 @@ var (
 	ErrStopAsked = errors.New("the control plane asked the Dispatch to stop")
 	// ErrReleased cancels a start whose Dispatch the control plane took back.
 	ErrReleased = errors.New("the control plane took the Dispatch back")
+	// ErrStartReturned cancels a start that returned: it spares and stops nothing, as no one canceled it.
+	ErrStartReturned = errors.New("the start returned")
 )
 
 func (d *Daemon) start(h statedb.Dispatch) {
@@ -295,7 +297,7 @@ func (d *Daemon) start(h statedb.Dispatch) {
 			delete(d.starts, h.ID)
 			delete(d.released, h.ID)
 			d.mu.Unlock()
-			cancel(nil)
+			cancel(ErrStartReturned)
 		}()
 		if err := d.startAccepted(ctx, h); err != nil && ctx.Err() == nil {
 			d.logger.WarnContext(ctx, "could not queue a low-disk report",

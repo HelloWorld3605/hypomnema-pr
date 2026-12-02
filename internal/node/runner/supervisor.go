@@ -19,6 +19,7 @@ package runner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -230,9 +231,10 @@ type Worker struct {
 	started          bool
 	startFailure     string
 	stoppedUnstarted bool
-	// spareScope says a release or the daemon's shutdown canceled the worker's start: no scope is killed for it, not
-	// even once its revoked launch confirms its end (issue #1705, I2; review round 1 of PR #1731).
-	spareScope bool
+	// startCause is the cancel cause of the context the worker's start ran with, nil while it is not canceled (nil
+	// for an adopted worker): read whenever it is asked, it says whether a release or the daemon's shutdown canceled
+	// the start (spared).
+	startCause func() error
 
 	mu       sync.Mutex
 	pid      int
@@ -509,6 +511,13 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	started = true
 
 	w := &Worker{id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o}
+	w.startCause = func() error {
+		if ctx.Err() == nil {
+			return nil
+		}
+
+		return context.Cause(ctx)
+	}
 
 	err = waitSocket(ctx, socketDir)
 	if err == nil {
@@ -534,11 +543,11 @@ func (s *Supervisor) startFailed(ctx context.Context, w *Worker, err error) {
 	w.confirming = true
 
 	stop := s.proof(w.dir, w.adopted)
-	if !rollsBack(ctx) {
-		w.spareScope = true
-	} else if dir := s.rollBack(ctx, w); dir != "" {
+	dir := ""
+	if rollsBack(ctx) {
 		// The stop proves the scope empty with the scope the rollback killed, found before the kill.
-		stop.Dir = dir
+		dir = s.rollBack(ctx, w)
+		stop.Dir = cmp.Or(dir, stop.Dir)
 	}
 
 	if stopErr := shim.StopWith(ctx, w.socketDir, w.startFailure, stop); stopErr != nil {
@@ -546,6 +555,22 @@ func (s *Supervisor) startFailed(ctx context.Context, w *Worker, err error) {
 			slog.String("event", "node.start_stop_failed"), slog.String("dispatch_id", w.id),
 			slog.String("error", stopErr.Error()))
 	}
+
+	s.keepProof(ctx, w, dir)
+}
+
+// spared says a release or the daemon's shutdown canceled the worker's start, at whatever point before it is asked:
+// no scope is killed for such a worker, not even once its revoked launch confirms its end (issue #1705, I2; review
+// rounds 1 and 2 of PR #1731). A start canceled by a stop the control plane asked, or that simply returned
+// (daemon.ErrStartReturned), spares nothing.
+func (w *Worker) spared() bool {
+	if w.startCause == nil {
+		return false
+	}
+
+	cause := w.startCause()
+
+	return cause != nil && !errors.Is(cause, daemon.ErrStopAsked) && !errors.Is(cause, daemon.ErrStartReturned)
 }
 
 // rollsBack says a start that failed after its shim launched may kill what it launched in the Dispatch's scope: it
@@ -728,8 +753,32 @@ func (s *Supervisor) confirmStop(w *Worker) {
 		// holder with it, after which no holder names the scope (review round 1 of PR #1731).
 		if dir := s.killScope(ctx, w); dir != "" {
 			w.Report(ctx, shim.StopWith(ctx, w.socketDir, reason, shim.Scope{On: true, Dir: dir}))
+			s.keepProof(ctx, w, dir)
 		}
 	}()
+}
+
+// keepProof rewrites the stop record as scope-emptied once a stop that followed a kill of the verified scope dir is
+// confirmed and finds that scope empty or gone: the scope may empty only after the kill's own wait, while the stop
+// waits for its proof, and no holder names an adopted worker's scope any more (review round 2 of PR #1731).
+func (s *Supervisor) keepProof(ctx context.Context, w *Worker, dir string) {
+	if dir == "" {
+		return
+	}
+
+	if exit, done, _ := shim.ReadExit(w.dir); !done || exit.Unconfirmed {
+		return
+	}
+
+	if empty, err := memlimit.ScopeEmpty(dir, 0); err != nil || !empty {
+		return
+	}
+
+	if err := writeStopRecord(w.dir, proofScopeEmptied); err != nil {
+		s.Logger.WarnContext(ctx, "a confirmed stop found its scope empty, but its proof could not be kept",
+			slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
+	}
 }
 
 // killScope kills every process left in the worker's verified scope (verifiedScope) and returns that scope; empty
@@ -1338,7 +1387,7 @@ func (s *Supervisor) heldScope(w *Worker) string {
 // its stop, client/lib/proclib/wrangler.go:83-84 at e69216abad09). held is an adopted worker's scope, read before its
 // holder was stopped. A worker released before its end was read kills nothing: a release is no proof.
 func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) {
-	if !s.scopeOps().on() || ctx.Err() != nil || w.spareScope {
+	if !s.scopeOps().on() || ctx.Err() != nil || w.spared() {
 		return
 	}
 
@@ -1367,7 +1416,7 @@ func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) 
 			return
 		}
 
-		s.emptyScope(lookup, w, dir, "an ended worker", func() bool { return ctx.Err() == nil })
+		s.emptyScope(lookup, w, dir, "an ended worker", func() bool { return ctx.Err() == nil && !w.spared() })
 	})
 }
 
