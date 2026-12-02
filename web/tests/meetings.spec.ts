@@ -285,7 +285,9 @@ function silence() {
   return Buffer.concat([head, data])
 }
 
-async function fakeServer(page: Page) {
+// more.stopWith makes each track's socket end at its first audio with that error, as the server ends a track whose
+// provider cannot hear it.
+async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
   const w = world()
   const calls: string[] = []
   // The lines of the meetings recorded live (issue #820), as the fake track sockets keep them.
@@ -544,6 +546,12 @@ async function fakeServer(page: Page) {
       }
       if (heard) return
       heard = true
+      if (more.stopWith) {
+        ws.send(JSON.stringify({ type: "error", code: more.stopWith }))
+        void ws.close()
+
+        return
+      }
       const m = w.meetings.find((x) => x.id === id)!
       const kept = live.get(id) ?? []
       const said =
@@ -747,6 +755,34 @@ test("the owner reads a meeting's notes and marks an action done", async ({ page
   await page.goto("/meetings/mtg_lost")
   await expect(page.getByTestId("meeting-progress")).toContainText("Settings → Gateway → Audio")
   await shot(page, "meeting-failed")
+})
+
+// Scenario: a meeting recorded live online was heard by ElevenLabs, first in the speech-to-text order (issue #1732):
+// its page says so under the transcript and beside where it came from, on the light theme as on the dark.
+test("a meeting recorded live says which provider heard it", async ({ page }) => {
+  const { world } = await fakeServer(page)
+  Object.assign(
+    world.meetings.find((m) => m.id === "mtg_weekly")!,
+    {
+      source: "live",
+      kind: "online",
+      provider: "elevenlabs",
+      model: "scribe_v2_realtime",
+    },
+  )
+  await page.goto("/meetings/mtg_weekly")
+  await page.getByRole("tab", { name: "Transcript" }).click()
+
+  await expect(page.getByText(/heard by ElevenLabs/)).toBeVisible()
+  await page.getByText(/heard by ElevenLabs/).scrollIntoViewIfNeeded()
+  await shot(page, "meeting-heard-by")
+
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await page.getByRole("tab", { name: "Transcript" }).click()
+  await page.getByText(/heard by ElevenLabs/).scrollIntoViewIfNeeded()
+  await shot(page, "meeting-heard-by-light")
 })
 
 // Scenario: on the transcript, each voice shows its share of the talk and the name Speaker 3 gave itself. The owner
@@ -1015,6 +1051,33 @@ test.describe("recording a meeting live", () => {
     )
     expect(await fits(page)).toBe(true)
     await shot(page, "meetings-recorded")
+  })
+
+  // Scenario: no speech-to-text provider can hear the meeting live (issue #1732: Soniox and ElevenLabs are both
+  // asked): the server ends the track with unavailable, and the meeting's page says the recording stopped and where to
+  // add a key of either, on the light theme as on the dark.
+  test("a recording stops when no provider can hear it live", async ({ page }) => {
+    await fakeServer(page, { stopWith: "unavailable" })
+    await page.goto("/meetings")
+
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    await dialog.getByRole("radio", { name: /In person/ }).check()
+    await dialog.getByRole("button", { name: "Start recording" }).click()
+
+    const left = page.getByTestId("not-recording")
+    await expect(left).toContainText(/No speech-to-text provider can hear it live/)
+    await expect(left).toContainText(
+      "Add a Soniox or ElevenLabs key on Settings → Gateway → Audio.",
+    )
+    expect(await fits(page)).toBe(true)
+    await shot(page, "meetings-recording-unavailable")
+
+    await page.evaluate(`localStorage.setItem("theme", "light")`)
+    await page.evaluate(`document.documentElement.classList.remove("dark")`)
+    await expect(page.locator("html")).not.toHaveClass(/dark/)
+    await expect(left).toContainText(/No speech-to-text provider can hear it live/)
+    await shot(page, "meetings-recording-unavailable-light")
   })
 
   // Scenario: the owner pauses a meeting for a private moment (issue #1153): the bar says Paused with a still dot, the

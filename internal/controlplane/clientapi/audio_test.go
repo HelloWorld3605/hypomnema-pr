@@ -138,6 +138,9 @@ func TestTheOwnerSeesAndChangesTheAudioProviders(t *testing.T) {
 	assert.Equal(t, openapi.AudioProvider("soniox"), listed.JSON200.Stt[0].Provider)
 	assert.Equal(t, "stt-async-v6", listed.JSON200.Stt[0].Model, "Soniox's newest (issue #1285, row 1)")
 	assert.Equal(t, "eleven_v4", listed.JSON200.Tts[1].Model, "ElevenLabs's default speech model")
+	require.NotNil(t, listed.JSON200.Stt[0].LiveModel)
+	assert.Equal(t, "stt-rt-v6", *listed.JSON200.Stt[0].LiveModel, "a meeting streams to Soniox's realtime model")
+	assert.Nil(t, listed.JSON200.Tts[0].LiveModel, "speech to text only")
 
 	key := " sx-key \n"
 
@@ -205,7 +208,7 @@ func TestTheOwnerSeesAndChangesTheAudioProviders(t *testing.T) {
 	require.Equal(t, http.StatusOK, defaulted.StatusCode(), string(defaulted.Body))
 	assert.Equal(t, "eleven_v4", defaulted.JSON200.Tts[0].Model)
 
-	stt := openapi.AudioKind("stt")
+	stt := openapi.ModelKindSTT
 	soniox, err := owner.SetAudioModelWithResponse(ctx, "soniox",
 		openapi.AudioModelChoice{Model: "stt-async-v7", Kind: &stt})
 	require.NoError(t, err)
@@ -216,6 +219,20 @@ func TestTheOwnerSeesAndChangesTheAudioProviders(t *testing.T) {
 	scribe, err := owner.SetAudioModelWithResponse(ctx, "elevenlabs", openapi.AudioModelChoice{Model: "x", Kind: &stt})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, scribe.StatusCode())
+
+	// ElevenLabs's realtime model, for a meeting recorded live (issue #1732); Soniox streams to stt-rt-v6 alone.
+	live := openapi.ModelKindLive
+	realtime, err := owner.SetAudioModelWithResponse(ctx, "elevenlabs",
+		openapi.AudioModelChoice{Model: "scribe_v3_live", Kind: &live})
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, realtime.StatusCode(), string(realtime.Body))
+	require.NotNil(t, realtime.JSON200.Stt[1].LiveModel)
+	assert.Equal(t, "scribe_v3_live", *realtime.JSON200.Stt[1].LiveModel)
+	assert.Equal(t, "scribe_v2", realtime.JSON200.Stt[1].Model, "its transcription model keeps its own")
+
+	sonioxLive, err := owner.SetAudioModelWithResponse(ctx, "soniox", openapi.AudioModelChoice{Model: "x", Kind: &live})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, sonioxLive.StatusCode())
 
 	voices, err := pi.ListAudioVoicesWithResponse(ctx)
 	require.NoError(t, err)

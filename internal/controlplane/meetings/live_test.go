@@ -3,6 +3,7 @@ package meetings_test
 import (
 	"context"
 	"encoding/binary"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -678,4 +679,72 @@ func TestEndingKeepsOneBoundForTheLastWords(t *testing.T) {
 	assert.Equal(t, meetingstore.Transcribed, ended.State)
 	assert.GreaterOrEqual(t, took, bound, "the end waits for the last words")
 	assert.Less(t, took, bound*3/2, "the end waits for the last words once")
+}
+
+// Scenario: ElevenLabs is first in the speech-to-text order (issue #1732). The microphone of a meeting held online
+// streams to its realtime API: its line is kept without a speaker and shown as You; the meeting ended says
+// ElevenLabs heard it, and the track's audio is counted on ElevenLabs's realtime model.
+func TestALiveMeetingHeardByElevenLabsSaysSo(t *testing.T) {
+	t.Parallel()
+
+	elevenLabs := &speechtest.ElevenLabsRealtime{
+		Answer: func(_ int, _ url.Values, received int) ([]string, bool) {
+			if received == speech.LiveBytesPerSecond/2 {
+				return speechtest.Messages(speechtest.Committed(speechtest.Word{Text: "Hello.", Start: 0, End: 0.4})),
+					false
+			}
+
+			return nil, false
+		},
+	}
+	w := newWorld(t)
+	w.speech = speech.New(speech.Config{
+		Keys: func(context.Context) ([]speech.Key, error) {
+			return []speech.Key{
+				{Provider: speech.ProviderSoniox, Name: "speech-soniox", Value: "sk"},
+				{Provider: speech.ProviderElevenLabs, Name: "speech-elevenlabs", Value: "xi"},
+			}, nil
+		},
+		Settings: func(context.Context) (speech.Settings, error) {
+			return speech.Settings{STT: []string{speech.ProviderElevenLabs, speech.ProviderSoniox}}, nil
+		},
+		SonioxRealtimeURL: (&speechtest.Realtime{}).Serve(t), ElevenLabsRealtimeURL: elevenLabs.Serve(t),
+		LiveBackoff: []time.Duration{10 * time.Millisecond},
+	})
+	w.svc = w.service(t)
+	ctx := t.Context()
+
+	m, err := w.svc.StartLive(ctx, meetings.LiveStart{Kind: meetingstore.Online})
+	require.NoError(t, err)
+
+	mic := &told{}
+	track, err := w.svc.OpenTrack(ctx, m.ID, meetingstore.TrackMic, 0, mic.listener())
+	require.NoError(t, err)
+
+	require.NoError(t, track.Append(pcm(500*time.Millisecond, 1000)))
+	require.Eventually(t, func() bool { return mic.count() == 1 }, 5*time.Second, 10*time.Millisecond)
+
+	recording, err := w.svc.Get(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, speech.ProviderElevenLabs, recording.Meeting.Provider, "while it records too")
+
+	ended, err := w.svc.End(ctx, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, speech.ProviderElevenLabs, ended.Provider)
+	assert.Equal(t, speech.ElevenLabsRealtimeModel, ended.Model)
+
+	d, err := w.svc.Get(ctx, m.ID)
+	require.NoError(t, err)
+	require.Len(t, d.Lines, 1)
+	assert.Equal(t, "Hello.", d.Lines[0].Text)
+	require.Len(t, d.Meeting.Speakers, 1)
+	assert.Equal(t, meetingstore.You, d.Meeting.Speakers[0].Shown(), "online, the microphone is the owner")
+
+	w.usage.mu.Lock()
+	defer w.usage.mu.Unlock()
+
+	require.Len(t, w.usage.calls, 1)
+	assert.Equal(t, speech.ProviderElevenLabs, w.usage.calls[0].Provider)
+	assert.Equal(t, speech.ElevenLabsRealtimeModel, w.usage.calls[0].Model)
+	assert.Equal(t, 500*time.Millisecond, w.usage.calls[0].Audio)
 }

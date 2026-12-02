@@ -468,3 +468,38 @@ func TestTheOwnerChoosesSonioxsModelsAndTheTallyKeepsAcrossAnUpgrade(t *testing.
 	assert.Equal(t, 2, counts[speech.ProviderSoniox][speech.KindSTT].Month.Answered)
 	assert.Zero(t, counts[speech.ProviderSoniox][speech.KindTTS].Month.Answered)
 }
+
+// ElevenLabs's realtime model, for a meeting recorded live, is the owner's to choose (issue #1732), scribe_v2_realtime
+// by default and kept apart from its other models; Soniox streams a meeting to stt-rt-v6 alone. A meeting's audio
+// heard by either counts as speech to text.
+func TestTheOwnerChoosesElevenLabssRealtimeModel(t *testing.T) {
+	t.Parallel()
+
+	g := audioGateway(t, &fakeSoniox{})
+	ctx := t.Context()
+
+	set, err := g.svc.AudioSettings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "scribe_v2_realtime", set.Model(speech.ProviderElevenLabs, speech.KindLive))
+	assert.Equal(t, "stt-rt-v6", set.Model(speech.ProviderSoniox, speech.KindLive))
+
+	require.NoError(t, g.svc.SetAudioModel(ctx, "elevenlabs", "live", "scribe_v3_live"))
+	require.ErrorIs(t, g.svc.SetAudioModel(ctx, "soniox", "live", "stt-rt-v7"), modelgateway.ErrInvalid)
+	require.ErrorIs(t, g.svc.SetAudioOrder(ctx, "live", speech.Providers()), modelgateway.ErrInvalid,
+		"a meeting asks the providers in the speech-to-text order")
+
+	set, err = g.svc.AudioSettings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "scribe_v3_live", set.Model(speech.ProviderElevenLabs, speech.KindLive))
+	assert.Equal(t, "scribe_v2", set.Model(speech.ProviderElevenLabs, speech.KindSTT), "its other models stay")
+	assert.Equal(t, "stt-rt-v6", set.Model(speech.ProviderSoniox, speech.KindLive))
+
+	require.NoError(t, g.svc.SetAudioModel(ctx, "elevenlabs", "live", ""))
+
+	set, err = g.svc.AudioSettings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "scribe_v2_realtime", set.Model(speech.ProviderElevenLabs, speech.KindLive), "empty: the default")
+
+	assert.Equal(t, speech.KindSTT, speech.KindOf(speech.ProviderElevenLabs, "scribe_v3_live"))
+	assert.Equal(t, speech.KindSTT, speech.KindOf(speech.ProviderSoniox, speech.SonioxRealtimeModel))
+}

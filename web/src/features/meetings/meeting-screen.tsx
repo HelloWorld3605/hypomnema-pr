@@ -622,7 +622,7 @@ const failureText: Record<string, string> = {
   ended: "The meeting was ended.",
   too_long: "A track records at most five hours.",
   unavailable:
-    "No speech-to-text provider can hear it live. Add a Soniox key on Settings → Gateway → Audio.",
+    "No speech-to-text provider can hear it live. Add a Soniox or ElevenLabs key on Settings → Gateway → Audio.",
   provider_failed: "The speech-to-text provider stopped answering.",
   connection: "The connection to the server was lost.",
 }

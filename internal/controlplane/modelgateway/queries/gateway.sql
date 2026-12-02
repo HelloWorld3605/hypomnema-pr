@@ -377,6 +377,11 @@ ON CONFLICT (provider) DO UPDATE SET tts_model = excluded.tts_model, updated_at 
 INSERT INTO gateway_audio_providers (provider, stt_model, updated_at) VALUES (@provider, @model, @now)
 ON CONFLICT (provider) DO UPDATE SET stt_model = excluded.stt_model, updated_at = excluded.updated_at;
 
+-- The realtime model a provider streams a meeting recorded live to (issue #1732); empty: its default.
+-- name: SetGatewayAudioLiveModel :exec
+INSERT INTO gateway_audio_providers (provider, live_model, updated_at) VALUES (@provider, @model, @now)
+ON CONFLICT (provider) DO UPDATE SET live_model = excluded.live_model, updated_at = excluded.updated_at;
+
 -- name: SetGatewayAudioSTTPosition :exec
 INSERT INTO gateway_audio_providers (provider, stt_position, updated_at) VALUES (@provider, @position, @now)
 ON CONFLICT (provider) DO UPDATE SET stt_position = excluded.stt_position, updated_at = excluded.updated_at;
