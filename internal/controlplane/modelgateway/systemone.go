@@ -355,7 +355,7 @@ func (s *Server) decide(
 			break
 		}
 
-		code, moves := decisionMovesOn(try)
+		code, moves := decisionMovesOn(ctx, try)
 		if !moves || i == len(names)-1 {
 			break
 		}
@@ -404,10 +404,16 @@ func isCooling(err error) bool {
 // decisionMovesOn says why a decision model failed and whether the next one is asked: it is limited, its accounts
 // rest or are missing, it is out of capacity or its transport failed, as a chat target moves on (codeMovesOn); not a
 // refusal of the request itself, which the next would refuse the same.
-func decisionMovesOn(try *decisionTry) (CoolingCode, bool) {
+//
+// Only the caller's own context ends the order (review round 4 of PR #1713): a deadline or a cancel the upstream's
+// call meets while the caller still waits, such as the gateway's wait for response headers, is that model's failure
+// and the next model is asked, as the chat route stops its fallbacks only when ctx.Err() is set (chat.go).
+func decisionMovesOn(ctx context.Context, try *decisionTry) (CoolingCode, bool) {
 	var cooling *CoolingError
 
 	switch {
+	case try.err != nil && ctx.Err() != nil:
+		return "", false
 	case try.err == nil && try.resp.StatusCode != http.StatusOK && safetyRefusal(peekBody(try.resp)):
 		// A refusal for the provider's safety policy is the request's, on any status: it moves nowhere (issue #1413).
 		return CoolingUnknown, false
@@ -425,8 +431,6 @@ func decisionMovesOn(try *decisionTry) (CoolingCode, bool) {
 		return cooling.Code, true
 	case errors.Is(try.err, ErrNoAccount):
 		return "", true
-	case errors.Is(try.err, context.Canceled), errors.Is(try.err, context.DeadlineExceeded):
-		return "", false
 	default:
 		return CoolingOverloaded, true
 	}
@@ -569,7 +573,12 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, error) {
 	now := s.svc.clock.Now()
 	if rest := s.freeRests.of(target.upstream, now); !rest.Until.IsZero() {
-		return nil, &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
+		// The model rests, not an account, there being none: said as a resting model is, with why and until when
+		// (decisionModelResting; review round 4 of PR #1713), which moves the order on as the rest's code does.
+		resting := openAIError(http.StatusTooManyRequests, "rate_limit_error", "model_resting",
+			fmt.Sprintf("model %s rests after %s refused it", target.upstream, target.p.name), rest.Until.Sub(now))
+
+		return withCoolingCode(resting, rest.Code), nil
 	}
 
 	body, err := withModel(raw, target.upstream, nil)

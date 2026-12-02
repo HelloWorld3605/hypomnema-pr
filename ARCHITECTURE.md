@@ -4582,7 +4582,9 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
   `Authorization: Bearer public`, the same User-Agent and no OpenCode client header, with no account and not through
   #1706's Bun relay or its CLI contract, which only its chat needs (the design's live check answered 200 so). A
   refusal of the free tier (a 429 `FreeUsageLimitError`, a 403 `FreeTierError`) rests that model as #1706's free chat
-  models rest, there being no account, and the order passes it over while it rests. A request without a model asks
+  models rest, there being no account, and the order passes it over while it rests; a caller that names it
+  meanwhile is answered 429 `model_resting` with its `Retry-After`. Only the caller's own context ends the order:
+  a deadline the upstream's call meets, such as the gateway's two-minute wait for its headers, moves on. A request without a model asks
   `opencode-free/jev-1.13-free`, then `openrouter/perplexity/pplx-decider-v1.3:free`, then
   `openrouter/typesafe/jev-1.13` (paid), the next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
   endpoint for it (404), or its call fails, a 200 that breaks off or is no System One answer included: a 200 is read
