@@ -282,7 +282,7 @@ func (l *Live) commit(text string, words []elevenLabsLiveWord) {
 		end := l.base + seconds(w.End)
 
 		// A replay hears again the end of what was given: none of it is given twice.
-		if l.replayed(start, end) {
+		if l.replayed(w.Text, start, end) {
 			space = false
 
 			continue
@@ -296,8 +296,7 @@ func (l *Live) commit(text string, words []elevenLabsLiveWord) {
 
 		space = false
 
-		l.current.text.WriteString(w.Text)
-		l.current.end = max(l.current.end, end)
+		l.current.add(w.Text, start, end)
 	}
 
 	l.flush()

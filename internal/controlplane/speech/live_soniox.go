@@ -158,7 +158,7 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 		end := l.base + time.Duration(t.EndMs)*time.Millisecond
 
 		// A replay hears again the end of what was given: none of it is given twice.
-		if l.replayed(start, end) {
+		if l.replayed(t.Text, start, end) {
 			continue
 		}
 
@@ -170,8 +170,7 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 			l.current = &segmentBuilder{speaker: speaker, start: start, end: start}
 		}
 
-		l.current.text.WriteString(t.Text)
-		l.current.end = max(l.current.end, end)
+		l.current.add(t.Text, start, end)
 	}
 
 	speaker := pendingSpeaker

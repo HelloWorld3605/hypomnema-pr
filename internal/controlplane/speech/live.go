@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/coder/websocket"
 )
@@ -142,8 +143,10 @@ type Live struct {
 	lastSend time.Time
 	current  *segmentBuilder
 	lastEnd  time.Duration
-	// lastBy is the provider that heard the last segment given; empty for none, or one kept before the stream.
+	// lastBy is the provider that heard the last segment given, lastWords its words; empty for none, or one kept
+	// before the stream.
 	lastBy       string
+	lastWords    []heardWord
 	finishing    bool
 	ended        bool
 	reconnecting bool
@@ -177,6 +180,21 @@ type segmentBuilder struct {
 	speaker    string
 	start, end time.Duration
 	text       strings.Builder
+	// words are its words with their times, to tell another provider's replay of them.
+	words []heardWord
+}
+
+// heardWord is a word of a segment, as the provider gave it.
+type heardWord struct {
+	text       string
+	start, end time.Duration
+}
+
+// add puts a word at the end of the segment.
+func (b *segmentBuilder) add(text string, start, end time.Duration) {
+	b.text.WriteString(text)
+	b.end = max(b.end, end)
+	b.words = append(b.words, heardWord{text: text, start: start, end: end})
 }
 
 // opened is a stream a provider's key gave.
@@ -726,15 +744,40 @@ func (l *Live) retain(f liveFrame) {
 	}
 }
 
-// replayed says whether a final word was given already: it ends at or before the last segment given, or, heard by
-// another provider than that segment's, starts before its end, as two providers time the same words a little apart.
-// The caller holds l.mu.
-func (l *Live) replayed(start, end time.Duration) bool {
+// replayed says whether a final word was given already: it ends at or before the last segment given; or, heard by
+// another provider than that segment's, which times the same words a little apart, it reaches back into that
+// segment's end (starts at or before it) and is one of its words there, by its letters and digits (case and
+// punctuation aside). A new word timed into the old end is kept (the review of #1733, rounds 1 and 2; no reference
+// replays audio into another provider, so the rule is this one). The caller holds l.mu.
+func (l *Live) replayed(text string, start, end time.Duration) bool {
 	if end <= l.lastEnd {
 		return true
 	}
 
-	return l.lastBy != "" && l.lastBy != l.provider && start < l.lastEnd
+	if l.lastBy == "" || l.lastBy == l.provider || start > l.lastEnd {
+		return false
+	}
+
+	said := wordKey(text)
+
+	for _, w := range l.lastWords {
+		if w.end >= start && (said == "" || wordKey(w.text) == said) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// wordKey is a word's letters and digits, in lower case.
+func wordKey(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+
+		return -1
+	}, text)
 }
 
 // flush gives the segment being built, if any. The caller holds l.mu.
@@ -752,7 +795,7 @@ func (l *Live) flush() {
 	}
 
 	l.lastEnd = max(l.lastEnd, seg.end)
-	l.lastBy = l.provider
+	l.lastBy, l.lastWords = l.provider, seg.words
 	out := Segment{Start: seg.start, End: seg.end, Text: text, Speaker: seg.speaker}
 
 	l.emit(func() {
