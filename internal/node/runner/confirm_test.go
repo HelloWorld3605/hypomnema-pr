@@ -36,6 +36,13 @@ type fakeScopes struct {
 	dir    string
 	holder int
 
+	// heldWhileRecorded finds the holder's scope only while the run directory still records a holder, as
+	// memlimit.Held reads it from scope-holder.json, which StopHolder removes.
+	heldWhileRecorded bool
+	// A kill, when set: removes the scope, as systemd removes a scope with its last process (gone); leaves it
+	// populated, as a process that cannot be killed does (stays); removes its memory.events with it (collects).
+	gone, stays, collects bool
+
 	// before, when set, runs as the scope is killed; finding, as the scope is looked up by its name.
 	before  func()
 	finding func()
@@ -46,7 +53,15 @@ type fakeScopes struct {
 
 func (f *fakeScopes) on() bool { return !f.off }
 
-func (f *fakeScopes) held(string) (string, int) { return f.dir, f.holder }
+func (f *fakeScopes) held(dir string) (string, int) {
+	if f.heldWhileRecorded {
+		if _, err := os.Stat(filepath.Join(dir, "scope-holder.json")); err != nil {
+			return "", 0
+		}
+	}
+
+	return f.dir, f.holder
+}
 
 func (f *fakeScopes) named(context.Context, string) (string, error) {
 	if f.finding != nil {
@@ -64,6 +79,17 @@ func (f *fakeScopes) kill(dir string) error {
 	f.mu.Lock()
 	f.kills++
 	f.mu.Unlock()
+
+	switch {
+	case f.gone:
+		return os.RemoveAll(dir)
+	case f.stays:
+		return nil
+	case f.collects:
+		if err := os.Remove(filepath.Join(dir, "memory.events")); err != nil {
+			return err
+		}
+	}
 
 	return os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 0\nfrozen 0\n"), 0o600)
 }
@@ -360,17 +386,19 @@ func (rt noInterruptStart) Prepare(ctx context.Context, d statedb.Dispatch) (Lau
 
 // Scenario (N1, N4): a stop finds the shim unreachable, kills what it recorded, and cannot prove the Dispatch's scope
 // empty: nothing is reported. The control plane asks again at each heartbeat; the retried stop kills the verified
-// scope, finds it empty, and the stop is reported once. A daemon that adopted the worker kills the scope its holder
-// is in.
+// scope, finds it empty, or gone as systemd removes it (issue #1705, check 3), and the stop is reported once; the
+// kill keeps its proof in the run directory's stop record. A daemon that adopted the worker kills the scope its
+// holder is in.
 func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 	t.Parallel()
 
-	for _, adopted := range []bool{false, true} {
-		t.Run("adopted="+strconv.FormatBool(adopted), func(t *testing.T) {
+	for _, tc := range []struct{ adopted, gone bool }{{}, {adopted: true}, {gone: true}, {adopted: true, gone: true}} {
+		adopted := tc.adopted
+		t.Run("adopted="+strconv.FormatBool(adopted)+",gone="+strconv.FormatBool(tc.gone), func(t *testing.T) {
 			t.Parallel()
 
 			g := newRig(t, "hang")
-			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), gone: tc.gone}
 			require.NoError(t, os.WriteFile(filepath.Join(scopes.dir, "memory.events"), []byte("oom_kill 2\n"), 0o600))
 			g.sup.scopes = scopes
 			first := newReporter()
@@ -423,6 +451,7 @@ func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 			assert.Equal(t, 1, scopes.killed())
 			assert.Equal(t, int64(2), oomRead)
 			assert.Nil(t, sup.get("dsp_1"))
+			assert.Equal(t, "scope-emptied", stopRecord(t, dir)["proof"])
 		})
 	}
 }

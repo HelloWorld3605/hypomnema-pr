@@ -128,6 +128,9 @@ func TestAReattachAnswerLostBeforeARestartKeepsTheWorker(t *testing.T) {
 			assert.Equal(t, 2, got.Epoch)
 			assert.Equal(t, []string{d.ID}, second.snapshot().adopted)
 			assert.Empty(t, second.snapshot().released, "the worker is never released")
+			// Issue #1705, rollout check 8b: nothing asks the runner to stop the worker either, so no scope of it is
+			// killed and it stays alive.
+			assert.Empty(t, second.snapshot().stops, "the worker is never stopped")
 
 			adopted := second.worker(t)
 			require.NoError(t, adopted.Finished(t.Context(), success()))

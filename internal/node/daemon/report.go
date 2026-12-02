@@ -25,6 +25,8 @@ const (
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"
 	KeepDirty   = "dirty"
+	// KeepStopUnproven keeps a Dispatch's temp directory whose worker's stop is not proven (issue #1705).
+	KeepStopUnproven = "stop-unproven"
 )
 
 // ReportFile is the record of the last real pass, in the node's home.

@@ -269,6 +269,16 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 // goroutine, client_socket.go launchWorker). It runs under Run's context, not
 // the session's, so a reconnect does not cut a setup short; a Runner keeps
 // its worker apart from either.
+// Why a start was canceled, for the runner (issue #1705, D2c): only a stop the control plane asked lets it roll back
+// what the start launched in the Dispatch's scope. A release is no proof the worker may go, and the daemon's shutdown
+// is none either; they kill no scope (I2).
+var (
+	// ErrStopAsked cancels a start the control plane asked to stop (a stop message, or a heartbeat's StopRequested).
+	ErrStopAsked = errors.New("the control plane asked the Dispatch to stop")
+	// ErrReleased cancels a start whose Dispatch the control plane took back.
+	ErrReleased = errors.New("the control plane took the Dispatch back")
+)
+
 func (d *Daemon) start(h statedb.Dispatch) {
 	ctx, cancel := context.WithCancel(d.base)
 	d.mu.Lock()
