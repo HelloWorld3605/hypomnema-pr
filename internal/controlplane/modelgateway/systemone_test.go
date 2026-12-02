@@ -115,16 +115,28 @@ func (u *decisionUpstream) asked() []string {
 	return append([]string(nil), u.models...)
 }
 
-// decisionGateway is a gateway over a migrated database, so the OpenRouter provider is the one its migration seeds,
-// with a key that may use everything, one limited to web search, and one limited to a single chat model, as a
-// Dispatch's key is.
+// decisionGateway is a gateway over a migrated database, so the OpenRouter and OpenCode Free providers are the ones
+// their migrations seed, with a key that may use everything, one limited to web search, and one limited to a single
+// chat model, as a Dispatch's key is.
 type decisionGateway struct {
 	chatGateway
 
 	searchKey, oneModelKey string
 }
 
+// newDecisionGateway is newDecisionGatewayWith whose OpenCode stand-in has no endpoint for any model, as OpenRouter
+// answers 404 "No endpoints found", so the free Jev at the head of the order is passed over.
 func newDecisionGateway(t *testing.T, upstream *decisionUpstream, subs modelgateway.Subscriptions) decisionGateway {
+	t.Helper()
+
+	return newDecisionGatewayWith(t, upstream, newDecisionUpstream(t, map[string]http.HandlerFunc{}), subs)
+}
+
+// newDecisionGatewayWith is a decision gateway whose OpenRouter is upstream and whose OpenCode, where the free Jev
+// is asked (https://opencode.ai/zen/v1/systemone), is free.
+func newDecisionGatewayWith(
+	t *testing.T, upstream, free *decisionUpstream, subs modelgateway.Subscriptions,
+) decisionGateway {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -176,7 +188,9 @@ func newDecisionGateway(t *testing.T, upstream *decisionUpstream, subs modelgate
 
 	mux := http.NewServeMux()
 	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
-		modelgateway.Config{Subscriptions: subs, OpenRouterBaseURL: upstream.URL})
+		modelgateway.Config{
+			Subscriptions: subs, OpenRouterBaseURL: upstream.URL, OpenCodeFreeDecisionURL: free.URL,
+		})
 	server.Register(mux)
 
 	return decisionGateway{
@@ -366,7 +380,7 @@ func TestTheDecisionModelsAreTriedInOrder(t *testing.T) {
 
 	u := g.lastUsage(t)
 	assert.Equal(t, "openrouter/typesafe/jev-1.13", u.Model)
-	assert.Equal(t, 2, u.Attempts)
+	assert.Equal(t, 3, u.Attempts, "the free Jev, not served here, then the two of OpenRouter")
 	assert.Contains(t, []modelgateway.CoolingCode{modelgateway.CoolingRateLimit, modelgateway.CoolingUsageLimit},
 		u.CoolingCode, "the free model's limit is why the request moved on")
 
@@ -461,7 +475,7 @@ func TestTheDefaultOrderPassesOverAModelNotServed(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, jevAnswer, body)
 	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked())
-	assert.Equal(t, 2, g.lastUsage(t).Attempts)
+	assert.Equal(t, 3, g.lastUsage(t).Attempts)
 
 	status, _, body = g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
 	assert.Equal(t, http.StatusNotFound, status)
@@ -565,7 +579,9 @@ func TestADecisionSaysWhenTheNameOpenRouterIsTaken(t *testing.T) {
 	})
 	g := newDecisionGateway(t, upstream, &accounts{})
 
-	_, err := g.db.ExecContext(t.Context(), `UPDATE providers SET kind = 'openai_compatible' WHERE name = 'openrouter'`)
+	// OpenCode Free's name held the same way, so no model of the order can be asked.
+	_, err := g.db.ExecContext(t.Context(),
+		`UPDATE providers SET kind = 'openai_compatible' WHERE name IN ('openrouter', 'opencode-free')`)
 	require.NoError(t, err)
 
 	status, _, body := g.decide(t, g.key, decisionAsk(""))
@@ -598,7 +614,7 @@ func TestADecisionAnswerWithoutModelOrUsageIsNoAnswer(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "one row a request")
 	assert.Equal(t, "openrouter/typesafe/jev-1.13", rows[0].Model)
-	assert.Equal(t, 2, rows[0].Attempts)
+	assert.Equal(t, 3, rows[0].Attempts)
 
 	status, _, body = g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
 	assert.Equal(t, http.StatusBadGateway, status, body)
@@ -671,5 +687,84 @@ func TestAWrappedSafetyRefusalNeverMovesOn(t *testing.T) {
 		assert.NotEqual(t, http.StatusOK, status, "%s: %s", name, body)
 		assert.Contains(t, body, "content_policy_violation", name)
 		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked(), name)
+	}
+}
+
+// freeJevAnswer is OpenCode's answer for jev-1.13-free, as the design's live check saw it: no key, billed free.
+const freeJevAnswer = `{"model":"jev-1.13-free","answers":{"status":{"choice":"needs_reply",` +
+	`"probabilities":{"needs_reply":0.99,"done":0.01},"confidence":0.99}},` +
+	`"usage":{"input_tokens":374,"output_tokens":1,"cost":0,"opencode":{"billing_source":"free"}}}`
+
+// Scenario (decision 8a of issue #1216): with no model, OpenCode's free Jev is asked first, on
+// https://opencode.ai/zen/v1/systemone with Bearer public and the gateway's own User-Agent, with no OpenCode client
+// header and not through #1706's relay; it needs no account, so it answers with no OpenRouter key at all, and
+// OpenRouter is not asked. Its row names no account and costs 0.
+func TestTheFreeJevIsAskedFirst(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+	})
+	free := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"jev-1.13-free": plain(http.StatusOK, freeJevAnswer),
+	})
+	g := newDecisionGatewayWith(t, upstream, free, &accounts{none: true})
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, freeJevAnswer, body)
+	assert.Equal(t, []string{"jev-1.13-free"}, free.asked())
+	assert.Zero(t, upstream.got.calls(), "OpenRouter is not asked")
+
+	headers, sent := free.got.last(t)
+	assert.Equal(t, "Bearer public", headers.Get("Authorization"))
+	assert.Equal(t, "hypomnema/"+platform.Version, headers.Get("User-Agent"))
+	assert.Empty(t, headers.Get("X-Opencode-Client"), "the gateway names itself, never OpenCode's CLI")
+	assert.Empty(t, headers.Get("X-Opencode-Session"))
+	assert.Contains(t, sent, `"questions"`)
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "opencode-free/jev-1.13-free", u.Model)
+	assert.Equal(t, "opencode-free", u.Provider)
+	assert.Empty(t, u.AccountID)
+	assert.Equal(t, 1, u.Attempts)
+	require.NotNil(t, u.CostMicros)
+	assert.Zero(t, *u.CostMicros)
+
+	status, _, body = g.decide(t, g.key, decisionAsk("opencode-free/jev-1.13-free"))
+	require.Equal(t, http.StatusOK, status, body)
+}
+
+// Scenario (decision 8a): the free Jev is limited (OpenCode's FreeUsageLimitError) or fails (a 500): the order moves
+// on to OpenRouter's free Perplexity decider. A limited free Jev rests, so the next request goes to OpenRouter at once.
+func TestTheFreeJevMovesOnToOpenRouter(t *testing.T) {
+	t.Parallel()
+
+	for name, handle := range map[string]http.HandlerFunc{
+		"limited": plain(http.StatusTooManyRequests,
+			`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Rate limit exceeded. Please try again later."}}`),
+		"fails": plain(http.StatusInternalServerError, `{"error":{"message":"internal error"}}`),
+	} {
+		upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+			"perplexity/pplx-decider-v1.3:free": plain(http.StatusOK, pplxAnswer),
+		})
+		free := newDecisionUpstream(t, map[string]http.HandlerFunc{"jev-1.13-free": handle})
+		g := newDecisionGatewayWith(t, upstream, free, &accounts{})
+
+		status, _, body := g.decide(t, g.key, decisionAsk(""))
+		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+		assert.JSONEq(t, pplxAnswer, body, name)
+		assert.Equal(t, []string{"jev-1.13-free"}, free.asked(), name)
+		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked(), name)
+
+		u := g.lastUsage(t)
+		assert.Equal(t, "openrouter/perplexity/pplx-decider-v1.3:free", u.Model, name)
+		assert.Equal(t, 2, u.Attempts, name)
+
+		if name == "limited" {
+			status, _, body = g.decide(t, g.key, decisionAsk(""))
+			require.Equal(t, http.StatusOK, status, body)
+			assert.Equal(t, []string{"jev-1.13-free"}, free.asked(), "the limited free Jev rests")
+		}
 	}
 }
