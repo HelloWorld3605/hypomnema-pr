@@ -17,6 +17,7 @@ const piKinds = [
   "codex_subscription",
   "antigravity_subscription",
   "opencode_go",
+  "qoder",
   "model_gateway",
   "openai_compatible",
   "anthropic",
