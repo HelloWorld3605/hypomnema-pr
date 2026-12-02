@@ -46,8 +46,8 @@ func byProvider(handlers map[string]http.HandlerFunc) http.HandlerFunc {
 }
 
 // silentAfter sends the headers and the given frames, then nothing until the gateway cancels the request, which it
-// reports by closing cancelled, or the test ends.
-func silentAfter(t *testing.T, cancelled chan<- struct{}, frames ...string) http.HandlerFunc {
+// reports by closing canceled, or the test ends.
+func silentAfter(t *testing.T, canceled chan<- struct{}, frames ...string) http.HandlerFunc {
 	t.Helper()
 
 	ended := make(chan struct{})
@@ -55,11 +55,13 @@ func silentAfter(t *testing.T, cancelled chan<- struct{}, frames ...string) http
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		stream(frames...)(w, r)
-		w.(http.Flusher).Flush()
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
 
 		select {
 		case <-r.Context().Done():
-			close(cancelled)
+			close(canceled)
 		case <-ended:
 		}
 	}
@@ -72,7 +74,9 @@ func answersAfter(wait time.Duration, called *atomic.Int32) http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
 
 		select {
 		case <-time.After(wait):
@@ -100,11 +104,11 @@ func pipeBotGateway(
 
 func TestBotStreamSilentBeforeItsFirstEventMovesToTheFallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cancelled := make(chan struct{})
+		canceled := make(chan struct{})
 		var backupCalls atomic.Int32
 		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
 			// Headers and a keep-alive comment are not an event.
-			"p1": silentAfter(t, cancelled, frameComment),
+			"p1": silentAfter(t, canceled, frameComment),
 			"p2": answersAfter(0, &backupCalls),
 		}), primaryTarget, backupTarget)
 
@@ -117,9 +121,9 @@ func TestBotStreamSilentBeforeItsFirstEventMovesToTheFallback(t *testing.T) {
 
 		synctest.Wait()
 		select {
-		case <-cancelled:
+		case <-canceled:
 		default:
-			t.Fatal("the first attempt was not cancelled upstream")
+			t.Fatal("the first attempt was not canceled upstream")
 		}
 
 		usage := g.lastUsage(t)
@@ -133,9 +137,9 @@ func TestBotStreamSilentBeforeItsFirstEventMovesToTheFallback(t *testing.T) {
 
 func TestBotMissedFirstEventIsTheRecordedOutcomeWhenNothingElseAnswers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cancelled := make(chan struct{})
+		canceled := make(chan struct{})
 		// backup's only target is a subscription with no account: it is skipped, and cannot replace the miss.
-		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{"p1": silentAfter(t, cancelled)}),
+		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{"p1": silentAfter(t, canceled)}),
 			primaryTarget, "name: backup\ntargets: [{provider: codex-subscription, model: gpt-6.1-sol}]\n")
 
 		status, _, body := g.call(t, key, askPrimaryStream)
@@ -153,10 +157,10 @@ func TestBotMissedFirstEventIsTheRecordedOutcomeWhenNothingElseAnswers(t *testin
 
 func TestBotLastAttemptIsNeverCut(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cancelled := make(chan struct{})
+		canceled := make(chan struct{})
 		var backupCalls atomic.Int32
 		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
-			"p1": silentAfter(t, cancelled),
+			"p1": silentAfter(t, canceled),
 			"p2": answersAfter(4*time.Minute, &backupCalls),
 		}), primaryTarget, backupTarget)
 
@@ -225,10 +229,10 @@ func TestBotStreamThatSentTextThenGoesSilentNeverChangesModel(t *testing.T) {
 
 func TestBotClientCancelBeforeTheFirstEventStopsWithoutFallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cancelled := make(chan struct{})
+		canceled := make(chan struct{})
 		var backupCalls atomic.Int32
 		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
-			"p1": silentAfter(t, cancelled),
+			"p1": silentAfter(t, canceled),
 			"p2": answersAfter(0, &backupCalls),
 		}), primaryTarget, backupTarget)
 
@@ -243,9 +247,9 @@ func TestBotClientCancelBeforeTheFirstEventStopsWithoutFallback(t *testing.T) {
 
 		synctest.Wait()
 		select {
-		case <-cancelled:
+		case <-canceled:
 		default:
-			t.Fatal("the attempt was not cancelled upstream")
+			t.Fatal("the attempt was not canceled upstream")
 		}
 
 		assert.Empty(t, rec.Body.String())

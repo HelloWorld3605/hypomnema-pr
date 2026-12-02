@@ -22,7 +22,9 @@ import (
 // allows no fallback after either (core/utils.go newBifrostCtxDoneError). An answer whose end event was passed on is
 // complete, as the routes already record it ok (issue #635). The gateway sets no
 // deadline of its own on a call's context: its limits on the provider's headers and on a silent stream end the
-// provider's connection, not the context, so they stay the provider's.
+// provider's connection, not the context, so they stay the provider's. The one exception is a Bot's first event
+// deadline (first_event.go), which cancels the context of its own attempt only: the adapter reads that as a caller
+// that left, so nothing rests, as nothing rests after a timeout awaiting the headers, and the chat route moves on.
 
 type inProcessKey struct{}
 

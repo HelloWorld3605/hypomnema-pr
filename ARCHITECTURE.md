@@ -5234,6 +5234,12 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
 - On `/v1/chat/completions`, a Bot tries its fallback models when the last target of its model fails on the network
   or times out waiting for response headers (issue #1550). Selection ends before the response is written. If the
   chain fails, the reply and usage keep the last actual failure across candidates skipped for lack of an account.
+  A Bot's streamed attempt that another target or fallback follows waits at most 120 s (`botFirstEventTimeout`,
+  not a setting) for its first event: the stream's first data frame, or the headers of any other answer. When none
+  comes, its request is canceled upstream and the next attempt is tried; the miss is a transport failure, `no first
+  event for 2m`, which rests no account and names no `cooling_code`, as a header timeout. The last attempt, a whole
+  (non-stream) answer and a worker's key get no such deadline, and nothing changes model once the first event was
+  passed on (Bifrost's first-token deadline, OpenClaw's 120 s; `first_event.go`).
 - Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest

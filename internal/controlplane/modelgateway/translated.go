@@ -263,6 +263,9 @@ type pipedBody struct {
 	upstream io.Closer
 }
 
+// firstEventRead marks a translated stream as one returned after the provider's first event (first_event.go).
+func (*pipedBody) firstEventRead() {}
+
 func (b *pipedBody) Close() error {
 	return errors.Join(b.PipeReader.Close(), b.upstream.Close())
 }
