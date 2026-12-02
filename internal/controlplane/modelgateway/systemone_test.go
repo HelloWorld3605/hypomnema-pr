@@ -1,0 +1,440 @@
+package modelgateway_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
+)
+
+// The decision models on POST /v1/systemone (issue #1216). The upstream stands in for
+// https://openrouter.ai/api/v1/systemone; its answers are the shapes of the design's live check of 2026-12-02 (a
+// choice question with instructions and criteria; model, answers, usage with input and output tokens and cost; 400
+// when criteria is missing).
+
+// decisionAsk is a triage question of the live check's shape; model is left out when empty.
+func decisionAsk(model string) string {
+	ask := map[string]any{
+		"state": "Customer: are you coming on Friday? Owner: (no answer yet)",
+		"questions": map[string]any{
+			"status": map[string]any{
+				"type":         "choice",
+				"instructions": "Does this conversation wait on the owner's reply?",
+				"criteria": map[string]string{
+					"needs_reply": "The other side asked something the owner has not answered.",
+					"done":        "Nothing is left to answer.",
+				},
+			},
+		},
+	}
+	if model != "" {
+		ask["model"] = model
+	}
+
+	raw, _ := json.Marshal(ask) //nolint:errchkjson // A map of strings always encodes.
+
+	return string(raw)
+}
+
+// jevAnswer is OpenRouter's answer for typesafe/jev-1.13, as the live check saw it.
+const jevAnswer = `{"model":"typesafe/jev-1.13-20260917","answers":{"status":{"choice":"needs_reply",` +
+	`"probabilities":{"needs_reply":0.93,"done":0.07},"confidence":0.93}},` +
+	`"usage":{"input_tokens":374,"output_tokens":48,"cost":0.0000157}}`
+
+// pplxAnswer is the free Perplexity decider's answer: cost 0.
+const pplxAnswer = `{"model":"perplexity/pplx-decider-v1.3","answers":{"status":{"choice":"needs_reply",` +
+	`"probabilities":{"needs_reply":0.87,"done":0.13},"confidence":0.87}},` +
+	`"usage":{"input_tokens":352,"output_tokens":1,"cost":0}}`
+
+// decisionUpstream records each request to /systemone and answers it by its model.
+type decisionUpstream struct {
+	*httptest.Server
+
+	got    seen
+	models []string
+}
+
+func newDecisionUpstream(t *testing.T, byModel map[string]http.HandlerFunc) *decisionUpstream {
+	t.Helper()
+
+	u := &decisionUpstream{}
+	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/systemone" || r.Method != http.MethodPost {
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusTeapot)
+
+			return
+		}
+
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		u.got.add(r)
+
+		var ask struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(body, &ask)
+
+		u.got.mu.Lock()
+		u.models = append(u.models, ask.Model)
+		u.got.mu.Unlock()
+
+		handle, ok := byModel[ask.Model]
+		if !ok {
+			plain(http.StatusNotFound, `{"error":{"message":"No endpoints found for `+ask.Model+`","code":404}}`)(w, r)
+
+			return
+		}
+
+		handle(w, r)
+	}))
+	t.Cleanup(u.Close)
+
+	return u
+}
+
+func (u *decisionUpstream) asked() []string {
+	u.got.mu.Lock()
+	defer u.got.mu.Unlock()
+
+	return append([]string(nil), u.models...)
+}
+
+// decisionGateway is a gateway over a migrated database, so the OpenRouter provider is the one its migration seeds,
+// with a key that may use everything, one limited to web search, and one limited to a single chat model, as a
+// Dispatch's key is.
+type decisionGateway struct {
+	chatGateway
+
+	searchKey, oneModelKey string
+}
+
+func newDecisionGateway(t *testing.T, upstream *decisionUpstream, subs modelgateway.Subscriptions) decisionGateway {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	orch := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+
+	info := func(p profilestore.Provider) modelgateway.ProviderInfo {
+		return modelgateway.ProviderInfo{
+			Name: p.Name, Kind: p.Kind, BaseURL: p.BaseURL, APIKeyRef: p.APIKeyRef, Models: p.Models,
+		}
+	}
+
+	svc := modelgateway.New(db, platform.SystemClock{}, platform.NewID,
+		func(ctx context.Context, name string) (modelgateway.ProviderInfo, error) {
+			p, err := orch.Profiles().GetProvider(ctx, name)
+			if err != nil {
+				return modelgateway.ProviderInfo{}, fmt.Errorf("%w: %w", modelgateway.ErrNotFound, err)
+			}
+
+			return info(p), nil
+		},
+		func(_ context.Context, ref string) (string, error) { return "sk-of-" + ref, nil }).
+		WithKeyVault(testKeyVault(t, db)).
+		WithProviderList(func(ctx context.Context) ([]modelgateway.ProviderInfo, error) {
+			all, err := orch.Profiles().ListProviders(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			out := make([]modelgateway.ProviderInfo, 0, len(all))
+			for _, p := range all {
+				out = append(out, info(p))
+			}
+
+			return out, nil
+		})
+
+	_, key, err := svc.AddKey(t.Context(), "pi", []string{modelgateway.AllModels}, nil)
+	require.NoError(t, err)
+
+	_, searchKey, err := svc.AddKey(t.Context(), "search-only", []string{modelgateway.AllModels},
+		[]modelgateway.Endpoint{modelgateway.EndpointSearch})
+	require.NoError(t, err)
+
+	_, oneModelKey, err := svc.AddKey(t.Context(), "one-model", []string{"opencode-go/glm-5.3"}, nil)
+	require.NoError(t, err)
+
+	mux := http.NewServeMux()
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{Subscriptions: subs, OpenRouterBaseURL: upstream.URL})
+	server.Register(mux)
+
+	return decisionGateway{
+		chatGateway: chatGateway{db: db, svc: svc, server: server, mux: mux, key: key},
+		searchKey:   searchKey, oneModelKey: oneModelKey,
+	}
+}
+
+func (g decisionGateway) decide(t *testing.T, key, body string) (int, http.Header, string) {
+	t.Helper()
+
+	return g.post(t, "/v1/systemone", key, body)
+}
+
+// Scenario: a Bot asks OpenRouter's Jev one choice question with its own gateway key. OpenRouter gets the question
+// as it was sent, under its own name for the model and the OpenRouter key of the account, with the gateway's own
+// User-Agent; the Bot gets OpenRouter's answer byte for byte; the call is one usage row with the tokens and the cost
+// the answer gives (9Router handleSystemoneCore; OpenMausBot server/decider/log.ts).
+func TestADecisionIsPassedThroughAndRecorded(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	ask := decisionAsk("openrouter/typesafe/jev-1.13")
+	status, header, body := g.decide(t, g.key, ask)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, jevAnswer, body)
+	assert.Equal(t, "application/json", header.Get("Content-Type"))
+
+	headers, sent := upstream.got.last(t)
+	assert.Equal(t, "Bearer access-0", headers.Get("Authorization"))
+	assert.Equal(t, "hypomnema/"+platform.Version, headers.Get("User-Agent"))
+	assert.Empty(t, headers.Get("X-Opencode-Client"), "the gateway names itself, never another client")
+
+	var want, got map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(ask), &want))
+	require.NoError(t, json.Unmarshal([]byte(sent), &got))
+	assert.JSONEq(t, `"typesafe/jev-1.13"`, string(got["model"]))
+	assert.JSONEq(t, string(want["state"]), string(got["state"]))
+	assert.JSONEq(t, string(want["questions"]), string(got["questions"]))
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "openrouter/typesafe/jev-1.13", u.Model)
+	assert.Equal(t, "openrouter", u.Provider)
+	assert.Equal(t, "typesafe/jev-1.13", u.UpstreamModel)
+	assert.Equal(t, "acc_1", u.AccountID)
+	assert.Equal(t, modelgateway.OutcomeOK, u.Outcome)
+	assert.Equal(t, http.StatusOK, u.Status)
+	assert.EqualValues(t, 374, u.Tokens.Prompt)
+	assert.EqualValues(t, 48, u.Tokens.Completion)
+	assert.False(t, u.Tokens.Estimated)
+	require.NotNil(t, u.CostMicros, "the cost is the answer's own")
+	assert.EqualValues(t, 16, *u.CostMicros)
+	assert.Equal(t, "typesafe/jev-1.13-20260917", u.PricedModel)
+}
+
+// Scenario: a Dispatch's key may use one chat model only; it asks a decision all the same, as it may search or make
+// an image: a decision is a kind of request besides chat (OmniRoute endpointCategories.ts "decisions"). A key
+// limited to web search may not, and nothing reaches OpenRouter; without a key nothing is asked either.
+func TestTheDecisionsKindIsAKeysToUse(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, body := g.decide(t, g.oneModelKey, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusOK, status, body)
+
+	status, _, body = g.decide(t, g.searchKey, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusForbidden, status, body)
+	assert.Contains(t, body, "endpoint_not_allowed")
+
+	status, _, _ = g.decide(t, "", decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusUnauthorized, status)
+
+	assert.Equal(t, 1, upstream.got.calls())
+}
+
+// Scenario: requests the gateway checks itself, before anything is asked (9Router validateSystemonePayload,
+// 9router-go HandleSystemone): no state, no questions or fields, questions that are not a map, a model that is no
+// decision model (a chat model of OpenCode Go, an unknown provider, a provider's name alone). Each is a 400 and
+// OpenRouter is not called. An extraction model's fields are taken in place of questions.
+func TestADecisionIsCheckedBeforeItIsSent(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13":     plain(http.StatusOK, jevAnswer),
+		"vendor/some-extractor": plain(http.StatusOK, `{"model":"vendor/some-extractor","answers":{},"usage":{}}`),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	for name, body := range map[string]string{
+		"not JSON":             `{"model":`,
+		"no state":             `{"model":"openrouter/typesafe/jev-1.13","questions":{"q":{"type":"noul"}}}`,
+		"null state":           `{"model":"openrouter/typesafe/jev-1.13","state":null,"questions":{"q":{"type":"noul"}}}`,
+		"no questions":         `{"model":"openrouter/typesafe/jev-1.13","state":"x"}`,
+		"questions not a map":  `{"model":"openrouter/typesafe/jev-1.13","state":"x","questions":["q"]}`,
+		"a chat model":         decisionAsk("opencode-go/glm-5.3"),
+		"an unknown provider":  decisionAsk("nowhere/typesafe/jev-1.13"),
+		"a provider alone":     decisionAsk("openrouter"),
+		"a provider's prefix":  decisionAsk("openrouter/"),
+		"a model not a string": `{"model":1,"state":"x","questions":{"q":{"type":"noul"}}}`,
+	} {
+		status, _, answer := g.decide(t, g.key, body)
+		assert.Equal(t, http.StatusBadRequest, status, "%s: %s", name, answer)
+		assert.Contains(t, answer, `"type":"invalid_request_error"`, name)
+	}
+
+	assert.Zero(t, upstream.got.calls(), "nothing invalid reaches OpenRouter")
+
+	status, _, answer := g.decide(t, g.key,
+		`{"model":"openrouter/vendor/some-extractor","state":"x","fields":{"date":{"type":"string"}}}`)
+	assert.Equal(t, http.StatusOK, status, answer)
+}
+
+// Scenario: OpenRouter refuses; its status and words reach the caller as they are (9Router parseUpstreamError).
+// A question OpenRouter finds wrong (no criteria) rests nothing; a spent balance (402) rests the account as a chat
+// call's does, and the gateway does not ask the next model for a model the caller named.
+func TestADecisionsRefusalKeepsItsStatus(t *testing.T) {
+	t.Parallel()
+
+	const noCriteria = `{"error":{"message":"questions.status.criteria expected record","code":400}}`
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusBadRequest, noCriteria),
+	})
+	subs := &accounts{}
+	g := newDecisionGateway(t, upstream, subs)
+
+	status, _, body := g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.JSONEq(t, noCriteria, body)
+	assert.True(t, subs.cooledUntil().IsZero(), "the question's fault rests no account")
+
+	u := g.lastUsage(t)
+	assert.Equal(t, modelgateway.OutcomeUpstreamError, u.Outcome)
+	assert.Equal(t, http.StatusBadRequest, u.Status)
+	assert.Contains(t, u.Error, "criteria expected record")
+
+	const spent = `{"error":{"message":"Insufficient credits. Add more using https://openrouter.ai/settings/credits",` +
+		`"code":402}}`
+
+	upstream2 := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusPaymentRequired, spent),
+	})
+	subs2 := &accounts{}
+	g2 := newDecisionGateway(t, upstream2, subs2)
+
+	status, _, body = g2.decide(t, g2.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusPaymentRequired, status)
+	assert.JSONEq(t, spent, body)
+	assert.Equal(t, modelgateway.CoolingBilling, subs2.lastCode(), "a spent balance rests the key")
+	assert.Equal(t, []string{"typesafe/jev-1.13"}, upstream2.asked(), "a named model is that model alone")
+}
+
+// Scenario: a request that names no model is asked of the decision models in their order (decision 8a), the next
+// when the one before is limited or fails. The free Perplexity decider says its daily free limit is reached: only
+// that model of the account rests, as a free OpenCode Go model's refusal rests that model alone (issue #1424;
+// OmniRoute lockModel), so the paid Jev on the same key answers, and the next request goes to Jev at once.
+func TestTheDecisionModelsAreTriedInOrder(t *testing.T) {
+	t.Parallel()
+
+	limited := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Ratelimit-Limit", "50")
+		w.Header().Set("X-Ratelimit-Remaining", "0")
+		plain(http.StatusTooManyRequests,
+			`{"error":{"message":"Rate limit exceeded: free-models-per-day.","code":429}}`)(w, r)
+	}
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": limited,
+		"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+	})
+	subs := &accounts{}
+	g := newDecisionGateway(t, upstream, subs)
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, jevAnswer, body)
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked())
+	assert.True(t, subs.cooledUntil().IsZero(), "the free model's limit does not rest the whole key")
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "openrouter/typesafe/jev-1.13", u.Model)
+	assert.Equal(t, 2, u.Attempts)
+	assert.Contains(t, []modelgateway.CoolingCode{modelgateway.CoolingRateLimit, modelgateway.CoolingUsageLimit},
+		u.CoolingCode, "the free model's limit is why the request moved on")
+
+	status, _, body = g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13", "typesafe/jev-1.13"},
+		upstream.asked(), "the resting free model is not asked again")
+}
+
+// Scenario: the first decision model answers: the next is never asked, and the cost 0 of a free model is recorded
+// as 0, not as unpriced.
+func TestTheFirstDecisionModelThatAnswersIsKept(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusOK, pplxAnswer),
+		"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, pplxAnswer, body)
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked())
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "openrouter/perplexity/pplx-decider-v1.3:free", u.Model)
+	require.NotNil(t, u.CostMicros)
+	assert.Zero(t, *u.CostMicros)
+}
+
+// Scenario: no OpenRouter key was added: the gateway says so (503) and asks nothing.
+func TestADecisionWithoutAnAccountSaysSo(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{})
+	g := newDecisionGateway(t, upstream, &accounts{none: true})
+
+	status, _, body := g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Contains(t, body, "no_account")
+	assert.Zero(t, upstream.got.calls())
+}
+
+// Scenario: a decision model is never chat (OmniRoute config/decisionsProviders.ts): GET /v1/models lists none of
+// OpenRouter's, a chat request naming one is not served, and a gateway model cannot target OpenRouter, so no chain
+// of a model or a Bot's fallbacks reaches one.
+func TestADecisionModelIsNeverChat(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+g.key)
+	rec := httptest.NewRecorder()
+	g.mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "openrouter/")
+
+	status, _, body := g.call(t, g.key,
+		`{"model":"openrouter/typesafe/jev-1.13","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusBadRequest, status, body)
+	assert.Contains(t, body, "model_not_found")
+
+	_, err := g.svc.ApplyModel(t.Context(),
+		"name: decider\ntargets:\n  - provider: openrouter\n    model: typesafe/jev-1.13\n")
+	require.ErrorIs(t, err, modelgateway.ErrInvalid)
+
+	assert.Zero(t, upstream.got.calls())
+}
