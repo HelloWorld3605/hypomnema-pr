@@ -102,19 +102,21 @@ WHERE dispatches.id = @id AND dispatches.status = 'queued' AND dispatches.node_i
     AND (n.task_branches <> 0 OR (t.push_branch IS NULL AND t.start_from IS NULL AND t.pr_base IS NULL)));
 
 -- name: RenewLease :execrows
--- A lease that has run out is never renewed. The first heartbeat after a stop request acknowledges it.
+-- A lease that has run out is never renewed. The first heartbeat after a stop request acknowledges it. A stop that was
+-- not confirmed stays the node's (issue #1548): its lease, which the node's hello gave back, is renewed the same way.
 UPDATE dispatches
 SET updated_at       = @now,
     lease_expires_at = CAST(@lease_expires_at AS INTEGER),
     stop_acked_at    = CASE WHEN status = 'stopping' THEN coalesce(stop_acked_at, @now) ELSE stop_acked_at END
-WHERE id = @id AND epoch = @epoch AND status IN ('starting', 'running', 'stopping') AND lease_expires_at > @now;
+WHERE id = @id AND epoch = @epoch AND status IN ('starting', 'running', 'stopping', 'stop_unknown')
+  AND lease_expires_at > @now;
 
 -- name: RetainLease :execrows
 -- A node's hello renews the lease of a Dispatch it is told to retain, even one that ran out while the control plane
--- was down and before the reaper marked it unknown (issue #833).
+-- was down and before the reaper marked it unknown (issue #833), and of a stop that was not confirmed (issue #1548).
 UPDATE dispatches
 SET updated_at = @now, lease_expires_at = CAST(@lease_expires_at AS INTEGER)
-WHERE id = @id AND epoch = @epoch AND status IN ('starting', 'running', 'stopping');
+WHERE id = @id AND epoch = @epoch AND status IN ('starting', 'running', 'stopping', 'stop_unknown');
 
 -- name: MarkStarted :execrows
 UPDATE dispatches
@@ -163,6 +165,15 @@ WHERE id = @id AND status IN (sqlc.slice('from_statuses'));
 -- name: Reattach :execrows
 UPDATE dispatches
 SET updated_at = @now, status = 'running', epoch = epoch + 1, unknown_cause = NULL,
+    lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
+WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
+  AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
+
+-- name: RestoreReattached :execrows
+-- A reattach the control plane took, sent again after the Dispatch's lease ran out once more (issue #1546, D1; review
+-- round 1 of PR #1708): the Dispatch runs again at the epoch that reattach gave, with a lease, before the node is told.
+UPDATE dispatches
+SET updated_at = @now, status = 'running', unknown_cause = NULL,
     lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
 WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
   AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
@@ -220,8 +231,10 @@ VALUES (@caller, @request_id, @method, @payload_hash, @response, @now);
 DELETE FROM receipts WHERE created_at < @created_before;
 
 -- name: TrimReceipts :execrows
+-- An ask's receipt is kept until the retention drops it: it links a question asked again after a reattach to the one
+-- kept (issue #1553).
 DELETE FROM receipts WHERE rowid IN (
-    SELECT rowid FROM receipts ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET @keep);
+    SELECT rowid FROM receipts WHERE method <> 'ask' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET @keep);
 
 -- name: RecordEffect :execrows
 -- An intent is inserted; a done either completes the intent with the same seq or is inserted on its own.

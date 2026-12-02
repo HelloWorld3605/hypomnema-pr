@@ -47,6 +47,9 @@ account and does not count. The Task's `result` names the attempts and the last 
   owner. It settles when the node reports or reattaches, or when the node next connects: a Dispatch the node no
   longer holds, or whose worker never started, ends failed and the Task is tried again (or canceled, if a cancel
   was asked). No command settles it sooner, and nothing settles it while the node stays away.
+  When the latest Dispatch is `stop_unknown`, its node could not confirm that the worker stopped and keeps asking;
+  the node's confirmation cancels the Task. If it never comes, tell the owner: only the owner ends it, with
+  `hypomnema tasks end-stop <task_id>`, which cancels the Task and never retries it. Your token is refused.
 
 ## Replacing a Task
 

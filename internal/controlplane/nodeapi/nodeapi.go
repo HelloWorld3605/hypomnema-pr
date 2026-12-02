@@ -95,6 +95,9 @@ type Server struct {
 	// githubApp are the nodes that said at their last hello that they give a worker a fresh token of the owner's
 	// GitHub App at each use (HelloRequest.GitHubApp, issue #1262), kept as questionParts is.
 	githubApp map[string]bool
+	// confirmsExits are the nodes that said at their last hello that they report a worker's exit only once it is
+	// confirmed (HelloRequest.ConfirmsExits, issue #1548), kept as questionParts is.
+	confirmsExits map[string]bool
 	// githubAppIdentity gives the App's bot and fallback owner for an offer that can use the App's token.
 	githubAppIdentity func(ctx context.Context, host, path string) (bot, owner githost.Identity)
 	// deviceCalls are the phone tools' calls nodes have been sent, by request id (device.go).
@@ -111,8 +114,9 @@ func New(svc *orchestration.Service, logger *slog.Logger) *Server {
 	return &Server{svc: svc, logger: logger, sessions: map[string]*session{}, streams: map[string]*pendingStream{},
 		answers: map[string]*pendingAnswer{}, devices: map[string]nodeproto.DeviceState{},
 		questionParts: map[string]bool{}, githubApp: map[string]bool{}, managedCLIs: map[string]bool{},
-		deviceCalls: map[string]*pendingDevice{},
-		execs:       map[string]*pendingExec{}}
+		confirmsExits: map[string]bool{},
+		deviceCalls:   map[string]*pendingDevice{},
+		execs:         map[string]*pendingExec{}}
 }
 
 // HostCredential is what an offer is given to act on its repository's host:
@@ -453,6 +457,7 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 	s.deviceSaid(n.ID, req.DeviceState)
 	s.partsSaid(n.ID, req.QuestionParts)
 	s.appSaid(n.ID, req.GitHubApp)
+	s.exitsSaid(n.ID, req.ConfirmsExits)
 	s.cliSaid(n.ID, req.ManagedCLIs)
 	endTakes, dropTakes := s.settleTakes(r.Context(), n.ID, req)
 
@@ -467,6 +472,9 @@ func (s *Server) hello(w http.ResponseWriter, r *http.Request) {
 		EndTakes:            endTakes, DropTakes: dropTakes,
 		// This control plane keeps a question's several decisions (issue #1219).
 		QuestionParts: true,
+		// This control plane finds a question asked again at a later epoch (issue #1553, Q6), as QuestionParts
+		// says what it keeps.
+		AsksAcrossEpochs: true,
 		// The node makes it its workers' slice's MemoryMax (issue #1313).
 		WorkerMemoryMax: s.workerMemoryMax(r.Context(), n.ID),
 	}

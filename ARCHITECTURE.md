@@ -445,8 +445,22 @@ sequenceDiagram
   restarted before its reattach was answered would have its second refused and release the worker the first kept).
   A queued reattach older than the epoch the node holds was answered already (the node stopped between applying
   the answer and removing the report): it leaves the outbox unsent at the next replay, so it neither releases the
-  worker nor holds back a reattach or a heartbeat at the epoch held (issue #1548). Nothing else ends an unknown Dispatch: no timer
-  does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
+  worker nor holds back a reattach or a heartbeat at the epoch held (issue #1548). A reattach the control plane
+  already took, sent again with or without its receipt (its answer lost, the receipt trimmed, or two queued by a node
+  before #1498), gets the same epoch and a renewed lease, once the node, the process and the next epoch match (a lease that ran
+  out once more since is restored first, `unknown` back to `running` at that epoch, and a repeat that renews nothing
+  is refused; review round 1 of PR #1708); and a
+  claim one epoch behind a running or stopping Dispatch that has a process is answered `reattach` (issue #1546,
+  after Temporal's request id kept with the entity and Omnara's committed state deciding each claim). A stop that
+  was not confirmed (`stop_unknown`) stays the node's at the same epoch: its claim at that epoch is answered
+  `retain` with the lease renewed, at another epoch `release`; each heartbeat renews its lease and asks for the stop
+  again, and only the node's `stopped`, a final report, or a confirmed `exited` (its payload says `confirmed`, or
+  the node's hello said `confirms_exits`; the receipt hashes no payload) settles it (issue #1548, after Omnara sending an accepted terminate again). Ask receipts are kept
+  out of the count trim, and an ask sent again at a later epoch under its report id gets the question kept at an
+  earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Nothing
+  else ends an unknown Dispatch: no timer does, and no route or command settles one, but for the owner's
+  `POST /tasks/{task_id}/end-stop` (`hypomnema tasks end-stop`), which ends a `stop_unknown` Dispatch and its Task
+  `canceled`, never retried (owner, 2026-12-02). A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
   is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
   with its reason and the Task is retried by the breaker. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a
@@ -4162,6 +4176,11 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   a window Go calls `rate-limited` shown used up (omp `opencode-go.ts`). A 403 there is a key whose workspace has no
   Go subscription: the account's plan is set to "no Go subscription" (opencode `usage-limits.ts`); an answer clears
   it. The gateway's OpenCode Go provider runs under these accounts (below).
+- OpenRouter (issue #1216): no login. Each OpenRouter API key is an account of runtime `openrouter`, added as a Go key
+  is (`accounts add openrouter <label> --token -` or the Models page's "Add account" under OpenRouter), sealed in the
+  vault, with nothing to refresh, as 9Router keeps one OpenRouter connection with its API key
+  (`open-sse/providers/registry/openrouter.js`). No model list and no limits are read. The gateway asks OpenRouter's
+  decision models with these keys (`POST /v1/systemone`, below); its chat models are not switched on.
 - While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
   background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
   percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
@@ -4248,8 +4267,8 @@ flowchart LR
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
 [decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
 OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions, OpenCode Go and OpenCode Free, searches the web and reads pages, and makes images (below). Other provider formats and other
-capabilities do not exist yet.
+Claude subscriptions, OpenCode Go and OpenCode Free, searches the web and reads pages, makes images, and asks
+OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
@@ -4546,10 +4565,53 @@ capabilities do not exist yet.
   headers). The voices are `{object: "list", data: [{id, name, provider, language?}], errors?}`. Errors: 400, 403
   `endpoint_not_allowed`, 429 `audio_rate_limited` with `Retry-After`, 502 `upstream_failed`, 503
   `no_audio_provider`. What they do is "Audio", below.
+- `POST /v1/systemone` (issue #1216, `modelgateway/systemone.go`) asks a decision model a bounded question, System
+  One's shape as 9Router (`src/app/api/v1/systemone/route.js`, `open-sse/handlers/systemoneCore.js`), 9router-go
+  (`media_systemone.go`) and OmniRoute (`open-sse/handlers/systemOne.ts`) serve it: `{model?, state, questions}`, or
+  `fields` for an extraction model, passed upstream as it came with the model's own name, and the answer `{model,
+  answers, usage}` passed back as the upstream sent it, with no chat translation. The gateway checks that `state`
+  is there, that `model` is a decision model and that the request carries the map that model takes; the question's
+  schema is the upstream's (9Router `validateSystemonePayload`). A decision model is one of its provider's list
+  (`decisionProviders`): for `openrouter` (below), `typesafe/jev-1.13`, `perplexity/pplx-decider-v1.3:free`,
+  `perplexity/pplx-decider-flash-v1.3:free`, `antdigital/lingdt-decision-fast-1.0:free` and
+  `respan/span-01-lite:free`, the decision models of OpenRouter's catalog the design's live check names; any other
+  model, such as one of OpenRouter's chat models, is refused 400. Each takes `questions` (OpenRouter's `/systemone`
+  requires them); `fields` are an extraction model's, and none is listed yet. For `opencode-free` (#1706's keyless
+  provider, below) the one decision model is `jev-1.13-free`, of kind systemone in 9Router's OpenCode Free registry
+  (`providers/registry/opencode.js`). OpenRouter is asked at `https://openrouter.ai/api/v1/systemone` with an
+  OpenRouter key and `User-Agent: hypomnema/<version>`; the free Jev at `https://opencode.ai/zen/v1/systemone` with
+  `Authorization: Bearer public`, the same User-Agent and no OpenCode client header, with no account and not through
+  #1706's Bun relay or its CLI contract, which only its chat needs (the design's live check answered 200 so). A
+  refusal of the free tier (a 429 `FreeUsageLimitError`, a 403 `FreeTierError`) rests that model as #1706's free chat
+  models rest, there being no account, and the order passes it over while it rests; a caller that names it
+  meanwhile is answered 429 `model_resting` with its `Retry-After`. Only the caller's own context ends the order:
+  a deadline the upstream's call meets, such as the gateway's two-minute wait for its headers, moves on. A request without a model asks
+  `opencode-free/jev-1.13-free`, then `openrouter/perplexity/pplx-decider-v1.3:free`, then
+  `openrouter/typesafe/jev-1.13` (paid), the next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
+  endpoint for it (404), or its call fails, a 200 that breaks off or is no System One answer included: a 200 is read
+  whole and checked (`model`, `answers` a map and `usage`, the three OpenRouter's `DecisionsResponse` requires) before
+  anything of it reaches the caller, and a 200 that carries only an `error` is the refusal it carries, its status the
+  error's `code` (else 502) (the order of the issue's design, decision 8a). A
+  refusal for the provider's safety policy (the codes and words the gateway reads as one, `content_policy_violation`
+  among them) never moves on, whatever its status, a 404 or a 200 carrying only an error included. A named model is that model alone, its status kept (502
+  for an answer that breaks off). Any key of the kind `decisions` may ask, whatever chat models it may use, as for an image. Under one model
+  the provider's accounts are taken in turn as chat's are (`tryAccounts`): a refusal keeps its status and body (400,
+  402, 404, 429, ...) and rests the account as a chat call's refusal does, a spent balance an hour and a limit until
+  its reset; a free model's (`:free`) own limit rests only that model of the key, as a free OpenCode Go model's does
+  (issue #1424), so the paid model after it is asked on the same key. The key is taken out of a refusal's body
+  wherever the provider echoed it, written as it is, JSON-escaped or URL-escaped, before the caller, the usage row or the account's rest sees it (OmniRoute
+  `redactConnectionSecrets`). Each request is one usage row under the
+  model's name, with `usage.input_tokens` and `output_tokens` as its tokens and `usage.cost` as its cost
+  (`cost_micros`, priced as the model the answer names), never the question or the answer. Errors: 400
+  `invalid_request` or `invalid_model` before anything is asked, 403 `endpoint_not_allowed`, 429
+  `account_unavailable` when every account rests, 502 `upstream_failed`, 503 `no_account` when no OpenRouter key was
+  added. A decision model is never chat (OmniRoute `config/decisionsProviders.ts`): the provider lists no models, no
+  chat adapter serves its kind, so `GET /v1/models` lists none and no gateway model, Bot or chain can target one.
 - A key may be limited to the kinds of request it makes besides chat (issue #664, after OmniRoute's
   `allowed_endpoints` and LiteLLM's `allowed_routes`): `gateway_keys.endpoints` (migration 00099) is a JSON array of
-  `search` (`/v1/search`, `/v1/alpha/search`), `fetch` (`/v1/web/fetch`), `images` (`/v1/images/*`) and `audio`
-  (`/v1/audio/*`, issue #694, OmniRoute's `audio` category), NULL being
+  `search` (`/v1/search`, `/v1/alpha/search`), `fetch` (`/v1/web/fetch`), `images` (`/v1/images/*`), `audio`
+  (`/v1/audio/*`, issue #694, OmniRoute's `audio` category) and `decisions` (`/v1/systemone`, issue #1216,
+  OmniRoute's `decisions` category), NULL being
   every kind. Every key made before, and every key of a Dispatch or a chat, has NULL. A request of a kind the key
   is not given is refused 403 `permission_error` `endpoint_not_allowed` before any provider is asked. Chat is
   limited by the key's models alone.
@@ -4752,13 +4814,23 @@ capabilities do not exist yet.
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
     Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
     wait, or the `Retry-After` it names, never the window's reset that every answer carries.
-  - A call of the in-process `Complete` that its caller ends, by its own deadline or cancel, is no failure of the
-    account (issue #1620): when the read of the answer fails because the caller's context ended, the account rests
-    neither whole nor for the model, its failures in a row are neither cleared nor counted, no other account or target
-    is tried, and the call returns the context's error, recorded `client_gone` with no provider error. A failure or an
-    end the provider sent before still counts and rests as above, and so do the gateway's own limits. The HTTP routes
-    keep their behavior: a Codex answer whose client leaves after the headers and before any text, streamed or not,
-    still rests the account (CLIProxyAPI `isConnectionLifecycleError`, Bifrost `newBifrostCtxDoneError`).
+  - A call that its caller ends is no failure of the account: a call of the in-process `Complete` ended by its own
+    deadline or cancel (issue #1620), and a request on an HTTP route (`/v1/chat/completions`, `/v1/messages` and its
+    `count_tokens`, `/v1/responses`) whose client leaves (issue #1621). When the read of the answer fails because the
+    caller's context ended, the account rests neither whole nor for the model. `Complete` tries nothing more and
+    returns the context's error, recorded `client_gone` with no provider error. A route answers and records as it did
+    before (owner, 2026-12-01): the chat route `client_gone`, `/v1/messages` over a translated answer the refusal of an
+    answer that ended early, `upstream_error`, and an answer passed on whole, as the provider sent it and not as a
+    stream, `ok`. An account's failures in a row are cleared once its answer is complete, not at its 200: once it was
+    read to its end, once a relay wrote the whole frame of its end event to the client, the provider having sent no
+    failure (`response.completed` or `response.incomplete`, `message_stop`, a finish reason or `[DONE]`, each known by
+    its JSON type or field, never by words in a text; for `/v1/messages` over a chat answer, its translated
+    `message_stop`), as the Codex CLI closes right after `response.completed`, or once it ended while the client was
+    still there. So a caller that leaves before then neither clears nor counts them. An
+    Antigravity account's quota is still read at its 200. A failure or an end the provider sent before still counts
+    and rests as above, and so do the gateway's own limits (CLIProxyAPI `isConnectionLifecycleError` and its stream's
+    success only while the context lives, Bifrost `newBifrostCtxDoneError`). A known limit: a provider read error at
+    the same instant as the caller leaving is taken for the caller's (issue #1623).
   - A deactivated ChatGPT workspace (issue #1414) is no rest: ChatGPT's exact code `deactivated_workspace` (402,
     under `detail.code`, read by `codex.ParseFailure` and by the limits call, before the 402 rule, and compared as
     sent, never trimmed, issue #1485; words alone do not count) reads `workspace_deactivated`, and the gateway (`WorkspaceAccounts.TakeWorkspaceOff`) or the limits
@@ -5065,8 +5137,16 @@ capabilities do not exist yet.
     gateway answers it as a model whose accounts all rest, and writes the wait placement reads.
   - Not built: OmniRoute's other free-tier machinery (placeholder tools, shape probes, egress throttle, a v2
     fingerprint, proxies), which its own notes say no longer works since 2026-11-05; the Responses and Messages wires
-    upstream; `jev-1.13-free` on `/zen/v1/systemone` (issue #1216). OpenCode gates its free tier and has changed the
+    upstream. `jev-1.13-free` is asked on `/zen/v1/systemone` by the decision route, not here (`POST /v1/systemone`,
+    issue #1216, above). OpenCode gates its free tier and has changed the
     gate before; requests carry no account, so a block falls on the control plane's IP.
+- `openrouter` (kind `openrouter`, issue #1216, seeded by its migration with no models unless the owner already named
+  a provider `openrouter`, which is then left as it is, as Zen's seed leaves one: the decision models are then not
+  served, and a decision says why, 503 or 400 "provider "openrouter" is of kind …", with a warning in the log, until
+  the owner renames that provider and applies one of kind `openrouter`) holds the OpenRouter keys the owner added as accounts (above)
+  for the decision models of `POST /v1/systemone` (above). Its chat models are not switched on: a provider of the kind
+  that lists a model is refused when applied, and the gateway has no chat adapter for the kind. Not built: OpenRouter's
+  chat models, reading its model list or its key's limits (`GET /api/v1/key`), the attribution headers.
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
@@ -6932,6 +7012,11 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   of the node service, a reconnect) and a hello without one (an older node, a system without one) record nothing,
   and the latter keeps the saved ID. The boot ID decides nothing about Dispatches and is not in the client API,
   the web client or the metrics.
+- A node of this release also says it confirms its exits (`confirms_exits`): it reports a worker's end only from an
+  exit record that proves it (the shim item below), and each `exited` report it queues says so in its payload
+  (`{"confirmed": true}`). While an `exited` report an earlier release queued, without that payload, waits in the
+  outbox, the hello leaves the field out, so it never vouches for an exit the earlier release may have made up. A
+  node of an earlier release leaves the field out.
 - It then holds one WebSocket at `/node/v1/socket` with JSON `{type, payload}` frames of at most 1 MiB.
 - Installing a node (after Omnara's `GET /install/omnarad.sh` and `omnarad install`): the control plane serves a
   shell script at `GET /install/node.sh`, which holds no secret. It names the control plane (`HYPOMNEMA_PUBLIC_URL`,
@@ -7133,7 +7218,7 @@ The owner's commands:
   - `push regenerate-keys` makes new VAPID keys for Web Push and removes every subscribed device in the same step
     (issue #1047), the step to take when the key may have leaked; it prints how many devices it removed;
   - `gateway models apply FILE`, `gateway models list`, `gateway models rm <name>` manage the gateway's model
-    table; `gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio|none]` makes and prints an
+    table; `gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio,decisions|none]` makes and prints an
     owner key, with `--accounts a,b` (the only accounts it may use) and `--search-order codex,claude,exa` (its own
     web search order; issue #1277). `gateway keys set <id>` takes `--name`, `--models`, `--endpoints` (`*` restores
     every kind), `--accounts` (`*` restores every account) and `--search-order` (`settings` restores the order of
@@ -7516,7 +7601,9 @@ Node (`internal/node`):
   (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
   again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
   is already past it, before its first question or its end; a start that cannot be queued stops the worker, which
-  ends `start_failed` with that reason.
+  ends `start_failed` with that reason. A worker this daemon started whose start report could not be queued says
+  its start again before its result; if it still cannot, it ends `start_failed` with that reason rather than with a
+  result the control plane refuses while the Dispatch is `starting` (issue #1547).
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`
@@ -7539,7 +7626,25 @@ Node (`internal/node`):
     and closes stdin. If the worker is still alive after 30 s, the Supervisor asks the shim to kill it over the
     Dispatch's private socket, not by a recorded PID. A stop first revokes a launch the shim has not claimed; a
     shim that does not answer is killed with its process group only if its recorded identity still matches (the
-    temp-directory item below), and its exit stays unconfirmed.
+    temp-directory item below). The exit record that stop writes is confirmed only on proof that the worker ended
+    (the joint design for issues #1546 and #1548): no PID was recorded (the shim records it before it may claim its
+    launch), the shim was recorded in another boot, or, on a node whose workers run in scopes, the shim, its group
+    and its session are gone and the Dispatch's scope holds no live process over its subtree (`cgroup.events`
+    `populated 0`, the scope gone, or only an adopted worker's holder left). The scope taken is the one the shim
+    recorded in its identity when it was its Dispatch's own (`memlimit.OwnScope`), or an adopted worker's holder's.
+    On a node without scopes only the first two prove it (the owner's strict rule, 2026-12-02). Otherwise the record
+    is unconfirmed, and a later stop goes on past it, replacing it through a temporary file of its own once proved.
+    The Supervisor reports a worker's end only from a confirmed record: an unconfirmed one reports nothing and the
+    reader keeps the Dispatch, so no other worker starts for it, until a confirmed record replaces it or the worker
+    is released. A shim found dead is stopped once and its record read, never a made-up exit; a start that fails
+    after its shim launched stops it and hands it to the reader, which reports the failure (or the stop, for a start
+    a stop canceled) once confirmed. Each stop the control plane asks again (each lease renewal's `StopRequested`)
+    retries the kill of a worker whose end is unconfirmed; when that still proves nothing, the node reads the scope's
+    kills for memory and writes `cgroup.kill` of the Dispatch's verified scope (found by its unit's name with
+    `systemctl --user show` and checked as its own, or an adopted worker's holder's scope, as t3code's
+    `AgentScope.kill` and Nomad's process wrangler), and tries once more. Release, a hello's `release` and a reattach
+    never kill a scope: a hello's `release` cancels a start still running and releases the worker without asking it
+    to stop, and Release waits for a kill already being written and keeps any later one from starting. Without a verified scope the stop stays unconfirmed for the owner.
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in

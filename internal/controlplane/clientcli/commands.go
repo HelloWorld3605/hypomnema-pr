@@ -149,6 +149,11 @@ var commands = []command{
 		summary: "cancel a Task; a running worker is stopped first", flags: jsonFlag, run: tasksCancel,
 	},
 	{
+		name: "tasks end-stop", args: "<task_id>", min: 1, max: 1,
+		summary: "end, as canceled, a Task whose worker's stop could not be confirmed; never retried (owner)",
+		flags:   jsonFlag, run: tasksEndStop,
+	},
+	{
 		name: "tasks reopen", args: "<task_id>", min: 1, max: 1,
 		summary: "give a failed Task, or one waiting for a login, a new start", flags: jsonFlag, run: tasksReopen,
 	},

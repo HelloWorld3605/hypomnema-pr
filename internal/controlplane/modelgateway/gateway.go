@@ -147,17 +147,19 @@ func (k Key) Allows(model string) bool {
 type Endpoint string
 
 // The kinds: a web search (/v1/search and Codex's /v1/alpha/search), a page read (/v1/web/fetch), an image made
-// or edited (/v1/images/*), and speech heard or made with the voices listed (/v1/audio/*, issue #694, as OmniRoute's
-// audio category is /v1/audio: src/shared/constants/endpointCategories.ts:52).
+// or edited (/v1/images/*), speech heard or made with the voices listed (/v1/audio/*, issue #694, as OmniRoute's
+// audio category is /v1/audio: src/shared/constants/endpointCategories.ts:52), and a decision model's answer
+// (/v1/systemone, issue #1216, as OmniRoute's decisions category: endpointCategories.ts:82-85).
 const (
-	EndpointSearch Endpoint = "search"
-	EndpointFetch  Endpoint = "fetch"
-	EndpointImages Endpoint = "images"
-	EndpointAudio  Endpoint = "audio"
+	EndpointSearch    Endpoint = "search"
+	EndpointFetch     Endpoint = "fetch"
+	EndpointImages    Endpoint = "images"
+	EndpointAudio     Endpoint = "audio"
+	EndpointDecisions Endpoint = "decisions"
 )
 
 // Endpoints are every kind, in the order shown.
-var Endpoints = []Endpoint{EndpointSearch, EndpointFetch, EndpointImages, EndpointAudio}
+var Endpoints = []Endpoint{EndpointSearch, EndpointFetch, EndpointImages, EndpointAudio, EndpointDecisions}
 
 // Reaches reports whether the key may make a request of a kind: every key may when it lists none, as OmniRoute's
 // empty allowed_endpoints allows all (src/shared/utils/apiKeyPolicy.ts validateEndpointAccess).
@@ -630,7 +632,7 @@ func validateKeyAccess(models []string, endpoints []Endpoint) error {
 
 	for _, e := range endpoints {
 		if !slices.Contains(Endpoints, e) {
-			return fmt.Errorf("%w: %q is not search, fetch, images or audio", ErrInvalid, e)
+			return fmt.Errorf("%w: %q is not search, fetch, images, audio or decisions", ErrInvalid, e)
 		}
 	}
 

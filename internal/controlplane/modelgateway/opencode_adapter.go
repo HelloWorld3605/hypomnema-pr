@@ -193,7 +193,7 @@ func (s *Server) openCodeChatAsMessages(
 			return s.translated(ctx, call, resp, translation{
 				event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 				failed: func() bool { return stream.Failed() != nil }, opened: opened,
-				refusal: func() *http.Response {
+				refusal: func(rest bool) *http.Response {
 					failure := stream.Failed()
 					if failure == nil {
 						failure = &claude.Failure{
@@ -202,7 +202,10 @@ func (s *Server) openCodeChatAsMessages(
 						}
 					}
 
-					s.openCodeCool(ctx, p, token, call.upstream.Model, failure.Status, []byte(failure.Message), failure.ResetsAt)
+					if rest {
+						s.openCodeCool(ctx, p, token, call.upstream.Model, failure.Status, []byte(failure.Message),
+							failure.ResetsAt)
+					}
 
 					return claudeRefusal(failure, now)
 				},
@@ -234,7 +237,7 @@ func (s *Server) openCodeChatAsResponses(
 			return s.translated(ctx, call, resp, translation{
 				event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 				failed: func() bool { return stream.Failed() != nil }, opened: opened,
-				refusal: func() *http.Response {
+				refusal: func(rest bool) *http.Response {
 					failure := stream.Failed()
 					if failure == nil {
 						failure = &codex.Failure{
@@ -243,7 +246,10 @@ func (s *Server) openCodeChatAsResponses(
 						}
 					}
 
-					s.openCodeCool(ctx, p, token, call.upstream.Model, failure.Status, []byte(failure.Message), failure.ResetsAt)
+					if rest {
+						s.openCodeCool(ctx, p, token, call.upstream.Model, failure.Status, []byte(failure.Message),
+							failure.ResetsAt)
+					}
 
 					return codexRefusal(failure, now)
 				},

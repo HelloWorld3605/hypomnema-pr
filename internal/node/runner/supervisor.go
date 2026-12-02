@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
@@ -140,6 +141,65 @@ type Supervisor struct {
 
 	mu   sync.Mutex
 	jobs map[string]*Worker
+
+	// scopes finds and kills a Dispatch's scope for a stop; nil: the host's, through Memory.
+	scopes scopeOps
+}
+
+// scopeOps is how a stop proves a worker ended in its scope (N3 (b) of the joint design for issues #1546 and #1548)
+// and kills what is left there (N4): the host's cgroups, or a test's.
+type scopeOps interface {
+	// on says the node runs its workers in scopes of the workers' slice.
+	on() bool
+	// held is the scope an adopted worker's holder is in, and the holder's pid (memlimit.Held).
+	held(dir string) (string, int)
+	// named is the cgroup of the Dispatch's scope, found by its unit's name (memlimit.Limit.ScopeDir).
+	named(ctx context.Context, id string) (string, error)
+	// kill kills every process of the scope (memlimit.KillScope).
+	kill(dir string) error
+}
+
+// hostScopes are the host's scopes, as the Supervisor's Memory makes them.
+type hostScopes struct{ limit memlimit.Limit }
+
+func (h hostScopes) on() bool { return h.limit.On() }
+
+func (hostScopes) held(dir string) (string, int) { return memlimit.Held(dir) }
+
+func (h hostScopes) named(ctx context.Context, id string) (string, error) {
+	return h.limit.ScopeDir(ctx, id)
+}
+
+func (hostScopes) kill(dir string) error { return memlimit.KillScope(dir) }
+
+func (s *Supervisor) scopeOps() scopeOps {
+	if s.scopes != nil {
+		return s.scopes
+	}
+
+	return hostScopes{limit: s.Memory}
+}
+
+// proof is what a stop of the worker in dir may take as proof from its scope that it ended: none on a node without
+// scopes (the owner's strict rule, 2026-12-02); an adopted worker's holder's scope (memlimit.Held); else the scope its
+// shim recorded.
+func (s *Supervisor) proof(dir string, adopted bool) shim.Scope {
+	ops := s.scopeOps()
+	if !ops.on() {
+		return shim.Scope{}
+	}
+
+	scope := shim.Scope{On: true}
+	if adopted {
+		scope.Dir, scope.Holder = ops.held(dir)
+	}
+
+	return scope
+}
+
+// stopShim asks the worker's shim to stop it (shim.StopWith), with what its scope may prove.
+func (s *Supervisor) stopShim(ctx context.Context, w *Worker, reason string) error {
+	return shim.StopWith(ctx, w.socketDir, reason, s.proof(w.dir, w.adopted))
 }
 
 // Worker is one worker the Supervisor follows.
@@ -178,6 +238,28 @@ type Worker struct {
 	oomKills   int64
 	// uncontained says why an adopted worker could not be put in its scope; it was stopped for it.
 	uncontained string
+	// confirming says the worker's end waits for a confirmed exit record: its record is unconfirmed, or a stop of its
+	// shim was asked when it was found dead (N1 and C6 of the joint design for issues #1546 and #1548). The reader
+	// reports nothing until one is confirmed, and a stop asked again retries the kill.
+	confirming bool
+	// retrying says a retried stop runs (Supervisor.confirmStop).
+	retrying atomic.Bool
+	// killMu orders a retried stop's kill of the scope with Release: the kill is written only while the worker is
+	// still the Supervisor's, and Release waits for one in flight before it goes on (review round 1 of PR #1709).
+	killMu sync.Mutex
+}
+
+func (w *Worker) isConfirming() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return w.confirming
+}
+
+func (w *Worker) confirm() {
+	w.mu.Lock()
+	w.confirming = true
+	w.mu.Unlock()
 }
 
 // ID is the worker's Dispatch.
@@ -419,21 +501,36 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 	started = true
 
-	if err := waitSocket(ctx, socketDir); err != nil {
-		_ = shim.RevokeLaunch(dir)
+	w := &Worker{id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o}
 
-		return err
+	err = waitSocket(ctx, socketDir)
+	if err == nil {
+		err = shim.Send(ctx, socketDir, launch.First...)
 	}
 
-	if err := shim.Send(ctx, socketDir, launch.First...); err != nil {
-		_ = shim.RevokeLaunch(dir)
-
-		return err
+	if err != nil {
+		s.startFailed(ctx, w, err)
 	}
 
-	s.watch(ctx, &Worker{id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o})
+	s.watch(ctx, w)
 
 	return nil
+}
+
+// startFailed stops a worker whose start failed after its shim launched, and hands it to its reader, which reports
+// the failure once the stop is confirmed (C8 of the joint design for issues #1546 and #1548): an unconfirmed one
+// leaves the Dispatch starting, for the owner to cancel, rather than let another worker start beside this one. A
+// start canceled by a stop ends as that stop, as the daemon reported it before.
+func (s *Supervisor) startFailed(ctx context.Context, w *Worker, err error) {
+	w.startFailure = err.Error()
+	w.stopping = ctx.Err() != nil
+	w.confirming = true
+
+	if stopErr := s.stopShim(ctx, w, w.startFailure); stopErr != nil {
+		s.Logger.WarnContext(ctx, "stopping a worker whose start failed",
+			slog.String("event", "node.start_stop_failed"), slog.String("dispatch_id", w.id),
+			slog.String("error", stopErr.Error()))
+	}
 }
 
 func waitSocket(ctx context.Context, dir string) error {
@@ -524,7 +621,16 @@ func (s *Supervisor) Stop(id string) {
 	w.mu.Lock()
 	already := w.stopping
 	w.stopping = true
+	confirming := w.confirming
 	w.mu.Unlock()
+
+	// A worker whose end is not confirmed is killed again at each stop asked (N1 of the joint design for issues
+	// #1546 and #1548); the latch guards only the first interrupt.
+	if confirming {
+		s.confirmStop(w)
+
+		return
+	}
 
 	if already {
 		return
@@ -532,7 +638,7 @@ func (s *Supervisor) Stop(id string) {
 
 	interrupt := w.turn.Interrupt()
 	if interrupt == nil {
-		w.Report(context.Background(), shim.Stop(context.Background(), w.socketDir, "the worker was asked to stop"))
+		w.Report(context.Background(), s.stopShim(context.Background(), w, "the worker was asked to stop"))
 
 		return
 	}
@@ -541,10 +647,89 @@ func (s *Supervisor) Stop(id string) {
 
 	time.AfterFunc(stopGrace, func() {
 		if s.get(id) == w {
-			w.Report(context.Background(),
-				shim.Stop(context.Background(), w.socketDir, "the worker did not exit after an interrupt"))
+			w.Report(context.Background(), s.stopShim(context.Background(), w, "the worker did not exit after an interrupt"))
 		}
 	})
+}
+
+// confirmStop retries the stop of a worker whose end is not confirmed, away from the caller, one at a time. When
+// the retried stop still cannot prove the worker gone, what is left in the Dispatch's verified scope is killed with
+// cgroup.kill, the scope's count of kills for memory read first, and the stop is tried once more, which proves it
+// once the scope is empty (N4 of the joint design for issues #1546 and #1548: t3code's AgentScope.kill,
+// apps/server/src/process/agentScope.ts:371-428 at 4374266d290a; Nomad's process wrangler at a task's stop,
+// client/lib/proclib/wrangler.go:67-86 at e69216abad09; runc reads the OOM count before it kills,
+// libcontainer/process_linux.go:800-832 at 7403426c0f95). It runs only for a stop asked, never on Release.
+func (s *Supervisor) confirmStop(w *Worker) {
+	if !w.retrying.CompareAndSwap(false, true) {
+		return
+	}
+
+	go func() {
+		defer w.retrying.Store(false)
+
+		ctx := context.Background()
+		const reason = "the worker was asked to stop"
+
+		w.Report(ctx, s.stopShim(ctx, w, reason))
+
+		if exit, done, _ := shim.ReadExit(w.dir); (done && !exit.Unconfirmed) || s.get(w.id) != w {
+			return
+		}
+
+		if s.killScope(ctx, w) {
+			w.Report(ctx, s.stopShim(ctx, w, reason))
+		}
+	}()
+}
+
+// killScope kills every process left in the worker's verified scope: the scope named for its Dispatch and checked as
+// its own (memlimit.OwnScope), or for an adopted worker the one its holder is in; never a path a file recorded.
+// Without such a scope, nothing is killed, and the owner's command ends the stop.
+func (s *Supervisor) killScope(ctx context.Context, w *Worker) bool {
+	ops := s.scopeOps()
+	if !ops.on() {
+		return false
+	}
+
+	var dir string
+	var err error
+	if w.adopted {
+		dir, _ = ops.held(w.dir)
+	} else {
+		dir, err = ops.named(ctx, w.id)
+	}
+
+	if err != nil || dir == "" || !memlimit.OwnScope(dir, w.id) {
+		s.Logger.WarnContext(ctx, "a stop that could not be confirmed found no scope of the Dispatch to kill",
+			slog.String("event", "node.stop_unconfirmed"), slog.String("dispatch_id", w.id),
+			slog.Any("error", err))
+
+		return false
+	}
+
+	// A release after the lookup wins: once Release dropped the worker no scope is killed for it, and Release waits
+	// for a kill already being written.
+	w.killMu.Lock()
+	defer w.killMu.Unlock()
+
+	if s.get(w.id) != w {
+		return false
+	}
+
+	s.readScope(w, dir)
+
+	if err := ops.kill(dir); err != nil {
+		s.Logger.WarnContext(ctx, "could not kill the scope of a stop that could not be confirmed",
+			slog.String("event", "node.scope_kill_failed"), slog.String("dispatch_id", w.id),
+			slog.String("cgroup", dir), slog.String("error", err.Error()))
+
+		return false
+	}
+
+	s.Logger.InfoContext(ctx, "killed the scope of a stop that could not be confirmed",
+		slog.String("event", "node.scope_killed"), slog.String("dispatch_id", w.id), slog.String("cgroup", dir))
+
+	return true
 }
 
 // Release kills the worker and forgets it, reporting nothing. It returns once
@@ -558,13 +743,17 @@ func (s *Supervisor) Release(id string) {
 	dir := s.dir(id)
 
 	if w != nil {
+		// A retried stop's kill in flight ends first; none starts once the worker is dropped (killScope).
+		w.killMu.Lock()
 		w.cancel()
+		w.killMu.Unlock()
 		<-w.done
 	}
 
 	// A shim that listens is asked to stop its worker's whole tree; one that never did has its launch revoked.
 	if _, err := os.Stat(filepath.Join(dir, shim.SocketFile)); err == nil {
-		_ = shim.Stop(context.Background(), s.socketDir(id), "the worker was released")
+		_ = shim.StopWith(context.Background(), s.socketDir(id), "the worker was released",
+			s.proof(dir, w == nil || w.adopted))
 	} else {
 		_ = shim.RevokeLaunch(dir)
 	}
@@ -703,7 +892,8 @@ func choiceText(options []nodeproto.Option, option *int, text string) string {
 }
 
 // relay submits the questions the worker asked that the daemon has not.
-func relay(ctx context.Context, w *Worker) {
+func (s *Supervisor) relay(ctx context.Context, w *Worker) {
+
 	dir := bridge.Dir(w.dir)
 
 	qs, err := bridge.Questions(dir)
@@ -726,7 +916,7 @@ func relay(ctx context.Context, w *Worker) {
 				// and ends start_failed with the reason (review round 1 of PR #1467).
 				if !w.stoppedUnstarted {
 					w.stoppedUnstarted = true
-					w.Report(ctx, shim.Stop(ctx, w.socketDir, w.startFailure))
+					w.Report(ctx, s.stopShim(ctx, w, w.startFailure))
 				}
 
 				return
@@ -759,7 +949,10 @@ func recordAcknowledged(dir string, seq int, reportID string) {
 }
 
 // tail reads the journal from the saved offset until the worker exits, or
-// until it is released: a canceled reader reports nothing more.
+// until it is released: a canceled reader reports nothing more. An exit
+// record that is not confirmed ends nothing: the reader keeps the worker and
+// watches the record until a confirmed one replaces it (N1 of the joint
+// design for issues #1546 and #1548).
 func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 	defer close(w.done)
 
@@ -773,7 +966,7 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 		if n > 0 {
 			writeCheckpoint(w.dir, offset, w.turn.State())
 		}
-		relay(ctx, w)
+		s.relay(ctx, w)
 		s.relayPublish(ctx, w)
 
 		if err != nil {
@@ -793,13 +986,16 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 					continue
 				}
 
-				// A question asked just before the exit is still relayed.
-				relay(ctx, w)
-				s.ended(ctx, w, exit)
+				if exit.Unconfirmed {
+					w.confirm()
+				} else {
+					// A question asked just before the exit is still relayed.
+					s.relay(ctx, w)
+					s.ended(ctx, w, exit)
 
-				return
+					return
+				}
 			}
-
 		}
 		s.watchScope(ctx, w)
 
@@ -809,16 +1005,22 @@ func (s *Supervisor) tail(ctx context.Context, w *Worker) {
 			if changed {
 				writeCheckpoint(w.dir, offset, w.turn.State())
 			}
-			if reason != "" {
+			// The turn's kill is asked once; a stop whose end is not confirmed is retried only when one is asked.
+			if reason != "" && !w.isConfirming() {
 				forceStopping = true
-				w.Report(ctx, shim.Stop(ctx, w.socketDir, reason))
+				w.Report(ctx, s.stopShim(ctx, w, reason))
+				w.confirm()
 			}
 		}
-		if !forceStopping && n == 0 && ctx.Err() == nil {
+		// A shim found dead is stopped once: its exit record, the shim's own or what the stop proved, is read next;
+		// with none, the worker's end is unconfirmed (C6 of the joint design for issues #1546 and #1548). No exit is
+		// made up while a process of the worker may live.
+		if !forceStopping && n == 0 && ctx.Err() == nil && !w.isConfirming() {
 			if gone, why := shimGone(w); gone {
-				s.ended(ctx, w, shim.Exit{Code: -1, Error: why})
+				w.Report(ctx, s.stopShim(ctx, w, why))
+				w.confirm()
 
-				return
+				continue
 			}
 		}
 
@@ -890,8 +1092,14 @@ func readFrom(ctx context.Context, w *Worker, offset int64, batch bool) (int64, 
 	return n, nil
 }
 
-// ended reports the outcome once the worker exited.
+// ended reports the outcome once the worker exited. An exit that is not
+// confirmed reports nothing and keeps the worker (N1 of the joint design for
+// issues #1546 and #1548).
 func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
+	if exit.Unconfirmed {
+		return
+	}
+
 	s.forget(w)
 
 	w.mu.Lock()
@@ -931,9 +1139,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	}
 
 	if stopping {
-		if !exit.Unconfirmed {
-			w.Report(ctx, w.r.Stopped(ctx))
-		}
+		w.Report(ctx, w.r.Stopped(ctx))
 
 		return
 	}
@@ -943,13 +1149,18 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		w.Report(ctx, err)
 	}
 
-	if w.adopted && !started && (finished || res.Done) {
+	// A worker whose start the control plane may not have heard says it again before its result: an adopted one, or
+	// one whose CLI said it started but whose start report could not be queued (issue #1547). If it still cannot be,
+	// the worker ends start_failed with the reason, the one outcome a Dispatch still starting admits, rather than a
+	// result the control plane refuses while the Task waits on it.
+	unqueued := w.adopted || w.startFailure != ""
+	if unqueued && !started && (finished || res.Done) {
 		w.Started(ctx, "")
 		started = w.started
 	}
 
 	switch {
-	case !started && (!res.Done || w.adopted):
+	case !started && (!res.Done || unqueued):
 		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{Class: "start_failed", Summary: summary, Exit: ex}))
 	case finished:
@@ -1041,7 +1252,7 @@ func (s *Supervisor) watchScope(ctx context.Context, w *Worker) {
 			w.uncontained = err.Error()
 			w.mu.Unlock()
 
-			w.Report(ctx, shim.Stop(ctx, w.socketDir, "the worker could not be moved into the workers' slice"))
+			w.Report(ctx, s.stopShim(ctx, w, "the worker could not be moved into the workers' slice"))
 		case err != nil:
 			s.Logger.WarnContext(ctx, "could not put a worker in its scope of the workers' slice",
 				slog.String("event", "node.memory_scope_failed"), slog.String("dispatch_id", w.id),

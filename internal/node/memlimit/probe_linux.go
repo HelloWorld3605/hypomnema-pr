@@ -117,11 +117,6 @@ func cgroupOf(pid int) (string, error) {
 	return filepath.Join(cgroupRoot, path), nil
 }
 
-// inSlice says a cgroup directory is a scope inside WorkerSlice.
-func inSlice(dir string) bool {
-	return strings.Contains(dir, "/"+nodeproto.WorkerSlice+"/")
-}
-
 // ScopeOf is the cgroup directory of a worker's scope in WorkerSlice, from its shim's pid, for its memory.events
 // (ScopeOOMKills); an error for a shim that is not in the slice.
 func ScopeOf(pid int) (string, error) {
@@ -177,4 +172,66 @@ func unifiedPath(raw []byte) (string, error) {
 	}
 
 	return "", errors.New("the process is in no cgroup v2")
+}
+
+// OwnCgroup is the cgroup directory of the calling process, from /proc/self/cgroup: a shim records it when it is its
+// Dispatch's own scope (OwnScope), so a stop can later prove the scope empty.
+func OwnCgroup() (string, error) {
+	raw, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		return "", err
+	}
+
+	path, err := unifiedPath(raw)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(cgroupRoot, path), nil
+}
+
+// ScopeDir is the cgroup directory of the Dispatch's scope, found by its unit's name in the user's systemd manager, as
+// t3code's AgentScope.kill finds the scope it kills (apps/server/src/process/agentScope.ts:371-428 at 4374266d290a:
+// `systemctl --user show <unit> --property=ActiveState,ControlGroup`, and only an active one). It is the scope only
+// when it is the Dispatch's own in WorkerSlice (OwnScope).
+func (l Limit) ScopeDir(ctx context.Context, dispatchID string) (string, error) {
+	if !l.On() {
+		return "", errors.New("the workers' memory is not limited")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	unit := ScopeName(dispatchID)
+
+	out, err := runCommand(ctx, l.Systemctl, "--user", "show", unit, "--property=ActiveState,ControlGroup")
+	if err != nil {
+		return "", fmt.Errorf("reading %s: %w: %s", unit, err, strings.TrimSpace(string(out)))
+	}
+
+	values := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			values[key] = value
+		}
+	}
+
+	if state := values["ActiveState"]; state != "active" {
+		return "", fmt.Errorf("%s is %q, not active", unit, state)
+	}
+
+	dir := filepath.Join(cgroupRoot, filepath.Clean("/"+values["ControlGroup"]))
+	if values["ControlGroup"] == "" || !OwnScope(dir, dispatchID) {
+		return "", fmt.Errorf("%s is in %q, not in its scope of %s", unit, values["ControlGroup"], nodeproto.WorkerSlice)
+	}
+
+	return dir, nil
+}
+
+// KillScope kills every process of a scope's cgroup and its descendants at once, with the kernel's cgroup.kill
+// (Linux 5.14 and later; Documentation/admin-guide/cgroup-v2.rst), as t3code's AgentScope.kill and Nomad's process
+// wrangler at a task's stop do (client/lib/proclib/wrangler.go:67-86 at e69216abad09). Only a Dispatch's own scope is
+// killed: the caller checks it with OwnScope.
+func KillScope(dir string) error {
+	return os.WriteFile(filepath.Join(dir, "cgroup.kill"), []byte("1"), 0o600)
 }

@@ -258,6 +258,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/end-stop:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: EndUnconfirmedStop
+      summary: End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+      description: >-
+        For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking.
+        The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue
+        #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
+      responses:
+        "200":
+          description: The Task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        default: { $ref: "#/components/responses/Error" }
   /tasks/{task_id}/reopen:
     parameters:
       - $ref: "#/components/parameters/TaskID"
@@ -10414,14 +10431,14 @@ components:
             unchanged.
     GatewayEndpointSelection:
       type: string
-      enum: [search, fetch, images, audio, "*"]
+      enum: [search, fetch, images, audio, decisions, "*"]
     GatewayEndpoint:
       type: string
-      enum: [search, fetch, images, audio]
+      enum: [search, fetch, images, audio, decisions]
       description: >-
         A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images
         is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and
-        /v1/audio/voices.
+        /v1/audio/voices, decisions is /v1/systemone.
     CreatedGatewayKey:
       type: object
       required: [key, secret]
@@ -10593,7 +10610,7 @@ components:
           description: The model's or the key's name, or the account's label; empty for an account since removed.
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity, opencode_go).
+          description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter).
         counts: { $ref: "#/components/schemas/GatewayUsageCounts" }
     GatewayPerformance:
       type: object
@@ -10787,10 +10804,11 @@ components:
       properties:
         runtime:
           type: string
-          enum: [claude, opencode_go]
+          enum: [claude, opencode_go, openrouter]
           description: >-
             The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go
-            (issue #854), whose Console API key is the account.
+            (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the
+            account.
         label:
           type: string
           minLength: 1
@@ -10801,7 +10819,7 @@ components:
           minLength: 1
           maxLength: 4096
           writeOnly: true
-          description: The token `claude setup-token` prints, or the OpenCode Console key, one line.
+          description: The token `claude setup-token` prints, the OpenCode Console key or the OpenRouter API key, one line.
     NewAccountImport:
       type: object
       required: [runtime, credentials]
@@ -12035,6 +12053,7 @@ components:
             - antigravity_subscription
             - opencode_go
             - opencode_free
+            - openrouter
             - model_gateway
         base_url: { type: string }
         api_key_ref:

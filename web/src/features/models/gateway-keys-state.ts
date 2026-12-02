@@ -1,4 +1,4 @@
-import { AudioLines, FileText, Globe, ImageIcon, type LucideIcon } from "lucide-react"
+import { AudioLines, FileText, Globe, ImageIcon, type LucideIcon, Scale } from "lucide-react"
 
 import type {
   GatewayEndpoint,
@@ -27,6 +27,7 @@ function providerTitle(provider: string, kind: string) {
   if (kind === "codex_subscription") return "Codex subscription"
   if (kind === "antigravity_subscription") return "Antigravity"
   if (kind === "opencode_go") return "OpenCode Go"
+  if (kind === "openrouter") return "OpenRouter"
 
   return provider
 }
@@ -98,6 +99,7 @@ const runtimeNames: Record<string, string> = {
   codex: "Codex",
   antigravity: "Antigravity",
   opencode_go: "OpenCode Go",
+  openrouter: "OpenRouter",
 }
 
 // routingBadges mark a key with its own routing under its name in the keys table: how many accounts of each
@@ -200,4 +202,6 @@ export const endpointKinds: {
     shortLabel: "Audio",
     icon: AudioLines,
   },
+  // A decision model's answer (issue #1216), OmniRoute's "decisions" category (endpointCategories.ts:82-85).
+  { id: "decisions", title: "Asking a decision model", shortLabel: "Decisions", icon: Scale },
 ]

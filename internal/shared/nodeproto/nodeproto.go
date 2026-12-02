@@ -370,6 +370,14 @@ type HelloRequest struct {
 	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
 	// token, as before, since an App's token ends after an hour.
 	GitHubApp bool `json:"github_app,omitempty"`
+	// ConfirmsExits says the node reports a worker's end only from an exit record that proves it, and keeps the
+	// worker until one does (N1, N2 and N3 of the joint design for issues #1546 and #1548): its exited report during a
+	// stop the control plane could not confirm then confirms that stop. A node of an earlier release does not say it,
+	// and its exited report is refused there, as before. A node says it only while no exited report an earlier
+	// release queued waits in its outbox (one whose payload is not Exited with Confirmed), so the hello never vouches
+	// for an exit the node could not confirm (review round 1 of PR #1709).
+	ConfirmsExits bool `json:"confirms_exits,omitempty"`
+
 	// MemoryLimit says whether the node runs its workers in its systemd user slice WorkerSlice, under the memory
 	// ceiling the control plane sends as WorkerMemoryMax (issue #1313); nil: a node of an earlier release, which
 	// does not say.
@@ -664,6 +672,11 @@ type HelloResponse struct {
 	// (Ask.OneQuestion): a Dispatch offered by a later control plane may
 	// report to an earlier one after a reconnect.
 	QuestionParts bool `json:"question_parts,omitempty"`
+	// AsksAcrossEpochs says this control plane answers a question asked again at a later epoch, under its first
+	// report id, with the question it kept at an earlier one (issue #1553). A node moves a question still queued or
+	// unanswered to the epoch a reattach gave only when it is said; a control plane of an earlier release does not
+	// say it, and the node keeps its earlier replay.
+	AsksAcrossEpochs bool `json:"asks_across_epochs,omitempty"`
 	// WorkerMemoryMax is the memory, in bytes, that all the node's workers may use together: its allocatable
 	// memory as the control plane computes it (issue #1313). The node makes it WorkerSlice's MemoryMax. Zero (a
 	// node that never said its memory, or whose owner reserved all of it) and nil (not said, by a control plane of
@@ -867,6 +880,15 @@ const (
 	ErrorReplaced = "presence_replaced"
 	ErrorInvalid  = "invalid_message"
 )
+
+// Exited is the payload of an exited report. Confirmed says the node queued it from an exit record that proves
+// the worker ended (the joint design for issues #1546 and #1548, N3): set by every node that says ConfirmsExits,
+// absent from a report an earlier release queued. The control plane takes a confirmed exit as the confirmation of a
+// stop that was not confirmed in time, whatever the node's hello said, and hashes no payload into its receipt, so a
+// repeat with or without it is the same call; a control plane that does not read it ignores it.
+type Exited struct {
+	Confirmed bool `json:"confirmed,omitempty"`
+}
 
 // Started is the payload of a started report.
 type Started struct {

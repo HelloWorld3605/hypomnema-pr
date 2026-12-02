@@ -11,6 +11,7 @@ const runtimes: Record<string, string> = {
   codex_subscription: "codex",
   antigravity_subscription: "antigravity",
   opencode_go: "opencode_go",
+  openrouter: "openrouter",
 }
 
 // The name of a subscription as its vendor calls the product, and what kind of account it takes.
@@ -19,6 +20,7 @@ const subscriptions: Record<string, { name: string; account: string }> = {
   codex_subscription: { name: "Codex", account: "ChatGPT subscription" },
   antigravity_subscription: { name: "Antigravity", account: "Google subscription" },
   opencode_go: { name: "OpenCode Go", account: "OpenCode Go key" },
+  openrouter: { name: "OpenRouter", account: "OpenRouter key" },
 }
 
 export type Subscription = {
@@ -26,7 +28,7 @@ export type Subscription = {
   name: string
   // account is what kind of account signs in, such as "ChatGPT subscription".
   account: string
-  // runtime is what its accounts sign in for: claude, codex, antigravity or opencode_go.
+  // runtime is what its accounts sign in for: claude, codex, antigravity, opencode_go or openrouter.
   runtime: string
   accounts: Account[]
 }

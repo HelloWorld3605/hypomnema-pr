@@ -84,3 +84,38 @@ func TestAConnectingNodeSaysItsBootID(t *testing.T) {
 	_, raw = said("", false)
 	assert.NotContains(t, raw, "boot_id", "an ID that could not be read")
 }
+
+// Scenario (issues #1548 and #1553, compatibility): a control plane of a later release answers the hello with fields
+// this node does not know, such as asks_across_epochs; the node reads the rest of the answer as before.
+func TestANodeReadsTheHelloAnswerOfALaterControlPlane(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"node_id":"nod_1","asks_across_epochs":true,"a_field_of_a_later_release":{"x":1}}`))
+	}))
+	defer srv.Close()
+
+	resp, err := New(Config{URL: srv.URL, Token: "t"}, nil, nil, nil).hello(t.Context(), nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "nod_1", resp.NodeID)
+}
+
+// Scenario (issues #1546 and #1548, N2 of the joint design): a node that reports a worker's exit only once it is
+// confirmed says so at hello, so that a control plane takes its exit during a stop it could not confirm for the
+// stop's end. A node of an earlier release leaves the field out and is read as not saying it.
+func TestANodeSaysItConfirmsItsExits(t *testing.T) {
+	t.Parallel()
+
+	var raw map[string]json.RawMessage
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&raw))
+		_ = json.NewEncoder(w).Encode(nodeproto.HelloResponse{NodeID: "nod_1"})
+	}))
+	defer srv.Close()
+
+	_, err := New(Config{URL: srv.URL, Token: "t"}, nil, nil, nil).hello(t.Context(), []nodeproto.Claim{}, []string{})
+	require.NoError(t, err)
+
+	assert.JSONEq(t, "true", string(raw["confirms_exits"]))
+}

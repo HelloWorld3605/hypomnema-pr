@@ -169,6 +169,25 @@ func tasksCancel(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
+// tasksEndStop is the owner's word on a Task whose worker's stop could not be confirmed (issue #1548): it ends
+// canceled, and is not tried again.
+func tasksEndStop(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	resp, err := e.api.EndUnconfirmedStopWithResponse(ctx, fs.Arg(0))
+	if err != nil {
+		return fmt.Errorf("ending the task's unconfirmed stop: %w", err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("ending the task's unconfirmed stop", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	t := resp.JSON200
+
+	return e.print(fs, t, func() {
+		e.printf("task %s is %s; its worker may still run on its node\n", t.Id, t.Status)
+	})
+}
+
 func tasksReopen(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	resp, err := e.api.ReopenTaskWithResponse(ctx, fs.Arg(0))
 	if err != nil {

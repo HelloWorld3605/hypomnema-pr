@@ -717,6 +717,11 @@ const MuseRuntime = "muse"
 // the vault. No worker runs under it; the model gateway serves the provider of kind ProviderOpenCodeGo with it.
 const OpenCodeGoRuntime = "opencode_go"
 
+// OpenRouterRuntime is the runtime of an OpenRouter API key (issue #1216), kept as an OpenCode Go key is: one account
+// a key, as 9Router keeps one OpenRouter connection with its API key (open-sse/providers/registry/openrouter.js). No
+// worker runs under it; the model gateway asks OpenRouter's decision models with it.
+const OpenRouterRuntime = "openrouter"
+
 // runsOnNode reports whether a worker on a node can run under an account:
 // one whose CLI was logged in on that node. An account whose secret the
 // control plane keeps is the gateway's to serve.

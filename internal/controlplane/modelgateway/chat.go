@@ -781,6 +781,11 @@ func (s *Server) relayStream(
 
 		flush()
 		record.firstChunk(s.svc.clock.Now())
+
+		if finished && failure == "" && delivered(w) {
+			// The frame of the chunk with the finish reason reached the client whole (issue #1621).
+			answerEnded(resp.Body)
+		}
 	}
 
 	switch {
@@ -793,7 +798,9 @@ func (s *Server) relayStream(
 		// (Bifrost); the end mark is the gateway's to send.
 		record.Outcome = OutcomeOK
 
-		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		if _, err := io.WriteString(w, "data: [DONE]\n\n"); err == nil && delivered(w) {
+			answerEnded(resp.Body)
+		}
 	default:
 		// A provider that died looks like a clean end of the body, so only an
 		// end mark or a finish reason says the answer is whole (Bifrost).

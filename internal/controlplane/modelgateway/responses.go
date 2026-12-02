@@ -389,9 +389,9 @@ func (s *Server) passResponses(
 				return codexRefusal(failure, s.svc.clock.Now()), nil
 			}
 
-			s.accountState.served(token.AccountID)
-
-			return held, nil
+			// The account's failures in a row are forgotten once the answer is over, unless its client left first
+			// (issue #1621).
+			return whenOpened(ctx, held, func() { s.accountState.served(token.AccountID) }), nil
 		})
 }
 
@@ -484,6 +484,11 @@ func (s *Server) relayResponses(
 		if len(line) == 0 {
 			flush()
 			record.firstChunk(s.svc.clock.Now())
+
+			if completed && failure == "" && delivered(w) {
+				// The frame of the event that completes the answer reached the client whole (issue #1621).
+				answerEnded(resp.Body)
+			}
 		}
 	}
 

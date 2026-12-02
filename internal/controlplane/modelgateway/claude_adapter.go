@@ -213,7 +213,7 @@ func (s *Server) claudeAnswer(
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed: func() bool { return stream.Failed() != nil },
 		opened: func() { s.accountState.served(token.AccountID) },
-		refusal: func() *http.Response {
+		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {
 				failure = &claude.Failure{
@@ -222,7 +222,9 @@ func (s *Server) claudeAnswer(
 				}
 			}
 
-			s.claudeCool(ctx, token, failure, claudeCode(failure, nil))
+			if rest {
+				s.claudeCool(ctx, token, failure, claudeCode(failure, nil))
+			}
 
 			return claudeRefusal(failure, now)
 		},

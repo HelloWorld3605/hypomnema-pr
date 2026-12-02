@@ -31,10 +31,13 @@ type DispositionKind string
 // Dispositions.
 const (
 	// DispositionRetain: the Dispatch is still the node's at that epoch; carry on.
-	// Its lease is renewed with the answer.
+	// Its lease is renewed with the answer. A stop that was not confirmed in time
+	// is retained too, and each heartbeat asks for it again (issue #1548).
 	DispositionRetain DispositionKind = "retain"
 	// DispositionReattach: its outcome was marked unknown while the node was
 	// away; reattach to the same process (ReattachDispatch) or report it ended.
+	// The node is told so too when its reattach was taken and its answer lost
+	// (issue #1546): the reattach sent again gets the same answer.
 	DispositionReattach DispositionKind = "reattach"
 	// DispositionRelease: it is no longer the node's (settled, never accepted,
 	// another epoch or unknown); stop its worker and clean up.
@@ -160,12 +163,16 @@ func (s *Service) disposition(ctx context.Context, q *store.Queries, now int64, 
 	}
 
 	status := DispatchStatus(d.Status)
+	unknown := status == DispatchUnknown || status == DispatchStopUnknown
+	started := status == DispatchRunning || status == DispatchStopping
 
+	// The order is the joint design's for issues #1546 and #1548 (D2): the control plane's committed state decides
+	// each claim, as Omnara's reconciliation does (machine_daemon_reconciliation_store.go:356-428).
 	switch {
 	case d.NodeID != nodeID || status.settled() || status == DispatchQueued:
 		// A queued Dispatch was never accepted, so nothing of it runs; it is offered again.
 		return DispositionRelease, nil
-	case (status == DispatchUnknown || status == DispatchStopUnknown) && !d.ProcessRef.Valid:
+	case unknown && !d.ProcessRef.Valid:
 		// Its worker never started, so a reattach, which names the process, cannot match
 		// (Omnara fails a claimed process whose execution was never committed,
 		// execution_not_started). The node is told to release it.
@@ -175,25 +182,52 @@ func (s *Service) disposition(ctx context.Context, q *store.Queries, now int64, 
 		}
 
 		return DispositionRelease, nil
-	case status == DispatchUnknown || status == DispatchStopUnknown:
+	case status == DispatchStopUnknown && int(d.Epoch) == c.Epoch:
+		// A stop that was not confirmed stays the node's at the same epoch, never assumed stopped (issue #1548): the
+		// lease comes back, and each heartbeat asks for the stop again until the node confirms it (Omnara sends an
+		// accepted terminate again, machine_daemon_reconciliation_store.go:650-656).
+		return retain(ctx, q, now, d)
+	case status == DispatchStopUnknown:
+		return DispositionRelease, nil
+	case status == DispatchUnknown:
 		return DispositionReattach, nil
-	case int(d.Epoch) == c.Epoch:
-		// Retaining renews the lease: it may have run out while the control
-		// plane was down, and a lease that ran out is never renewed by a
-		// heartbeat (issue #833). Omnara's registration ends the same way, by
-		// renewing the lease of the runtime it reconciled
-		// (machine_daemon_runtime_store.go:218-233, "finalize daemon runtime
-		// registration lease").
-		if _, err := q.RetainLease(ctx, store.RetainLeaseParams{
-			Now: now, LeaseExpiresAt: now + LeaseDuration.Milliseconds(), ID: d.ID, Epoch: d.Epoch,
-		}); err != nil {
-			return "", fmt.Errorf("renewing the lease of retained dispatch %s: %w", d.ID, err)
+	case started && d.ProcessRef.Valid && int(d.Epoch) == c.Epoch+1:
+		// The node's reattach was taken and it restarted before it read the answer (issue #1546). Its reattach,
+		// sent again, gets the same answer (reattachTaken); the lease is renewed meanwhile, as at a retain.
+		if err := renewLease(ctx, q, now, d); err != nil {
+			return "", err
 		}
 
-		return DispositionRetain, nil
+		return DispositionReattach, nil
+	case int(d.Epoch) == c.Epoch:
+		return retain(ctx, q, now, d)
 	default:
 		return DispositionRelease, nil
 	}
+}
+
+// retain renews the lease of a Dispatch the node is told to retain: it may
+// have run out while the control plane was down, and a lease that ran out is
+// never renewed by a heartbeat (issue #833). Omnara's registration ends the
+// same way, by renewing the lease of the runtime it reconciled
+// (machine_daemon_runtime_store.go:218-233, "finalize daemon runtime
+// registration lease").
+func retain(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) (DispositionKind, error) {
+	if err := renewLease(ctx, q, now, d); err != nil {
+		return "", err
+	}
+
+	return DispositionRetain, nil
+}
+
+func renewLease(ctx context.Context, q *store.Queries, now int64, d store.Dispatch) error {
+	if _, err := q.RetainLease(ctx, store.RetainLeaseParams{
+		Now: now, LeaseExpiresAt: now + LeaseDuration.Milliseconds(), ID: d.ID, Epoch: d.Epoch,
+	}); err != nil {
+		return fmt.Errorf("renewing the lease of claimed dispatch %s: %w", d.ID, err)
+	}
+
+	return nil
 }
 
 // Offer is a queued Dispatch with what the node needs to prepare it.

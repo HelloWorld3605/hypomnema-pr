@@ -303,22 +303,22 @@ func (s *Service) AcceptDispatch(ctx context.Context, call NodeCall) (Accepted, 
 			return Accepted{}, err
 		}
 
-		return accepted(ctx, q, d, lease)
+		return accepted(ctx, q, d, int(d.Epoch)+1, lease)
 	})
 }
 
-// accepted is what a node learns when it takes a Dispatch: the new epoch and
+// accepted is what a node learns when it takes a Dispatch: the epoch it holds it at and
 // lease, the Conversation's CLI session, whether the worker gets the recovery
 // note, the follow-up it is asked (issue #666), and the answered Gate it
 // resumes from.
-func accepted(ctx context.Context, q *store.Queries, d store.Dispatch, lease int64) (Accepted, error) {
+func accepted(ctx context.Context, q *store.Queries, d store.Dispatch, epoch int, lease int64) (Accepted, error) {
 	conv, err := q.GetConversation(ctx, d.ConversationID)
 	if err != nil {
 		return Accepted{}, notFound(err, "conversation", d.ConversationID)
 	}
 
 	out := Accepted{
-		Epoch: int(d.Epoch) + 1, LeaseExpiresAt: millis(lease), Recovery: d.Recovery == 1,
+		Epoch: epoch, LeaseExpiresAt: millis(lease), Recovery: d.Recovery == 1,
 		CLISessionRef: conv.CliSessionRef.String,
 	}
 
@@ -419,7 +419,10 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 		}
 
 		return Beat{
-			LeaseExpiresAt: millis(lease), StopRequested: DispatchStatus(d.Status) == DispatchStopping, Answers: answers,
+			LeaseExpiresAt: millis(lease), Answers: answers,
+			// A stop that was not confirmed in time is asked again with every beat until it is (issue #1548; Omnara
+			// sends an accepted terminate the daemon has not applied again, machine_daemon_reconciliation_store.go:650-656).
+			StopRequested: DispatchStatus(d.Status) == DispatchStopping || DispatchStatus(d.Status) == DispatchStopUnknown,
 		}, nil
 	})
 }
@@ -523,7 +526,8 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 // ReportExited is the node saying the worker process exited without a final
 // report. That is never a success (Orca's finished_unverified): the outcome is
 // unknown until a report or the coordinator settles it. During a stop, the
-// exit is the confirmation of the stop.
+// exit is the confirmation of the stop; once the stop was not confirmed in
+// time (stop_unknown), only when the exit is confirmed (NodeCall.ConfirmsExits, issue #1548).
 func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 	return nodeVoid(ctx, s, call, "exited", nil, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
@@ -532,6 +536,15 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 
 		switch DispatchStatus(d.Status) {
 		case DispatchStopping:
+			return s.settleStopped(ctx, q, now, d)
+		case DispatchStopUnknown:
+			// A stop that was not confirmed in time is confirmed only by an exit that is (issue #1548, N2): an exit an
+			// earlier release queued may be one it assumed.
+			if !call.ConfirmsExits {
+				return fmt.Errorf("%w: dispatch %s is %s, and this exit is not confirmed",
+					ErrConflict, d.ID, d.Status)
+			}
+
 			return s.settleStopped(ctx, q, now, d)
 		case DispatchStarting, DispatchRunning:
 			return markUnknown(ctx, q, now, d, DispatchUnknown, UnknownExitedUnreported)
@@ -688,7 +701,18 @@ func (s *Service) settleGated(ctx context.Context, q *store.Queries, now int64, 
 // gets a new epoch. Omnara and Coder never revive a lost attempt; Omnigent
 // holds a sleeping host's turn, which suits long CLI sessions.
 func (s *Service) ReattachDispatch(ctx context.Context, call NodeCall, processRef string) (Accepted, error) {
-	return nodeCall(ctx, s, call, "reattach", processRef,
+	// A reattach sent again with its receipt is answered as reattachTaken answers it, so the answer is true when it is
+	// given (review round 1 of PR #1708): a lease that ran out once more since is renewed first, and a settled
+	// Dispatch is refused. A receipt of a reattach whose epoch has moved on since keeps its stored answer.
+	replay := func(q *store.Queries, now int64, d store.Dispatch, stored Accepted) (Accepted, error) {
+		if d.Epoch != int64(call.Epoch)+1 && !DispatchStatus(d.Status).settled() {
+			return stored, nil
+		}
+
+		return reattachTaken(ctx, q, now, d, call, processRef, now+LeaseDuration.Milliseconds())
+	}
+
+	return nodeCallReplay(ctx, s, call, "reattach", processRef,
 		func(q *store.Queries, now int64, d store.Dispatch) (Accepted, error) {
 			lease := now + LeaseDuration.Milliseconds()
 
@@ -701,35 +725,96 @@ func (s *Service) ReattachDispatch(ctx context.Context, call NodeCall, processRe
 			}
 
 			if n != 1 {
-				return Accepted{}, fmt.Errorf("%w: dispatch %s cannot be reattached (%s, epoch %d)",
-					ErrConflict, d.ID, d.Status, d.Epoch)
+				return reattachTaken(ctx, q, now, d, call, processRef, lease)
 			}
 
-			if err := emitDispatchStatus(ctx, q, now, d, DispatchRunning,
-				map[string]any{"epoch": d.Epoch + 1, "reattached": true}); err != nil {
+			if err := reattached(ctx, q, now, d, d.Epoch+1); err != nil {
 				return Accepted{}, err
 			}
 
-			task, err := q.GetTask(ctx, d.TaskID)
-			if err != nil {
-				return Accepted{}, notFound(err, "task", d.TaskID)
-			}
+			return accepted(ctx, q, d, int(d.Epoch)+1, lease)
+		}, replay)
+}
 
-			if err := transitionTask(ctx, q, now, d.TaskID, TaskRunning, BlockedNone, ""); err != nil {
-				return Accepted{}, err
-			}
+// reattached tells that an unknown Dispatch runs again at epoch, and moves its Task back to running; a cancel asked
+// meanwhile stops it at once.
+func reattached(ctx context.Context, q *store.Queries, now int64, d store.Dispatch, epoch int64) error {
+	if err := emitDispatchStatus(ctx, q, now, d, DispatchRunning,
+		map[string]any{"epoch": epoch, "reattached": true}); err != nil {
+		return err
+	}
 
-			if task.CancelRequestedAt.Valid {
-				running := d
-				running.Status, running.Epoch = string(DispatchRunning), d.Epoch+1
+	task, err := q.GetTask(ctx, d.TaskID)
+	if err != nil {
+		return notFound(err, "task", d.TaskID)
+	}
 
-				if err := requestStop(ctx, q, now, running); err != nil {
-					return Accepted{}, err
-				}
-			}
+	if err := transitionTask(ctx, q, now, d.TaskID, TaskRunning, BlockedNone, ""); err != nil {
+		return err
+	}
 
-			return accepted(ctx, q, d, lease)
+	if !task.CancelRequestedAt.Valid {
+		return nil
+	}
+
+	running := d
+	running.Status, running.Epoch = string(DispatchRunning), epoch
+
+	return requestStop(ctx, q, now, running)
+}
+
+// reattachTaken answers a reattach the conditional update did not match: one the control plane already took, sent
+// again because its answer was lost, its receipt was trimmed, or a node of a release before #1498 queued two (issue
+// #1546). The same node, the same process and the epoch the taken reattach left, on a Dispatch still started, get the
+// answer the first one got and a renewed lease, and nothing is told again. Only a reattach raises a started
+// Dispatch's epoch, so that epoch is the one this reattach would have made. A lease that ran out once more since
+// (unknown, lease_lost, at that epoch) is restored first: the Dispatch runs again at that epoch, as the answer says
+// (review round 1 of PR #1708). Accepted is never answered when nothing was renewed. Anything else is refused. Temporal answers
+// a start repeated with its RequestId with the stored answer, the id kept with the entity
+// (recordactivitytaskstarted/api.go:152-172); Omnara answers a claim by the committed state
+// (machine_daemon_reconciliation_store.go:356-428).
+func reattachTaken(ctx context.Context, q *store.Queries, now int64, d store.Dispatch, call NodeCall,
+	processRef string, lease int64,
+) (Accepted, error) {
+	st := DispatchStatus(d.Status)
+
+	if d.NodeID != call.NodeID || d.Epoch != int64(call.Epoch)+1 || !d.ProcessRef.Valid ||
+		d.ProcessRef.String != processRef || st.settled() || st == DispatchQueued || st == DispatchStarting {
+		return Accepted{}, fmt.Errorf("%w: dispatch %s cannot be reattached (%s, epoch %d)",
+			ErrConflict, d.ID, d.Status, d.Epoch)
+	}
+
+	refused := fmt.Errorf("%w: dispatch %s cannot be reattached (%s, epoch %d)", ErrConflict, d.ID, d.Status, d.Epoch)
+
+	if st == DispatchUnknown {
+		n, err := q.RestoreReattached(ctx, store.RestoreReattachedParams{
+			Now: now, LeaseExpiresAt: lease, ID: d.ID, Epoch: d.Epoch, NodeID: call.NodeID, ProcessRef: processRef,
 		})
+		if err != nil {
+			return Accepted{}, fmt.Errorf("restoring reattached dispatch %s: %w", d.ID, err)
+		}
+
+		if n != 1 {
+			return Accepted{}, refused
+		}
+
+		if err := reattached(ctx, q, now, d, d.Epoch); err != nil {
+			return Accepted{}, err
+		}
+
+		return accepted(ctx, q, d, int(d.Epoch), lease)
+	}
+
+	n, err := q.RetainLease(ctx, store.RetainLeaseParams{Now: now, LeaseExpiresAt: lease, ID: d.ID, Epoch: d.Epoch})
+	if err != nil {
+		return Accepted{}, fmt.Errorf("renewing the lease of reattached dispatch %s: %w", d.ID, err)
+	}
+
+	if n != 1 {
+		return Accepted{}, refused
+	}
+
+	return accepted(ctx, q, d, int(d.Epoch), lease)
 }
 
 // settle ends a Dispatch and moves its Task in the same transaction. A Task
@@ -1292,6 +1377,15 @@ func (s *Service) ListEffects(ctx context.Context, dispatchID string) ([]Effect,
 func nodeCall[T any](ctx context.Context, s *Service, call NodeCall, method string, payload any,
 	fn func(q *store.Queries, now int64, d store.Dispatch) (T, error),
 ) (T, error) {
+	return nodeCallReplay(ctx, s, call, method, payload, fn, nil)
+}
+
+// nodeCallReplay is nodeCall whose repeat with its receipt is answered by replay, given the stored response, rather
+// than by the stored response alone: for a call whose answer must still be true when it is given again.
+func nodeCallReplay[T any](ctx context.Context, s *Service, call NodeCall, method string, payload any,
+	fn func(q *store.Queries, now int64, d store.Dispatch) (T, error),
+	replay func(q *store.Queries, now int64, d store.Dispatch, stored T) (T, error),
+) (T, error) {
 	var out T
 
 	if call.NodeID == "" || call.DispatchID == "" || call.RequestID == "" {
@@ -1306,15 +1400,30 @@ func nodeCall[T any](ctx context.Context, s *Service, call NodeCall, method stri
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		r, err := q.GetReceipt(ctx, store.GetReceiptParams{Caller: call.NodeID, RequestID: call.RequestID})
 		if err == nil {
-			if r.Method != method || r.PayloadHash != hash {
-				return fmt.Errorf("%w: request %s was already used for another call", ErrConflict, call.RequestID)
+			if err := receiptMatches(ctx, q, call, method, payload, hash, r); err != nil {
+				return err
 			}
 
 			if err := json.Unmarshal([]byte(r.Response), &out); err != nil {
 				return fmt.Errorf("decoding the stored response of %s: %w", call.RequestID, err)
 			}
 
-			return nil
+			if replay == nil {
+				return nil
+			}
+
+			d, err := q.GetDispatch(ctx, call.DispatchID)
+			if err != nil {
+				return notFound(err, "dispatch", call.DispatchID)
+			}
+
+			if d.NodeID != call.NodeID {
+				return fmt.Errorf("%w: dispatch %s belongs to another node", ErrConflict, d.ID)
+			}
+
+			out, err = replay(q, now, d, out)
+
+			return err
 		}
 
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -1354,6 +1463,68 @@ func nodeCall[T any](ctx context.Context, s *Service, call NodeCall, method stri
 	})
 
 	return out, err
+}
+
+// receiptMatches says whether a stored receipt answers this call. For an ask (issue #1553, Q3) the Dispatch must
+// still be the node's and live, and a question asked again at a later epoch, as the node moves a queued or unanswered
+// one on after a reattach and keeps its report id, gets the question kept at an earlier one. The receipt's payload is
+// hashed at each earlier epoch to find it: Temporal answers a repeat by the request id kept with the entity
+// (recordactivitytaskstarted/api.go:152-172), and Kafka's producer keeps an attempt's identity across retries
+// (RecordAccumulator.java:1036-1048).
+func receiptMatches(ctx context.Context, q *store.Queries, call NodeCall, method string, payload any, hash string,
+	r store.Receipt,
+) error {
+	conflict := fmt.Errorf("%w: request %s was already used for another call", ErrConflict, call.RequestID)
+
+	if r.Method != method {
+		return conflict
+	}
+
+	if method != "ask" {
+		if r.PayloadHash != hash {
+			return conflict
+		}
+
+		return nil
+	}
+
+	d, err := q.GetDispatch(ctx, call.DispatchID)
+	if err != nil {
+		return notFound(err, "dispatch", call.DispatchID)
+	}
+
+	if d.NodeID != call.NodeID {
+		return fmt.Errorf("%w: dispatch %s belongs to another node", ErrConflict, d.ID)
+	}
+
+	if DispatchStatus(d.Status).settled() {
+		return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
+	}
+
+	if r.PayloadHash == hash {
+		return nil
+	}
+
+	// Only a call at the Dispatch's own epoch finds a question kept at an earlier one.
+	if int64(call.Epoch) != d.Epoch {
+		return conflict
+	}
+
+	for epoch := range call.Epoch {
+		earlier := call
+		earlier.Epoch = epoch
+
+		h, err := payloadHash(method, earlier, payload)
+		if err != nil {
+			return err
+		}
+
+		if h == r.PayloadHash {
+			return nil
+		}
+	}
+
+	return conflict
 }
 
 // nodeVoid is nodeCall for a call that returns nothing.

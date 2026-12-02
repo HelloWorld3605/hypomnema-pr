@@ -76,6 +76,12 @@ func TestRemovingOpenCodeZenTakesOffItsProviderAndWhatNamesIt(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 
+	// The providers of other kinds the migrations seeded before this one, with their models, are left as they are.
+	keptModels := map[string]int{}
+	for _, kept := range []string{"opencode-go", "opencode-free", "openrouter"} {
+		keptModels[kept] = count(`SELECT count(*) FROM models WHERE provider = ?`, kept)
+	}
+
 	up := func() {
 		t.Helper()
 
@@ -90,6 +96,11 @@ func TestRemovingOpenCodeZenTakesOffItsProviderAndWhatNamesIt(t *testing.T) {
 		assert.Equal(t, 1, count(`SELECT count(*) FROM gateway_usage WHERE id = 'u1' AND provider = 'opencode-zen'`),
 			"a past call stays as history")
 		assert.Positive(t, count(`SELECT count(*) FROM models WHERE provider = 'opencode-go'`), "Go keeps its models")
+		for _, kept := range []string{"opencode-go", "opencode-free", "openrouter"} {
+			assert.Equal(t, 1, count(`SELECT count(*) FROM providers WHERE name = ?`, kept), "%s stays", kept)
+			assert.Equal(t, keptModels[kept], count(`SELECT count(*) FROM models WHERE provider = ?`, kept),
+				"%s keeps its models", kept)
+		}
 	}
 
 	up()
