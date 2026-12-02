@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"content":"Let me check "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"content":"the weather."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_w1","type":"function","function":{"name":"get_weather","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"city\":"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-q1","object":"chat.completion.chunk","created":1764633600,"model":"auto","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Hanoi\"}"}}]},"finish_reason":null}]}
+
+data: {"created":1764633600,"model":"qmodel_latest","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":120,"completion_tokens":18,"total_tokens":138,"cached_tokens":64,"cache_creation_tokens":0,"reasoning_tokens":0,"prompt_tokens_details":{"cached_tokens":64}},"id":"chatcmpl-q1","object":"chat.completion.chunk"}
+
+data: [DONE]
+

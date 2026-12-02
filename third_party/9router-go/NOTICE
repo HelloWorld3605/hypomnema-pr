@@ -1,0 +1,31 @@
+9router-go
+Copyright (c) 2024-2026 decolua and contributors
+Copyright (c) 2026 Luqmanul Hakim
+
+Used under the MIT License (third_party/9router-go/LICENSE, copied from the project with its notice). Source:
+https://github.com/luqman-v1/9router-go at 1ff84c8b5dbff1c4172de0709c93c40a3531552d.
+
+What is ported from it here, rewritten to fit Hypomnema (issue #1736, Qoder):
+
+- internal/controlplane/qoder/cosy.go: COSY signing and the body's encoding, from internal/proxy/executor/qoder.go
+  (buildQoderCosyHeaders, aesEncryptCBCBase64, rsaEncryptBase64, qoderCosySigPath, the RSA public key),
+  qoder_encoding.go (QoderEncodeBody and its alphabets) and qoder_queue.go (QoderDeriveMachineID).
+- internal/controlplane/qoder/jobtoken.go: the PAT's exchange and the user info, from qoder_credentials.go
+  (ExchangeQoderJobToken, FetchQoderUserID) and qoder.go (qoderResolveCredential).
+- internal/controlplane/qoder/qoder.go: the endpoints, from qoder_endpoints.go and qoder.go (qoderInferenceHost,
+  qoderChatURL).
+- internal/controlplane/qoder/catalog.go: the model list and model_config, from qoder_catalog.go,
+  qoder_catalog_refresh.go and qoder_aliases.go, with the rows of internal/providers/registry_models.go and
+  internal/providers/capabilities.go and the Sonus and Cantus rows of internal/handlers/chat/live_catalog.go.
+- internal/controlplane/qoder/request.go: the chat payload, from qoder_request.go and qoder.go
+  (qoderApplyChatHeaders, qoderModelSource).
+- internal/controlplane/qoder/tier.go: the context tier, from qoder_context_tier.go (its auto mode).
+- internal/controlplane/qoder/attachments.go: image attachments, from qoder_attachments.go.
+- internal/controlplane/qoder/stream.go: the stream's envelopes, the refusals and the queue signal, from
+  qoder_sse.go and qoder_queue.go (ParseQoderQueueInfo, computeQoderQueueDelayMs's bounds).
+- internal/controlplane/qoder/quota.go: the quota, from internal/handlers/dashboard/usage_providers.go
+  (fetchQoderUsageAt).
+- internal/controlplane/orchestration/migrations/*_qoder_provider.sql: the provider's first models, from
+  internal/providers/registry_models.go.
+
+Files changed by Hypomnema are Hypomnema's; the notice above says what each was ported from.

@@ -20,4 +20,11 @@ the relay's dispatch path (opencodeRelay.ts freeTierDispatchBase), the session i
 (opencodeInjectedToolFilter.ts) and the reading of a free-tier refusal (opencodeFreeTierRetry.ts,
 opencodeGeoBlock.ts isOpencodeFreeTierRefusal).
 
+What is followed from it in Hypomnema's Qoder provider (issue #1736; OmniRoute at fbeedfab0f): the job token's
+reading and cache (open-sse/services/qoderCli.ts parseQoderJobTokenResponse, resolveQoderJobToken,
+invalidateQoderJobToken) in internal/controlplane/qoder/jobtoken.go, and the statuses of a refusal Qoder wraps in a
+200 envelope, 503 upstream_busy for its 10605 queue and 429 qoder_billing_block for a billing block
+(open-sse/executors/qoder.ts unwrapQoderEnvelope, #3510), kept to the model rather than the account (#18572), in
+internal/controlplane/qoder/stream.go and internal/controlplane/modelgateway/qoder_adapter.go.
+
 Files changed by Hypomnema are Hypomnema's; the notices above say what each was copied or adapted from.
