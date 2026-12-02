@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>Issue #1732: a live meeting follows the speech-to-text order</title>
 <style>body{font:14px system-ui;margin:16px}figure{display:inline-block;margin:8px;vertical-align:top}img{max-width:480px;border:1px solid #ccc}figcaption{font-size:12px}</style>
 <h1>Issue #1732: a live meeting follows the speech-to-text order, with ElevenLabs realtime</h1>
-<p>Taken by web/tests/audio.spec.ts ("the owner picks ElevenLabs's model for meetings recorded live") and web/tests/meetings.spec.ts ("a meeting recorded live says which provider heard it") against a fake client API with made-up data; desktop (1280x720) and phone (Pixel 7), light and dark. "Before" is main (d70ab454) built and run with the same scenario.</p>
+<p>Taken by web/tests/audio.spec.ts ("the owner picks ElevenLabs's model for meetings recorded live") and web/tests/meetings.spec.ts ("a meeting recorded live says which provider heard it", "a recording stops when no provider can hear it live") against a fake client API with made-up data; desktop (1280x720) and phone (Pixel 7), light and dark. "Before" is main (d70ab454) built and run with the same scenario.</p>
 <h2>The Audio page's speech-to-text section, with an ElevenLabs key (before: main; after: this PR)</h2>
 <figure><img src="after-audio-live-dark-desktop.png" loading="lazy" alt="after-audio-live-dark-desktop.png"><figcaption>after-audio-live-dark-desktop.png</figcaption></figure>
 <figure><img src="after-audio-live-dark-phone.png" loading="lazy" alt="after-audio-live-dark-phone.png"><figcaption>after-audio-live-dark-phone.png</figcaption></figure>
@@ -11,9 +11,11 @@
 <figure><img src="before-audio-live-dark-phone.png" loading="lazy" alt="before-audio-live-dark-phone.png"><figcaption>before-audio-live-dark-phone.png</figcaption></figure>
 <figure><img src="before-audio-live-light-desktop.png" loading="lazy" alt="before-audio-live-light-desktop.png"><figcaption>before-audio-live-light-desktop.png</figcaption></figure>
 <figure><img src="before-audio-live-light-phone.png" loading="lazy" alt="before-audio-live-light-phone.png"><figcaption>before-audio-live-light-phone.png</figcaption></figure>
-<h2>After only: ElevenLabs's live model picker open, its realtime models only</h2>
+<h2>After only: ElevenLabs's live model picker open, its realtime models only (dark and light)</h2>
 <figure><img src="after-audio-live-models-dark-desktop.png" loading="lazy" alt="after-audio-live-models-dark-desktop.png"><figcaption>after-audio-live-models-dark-desktop.png</figcaption></figure>
 <figure><img src="after-audio-live-models-dark-phone.png" loading="lazy" alt="after-audio-live-models-dark-phone.png"><figcaption>after-audio-live-models-dark-phone.png</figcaption></figure>
+<figure><img src="after-audio-live-models-light-desktop.png" loading="lazy" alt="after-audio-live-models-light-desktop.png"><figcaption>after-audio-live-models-light-desktop.png</figcaption></figure>
+<figure><img src="after-audio-live-models-light-phone.png" loading="lazy" alt="after-audio-live-models-light-phone.png"><figcaption>after-audio-live-models-light-phone.png</figcaption></figure>
 <h2>After only: scribe_v3_live picked, saved with the live kind</h2>
 <figure><img src="after-audio-live-chosen-dark-desktop.png" loading="lazy" alt="after-audio-live-chosen-dark-desktop.png"><figcaption>after-audio-live-chosen-dark-desktop.png</figcaption></figure>
 <figure><img src="after-audio-live-chosen-dark-phone.png" loading="lazy" alt="after-audio-live-chosen-dark-phone.png"><figcaption>after-audio-live-chosen-dark-phone.png</figcaption></figure>
@@ -28,3 +30,12 @@
 <figure><img src="before-meeting-heard-by-dark-phone.png" loading="lazy" alt="before-meeting-heard-by-dark-phone.png"><figcaption>before-meeting-heard-by-dark-phone.png</figcaption></figure>
 <figure><img src="before-meeting-heard-by-light-desktop.png" loading="lazy" alt="before-meeting-heard-by-light-desktop.png"><figcaption>before-meeting-heard-by-light-desktop.png</figcaption></figure>
 <figure><img src="before-meeting-heard-by-light-phone.png" loading="lazy" alt="before-meeting-heard-by-light-phone.png"><figcaption>before-meeting-heard-by-light-phone.png</figcaption></figure>
+<h2>The recording stopped because no provider can hear it live (before: "Add a Soniox key"; after: "Add a Soniox or ElevenLabs key")</h2>
+<figure><img src="after-recording-unavailable-dark-desktop.png" loading="lazy" alt="after-recording-unavailable-dark-desktop.png"><figcaption>after-recording-unavailable-dark-desktop.png</figcaption></figure>
+<figure><img src="after-recording-unavailable-dark-phone.png" loading="lazy" alt="after-recording-unavailable-dark-phone.png"><figcaption>after-recording-unavailable-dark-phone.png</figcaption></figure>
+<figure><img src="after-recording-unavailable-light-desktop.png" loading="lazy" alt="after-recording-unavailable-light-desktop.png"><figcaption>after-recording-unavailable-light-desktop.png</figcaption></figure>
+<figure><img src="after-recording-unavailable-light-phone.png" loading="lazy" alt="after-recording-unavailable-light-phone.png"><figcaption>after-recording-unavailable-light-phone.png</figcaption></figure>
+<figure><img src="before-recording-unavailable-dark-desktop.png" loading="lazy" alt="before-recording-unavailable-dark-desktop.png"><figcaption>before-recording-unavailable-dark-desktop.png</figcaption></figure>
+<figure><img src="before-recording-unavailable-dark-phone.png" loading="lazy" alt="before-recording-unavailable-dark-phone.png"><figcaption>before-recording-unavailable-dark-phone.png</figcaption></figure>
+<figure><img src="before-recording-unavailable-light-desktop.png" loading="lazy" alt="before-recording-unavailable-light-desktop.png"><figcaption>before-recording-unavailable-light-desktop.png</figcaption></figure>
+<figure><img src="before-recording-unavailable-light-phone.png" loading="lazy" alt="before-recording-unavailable-light-phone.png"><figcaption>before-recording-unavailable-light-phone.png</figcaption></figure>

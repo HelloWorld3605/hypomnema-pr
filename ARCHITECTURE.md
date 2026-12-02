@@ -6065,8 +6065,9 @@ owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, ab
   a realtime model (the `live` kind, issue #1732): Soniox's `stt-rt-v6` alone, ElevenLabs's the owner's choice,
   `scribe_v2_realtime` by default (`gateway_audio_providers.live_model`). `PUT
   /gateway/audio/providers/{provider}/model` `{model, kind?}` sets one (tts when no kind; `live` for ElevenLabs
-  only); `GET /gateway/audio/models` lists both providers' models with their kind, ElevenLabs's realtime models
-  (`scribe_v2_realtime`, `scribe_v3_live`, LiveKit's list) among them. A row's kind is told by its model (`speech.KindOf`: Soniox's
+  only); `GET /gateway/audio/models` lists both providers' models with their kind, among them the realtime models
+  ElevenLabs's `GET /v1/models` lists (the ids `scribe_v2_realtime` and `scribe_v3_live`, LiveKit's list; one it does
+  not list is not offered). A row's kind is told by its model (`speech.KindOf`: Soniox's
   `stt-…`, ElevenLabs's Scribe; a realtime model counts as speech to text), so the Audio page's tally keeps across a
   model upgrade. Speech to text and text to speech each ask
   the providers that are on in the owner's order for that kind; the first that answers wins and the answer says why
@@ -6224,16 +6225,19 @@ gateway chat model writes its summary, decisions and actions.
   `/v1/speech-to-text/realtime` with the chosen model, `audio_format=pcm_24000`, `commit_strategy=vad`,
   `include_timestamps=true`, the meeting's `language_code` and the Dictionary's first 50 words of at most 20
   characters as `keyterms`, the key in `xi-api-key`; the audio as base64 `input_audio_chunk`s, an empty chunk as the
-  keepalive and an empty commit as the end; a `partial_transcript` is the preview and only each commit's
+  keepalive and an empty commit as the end, after which the stream ends once a commit came, every plain commit has
+  its timestamped copy and 2 s pass without another (LiveKit's pairing and end-of-speech grace), so a VAD commit on
+  its way does not cut the last words; a `partial_transcript` is the preview and only each commit's
   `committed_transcript_with_timestamps` becomes a line (its plain copy is skipped), without a speaker (shown as the
   track's unnamed voice, an online microphone still "You"); an `auth_error`, `quota_exceeded` or `rate_limited`
   message rests the key as a 401, 402 or 429 would. A failed stream reopens after 2/5/10/20/30 s, the provider it
-  was using asked first and then the next, replays the last 5 s
+  was using asked first and then the next, each open with its own 15 s, replays the last 5 s
   sent, then the audio that came meanwhile (kept up to 30 s; past it the track ends behind), and shifts the new
   stream's times; a stream stopped while a new one is awaited waits for it (a wait before asking is cut short) and
   sends it that audio before the end; a track whose socket drops keeps the words already final, and stays among the
   meeting's tracks until they are kept; a final token that ends at or before the track's last kept line is dropped, so
-  a replay, or a browser that reconnects with an earlier offset, never keeps a line twice. A stream more than 30 s
+  a replay, or a browser that reconnects with an earlier offset, never keeps a line twice; after a failover to another
+  provider a final word that starts before that line's end is dropped too, as two providers time words apart. A stream more than 30 s
   behind ends its track. Lines are appended as final (`meetingstore.AppendLine`). Each track's PCM is written to
   `<id>.<track>.pcm` at its offset on the meeting's clock; `POST /meetings/{id}/end` first stops any track opening
   (one still opening ends at once, having heard nothing, its stream closed by its opening or by the end, whichever
@@ -6243,7 +6247,7 @@ gateway chat model writes its summary, decisions and actions.
   `transcribing`). The meeting keeps who heard it: each stream that opens writes its provider and model on the
   recording meeting (`meetingstore.Heard`), and the end keeps it (Soniox's `stt-rt-v6` when no stream opened). Each
   track's audio seconds are counted on the `meetings` key when it closes, on each provider and model that heard part
-  of it. Nothing ends a
+  of it; replayed seconds count on the provider that heard them again. Nothing ends a
   meeting by itself: one left recording keeps its length (`duration_ms`, the longest track kept) to resume from.
 - Speakers: a voice is named for the whole meeting (`PUT /meetings/{id}/speakers/{label}?track=`, the track absent
   for the one track holding the label; a name another voice of its track has merges the two) or one line is given to a name (`PUT /meetings/{id}/lines/{n}/speaker`; a new name is a new

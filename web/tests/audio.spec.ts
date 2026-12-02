@@ -513,4 +513,8 @@ test("the owner picks ElevenLabs's model for meetings recorded live", async ({ p
   await expect(eleven).toContainText("Live scribe_v3_live")
   await eleven.scrollIntoViewIfNeeded()
   await shot(page, "audio-live-chosen-light")
+
+  await live.click()
+  await expect(page.getByRole("option", { name: "scribe_v2_realtime" })).toBeVisible()
+  await shot(page, "audio-live-models-light")
 })
