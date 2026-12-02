@@ -244,6 +244,9 @@ type Worker struct {
 	confirming bool
 	// retrying says a retried stop runs (Supervisor.confirmStop).
 	retrying atomic.Bool
+	// killMu orders a retried stop's kill of the scope with Release: the kill is written only while the worker is
+	// still the Supervisor's, and Release waits for one in flight before it goes on (review round 1 of PR #1709).
+	killMu sync.Mutex
 }
 
 func (w *Worker) isConfirming() bool {
@@ -704,6 +707,15 @@ func (s *Supervisor) killScope(ctx context.Context, w *Worker) bool {
 		return false
 	}
 
+	// A release after the lookup wins: once Release dropped the worker no scope is killed for it, and Release waits
+	// for a kill already being written.
+	w.killMu.Lock()
+	defer w.killMu.Unlock()
+
+	if s.get(w.id) != w {
+		return false
+	}
+
 	s.readScope(w, dir)
 
 	if err := ops.kill(dir); err != nil {
@@ -731,7 +743,10 @@ func (s *Supervisor) Release(id string) {
 	dir := s.dir(id)
 
 	if w != nil {
+		// A retried stop's kill in flight ends first; none starts once the worker is dropped (killScope).
+		w.killMu.Lock()
 		w.cancel()
+		w.killMu.Unlock()
 		<-w.done
 	}
 

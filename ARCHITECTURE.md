@@ -6910,7 +6910,10 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   and the latter keeps the saved ID. The boot ID decides nothing about Dispatches and is not in the client API,
   the web client or the metrics.
 - A node of this release also says it confirms its exits (`confirms_exits`): it reports a worker's end only from an
-  exit record that proves it (the shim item below). A node of an earlier release leaves the field out.
+  exit record that proves it (the shim item below), and each `exited` report it queues says so in its payload
+  (`{"confirmed": true}`). While an `exited` report an earlier release queued, without that payload, waits in the
+  outbox, the hello leaves the field out, so it never vouches for an exit the earlier release may have made up. A
+  node of an earlier release leaves the field out.
 - It then holds one WebSocket at `/node/v1/socket` with JSON `{type, payload}` frames of at most 1 MiB.
 - Installing a node (after Omnara's `GET /install/omnarad.sh` and `omnarad install`): the control plane serves a
   shell script at `GET /install/node.sh`, which holds no secret. It names the control plane (`HYPOMNEMA_PUBLIC_URL`,
@@ -7527,7 +7530,8 @@ Node (`internal/node`):
     kills for memory and writes `cgroup.kill` of the Dispatch's verified scope (found by its unit's name with
     `systemctl --user show` and checked as its own, or an adopted worker's holder's scope, as t3code's
     `AgentScope.kill` and Nomad's process wrangler), and tries once more. Release, a hello's `release` and a reattach
-    never kill a scope. Without a verified scope the stop stays unconfirmed for the owner.
+    never kill a scope: a hello's `release` cancels a start still running and releases the worker without asking it
+    to stop, and Release waits for a kill already being written and keeps any later one from starting. Without a verified scope the stop stays unconfirmed for the owner.
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in

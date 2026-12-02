@@ -373,7 +373,9 @@ type HelloRequest struct {
 	// ConfirmsExits says the node reports a worker's end only from an exit record that proves it, and keeps the
 	// worker until one does (N1, N2 and N3 of the joint design for issues #1546 and #1548): its exited report during a
 	// stop the control plane could not confirm then confirms that stop. A node of an earlier release does not say it,
-	// and its exited report is refused there, as before.
+	// and its exited report is refused there, as before. A node says it only while no exited report an earlier
+	// release queued waits in its outbox (one whose payload is not Exited with Confirmed), so the hello never vouches
+	// for an exit the node could not confirm (review round 1 of PR #1709).
 	ConfirmsExits bool `json:"confirms_exits,omitempty"`
 
 	// MemoryLimit says whether the node runs its workers in its systemd user slice WorkerSlice, under the memory
@@ -873,6 +875,13 @@ const (
 	ErrorReplaced = "presence_replaced"
 	ErrorInvalid  = "invalid_message"
 )
+
+// Exited is the payload of an exited report. Confirmed says the node queued it from an exit record that proves
+// the worker ended (the joint design for issues #1546 and #1548, N3): set by every node that says ConfirmsExits,
+// absent from a report an earlier release queued. A control plane that does not read it ignores it.
+type Exited struct {
+	Confirmed bool `json:"confirmed,omitempty"`
+}
 
 // Started is the payload of a started report.
 type Started struct {
