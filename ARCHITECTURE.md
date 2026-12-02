@@ -6653,7 +6653,11 @@ its client API, its CLI and the Bots' tools.
   (`inbox_update` `why_open` `promised`), as inbox-zero keeps one status per thread; `brief.md`'s replies owed today
   are the `asked_directly` items due today. A run gets at most 15 conversations (`perRun`), direct chats and those that
   tag or name the owner first, then groups, chats with only his own new messages, mail and meetings; the rest is
-  carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). A conversation of
+  carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). With
+  `triageDecisions` on in `thu-ky/filters.json` (off by default, on nowhere), the check asks the decision model one
+  choice question per conversation new this run and sets aside one it answers `skip` at 0.6 or more; anything else,
+  an error or 4 s without an answer leaves it as it was (issue #1216, decision 8). The check's box has no way to reach
+  the gateway yet, so on it only says so (`deploy/thu-ky/README.md`, "The triage's decision"). A conversation of
   Zalo, WhatsApp or Telegram is named `<integration>:<label>`, the label the reads' answers give when the Bot has one account
   and its tools' schemas name none (issue #1124). After the batch, `triage` gives a priority with its reason and a
   project to each open or proposed item of its own that has none (those added before #1157; the store lets a Bot

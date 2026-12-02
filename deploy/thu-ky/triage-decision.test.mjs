@@ -162,6 +162,39 @@ test("a Lark thread is asked with its replies, the owner's tag marked", async ()
   assert.equal(thread.state.conversation.source, "lark");
 });
 
+test("a mail thread is asked with its mails' senders and snippets, the owner's sent ones his", async () => {
+  const headers = (from, subject) => [{ name: "From", value: from }, { name: "Subject", value: subject }];
+  const mails = [
+    { id: "m1", threadId: "t1", labelIds: ["INBOX"], internalDate: "1795740000000", snippet: "Can you send the quote?",
+      payload: { headers: headers("Lan <lan@example.com>", "Quote") } },
+    { id: "m2", threadId: "t1", labelIds: ["SENT"], internalDate: "1795740600000", snippet: "Tomorrow morning.",
+      payload: { headers: headers("me@example.com", "Re: Quote") } },
+  ];
+  const call = async (name, args) => {
+    if (name !== "account_read") return {};
+    const path = args.path.split("?")[0];
+    if (path === "/gmail/v1/users/me/messages") return { status: 200, records: { messages: mails.map(({ id }) => ({ id })) } };
+    if (path.startsWith("/gmail/v1/users/me/messages/")) {
+      return { status: 200, records: mails.find((m) => m.id === path.split("/").pop()) };
+    }
+    if (path === "/gmail/v1/users/me/threads/t1") return { status: 200, records: { id: "t1", messages: mails } };
+    return { status: 404, records: {} };
+  };
+  const tools = [{ name: "account_read", description: "Read a connected account. Use the account name (google:me)." }];
+  const bodies = [];
+  const got = await check({ tools, call, state: { sources: { "google:me": "2026-11-25T00:00:00Z" } },
+    now: new Date(1795741000000), config: { triageDecisions: true }, decide: async (body) => {
+      bodies.push(body);
+      return answer("skip", 0.9);
+    } });
+  assert.equal(bodies.length, 1);
+  assert.deepEqual(bodies[0].state, {
+    conversation: { source: "mail", name: "Quote", direct: false },
+    messages: [{ from: "Lan <lan@example.com>", text: "Can you send the quote?" }, { from: "owner", text: "Tomorrow morning." }],
+  });
+  assert.equal(got.wake, false, "set aside");
+});
+
 test("a message's text is clipped and the latest are kept within the budget", () => {
   const long = "x".repeat(decision.line * 2);
   const body = triageRequest({
