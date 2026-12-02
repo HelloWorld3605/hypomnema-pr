@@ -4580,15 +4580,18 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
   without a model asks `openrouter/perplexity/pplx-decider-v1.3:free`, then `openrouter/typesafe/jev-1.13` (paid), the
   next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
   endpoint for it (404), or its call fails, a 200 that breaks off or is no System One answer included: a 200 is read
-  whole and checked (`answers` a map) before anything of it reaches the caller (the order of the issue's design,
+  whole and checked (`model`, `answers` a map and `usage`, the three OpenRouter's `DecisionsResponse` requires) before
+  anything of it reaches the caller, and a 200 that carries only an `error` is the refusal it carries, its status the
+  error's `code` (else 502) (the order of the issue's design,
   decision 8a; `opencode-free/jev-1.13-free`, on `opencode-free` (#1706), is not in the order yet). A
-  refusal for the provider's safety policy never moves on. A named model is that model alone, its status kept (502
+  refusal for the provider's safety policy (the codes and words the gateway reads as one, `content_policy_violation`
+  among them) never moves on, whatever its status, a 404 or a 200 carrying only an error included. A named model is that model alone, its status kept (502
   for an answer that breaks off). Any key of the kind `decisions` may ask, whatever chat models it may use, as for an image. Under one model
   the provider's accounts are taken in turn as chat's are (`tryAccounts`): a refusal keeps its status and body (400,
   402, 404, 429, ...) and rests the account as a chat call's refusal does, a spent balance an hour and a limit until
   its reset; a free model's (`:free`) own limit rests only that model of the key, as a free OpenCode Go model's does
   (issue #1424), so the paid model after it is asked on the same key. The key is taken out of a refusal's body
-  wherever the provider echoed it, before the caller, the usage row or the account's rest sees it (OmniRoute
+  wherever the provider echoed it, written as it is, JSON-escaped or URL-escaped, before the caller, the usage row or the account's rest sees it (OmniRoute
   `redactConnectionSecrets`). Each request is one usage row under the
   model's name, with `usage.input_tokens` and `output_tokens` as its tokens and `usage.cost` as its cost
   (`cost_micros`, priced as the model the answer names), never the question or the answer. Errors: 400
