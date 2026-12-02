@@ -4173,6 +4173,11 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   refuses with 403 to other clients, even with a key; omniroute tells them by their price). There is no limits
   call: Zen spends the workspace's balance, and no balance or usage is read. The gateway's OpenCode Zen provider runs
   under these accounts (below).
+- OpenRouter (issue #1216): no login. Each OpenRouter API key is an account of runtime `openrouter`, added as a Go key
+  is (`accounts add openrouter <label> --token -` or the Models page's "Add account" under OpenRouter), sealed in the
+  vault, with nothing to refresh, as 9Router keeps one OpenRouter connection with its API key
+  (`open-sse/providers/registry/openrouter.js`). No model list and no limits are read. The gateway asks OpenRouter's
+  decision models with these keys (`POST /v1/systemone`, below); its chat models are not switched on.
 - While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
   background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
   percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
@@ -4259,8 +4264,8 @@ flowchart LR
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
 [decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
 OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions, OpenCode Go and OpenCode Zen, searches the web and reads pages, and makes images (below). Other provider formats and other
-capabilities do not exist yet.
+Claude subscriptions, OpenCode Go and OpenCode Zen, searches the web and reads pages, makes images, and asks
+OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
@@ -4552,10 +4557,34 @@ capabilities do not exist yet.
   headers). The voices are `{object: "list", data: [{id, name, provider, language?}], errors?}`. Errors: 400, 403
   `endpoint_not_allowed`, 429 `audio_rate_limited` with `Retry-After`, 502 `upstream_failed`, 503
   `no_audio_provider`. What they do is "Audio", below.
+- `POST /v1/systemone` (issue #1216, `modelgateway/systemone.go`) asks a decision model a bounded question, System
+  One's shape as 9Router (`src/app/api/v1/systemone/route.js`, `open-sse/handlers/systemoneCore.js`), 9router-go
+  (`media_systemone.go`) and OmniRoute (`open-sse/handlers/systemOne.ts`) serve it: `{model?, state, questions}`, or
+  `fields` for an extraction model, passed upstream as it came with the model's own name, and the answer `{model,
+  answers, usage}` passed back as the upstream sent it, with no chat translation. The gateway checks only that
+  `state` is there, that `questions` (or `fields`) is a map and that `model` is `<provider>/<model>` under a
+  provider of a decisions kind; the question's schema is the upstream's (9Router `validateSystemonePayload`). The
+  only such kind is `openrouter` (below), asked at `https://openrouter.ai/api/v1/systemone` with an OpenRouter key and
+  `User-Agent: hypomnema/<version>`. A request without a model asks `openrouter/perplexity/pplx-decider-v1.3:free`,
+  then `openrouter/typesafe/jev-1.13` (paid), the next when the one before is limited, its accounts rest or are
+  missing, it is out of capacity or its call fails (the order of the issue's design, decision 8a; `opencode-free/
+  jev-1.13-free` goes first once the keyless OpenCode provider of #1706 is on main); a named model is that model
+  alone. Any key of the kind `decisions` may ask, whatever chat models it may use, as for an image. Under one model
+  the provider's accounts are taken in turn as chat's are (`tryAccounts`): a refusal keeps its status and body (400,
+  402, 404, 429, ...) and rests the account as a chat call's refusal does, a spent balance an hour and a limit until
+  its reset; a free model's (`:free`) own limit rests only that model of the key, as a free OpenCode Go model's does
+  (issue #1424), so the paid model after it is asked on the same key. Each request is one usage row under the
+  model's name, with `usage.input_tokens` and `output_tokens` as its tokens and `usage.cost` as its cost
+  (`cost_micros`, priced as the model the answer names), never the question or the answer. Errors: 400
+  `invalid_request` or `invalid_model` before anything is asked, 403 `endpoint_not_allowed`, 429
+  `account_unavailable` when every account rests, 502 `upstream_failed`, 503 `no_account` when no OpenRouter key was
+  added. A decision model is never chat (OmniRoute `config/decisionsProviders.ts`): the provider lists no models, no
+  chat adapter serves its kind, so `GET /v1/models` lists none and no gateway model, Bot or chain can target one.
 - A key may be limited to the kinds of request it makes besides chat (issue #664, after OmniRoute's
   `allowed_endpoints` and LiteLLM's `allowed_routes`): `gateway_keys.endpoints` (migration 00099) is a JSON array of
-  `search` (`/v1/search`, `/v1/alpha/search`), `fetch` (`/v1/web/fetch`), `images` (`/v1/images/*`) and `audio`
-  (`/v1/audio/*`, issue #694, OmniRoute's `audio` category), NULL being
+  `search` (`/v1/search`, `/v1/alpha/search`), `fetch` (`/v1/web/fetch`), `images` (`/v1/images/*`), `audio`
+  (`/v1/audio/*`, issue #694, OmniRoute's `audio` category) and `decisions` (`/v1/systemone`, issue #1216,
+  OmniRoute's `decisions` category), NULL being
   every kind. Every key made before, and every key of a Dispatch or a chat, has NULL. A request of a kind the key
   is not given is refused 403 `permission_error` `endpoint_not_allowed` before any provider is asked. Chat is
   limited by the key's models alone.
@@ -5044,6 +5073,11 @@ capabilities do not exist yet.
   - Not built: the free models (`Bearer public` and OpenCode's identity, which the owner refused), Zen's balance or
     usage, recording the `usage.cost` Zen answers or using its price rows for billing (the maker's row still applies
     where available), Gemini, `interactions`, image models.
+- `openrouter` (kind `openrouter`, issue #1216, seeded by its migration with no models unless the owner already named
+  a provider `openrouter`, which is then left as it is) holds the OpenRouter keys the owner added as accounts (above)
+  for the decision models of `POST /v1/systemone` (above). Its chat models are not switched on: a provider of the kind
+  that lists a model is refused when applied, and the gateway has no chat adapter for the kind. Not built: OpenRouter's
+  chat models, reading its model list or its key's limits (`GET /api/v1/key`), the attribution headers.
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
@@ -7102,7 +7136,7 @@ The owner's commands:
   - `push regenerate-keys` makes new VAPID keys for Web Push and removes every subscribed device in the same step
     (issue #1047), the step to take when the key may have leaked; it prints how many devices it removed;
   - `gateway models apply FILE`, `gateway models list`, `gateway models rm <name>` manage the gateway's model
-    table; `gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio|none]` makes and prints an
+    table; `gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio,decisions|none]` makes and prints an
     owner key, with `--accounts a,b` (the only accounts it may use) and `--search-order codex,claude,exa` (its own
     web search order; issue #1277). `gateway keys set <id>` takes `--name`, `--models`, `--endpoints` (`*` restores
     every kind), `--accounts` (`*` restores every account) and `--search-order` (`settings` restores the order of
