@@ -331,6 +331,22 @@ func (s *Server) CancelTask(ctx context.Context, req openapi.CancelTaskRequestOb
 	return openapi.CancelTask200JSONResponse(toTask(t)), nil
 }
 
+// EndUnconfirmedStop ends, as canceled, a Task whose worker's stop could not be confirmed. Its policy lets only the
+// owner call it (issue #1548).
+func (s *Server) EndUnconfirmedStop(ctx context.Context, req openapi.EndUnconfirmedStopRequestObject,
+) (openapi.EndUnconfirmedStopResponseObject, error) {
+	if err := s.svc.EndUnconfirmedStop(ctx, req.TaskId); err != nil {
+		return nil, err
+	}
+
+	t, err := s.svc.GetTask(ctx, req.TaskId)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.EndUnconfirmedStop200JSONResponse(toTask(t)), nil
+}
+
 // ReopenTask gives a failed Task a new start. A Task its provider refused for its safety policy reopens only for the
 // owner (issue #1413).
 func (s *Server) ReopenTask(ctx context.Context, req openapi.ReopenTaskRequestObject,

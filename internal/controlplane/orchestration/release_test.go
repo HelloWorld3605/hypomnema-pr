@@ -365,3 +365,61 @@ func TestAnAskReceiptSurvivesTheCountTrim(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, kept, again)
 }
+
+// Scenario (issue #1548, the owner's command): a stop that cannot be confirmed keeps its Task blocked until the
+// owner ends it. Ending it cancels the Dispatch and the Task, whether the owner's cancel or the loop guard asked for
+// the stop, and the Task is never tried again: no failure is counted, and no second worker is placed. The node's
+// claim is released after, and its late confirmation is harmless. A Dispatch in any other status is not ended this
+// way.
+func TestTheOwnerEndsAnUnconfirmedStopAsCanceled(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	tasks := w.tasks(specs(3)...)
+
+	canceled, c := w.stopUnknown(tasks[0].ID)
+
+	looping, _ := w.start(tasks[1].ID)
+	w.tools(looping, failing("make test", "no rule"), failing("make test", "no rule"), failing("make test", "no rule"))
+	require.Equal(t, DispatchStopping, w.dispatchOf(looping.ID).Status)
+	w.advance(LeaseDuration)
+	require.Equal(t, []string{looping.ID}, w.reap().StopUnknown)
+
+	running, _ := w.start(tasks[2].ID)
+	require.ErrorIs(t, w.s.EndUnconfirmedStop(t.Context(), tasks[2].ID), ErrConflict, "a running worker")
+	require.NoError(t, w.s.CancelTask(t.Context(), tasks[2].ID))
+	require.ErrorIs(t, w.s.EndUnconfirmedStop(t.Context(), tasks[2].ID), ErrConflict, "a stop still in time")
+	w.loseLease()
+	require.Equal(t, DispatchStopUnknown, w.dispatchOf(running.ID).Status)
+
+	for _, d := range []Dispatch{canceled, looping} {
+		require.NoError(t, w.s.EndUnconfirmedStop(t.Context(), d.TaskID))
+
+		ended := w.dispatchOf(d.ID)
+		assert.Equal(t, DispatchCanceled, ended.Status)
+		require.NotNil(t, ended.Result)
+		assert.Equal(t, summaryStopEnded, ended.Result.Summary)
+		assert.Equal(t, CloseInterrupted, w.conversation(d.ConversationID).CloseReason)
+
+		task := w.task(d.TaskID)
+		assert.Equal(t, TaskCanceled, task.Status)
+		assert.Equal(t, 0, task.FailureCount, "not counted, so never retried")
+	}
+
+	require.ErrorIs(t, w.s.EndUnconfirmedStop(t.Context(), tasks[0].ID), ErrConflict, "already ended")
+	require.ErrorIs(t, w.s.EndUnconfirmedStop(t.Context(), "tsk_gone"), ErrNotFound)
+
+	w.advance(BackoffMax)
+	s, err := w.s.Schedule(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, s.Created, "no second worker is placed")
+
+	got := w.connect([]string{canceled.ID, running.ID},
+		Claim{DispatchID: canceled.ID, Epoch: 1}, Claim{DispatchID: running.ID, Epoch: 1})
+	assert.Equal(t, []Disposition{
+		{DispatchID: canceled.ID, Kind: DispositionRelease},
+		{DispatchID: running.ID, Kind: DispositionRetain},
+	}, got)
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)), "a late confirmation is harmless")
+	assert.Equal(t, DispatchStopUnknown, w.dispatchOf(running.ID).Status, "only the owner's word ends a stop")
+}

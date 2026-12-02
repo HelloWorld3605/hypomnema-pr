@@ -445,8 +445,20 @@ sequenceDiagram
   restarted before its reattach was answered would have its second refused and release the worker the first kept).
   A queued reattach older than the epoch the node holds was answered already (the node stopped between applying
   the answer and removing the report): it leaves the outbox unsent at the next replay, so it neither releases the
-  worker nor holds back a reattach or a heartbeat at the epoch held (issue #1548). Nothing else ends an unknown Dispatch: no timer
-  does, and no route or command settles one. A cancel stops the Dispatch and cancels the Task only once
+  worker nor holds back a reattach or a heartbeat at the epoch held (issue #1548). A reattach the control plane
+  already took, sent again with or without its receipt (its answer lost, the receipt trimmed, or two queued by a node
+  before #1498), gets the same epoch and a renewed lease, once the node, the process and the next epoch match; and a
+  claim one epoch behind a running or stopping Dispatch that has a process is answered `reattach` (issue #1546,
+  after Temporal's request id kept with the entity and Omnara's committed state deciding each claim). A stop that
+  was not confirmed (`stop_unknown`) stays the node's at the same epoch: its claim at that epoch is answered
+  `retain` with the lease renewed, at another epoch `release`; each heartbeat renews its lease and asks for the stop
+  again, and only the node's `stopped`, a final report, or an `exited` from a node whose hello said
+  `confirms_exits` settles it (issue #1548, after Omnara sending an accepted terminate again). Ask receipts are kept
+  out of the count trim, and an ask sent again at a later epoch under its report id gets the question kept at an
+  earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Nothing
+  else ends an unknown Dispatch: no timer does, and no route or command settles one, but for the owner's
+  `POST /tasks/{task_id}/end-stop` (`hypomnema tasks end-stop`), which ends a `stop_unknown` Dispatch and its Task
+  `canceled`, never retried (owner, 2026-12-02). A cancel stops the Dispatch and cancels the Task only once
   the stop is confirmed; the worker's final report during the stop confirms it, as its exit does, and its own outcome
   is muted (issue #1496, Orca's report admission and worker-stop settlement), so a loop guard's stop fails the Dispatch
   with its reason and the Task is retried by the breaker. Worker errors, failed launches and lost Dispatches count toward a breaker of three with a

@@ -7208,6 +7208,33 @@ export type CancelTaskResponses = {
 
 export type CancelTaskResponse = CancelTaskResponses[keyof CancelTaskResponses];
 
+export type EndUnconfirmedStopData = {
+  body?: never;
+  path: {
+    task_id: string;
+  };
+  query?: never;
+  url: '/tasks/{task_id}/end-stop';
+};
+
+export type EndUnconfirmedStopErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type EndUnconfirmedStopError = EndUnconfirmedStopErrors[keyof EndUnconfirmedStopErrors];
+
+export type EndUnconfirmedStopResponses = {
+  /**
+   * The Task.
+   */
+  200: Task;
+};
+
+export type EndUnconfirmedStopResponse = EndUnconfirmedStopResponses[keyof EndUnconfirmedStopResponses];
+
 export type ReopenTaskData = {
   body?: never;
   path: {
