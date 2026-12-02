@@ -3,7 +3,6 @@
 package runner
 
 import (
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -147,7 +146,7 @@ func TestTheCountListsALeftoverOnceAndStopsNothing(t *testing.T) {
 		fakeScope(t, live, false)
 	scopes := &fakeScopes{byID: map[string]string{ended: endedScope, live: liveScope}, dir: adoptedScope,
 		heldVerified: true}
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes, Tagged: TaggedProcesses}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes, Tagged: TaggedProcesses})
 
 	// The ended Dispatch's leftover is in its scope and carries its tag: it is listed once, as the scope's.
 	endedDir := runDir(t, sup, ended, false)
@@ -217,7 +216,7 @@ func newKillCase(t *testing.T) *killCase {
 	id, other := platform.NewID("dsp"), platform.NewID("dsp")
 	scope, otherScope := fakeScope(t, id, false), fakeScope(t, other, false)
 	scopes := &fakeScopes{byID: map[string]string{id: scope, other: otherScope}}
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes, Tagged: TaggedProcesses}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes, Tagged: TaggedProcesses})
 	c := &killCase{sup: sup, scopes: scopes, id: id, other: other, scope: scope}
 	c.dir = runDir(t, sup, id, false)
 	c.left = sleeper(t, "")
@@ -337,7 +336,7 @@ func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 		t.Skip("no delegated systemd user scope here: " + limit.Reason)
 	}
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), Memory: limit})
 	id := platform.NewID("dsp")
 	dir := runDir(t, sup, id, false)
 
@@ -392,8 +391,7 @@ func TestReviewD5LeavesCountedScopeForOwner(t *testing.T) {
 			<-release
 		}
 	}
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes}
-	t.Cleanup(sup.settle)
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes})
 	var released sync.Once
 	letGo := func() { released.Do(func() { close(release) }) }
 	t.Cleanup(letGo) // before settle, as cleanups run last first, should the test stop early
