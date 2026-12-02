@@ -62,7 +62,215 @@ export const defaults = {
   // The owner's names, as others write them (a regular expression each): a group message naming one of them is
   // ranked with the direct chats. Empty, none is looked for; Lark's tags of him are found without it.
   ownerNames: [],
+  // The decision model (issue #1216, decision 8): true asks it one choice question for each conversation new this
+  // run, and sets aside one it answers "skip" at 0.6 or more (below, "The triage's decision"). Off, the check does not
+  // ask it. Off by default: it is turned on only after the replay of the triage's cases (triage-decision.eval.mjs).
+  triageDecisions: false,
 };
+
+// The triage's decision (issue #1216, decisions 8 and 9), learned from OpenMausBot's inbox triage, whose routine
+// check asks a decision model about each new email before any AI turn and hands the AI only what it did not call
+// "skip" (server/host/inbox-triage.ts, server/host/routine-checks.ts, server/decider/inbox-triage.ts). Here, with
+// triageDecisions on, each conversation new this run, but a meeting, is read again with the check's own tools (its
+// latest messages) and asked one choice question through the model gateway's POST /v1/systemone, with no model, so
+// that the gateway's own order answers (decision 8a). A conversation answered "skip" with a probability of 0.6 or
+// more is set aside: neither told the Bot nor carried, as OpenMausBot drops a skipped email. Any other answer, a less
+// sure one, an answer that does not check out, an error, or no answer within 4 s leaves the conversation as the check
+// had it (OpenMausBot docs/decision-model.md "It fails open", "What it decides today"). A conversation carried from
+// an earlier run, or one whose new messages join a carried one, is not asked: the check read it whole in no run.
+export const decision = {
+  // The question's id in the request and the answer.
+  question: "triage",
+  // OpenMausBot server/decider/inbox-triage.ts INBOX_TRIAGE_TIMEOUT_MS.
+  timeoutMs: 4_000,
+  // OpenMausBot server/decider/room-routing.ts ROOM_ROUTING_MIN_PROBABILITY ("answers at >= 0.6 were right 92–99%
+  // of the time" on its bench), and docs/decision-model.md "What it decides today".
+  minProbability: 0.6,
+  // At most this many conversations are asked in one run, this many at once (OpenMausBot server/host/check-plan.ts
+  // TRIAGE_BATCH, server/host/inbox-triage.ts AT_ONCE); the rest are as the check has them.
+  batch: 20,
+  atOnce: 4,
+  // The latest messages read of a conversation (the check's page of Lark's messages), each clipped, the newest kept
+  // within the budget, and the names clipped (OpenMausBot server/decider/room-routing.ts LINE_MAX,
+  // RECENT_BUDGET_CHARS, NAME_MAX, recentWithinBudget).
+  read: 50,
+  line: 500,
+  budget: 6_000,
+  name: 80,
+};
+
+// The question, adapted from OpenMausBot's inbox triage (server/decider/inbox-triage.ts INBOX_TRIAGE_INSTRUCTIONS
+// and INBOX_TRIAGE_OPTIONS: reply, important, skip) to a conversation of the owner's chats or mail. "done" is the
+// status of issue #1216's first use case (waits on the owner's reply, important, can wait, done), as inbox-zero ends
+// a thread actioned (issue #1206): a conversation that finishes something closes an item, so it is no "skip". Work he
+// accepted or promised is important, after issue #1182 ("dạ oki chị").
+export const triageInstructions = "Does the owner need to see `conversation` today? `messages` are its latest " +
+  "messages, the oldest first; his own are from `owner`, and `tags_owner` marks one that tags him.";
+export const triageOptions = {
+  reply: "It waits on a reply or work from the owner: a direct question or request to him from someone real.",
+  important: "He must not miss it, though no reply is needed: work he accepted or promised, a deadline, money owed " +
+    "or due, a change to his plans, or someone he works with.",
+  done: "It finishes something he was asked or promised: his answer, or work he or someone else delivered.",
+  skip: "It can wait: thanks, greetings and acknowledgements, notifications, ads and automated messages, and talk " +
+    "between others that asks nothing of him.",
+};
+
+// clip is a value on one line, at most max characters (OpenMausBot room-routing.ts clip).
+const clip = (value, max) => {
+  const flat = String(value ?? "").replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+// triageRequest is the body of POST /v1/systemone for one conversation: its source and name, and its latest messages,
+// the newest kept within the budget (OpenMausBot room-routing.ts recentWithinBudget), with the one choice question.
+export function triageRequest({ conversation, messages }) {
+  const kept = [];
+  let used = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    const text = clip(m.text, decision.line);
+    if (!text) continue;
+    const from = clip(m.from, decision.name);
+    if (used + text.length + from.length > decision.budget) break;
+    used += text.length + from.length;
+    kept.unshift({ from, text, ...(m.tags_owner ? { tags_owner: true } : {}) });
+  }
+  return {
+    state: {
+      conversation: { source: conversation.source, name: clip(conversation.name, decision.name),
+        direct: conversation.direct },
+      messages: kept,
+    },
+    questions: { [decision.question]: { type: "choice", instructions: triageInstructions, criteria: triageOptions } },
+  };
+}
+
+const isProbability = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1;
+
+// readChoice is the triage question's answer when it checks out: a choice offered, a probability for options offered
+// only, summing to 1 within 0.1, and no option likelier than the choice (OpenMausBot server/decider/jev.ts
+// parseChoice); undefined otherwise.
+export function readChoice(answer) {
+  const a = answer?.answers?.[decision.question];
+  if (!a || typeof a.choice !== "string" || !Object.hasOwn(triageOptions, a.choice)) return undefined;
+  if (!a.probabilities || typeof a.probabilities !== "object") return undefined;
+  const entries = Object.entries(a.probabilities);
+  if (entries.some(([k, v]) => !Object.hasOwn(triageOptions, k) || !isProbability(v))) return undefined;
+  if (Math.abs(entries.reduce((n, [, v]) => n + v, 0) - 1) > 0.1) return undefined;
+  const p = a.probabilities[a.choice];
+  if (p === undefined || entries.some(([k, v]) => k !== a.choice && v > p + 1e-9)) return undefined;
+  return { choice: a.choice, p };
+}
+
+// media is a message with no text of its own, a sticker, an image or a file, as its kind in brackets, so that the
+// question keeps that it was sent (review round 1 of PR #1719: a sticker after an ask is the owner's answer, case 8).
+const media = (kind) => (kind ? `[${kind}]` : "");
+
+// larkText is a Lark message's text: a text message's, a rich post's title and text runs (im-v1 message content,
+// msg_type post: { title, content: [[{ tag, text }]] }), else its kind (msg_type), never its content's keys.
+function larkText(m) {
+  let c;
+  try {
+    c = JSON.parse(m.body?.content ?? "");
+  } catch {
+    c = {};
+  }
+  if (!m.msg_type || m.msg_type === "text") return typeof c.text === "string" ? c.text : "";
+  if (m.msg_type === "post") {
+    const runs = (c.content ?? []).flat().map((r) => r?.text).filter((t) => typeof t === "string");
+    return [c.title, ...runs].filter(Boolean).join(" ");
+  }
+  return media(m.msg_type);
+}
+
+// conversationOf is what the decision model reads of a found conversation, read again with the check's tools: a
+// chat's or a Lark thread's latest messages, a mail thread's mails (from, subject, snippet); undefined for a meeting.
+async function conversationOf(f, tools, call, config) {
+  const direct = f.rank === ranks.direct;
+  if (f.kind === "mail") {
+    const account = f.where.split(" ")[0];
+    const thread = / \(thread ([^\s()]+)\)$/u.exec(f.where)?.[1];
+    const answer = await call("account_read", { account, host: "gmail.googleapis.com", method: "GET",
+      path: `/gmail/v1/users/me/threads/${thread}?format=metadata&metadataHeaders=From&metadataHeaders=Subject` });
+    if (answer.status >= 400) throw new Error(`${account} could not be read: HTTP ${answer.status}`);
+    // A thread's mails come the oldest first; the latest are kept, as many as a chat's.
+    const mails = (answer.records?.messages ?? []).slice(-decision.read);
+    return {
+      conversation: { source: "mail", name: header(mails[0] ?? {}, "Subject"), direct },
+      messages: mails.map((m) => ({ from: (m.labelIds ?? []).includes("SENT") ? "owner" : header(m, "From"),
+        text: m.snippet })),
+    };
+  }
+  if (!f.account || !f.chat) return undefined;
+  const [service, label] = f.account.split(":");
+  if (service === "lark") {
+    const read = async (path) => {
+      const answer = await call("account_read", { account: f.account, host: "open.larksuite.com", method: "GET", path });
+      if (answer.status >= 400 || (answer.records?.code ?? 0) !== 0) {
+        throw new Error(`${f.account} could not be read: HTTP ${answer.status}`);
+      }
+      return answer.records?.data ?? {};
+    };
+    const me = (await read("/open-apis/authen/v1/user_info")).open_id;
+    const thread = /" thread ([^\s()]+) \(id [^\s()]+\)$/u.exec(f.where)?.[1];
+    const { items = [] } = await read(`/open-apis/im/v1/messages?container_id_type=${thread ? "thread" : "chat"}` +
+      `&container_id=${thread ?? f.chat}&page_size=${decision.read}&sort_type=ByCreateTimeDesc`);
+    return {
+      conversation: { source: "lark", name: f.name, direct },
+      messages: items.filter((m) => !m.deleted && !(config.dropLarkApps && !f.bot && m.sender?.sender_type === "app"))
+        .reverse().map((m) => ({
+          from: m.sender?.id === me ? "owner" : m.sender?.id ?? "", text: larkText(m),
+          ...((m.mentions ?? []).some((x) => x.id === me) ? { tags_owner: true } : {}),
+        })),
+    };
+  }
+  const tool = tools.find((t) => t.name === `${service}_messages`);
+  if (!tool) return undefined;
+  const account = label && tool.inputSchema?.properties?.account ? { account: label } : {};
+  const { messages = [] } = await call(tool.name, { ...account, chat: f.chat, limit: decision.read });
+  return {
+    conversation: { source: service, name: f.name, direct },
+    messages: messages.filter((m) => !m.Revoked).reverse()
+      .map((m) => ({ from: m.FromMe ? "owner" : m.SenderName || m.Sender,
+        text: m.Text || m.Caption || media(m.MediaType) })),
+  };
+}
+
+// within is what ask gives, or a refusal when it gives nothing within ms, when the signal it was given tells it to
+// stop.
+function within(ask, ms) {
+  const controller = new AbortController();
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`no answer within ${ms} ms`));
+    }, ms);
+  });
+  return Promise.race([Promise.resolve().then(() => ask(controller.signal)), late]).finally(() => clearTimeout(timer));
+}
+
+// setAside asks the decision model about each conversation of asked, at most decision.batch of them, decision.atOnce
+// at a time, and gives those it answered "skip" at decision.minProbability or more. It never fails: whatever goes
+// wrong with one conversation leaves it out of what is set aside.
+async function setAside(asked, { tools, call, config, decide, timeoutMs }) {
+  const aside = new Set();
+  const some = asked.slice(0, decision.batch);
+  for (let i = 0; i < some.length; i += decision.atOnce) {
+    await Promise.all(some.slice(i, i + decision.atOnce).map(async (f) => {
+      try {
+        const input = await conversationOf(f, tools, call, config);
+        if (!input) return;
+        const body = triageRequest(input);
+        const said = readChoice(await within((signal) => decide(body, { signal }), timeoutMs));
+        if (said?.choice === "skip" && said.p >= decision.minProbability) aside.add(f);
+      } catch {
+        // Fails open: the conversation goes on as the check had it.
+      }
+    }));
+  }
+  return aside;
+}
 
 // The rank of a conversation in the batch, the first first (issue #1101; owner, 2026-11-20: every direct ask is
 // answered the same day): a direct chat or one that tags or names the owner, a group, a chat with only his own new
@@ -689,7 +897,13 @@ function merge(carried, f) {
 // is past perRun or does not fit in printBytes is kept as carry and printed first at the next check, so that no
 // conversation is cut from the prompt or left untriaged (review of #1037, round 2; Zero Mail triages a backlog as a
 // queue, TriageOrchestratorService.java:186).
-export async function check({ tools, call, state = {}, config = {}, now = new Date() }) {
+//
+// decide asks the decision model, with the body of POST /v1/systemone and { signal }, and gives its answer; it is
+// asked only with triageDecisions on (above, "The triage's decision"). Besides what main uses, the result names every
+// conversation the check knows, told now or waiting for the next check, for the replay (triage-decision-replay.mjs).
+export async function check({
+  tools, call, state = {}, config = {}, now = new Date(), decide, decisionTimeoutMs = decision.timeoutMs,
+}) {
   config = { ...defaults, ...config };
   const kept = { ...(state.sources ?? {}) };
   const fresh = [];
@@ -707,7 +921,7 @@ export async function check({ tools, call, state = {}, config = {}, now = new Da
   // switched off since is dropped, and a Telegram chat he never switched on (issue #1532); when his choices cannot be read, a carried chat is held, neither printed nor
   // dropped, until a run can check it. A mail thread or a meeting is no chat; a line that is none of them is held,
   // never printed.
-  const found = [];
+  let found = [];
   const held = [];
   for (const f of state.carry ?? []) {
     const c = carriedOf(f);
@@ -733,11 +947,24 @@ export async function check({ tools, call, state = {}, config = {}, now = new Da
     }
   }
   const byWhere = new Map(found.map((f) => [f.where, f]));
+  const added = [];
   for (const f of fresh.sort((a, b) => (a.rank ?? ranks.group) - (b.rank ?? ranks.group))) {
-    if (byWhere.has(f.where)) merge(byWhere.get(f.where), f);
-    else found.push(f);
+    if (byWhere.has(f.where)) {
+      merge(byWhere.get(f.where), f);
+    } else {
+      found.push(f);
+      added.push(f);
+    }
   }
   const lines = problems.map((p) => `could not read ${p}`);
+  if (config.triageDecisions === true && !decide) {
+    lines.push("the decision model was not asked: this check has no way to reach it");
+  } else if (config.triageDecisions === true && added.length) {
+    const aside = await setAside(added.filter((f) => f.kind !== "meeting"), {
+      tools, call, config, decide, timeoutMs: decisionTimeoutMs,
+    });
+    found = found.filter((f) => !aside.has(f));
+  }
   // When the Bot was last woken (issue #1119): the owner's changes to his Inbox since then are what it learns from.
   // The check cannot read the Inbox, so it names the moment, and a check that wakes no one keeps it.
   const woke = state.woke ? { woke: state.woke } : {};
@@ -745,7 +972,7 @@ export async function check({ tools, call, state = {}, config = {}, now = new Da
   if (found.length === 0) {
     return {
       wake: false, text: [...lines, JSON.stringify({ wakeAgent: false })].join("\n"),
-      state: { sources: kept, ...woke, ...holding },
+      state: { sources: kept, ...woke, ...holding }, conversations: held.map((f) => f.where),
     };
   }
   const corrections = `The owner's own changes to his Inbox since the last run: inbox_list with owner_changed_since ` +
@@ -770,6 +997,7 @@ export async function check({ tools, call, state = {}, config = {}, now = new Da
     state: {
       sources: kept, woke: now.toISOString(), ...(held.length + carry.length ? { carry: [...held, ...carry] } : {}),
     },
+    conversations: [...found, ...held].map((f) => f.where),
   };
 }
 

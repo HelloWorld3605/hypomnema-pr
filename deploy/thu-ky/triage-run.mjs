@@ -3,7 +3,8 @@
 // intro and lines, as new-messages.mjs prints them; the system prompt carries the Bot's Tools block, as the server
 // gives it (triage-tools.json, issue #1206). It gives every tool call the run made, in order, with what the world
 // refused; the Inbox and the Bot's notes as the run left them; the run's answer; and the models that answered. It does
-// not block, so that cases run side by side.
+// not block, so that cases run side by side. judge scores what a run left against what a case expects, for
+// triage.eval.mjs and the replay of the triage's decision (triage-decision-replay.mjs).
 //
 // A world has a layout (issue #1585): "today", where the owner's context is one note, or "split", #1468's proposal,
 // where the prompt gives the core and then the list of topic notes, the prompt's section on the owner's context is
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { check, intro, keyOf, sources } from "./new-messages.mjs";
 import { fakeWorld, served, splitTools } from "./triage-fake.mjs";
-import { LAYOUTS, topicList } from "./triage-memory.mjs";
+import { judgeMemory, LAYOUTS, topicList } from "./triage-memory.mjs";
 
 export { splitTools };
 
@@ -104,17 +105,98 @@ export async function runTriage({ claude, model, world, lines, prompt: promptFil
     });
     let models = [];
     let answer = "";
+    let cost = 0;
     try {
       const result = JSON.parse(out);
       models = Object.keys(result.modelUsage ?? {});
       answer = String(result.result ?? "");
+      cost = Number(result.total_cost_usd ?? 0);
     } catch {
       // Not the JSON of --output-format json: the calls still tell what the run did.
     }
     const calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
-    return { calls, models, answer, items: JSON.parse(readFileSync(end, "utf8")),
+    return { calls, models, answer, cost, items: JSON.parse(readFileSync(end, "utf8")),
       notes: JSON.parse(readFileSync(notesFile, "utf8")) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// noRun is what a triage that did not run leaves: the world's Inbox and notes as they were, no call, no answer; the
+// check woke no one.
+export function noRun(world) {
+  const fake = fakeWorld(world);
+  return { calls: [], models: [], answer: "", cost: 0, items: fake.items, notes: fake.notes() };
+}
+
+// matches says whether an inbox_add's arguments are what a matcher of the case names.
+function matches(args, m) {
+  const state = args.state ?? (args.why_open || args.waiting_on ? "open" : "proposed");
+  if (m.why_open && (args.waiting_on ? "waiting" : args.why_open) !== m.why_open) return false;
+  if (m.state && state !== m.state) return false;
+  if (m.due !== undefined && Boolean(args.due_date && args.due_date !== "none" || args.due_at) !== m.due) return false;
+  if (m.text && !new RegExp(m.text, "i").test(JSON.stringify(args))) return false;
+  return true;
+}
+
+// holds says whether an item of the Inbox the run left is what a matcher names.
+function holds(item, m) {
+  if (m.why_open && item.why_open !== m.why_open) return false;
+  if (m.state && item.state !== m.state) return false;
+  if (m.due !== undefined && Boolean(item.due) !== m.due) return false;
+  if (m.due_text && !new RegExp(m.due_text).test(item.due ?? "")) return false;
+  if (m.project !== undefined && (item.project ?? "") !== m.project) return false;
+  if (m.text && !new RegExp(m.text, "i").test(JSON.stringify(item))) return false;
+  return true;
+}
+
+const closed = (item) => ["done", "dropped", "duplicate"].includes(item?.state);
+
+// judge is what a run of the triage got wrong in a case, one line each; empty when it did what the case expects
+// (README.md, "The replay cases"): what it added, closed, dropped, left open, commented and moved, the Inbox it left,
+// and, for a case with layouts, the memory (triage-memory.mjs judgeMemory).
+export function judge(c, { calls, items, notes, answer }, layout = "today") {
+  const failures = [];
+  const fail = (ok, why) => {
+    if (!ok) failures.push(why);
+  };
+  const byId = new Map(items.map((i) => [i.id, i]));
+  // The items the run made, as the server makes them (review of PR #1243): an add without a key is a new item each
+  // time, so a retry counts twice; one with a key the server answered with its first item counts once.
+  const adds = [...new Map(calls.filter((x) => x.name === "inbox_add" && !x.refused && x.id)
+    .map((x) => [x.id, x.args])).values()];
+  const e = c.expect;
+  const [min, max] = Array.isArray(e.adds) ? e.adds : [e.adds ?? 0, e.adds ?? 0];
+  fail(adds.length >= min && adds.length <= max, `${adds.length} items added, ${min} to ${max} expected`);
+  for (const m of e.some ?? []) fail(adds.some((a) => matches(a, m)), `an item ${JSON.stringify(m)}`);
+  for (const m of e.none ?? []) fail(!adds.some((a) => matches(a, m)), `no item ${JSON.stringify(m)}`);
+  for (const d of e.done ?? []) {
+    const item = byId.get(d.id);
+    fail(item?.state === "done", `${d.id} is closed`);
+    if (d.evidence) fail(new RegExp(d.evidence).test(JSON.stringify(item?.evidence)), `with ${d.evidence}`);
+    if (d.done_by) fail(new RegExp(`^${d.done_by}`).test(item?.done_by ?? ""), `done by ${d.done_by}`);
+  }
+  for (const id of e.dropped ?? []) fail(byId.get(id)?.state === "dropped", `${id} is dropped`);
+  for (const id of e.open ?? []) fail(!closed(byId.get(id)), `${id} stays open`);
+  for (const f of e.final ?? []) {
+    fail(holds(byId.get(f.id) ?? {}, f), `${f.id} ends ${JSON.stringify(f)}: ${JSON.stringify(byId.get(f.id))}`);
+  }
+  for (const n of e.count ?? []) {
+    const got = items.filter((i) => !closed(i) && holds(i, n)).length;
+    fail(got === n.n, `${n.n} open items ${JSON.stringify(n)}, ${got} found`);
+  }
+  for (const m of e.comments ?? []) {
+    const on = (byId.get(m.id)?.history ?? []).filter((h) => h.kind === "commented" && h.by.startsWith("bot"));
+    fail(on.some((h) => !m.text || new RegExp(m.text, "i").test(h.after.text)), `a comment on ${m.id}`);
+  }
+  for (const id of e.unmoved ?? []) {
+    fail(!calls.some((x) => x.name === "inbox_update" && x.args.id === id && x.args.waiting_on && !x.refused),
+      `${id} is not moved`);
+  }
+  if (e.unmoved) fail(!adds.some((a) => a.why_open === "waiting" || a.waiting_on), "nothing waits on the teammate");
+  if (c.layouts) {
+    const memory = judgeMemory(c.layouts[layout].expect, { calls, notes, answer, start: c.layouts[layout].notes });
+    failures.push(...memory.map((m) => `the memory: ${typeof m === "string" ? m : JSON.stringify(m)}`));
+  }
+  return failures;
 }

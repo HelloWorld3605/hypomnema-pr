@@ -85,6 +85,8 @@ func newDecisionUpstream(t *testing.T, byModel map[string]http.HandlerFunc) *dec
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		u.got.add(r)
+		// add read the body; the handler reads it again (a triage decider answers by the question's state).
+		r.Body = io.NopCloser(bytes.NewReader(body))
 
 		var ask struct {
 			Model string `json:"model"`
