@@ -302,3 +302,31 @@ func TestRound2DefaultOrderKeepsNextWordAfterSonioxFails(t *testing.T) {
 	}, v.said())
 	assert.Equal(t, speech.ProviderElevenLabs, live.Provider())
 }
+
+// The review of PR #1733, round 2, a P2: a partial transcript that comes after the end's commit does not hold the
+// stop for the 15 s bound; the stream ends within the 2 s grace, the last words kept.
+func TestRound2EndQuietWithLatePartial(t *testing.T) {
+	t.Parallel()
+
+	p := &providers{keys: bothKeys(), settings: elevenLabsFirst()}
+	p.elevenLabs = &speechtest.ElevenLabsRealtime{
+		End: func(int) []string {
+			return append(speechtest.Messages(speechtest.Committed(speechtest.Word{Text: "Final.", Start: 0.1, End: 0.4})),
+				speechtest.Partial("um"))
+		},
+	}
+	svc := p.service(t)
+	v := &voices{}
+
+	live, err := svc.Live(t.Context(), speech.LiveRequest{After: -1}, v.listener())
+	require.NoError(t, err)
+	require.NoError(t, live.Append(tenth()))
+
+	started := time.Now()
+
+	live.Finish(t.Context())
+
+	assert.Less(t, time.Since(started), 5*time.Second, "the grace, not the 15 s bound")
+	require.Len(t, v.said(), 1)
+	assert.Equal(t, "Final.", v.said()[0].Text)
+}
