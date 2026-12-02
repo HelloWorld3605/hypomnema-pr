@@ -265,3 +265,30 @@ func TestUndoingAChangeDoesNotBringBackAZenFallback(t *testing.T) {
 	_, err = s.PutBot(ctx, b)
 	require.NoError(t, err, "the Bot saves as it is")
 }
+
+// Scenario (review of PR #1712, round 3, P1): a hand-written profile version on Zen whose keys are aliases, beside a
+// merge that sets the same keys. A key of the map itself wins over a merged one by the key it stands for, not by its
+// anchor's name (yaml.org/type/merge.html): once Zen is gone, the first restores with the instructions only its merge
+// sets, and the second with the description it wrote, not the merge's.
+func TestAliasKeysWinOverAMergeWhenAZenVersionRestores(t *testing.T) {
+	t.Parallel()
+
+	s, up, first := zenProfiles(t, map[string]string{
+		"zen-alias-runtime": "name: zen-alias-runtime\ndescription: &instructions runtime\n*instructions : omp\n" +
+			"model: {provider: opencode-go, name: kimi-k3}\n<<: {instructions: keep my instructions}\n",
+		"zen-alias-description": "name: zen-alias-description\ninstructions: &d description\n*d : written\n" +
+			"runtime: omp\nmodel: {provider: opencode-go, name: kimi-k3}\n<<: {description: fallback}\n",
+	}, zenProvider)
+	up()
+
+	restored, _, err := s.RestoreProfileVersion(t.Context(), "", "zen-alias-runtime", first["zen-alias-runtime"])
+	require.NoError(t, err)
+	assert.Equal(t, "keep my instructions", restored.Instructions)
+	assert.Equal(t, "runtime", restored.Description)
+
+	restored, _, err = s.RestoreProfileVersion(t.Context(), "", "zen-alias-description",
+		first["zen-alias-description"])
+	require.NoError(t, err)
+	assert.Equal(t, "written", restored.Description)
+	assert.Equal(t, "description", restored.Instructions)
+}
