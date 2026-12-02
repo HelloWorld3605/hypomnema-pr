@@ -24,9 +24,13 @@ type continuation struct {
 	Failure string    `json:"failure,omitempty"`
 }
 
+// armIdle arms the close of a held result's turn once Claude Code settles, and of a turn whose only result is an
+// empty notification's once it reports idle (issue #1604), as the Claude Agent SDK ends a run at "idle" after a
+// result (src/claude_agent_sdk/_internal/query.py, _on_session_state).
 func (t *turn) armIdle(now time.Time) {
 	staleHints := t.result != nil && t.result.Queued > 0 || len(t.toolCalls) > 0
-	if !t.wait.Held || !t.wait.CloseBy.IsZero() || t.background || t.result == nil ||
+	held := t.wait.Held && t.result != nil
+	if !held && !t.noticeIdle() || !t.wait.CloseBy.IsZero() || t.background ||
 		t.wait.Active || t.wait.Running || (staleHints && !t.wait.Idle) {
 		t.wait.IdleAt = time.Time{}
 	} else if t.wait.IdleAt.IsZero() {
@@ -37,8 +41,13 @@ func (t *turn) armIdle(now time.Time) {
 	}
 }
 
+// noticeIdle says Claude Code went idle after an empty notification's result with no real result: no turn follows.
+func (t *turn) noticeIdle() bool {
+	return t.notice != nil && t.result == nil && t.wait.Idle
+}
+
 func (t *turn) closeInput(ctx context.Context, w *runner.Worker, now time.Time) {
-	if t.wait.Held && t.wait.CloseBy.IsZero() {
+	if (t.wait.Held || t.noticeIdle()) && t.wait.CloseBy.IsZero() {
 		t.wait.CloseBy = now.Add(t.closeGrace)
 	}
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))

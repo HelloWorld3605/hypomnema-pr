@@ -206,6 +206,8 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 
 	var id string
 
+	asked := nr
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		var err error
 
@@ -270,8 +272,11 @@ func (s *Service) createRunOnce(ctx context.Context, o Once, nr NewRun, coordina
 				kind: EventRunCreated, run: id, payload: map[string]any{"created_by": createdBy},
 			})
 		})
+		if err != nil || o.Key == "" {
+			return err
+		}
 
-		return err
+		return sameRoute(ctx, q, o, asked, id)
 	})
 	if err != nil {
 		return Run{}, fmt.Errorf("creating a run: %w", err)

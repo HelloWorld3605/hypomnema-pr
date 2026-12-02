@@ -24,7 +24,7 @@ chinasigned.go, zhihu.go, weibo.go, douyin.go and xiaohongshu.go (issue #1362).
 The terms that apply (issue #1362, review rounds 1 and 2 of PR #1364). Both repositories' LICENSE files are the MIT
 License below, at the commits named above (no NOTICE file); MIT is the licence the parsers named above are adapted
 under. last30days-skill-cn also states usage terms for the whole project (docs/usage.en.md:196-209, "this project"):
-learning and research only, no commercial use, no large-scale or high-frequency scraping, no resale of data; and its
+learning and research only, no commercial use, no large-scale or high-frequency scraping, no collecting, storing or distributing personal data, no offering of automated collection as a service, no resale of data; and its
 browser bridge repeats them in its header (scripts/lib/crawler_bridge.py:1-21). Those terms speak of using the project,
 its parsers included, beside its MIT LICENSE; this notice keeps them as written and does not read them away. From
 crawler_bridge.py no code is copied: only facts about the sites are taken (their sign-in pages and login cookies, the

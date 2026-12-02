@@ -8,6 +8,12 @@ impersonation: the gateway never presents itself as OpenCode, so OpenCode's free
 keeps what the built part rests on; the Go provider it reuses is in
 [2026-11-18-opencode-go-provider.md](2026-11-18-opencode-go-provider.md).
 
+> Note, 2026-12-02: the decision of 2026-11-20 to leave out OpenCode's free models and their imitation (the
+> paragraph above, the "Free chat models" row and row 9 below) is replaced by issue
+> [#1706](https://github.com/kl3inIT/hypomnema/issues/1706), which the owner approved on 2026-12-02: the gateway
+> serves them as the provider `opencode-free` through a Bun relay, as OmniRoute does. Zen itself is unchanged. The
+> rest of this note stays as it was written.
+
 ## Sources
 
 | Source | What was read |

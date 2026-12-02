@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 
 import { expect, test, type Locator, type Page } from "@playwright/test"
 
+import { highlightTimeout } from "./code-contrast.js"
 import { openMenu } from "./menu.js"
 import { pasteImage } from "./paste-image.js"
 import { shot } from "./shot.js"
@@ -2398,7 +2399,9 @@ async function drawLongChat(page: Page) {
   await expect(page.getByRole("table")).toBeInViewport()
   // Streamdown's fallback renders whole lines while Shiki loads. Wait for the
   // standalone keyword so the contrast check measures the highlighted tokens.
-  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible()
+  await expect(page.locator(codeBlock).getByText("const", { exact: true })).toBeVisible({
+    timeout: highlightTimeout,
+  })
   await expect(commentToken(page)).toBeInViewport()
   await expect(page.getByText(/report\.sql/).first()).toBeInViewport()
 }
@@ -2690,8 +2693,10 @@ for (const mode of ["light", "dark"] as const) {
     for (const [id, contrast] of Object.entries(results)) {
       expect(Object.keys(contrast).sort()).toEqual([...classes].sort())
       for (const kind of classes) {
-        const minimum =
-          kind === "link" || kind === "code comment" ? 4.5 : Math.min(4.5, baseline[kind]!)
+        // Code is coloured by code-plugin.ts at 4.5:1 in both themes (issue #1474).
+        const minimum = ["link", "code comment", "code text"].includes(kind)
+          ? 4.5
+          : Math.min(4.5, baseline[kind]!)
         expect
           .soft(contrast[kind]!, `${id} ${kind} (None: ${baseline[kind]})`)
           .toBeGreaterThanOrEqual(minimum - 0.000001)
@@ -2726,4 +2731,27 @@ test("chat background keeps code blocks opaque", async ({ page }) => {
     return context.getImageData(0, 0, 1, 1).data[3] / 255;
   })()`)
   expect(opacity).toBe(1)
+})
+
+test("the light destructive colour holds 4.5:1 on the page background", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "light"))
+  await fakeServer(page, () => ({ status: 201, body: message(2, { role: "owner", text: "x" }) }))
+  await open(page)
+  const ratio = await page.evaluate<number>(`(() => {
+    const rgb = (value) => {
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.fillStyle = value;
+      canvas.fillRect(0, 0, 1, 1);
+      return Array.from(canvas.getImageData(0, 0, 1, 1).data.slice(0, 3));
+    };
+    const luminance = (c) => c.reduce((sum, v, i) => {
+      const x = v / 255;
+      return sum + [0.2126, 0.7152, 0.0722][i] * (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4);
+    }, 0);
+    const style = getComputedStyle(document.documentElement);
+    const a = luminance(rgb(style.getPropertyValue("--destructive"))) + 0.05;
+    const b = luminance(rgb(style.getPropertyValue("--background"))) + 0.05;
+    return Math.max(a, b) / Math.min(a, b);
+  })()`)
+  expect(ratio).toBeGreaterThanOrEqual(4.5)
 })

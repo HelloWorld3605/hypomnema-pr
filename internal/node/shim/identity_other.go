@@ -21,3 +21,6 @@ func recordWorker(*os.Root, int) error { return nil }
 func killOrphanedGroup(string, processIdentity) error {
 	return errors.New("orphaned shim group cannot be verified")
 }
+
+// sessionGone cannot be checked without the process table's groups and sessions.
+func sessionGone(processIdentity) bool { return false }

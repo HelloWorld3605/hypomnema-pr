@@ -55,55 +55,88 @@ self.addEventListener("push", (event) => {
 // part of a page, as the test push for General's #notifications (issue #1377), asks that window to show the part
 // itself, so it is not loaded again and an edit in it stays; a window that does not answer is taken to the address,
 // as OpenClaw takes the tab it reuses.
+//
+// Which page a window is on is asked of the window: a window that went to its page inside the app may still give
+// its first address as WindowClient.url in Chromium ("Client.url can lag SPA history", OpenClaw's sw.js:698), which
+// took another tab to a chat open in this one, and loaded General again on the second click (issue #1393). A window
+// that does not answer is taken at its WindowClient.url.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close()
 
   const target = new URL(event.notification.data?.url || "/", self.location.origin)
 
   event.waitUntil(
-    clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
-      const same = windows.find((w) => new URL(w.url).pathname === target.pathname)
-      if (same && !target.hash) return same.focus()
-      if (same) {
-        const focused = same.focus().catch(() => same)
+    clients
+      .matchAll({ type: "window", includeUncontrolled: true })
+      .then((windows) => Promise.all(windows.map((w) => where(w).then((url) => ({ w, url })))))
+      .then((windows) => {
+        const same = windows.find(({ url }) => url.pathname === target.pathname)?.w
+        if (same && !target.hash) return same.focus()
+        if (same) {
+          const focused = same.focus().catch(() => same)
 
-        return show(same, target).then((shown) =>
-          shown
-            ? focused
-            : same
-                .navigate(target.href)
-                .then((w) => (w ?? same).focus())
-                .catch(() => clients.openWindow(target.href)),
-        )
-      }
+          return show(same, target).then((shown) =>
+            shown
+              ? focused
+              : same
+                  .navigate(target.href)
+                  .then((w) => (w ?? same).focus())
+                  .catch(() => clients.openWindow(target.href)),
+          )
+        }
 
-      const open = windows.find((w) => new URL(w.url).origin === target.origin)
-      if (open) {
-        return open
-          .navigate(target.href)
-          .then((w) => (w ?? open).focus())
-          .catch(() => clients.openWindow(target.href))
-      }
+        const open = windows.find(({ url }) => url.origin === target.origin)?.w
+        if (open) {
+          return open
+            .navigate(target.href)
+            .then((w) => (w ?? open).focus())
+            .catch(() => clients.openWindow(target.href))
+        }
 
-      return clients.openWindow(target.href)
-    }),
+        return clients.openWindow(target.href)
+      }),
   )
 })
 
-// show asks a window to show the part of its page a push is for, and says whether it answered: the page answers at
-// once through the port it is given (web/src/features/notifications/push.ts), as OpenClaw's worker answers its pages
-// through theirs (sw.js:52). A page that has not answered within a second is taken as one that cannot.
+// where is the address of the page a window is on, which the page tells (web/src/features/notifications/push.ts),
+// else its WindowClient.url.
+function where(client) {
+  return ask(client, { type: "where" }).then((answer) => {
+    try {
+      if (typeof answer === "string") return new URL(answer, self.location.origin)
+    } catch {
+      // An address that does not parse is not taken.
+    }
+
+    return new URL(client.url)
+  })
+}
+
+// show asks a window to show the part of its page a push is for, and says whether it answered.
 function show(client, target) {
+  return ask(client, { type: "show", url: target.pathname + target.search + target.hash }).then(
+    (answer) => answer !== undefined,
+  )
+}
+
+// ask sends a window a message and gives its answer: the page answers at once through the port it is given
+// (web/src/features/notifications/push.ts), as OpenClaw's worker and its pages answer each other through theirs
+// (sw.js:52, ui/src/main.runtime.ts:85-92). A page that has not answered within a second is taken as one that
+// cannot, and gives undefined.
+function ask(client, message) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel()
-    const late = setTimeout(() => resolve(false), 1000)
-    port1.onmessage = () => {
+    const late = setTimeout(() => resolve(undefined), 1000)
+    port1.onmessage = (event) => {
       clearTimeout(late)
-      resolve(true)
+      resolve(event.data)
     }
-    client.postMessage({ type: "show", url: target.pathname + target.search + target.hash }, [
-      port2,
-    ])
+    try {
+      client.postMessage(message, [port2])
+    } catch {
+      clearTimeout(late)
+      resolve(undefined)
+    }
   })
 }
 

@@ -139,14 +139,15 @@ func TestTikTokYtDlpRefusalAsksNoSignIn(t *testing.T) {
 					require.NotNil(t, b.LastError)
 					assertRouteFix(t, b.LastError.Fix, restEnd)
 
-					// After a restart the rests are gone; the kept errors still name yt-dlp's refusal.
+					// After a restart the rests are gone, so yt-dlp is asked on the next search; the kept errors still
+					// name its refusal (issue #1603).
 					rig.svc = listening.New(rig.cfg)
 					src = stateOf(t, rig.svc, listening.SourceTikTok)
 					require.NotNil(t, src.LastError)
-					assertRouteFix(t, src.LastError.Fix, " after its rest")
+					assertRouteFix(t, src.LastError.Fix, " on the next search")
 					b = backendStateOf(t, src, listening.BackendYtDlp)
 					require.NotNil(t, b.LastError)
-					assertRouteFix(t, b.LastError.Fix, " after its rest")
+					assertRouteFix(t, b.LastError.Fix, " on the next search")
 				})
 			}
 		})

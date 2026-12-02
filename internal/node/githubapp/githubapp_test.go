@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/node/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // helperEnv makes this test binary run as the node binary's helpers, as the scripts Prepare writes call it.
@@ -103,7 +104,7 @@ func worker(t *testing.T, apiURL, script string) []string {
 	t.Helper()
 
 	fake := t.TempDir()
-	require.NoError(t, githubapp.WriteExecutable(filepath.Join(fake, "gh"), script))
+	require.NoError(t, platform.WriteExecutable(filepath.Join(fake, "gh"), script))
 
 	src, err := worktree.SourceOf("github.com", "github", "kl3inIT/hypomnema", "")
 	require.NoError(t, err)
@@ -199,7 +200,8 @@ func TestWithoutAnAppTokenTheWorkersGhFailsClosed(t *testing.T) {
 
 // Scenario (issue #1262, review round 1): the App does not cover the pull request's repository, so the worker's
 // `hypomnema ci wait` waits with gh, polling once a minute (--interval 60). Its --timeout still bounds the wait: a
-// gh that does not answer is stopped, and the command says the checks are pending (exit 8).
+// gh that does not answer is stopped, and the command says the checks are pending (exit 8). The command takes
+// --interval as gh pr checks --watch does (issue #1456).
 func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -221,7 +223,7 @@ func TestTheWorkersGhFallbackOfCIWaitHonoursItsTimeout(t *testing.T) {
 
 	start := time.Now()
 	cmd := exec.CommandContext(t.Context(), "sh", "-c",
-		"hypomnema ci wait https://github.com/kl3inIT/hypomnema/pull/1 --timeout 1s")
+		"hypomnema ci wait https://github.com/kl3inIT/hypomnema/pull/1 --timeout 1s --interval 60")
 	cmd.Env = env
 
 	out, err := cmd.CombinedOutput()

@@ -4,7 +4,7 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directories: ["/", "/tools/ci"]
+    directories: ["/", "/tools/ci", "/tools/goose"]
     schedule: { interval: weekly }
     groups:
       go:

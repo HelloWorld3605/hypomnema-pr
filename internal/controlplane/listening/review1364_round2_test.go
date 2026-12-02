@@ -174,3 +174,30 @@ func TestReview1364Round2XiaohongshuWaitsForTheBodyBeforeTrustingASignInLanding(
 	assert.Equal(t, string(listening.CodeRefused),
 		coverageOf(t, a, listening.SourceXiaohongshu).Streams[0].Tried[0].Result)
 }
+
+// Issue #1369: while the body is waited for, the page moves from the sign-in to the security check: the wait reads the
+// page again, and the read ends refused, not need_login.
+func TestIssue1369XiaohongshuReadsThePageAgainWhileTheBodyIsPending(t *testing.T) {
+	rig := newCNRig(t)
+	signInXiaohongshu(t, rig)
+
+	tab := &xhsTab{path: "/website-login", answer: `{"code":0,"success":true,"data":{"items":[],"has_more":true}}`}
+	page := tab.page(t)
+	page.bodyFails = map[string]int{"n1": 3}
+
+	inner, looks := page.eval, 0
+	page.eval = func(expression, address string) any {
+		if strings.Contains(expression, "searchContext") {
+			if looks++; looks >= 2 {
+				tab.path = "/website-login/captcha"
+			}
+		}
+
+		return inner(expression, address)
+	}
+	rig.page("listening:xiaohongshu", page)
+
+	a := rig.search(t, listening.SourceXiaohongshu)
+	assert.Equal(t, string(listening.CodeRefused),
+		coverageOf(t, a, listening.SourceXiaohongshu).Streams[0].Tried[0].Result)
+}

@@ -96,10 +96,16 @@ func TestAPolicyRefusalRestsNothingAndMovesNowhere(t *testing.T) {
 		code   bool
 		words  string
 	}{
-		"typed, 400":          {plain(http.StatusBadRequest, `{"error":`+cyberError+`}`), http.StatusBadRequest, true, cyberMessage},
-		"typed, 403":          {plain(http.StatusForbidden, `{"error":`+cyberError+`}`), http.StatusForbidden, true, cyberMessage},
-		"words only, 403":     {plain(http.StatusForbidden, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusForbidden, false, cyberWords},
-		"words only, 400":     {plain(http.StatusBadRequest, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusBadRequest, false, cyberWords},
+		"typed, 400":      {plain(http.StatusBadRequest, `{"error":`+cyberError+`}`), http.StatusBadRequest, true, cyberMessage},
+		"typed, 403":      {plain(http.StatusForbidden, `{"error":`+cyberError+`}`), http.StatusForbidden, true, cyberMessage},
+		"words only, 403": {plain(http.StatusForbidden, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusForbidden, false, cyberWords},
+		"words only, 400": {plain(http.StatusBadRequest, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusBadRequest, false, cyberWords},
+		// Review round 1 of PR #1634: a 402 is a policy refusal too, its words passed on (issue #1485).
+		"typed, 402":      {plain(http.StatusPaymentRequired, `{"error":`+cyberError+`}`), http.StatusPaymentRequired, true, cyberMessage},
+		"words only, 402": {plain(http.StatusPaymentRequired, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusPaymentRequired, false, cyberWords},
+		// Issue #1445: a 401 with the refusal is classified before the sign-in is refreshed and the request sent again.
+		"typed, 401":          {plain(http.StatusUnauthorized, `{"error":`+cyberError+`}`), http.StatusUnauthorized, true, cyberMessage},
+		"words only, 401":     {plain(http.StatusUnauthorized, `{"error":{"message":"`+cyberWords+`"}}`), http.StatusUnauthorized, false, cyberWords},
 		"stream, first event": {stream(refusalOpening...), http.StatusBadRequest, true, cyberMessage},
 		"stream, first event, no type": {
 			stream(refusalOpeningUntyped...), http.StatusBadRequest, true, cyberMessage,
@@ -125,6 +131,7 @@ func TestAPolicyRefusalRestsNothingAndMovesNowhere(t *testing.T) {
 				}
 
 				assert.Equal(t, 1, codexCalls.calls(), "no other account is tried")
+				assert.Zero(t, subs.refreshCount(), "the account's sign-in is not refreshed")
 				assert.Zero(t, otherCalls.calls(), "no other target nor the Bot's fallback is tried")
 				assert.Empty(t, subs.waited("acc_1"), "the account does not rest")
 				assert.Empty(t, subs.waited("acc_2"))

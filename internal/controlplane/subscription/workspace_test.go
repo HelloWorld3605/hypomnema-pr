@@ -31,8 +31,8 @@ func (w *world) loginAs(workspace, email string) subscription.Account {
 	return w.login()
 }
 
-// deactivated answers the limits call 402 deactivated_workspace for one workspace, and the windows for the others.
-func (w *world) deactivated(workspace string) {
+// deactivated answers the limits call 402 with code for one workspace, and the windows for the others.
+func (w *world) deactivated(workspace, code string) {
 	w.t.Helper()
 
 	chatgpt := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -44,7 +44,7 @@ func (w *world) deactivated(workspace string) {
 
 		if r.Header.Get("Chatgpt-Account-Id") == workspace {
 			rw.WriteHeader(http.StatusPaymentRequired)
-			_, _ = rw.Write([]byte(`{"detail":{"code":"deactivated_workspace"}}`))
+			_, _ = rw.Write([]byte(`{"detail":{"code":"` + code + `"}}`))
 
 			return
 		}
@@ -66,7 +66,7 @@ func TestALimitsCallOnADeactivatedWorkspaceTakesItsAccountsOff(t *testing.T) {
 	other := w.loginAs(secondWorkspace, "c@example.com")
 	require.NotEqual(t, first.ID, second.ID)
 
-	w.deactivated(chatGPTAccount)
+	w.deactivated(chatGPTAccount, "deactivated_workspace")
 
 	_, _ = w.subs.Limits(t.Context(), first.ID, true)
 
@@ -77,6 +77,24 @@ func TestALimitsCallOnADeactivatedWorkspaceTakesItsAccountsOff(t *testing.T) {
 	token, err := w.subs.Token(t.Context(), "codex", "")
 	require.NoError(t, err)
 	assert.Equal(t, other.ID, token.AccountID)
+}
+
+// Scenario (issue #1485, item 2): the limits call is answered 402 with a padded deactivated_workspace. The code is not
+// ChatGPT's exact code, so no workspace is taken off, as a model call's refusal is read (modelgateway classifyFailure
+// and codex.Failure.WorkspaceDeactivated compare the code untrimmed); the code is trimmed only where it is shown.
+func TestALimitsCallWithAPaddedCodeTakesNoWorkspaceOff(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	account := w.loginAs(chatGPTAccount, "a@example.com")
+
+	w.deactivated(chatGPTAccount, " deactivated_workspace ")
+
+	_, err := w.subs.Limits(t.Context(), account.ID, true)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, subscription.ErrWorkspaceDeactivated)
+	assert.Contains(t, err.Error(), "(deactivated_workspace)", "shown trimmed")
+	assert.Equal(t, orchestration.AccountActive, w.account(account.ID).Status)
 }
 
 // notices are the Inbox items about accounts.

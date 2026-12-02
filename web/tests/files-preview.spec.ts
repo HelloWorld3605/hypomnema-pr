@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 
 import { bigLog, chart, docx, markdown, orders, reportPdf, sheets, svg } from "./fixtures/files.js"
+import { codeContrast } from "./code-contrast.js"
 import { shot } from "./shot.js"
 
 // Files of every kind in the Files panel (issue #422), built, against a fake client API: a file that is not text
@@ -245,3 +246,20 @@ test("each kind of file in a folder opens in its own view", async ({ page }) => 
   // A file the preview cannot show is never read to find that out.
   expect(asked).not.toContain("raw out/slides.pptx")
 })
+
+// Scenario: the owner reads a Markdown file's preview in each theme. Its code is coloured as the chat's is, and
+// each token, a comment too, reads at 4.5:1 on what it is drawn over (issue #1474).
+for (const mode of ["light", "dark"] as const) {
+  test(`a Markdown file's code reads at 4.5:1 in ${mode}`, async ({ page }) => {
+    await fakeServer(page)
+    await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
+    await page.goto("/chats/cht_1")
+
+    await open(page, "summary.md")
+    const contrast = await codeContrast(body(page), "=")
+    expect(Object.keys(contrast)).toContain("# Totals by region")
+    for (const [token, ratio] of Object.entries(contrast))
+      expect.soft(ratio, token).toBeGreaterThanOrEqual(4.5)
+    await shot(page, `files-markdown-code-${mode}`)
+  })
+}

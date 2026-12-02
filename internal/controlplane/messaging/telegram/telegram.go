@@ -225,7 +225,10 @@ type Account struct {
 	pause   func(ctx context.Context, page int) error
 	fetchMu sync.Mutex
 	// revokes are the deletions a catch-up applies again once it kept its pages (catchUp).
-	revokes revokeLog
+	revokes watchLog[revocation]
+	// losses are the channels lost (OnChannelInaccessible) that a fetch takes off the list again once it kept its
+	// pages (unlistLost).
+	losses watchLog[string]
 	// retry is how long to wait before trying again what failed: retryWait.
 	retry func() backoff.BackOff
 	// syncMu makes the listing of dialogs one at a time, as mautrix's syncChatsLock (chatsync.go:58-62).
@@ -552,7 +555,11 @@ func (a *Account) updatesConfig(jobs *background, logger log.Logger) updates.Con
 			})
 		},
 		// A channel the account lost (CHANNEL_PRIVATE on getChannelDifference, config.go:66-70) leaves the list.
+		// A history reply Telegram made before the loss may still bring the channel's entity: the fetch waiting for
+		// it takes the channel off again once it kept it (unlistLost).
 		OnChannelInaccessible: func(id int64) {
+			a.losses.record(channelID(id))
+
 			if ctx := jobs.context(); ctx != nil {
 				a.spawned(ctx, "taking a lost channel off the list", a.store.unlist(ctx, a.key, channelID(id)))
 			}

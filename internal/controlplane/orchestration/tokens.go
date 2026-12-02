@@ -175,7 +175,7 @@ func (s *Service) CoordinatorTokenID(ctx context.Context, name string) (string, 
 // unknown or revoked secret is ErrNotFound; the form is checked before the
 // database is read.
 func (s *Service) AuthenticateToken(ctx context.Context, secret string) (Token, error) {
-	found, err := s.lookupCredential(ctx, s.read(), secret, bearertoken.Owner, bearertoken.Coordinator, bearertoken.Bot)
+	found, err := s.lookupCredential(ctx, s.read(), secret, bearertoken.ClientAPIKinds...)
 
 	return found.token, err
 }

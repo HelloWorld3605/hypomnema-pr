@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 )
 
+// errMountBoundary names no entry: a failed removal's reason goes to the cleanup record and the log, which give
+// folders by their ids, never by file names (issue #1517).
+var errMountBoundary = errors.New("an entry crosses a mount boundary")
+
 func RealDir(path string) bool {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return false
@@ -71,7 +75,7 @@ func checkTree(ctx context.Context, path string, rejectLinks bool) error {
 		}
 
 		if mount != base {
-			return fmt.Errorf("%s crosses a mount boundary", name)
+			return errMountBoundary
 		}
 
 		return nil
@@ -309,7 +313,10 @@ func (walk removalWalk) visit(ctx context.Context, parent *os.Root, name string,
 }
 
 // ownerWritable adds the owner's write bit to the directory dir holds open, on its own descriptor (fchmod), after
-// checking it is still the directory the walk identified.
+// checking it is still the directory the walk identified. A refused chmod is not an error, as Go's RemoveAll ignores
+// it (cmd/go/internal/modfetch/fetch.go:527-541): a directory of another owner that the node may write through its
+// group still has its entries removed, and one it may not write fails at their unlink, which the dry run, which
+// chmods nothing, judges the same way up to that unlink (issue #1517).
 func ownerWritable(dir *os.Root, expected os.FileInfo) error {
 	file, err := dir.Open(".")
 	if err != nil {
@@ -320,7 +327,8 @@ func ownerWritable(dir *os.Root, expected os.FileInfo) error {
 	if err != nil || !info.IsDir() || !os.SameFile(info, expected) {
 		return fmt.Errorf("directory changed: %s", dir.Name())
 	}
-	return file.Chmod(info.Mode().Perm() | 0o200)
+	_ = file.Chmod(info.Mode().Perm() | 0o200)
+	return nil
 }
 
 func checkMountAt(root *os.Root, name string, expected mountID) error {
@@ -329,7 +337,7 @@ func checkMountAt(root *os.Root, name string, expected mountID) error {
 		return fmt.Errorf("checking mount of %s: %w", filepath.Join(root.Name(), name), err)
 	}
 	if mount != expected {
-		return fmt.Errorf("%s crosses a mount boundary", filepath.Join(root.Name(), name))
+		return errMountBoundary
 	}
 	return nil
 }

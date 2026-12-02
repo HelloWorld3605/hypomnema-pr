@@ -12,9 +12,10 @@ import (
 )
 
 // Scenario: the control plane's release carries Codex's license and notice beside its binaries, since the gateway
-// serves Codex's bundled catalog (issue #907, review of PR #922). The release script runs dry, building nothing, in a
-// copy of what it reads, with DIST unset as the release workflow runs it, and writes both files into dist/, the
-// folder the workflow publishes (`gh release create … dist/*`, .github/workflows/release.yml).
+// serves Codex's bundled catalog (issue #907, review of PR #922), and OmniRoute's, since it sends OpenCode's CLI
+// prompt and tools as OmniRoute copied them (issue #1706). The release script runs dry, building nothing, in a copy
+// of what it reads, with DIST unset as the release workflow runs it, and writes the files into dist/, the folder the
+// workflow publishes (`gh release create … dist/*`, .github/workflows/release.yml).
 func TestTheReleaseCarriesCodexsLicense(t *testing.T) {
 	t.Parallel()
 
@@ -29,6 +30,7 @@ func TestTheReleaseCarriesCodexsLicense(t *testing.T) {
 	copied := t.TempDir()
 	for _, file := range []string{
 		"deploy/release/release-controlplane.sh", "third_party/codex/LICENSE", "third_party/codex/NOTICE",
+		"third_party/omniroute/LICENSE", "third_party/omniroute/NOTICE",
 	} {
 		content, err := os.ReadFile(filepath.Join(root, file)) //nolint:gosec // the repository's own file
 		require.NoError(t, err)
@@ -56,8 +58,10 @@ func TestTheReleaseCarriesCodexsLicense(t *testing.T) {
 	dist := filepath.Join(copied, "dist")
 
 	for file, from := range map[string]string{
-		"third_party-codex-LICENSE": "third_party/codex/LICENSE",
-		"third_party-codex-NOTICE":  "third_party/codex/NOTICE",
+		"third_party-codex-LICENSE":     "third_party/codex/LICENSE",
+		"third_party-codex-NOTICE":      "third_party/codex/NOTICE",
+		"third_party-omniroute-LICENSE": "third_party/omniroute/LICENSE",
+		"third_party-omniroute-NOTICE":  "third_party/omniroute/NOTICE",
 	} {
 		got, err := os.ReadFile(filepath.Join(dist, file)) //nolint:gosec // the test's own folder
 		require.NoError(t, err, file)
@@ -69,5 +73,5 @@ func TestTheReleaseCarriesCodexsLicense(t *testing.T) {
 
 	entries, err := os.ReadDir(dist)
 	require.NoError(t, err)
-	assert.Len(t, entries, 2, "a dry run builds no binary")
+	assert.Len(t, entries, 4, "a dry run builds no binary")
 }

@@ -155,6 +155,12 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 
+	if record.Attempts == 0 {
+		// Refused before any target was tried (a model served on chat completions only, issue #1706): nothing was
+		// served, so nothing is recorded, as /v1/responses records nothing then (issue #1147).
+		return
+	}
+
 	record.Duration = s.svc.clock.Now().Sub(started)
 
 	// The client may be gone by now; the record is kept all the same.
@@ -183,8 +189,17 @@ func isClaudeCode(h http.Header, userID string) bool {
 func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messagesCall, model Model, record *Usage) {
 	ctx := r.Context()
 
-	attempts := s.messagesAttempts(ctx, call, model)
+	attempts, chatOnly := s.messagesAttempts(ctx, call, model)
 	if len(attempts) == 0 {
+		if chatOnly && call.generates {
+			// OpenCode Free's models are served on chat completions alone (issue #1706, decision 3): a request the
+			// client can send there, not a provider out of reach.
+			writeAnthropicError(w, http.StatusBadRequest, typeInvalidRequest, "",
+				fmt.Sprintf("model %q is served on /v1/chat/completions only", model.Name))
+
+			return
+		}
+
 		if !call.generates {
 			writeJSON(w, http.StatusOK, map[string]int{"input_tokens": max(len(call.raw)/4, 1)})
 
@@ -367,8 +382,11 @@ type messagesAttempt struct {
 }
 
 // messagesAttempts are the targets of a model a call can be sent to, in order.
-func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model Model) []messagesAttempt {
-	var attempts []messagesAttempt
+// chatOnly says a target was left out because its provider serves chat completions only (OpenCode Free, issue
+// #1706: OmniRoute's relay contract serves the chat format alone, prepareRelayRequest).
+func (s *Server) messagesAttempts(
+	ctx context.Context, call messagesCall, model Model,
+) (attempts []messagesAttempt, chatOnly bool) {
 
 	for _, target := range model.Targets {
 		u, _, err := s.svc.upstreamFor(ctx, target)
@@ -376,6 +394,12 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 			s.logger.WarnContext(ctx, "a gateway target cannot be used",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", target.Provider),
 				slog.String("model", model.Name), slog.String("error", err.Error()))
+
+			continue
+		}
+
+		if u.Kind == openCodeFreeKind {
+			chatOnly = true
 
 			continue
 		}
@@ -397,7 +421,7 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 		})
 	}
 
-	return attempts
+	return attempts, chatOnly
 }
 
 // openCodeMessages passes a request to an OpenCode Go or Zen model served on
@@ -804,13 +828,15 @@ func messagesTokens(u claude.PassUsage) Tokens {
 
 // passMessagesRefusal passes a refusal on with its status, Retry-After and
 // body. A refusal the gateway made itself in OpenAI's shape (every account
-// resting) is put in Anthropic's.
+// resting) is put in Anthropic's, and so is the body the client is told in
+// place of the provider's (forClient); the provider's is returned.
 func passMessagesRefusal(w http.ResponseWriter, resp *http.Response) []byte {
 	if retry := resp.Header.Get("Retry-After"); retry != "" {
 		w.Header().Set("Retry-After", retry)
 	}
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+	shown, _ := forClient(resp, body)
 
 	var shape struct {
 		Type  string `json:"type"`
@@ -820,7 +846,7 @@ func passMessagesRefusal(w http.ResponseWriter, resp *http.Response) []byte {
 		} `json:"error"`
 	}
 
-	if json.Unmarshal(body, &shape) == nil && shape.Type == "" && shape.Error != nil && shape.Error.Message != "" {
+	if json.Unmarshal(shown, &shape) == nil && shape.Type == "" && shape.Error != nil && shape.Error.Message != "" {
 		writeAnthropicError(w, resp.StatusCode, shape.Error.Type, "", shape.Error.Message)
 
 		return body
@@ -833,7 +859,7 @@ func passMessagesRefusal(w http.ResponseWriter, resp *http.Response) []byte {
 
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body) // The client went away; nothing is left to tell it.
+	_, _ = w.Write(shown) // The client went away; nothing is left to tell it.
 
 	return body
 }

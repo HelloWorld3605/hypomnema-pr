@@ -7,6 +7,7 @@ package coordinator
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -532,4 +533,114 @@ func TestAtMostTheLimitOfChatsDeliverAtOnce(t *testing.T) {
 	assert.Contains(t, h.lines("held"), waiting[0], "a freed slot goes to the chat that waited")
 
 	waitFor(t, svc, held[0], orchestration.ChatCoordinator, "echo: hello")
+}
+
+// Scenario (review of PR #1541, P3-3): a second caller waits for the chat's start; that start's pi is installed and
+// exits before the caller is woken. The caller is given a fresh pi, as it was before #1520, not the one that exited.
+func TestAWaiterWhosePiExitedIsGivenAFreshOne(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := newStore(t)
+	ctx := t.Context()
+	h := newHeldStarts(t)
+	sup := New(svc, Config{Command: h.command()})
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	t.Cleanup(func() { sup.Stop(chat.ID) })
+
+	// The chat's start in progress, which the caller finds and waits for.
+	pending := &pendingStart{done: make(chan struct{})}
+	sup.mu.Lock()
+	sup.starting[chat.ID] = pending
+	sup.mu.Unlock()
+
+	type result struct {
+		p   *proc
+		err error
+	}
+
+	got := make(chan result, 1)
+
+	go func() {
+		p, err := sup.procFor(ctx, chat.ID)
+		got <- result{p, err}
+	}()
+
+	// The caller is waiting by now; the start installs its pi, which exits before the caller wakes.
+	time.Sleep(100 * time.Millisecond)
+
+	_, stdin := io.Pipe()
+	gone := &proc{stdin: stdin, done: make(chan struct{})}
+	close(gone.done)
+
+	sup.mu.Lock()
+	delete(sup.starting, chat.ID)
+	sup.procs[chat.ID] = gone
+	sup.mu.Unlock()
+
+	pending.p = gone
+	close(pending.done)
+
+	r := <-got
+	require.NoError(t, r.err)
+	assert.NotSame(t, gone, r.p, "the caller is not given the pi that exited")
+	assert.False(t, r.p.exited(), "the caller's pi runs")
+	assert.Equal(t, 1, h.launched(chat.ID), "a fresh pi started")
+}
+
+// Scenario (review of PR #1541, P3-4): a chat whose pi starts slowly is woken again and again meanwhile. It holds
+// one delivery and so one slot: the other chats, as many as the slots left, start at once beside it, and every message
+// is answered once its start ends.
+func TestAChatWokenWhileItsPiStartsHoldsOneDelivery(t *testing.T) {
+	t.Parallel()
+
+	svc, _ := newStore(t)
+	ctx := t.Context()
+	h := newHeldStarts(t)
+
+	var chats []string
+
+	for range maxDeliveries {
+		c, err := svc.CreateChat(ctx, "", "")
+		require.NoError(t, err)
+
+		chats = append(chats, c.ID)
+		h.hold(t, c.ID)
+	}
+
+	sup := runHeld(t, svc, h, Config{})
+	slow := chats[0]
+
+	_, err := svc.AddChatMessage(ctx, slow, orchestration.ChatOwner, "first")
+	require.NoError(t, err)
+	h.waitHeld(t, 1)
+
+	// Each message commits and wakes a pass, each pass finds the slow chat with something for pi.
+	for i := range maxDeliveries {
+		_, err := svc.AddChatMessage(ctx, slow, orchestration.ChatOwner, "again "+strconv.Itoa(i))
+		require.NoError(t, err)
+		sup.settled()
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	for _, id := range chats[1:] {
+		_, err := svc.AddChatMessage(ctx, id, orchestration.ChatOwner, "hello")
+		require.NoError(t, err)
+	}
+
+	h.waitHeld(t, maxDeliveries)
+	h.releaseAll()
+
+	for _, id := range chats[1:] {
+		waitFor(t, svc, id, orchestration.ChatCoordinator, "echo: hello")
+	}
+
+	waitFor(t, svc, slow, orchestration.ChatCoordinator, "echo: first")
+	require.Eventually(t, func() bool {
+		msgs, err := svc.Undelivered(ctx, slow)
+
+		return err == nil && len(msgs) == 0
+	}, 20*time.Second, 20*time.Millisecond, "the messages sent while its pi started are given to it too")
+	assert.Equal(t, 1, h.launched(slow), "one pi started for the slow chat")
 }

@@ -84,7 +84,7 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 	// Reuse that scope and run the same freeze, move and thaw sequence (issue #1348). Only this Dispatch's own scope
 	// is reused: another one in the slice, such as the scope of a worker that runs these tests, is never frozen or
 	// filled (PR #1404 review round 1).
-	if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
+	if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(got, dispatchID) {
 		dir = got
 	} else {
 		callCtx, cancel := context.WithTimeout(ctx, probeTimeout)
@@ -99,7 +99,7 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 
 	// The scope's job moves the processes; wait for the shim to be in it.
 	for dir == "" {
-		if got, err := ops.cgroupOf(pids[0]); err == nil && ownScope(got, dispatchID) {
+		if got, err := ops.cgroupOf(pids[0]); err == nil && OwnScope(got, dispatchID) {
 			dir = got
 
 			break
@@ -157,11 +157,6 @@ func (l Limit) adopt(ctx context.Context, ops cgroupOps, dispatchID string, memo
 	}
 }
 
-// ownScope reports whether dir is the Dispatch's own scope in WorkerSlice.
-func ownScope(dir, dispatchID string) bool {
-	return inSlice(dir) && filepath.Base(dir) == ScopeName(dispatchID)
-}
-
 // startScope is the busctl call that makes a Dispatch's scope with these processes.
 func (l Limit) startScope(dispatchID string, memoryMax int64, pids []int) []string {
 	pidsValue := []string{strconv.Itoa(len(pids))}
@@ -215,10 +210,23 @@ type Holder struct {
 // holderFile is where a worker's holder is kept, in its run directory.
 const holderFile = "scope-holder.json"
 
-// StartHolder reuses a live holder recorded in dir or starts and records one for the worker.
+// holderScript is the holder's shell: it waits for the daemon's all-clear on its stdin and only then becomes the
+// sleep that holds the scope, under the same pid and start time. A daemon that dies before it recorded the holder
+// never sends it, and the read ends at the pipe's end, so the holder exits rather than run on unrecorded (issue
+// #1465), as runc's init waits for its parent's procRun on the sync pipe before it executes the container's process
+// and fails when that pipe ends (libcontainer/init_linux.go syncParentReady, libcontainer/sync.go doReadSync).
+const holderScript = `read -r _ || exit 1; exec "$0" infinity </dev/null`
+
+// StartHolder reuses a live holder recorded in dir or starts and records one for the worker. The holder runs on only
+// once it is recorded (holderScript).
 func StartHolder(dir string) (Holder, error) {
 	if h, ok := readHolder(dir); ok {
 		return h, nil
+	}
+
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		return Holder{}, err
 	}
 
 	sleep, err := exec.LookPath("sleep")
@@ -226,10 +234,24 @@ func StartHolder(dir string) (Holder, error) {
 		return Holder{}, err
 	}
 
-	cmd := exec.Command(sleep, "infinity") //nolint:noctx,gosec // it outlives the call, stopped by StopHolder
+	allClear, send, err := os.Pipe()
+	if err != nil {
+		return Holder{}, err
+	}
+
+	// The all-clear's end is the daemon's alone (os.Pipe opens both ends close-on-exec): closing it unsent, as the
+	// kernel does when the daemon dies, ends the holder.
+	defer func() { _ = send.Close() }()
+
+	//nolint:noctx,gosec // it outlives the call, stopped by StopHolder
+	cmd := exec.Command(sh, "-c", holderScript, sleep)
+	cmd.Stdin = allClear
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
-	if err := cmd.Start(); err != nil {
+	err = cmd.Start()
+	_ = allClear.Close()
+
+	if err != nil {
 		return Holder{}, fmt.Errorf("starting the scope's holder: %w", err)
 	}
 
@@ -244,7 +266,7 @@ func StartHolder(dir string) (Holder, error) {
 
 	raw, err := json.Marshal(h)
 	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, holderFile), raw, 0o600)
+		err = os.WriteFile(filepath.Join(dir, holderFile), raw, 0o600) //nolint:gosec // the daemon's own run directory
 	}
 
 	if err != nil {
@@ -253,22 +275,38 @@ func StartHolder(dir string) (Holder, error) {
 		return Holder{}, fmt.Errorf("recording the scope's holder: %w", err)
 	}
 
+	if _, err := send.WriteString("recorded\n"); err != nil {
+		_ = cmd.Process.Kill()
+		_ = os.Remove(filepath.Join(dir, holderFile)) //nolint:gosec // the daemon's own run directory
+
+		return Holder{}, fmt.Errorf("releasing the scope's holder: %w", err)
+	}
+
 	return h, nil
 }
 
 // HeldScope is the scope a worker's holder is in, from its run directory; empty when it has none in the slice.
 func HeldScope(dir string) string {
+	scope, _ := Held(dir)
+
+	return scope
+}
+
+// Held is the scope a worker's holder is in and the holder's pid, from its run directory; empty and 0 when it has
+// none in the slice. A stop takes the holder for the one process that may be left in the scope of a worker that
+// ended (the joint design for issues #1546 and #1548, N3 (b)).
+func Held(dir string) (string, int) {
 	h, ok := readHolder(dir)
 	if !ok {
-		return ""
+		return "", 0
 	}
 
 	scope, err := cgroupOf(h.PID)
 	if err != nil || !inSlice(scope) {
-		return ""
+		return "", 0
 	}
 
-	return scope
+	return scope, h.PID
 }
 
 // StopHolder stops the worker's holder, if it still runs, and forgets it; its scope then goes with its last process.

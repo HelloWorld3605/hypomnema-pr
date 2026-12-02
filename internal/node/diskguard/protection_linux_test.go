@@ -80,3 +80,51 @@ func TestMountRootAllowsCleanupUnlessItOverlapsAProtectedPath(t *testing.T) {
 	_, err = checkedIdentities(t.Context(), filepath.Join(protectedBind, "candidate"), []string{active}, mounts, nil, true)
 	require.ErrorContains(t, err, "protected mount path")
 }
+
+// Scenario: issue #1517, point 1. A mount inside a managed tree stops its removal, and the reason the record keeps
+// and logs names no file: the record gives folders by ids, never by their paths.
+func TestMountBoundaryReasonNamesNoPath(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("HYP_TEST_MOUNT_REASON") != "1" {
+		unshare, err := exec.LookPath("unshare")
+		if err != nil {
+			t.Skip("unshare is not installed")
+		}
+		//nolint:gosec // unshare is resolved from the test's PATH
+		probe := exec.CommandContext(t.Context(), unshare, "--user", "--map-root-user", "--mount", "true")
+		if output, err := probe.CombinedOutput(); err != nil {
+			t.Skipf("isolated mount namespace is unavailable: %v %s", err, output)
+		}
+		exe, err := os.Executable()
+		require.NoError(t, err)
+		args := []string{"--user", "--map-root-user", "--mount", exe, "-test.run=^" + t.Name() + "$", "-test.v"}
+		cmd := exec.CommandContext(t.Context(), unshare, args...) //nolint:gosec // isolated test subprocess
+		cmd.Env = append(os.Environ(), "HYP_TEST_MOUNT_REASON=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	root := realTempDir(t)
+	tree, source := filepath.Join(root, "tree"), filepath.Join(root, "source")
+	mounted := filepath.Join(tree, "mounted")
+	for _, dir := range []string{mounted, source} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	err := unix.Mount(source, mounted, "", unix.MS_BIND, "")
+	if errors.Is(err, unix.EPERM) {
+		t.Skip("bind mounts are unavailable in the isolated namespace")
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, unix.Unmount(mounted, 0)) })
+
+	for name, err := range map[string]error{
+		"checked tree": RemoveManagedTree(t.Context(), tree, "", "", func() bool { return true }),
+		"pinned walk":  MakeTreeWritable(t.Context(), tree, "", ""),
+	} {
+		require.Error(t, err, name)
+		reason := FailureReason(err)
+		assert.Contains(t, reason, "crosses a mount boundary", name)
+		assert.NotContains(t, reason, root, name)
+	}
+	assert.DirExists(t, mounted)
+}

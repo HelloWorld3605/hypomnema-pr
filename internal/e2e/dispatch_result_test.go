@@ -53,12 +53,28 @@ func (w *world) startRecorded(id string) {
 	}, wait, 5*time.Millisecond, "the worker's start is recorded")
 
 	db := w.nodeDB()
-	require.Eventually(w.t, func() bool {
+	require.EventuallyWithT(w.t, func(c *assert.CollectT) {
 		starting, err := db.StartPending(w.t.Context(), id)
-		require.NoError(w.t, err)
-
-		return !starting
+		require.NoError(c, err)
+		assert.False(c, starting)
 	}, wait, 5*time.Millisecond, "the node has the start's answer")
+}
+
+// heldAt waits until the node holds the Dispatch accepted at epoch with nothing left in its outbox: an answer is
+// applied, then its report removed, so both are waited for.
+func heldAt(t *testing.T, db *statedb.DB, id string, epoch int, msg string) {
+	t.Helper()
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		held, err := db.Get(t.Context(), id)
+		require.NoError(c, err)
+		assert.Equal(c, epoch, held.Epoch)
+		assert.Equal(c, statedb.StateAccepted, held.State)
+
+		pending, err := db.Pending(t.Context())
+		require.NoError(c, err)
+		assert.Empty(c, pending)
+	}, wait, 5*time.Millisecond, msg)
 }
 
 // leaseRunsOut moves the clock past a lease and runs the reaper.
@@ -265,24 +281,88 @@ func TestAReattachQueuedBeforeARestartIsNotSentTwice(t *testing.T) {
 	w.startNode(second, w.token)
 	adopted := second.worker(t)
 
-	view := w.nodeDB()
-	require.Eventually(t, func() bool {
-		held, err := view.Get(t.Context(), h.ID)
-		require.NoError(t, err)
-
-		pending, err := view.Pending(t.Context())
-		require.NoError(t, err)
-
-		// The answer is applied, then its report removed: both are waited for. A second reattach would be queued
-		// before the first is sent, so an empty outbox means none was.
-		return held.Epoch == 2 && held.State == statedb.StateAccepted && len(pending) == 0
-	}, wait, 5*time.Millisecond, "the node holds the Dispatch at the reattach's epoch, with no reattach left queued")
+	// A second reattach would be queued before the first is sent, so an empty outbox means none was.
+	heldAt(t, w.nodeDB(), h.ID, 2, "the node holds the Dispatch at the reattach's epoch, with no reattach left queued")
 
 	d := w.dispatch(h.ID)
 	assert.Equal(t, orchestration.DispatchRunning, d.Status, "reattached")
 	assert.Equal(t, 2, d.Epoch)
 	assert.Equal(t, []string{h.ID}, second.snapshot().adopted)
 	assert.Empty(t, second.snapshot().released, "the running worker is never released")
+
+	require.NoError(t, adopted.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskSucceeded)
+	require.NotNil(t, w.dispatch(h.ID).Result)
+	assert.Equal(t, success().Summary, w.dispatch(h.ID).Result.Summary, "the worker's result is saved")
+}
+
+// reattached runs the case of issue #1548: a lapsed Dispatch is reattached at epoch 2, then the node stops with the
+// answered reattach (epoch 1) back in its outbox, as a kill between the answer's db.Accept and its db.Done leaves
+// it.
+func (w *world) reattached() (statedb.Dispatch, orchestration.Task) {
+	w.t.Helper()
+
+	h, task := w.lapsed()
+
+	stop := w.startNode(newFakeRunner(), w.token)
+	heldAt(w.t, w.nodeDB(), h.ID, 2, "the node holds the Dispatch at the reattach's epoch")
+	require.Equal(w.t, orchestration.DispatchRunning, w.dispatch(h.ID).Status)
+	require.NoError(w.t, stop())
+
+	w.queueReattach(h, "rep_reattach_answered")
+
+	return h, task
+}
+
+// Scenario: issue #1548, first item. The node was killed after it applied a reattach's answer and before it removed
+// the reattach from its outbox. At its next connect the Dispatch still runs at the new epoch: the node does not
+// send the stale reattach, whose refusal would release the worker the control plane thinks runs, and the worker it
+// adopts finishes with its result saved.
+func TestAnAnsweredReattachLeftInTheOutboxIsNotReplayed(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	h, task := w.reattached()
+
+	third := newFakeRunner()
+	w.startNode(third, w.token)
+	adopted := third.worker(t)
+
+	heldAt(t, w.nodeDB(), h.ID, 2, "the node still holds the Dispatch at epoch 2, the stale reattach gone")
+	assert.Empty(t, third.snapshot().released, "the running worker is never released")
+	assert.Equal(t, orchestration.DispatchRunning, w.dispatch(h.ID).Status)
+
+	require.NoError(t, adopted.Finished(t.Context(), success()))
+	w.eventually(task.ID, orchestration.TaskSucceeded)
+
+	d := w.dispatch(h.ID)
+	assert.Equal(t, 2, d.Epoch)
+	require.NotNil(t, d.Result)
+	assert.Equal(t, success().Summary, d.Result.Summary, "the worker's result is saved")
+}
+
+// Scenario: issue #1548, first item, with the Dispatch unknown again. The stale reattach is in the outbox and the
+// lease lapses again at epoch 2, so the hello says reattach: the node sends a fresh reattach at epoch 2, not the
+// stale one, and the worker keeps running at epoch 3.
+func TestAStaleReattachDoesNotHoldBackAFreshOne(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	h, task := w.reattached()
+
+	reaped := w.leaseRunsOut()
+	require.Equal(t, []string{h.ID}, reaped.Unknown)
+
+	third := newFakeRunner()
+	w.startNode(third, w.token)
+	adopted := third.worker(t)
+
+	heldAt(t, w.nodeDB(), h.ID, 3, "the node holds the Dispatch at the fresh reattach's epoch")
+	assert.Empty(t, third.snapshot().released, "the running worker is never released")
+
+	d := w.dispatch(h.ID)
+	assert.Equal(t, orchestration.DispatchRunning, d.Status, "reattached")
+	assert.Equal(t, 3, d.Epoch)
 
 	require.NoError(t, adopted.Finished(t.Context(), success()))
 	w.eventually(task.ID, orchestration.TaskSucceeded)

@@ -65,7 +65,9 @@ export function AppearanceSection() {
               </FieldContent>
               {/* A compact group of the three, as OpenClaw's SettingsSegmented (ui/src/components/solid/settings-ui.tsx,
                   .settings-segmented in ui/src/styles/settings-controls.css): a muted frame, the chosen one raised on
-                  the card's colour with a shadow and an outline, so it is marked by more than its colour. It stays a
+                  the card's colour with a shadow and an outline, so it is marked by more than its colour. Forced colours
+                  drop the background and the shadow, so there the chosen one is underlined and the focus outline takes
+                  Highlight, as OpenClaw's @media (forced-colors: active) rule (settings-controls.css, issue #1484). It stays a
                   radio group whose circles are hidden, as MemoryOS's, here laid transparent over the whole choice as OpenClaw's
                   .settings-segmented__input (ui/src/styles/settings-native-controls.css); its label shows the focus. Three equal
                   parts across the card on a narrow one, each 44px high to tap; beside the text, each as wide as its
@@ -83,7 +85,7 @@ export function AppearanceSection() {
                     <label
                       key={t.value}
                       htmlFor={`theme-${t.value}`}
-                      className="relative flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-data-checked:bg-background has-data-checked:text-foreground has-data-checked:shadow-sm has-data-checked:ring-1 has-data-checked:ring-border @md/field-group:min-h-8 @md/field-group:px-3 dark:has-data-checked:bg-input/50"
+                      className="relative flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-data-checked:bg-background has-data-checked:text-foreground has-data-checked:shadow-sm has-data-checked:ring-1 has-data-checked:ring-border @md/field-group:min-h-8 @md/field-group:px-3 dark:has-data-checked:bg-input/50 forced-colors:has-focus-visible:outline-[Highlight] forced-colors:has-data-checked:underline forced-colors:has-data-checked:decoration-2 forced-colors:has-data-checked:underline-offset-3"
                     >
                       <span className="absolute inset-0 flex items-center justify-center opacity-0">
                         <RadioGroupItem id={`theme-${t.value}`} value={t.value} />

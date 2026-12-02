@@ -19,7 +19,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X $(MODULE)/internal/shared/platform.Version=$(VERSION)
 BINARIES := hypomnema hypomnema-node
 
-.PHONY: help verify verify-static fmt-check tidy-check lint deps-check sqlc-generate sqlc-check migration-check \
+.PHONY: help verify verify-static fmt-check tidy-check lint deps-check cross-build-check sqlc-generate sqlc-check migration-check \
 	migration-create migration-fix goose-version-check \
 	openapi-generate openapi-check unit race govulncheck build web-install web-check web-api-generate \
 	web-api-check web-build web-e2e release-node release-controlplane web-doctor \
@@ -44,8 +44,9 @@ tidy-check: ## Fail when go.mod or go.sum of a module is not tidy
 lint: ## golangci-lint, including integration-tagged files
 	$(GOLANGCI_LINT) run ./...
 
-# depguard sees direct imports only; this checks what each binary links, as Nomad's `make check`.
-deps-check: ## Fail when a binary links a tree or driver it must not
+# depguard sees direct imports only; this checks what each binary links, as Nomad's `make check`. It builds the node for
+# the other platforms first, so CI's Static job runs that check with it.
+deps-check: cross-build-check ## Fail when a binary links a tree or driver it must not
 	@set -e; \
 	check() { \
 		found="$$($(GO) list -deps ./cmd/$$1 | grep -E "$$2" || true)"; \
@@ -53,6 +54,16 @@ deps-check: ## Fail when a binary links a tree or driver it must not
 	}; \
 	check hypomnema-node '^$(MODULE)/(internal/controlplane|web|bridges)(/|$$)'; \
 	check hypomnema '^$(MODULE)/internal/node(/|$$)'
+
+# The release builds the node for Linux and macOS only, but the node keeps Windows code (`*_windows.go`); a file that
+# builds for unix alone would break the other platforms silently (issue #1510). Build only, as Tailscale's `cross` job.
+CROSS_NODE_PLATFORMS ?= windows/amd64 darwin/arm64
+
+cross-build-check: ## Fail when the node does not build for Windows or macOS
+	@set -e; for p in $(CROSS_NODE_PLATFORMS); do \
+		echo "cmd/hypomnema-node for $$p"; \
+		GOOS="$${p%/*}" GOARCH="$${p#*/}" CGO_ENABLED=0 $(GO) build -o /dev/null ./cmd/hypomnema-node; \
+	done
 
 # Fetches each declaration at the revision catalog_sources.json pins, checks its SHA-256 and what the pinned CLI sends,
 # and prints what changed (issues #739, #740, #741, #742). Run by hand with a CLI's bump; CI runs only the catalogs' offline
@@ -192,12 +203,13 @@ zalo-bridge-build: ## Bundle the Zalo bridge into bridges/zalo/dist, which hypom
 	$(ZALO) build
 
 # pi loads the extension as TypeScript (jiti); Node 24 runs its tests without a build, as the Zalo bridge's run.
-pi-extension-check: ## Tests of pi's extensions and the Thư ký Bot's check (needs Node 24)
+pi-extension-check: ## Tests of pi's extensions, the Thư ký Bot's check and OpenCode Free's relay (needs Node 24)
 	mkdir -p .tmp/pi-extension-check
 	cp deploy/coordinator/package*.json deploy/coordinator/pi-*.mts .tmp/pi-extension-check/
 	npm ci --prefix .tmp/pi-extension-check
 	node --test .tmp/pi-extension-check/pi-*.test.mts
 	node --test deploy/thu-ky/*.test.mjs
+	node --test deploy/controlplane/*.test.mts
 
 # Not a gate: its findings are read, then fixed or ignored in web/doctor.config.json. It runs local checks only
 # (no score API, no crash reports, no Socket.dev lookups).

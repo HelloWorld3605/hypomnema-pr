@@ -189,6 +189,8 @@ type Daemon struct {
 	known     map[string]bool // Dispatches the Runner has this process
 	starts    map[string]context.CancelFunc
 	stops     map[string]bool
+	// released holds the starts a release canceled, while they return.
+	released map[string]bool
 	// hosts knows which git hosts this machine reaches; nil when the node does not try.
 	hosts *hostWatch
 	// releaseURL is where the control plane said the node's releases are and controlPlaneVersion its own
@@ -231,7 +233,7 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 		cfg: cfg, db: db, runner: runner, logger: logger, http: &http.Client{Timeout: 30 * time.Second},
 		newID: platform.NewID, instance: platform.NewID("ins"),
 		ephemeral: map[string]nodeproto.Report{}, known: map[string]bool{},
-		starts: map[string]context.CancelFunc{}, stops: map[string]bool{},
+		starts: map[string]context.CancelFunc{}, stops: map[string]bool{}, released: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
 		dryRuns: make(chan chan<- CleanupReport),
 		hellos:  make(chan struct{}, 1), uploadNow: make(chan struct{}, 1),
@@ -391,6 +393,7 @@ func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []str
 		Device: d.cfg.Device, KVM: d.cfg.KVM != nil && d.cfg.KVM(), DeviceState: d.phoneState(),
 		QuestionParts: true, GitHubApp: true, Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
 		TempIsolation: d.cfg.TempIsolation, MemoryLimit: d.cfg.MemoryLimit, BootID: d.connectBootID(held),
+		ConfirmsExits: d.confirmsExits(ctx),
 	})
 	if err != nil {
 		return nodeproto.HelloResponse{}, fmt.Errorf("encoding hello: %w", err)
@@ -439,6 +442,37 @@ func (d *Daemon) connectBootID(held []string) string {
 	return d.cfg.BootID
 }
 
+// confirmsExits says the hello may vouch that the node's exited reports come from confirmed exits: no exited report
+// an earlier release queued, from an exit it may have made up while a process of the worker lived, waits in the
+// outbox (review round 1 of PR #1709). Such a report keeps its old meaning: it is sent under a hello that does not
+// say it, and once it is settled the next hello says it again. An outbox that cannot be read vouches for nothing.
+func (d *Daemon) confirmsExits(ctx context.Context) bool {
+	if d.db == nil {
+		return true
+	}
+
+	pending, err := d.db.Pending(ctx)
+	if err != nil {
+		d.logger.WarnContext(ctx, "could not read the outbox for exits of an earlier release",
+			slog.String("event", "node.outbox_read_failed"), slog.String("error", err.Error()))
+
+		return false
+	}
+
+	for _, r := range pending {
+		if r.Kind != nodeproto.ReportExited {
+			continue
+		}
+
+		var exited nodeproto.Exited
+		if len(r.Payload) == 0 || json.Unmarshal(r.Payload, &exited) != nil || !exited.Confirmed {
+			return false
+		}
+	}
+
+	return true
+}
+
 // dispose applies the control plane's answer for each claimed Dispatch, and
 // takes back the ones retained that this process does not run yet.
 func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []nodeproto.Disposition) error {
@@ -447,7 +481,7 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		kinds[x.DispatchID] = x.Kind
 	}
 
-	reattaching, err := d.reattaching(ctx)
+	reattaching, err := d.reattaching(ctx, held)
 	if err != nil {
 		return err
 	}
@@ -455,7 +489,9 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 	for _, h := range held {
 		switch kinds[h.ID] {
 		case nodeproto.DispositionRelease:
-			d.stop(h.ID)
+			// A release is no stop: a start still running is canceled, and the worker released, never asked to stop,
+			// which would retry the kill of its scope (N4 of the joint design for issues #1546 and #1548).
+			d.cancelStart(h.ID, true)
 			d.runner.Release(h.ID)
 			d.forget(h.ID)
 
@@ -465,7 +501,8 @@ func (d *Daemon) dispose(ctx context.Context, held []statedb.Dispatch, ds []node
 		case nodeproto.DispositionReattach:
 			// A reattach still queued, from before a restart, is the one sent: a second would be refused once the
 			// first is taken, and its refusal would release the worker the first kept (issue #1498; Omnara keeps one
-			// report per slot, statedb reportBySlotTx).
+			// report per slot, statedb reportBySlotTx). One older than the epoch held was answered already and is
+			// not sent, so it does not stand for this one (issue #1548).
 			if !reattaching[h.ID] {
 				if err := d.submit(ctx, nodeproto.Report{
 					Kind: nodeproto.ReportReattach, DispatchID: h.ID, Epoch: h.Epoch,
@@ -660,9 +697,27 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 		return nil, err
 	}
 
+	held, err := d.db.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	epochs := heldEpochs(held)
 	out := make(chan nodeproto.Message, len(pending)+256)
 	starting := map[string]bool{}
 	for _, r := range pending {
+		if staleReattach(r, epochs) {
+			d.logger.InfoContext(ctx, "an answered reattach left in the outbox is not sent again",
+				slog.String("event", "node.reattach_stale"), slog.String("dispatch_id", r.DispatchID),
+				slog.Int("epoch", r.Epoch), slog.Int("held_epoch", epochs[r.DispatchID]))
+
+			if err := d.db.Done(ctx, r.ReportID); err != nil {
+				return nil, err
+			}
+
+			continue
+		}
+
 		if starting[r.DispatchID] && waitsForStart(r) {
 			continue
 		}
@@ -690,7 +745,7 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 		return err
 	}
 
-	reattaching, err := d.reattaching(ctx)
+	reattaching, err := d.reattaching(ctx, held)
 	if err != nil {
 		return err
 	}
@@ -704,21 +759,43 @@ func (d *Daemon) renewLeases(ctx context.Context) error {
 	return nil
 }
 
-// reattaching lists the Dispatches whose reattach waits in the outbox.
-func (d *Daemon) reattaching(ctx context.Context) (map[string]bool, error) {
+// reattaching lists the Dispatches of held whose reattach at the epoch held waits in the outbox.
+func (d *Daemon) reattaching(ctx context.Context, held []statedb.Dispatch) (map[string]bool, error) {
 	pending, err := d.db.Pending(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	epochs := heldEpochs(held)
 	out := map[string]bool{}
 	for _, r := range pending {
-		if r.Kind == nodeproto.ReportReattach {
+		if r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
 			out[r.DispatchID] = true
 		}
 	}
 
 	return out, nil
+}
+
+// heldEpochs maps each Dispatch held to the epoch it is held at.
+func heldEpochs(held []statedb.Dispatch) map[string]int {
+	epochs := make(map[string]int, len(held))
+	for _, h := range held {
+		epochs[h.ID] = h.Epoch
+	}
+
+	return epochs
+}
+
+// staleReattach says a queued reattach is older than the epoch its Dispatch is held at: the answer that moved the
+// epoch was applied, and the node stopped before it removed the report (issue #1548). Sent again it is refused, and
+// the refusal would release a worker the control plane holds running. A queued message stamped with an older epoch
+// or index is not acted on once a newer one is held (Nomad client.go updateAlloc's AllocModifyIndex check; Omnara
+// report_outbox.go skips on replay what the local state says is settled).
+func staleReattach(r nodeproto.Report, epochs map[string]int) bool {
+	epoch, held := epochs[r.DispatchID]
+
+	return r.Kind == nodeproto.ReportReattach && held && r.Epoch < epoch
 }
 
 func (d *Daemon) closeOut() {

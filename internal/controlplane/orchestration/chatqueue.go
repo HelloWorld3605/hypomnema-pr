@@ -93,7 +93,7 @@ func (s *Service) QueueChatMessage(ctx context.Context, chatID string, m NewChat
 
 		out = queuedMessage(row)
 
-		return nil
+		return finishFrom(ctx, q, m.From)
 	})
 	if err != nil {
 		return QueuedMessage{}, fmt.Errorf("queueing a message in chat %s: %w", chatID, err)

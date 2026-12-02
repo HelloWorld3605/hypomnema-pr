@@ -200,11 +200,19 @@ func TestARequestThatReadsTheAccountsOnceReadsThemOnce(t *testing.T) {
 	}
 	assert.EqualValues(t, 1, w.accounts.lists.Load())
 
+	// A list of models read meanwhile may have changed an account (issue #1595): the next List reads them again, once.
+	w.subs.listsRead.Add(1)
+	for range 10 {
+		_, err = w.subs.List(ctx)
+		require.NoError(t, err)
+	}
+	assert.EqualValues(t, 2, w.accounts.lists.Load(), "a list of models read since is read again once")
+
 	_, err = w.subs.List(t.Context())
 	require.NoError(t, err)
 	_, err = w.subs.List(withoutAccountsRead(ctx))
 	require.NoError(t, err)
-	assert.EqualValues(t, 3, w.accounts.lists.Load(), "outside the request the accounts are read again")
+	assert.EqualValues(t, 4, w.accounts.lists.Load(), "outside the request the accounts are read again")
 
 	failing := WithAccountsRead(t.Context())
 	w.accounts.fail.Store(true)
@@ -212,5 +220,5 @@ func TestARequestThatReadsTheAccountsOnceReadsThemOnce(t *testing.T) {
 	require.Error(t, err)
 	_, err = w.subs.List(failing)
 	require.NoError(t, err)
-	assert.EqualValues(t, 5, w.accounts.lists.Load(), "a failed read is read again")
+	assert.EqualValues(t, 6, w.accounts.lists.Load(), "a failed read is read again")
 }

@@ -395,9 +395,34 @@ func ReadExit(dir string) (Exit, bool, error) {
 	return e, true, nil
 }
 
-// Stop asks the shim at this Dispatch's socket to kill its own worker and waits for its exit record.
-// socketDir is the path the shim was started with; its files are in the real directory it names.
+// Scope is what a stop may take as proof from the Dispatch's scope that its worker ended (the joint design for issues
+// #1546 and #1548, N3 (b)).
+type Scope struct {
+	// On says the node runs its workers in scopes of the workers' slice (memlimit.Limit.On). Off, only a changed boot
+	// or no recorded PID confirms a stop: the owner's strict rule of 2026-12-02.
+	On bool
+	// Dir is the verified scope of an adopted worker, the one its holder is in (memlimit.Held), and Holder the
+	// holder's pid, the one process that may be left in it. Empty: the scope the shim recorded in its identity.
+	Dir    string
+	Holder int
+}
+
+// proofWait bounds how long a stop waits, after its kill, for the proof that what it killed is gone.
+const proofWait = 2 * time.Second
+
+// Stop is StopWith on a node without scopes.
 func Stop(ctx context.Context, socketDir, reason string) error {
+	return StopWith(ctx, socketDir, reason, Scope{})
+}
+
+// StopWith asks the shim at this Dispatch's socket to kill its own worker and waits for its exit record. A shim that
+// cannot be reached is killed with what it recorded, and the record says the exit is confirmed only on proof that
+// the worker ended (N3 of the joint design for issues #1546 and #1548): the shim's own record; a launch revoked before
+// the shim claimed it; no PID recorded, as the shim records its PID before it may claim its launch; a boot other than
+// the one the shim recorded; or, with a scope, the shim, its group and its session gone and the Dispatch's scope
+// empty. An unconfirmed record is no end: a later stop goes on past it. socketDir is the path the shim was started
+// with; its files are in the real directory it names.
+func StopWith(ctx context.Context, socketDir, reason string, scope Scope) error {
 	dir, err := realShimDir(socketDir)
 	if err != nil {
 		return err
@@ -420,11 +445,11 @@ func Stop(ctx context.Context, socketDir, reason string) error {
 	} else if err != nil {
 		return err
 	}
-	if _, err := root.Stat(ExitFile); err == nil {
+	if confirmedExit(root) {
 		return nil
 	}
 	if revoked {
-		return linkExit(root, Exit{Code: -1, Error: reason + ": the launch was revoked before the worker started"})
+		return replaceExit(root, Exit{Code: -1, Error: reason + ": the launch was revoked before the worker started"})
 	}
 	line, err := json.Marshal(stopRequest{Type: "shim_stop", Reason: reason})
 	if err != nil {
@@ -432,7 +457,7 @@ func Stop(ctx context.Context, socketDir, reason string) error {
 	}
 	sendErr := send(ctx, socketDir, identity, line)
 	for sendErr == nil {
-		if _, err := root.Stat(ExitFile); err == nil {
+		if confirmedExit(root) {
 			return nil
 		}
 		select {
@@ -442,18 +467,96 @@ func Stop(ctx context.Context, socketDir, reason string) error {
 			sendErr = ctx.Err()
 		}
 	}
-	if _, err := root.Stat(ExitFile); err == nil {
+	if confirmedExit(root) {
 		return nil
 	}
 	// A shim that cannot be reached is killed with its group only if its recorded identity still matches; what
-	// it started in another session may survive, so the exit stays unconfirmed.
+	// it started in another session may survive, so the exit is confirmed only on proof.
 	if err := KillRecorded(dir); err != nil {
 		sendErr = errors.Join(sendErr, err)
 	}
-	if _, err := root.Stat(ExitFile); err == nil {
+	if confirmedExit(root) {
 		return nil
 	}
-	return linkExit(root, Exit{Code: -1, Error: errors.Join(errors.New(reason), sendErr).Error(), Unconfirmed: true})
+	exit := Exit{Code: -1, Error: errors.Join(errors.New(reason), sendErr).Error(), Unconfirmed: true}
+	if proven(dir, scope) {
+		exit.Unconfirmed = false
+		return replaceExit(root, exit)
+	}
+	return linkExit(root, exit)
+}
+
+// confirmedExit says the directory holds an exit record that is not unconfirmed.
+func confirmedExit(root *os.Root) bool {
+	raw, err := root.ReadFile(ExitFile)
+	if err != nil {
+		return false
+	}
+	var e Exit
+	return json.Unmarshal(raw, &e) == nil && !e.Unconfirmed
+}
+
+// proven says, within proofWait, that the worker of the shim recorded in dir ended (N3 of the joint design for issues
+// #1546 and #1548): (c) no PID was recorded; (a) the shim was recorded in another boot; (b) with a scope, the shim,
+// its group and its session are gone and the Dispatch's scope holds no live process over its subtree.
+func proven(dir string, scope Scope) bool {
+	deadline := time.Now().Add(proofWait)
+	for {
+		ok, final := prove(dir, scope)
+		if ok || final || !time.Now().Before(deadline) {
+			return ok
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// prove is one look for the proof; final says another look cannot find it.
+func prove(dir string, scope Scope) (ok, final bool) {
+	if _, err := os.Lstat(filepath.Join(dir, PIDFile)); errors.Is(err, os.ErrNotExist) {
+		return true, true
+	}
+	identity, err := recordedIdentity(dir)
+	if err != nil || identity.PID <= 1 {
+		return false, true
+	}
+	if identity.BootID != "" {
+		if boot, err := bootID(); err == nil && boot != "" && boot != identity.BootID {
+			return true, true
+		}
+	}
+	// The owner's strict rule (2026-12-02): without a scope nothing else proves a worker gone.
+	if !scope.On {
+		return false, true
+	}
+	cgroup, holder := scope.Dir, scope.Holder
+	if cgroup == "" {
+		cgroup, holder = identity.Cgroup, 0
+	}
+	if cgroup == "" || !memlimit.OwnScope(cgroup, filepath.Base(dir)) {
+		return false, true
+	}
+	if !sessionGone(identity) {
+		return false, false
+	}
+	empty, err := memlimit.ScopeEmpty(cgroup, holder)
+	return err == nil && empty, false
+}
+
+// replaceExit records an exit a stop proved, in place of an unconfirmed one, through a temporary file of its own.
+func replaceExit(root *os.Root, exit Exit) error {
+	raw, err := json.Marshal(exit)
+	if err != nil {
+		return err
+	}
+	temp := ExitFile + "." + rand.Text()
+	if err := root.WriteFile(temp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := root.Rename(temp, ExitFile); err != nil {
+		_ = root.Remove(temp)
+		return err
+	}
+	return nil
 }
 
 // linkExit records an exit the shim did not write, without replacing one it did.
@@ -530,6 +633,9 @@ type processIdentity struct {
 	BootID  string `json:",omitempty"`
 	Group   int64  `json:",omitempty"`
 	Session int64  `json:",omitempty"`
+	// Cgroup is the shim's cgroup when it is its Dispatch's own scope in the workers' slice (memlimit.OwnScope); a
+	// stop takes it as proof once it is empty (N3 (b) of the joint design for issues #1546 and #1548).
+	Cgroup string `json:",omitempty"`
 }
 
 func wallStart(pid int) (int64, error) {
@@ -561,22 +667,11 @@ func KillRecorded(dir string) error {
 	if err != nil {
 		return err
 	}
-	pid, err := PID(dir)
-	if err != nil || pid <= 1 {
+	identity, err := recordedIdentity(dir)
+	if err != nil || identity.PID <= 1 {
 		return err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, identityFile)) //nolint:gosec // the daemon's own directory
-	if err != nil {
-		return err
-	}
-	var identity processIdentity
-	if err := json.Unmarshal(raw, &identity); err != nil {
-		return err
-	}
-	identityDir, pathErr := realShimDir(identity.Dir)
-	if pid != identity.PID || pathErr != nil || identityDir != dir || identity.Started <= 0 {
-		return errors.New("shim process identity does not match")
-	}
+	pid := identity.PID
 	if identity.BootID != "" {
 		boot, err := bootID()
 		if err != nil {
@@ -597,6 +692,27 @@ func KillRecorded(dir string) error {
 		return errors.New("shim process identity does not match")
 	}
 	return Kill(pid)
+}
+
+// recordedIdentity is the identity the shim of the real directory dir recorded, when it matches its PID file and dir.
+func recordedIdentity(dir string) (processIdentity, error) {
+	pid, err := PID(dir)
+	if err != nil || pid <= 1 {
+		return processIdentity{PID: pid}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, identityFile)) //nolint:gosec // the daemon's own directory
+	if err != nil {
+		return processIdentity{}, err
+	}
+	var identity processIdentity
+	if err := json.Unmarshal(raw, &identity); err != nil {
+		return processIdentity{}, err
+	}
+	identityDir, pathErr := realShimDir(identity.Dir)
+	if pid != identity.PID || pathErr != nil || identityDir != dir || identity.Started <= 0 {
+		return processIdentity{}, errors.New("shim process identity does not match")
+	}
+	return identity, nil
 }
 
 func RevokeLaunch(dir string) error {

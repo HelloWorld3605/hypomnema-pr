@@ -466,17 +466,28 @@ func (pg page) pfbidPost(site museSite, want postRef) (string, string) {
 
 // facebookNumericPost is the post id of a Facebook og:url, false when it is no post: a Page's or a group's post
 // named by a slug and then its numeric id (/<page>/posts/<slug>/<id>/, issue #1406's live check) is read as
-// /<page>/posts/<id>/. Only a pfbid link's page is read so.
+// /<page>/posts/<id>/. As yt-dlp reads a group's post (facebook.py:60,
+// groups/[^/]+/(?:permalink|posts)/(?:[\da-f]+/)?(?P<id>\d+)), the slug may follow a group's permalink as well as
+// its posts, and may be all digits: the id is the numeric segment after it (issue #1526). Only a pfbid link's page
+// is read so.
 func facebookNumericPost(raw string) (string, bool) {
 	if u, err := url.Parse(raw); err == nil {
 		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		for i := 0; i+2 < len(parts); i++ {
-			if strings.EqualFold(parts[i], "posts") && !numericID(parts[i+1]) && numericID(parts[i+2]) {
-				u.Path = "/" + strings.Join(slices.Delete(parts, i+1, i+2), "/") + "/"
-				raw = u.String()
 
-				break
-			}
+		// at is the index of the posts or permalink segment, in the shapes facebookPost reads.
+		at := -1
+
+		switch {
+		case len(parts) >= 3 && strings.EqualFold(parts[0], "groups") &&
+			(strings.EqualFold(parts[2], "posts") || strings.EqualFold(parts[2], "permalink")):
+			at = 2
+		case len(parts) >= 2 && strings.EqualFold(parts[1], "posts") && !strings.EqualFold(parts[0], "groups"):
+			at = 1
+		}
+
+		if at >= 0 && at+2 < len(parts) && numericID(parts[at+2]) {
+			u.Path = "/" + strings.Join(slices.Delete(parts, at+1, at+2), "/") + "/"
+			raw = u.String()
 		}
 	}
 

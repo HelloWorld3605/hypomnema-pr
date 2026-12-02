@@ -187,7 +187,7 @@ func (rt *ClaudeRuntime) Adopted(state []byte) runner.Turn {
 
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
-		t.result, t.limited, t.toolsDown = s.Result, s.Limited, s.ToolsDown
+		t.result, t.notice, t.limited, t.toolsDown = s.Result, s.Notice, s.Limited, s.ToolsDown
 		t.background, t.toolCalls, t.wait = s.Background, s.ToolCalls, s.Wait
 	}
 
@@ -198,6 +198,7 @@ func (rt *ClaudeRuntime) Adopted(state []byte) runner.Turn {
 // rate limit's reset, and a tools server that failed.
 type saved struct {
 	Result     *event                      `json:"result,omitempty"`
+	Notice     *event                      `json:"notice,omitempty"`
 	Limited    *time.Time                  `json:"limited,omitempty"`
 	ToolsDown  string                      `json:"tools_down,omitempty"`
 	Background bool                        `json:"background,omitempty"`
@@ -303,6 +304,7 @@ type event struct {
 	Request        json.RawMessage `json:"request"`
 	Result         string          `json:"result"`
 	IsError        bool            `json:"is_error"`
+	NumTurns       *int            `json:"num_turns,omitempty"`
 	APIErrorStatus int             `json:"api_error_status"`
 	Queued         int             `json:"queued_turn_count"`
 	State          string          `json:"state"`
@@ -327,6 +329,10 @@ type event struct {
 		Name   string `json:"name"`
 		Status string `json:"status"`
 	} `json:"mcp_servers,omitempty"`
+	// Origin is what started a result's turn: "task-notification" for a background task's notice.
+	Origin *struct {
+		Kind string `json:"kind"`
+	} `json:"origin,omitempty"`
 }
 
 // turn is one stream-JSON turn. Its lines come from one goroutine, and it is
@@ -340,6 +346,9 @@ type turn struct {
 	closeGrace time.Duration
 	// toolsDown is the tools server's status when it failed to start.
 	toolsDown string
+	// notice is an empty task-notification result that came before any real one (issue #1604): it ends no turn,
+	// and stands for the turn's result only when no real result follows.
+	notice *event
 }
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
@@ -410,6 +419,13 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 }
 
 func (t *turn) onResult(ctx context.Context, w *runner.Worker, e event) {
+	if emptyNotification(e) {
+		if t.result == nil {
+			t.notice = &e
+		}
+		return
+	}
+
 	t.result = &e
 	t.wait.Active = false
 	if !e.IsError && !strings.HasPrefix(e.Subtype, "error") && (t.background || e.Queued > 0) {
@@ -422,6 +438,15 @@ func (t *turn) onResult(ctx context.Context, w *runner.Worker, e event) {
 	}
 
 	t.closeInput(ctx, w, time.Now())
+}
+
+// emptyNotification says a result is the one Claude Code gives a task notification without running the model, as it
+// does for a stale one when it resumes a session, before the prompt's turn (issue #1604): it ends no turn, so stdin
+// and its permission stream stay open. OpenClaw (extensions/anthropic/cli.runtime.ts, queuedContinuation) and t3code
+// (ClaudeAdapterV2.ts, isClaudeEmptyTaskNotificationSuccess) take the same result as no turn's end.
+func emptyNotification(e event) bool {
+	return e.Subtype == "success" && !e.IsError && e.Origin != nil && e.Origin.Kind == "task-notification" &&
+		e.NumTurns != nil && *e.NumTurns == 0 && e.Result == ""
 }
 
 // permission answers a permission prompt: allowed, for now.
@@ -462,17 +487,23 @@ func (t *turn) Interrupt() []byte {
 }
 
 func (t *turn) Result() runner.Result {
-	if t.result == nil {
+	res := t.final()
+	if res == nil {
 		return runner.Result{}
 	}
 
-	return runner.Result{Done: true, Usage: usage(t.result)}
+	return runner.Result{Done: true, Usage: usage(res)}
+}
+
+// final is the turn's result: the real one, else an empty notification's that no real one followed.
+func (t *turn) final() *event {
+	return cmp.Or(t.result, t.notice)
 }
 
 func (t *turn) State() []byte {
 	//nolint:errchkjson // The event as it was decoded, and a time.
 	raw, _ := json.Marshal(saved{
-		Result: t.result, Limited: t.limited, ToolsDown: t.toolsDown,
+		Result: t.result, Notice: t.notice, Limited: t.limited, ToolsDown: t.toolsDown,
 		Background: t.background, ToolCalls: t.toolCalls, Wait: t.wait,
 	})
 
@@ -493,7 +524,7 @@ func usage(res *event) *nodeproto.Usage {
 // a rate limit, a login, or else a failure (Orca: "Worker stopped without
 // reporting").
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
-	res := t.result
+	res := t.final()
 	f := nodeproto.Finished{Summary: res.Result, Exit: ex, Usage: usage(res)}
 	lower := strings.ToLower(res.Result)
 

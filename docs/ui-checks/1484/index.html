@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>Issue #1484: chosen Color mode in forced colours</title>
+<style>body{font:14px system-ui;margin:16px}figure{display:inline-block;margin:8px;vertical-align:top}img{max-width:480px;border:1px solid #ccc}figcaption{font-size:12px}</style>
+<h1>Issue #1484: the chosen Color mode is underlined in forced colours</h1>
+<p>Taken by web/tests/settings.spec.ts (Appearance tests) against a fake client API, on the build of main (before) and of this branch (after); desktop (1280x720) and phone (Pixel 7). Forced colours emulated with Playwright, dark then light colour scheme; "focus" is System chosen with the arrow keys. The normal light and dark shots show the mode without forced colours is unchanged.</p>
+<h2>forced-colors-dark</h2>
+<figure><img src="before-forced-colors-dark-desktop.png" loading="lazy" alt="before-forced-colors-dark-desktop.png"><figcaption>before-forced-colors-dark-desktop.png</figcaption></figure>
+<figure><img src="after-forced-colors-dark-desktop.png" loading="lazy" alt="after-forced-colors-dark-desktop.png"><figcaption>after-forced-colors-dark-desktop.png</figcaption></figure>
+<figure><img src="before-forced-colors-dark-phone.png" loading="lazy" alt="before-forced-colors-dark-phone.png"><figcaption>before-forced-colors-dark-phone.png</figcaption></figure>
+<figure><img src="after-forced-colors-dark-phone.png" loading="lazy" alt="after-forced-colors-dark-phone.png"><figcaption>after-forced-colors-dark-phone.png</figcaption></figure>
+<h2>forced-colors-light</h2>
+<figure><img src="before-forced-colors-light-desktop.png" loading="lazy" alt="before-forced-colors-light-desktop.png"><figcaption>before-forced-colors-light-desktop.png</figcaption></figure>
+<figure><img src="after-forced-colors-light-desktop.png" loading="lazy" alt="after-forced-colors-light-desktop.png"><figcaption>after-forced-colors-light-desktop.png</figcaption></figure>
+<figure><img src="before-forced-colors-light-phone.png" loading="lazy" alt="before-forced-colors-light-phone.png"><figcaption>before-forced-colors-light-phone.png</figcaption></figure>
+<figure><img src="after-forced-colors-light-phone.png" loading="lazy" alt="after-forced-colors-light-phone.png"><figcaption>after-forced-colors-light-phone.png</figcaption></figure>
+<h2>forced-colors-focus</h2>
+<figure><img src="before-forced-colors-focus-desktop.png" loading="lazy" alt="before-forced-colors-focus-desktop.png"><figcaption>before-forced-colors-focus-desktop.png</figcaption></figure>
+<figure><img src="after-forced-colors-focus-desktop.png" loading="lazy" alt="after-forced-colors-focus-desktop.png"><figcaption>after-forced-colors-focus-desktop.png</figcaption></figure>
+<figure><img src="before-forced-colors-focus-phone.png" loading="lazy" alt="before-forced-colors-focus-phone.png"><figcaption>before-forced-colors-focus-phone.png</figcaption></figure>
+<figure><img src="after-forced-colors-focus-phone.png" loading="lazy" alt="after-forced-colors-focus-phone.png"><figcaption>after-forced-colors-focus-phone.png</figcaption></figure>
+<h2>dark</h2>
+<figure><img src="before-dark-desktop.png" loading="lazy" alt="before-dark-desktop.png"><figcaption>before-dark-desktop.png</figcaption></figure>
+<figure><img src="after-dark-desktop.png" loading="lazy" alt="after-dark-desktop.png"><figcaption>after-dark-desktop.png</figcaption></figure>
+<figure><img src="before-dark-phone.png" loading="lazy" alt="before-dark-phone.png"><figcaption>before-dark-phone.png</figcaption></figure>
+<figure><img src="after-dark-phone.png" loading="lazy" alt="after-dark-phone.png"><figcaption>after-dark-phone.png</figcaption></figure>
+<h2>light</h2>
+<figure><img src="before-light-desktop.png" loading="lazy" alt="before-light-desktop.png"><figcaption>before-light-desktop.png</figcaption></figure>
+<figure><img src="after-light-desktop.png" loading="lazy" alt="after-light-desktop.png"><figcaption>after-light-desktop.png</figcaption></figure>
+<figure><img src="before-light-phone.png" loading="lazy" alt="before-light-phone.png"><figcaption>before-light-phone.png</figcaption></figure>
+<figure><img src="after-light-phone.png" loading="lazy" alt="after-light-phone.png"><figcaption>after-light-phone.png</figcaption></figure>

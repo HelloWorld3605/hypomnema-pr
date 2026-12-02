@@ -101,6 +101,7 @@ var chatAdapters = map[string]chatAdapter{
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeZenKind:            openCode{openCodeZenProvider},
+	openCodeFreeKind:           openCodeFree{},
 }
 
 // openAICompatible serves any provider that takes OpenAI's chat format at
@@ -282,6 +283,12 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 	switch {
 	case !ok:
 		return upstream{}, nil, fmt.Errorf("provider %q is of kind %s, which the gateway does not serve", p.Name, p.Kind)
+	case p.Kind == openCodeFreeKind && !slices.Contains(p.Models, t.UpstreamModel):
+		// OpenCode Free serves only what the free tier's list gives now (issue #1706, decision 2), a gateway name made
+		// for a model that left it too (review of PR #1711): as a model no account's list has, the next target, or
+		// the Bot's fallback, is tried.
+		return upstream{}, nil, fmt.Errorf("%w: %s is not among OpenCode's free models now", ErrModelNotServed,
+			t.UpstreamModel)
 	case !adapter.declared():
 		// A built-in provider has its address in its adapter and its
 		// credentials in the accounts logged in on the control plane.
@@ -642,11 +649,13 @@ func (s *Server) relay(w http.ResponseWriter, r *http.Request, req chatRequest, 
 }
 
 // copyBody writes a provider's status and body to the client, up to limit
-// bytes, and returns what it wrote.
+// bytes, and returns the provider's body, which the usage row reads, also when
+// the client is told another (forClient).
 func copyBody(w http.ResponseWriter, resp *http.Response, contentType string, limit int64) []byte {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 
-	if contentType == "" {
+	shown, own := forClient(resp, body)
+	if contentType == "" || own {
 		contentType = "application/json"
 	}
 
@@ -655,9 +664,26 @@ func copyBody(w http.ResponseWriter, resp *http.Response, contentType string, li
 	// (9router-go, handlers/chat/chat.go).
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body) // The client went away; nothing is left to tell it.
+	// The client went away when it fails; nothing is left to tell it. The gateway's own body is JSON it encoded,
+	// served as application/json, not a page.
+	_, _ = w.Write(shown) //nolint:gosec // G705: an API's JSON body, never HTML
 
 	return body
+}
+
+// clientBodyHeader names the header of a provider's refusal, inside the gateway, that holds the body its client is
+// told in place of the provider's (hideCodex402, issue #1485). It is never sent: a refusal is written to the client
+// with its Content-Type and Retry-After only (copyBody, passMessagesRefusal). Every decision the gateway takes from
+// the refusal (the next account or target, the usage row, a policy refusal) reads the provider's own body.
+const clientBodyHeader = "X-Hypomnema-Client-Body"
+
+// forClient is the body of a refusal as its client is told it, and whether the gateway made it (clientBodyHeader).
+func forClient(resp *http.Response, body []byte) ([]byte, bool) {
+	if own := resp.Header.Get(clientBodyHeader); own != "" {
+		return []byte(own), true
+	}
+
+	return body, false
 }
 
 // streamChunk is what the gateway reads of a chunk; the chunk itself is

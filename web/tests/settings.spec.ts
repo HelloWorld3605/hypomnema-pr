@@ -973,6 +973,71 @@ test("Appearance is chosen with the keyboard", async ({ page }) => {
   expect(chosen).not.toBe("none")
 })
 
+// Scenario: the owner uses forced colours (Windows High Contrast), which drops backgrounds and shadows: the chosen
+// theme is still marked, underlined, and the focus shows as a Highlight outline (issue #1484), as OpenClaw's
+// segmented control does (ui/src/styles/settings-controls.css, @media (forced-colors: active)).
+test("Appearance marks the chosen theme in forced colours", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "dark" })
+  await fakeServer(page)
+  await page.goto("/settings/general")
+  await expect(themeChoice(page, "Dark")).toBeChecked()
+  const appearance = page.getByRole("main").getByRole("region", { name: "Appearance" })
+
+  const looks = () =>
+    themes(page)
+      .locator("label")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const s = el.ownerDocument.defaultView!.getComputedStyle(el)
+          return {
+            line: s.textDecorationLine,
+            thickness: s.textDecorationThickness,
+            outline: s.outlineStyle,
+            outlineColor: s.outlineColor,
+          }
+        }),
+      )
+  const underlined = async (chosen: number) => {
+    const all = await looks()
+    for (const [i, l] of all.entries()) expect(l.line).toBe(i === chosen ? "underline" : "none")
+    expect(all[chosen]!.thickness).toBe("2px")
+    return all
+  }
+
+  await underlined(2)
+  await top(appearance)
+  await shot(page, "general-appearance-forced-colors-dark")
+
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "light" })
+  await themeChoice(page, "Light").click()
+  await expect(themeChoice(page, "Light")).toBeChecked()
+  await page.getByRole("heading", { name: "General", level: 1 }).click()
+  await underlined(1)
+  await top(appearance)
+  await shot(page, "general-appearance-forced-colors-light")
+
+  // The keyboard moves the choice: the focused one has a Highlight outline, the others none.
+  await themeChoice(page, "Light").focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(themeChoice(page, "System")).toBeChecked()
+  await expect(themeChoice(page, "System")).toBeFocused()
+  const all = await underlined(0)
+  const highlight = await page.evaluate(`(() => {
+    const probe = document.createElement("div")
+    probe.style.color = "Highlight"
+    document.body.append(probe)
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })()`)
+  expect(all[0]!.outline).toBe("solid")
+  expect(all[0]!.outlineColor).toBe(highlight)
+  expect(all[1]!.outline).toBe("none")
+  expect(all[2]!.outline).toBe("none")
+  await top(appearance)
+  await shot(page, "general-appearance-forced-colors-focus")
+})
+
 // top shows a part of the page at the top of the screen, for a picture of it.
 const top = (target: Locator) => target.evaluate((e) => e.scrollIntoView({ block: "start" }))
 

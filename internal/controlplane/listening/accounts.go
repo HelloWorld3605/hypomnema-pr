@@ -730,6 +730,14 @@ func (se *Session) Ready(ctx context.Context) *SourceError {
 	return nil
 }
 
+// notAsked is Ready's failure met inside a read's turn as a skip: not asked, so no new stop is made of the old one.
+// It keeps every part Ready gives, a setup never done too, so an account signed out between the backend's probe and
+// its turn stays unset as the probe's skip does (issue #1618).
+func notAsked(f *SourceError) *SourceError {
+	return &SourceError{Code: f.Code, Detail: f.Detail, Until: f.Until, resting: true, transient: f.transient,
+		unset: f.unset}
+}
+
 // stopOf is a source's stop after a throttling page while it lasts; nil when it is not stopped.
 func (s *Service) stopOf(ctx context.Context, source string) *SourceError {
 	if s.db == nil {
@@ -899,8 +907,7 @@ func (r Request) turn(ctx context.Context, host string, c Cadence) (end func(*So
 	if f := r.Session.Ready(ctx); f != nil {
 		done()
 
-		// Not asked: skipped, and no new stop is made of the old one.
-		return nil, &SourceError{Code: f.Code, Detail: f.Detail, Until: f.Until, resting: true, transient: f.transient}
+		return nil, notAsked(f)
 	}
 
 	return func(f *SourceError) {

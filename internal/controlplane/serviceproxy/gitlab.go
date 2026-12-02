@@ -192,11 +192,25 @@ func readGitLabDeclaration(raw []byte) (gitlabDeclaration, error) {
 	return d, err
 }
 
+// gitlabHandRoutes are routes GitLab serves that client-go does not write, so the generated declaration lacks them;
+// kept here so that a regeneration keeps them, as Google's catalog adds calendar.googleapis.com beside the generated
+// hosts (googleTableFrom) and GitHub's keeps its hand reads (githubHandReads). A project's and a group's search are
+// routed with "-/" optional, get ':id/(-/)search' (gitlab-org/gitlab lib/api/search.rb:398,461; doc/api/search.md
+// documents the form without it), and client-go writes only "…/-/search" (search.go) (#1629).
+var gitlabHandRoutes = []struct{ method, route string }{
+	{http.MethodGet, "groups/%s/search"},
+	{http.MethodGet, "projects/%s/search"},
+}
+
 func gitlabTableFrom(d gitlabDeclaration) gitlabTable {
-	t := gitlabTable{routes: make([]gitlabRoute, 0, len(d.Operations))}
+	t := gitlabTable{routes: make([]gitlabRoute, 0, len(d.Operations)+len(gitlabHandRoutes))}
 
 	for _, op := range d.Operations {
 		t.routes = append(t.routes, gitlabRoute{method: op.Method, segments: routeSegments(op.Route)})
+	}
+
+	for _, op := range gitlabHandRoutes {
+		t.routes = append(t.routes, gitlabRoute{method: op.method, segments: routeSegments(op.route)})
 	}
 
 	for _, s := range append(slices.Clone(gitlabServices), gitlabOther) {
@@ -632,9 +646,16 @@ func gitlabAutoMergeBody(req *http.Request, body []byte, action Action) []byte {
 	return written
 }
 
-// gitlabServiceOf is the service of a path: its resource's, else its scope's, else Everything else.
+// gitlabServiceOf is the service of a path: its resource's, else its scope's, else Everything else. A project's or a
+// group's search written with "-/" (projects/:id/-/search) is the search its resource names, as the same request
+// without it is (lib/api/search.rb:398,461; #1629); no other route's "-" is read past.
 func gitlabServiceOf(segments []string) gitlabService {
 	var keys []string
+
+	if len(segments) == 4 && (segments[0] == "projects" || segments[0] == "groups") && segments[2] == "-" &&
+		segments[3] == "search" {
+		segments = []string{segments[0], segments[1], segments[3]}
+	}
 
 	if len(segments) >= 3 && slices.Contains(gitlabScopes, segments[0]) {
 		keys = []string{segments[0] + "/" + segments[2], segments[2], "/" + segments[0]}

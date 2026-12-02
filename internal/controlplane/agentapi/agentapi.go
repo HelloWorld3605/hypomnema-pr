@@ -688,10 +688,21 @@ func (s *Server) failBrowser(w http.ResponseWriter, r *http.Request, err error) 
 }
 
 // fail answers an error of the store or the vault's wiring. A Connection
-// that must sign in again says so; anything else is logged and not told.
+// that must sign in again says so; anything else is logged and not told. A
+// request its own client canceled, failing with that cancel, is logged at
+// DEBUG and not answered, as the client API leaves a page that left
+// (clientapi/errors.go writeError) and as Coder checks both
+// (coderd/exp_chats.go:224; issue #1625).
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, orchestration.ErrConflict) || errors.Is(err, orchestration.ErrNotFound) {
 		refuse(w, http.StatusConflict, err.Error())
+
+		return
+	}
+
+	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+		s.logger.DebugContext(r.Context(), "the client canceled the request", slog.String("event", "agentapi.failed"),
+			slog.String("error", err.Error()))
 
 		return
 	}

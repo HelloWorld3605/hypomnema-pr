@@ -57,7 +57,7 @@ func TestMigrationTurnsTheLarkBotIntoTheChannelMain(t *testing.T) {
 		Channel: "main", ExternalChatID: "oc_owner_dm", PersonID: "ou_owner", ChatID: "cht_1", Bot: DefaultBotID, SentSeq: 4,
 	}}, chats)
 
-	first, err := s.Channels().TakeChannelMessage(ctx, "main", "om_1")
+	first, err := s.Channels().KeepChannelMessage(ctx, "main", "om_1", []byte(`{}`))
 	require.NoError(t, err)
 	assert.False(t, first, "a message taken before the migration is not taken again")
 

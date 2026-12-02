@@ -309,8 +309,7 @@ func tiktokCall(ctx context.Context, r Request, page Page, address string) ([]by
 	}
 
 	if f := r.Session.Ready(ctx); f != nil {
-		// Not asked: skipped.
-		return nil, &SourceError{Code: f.Code, Detail: f.Detail, Until: f.Until, resting: true, transient: f.transient}
+		return nil, notAsked(f)
 	}
 
 	if f := tiktokOpen(ctx, r, page); f != nil {
@@ -679,9 +678,11 @@ func unixOf(raw json.RawMessage) (time.Time, bool) {
 	return time.Unix(int64(n), 0).UTC(), true
 }
 
-// countOf is a count given as a number or as a string of digits (statsV2 gives strings, video.py:240).
+// countOf is a count given as a number or as a string of digits (statsV2 gives strings, video.py:240). A JSON null
+// is no count: json.Unmarshal leaves a number untouched on null (encoding/json Unmarshal), which would read as 0
+// (issue #1366).
 func countOf(raw json.RawMessage) (float64, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || string(raw) == "null" {
 		return 0, false
 	}
 

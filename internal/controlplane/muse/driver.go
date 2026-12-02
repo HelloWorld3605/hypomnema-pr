@@ -350,7 +350,9 @@ func (d *driver) newThread(ctx context.Context) error {
 		}
 	}
 
-	err := d.untilReady(ctx, func(info pageInfo) bool { return info.Path == "/thread/new" && info.Empty })
+	err := d.untilReady(ctx, d.now().Add(d.t.ready), func(info pageInfo) bool {
+		return info.Path == "/thread/new" && info.Empty
+	})
 	if errors.Is(err, ErrPageNotReady) && pushed {
 		// The router did not get there: a navigation does, once.
 		d.logger.InfoContext(ctx, "muse.ai's router did not open a new thread; navigating",
@@ -360,25 +362,39 @@ func (d *driver) newThread(ctx context.Context) error {
 			return err
 		}
 
-		return d.untilReady(ctx, func(info pageInfo) bool { return info.Path == "/thread/new" && info.Empty })
+		return d.untilReady(ctx, d.now().Add(d.t.ready), func(info pageInfo) bool {
+			return info.Path == "/thread/new" && info.Empty
+		})
 	}
 
 	return err
 }
 
-// openThread opens a thread to continue it.
-func (d *driver) openThread(ctx context.Context, thread string) error {
+// openThread opens a thread to continue it; last, when given, is the
+// thread's last prompt, whose showing is waited for too. The page's
+// readiness and its history share one window of ready, as www's _open_saved
+// (drivers/browser/driver.py:689-698 at e316a46) has one page_ready_timeout
+// for the whole reopen: a second window let a question spend twice ready
+// before its send (issue #1542).
+func (d *driver) openThread(ctx context.Context, thread, last string) error {
 	if err := held(d.page.Navigate(ctx, ThreadURL(thread))); err != nil {
 		return err
 	}
 
-	return d.untilReady(ctx, func(info pageInfo) bool { return ThreadID(info.Path) == thread })
+	end := d.now().Add(d.t.ready)
+	if err := d.untilReady(ctx, end, func(info pageInfo) bool { return ThreadID(info.Path) == thread }); err != nil {
+		return err
+	}
+
+	if last == "" {
+		return nil
+	}
+
+	return d.untilShown(ctx, end, last)
 }
 
-// untilReady waits for the page to be ready where there says.
-func (d *driver) untilReady(ctx context.Context, there func(pageInfo) bool) error {
-	end := d.now().Add(d.t.ready)
-
+// untilReady waits until end for the page to be ready where there says.
+func (d *driver) untilReady(ctx context.Context, end time.Time, there func(pageInfo) bool) error {
 	for {
 		var info pageInfo
 		if err := d.eval(ctx, pageState, &info); err != nil {
@@ -400,15 +416,13 @@ func (d *driver) untilReady(ctx context.Context, there func(pageInfo) bool) erro
 	}
 }
 
-// untilShown waits for a continued thread's history: the page reads ready
+// untilShown waits until end for a continued thread's history: the page reads ready
 // before its earlier messages render, and the baseline must count them all
 // (issue #1351). The history is there once the page shows the thread's last
 // prompt (www's _live_continuation, drivers/browser/driver.py:672-687); a
 // thread that never shows it is not ready, and nothing is sent (www's
 // _open_saved, :689-698).
-func (d *driver) untilShown(ctx context.Context, last string) error {
-	end := d.now().Add(d.t.ready)
-
+func (d *driver) untilShown(ctx context.Context, end time.Time, last string) error {
 	for {
 		var there bool
 		if err := d.eval(ctx, shows(last), &there); err != nil {
@@ -701,9 +715,7 @@ func (d *driver) ask(
 	ctx context.Context, prompt, thread, last string, deadline time.Time,
 ) (a answer, sent bool, err error) {
 	if thread != "" {
-		if err = d.openThread(ctx, thread); err == nil && last != "" {
-			err = d.untilShown(ctx, last)
-		}
+		err = d.openThread(ctx, thread, last)
 	} else {
 		err = d.newThread(ctx)
 	}

@@ -14,6 +14,7 @@ import {
   sheets,
   svg,
 } from "./fixtures/files.js"
+import { codeContrast } from "./code-contrast.js"
 import { shot } from "./shot.js"
 
 // Artifacts (issues #402 and #422) against a fake client API: a Bot's dashboard and files of every kind in a chat,
@@ -771,3 +772,21 @@ test("the pages skill's dashboard draws itself in its locked frame", async ({ pa
 
   expect(refused).toEqual([])
 })
+
+// Scenario: the owner opens a Markdown artifact in each theme, beside the chat or over the whole screen on a phone.
+// Its code is coloured as the chat's is, and each token, a comment too, reads at 4.5:1 on what it is drawn over
+// (issue #1474).
+for (const mode of ["light", "dark"] as const) {
+  test(`a Markdown artifact's code reads at 4.5:1 in ${mode}`, async ({ page, isMobile }) => {
+    await page.addInitScript((mode) => localStorage.setItem("theme", mode), mode)
+    await openChat(page, world())
+
+    await card(page, "Q3 summary").click()
+    const view = isMobile ? page.getByRole("dialog", { name: "Artifact, full screen" }) : side(page)
+    const contrast = await codeContrast(view, "=")
+    expect(Object.keys(contrast)).toContain("# Totals by region")
+    for (const [token, ratio] of Object.entries(contrast))
+      expect.soft(ratio, token).toBeGreaterThanOrEqual(4.5)
+    await shot(page, `artifact-markdown-code-${mode}`)
+  })
+}

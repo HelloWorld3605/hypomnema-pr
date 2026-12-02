@@ -833,3 +833,21 @@ func TestACrashBetweenTheRenamesOfARepublishKeepsTheOldVersion(t *testing.T) {
 		assert.FileExists(t, legacy, "the older node's copy is back, for the node to keep running it")
 	})
 }
+
+// A home whose path holds glob characters still gets its moved-aside folder put back (#1591).
+func TestRecoverWorksInAHomeWithGlobCharacters(t *testing.T) {
+	linuxOnly(t)
+
+	w := newWorld(t)
+	m := w.manager()
+
+	require.Equal(t, "1.0.0", m.Install(t.Context(), publish(t, w.srv, "codex", "1.0.0", good)).Version)
+
+	odd := filepath.Join(t.TempDir(), "ho[me*")
+	require.NoError(t, os.Rename(w.home, odd))
+
+	crashBetweenTheRenames(t, odd, "codex", "1.0.0")
+	Recover(odd, nil)
+
+	assert.DirExists(t, folder(odd, "codex", "1.0.0"), "the folder is back although the home has [ and *")
+}
