@@ -25,6 +25,8 @@ const (
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"
 	KeepDirty   = "dirty"
+	// KeepStopUnproven keeps a Dispatch's temp directory whose worker's stop is not proven (issue #1705).
+	KeepStopUnproven = "stop-unproven"
 )
 
 // ReportFile is the record of the last real pass, in the node's home.
@@ -84,6 +86,12 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path 
 	case err == nil:
 		r.removed(class, bytes)
 	case ctx.Err() != nil:
+	case errors.Is(err, diskguard.ErrStopUnproven):
+		// The reason names what was found still running, never a file (issue #1705).
+		r.kept(class, id, KeepStopUnproven)
+		d.logger.WarnContext(ctx, "keeping a Dispatch's temp directory: its worker's stop is not proven",
+			slog.String("event", "node.cleanup_kept"), slog.String("class", class), slog.String("dispatch_id", id),
+			slog.String("reason", err.Error()), slog.Bool("dry_run", r.DryRun))
 	case errors.Is(err, diskguard.ErrInUse):
 		r.kept(class, id, KeepInUse)
 	case errors.Is(err, diskguard.ErrDirty):

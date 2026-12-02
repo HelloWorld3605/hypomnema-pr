@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/daemon"
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
@@ -36,6 +37,18 @@ type fakeScopes struct {
 	dir    string
 	holder int
 
+	// heldWhileRecorded finds the holder's scope only while the run directory still records a holder, as
+	// memlimit.Held reads it from scope-holder.json, which StopHolder removes.
+	heldWhileRecorded bool
+	// heldWhileAlive finds it only while the holder lives, as memlimit.Held checks the holder's pid and start time:
+	// a kill of the scope kills the holder with it.
+	heldWhileAlive bool
+	// A kill, when set: removes the scope, as systemd removes a scope with its last process (gone); leaves it
+	// populated, as a process that cannot be killed does (stays); removes its memory.events with it (collects).
+	gone, stays, collects bool
+	// emptiesAfter, when set, empties the scope that long after the kill, as a process slow to die does.
+	emptiesAfter time.Duration
+
 	// before, when set, runs as the scope is killed; finding, as the scope is looked up by its name.
 	before  func()
 	finding func()
@@ -46,7 +59,19 @@ type fakeScopes struct {
 
 func (f *fakeScopes) on() bool { return !f.off }
 
-func (f *fakeScopes) held(string) (string, int) { return f.dir, f.holder }
+func (f *fakeScopes) held(dir string) (string, int) {
+	if f.heldWhileRecorded {
+		if _, err := os.Stat(filepath.Join(dir, "scope-holder.json")); err != nil {
+			return "", 0
+		}
+	}
+
+	if f.heldWhileAlive && !lives(f.holder) {
+		return "", 0
+	}
+
+	return f.dir, f.holder
+}
 
 func (f *fakeScopes) named(context.Context, string) (string, error) {
 	if f.finding != nil {
@@ -64,6 +89,23 @@ func (f *fakeScopes) kill(dir string) error {
 	f.mu.Lock()
 	f.kills++
 	f.mu.Unlock()
+
+	switch {
+	case f.gone:
+		return os.RemoveAll(dir)
+	case f.emptiesAfter > 0:
+		time.AfterFunc(f.emptiesAfter, func() {
+			_ = os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 0\nfrozen 0\n"), 0o600)
+		})
+
+		return nil
+	case f.stays:
+		return nil
+	case f.collects:
+		if err := os.Remove(filepath.Join(dir, "memory.events")); err != nil {
+			return err
+		}
+	}
 
 	return os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 0\nfrozen 0\n"), 0o600)
 }
@@ -360,17 +402,19 @@ func (rt noInterruptStart) Prepare(ctx context.Context, d statedb.Dispatch) (Lau
 
 // Scenario (N1, N4): a stop finds the shim unreachable, kills what it recorded, and cannot prove the Dispatch's scope
 // empty: nothing is reported. The control plane asks again at each heartbeat; the retried stop kills the verified
-// scope, finds it empty, and the stop is reported once. A daemon that adopted the worker kills the scope its holder
-// is in.
+// scope, finds it empty, or gone as systemd removes it (issue #1705, check 3), and the stop is reported once; the
+// kill keeps its proof in the run directory's stop record. A daemon that adopted the worker kills the scope its
+// holder is in.
 func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 	t.Parallel()
 
-	for _, adopted := range []bool{false, true} {
-		t.Run("adopted="+strconv.FormatBool(adopted), func(t *testing.T) {
+	for _, tc := range []struct{ adopted, gone bool }{{}, {adopted: true}, {gone: true}, {adopted: true, gone: true}} {
+		adopted := tc.adopted
+		t.Run("adopted="+strconv.FormatBool(adopted)+",gone="+strconv.FormatBool(tc.gone), func(t *testing.T) {
 			t.Parallel()
 
 			g := newRig(t, "hang")
-			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), gone: tc.gone}
 			require.NoError(t, os.WriteFile(filepath.Join(scopes.dir, "memory.events"), []byte("oom_kill 2\n"), 0o600))
 			g.sup.scopes = scopes
 			first := newReporter()
@@ -423,8 +467,103 @@ func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 			assert.Equal(t, 1, scopes.killed())
 			assert.Equal(t, int64(2), oomRead)
 			assert.Nil(t, sup.get("dsp_1"))
+			assert.Equal(t, "scope-emptied", recordIn(t, dir)["proof"])
 		})
 	}
+}
+
+// Scenario (review round 1 of PR #1731, P1-3, check 3): a worker an earlier daemon started under a shim that recorded
+// no scope is stopped, the shim cannot be reached, and the retried stop kills the scope its holder is in, which kills
+// the holder too. The stop still proves the scope empty with the scope it found before the kill, and is reported once.
+func TestARetriedStopOfAnAdoptedWorkerKeepsItsScopeOnceTheHolderDies(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), heldWhileAlive: true}
+	g.sup.scopes = scopes
+	first := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), noInterruptStart{noInterruptRuntime{g.rt}}, g.dispatch(), first))
+	require.Eventually(t, func() bool { return first.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+	dir := g.sup.dir("dsp_1")
+
+	again := g.restart()
+	again.sup.scopes = scopes
+	holder, err := memlimit.StartHolder(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = syscall.Kill(holder.PID, syscall.SIGKILL) })
+	scopes.holder = holder.PID
+	// cgroup.kill kills the holder with the rest of the scope.
+	scopes.before = func() {
+		_ = syscall.Kill(holder.PID, syscall.SIGKILL)
+		for lives(holder.PID) {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	r := newReporter()
+	d := again.dispatch()
+	d.StartQueued = true
+	require.NoError(t, again.sup.Adopt(t.Context(), noInterruptRuntime{again.rt}, d, r))
+	t.Cleanup(func() { again.sup.Release("dsp_1") })
+	require.NoError(t, os.Remove(filepath.Join(dir, shim.SocketFile)))
+
+	again.sup.Stop("dsp_1")
+	assert.Never(t, func() bool { return r.ends() > 0 }, time.Second, 20*time.Millisecond)
+
+	require.Eventually(t, func() bool {
+		again.sup.Stop("dsp_1")
+
+		return r.stops() == 1
+	}, 20*time.Second, 100*time.Millisecond, "the retried stop proves the scope it killed empty")
+	assert.Equal(t, 1, scopes.killed())
+}
+
+// Scenario (review round 2 of PR #1731, P1): a retried stop of an adopted worker kills its scope, the holder with it,
+// and the scope empties only after the kill's own wait, while the stop waits for its proof. The stop is reported once,
+// and the record says the scope was emptied, so a later cleanup removes the Dispatch's temp directory.
+func TestAStopConfirmedAfterTheKillsWaitKeepsItsProof(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), heldWhileAlive: true, emptiesAfter: 2500 * time.Millisecond}
+	g.sup.scopes = scopes
+	first := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), noInterruptStart{noInterruptRuntime{g.rt}}, g.dispatch(), first))
+	require.Eventually(t, func() bool { return first.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+	dir := g.sup.dir("dsp_1")
+
+	again := g.restart()
+	again.sup.scopes = scopes
+	holder, err := memlimit.StartHolder(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = syscall.Kill(holder.PID, syscall.SIGKILL) })
+	scopes.holder = holder.PID
+	scopes.before = func() {
+		_ = syscall.Kill(holder.PID, syscall.SIGKILL)
+		for lives(holder.PID) {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	r := newReporter()
+	d := again.dispatch()
+	d.StartQueued = true
+	require.NoError(t, again.sup.Adopt(t.Context(), noInterruptRuntime{again.rt}, d, r))
+	t.Cleanup(func() { again.sup.Release("dsp_1") })
+	require.NoError(t, os.Remove(filepath.Join(dir, shim.SocketFile)))
+
+	again.sup.Stop("dsp_1")
+	require.Eventually(t, func() bool {
+		again.sup.Stop("dsp_1")
+
+		return r.stops() == 1
+	}, 30*time.Second, 100*time.Millisecond)
+	require.Equal(t, 1, scopes.killed())
+
+	assert.Equal(t, "scope-emptied", proofIn(dir), "the stop keeps the proof it confirmed")
+	later := &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger}
+	require.NoError(t, later.CleanTemp(t.Context(), "dsp_1"))
+	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
 }
 
 // pollTurn is a fake turn that, at its first poll, plays a shim that wrote its worker's real exit and died between

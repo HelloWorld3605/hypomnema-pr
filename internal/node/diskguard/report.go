@@ -3,6 +3,7 @@ package diskguard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,10 @@ import (
 
 // ErrInUse says a tree was kept because what uses it had not stopped when it was checked.
 var ErrInUse = errors.New("in use")
+
+// ErrStopUnproven says a Dispatch's tree was kept because the stop of its worker is not proven (issue #1705): what
+// follows it says why. It is an ErrInUse.
+var ErrStopUnproven = fmt.Errorf("%w: the worker's stop is not proven", ErrInUse)
 
 // ErrDirty says a worktree was kept because it holds tracked or untracked changes, or index entries that can hide
 // them.

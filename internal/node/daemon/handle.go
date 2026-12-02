@@ -276,12 +276,25 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 // goroutine, client_socket.go launchWorker). It runs under Run's context, not
 // the session's, so a reconnect does not cut a setup short; a Runner keeps
 // its worker apart from either.
+// Why a start was canceled, for the runner (issue #1705, D2c): only a stop the control plane asked lets it roll back
+// what the start launched in the Dispatch's scope. A release is no proof the worker may go, and the daemon's shutdown
+// is none either; they kill no scope (I2).
+var (
+	// ErrStopAsked cancels a start the control plane asked to stop (a stop message, or a heartbeat's StopRequested).
+	ErrStopAsked = errors.New("the control plane asked the Dispatch to stop")
+	// ErrReleased cancels a start whose Dispatch the control plane took back.
+	ErrReleased = errors.New("the control plane took the Dispatch back")
+	// ErrStartReturned cancels a start that returned: it spares and stops nothing, as no one canceled it.
+	ErrStartReturned = errors.New("the start returned")
+)
+
 func (d *Daemon) start(h statedb.Dispatch) {
-	ctx, cancel := context.WithCancel(d.base)
+	ctx, cancel := context.WithCancelCause(d.base)
 	d.mu.Lock()
 	d.starts[h.ID] = cancel
 	if d.stops[h.ID] {
-		cancel()
+		// Nothing was launched yet: no cause lets the runner kill anything.
+		cancel(nil)
 	}
 	d.mu.Unlock()
 
@@ -291,7 +304,7 @@ func (d *Daemon) start(h statedb.Dispatch) {
 			delete(d.starts, h.ID)
 			delete(d.released, h.ID)
 			d.mu.Unlock()
-			cancel()
+			cancel(ErrStartReturned)
 		}()
 		if err := d.startAccepted(ctx, h); err != nil && ctx.Err() == nil {
 			d.logger.WarnContext(ctx, "could not queue a low-disk report",
@@ -359,10 +372,12 @@ func (d *Daemon) cancelStart(id string, released bool) {
 
 	d.stops[id] = true
 	if cancel := d.starts[id]; cancel != nil {
+		cause := ErrStopAsked
 		if released {
 			d.released[id] = true
+			cause = ErrReleased
 		}
-		cancel()
+		cancel(cause)
 	}
 }
 
