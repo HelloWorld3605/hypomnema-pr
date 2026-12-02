@@ -190,13 +190,15 @@ test("the owner adds, edits and deletes a secret", async ({ page }) => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete secret" }).click()
   await expect(row(page, "deploy-key")).toHaveCount(0)
 
-  expect(calls).toEqual([
-    "PUT /secrets/deploy-key",
-    "PUT /secrets/deploy-key",
-    "PUT /secrets/google-work",
-    "DELETE /secrets/openai-key",
-    "DELETE /secrets/deploy-key",
-  ])
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      "PUT /secrets/deploy-key",
+      "PUT /secrets/deploy-key",
+      "PUT /secrets/google-work",
+      "DELETE /secrets/openai-key",
+      "DELETE /secrets/deploy-key",
+    ])
 })
 
 // Scenario: nothing is kept yet.
