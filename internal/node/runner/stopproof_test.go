@@ -403,3 +403,36 @@ func TestReviewReleasedAdoptedScopeStillRequiresProof(t *testing.T) {
 	assert.Contains(t, cleanErr.Error(), "adopted")
 	assert.DirExists(t, filepath.Join(dir, "tmp"))
 }
+
+// Scenario (review round 2 of PR #1735, P1): the adoption's marker cannot be written, as on a full disk. The worker is
+// adopted all the same, then released, and its launch scope is gone. Nothing then says the launch was a fresh start
+// that no daemon adopted, so the scope its shim recorded at launch proves nothing: the cleanup keeps the temp
+// directory, as it does when it cannot keep a stop record.
+func TestAnAdoptionWhoseMarkerCannotBeWrittenProvesNoStop(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	g.start(newReporter())
+	dir := g.sup.dir("dsp_1")
+
+	again := g.restart()
+	scope := fakeScope(t, "dsp_1", false)
+	again.sup.scopes = &fakeScopes{dir: scope, heldVerified: true}
+	again.sup.markAdoption = func(string) error { return syscall.ENOSPC }
+	recordScope(t, dir, scope)
+	d := again.dispatch()
+	d.StartQueued = true
+	_ = again.sup.Adopt(t.Context(), again.rt, d, newReporter())
+
+	again.sup.Release("dsp_1")
+	require.NoError(t, os.RemoveAll(scope), "systemd removes the scope with its last process")
+	require.Eventually(t, func() bool { return shim.SessionGone(dir) }, 10*time.Second, 20*time.Millisecond)
+
+	stopErr := again.sup.CheckStopped("dsp_1", false)
+	cleanErr := again.sup.CleanTemp(t.Context(), "dsp_1")
+	_, missing := os.Stat(filepath.Join(dir, "tmp"))
+	require.ErrorIs(t, stopErr, diskguard.ErrStopUnproven, "CheckStopped=%v, CleanTemp=%v, temp missing=%v",
+		stopErr, cleanErr, os.IsNotExist(missing))
+	require.ErrorIs(t, cleanErr, diskguard.ErrStopUnproven)
+	assert.DirExists(t, filepath.Join(dir, "tmp"))
+}

@@ -147,6 +147,8 @@ type Supervisor struct {
 
 	// scopes finds and kills a Dispatch's scope for a stop; nil: the host's, through Memory.
 	scopes scopeOps
+	// markAdoption writes an adopted worker's marker in its run directory; nil: markAdopted. A test makes it fail.
+	markAdoption func(dir string) error
 	// ending counts the kills of what was left in a scope after a worker's end (issue #1705, D2a), which run after the
 	// end is reported.
 	ending sync.WaitGroup
@@ -650,7 +652,11 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 
 	// The adoption is marked before the worker is followed: once a release has stopped its holder, the scope its shim
 	// recorded at launch must not prove its stop (review round 1 of PR #1735).
-	if err := markAdopted(dir); err != nil {
+	mark := s.markAdoption
+	if mark == nil {
+		mark = markAdopted
+	}
+	if err := mark(dir); err != nil {
 		s.Logger.WarnContext(ctx, "could not mark an adopted worker's run directory",
 			slog.String("event", "node.adopt_mark_failed"), slog.String("dispatch_id", d.ID),
 			slog.String("error", err.Error()))
