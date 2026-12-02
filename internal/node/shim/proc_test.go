@@ -30,6 +30,9 @@ func TestMain(tests *testing.M) {
 
 func testWorker(mode string) int {
 	switch mode {
+	case "lasting":
+		time.Sleep(60 * time.Second)
+		return 0
 	case "detached":
 		time.Sleep(3 * time.Second)
 		_ = os.WriteFile("survived", nil, 0o600)
@@ -43,13 +46,15 @@ func testWorker(mode string) int {
 			time.Sleep(20 * time.Millisecond)
 		}
 		return 1
-	case "parent", "orphan-parent", "launcher":
+	case "parent", "orphan-parent", "launcher", "lasting-parent":
 		exe, err := os.Executable()
 		if err != nil {
 			return 1
 		}
 		childMode := "detached"
-		if mode == "orphan-parent" {
+		if mode == "lasting-parent" {
+			childMode = "lasting"
+		} else if mode == "orphan-parent" {
 			childMode = "launcher"
 		} else if mode == "launcher" {
 			childMode = "orphan"
@@ -129,6 +134,9 @@ func TestStopKillsDetachedDescendant(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(dir, "survived"))
 }
 
+// Scenario: a run directory where no shim ever recorded its PID. The shim records it before it may claim its launch,
+// so none ran: the stop is confirmed as never started (proof (c) of the joint design for issues #1546 and #1548), and
+// nothing was signaled.
 func TestAnAbsentShimIsNotReportedAsSignaled(t *testing.T) {
 	t.Parallel()
 	dir := shimTestDir(t)
@@ -137,7 +145,7 @@ func TestAnAbsentShimIsNotReportedAsSignaled(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Empty(t, exit.Signal)
-	assert.True(t, exit.Unconfirmed)
+	assert.False(t, exit.Unconfirmed)
 	assert.Equal(t, -1, exit.Code)
 }
 

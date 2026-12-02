@@ -6956,6 +6956,11 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   of the node service, a reconnect) and a hello without one (an older node, a system without one) record nothing,
   and the latter keeps the saved ID. The boot ID decides nothing about Dispatches and is not in the client API,
   the web client or the metrics.
+- A node of this release also says it confirms its exits (`confirms_exits`): it reports a worker's end only from an
+  exit record that proves it (the shim item below), and each `exited` report it queues says so in its payload
+  (`{"confirmed": true}`). While an `exited` report an earlier release queued, without that payload, waits in the
+  outbox, the hello leaves the field out, so it never vouches for an exit the earlier release may have made up. A
+  node of an earlier release leaves the field out.
 - It then holds one WebSocket at `/node/v1/socket` with JSON `{type, payload}` frames of at most 1 MiB.
 - Installing a node (after Omnara's `GET /install/omnarad.sh` and `omnarad install`): the control plane serves a
   shell script at `GET /install/node.sh`, which holds no secret. It names the control plane (`HYPOMNEMA_PUBLIC_URL`,
@@ -7563,7 +7568,25 @@ Node (`internal/node`):
     and closes stdin. If the worker is still alive after 30 s, the Supervisor asks the shim to kill it over the
     Dispatch's private socket, not by a recorded PID. A stop first revokes a launch the shim has not claimed; a
     shim that does not answer is killed with its process group only if its recorded identity still matches (the
-    temp-directory item below), and its exit stays unconfirmed.
+    temp-directory item below). The exit record that stop writes is confirmed only on proof that the worker ended
+    (the joint design for issues #1546 and #1548): no PID was recorded (the shim records it before it may claim its
+    launch), the shim was recorded in another boot, or, on a node whose workers run in scopes, the shim, its group
+    and its session are gone and the Dispatch's scope holds no live process over its subtree (`cgroup.events`
+    `populated 0`, the scope gone, or only an adopted worker's holder left). The scope taken is the one the shim
+    recorded in its identity when it was its Dispatch's own (`memlimit.OwnScope`), or an adopted worker's holder's.
+    On a node without scopes only the first two prove it (the owner's strict rule, 2026-12-02). Otherwise the record
+    is unconfirmed, and a later stop goes on past it, replacing it through a temporary file of its own once proved.
+    The Supervisor reports a worker's end only from a confirmed record: an unconfirmed one reports nothing and the
+    reader keeps the Dispatch, so no other worker starts for it, until a confirmed record replaces it or the worker
+    is released. A shim found dead is stopped once and its record read, never a made-up exit; a start that fails
+    after its shim launched stops it and hands it to the reader, which reports the failure (or the stop, for a start
+    a stop canceled) once confirmed. Each stop the control plane asks again (each lease renewal's `StopRequested`)
+    retries the kill of a worker whose end is unconfirmed; when that still proves nothing, the node reads the scope's
+    kills for memory and writes `cgroup.kill` of the Dispatch's verified scope (found by its unit's name with
+    `systemctl --user show` and checked as its own, or an adopted worker's holder's scope, as t3code's
+    `AgentScope.kill` and Nomad's process wrangler), and tries once more. Release, a hello's `release` and a reattach
+    never kill a scope: a hello's `release` cancels a start still running and releases the worker without asking it
+    to stop, and Release waits for a kill already being written and keeps any later one from starting. Without a verified scope the stop stays unconfirmed for the owner.
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in
