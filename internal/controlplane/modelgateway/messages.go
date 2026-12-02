@@ -183,8 +183,17 @@ func isClaudeCode(h http.Header, userID string) bool {
 func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messagesCall, model Model, record *Usage) {
 	ctx := r.Context()
 
-	attempts := s.messagesAttempts(ctx, call, model)
+	attempts, chatOnly := s.messagesAttempts(ctx, call, model)
 	if len(attempts) == 0 {
+		if chatOnly && call.generates {
+			// OpenCode Free's models are served on chat completions alone (issue #1706, decision 3): a request the
+			// client can send there, not a provider out of reach.
+			writeAnthropicError(w, http.StatusBadRequest, typeInvalidRequest, "",
+				fmt.Sprintf("model %q is served on /v1/chat/completions only", model.Name))
+
+			return
+		}
+
 		if !call.generates {
 			writeJSON(w, http.StatusOK, map[string]int{"input_tokens": max(len(call.raw)/4, 1)})
 
@@ -367,8 +376,11 @@ type messagesAttempt struct {
 }
 
 // messagesAttempts are the targets of a model a call can be sent to, in order.
-func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model Model) []messagesAttempt {
-	var attempts []messagesAttempt
+// chatOnly says a target was left out because its provider serves chat completions only (OpenCode Free, issue
+// #1706: OmniRoute's relay contract serves the chat format alone, prepareRelayRequest).
+func (s *Server) messagesAttempts(
+	ctx context.Context, call messagesCall, model Model,
+) (attempts []messagesAttempt, chatOnly bool) {
 
 	for _, target := range model.Targets {
 		u, _, err := s.svc.upstreamFor(ctx, target)
@@ -376,6 +388,12 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 			s.logger.WarnContext(ctx, "a gateway target cannot be used",
 				slog.String("event", "modelgateway.target_failed"), slog.String("provider", target.Provider),
 				slog.String("model", model.Name), slog.String("error", err.Error()))
+
+			continue
+		}
+
+		if u.Kind == openCodeFreeKind {
+			chatOnly = true
 
 			continue
 		}
@@ -397,7 +415,7 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 		})
 	}
 
-	return attempts
+	return attempts, chatOnly
 }
 
 // openCodeMessages passes a request to an OpenCode Go or Zen model served on

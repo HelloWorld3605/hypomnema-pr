@@ -51,6 +51,7 @@ type providerModels interface {
 	ListProviders(ctx context.Context) ([]profilestore.Provider, error)
 	AddProviderModels(ctx context.Context, name string, models []string) ([]string, error)
 	SetProviderModels(ctx context.Context, name string, models []string) (added, removed []string, err error)
+	ReplaceProviderModels(ctx context.Context, name string, models []string) (added, removed []string, err error)
 	RemoveProviderModel(ctx context.Context, name, model string) (bool, error)
 }
 
@@ -101,8 +102,10 @@ func (v *VendorModels) Update(ctx context.Context) {
 
 // setFreeModels makes the list of each provider of kind opencode_free OpenCode's free models now, as Go's list is
 // its vendor's (rosterRuntimes): a model the list no longer names is no longer served, as OmniRoute reads the free
-// tier from the live catalog (opencodeFreeTierContract.ts deriveFreeIdsFromCatalog). A list that cannot be read, or
-// names no model, leaves the providers as they are: their list is the fallback.
+// tier from the live catalog (opencodeFreeTierContract.ts deriveFreeIdsFromCatalog). Every list OpenCode answers is
+// taken, one naming no free model too, and a model a Bot or profile uses leaves with the others
+// (ReplaceProviderModels; review of PR #1711): the gateway refuses it as any model off the list. Only a list that
+// cannot be read leaves the providers as they are.
 func setFreeModels(
 	ctx context.Context, list func(ctx context.Context) ([]string, error), providers providerModels,
 	logger *slog.Logger,
@@ -119,14 +122,9 @@ func setFreeModels(
 	}
 
 	names, err := list(ctx)
-	if err != nil || len(names) == 0 {
-		reason := "it named no model"
-		if err != nil {
-			reason = err.Error()
-		}
-
+	if err != nil {
 		logger.WarnContext(ctx, "OpenCode's free models could not be read",
-			slog.String("event", "gateway.vendor_models_failed"), slog.String("error", reason))
+			slog.String("event", "gateway.vendor_models_failed"), slog.String("error", err.Error()))
 
 		return
 	}
@@ -136,7 +134,7 @@ func setFreeModels(
 			continue
 		}
 
-		added, removed, err := providers.SetProviderModels(ctx, p.Name, names)
+		added, removed, err := providers.ReplaceProviderModels(ctx, p.Name, names)
 		if err != nil {
 			logger.WarnContext(ctx, "a provider was not given its vendor's models",
 				slog.String("event", "gateway.vendor_models_failed"), slog.String("provider", p.Name),

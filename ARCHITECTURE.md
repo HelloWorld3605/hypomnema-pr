@@ -4294,8 +4294,9 @@ capabilities do not exist yet.
   OpenCode Free, which has no account, is given OpenCode's public list read with no key (`GET opencode.ai/zen/v1/models`,
   `subscription.OpenCodeFree`), its chat models on the chat completions wire priced 0 in and out and not deprecated,
   at each update (`VendorModels.WithFreeModels`; issue #1706, as OmniRoute's `deriveFreeIdsFromCatalog` reads the free
-  tier from the live catalog): its provider is set to that list, so a model the free tier stopped giving is no longer
-  served, and a list that cannot be read or names none leaves it as it is.
+  tier from the live catalog): its provider is set to every list OpenCode answers, one naming no free model too, so a
+  model the free tier stopped giving is no longer served; a model a Bot or profile uses leaves with the others
+  (`ReplaceProviderModels`, review of PR #1711), and only a list that cannot be read leaves it as it is.
   OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
   and Zen's providers also drop a model they list that two readings in a row left out
   (each counted once, by when it was read), since its requests go only to accounts whose list has the model (issue
@@ -5054,10 +5055,14 @@ capabilities do not exist yet.
   `opencode-free`, which is then left as it is; its way back clears what names it as 00156's does for Zen) serves
   OpenCode's free models as `opencode-free/<model>` with no account and no key, done as OmniRoute does it (owner,
   2026-12-02; OmniRoute `73b23ce051`, 9Router `5ae63d2`, both MIT, `third_party/omniroute/NOTICE`,
-  `third_party/9router/NOTICE`). Its list is OpenCode's public one (above); a model not in it is refused. No role
-  chain or profile names a free model.
-  - Chat completions only (`modelgateway/opencode_free_adapter.go`, `modelgateway/opencodefree`): the chat route and
-    `/v1/messages` (translated to chat) serve it, `/v1/responses` does not. The request goes to the Bun relay on the
+  `third_party/9router/NOTICE`). Its list is OpenCode's public one (above); a model not in it is refused, under
+  `opencode-free/<model>` (`model_not_found`) and as the target of a gateway name made before it left the list
+  (`upstreamFor`: not served, so the name's next target or the Bot's fallback is tried). A Bot or profile whose free
+  model left the list keeps naming it, and its requests are refused until the owner chooses another. No role chain
+  or profile names a free model.
+  - Chat completions only (`modelgateway/opencode_free_adapter.go`, `modelgateway/opencodefree`): the chat route
+    serves it; `/v1/messages` answers 400 ("served on /v1/chat/completions only") when only free targets are left,
+    and `/v1/responses` serves none of them. The request goes to the Bun relay on the
     control plane's host, `http://127.0.0.1:20199/inference/v1/chat/completions` (`Config.OpenCodeFreeRelayURL`),
     which re-sends it to `https://opencode.ai` with its path, headers and body unchanged and streams the answer back
     (`deploy/controlplane/opencode-free-relay.ts`, OmniRoute's `scripts/ops/opencode-free-relay.ts` copied verbatim:
@@ -6974,7 +6979,10 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
     control plane user's `~/.local` (`deploy/controlplane/install-bun.sh`, run as that user), puts the relay script
     root-owned in `/usr/local/lib/hypomnema/opencode-free-relay.ts`, and writes and starts
     `hypomnema-opencode-relay.service`, a systemd user unit of that user bound to `127.0.0.1:20199` only, letting the
-    user linger so that its manager runs without a login. The relay's tests run under `make pi-extension-check` with
+    user linger so that its manager runs without a login. The unit clears `OPENCODE_FREE_RELAY_TOKEN`,
+    `OPENCODE_FREE_RELAY_PROXY_ALLOWLIST` and `OPENCODE_FREE_RELAY_UPSTREAM`, so the copied relay's other paths (a bind
+    off loopback with a token, another upstream) stay closed, and the gateway never sends the relay's
+    `x-opencode-relay-proxy` or `x-opencode-relay-auth` header. The relay's tests run under `make pi-extension-check` with
     Node 24, and under Bun where it is installed.
   - The oneshot runs the root-owned `/usr/local/bin/hypomnema update --user U --home DIR`
     (`internal/controlplane/selfupdate`). It holds a `flock` on `/var/lib/hypomnema-update/lock` (a second update

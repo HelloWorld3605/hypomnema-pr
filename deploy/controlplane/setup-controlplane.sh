@@ -15,7 +15,10 @@
 #   the relay script, root-owned, in /usr/local/lib/hypomnema, as setup-coordinator.sh keeps pi's extensions;
 #   hypomnema-opencode-relay.service, a systemd user unit of the control plane's user, bound to 127.0.0.1:20199 only,
 #                             where the gateway sends (modelgateway openCodeFreeRelayURL); the user lingers so that its
-#                             manager runs without a login, as setup-coordinator.sh lets the coordinator linger.
+#                             manager runs without a login, as setup-coordinator.sh lets the coordinator linger. The
+#                             unit clears the relay's token, proxy allowlist and upstream, whatever the user's
+#                             environment holds, so it never binds off loopback and always sends to opencode.ai; the
+#                             gateway never sends the relay's proxy or token header (review of PR #1711).
 # Running it again rewrites the units and the relay, and changes nothing else.
 set -eu
 
@@ -108,6 +111,7 @@ Description=OpenCode Free's relay for the Hypomnema model gateway, on loopback o
 [Service]
 Environment=OPENCODE_FREE_RELAY_HOST=127.0.0.1
 Environment=OPENCODE_FREE_RELAY_PORT=20199
+UnsetEnvironment=OPENCODE_FREE_RELAY_TOKEN OPENCODE_FREE_RELAY_PROXY_ALLOWLIST OPENCODE_FREE_RELAY_UPSTREAM
 ExecStart=%h/.local/bin/bun /usr/local/lib/hypomnema/opencode-free-relay.ts
 Restart=on-failure
 RestartSec=5
