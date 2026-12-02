@@ -4575,15 +4575,20 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
   `perplexity/pplx-decider-flash-v1.3:free`, `antdigital/lingdt-decision-fast-1.0:free` and
   `respan/span-01-lite:free`, the decision models of OpenRouter's catalog the design's live check names; any other
   model, such as one of OpenRouter's chat models, is refused 400. Each takes `questions` (OpenRouter's `/systemone`
-  requires them); `fields` are an extraction model's, and none is listed yet. OpenRouter is asked at
-  `https://openrouter.ai/api/v1/systemone` with an OpenRouter key and `User-Agent: hypomnema/<version>`. A request
-  without a model asks `openrouter/perplexity/pplx-decider-v1.3:free`, then `openrouter/typesafe/jev-1.13` (paid), the
-  next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
+  requires them); `fields` are an extraction model's, and none is listed yet. For `opencode-free` (#1706's keyless
+  provider, below) the one decision model is `jev-1.13-free`, of kind systemone in 9Router's OpenCode Free registry
+  (`providers/registry/opencode.js`). OpenRouter is asked at `https://openrouter.ai/api/v1/systemone` with an
+  OpenRouter key and `User-Agent: hypomnema/<version>`; the free Jev at `https://opencode.ai/zen/v1/systemone` with
+  `Authorization: Bearer public`, the same User-Agent and no OpenCode client header, with no account and not through
+  #1706's Bun relay or its CLI contract, which only its chat needs (the design's live check answered 200 so). A
+  refusal of the free tier (a 429 `FreeUsageLimitError`, a 403 `FreeTierError`) rests that model as #1706's free chat
+  models rest, there being no account, and the order passes it over while it rests. A request without a model asks
+  `opencode-free/jev-1.13-free`, then `openrouter/perplexity/pplx-decider-v1.3:free`, then
+  `openrouter/typesafe/jev-1.13` (paid), the next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
   endpoint for it (404), or its call fails, a 200 that breaks off or is no System One answer included: a 200 is read
   whole and checked (`model`, `answers` a map and `usage`, the three OpenRouter's `DecisionsResponse` requires) before
   anything of it reaches the caller, and a 200 that carries only an `error` is the refusal it carries, its status the
-  error's `code` (else 502) (the order of the issue's design,
-  decision 8a; `opencode-free/jev-1.13-free`, on `opencode-free` (#1706), is not in the order yet). A
+  error's `code` (else 502) (the order of the issue's design, decision 8a). A
   refusal for the provider's safety policy (the codes and words the gateway reads as one, `content_policy_violation`
   among them) never moves on, whatever its status, a 404 or a 200 carrying only an error included. A named model is that model alone, its status kept (502
   for an answer that breaks off). Any key of the kind `decisions` may ask, whatever chat models it may use, as for an image. Under one model
@@ -5130,7 +5135,8 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
     gateway answers it as a model whose accounts all rest, and writes the wait placement reads.
   - Not built: OmniRoute's other free-tier machinery (placeholder tools, shape probes, egress throttle, a v2
     fingerprint, proxies), which its own notes say no longer works since 2026-11-05; the Responses and Messages wires
-    upstream; `jev-1.13-free` on `/zen/v1/systemone` (issue #1216). OpenCode gates its free tier and has changed the
+    upstream. `jev-1.13-free` is asked on `/zen/v1/systemone` by the decision route, not here (`POST /v1/systemone`,
+    issue #1216, above). OpenCode gates its free tier and has changed the
     gate before; requests carry no account, so a block falls on the control plane's IP.
 - `openrouter` (kind `openrouter`, issue #1216, seeded by its migration with no models unless the owner already named
   a provider `openrouter`, which is then left as it is, as Zen's seed leaves one: the decision models are then not
