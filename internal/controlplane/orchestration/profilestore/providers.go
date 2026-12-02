@@ -34,6 +34,9 @@ const (
 	// ProviderOpenCodeZen is OpenCode Zen (issue #965), OpenCode's models paid from the workspace's balance, served
 	// by the model gateway only under the Console keys the owner pastes (the root's OpenCodeZenRuntime).
 	ProviderOpenCodeZen = "opencode_zen"
+	// ProviderOpenCodeFree is OpenCode's free models (issue #1706), served by the model gateway only, with no account
+	// and no key, through the Bun relay on the control plane's host.
+	ProviderOpenCodeFree = "opencode_free"
 	// ProviderModelGateway is the control plane's own model gateway: a worker
 	// under it calls the gateway with a key made for its Dispatch, and which
 	// account or API serves the model is the gateway's business (issue #107).
@@ -51,7 +54,7 @@ const GatewayAccountRef = "gateway"
 // subscription runs through the gateway: no subscription token leaves the control plane (issue #381).
 var subscriptionKinds = []string{
 	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo,
-	ProviderOpenCodeZen,
+	ProviderOpenCodeZen, ProviderOpenCodeFree,
 }
 
 // ThroughGateway reports whether a provider of the kind is reached through the model gateway: the gateway itself,
@@ -185,6 +188,11 @@ func (p Provider) BelowFloor(model string) bool {
 // removed, or a kind its runtime cannot use. A non-empty name must equal the
 // source's.
 func (s *Store) ApplyProvider(ctx context.Context, name, source string) (Provider, error) {
+	return s.applyProvider(ctx, name, source, true)
+}
+
+// applyProvider is ApplyProvider; keepUsed false lets a model a profile or a Bot uses go (ReplaceProviderModels).
+func (s *Store) applyProvider(ctx context.Context, name, source string, keepUsed bool) (Provider, error) {
 	var in providerSource
 	if err := decodeStrict(source, &in); err != nil {
 		return Provider{}, err
@@ -199,7 +207,7 @@ func (s *Store) ApplyProvider(ctx context.Context, name, source string) (Provide
 	}
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		if err := providerStillServes(ctx, q, in); err != nil {
+		if err := providerStillServes(ctx, q, in, keepUsed); err != nil {
 			return err
 		}
 
@@ -275,6 +283,24 @@ func (s *Store) AddProviderModels(ctx context.Context, name string, models []str
 func (s *Store) SetProviderModels(
 	ctx context.Context, name string, models []string,
 ) (added, removed []string, err error) {
+	return s.setProviderModels(ctx, name, models, true)
+}
+
+// ReplaceProviderModels makes a provider's models the ones its vendor serves, as SetProviderModels does, but a model
+// a profile or a Bot uses goes too when the vendor no longer serves it: OpenCode Free's list is what the free tier
+// gives now (issue #1706, decision 2; OmniRoute deriveFreeIdsFromCatalog reads it from the live catalog), and the
+// gateway refuses a model off it, whoever chose it. The profile or Bot keeps naming the model, and its requests are
+// refused until its owner chooses another. A list that names nothing empties the provider. A change of kind a
+// runtime cannot serve is still refused.
+func (s *Store) ReplaceProviderModels(
+	ctx context.Context, name string, models []string,
+) (added, removed []string, err error) {
+	return s.setProviderModels(ctx, name, models, false)
+}
+
+func (s *Store) setProviderModels(
+	ctx context.Context, name string, models []string, keepUsed bool,
+) (added, removed []string, err error) {
 	p, err := s.GetProvider(ctx, name)
 	if err != nil {
 		return nil, nil, err
@@ -320,7 +346,7 @@ func (s *Store) SetProviderModels(
 		return nil, nil, fmt.Errorf("writing provider %s: %w", name, err)
 	}
 
-	if _, err := s.ApplyProvider(ctx, name, string(source)); err != nil {
+	if _, err := s.applyProvider(ctx, name, string(source), keepUsed); err != nil {
 		return nil, nil, err
 	}
 
@@ -433,7 +459,8 @@ func padded(v []int, n int) []int {
 func validProvider(in providerSource) error {
 	kinds := []string{
 		ProviderAnthropic, ProviderOpenAICompatible, ProviderClaudeSubscription, ProviderCodexSubscription,
-		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeZen, ProviderModelGateway,
+		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeZen, ProviderOpenCodeFree,
+		ProviderModelGateway,
 	}
 
 	switch {
@@ -479,8 +506,9 @@ func looksLikeSecret(s string) bool {
 }
 
 // providerStillServes checks that the current profile versions and the Bots
-// using a provider keep their model and runtime after the change.
-func providerStillServes(ctx context.Context, q *store.Queries, in providerSource) error {
+// using a provider keep their model and runtime after the change; keepModels
+// false checks only the runtime (ReplaceProviderModels).
+func providerStillServes(ctx context.Context, q *store.Queries, in providerSource, keepModels bool) error {
 	bots, err := q.ListBotModels(ctx)
 	if err != nil {
 		return fmt.Errorf("listing bots: %w", err)
@@ -496,7 +524,7 @@ func providerStillServes(ctx context.Context, q *store.Queries, in providerSourc
 				b.Name, BotRuntime, in.Name, in.Kind)
 		}
 
-		if b.Model.Valid && !slices.Contains(in.Models, b.Model.String) {
+		if keepModels && b.Model.Valid && !slices.Contains(in.Models, b.Model.String) {
 			return fmt.Errorf("%w: bot %s uses model %s of provider %s", storeerr.ErrConflict, b.Name, b.Model.String, in.Name)
 		}
 	}
@@ -516,7 +544,7 @@ func providerStillServes(ctx context.Context, q *store.Queries, in providerSourc
 				v.Profile, v.Runtime, in.Name, in.Kind)
 		}
 
-		if v.Model.Valid && !slices.Contains(in.Models, v.Model.String) {
+		if keepModels && v.Model.Valid && !slices.Contains(in.Models, v.Model.String) {
 			return fmt.Errorf("%w: profile %s uses model %s of provider %s", storeerr.ErrConflict, v.Profile, v.Model.String,
 				in.Name)
 		}

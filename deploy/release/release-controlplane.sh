@@ -5,6 +5,9 @@
 # dist/; the release workflow publishes dist/ to a GitHub release. The control plane carries Codex's bundled model
 # catalog (internal/controlplane/modelgateway/codexmodels, issue #907), so its Apache 2.0 license and notice go out
 # beside it, as third_party-codex-LICENSE and third_party-codex-NOTICE (Apache License 2.0, section 4 (a) and (d)).
+# It also carries OpenCode's CLI prompt and tool schemas as OmniRoute copied them (modelgateway/opencodefree, issue
+# #1706), so OmniRoute's MIT license and notice go out beside it too, as third_party-omniroute-LICENSE and
+# third_party-omniroute-NOTICE.
 #
 #   release-controlplane.sh <version> <owner/repository> <go build ldflags>
 #
@@ -39,3 +42,5 @@ done
 
 cp third_party/codex/LICENSE "$dist/third_party-codex-LICENSE"
 cp third_party/codex/NOTICE "$dist/third_party-codex-NOTICE"
+cp third_party/omniroute/LICENSE "$dist/third_party-omniroute-LICENSE"
+cp third_party/omniroute/NOTICE "$dist/third_party-omniroute-NOTICE"

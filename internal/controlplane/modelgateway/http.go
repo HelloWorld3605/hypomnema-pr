@@ -48,6 +48,9 @@ type Config struct {
 	// OpenCodeZenBaseURL is OpenCode's inference root, where Zen's models are
 	// served; empty: opencode.ai's. Tests name their own.
 	OpenCodeZenBaseURL string
+	// OpenCodeFreeRelayURL is where OpenCode Free's Bun relay listens (issue #1706); empty: its loopback address.
+	// Tests name their own.
+	OpenCodeFreeRelayURL string
 	// Web searches the web and reads pages for /v1/search and /v1/web/fetch
 	// (issue #354); nil: those routes answer that there is none.
 	Web *websearch.Service
@@ -74,6 +77,9 @@ type Server struct {
 	goURL string
 	// zenURL is OpenCode's inference root, for OpenCode Zen (issue #965).
 	zenURL string
+	// freeRelayURL is OpenCode Free's relay (issue #1706); freeRests, its models that rest.
+	freeRelayURL string
+	freeRests    *freeRests
 	// accountState is what is remembered of every built-in provider's accounts.
 	accountState *accountState
 	// web serves the web's search and pages; nil when the control plane gave none.
@@ -125,6 +131,10 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenCodeZenBaseURL = openCodeZenBaseURL
 	}
 
+	if cfg.OpenCodeFreeRelayURL == "" {
+		cfg.OpenCodeFreeRelayURL = openCodeFreeRelayURL
+	}
+
 	if cfg.AntigravityBaseURL == "" {
 		cfg.AntigravityBaseURL = cloudcode.DailyHost
 	}
@@ -138,6 +148,8 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
 		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
 		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
+		freeRelayURL:    strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
+		freeRests:       newFreeRests(),
 		accountState:    newAccountState(),
 		web:             cfg.Web,
 		wholeChatClient: &http.Client{Transport: wholeChatTransport},
