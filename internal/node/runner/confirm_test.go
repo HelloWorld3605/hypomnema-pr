@@ -36,8 +36,9 @@ type fakeScopes struct {
 	dir    string
 	holder int
 
-	// before, when set, runs as the scope is killed.
-	before func()
+	// before, when set, runs as the scope is killed; finding, as the scope is looked up by its name.
+	before  func()
+	finding func()
 
 	mu    sync.Mutex
 	kills int
@@ -47,7 +48,13 @@ func (f *fakeScopes) on() bool { return !f.off }
 
 func (f *fakeScopes) held(string) (string, int) { return f.dir, f.holder }
 
-func (f *fakeScopes) named(context.Context, string) (string, error) { return f.dir, nil }
+func (f *fakeScopes) named(context.Context, string) (string, error) {
+	if f.finding != nil {
+		f.finding()
+	}
+
+	return f.dir, nil
+}
 
 func (f *fakeScopes) kill(dir string) error {
 	if f.before != nil {
@@ -280,6 +287,42 @@ func TestAnAdoptedUnconfirmedExitReportsNothing(t *testing.T) {
 	assert.Never(t, func() bool { return r.ends() > 0 }, time.Second, 20*time.Millisecond)
 	assert.NotNil(t, g.sup.get(d.ID), "the reader keeps the Dispatch")
 	assert.Zero(t, scopes.killed())
+}
+
+// Scenario (N4; review round 1 of PR #1709): a stop asked again retries the kill of a worker whose stop could not be
+// confirmed, and while the retry looks the Dispatch's scope up, the control plane takes the Dispatch back. Release
+// wins: the retry kills no scope after it.
+func TestAReleaseDuringARetriedStopKillsNoScope(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	looking, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true), finding: func() {
+		once.Do(func() { close(looking) })
+		<-resume
+	}}
+	g.sup.scopes = scopes
+	r := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), noInterruptStart{noInterruptRuntime{g.rt}}, g.dispatch(), r))
+	require.Eventually(t, func() bool { return r.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+	dir := g.sup.dir("dsp_1")
+	recordScope(t, dir, scopes.dir)
+	require.NoError(t, os.Remove(filepath.Join(dir, shim.SocketFile)))
+	g.sup.Stop("dsp_1")
+	require.Eventually(t, func() bool { return g.sup.get("dsp_1").isConfirming() }, 5*time.Second, 20*time.Millisecond)
+
+	g.sup.Stop("dsp_1")
+	select {
+	case <-looking:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the retried stop did not look the scope up")
+	}
+	g.sup.Release("dsp_1")
+	close(resume)
+
+	assert.Never(t, func() bool { return scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
+	assert.Zero(t, r.ends())
 }
 
 // Scenario (N4): the control plane takes back a Dispatch whose stop could not be confirmed (a release at hello, or
