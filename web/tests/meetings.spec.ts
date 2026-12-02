@@ -780,6 +780,34 @@ test("the owner reads a meeting's notes and marks an action done", async ({ page
   await shot(page, "meeting-failed")
 })
 
+// Scenario: a meeting recorded live online was heard by ElevenLabs, first in the speech-to-text order (issue #1732):
+// its page says so under the transcript and beside where it came from, on the light theme as on the dark.
+test("a meeting recorded live says which provider heard it", async ({ page }) => {
+  const { world } = await fakeServer(page)
+  Object.assign(
+    world.meetings.find((m) => m.id === "mtg_weekly")!,
+    {
+      source: "live",
+      kind: "online",
+      provider: "elevenlabs",
+      model: "scribe_v2_realtime",
+    },
+  )
+  await page.goto("/meetings/mtg_weekly")
+  await page.getByRole("tab", { name: "Transcript" }).click()
+
+  await expect(page.getByText(/heard by ElevenLabs/)).toBeVisible()
+  await page.getByText(/heard by ElevenLabs/).scrollIntoViewIfNeeded()
+  await shot(page, "meeting-heard-by")
+
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await page.getByRole("tab", { name: "Transcript" }).click()
+  await page.getByText(/heard by ElevenLabs/).scrollIntoViewIfNeeded()
+  await shot(page, "meeting-heard-by-light")
+})
+
 // Scenario: on the transcript, each voice shows its share of the talk and the name Speaker 3 gave itself. The owner
 // opens line 3's speaker: Laura is suggested (said it, and in People), Kai is in the meeting. For the whole meeting,
 // Speaker 3 is named Laura; then line 5, the second of Kai's turn, alone is given a new name.

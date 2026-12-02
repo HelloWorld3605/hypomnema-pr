@@ -18,6 +18,7 @@ type KindLink = {
   provider: Provider
   on: boolean
   model: string
+  live_model?: string
   usage: { today: Tally; month: Tally }
 }
 
@@ -50,6 +51,21 @@ const elevenLabsModels = [
     id: "eleven_multilingual_v2",
     name: "Eleven Multilingual v2",
     languages: ["en", "ja"],
+  },
+  // Its realtime models, for a meeting recorded live (issue #1732).
+  {
+    provider: "elevenlabs",
+    kind: "live",
+    id: "scribe_v2_realtime",
+    name: "scribe_v2_realtime",
+    languages: [],
+  },
+  {
+    provider: "elevenlabs",
+    kind: "live",
+    id: "scribe_v3_live",
+    name: "scribe_v3_live",
+    languages: [],
   },
 ]
 // Soniox's catalog and voices (issue #1285, rows 1 and 5): its speech and transcription models, its built-in voices
@@ -120,6 +136,10 @@ async function fakeServer(page: Page, more: { elevenLabsKey?: boolean } = {}) {
         world.chosen[`${p}-${k}`] ||
         (p === "elevenlabs" && k === "tts" && world.ttsModel) ||
         models[`${p}-${k}`],
+      live_model:
+        k === "stt"
+          ? world.chosen[`${p}-live`] || (p === "soniox" ? "stt-rt-v6" : "scribe_v2_realtime")
+          : undefined,
       usage:
         p === "soniox" && k === "stt"
           ? {
@@ -139,9 +159,12 @@ async function fakeServer(page: Page, more: { elevenLabsKey?: boolean } = {}) {
 
     if (request.method() === "PUT" && path.endsWith("/model")) {
       const provider = path.split("/")[4] as Provider
-      const { model, kind } = request.postDataJSON() as { model: string; kind?: "stt" | "tts" }
+      const { model, kind } = request.postDataJSON() as {
+        model: string
+        kind?: "stt" | "tts" | "live"
+      }
       calls.push(`${call} ${JSON.stringify({ model, kind })}`)
-      if (provider === "elevenlabs") world.ttsModel = model
+      if (provider === "elevenlabs" && kind !== "live") world.ttsModel = model
       else world.chosen[`${provider}-${kind ?? "tts"}`] = model
 
       return json(answer())
@@ -436,4 +459,58 @@ test("the owner picks ElevenLabs's model and a voice by name", async ({ page }) 
   await expect(row(page, "ElevenLabs, text to speech")).toContainText("eleven_v3")
   await row(page, "ElevenLabs, text to speech").scrollIntoViewIfNeeded()
   await shot(page, "audio-elevenlabs-light")
+})
+
+// Scenario: a meeting recorded live asks the providers in the speech-to-text order (issue #1732). Each speech-to-text
+// row says the realtime model it streams a meeting to: Soniox's stt-rt-v6, which is not picked, and ElevenLabs's,
+// picked from its realtime models only. The owner picks scribe_v3_live, sent with the live kind; its transcription
+// model keeps its own. The page fits a phone, and reads on the light theme as on the dark.
+test("the owner picks ElevenLabs's model for meetings recorded live", async ({ page }) => {
+  const { calls } = await fakeServer(page, { elevenLabsKey: true })
+  await page.goto("/settings/audio")
+
+  const eleven = row(page, "ElevenLabs, speech to text")
+  await eleven.scrollIntoViewIfNeeded()
+  await shot(page, "audio-live")
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await eleven.scrollIntoViewIfNeeded()
+  await shot(page, "audio-live-light")
+  await page.evaluate(`localStorage.setItem("theme", "dark")`)
+  await page.reload()
+
+  const soniox = row(page, "Soniox, speech to text")
+  await expect(soniox).toContainText("Live stt-rt-v6")
+  await expect(soniox.getByRole("combobox", { name: "Live model" })).toHaveCount(0)
+  await expect(eleven).toContainText("Live scribe_v2_realtime")
+  await expect(eleven.getByRole("combobox", { name: "Model", exact: true })).toHaveCount(0)
+  await expect(row(page, "ElevenLabs, text to speech")).not.toContainText("Live")
+
+  const live = eleven.getByRole("combobox", { name: "Live model" })
+  await expect(live).toContainText("scribe_v2_realtime")
+  await eleven.scrollIntoViewIfNeeded()
+  await live.click()
+  await expect(page.getByRole("option", { name: "scribe_v3_live" })).toBeVisible()
+  await expect(page.getByRole("option", { name: /Eleven v4/ })).toHaveCount(0)
+  await shot(page, "audio-live-models")
+  await page.getByRole("option", { name: "scribe_v3_live" }).click()
+
+  await expect(page.getByText("ElevenLabs hears a meeting live with scribe_v3_live")).toBeVisible()
+  expect(calls).toContain(
+    `PUT /gateway/audio/providers/elevenlabs/model {"model":"scribe_v3_live","kind":"live"}`,
+  )
+  await expect(eleven).toContainText("Live scribe_v3_live")
+  await expect(eleven).toContainText("scribe_v2")
+  await expect(row(page, "ElevenLabs, text to speech")).toContainText("eleven_v4")
+
+  expect(await fits(page)).toBe(true)
+  await shot(page, "audio-live-chosen")
+
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await expect(eleven).toContainText("Live scribe_v3_live")
+  await eleven.scrollIntoViewIfNeeded()
+  await shot(page, "audio-live-chosen-light")
 })

@@ -2,6 +2,7 @@ import type {
   AudioKey,
   AudioKind,
   AudioModelInfo,
+  AudioModelKind,
   AudioProvider,
   AudioProviderLink,
   AudioUsage,
@@ -129,6 +130,30 @@ export type AudioChoice = { value: string; label: string; detail?: string }
 // defaultVoice is the value of "its own default voice", which is saved as no voice.
 export const defaultVoice = "@default"
 
+// modelWords are what a model picker of each kind says: its label, the note once a model is picked, and where its
+// models come from. ElevenLabs's realtime models tell no speakers (issue #1732: scribe_v2_realtime has no diarize).
+export const modelWords: Record<
+  AudioModelKind,
+  { label: string; picked: (name: string, model: string) => string; from: (name: string) => string }
+> = {
+  stt: {
+    label: "Model",
+    picked: (name, model) => `${name} hears with ${model}`,
+    from: (name) => `From ${name}'s own list of transcription models.`,
+  },
+  tts: {
+    label: "Model",
+    picked: (name, model) => `${name} speaks with ${model}`,
+    from: (name) =>
+      `From ${name}'s own list. A line in a language the model does not cover is spoken without its language.`,
+  },
+  live: {
+    label: "Live model",
+    picked: (name, model) => `${name} hears a meeting live with ${model}`,
+    from: (name) => `${name}'s realtime models, for a meeting recorded live. It tells no speakers.`,
+  },
+}
+
 // modelChoices are a provider's models of a kind (Soniox's transcription models too, issue #1285), the one in use
 // kept first when the list does not have it (a list that could not be read, or a model the provider no longer
 // offers).
@@ -136,7 +161,7 @@ export function modelChoices(
   models: AudioModelInfo[],
   provider: AudioProvider,
   current: string,
-  kind: AudioKind = "tts",
+  kind: AudioModelKind = "tts",
 ): AudioChoice[] {
   const out: AudioChoice[] = models
     .filter((m) => m.provider === provider && m.kind === kind)

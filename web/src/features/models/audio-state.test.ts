@@ -85,6 +85,13 @@ describe("the model and voice pickers", () => {
         name: "Async v6",
         languages: ["vi"],
       },
+      {
+        provider: "elevenlabs" as const,
+        kind: "live" as const,
+        id: "scribe_v2_realtime",
+        name: "scribe_v2_realtime",
+        languages: [],
+      },
     ]
 
     expect(modelChoices(models, "elevenlabs", "eleven_v4")).toEqual([
@@ -96,6 +103,10 @@ describe("the model and voice pickers", () => {
       { value: "stt-async-v6", label: "Async v6", detail: "1 language" },
     ])
     expect(modelChoices(models, "soniox", "tts-rt-v2").map((c) => c.value)).toEqual(["tts-rt-v2"])
+    // ElevenLabs's realtime models, for a meeting recorded live, are apart from its speech models (issue #1732).
+    expect(modelChoices(models, "elevenlabs", "scribe_v2_realtime", "live")).toEqual([
+      { value: "scribe_v2_realtime", label: "scribe_v2_realtime", detail: undefined },
+    ])
     expect(modelChoices([], "elevenlabs", "eleven_v3")).toEqual([
       { value: "eleven_v3", label: "eleven_v3" },
     ])

@@ -6061,10 +6061,14 @@ owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, ab
   else its default (`speech.Settings.Model`): Soniox's transcription and speech models, chosen from its `GET
   /v1/models` (async ones) and `GET /v1/tts-models`, `stt-async-v6` and `tts-rt-v2` by default (issue #1285); ElevenLabs
   `scribe_v2` and, for speech, the model the owner chose from ElevenLabs's `GET /v1/models`, `eleven_v4` by default
-  (issue #1283, [research](docs/research/2026-11-27-elevenlabs-integration.md)). `PUT
-  /gateway/audio/providers/{provider}/model` `{model, kind?}` sets one (tts when no kind); `GET /gateway/audio/models`
-  lists both providers' models with their kind. A row's kind is told by its model (`speech.KindOf`: Soniox's
-  `stt-…`, ElevenLabs's Scribe), so the Audio page's tally keeps across a model upgrade. Speech to text and text to speech each ask
+  (issue #1283, [research](docs/research/2026-11-27-elevenlabs-integration.md)). A meeting recorded live streams to
+  a realtime model (the `live` kind, issue #1732): Soniox's `stt-rt-v6` alone, ElevenLabs's the owner's choice,
+  `scribe_v2_realtime` by default (`gateway_audio_providers.live_model`). `PUT
+  /gateway/audio/providers/{provider}/model` `{model, kind?}` sets one (tts when no kind; `live` for ElevenLabs
+  only); `GET /gateway/audio/models` lists both providers' models with their kind, ElevenLabs's realtime models
+  (`scribe_v2_realtime`, `scribe_v3_live`, LiveKit's list) among them. A row's kind is told by its model (`speech.KindOf`: Soniox's
+  `stt-…`, ElevenLabs's Scribe; a realtime model counts as speech to text), so the Audio page's tally keeps across a
+  model upgrade. Speech to text and text to speech each ask
   the providers that are on in the owner's order for that kind; the first that answers wins and the answer says why
   those before it did not.
 - Keys: each provider takes several, vault secrets `speech-<provider>` and `speech-<provider>-<n>` (the lowest free
@@ -6132,19 +6136,20 @@ owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, ab
   and a kind's count sums every model it was asked with.
   `GET /gateway/audio` (any token) lists the providers with their switch, `state` (`ready`, `resting` when every key
   rests, `not_set_up` with no key, `off`) and keys (name, state, rest, last used; never a value), and `stt` and `tts`,
-  each kind's providers in order with their model and requests today and this month (UTC) with the seconds heard or
-  characters spoken. The owner's: `PUT /gateway/audio/providers/{provider}` `{on}`, `PUT /gateway/audio/order/{stt|tts}`
+  each kind's providers in order with their model (speech to text also its `live_model`) and requests today and
+  this month (UTC) with the seconds heard or characters spoken. The owner's: `PUT /gateway/audio/providers/{provider}` `{on}`, `PUT /gateway/audio/order/{stt|tts}`
   `{providers}`, `PUT /gateway/audio/providers/{provider}/voice` `{voice}`, `PUT
-  /gateway/audio/providers/{provider}/model` `{model}` (ElevenLabs only; empty, the default), `POST
+  /gateway/audio/providers/{provider}/model` `{model, kind?}` (empty, the default; above), `POST
   /gateway/audio/providers/{provider}/keys` `{key}` (answers the secret's name) and `DELETE
   /gateway/audio/providers/{provider}/keys/{name}`; any token reads `GET /gateway/audio/models` and `GET
   /gateway/audio/voices`, the providers' own lists. Settings → Gateway → Audio (`web/src/features/models/
   audio-screen.tsx`) shows and changes them, built from the Web search and Images pages; ElevenLabs's speech row
   picks its model from its list and its voice for videos by name (typed when the list cannot be read); Soniox's
-  voice is typed by name or id. The CLI: `hypomnema audio
+  voice is typed by name or id. Each speech-to-text row says its realtime model for meetings ("Live …"), and
+  ElevenLabs's picks it from its realtime models (issue #1732). The CLI: `hypomnema audio
   providers`, `audio providers set <provider> on|off`, `audio order stt|tts <provider> <provider>`, `audio keys add
   <provider> --key-file`, `audio keys rm <provider> <name>`.
-- Not built: live (streaming) transcription, prices for audio, an agent tool for audio. Not yet measured:
+- Not built: live (streaming) transcription for the gateway's clients (meetings have it, below), prices for audio, an agent tool for audio. Not yet measured:
   whether the public proxy cuts a long blocking transcription from a tool outside.
 
 Meetings (`internal/controlplane/meetings`, `orchestration/meetingstore`, `modelgateway/complete.go`,
@@ -6201,17 +6206,29 @@ gateway chat model writes its summary, decisions and actions.
   said twice is kept once with what only the repeat said; a section without a title or a point is dropped and one
   whose title came already joins it; a decision that restates an action on its line is
   dropped. An unreadable answer fails the notes and logs a decode diagnostic with no answer text.
-- Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `clientapi/meetinglive.go`; issue #820,
-  after MemoryOS's meeting recorder): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
+- Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `speech/live_soniox.go`,
+  `speech/live_elevenlabs.go`, `clientapi/meetinglive.go`; issue #820, after MemoryOS's meeting recorder; issue
+  #1732 for the provider order): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
   `recording`, refused while another records (one at a time, so at most two streams). Each track (the microphone;
   online also a shared tab) asks `POST /meetings/{id}/tickets {track}` for a 60 s single-use ticket, then opens the
   WebSocket `/api/v1/meetings/{id}/stream/{ticket}?track=&offset=` (outside the contract, as a terminal's, both
   server deadlines lifted): PCM16 24 kHz mono frames of at most 64 KiB and one `{"type":"end"}` in; `ready`,
   `preview`, `line` (kept), `finished`, `error {code}` out; a ping every 20 s; a track with no audio for 60 s
-  or past 5 h ends. The control plane relays each track to Soniox's realtime WebSocket (`stt-rt-v6`, the key as a
-  bearer header, endpoint detection, diarization except an online microphone, which is the owner, shown "You" and
-  not renamed; the Dictionary as `context.terms`; a keepalive after 5 s without audio; the end as an empty text
-  frame), keys from the same vault pool. A failed Soniox stream reopens after 2/5/10/20/30 s, replays the last 5 s
+  or past 5 h ends. The control plane relays each track to the realtime WebSocket of the first speech-to-text
+  provider that is on, has a key and answers, in the owner's speech-to-text order (no order of its own), each
+  provider's keys and rests as every speech call's (a refused, out-of-credits or rate-limited key rests and the next
+  key or provider is asked; none able ends with the same errors). Soniox's (`speech/live_soniox.go`): `stt-rt-v6`,
+  the key as a bearer header, endpoint detection, diarization except an online microphone, which is the owner, shown
+  "You" and not renamed; the Dictionary as `context.terms`; a keepalive after 5 s without audio; the end as an empty
+  text frame. ElevenLabs's (`speech/live_elevenlabs.go`, after elevenlabs-python, pipecat and LiveKit):
+  `/v1/speech-to-text/realtime` with the chosen model, `audio_format=pcm_24000`, `commit_strategy=vad`,
+  `include_timestamps=true`, the meeting's `language_code` and the Dictionary's first 50 words of at most 20
+  characters as `keyterms`, the key in `xi-api-key`; the audio as base64 `input_audio_chunk`s, an empty chunk as the
+  keepalive and an empty commit as the end; a `partial_transcript` is the preview and only each commit's
+  `committed_transcript_with_timestamps` becomes a line (its plain copy is skipped), without a speaker (shown as the
+  track's unnamed voice, an online microphone still "You"); an `auth_error`, `quota_exceeded` or `rate_limited`
+  message rests the key as a 401, 402 or 429 would. A failed stream reopens after 2/5/10/20/30 s, the provider it
+  was using asked first and then the next, replays the last 5 s
   sent, then the audio that came meanwhile (kept up to 30 s; past it the track ends behind), and shifts the new
   stream's times; a stream stopped while a new one is awaited waits for it (a wait before asking is cut short) and
   sends it that audio before the end; a track whose socket drops keeps the words already final, and stays among the
@@ -6223,7 +6240,10 @@ gateway chat model writes its summary, decisions and actions.
   comes second, and one asked for later is refused `ended`), lets open or closing tracks keep their last words (at
   most 20 s), mixes the tracks into one WAV as the meeting's recording, removes the track files, and
   moves the meeting to `transcribed` and its notes to `writing` in one guarded transaction, once (never through
-  `transcribing`). Each track's audio seconds are counted on the `meetings` key when it closes. Nothing ends a
+  `transcribing`). The meeting keeps who heard it: each stream that opens writes its provider and model on the
+  recording meeting (`meetingstore.Heard`), and the end keeps it (Soniox's `stt-rt-v6` when no stream opened). Each
+  track's audio seconds are counted on the `meetings` key when it closes, on each provider and model that heard part
+  of it. Nothing ends a
   meeting by itself: one left recording keeps its length (`duration_ms`, the longest track kept) to resume from.
 - Speakers: a voice is named for the whole meeting (`PUT /meetings/{id}/speakers/{label}?track=`, the track absent
   for the one track holding the label; a name another voice of its track has merges the two) or one line is given to a name (`PUT /meetings/{id}/lines/{n}/speaker`; a new name is a new
@@ -8981,7 +9001,7 @@ internal/node/githubapp   a worker's gh, git credential helper and `hypomnema ci
 internal/controlplane/cloudcode  what is presented to Google's Cloud Code backend: its hosts, the Antigravity IDE's user agent and version
 internal/controlplane/coordinator  the supervisor of pi, the coordinator: one pi in RPC mode per chat
 internal/controlplane/meetings  the meetings' work: the recording kept on disk, transcription, the notes' prompt and its checks, speaker suggestions, a meeting recorded live (its tracks, their audio mixed into one WAV, its end)
-internal/controlplane/speech/speechtest  a fake of Soniox's realtime WebSocket for the tests of meetings recorded live
+internal/controlplane/speech/speechtest  fakes of Soniox's and ElevenLabs's realtime WebSockets for the tests of meetings recorded live
 internal/controlplane/routines  the runner of the Bots' Routines: the tick, a script's run through its launcher, a prompt run followed in its chat
 internal/controlplane/machines  machines created at a provider: the Provider interface, the AWS (EC2) provider, the first-boot script, create, remove and the pass that settles what is left between
 internal/controlplane/orchestration  Runs, Tasks, Dispatches, Conversations, questions, events, nodes, accounts, machine providers, skills, the scheduler; migrations; queries generated by sqlc (internal/store); the facade over its domain stores
