@@ -2981,6 +2981,64 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Images" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/decisions:
+    get:
+      operationId: GetDecisions
+      summary: >-
+        The decision models in the order a decision request without a model asks them, each with its provider, state
+        and usage
+      description: >-
+        The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13
+        Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can
+        decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests
+        while each account that may ask it rests, or, with no account, after its provider refused it, until the time
+        its provider named.
+      responses:
+        "200":
+          description: The decision models.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decisions" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/decisions/order:
+    put:
+      operationId: SetDecisionOrder
+      summary: Set the order a decision request without a model asks the decision models in; only the owner
+      description: >-
+        One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no
+        decision provider has is refused. The order counts from the next request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionOrder" }
+      responses:
+        "200":
+          description: The decision models in their new order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Decisions" }
+        default: { $ref: "#/components/responses/Error" }
+  /gateway/decisions/try:
+    post:
+      operationId: TryDecision
+      summary: Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+      description: >-
+        The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the
+        order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first
+        time. A refusal is answered as an error with the provider's words.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionAsk" }
+      responses:
+        "200":
+          description: The decision model's answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DecisionAnswer" }
+        default: { $ref: "#/components/responses/Error" }
   /gateway/listening:
     get:
       operationId: GetListening
@@ -7889,6 +7947,98 @@ components:
           type: array
           description: The providers asked before the one that answered, and why each did not.
           items: { $ref: "#/components/schemas/WebSearchError" }
+    DecisionModelLink:
+      type: object
+      required: [model, provider, free, state, usage]
+      properties:
+        model:
+          type: string
+          description: The model as a request names it and usage rows record it, "<provider>/<model>".
+        model_name:
+          type: string
+          description: The model's full name, as its provider's catalog names it; absent when it cannot be asked.
+        provider:
+          type: string
+          description: The provider's name, the part of the model before the first slash.
+        provider_kind:
+          type: string
+          description: The provider's kind (openrouter, opencode_free), for its mark; absent when it cannot be asked.
+        provider_name:
+          type: string
+          description: What the provider is called, such as OpenRouter.
+        free:
+          type: boolean
+          description: It costs nothing, a model with no key or one OpenRouter gives free.
+        state:
+          type: string
+          enum: [ready, resting, not_set_up, unavailable]
+          x-enum-varnames:
+            [DecisionModelLinkStateReady, DecisionModelLinkStateResting, DecisionModelLinkStateNotSetUp,
+             DecisionModelLinkStateUnavailable]
+          description: >-
+            ready: it is asked in its turn. resting: it, or each account that may ask it, rests until
+            `resting_until`, after a limit. not_set_up: no OpenRouter key is added and in use. unavailable: its
+            provider is gone or serves no decisions (`unavailable_reason`).
+        resting_until: { type: string, format: date-time }
+        cooling_code:
+          $ref: "#/components/schemas/CoolingCode"
+          description: Why it rests, while it rests.
+        cooling_reason:
+          type: string
+          description: The provider's own words for why it rests, while it rests.
+        unavailable_reason: { type: string }
+        accounts:
+          type: integer
+          description: The accounts that may ask it, now or after their rest; absent for a model asked with none.
+        usage: { $ref: "#/components/schemas/WebSearchUsage" }
+    Decisions:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          description: The decision models, in the order a decision request that names none asks them.
+          items: { $ref: "#/components/schemas/DecisionModelLink" }
+    DecisionOrder:
+      type: object
+      additionalProperties: false
+      required: [models]
+      properties:
+        models:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 200 }
+    DecisionAsk:
+      type: object
+      description: A System One request, passed on as it is.
+      additionalProperties: {}
+    DecisionAnswer:
+      type: object
+      required: [model, answers, usage]
+      description: System One's answer, as the decision model gave it.
+      properties:
+        model:
+          type: string
+          description: The model that answered, as its provider names it.
+        answers:
+          type: object
+          description: >-
+            Each question's answer by its name: a choice question's `choice`, its `probabilities` by option and its
+            `confidence`, as the model gives them.
+          additionalProperties:
+            type: object
+            additionalProperties: {}
+        usage: { $ref: "#/components/schemas/DecisionUsage" }
+    DecisionUsage:
+      type: object
+      properties:
+        input_tokens: { type: integer, format: int64 }
+        output_tokens: { type: integer, format: int64 }
+        cost:
+          type: number
+          format: double
+          description: What the answer cost in dollars, as the provider said.
     ImageProvider:
       type: string
       enum: [codex, antigravity]

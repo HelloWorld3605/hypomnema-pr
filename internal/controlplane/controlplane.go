@@ -807,6 +807,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
+		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).
 		WithAudio(modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
 			audioSettings{Service: gateway, speech: voice}).
 		WithBotTools(agents.BotTools).WithToolUnavailability(agents.ToolUnavailability)

@@ -4616,8 +4616,8 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   models rest, there being no account, and the order passes it over while it rests; a caller that names it
   meanwhile is answered 429 `model_resting` with its `Retry-After`. Only the caller's own context ends the order:
   a deadline the upstream's call meets, such as the gateway's two-minute wait for its headers, moves on. A request without a model asks
-  `opencode-free/jev-1.13-free`, then `openrouter/perplexity/pplx-decider-v1.3:free`, then
-  `openrouter/typesafe/jev-1.13` (paid), the next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
+  the decision order, by default `opencode-free/jev-1.13-free`, then `openrouter/perplexity/pplx-decider-v1.3:free`, then
+  `openrouter/typesafe/jev-1.13` (paid); the owner's order replaces it once set (issue #1751, below), the next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
   endpoint for it (404), or its call fails, a 200 that breaks off or is no System One answer included: a 200 is read
   whole and checked (`model`, `answers` a map and `usage`, the three OpenRouter's `DecisionsResponse` requires) before
   anything of it reaches the caller, and a 200 that carries only an `error` is the refusal it carries, its status the
@@ -4637,6 +4637,23 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   `account_unavailable` when every account rests, 502 `upstream_failed`, 503 `no_account` when no OpenRouter key was
   added. A decision model is never chat (OmniRoute `config/decisionsProviders.ts`): the provider lists no models, no
   chat adapter serves its kind, so `GET /v1/models` lists none and no gateway model, Bot or chain can target one.
+- The decision order (issue #1751, `modelgateway/decision_settings.go`), kept as the image providers' order is:
+  `gateway_decision_models` (migration `gateway_decision_models`: `model`, `position`; read and written only by the
+  gateway) holds the models of the owner's order, one to twenty of the decision catalog, each once; with no row the
+  gateway asks the default above. It is read at each request, so a change counts from the next. A model of no
+  decision provider (a chat model of OpenRouter's, an unknown provider) is refused, as a request naming it is.
+  Each catalog model carries its full name, OpenRouter's catalog's (`TypeSafe: Jev 1.13`, `Perplexity: Decider V1.3
+  (free)`, ...) and 9Router's for OpenCode Free's (`Jev 1.13 Free`). `GET /gateway/decisions` (any token) lists the
+  order, each model with its full name, its provider's name and kind, `free` (keyless or `:free`), its `state`
+  (`ready`; `resting` with `resting_until`, its `cooling_code` and the provider's words, while the keyless model
+  rests or each OpenRouter key that may ask it rests, its own rest on the key counted; `not_set_up`, no OpenRouter
+  key in use; `unavailable`, its provider gone), its usable accounts (none for a keyless model) and its decisions
+  today and this month (UTC) from the usage rows, with the month's cost (`month_dollars`). The owner's: `PUT
+  /gateway/decisions/order` `{models}` and `POST /gateway/decisions/try`, which asks a System One request as `POST
+  /v1/systemone` does, in-process, recorded on the gateway key named `decisions`, made the first time with no secret
+  kept as the meetings' key is, and answers the model's answer, or the refusal as an error with the provider's words
+  (429 with its `Retry-After`, 400 for the request's fault, else 503). The CLI: `hypomnema decisions` and
+  `decisions order <provider>/<model>...`.
 - A key may be limited to the kinds of request it makes besides chat (issue #664, after OmniRoute's
   `allowed_endpoints` and LiteLLM's `allowed_routes`): `gateway_keys.endpoints` (migration 00099) is a JSON array of
   `search` (`/v1/search`, `/v1/alpha/search`), `fetch` (`/v1/web/fetch`), `images` (`/v1/images/*`), `audio`
@@ -8950,6 +8967,17 @@ Node (`internal/node`):
     "(default)" or "(yours)", the accounts that can make images, the requests today and this month, "Add an account"
     when there is none, "Model" and an "In use" switch. "Model" opens a dialog with a field (empty is the default,
     any name the server takes) and the references' names to pick. The list is read again every 30 seconds.
+  - `/settings/decisions` (under Gateway after Audio, issue #1751, `web/src/features/models/decisions-screen.tsx`)
+    lists the decision models in their order as the Images page lists its providers: `#n`, a grip to drag one onto
+    another's place on a desktop (a phone sets the order with `hypomnema decisions order`), the maker's mark and the
+    full name with "Free", a badge (Ready, a rest until a time with the provider's words as its title, No account,
+    Not available), the provider's mark and name, the name a request gives it, the accounts it is asked with or "No
+    key needed", its decisions today and this month with the month's cost, and "Add a key" when no OpenRouter key is
+    in use. Below, an example as 9Router's System One card shows one (`GenericExampleCard.js`): an editable state, the
+    `curl` of a choice question to `/v1/systemone` with a gateway key's place and a copy button, and "Try", which
+    sends it with the owner's session (`POST /gateway/decisions/try`) and shows each question's choice, its options'
+    probabilities, the confidence, the model and the cost; nothing is sent before it is pressed. The list is read
+    again every 30 seconds.
   - The Settings screens are built on the standard components ([issue #123](https://github.com/kl3inIT/hypomnema/issues/123)):
     every shadcn component of the project's style is in `web/src/components/ui`; a form is TanStack Form with a
     zod schema, and says what is wrong when it is sent; the Vault's table is TanStack Table; a removal asks with

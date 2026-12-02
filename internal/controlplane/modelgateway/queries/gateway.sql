@@ -356,6 +356,26 @@ SELECT provider,
 FROM gateway_usage WHERE model LIKE 'image/%' AND created_at >= @since
 GROUP BY provider ORDER BY provider;
 
+-- The order of the decision models, as the owner set it on Settings, Decisions (issue #1751).
+-- name: ListGatewayDecisionModels :many
+SELECT model FROM gateway_decision_models ORDER BY position;
+
+-- name: ClearGatewayDecisionModels :exec
+DELETE FROM gateway_decision_models;
+
+-- name: AddGatewayDecisionModel :exec
+INSERT INTO gateway_decision_models (model, position, updated_at) VALUES (@model, @position, @now);
+
+-- Each decision model's requests since a moment: what answered, what failed, and what the answers cost, for the
+-- Decisions page.
+-- name: CountGatewayDecisionCalls :many
+SELECT model,
+       CAST(SUM(outcome = 'ok') AS INTEGER) AS answered,
+       CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
+       CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros
+FROM gateway_usage WHERE created_at >= @since AND model IN (sqlc.slice('models'))
+GROUP BY model ORDER BY model;
+
 -- What the owner set on Settings, Gateway, Audio (issue #694).
 -- name: ListGatewayAudioProviders :many
 SELECT * FROM gateway_audio_providers ORDER BY provider;

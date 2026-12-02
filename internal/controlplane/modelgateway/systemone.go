@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -65,9 +66,10 @@ const (
 	freeModelSuffix = ":free"
 )
 
-// decisionOrder is the order of the decision models a request without a model is asked of (issue #1216, decision
-// 8a): OpenCode's free Jev, with no key, then OpenRouter's free Perplexity decider, then TypeSafe's Jev on OpenRouter,
-// paid, each when the one before is limited or fails.
+// decisionOrder is the default order of the decision models a request without a model is asked of (issue #1216,
+// decision 8a): OpenCode's free Jev, with no key, then OpenRouter's free Perplexity decider, then TypeSafe's Jev on
+// OpenRouter, paid, each when the one before is limited or fails. The owner's order replaces it once set
+// (DecisionOrder, issue #1751).
 var decisionOrder = []string{
 	"opencode-free/jev-1.13-free", "openrouter/perplexity/pplx-decider-v1.3:free", "openrouter/typesafe/jev-1.13",
 }
@@ -85,13 +87,22 @@ const (
 // systemone). OpenRouter's /systemone takes questions (its DecisionsRequest requires them,
 // openrouter.ai/docs/api/api-reference/systemone): none is an extraction model. Any other model of OpenRouter's,
 // such as a chat model, is no decision model and is refused before anything is sent (review round 1 of PR #1713).
-var openRouterDecisionModels = map[string]string{
-	"typesafe/jev-1.13":                        shapeQuestions,
-	"perplexity/pplx-decider-v1.3:free":        shapeQuestions,
-	"perplexity/pplx-decider-flash-v1.3:free":  shapeQuestions,
-	"antdigital/lingdt-decision-fast-1.0:free": shapeQuestions,
-	"respan/span-01-lite:free":                 shapeQuestions,
+//
+// Each has its full name as OpenRouter's catalog names it (GET /api/v1/models?output_modalities=decisions, read on
+// 2026-12-02 for issue #1751), for the Decisions page.
+var openRouterDecisionModels = map[string]decisionModel{
+	"typesafe/jev-1.13":                       {shape: shapeQuestions, name: "TypeSafe: Jev 1.13"},
+	"perplexity/pplx-decider-v1.3:free":       {shape: shapeQuestions, name: "Perplexity: Decider V1.3 (free)"},
+	"perplexity/pplx-decider-flash-v1.3:free": {shape: shapeQuestions, name: "Perplexity: Decider Flash V1.3 (free)"},
+	"antdigital/lingdt-decision-fast-1.0:free": {
+		shape: shapeQuestions, name: "Ant Digital: LingDT Decision Fast 1.0 (free)",
+	},
+	"respan/span-01-lite:free": {shape: shapeQuestions, name: "Respan: Span-01 Lite (free)"},
 }
+
+// decisionModel is one decision model of a provider: the map it takes (shapeQuestions, shapeFields) and its full
+// name.
+type decisionModel struct{ shape, name string }
 
 // decisionProvider is a provider kind whose models are decision models, and where they are asked.
 type decisionProvider struct {
@@ -100,16 +111,18 @@ type decisionProvider struct {
 	keyless bool
 	// name is what the provider is called in what the gateway says.
 	name string
-	// models are its decision models, by its own id, each with the map it takes (shapeQuestions, shapeFields).
-	models map[string]string
+	// models are its decision models, by its own id.
+	models map[string]decisionModel
 }
 
 // decisionProviders are the kinds of provider asked on /v1/systemone.
 var decisionProviders = map[string]decisionProvider{
 	openRouterKind: {runtime: openRouterRuntime, name: "OpenRouter", models: openRouterDecisionModels},
 	// OpenCode's free Jev, on #1706's keyless provider opencode-free (9Router providers/registry/opencode.js: OpenCode
-	// Free, noAuth, jev-1.13-free of kind systemone on /zen/v1/systemone).
-	openCodeFreeKind: {name: "OpenCode Free", keyless: true, models: map[string]string{"jev-1.13-free": shapeQuestions}},
+	// Free, noAuth, jev-1.13-free of kind systemone on /zen/v1/systemone, named "Jev 1.13 Free").
+	openCodeFreeKind: {name: "OpenCode Free", keyless: true, models: map[string]decisionModel{
+		"jev-1.13-free": {shape: shapeQuestions, name: "Jev 1.13 Free"},
+	}},
 }
 
 // openCodeFreeDecisionURL is where OpenCode's free decision model is asked, under /systemone (9Router
@@ -119,11 +132,11 @@ const openCodeFreeDecisionURL = "https://opencode.ai/zen/v1"
 
 // decisionTarget is one decision model as the request names it, and where it is asked.
 type decisionTarget struct {
-	// name is "<provider>/<model>", as the caller names it and its usage is recorded.
-	name, provider, upstream string
-	// shape is the map the model takes (shapeQuestions, shapeFields).
-	shape string
-	p     decisionProvider
+	// name is "<provider>/<model>", as the caller names it and its usage is recorded; kind is the provider's kind.
+	name, provider, kind, upstream string
+	// shape is the map the model takes (shapeQuestions, shapeFields); fullName is the model's own full name.
+	shape, fullName string
+	p               decisionProvider
 }
 
 // decisionRequest is what the gateway reads of a request; the rest goes upstream as it came.
@@ -203,13 +216,19 @@ func isObject(raw json.RawMessage) bool {
 
 // decisionTargetOf resolves a decision model's name to where it is asked; an error names why it is not one.
 func (s *Server) decisionTargetOf(ctx context.Context, name string) (decisionTarget, error) {
+	return s.svc.decisionTargetOf(ctx, name)
+}
+
+// decisionTargetOf resolves a decision model's name to where it is asked, the gateway's decision catalog: a model
+// of decisionProviders under a provider of its kind. An error wrapping ErrInvalid names why it is not one.
+func (s *Service) decisionTargetOf(ctx context.Context, name string) (decisionTarget, error) {
 	provider, upstream, _ := strings.Cut(name, "/")
 	if provider == "" || upstream == "" {
 		return decisionTarget{}, fmt.Errorf("%w: a decision model is named \"<provider>/<model>\", such as %s",
 			ErrInvalid, decisionOrder[len(decisionOrder)-1])
 	}
 
-	p, err := s.svc.providers(ctx, provider)
+	p, err := s.providers(ctx, provider)
 	if errors.Is(err, ErrNotFound) {
 		return decisionTarget{}, fmt.Errorf("%w: no provider %q", ErrInvalid, provider)
 	}
@@ -224,13 +243,15 @@ func (s *Server) decisionTargetOf(ctx context.Context, name string) (decisionTar
 			"no decisions", ErrInvalid, name, provider, p.Kind)
 	}
 
-	shape, ok := dp.models[upstream]
+	m, ok := dp.models[upstream]
 	if !ok {
 		return decisionTarget{}, fmt.Errorf("%w: %q is not a decision model of %s; its decision models are %s",
 			ErrInvalid, name, dp.name, strings.Join(slices.Sorted(maps.Keys(dp.models)), ", "))
 	}
 
-	return decisionTarget{name: name, provider: provider, upstream: upstream, shape: shape, p: dp}, nil
+	return decisionTarget{
+		name: name, provider: provider, kind: p.Kind, upstream: upstream, shape: m.shape, fullName: m.name, p: dp,
+	}, nil
 }
 
 // decisionTry is what one decision model ended with: an answer or a refusal, or an error before either.
@@ -266,6 +287,12 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.serveDecision(w, r, k, raw, started)
+}
+
+// serveDecision answers a decision request of a key, its body read: the model it names, else the decision order the
+// owner set (DecisionOrder), asked in turn, and the request recorded on the key.
+func (s *Server) serveDecision(w http.ResponseWriter, r *http.Request, k Key, raw []byte, started time.Time) {
 	model, carried, err := checkDecision(raw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error())
@@ -273,9 +300,13 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	names := decisionOrder
-	if model != "" {
-		names = []string{model}
+	names := []string{model}
+	if model == "" {
+		if names, err = s.svc.DecisionOrder(r.Context()); err != nil {
+			s.internal(w, r, "modelgateway.decision_order_failed", err)
+
+			return
+		}
 	}
 
 	for _, name := range names {

@@ -215,14 +215,16 @@ const meetingsKeyName = "meetings"
 // chat's key: the one named meetings that still works, made the first time with no secret kept, since nothing
 // outside calls with it.
 func (s *Service) MeetingsKey(ctx context.Context) (string, error) {
-	return s.ownerAudioKey(ctx, meetingsKeyName)
+	return s.ownerKey(ctx, meetingsKeyName, EndpointAudio)
 }
 
 func (s *Service) VideosKey(ctx context.Context) (string, error) {
-	return s.ownerAudioKey(ctx, "videos")
+	return s.ownerKey(ctx, "videos", EndpointAudio)
 }
 
-func (s *Service) ownerAudioKey(ctx context.Context, prefix string) (string, error) {
+// ownerKey is the id of the key the control plane's own calls of a kind are recorded on: the one named prefix (or
+// prefix-N) that still works, made the first time, reaching endpoint, with no secret kept.
+func (s *Service) ownerKey(ctx context.Context, prefix string, endpoint Endpoint) (string, error) {
 	keys, err := s.ListKeys(ctx)
 	if err != nil {
 		return "", err
@@ -244,7 +246,7 @@ func (s *Service) ownerAudioKey(ctx context.Context, prefix string) (string, err
 		name = prefix + "-" + strconv.Itoa(n)
 	}
 
-	k, _, err := s.addKey(ctx, name, []string{AllModels}, keyOwner{endpoints: []Endpoint{EndpointAudio}})
+	k, _, err := s.addKey(ctx, name, []string{AllModels}, keyOwner{endpoints: []Endpoint{endpoint}})
 	if err != nil {
 		return "", err
 	}
