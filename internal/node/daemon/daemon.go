@@ -1017,12 +1017,42 @@ func QuestionSeq(dispatchID, reportID string) (int, bool) {
 	return seq, true
 }
 
-// sendDurable sends a queued report unless it waits for its Dispatch's start or reattach, or is a question the worker
-// withdrew.
+// sendDurable sends a queued report unless it waits for its Dispatch's start or reattach, was moved on since this copy
+// was taken, or is a question the worker withdrew.
 func (d *Daemon) sendDurable(ctx context.Context, r nodeproto.Report) {
-	if !d.held(ctx, r) && !d.withdrawn(ctx, r) {
+	if !d.held(ctx, r) && !d.superseded(ctx, r) && !d.withdrawn(ctx, r) {
 		d.sendReport(r)
 	}
+}
+
+// superseded says a copy of a question or an answer-ack no longer is the row the outbox holds: a reattach's answer
+// moved the row to a later epoch after the copy was queued (issue #1553, Q1), or the report was settled. The row is
+// sent by the path that moved it, or by the next replay, so the copy at the old epoch is never sent: refused as stale,
+// it would end the worker's ask and settle the row the control plane keeps at the new epoch (review round 1 of PR
+// #1722). It is read after held, so a reattach that was pending then holds the copy, and one answered since has moved
+// the row before this read: the reattach's answer moves the rows and makes itself stale in one transaction. A queued
+// message stamped with an older epoch is not acted on once a newer one is held (Nomad client.go updateAlloc's
+// AllocModifyIndex check; Omnara report_outbox.go skips on replay what the local state says is settled), as
+// staleReattach does.
+func (d *Daemon) superseded(ctx context.Context, r nodeproto.Report) bool {
+	if !waitsForReattach(r) {
+		return false
+	}
+
+	stored, err := d.db.Report(ctx, r.ReportID)
+	if errors.Is(err, statedb.ErrNotFound) {
+		return true
+	}
+
+	if err != nil {
+		d.logger.WarnContext(ctx, "could not read a queued report; it waits for the next replay",
+			slog.String("event", "node.report_held"), slog.String("dispatch_id", r.DispatchID),
+			slog.String("error", err.Error()))
+
+		return true
+	}
+
+	return stored.Epoch != r.Epoch
 }
 
 // release sends the reports of a Dispatch that waited for its start, now settled, in the order queued.

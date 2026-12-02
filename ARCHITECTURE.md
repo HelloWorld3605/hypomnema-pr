@@ -460,9 +460,11 @@ sequenceDiagram
   earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Only
   after a hello that said it, a node holds a question or an answer-ack behind its Dispatch's unanswered reattach,
   and the reattach's answer moves each one still queued to the new epoch in the same transaction, with its report id
-  and its place in the queue; else it replays as before. A question's report id is derived from its bridge question
+  and its place in the queue, and a copy taken before the move is never sent at the old epoch; else it replays as
+  before. A question's report id is derived from its bridge question
   (`rep_<dispatch>_q<seq>`), so a relay repeated after a restart sends the same report, and a question an earlier
-  release queued under a random id and never marked is taken for the bridge question of the same text. A cancelled
+  release queued under a random id and never marked is taken for the bridge question of the same text, withdrawn
+  or not. A cancelled
   `ask` marks its bridge question `withdrawn`: the node never sends it, takes it out of its outbox, and checks the
   mark again just before a send; one already sent stays with the control plane (issue #1553). Nothing
   else ends an unknown Dispatch: no timer does, and no route or command settles one, but for the owner's

@@ -906,16 +906,60 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 		return
 	}
 
-	// queued are the questions waiting in the outbox, read once a relay needs them (read).
+	// earlier are the reports an earlier release queued for this worker's unmarked questions, read once a relay
+	// needs them (read).
 	var (
-		queued []nodeproto.Report
-		read   bool
+		earlier map[int]string
+		read    bool
 	)
+
+	// earlierOf returns the report an earlier release queued for seq; known is false when the outbox could not be
+	// read, and the question then waits for the next pass rather than be asked under another id.
+	earlierOf := func(seq int) (id string, ok, known bool) {
+		if !w.adopted {
+			return "", false, true
+		}
+
+		if !read {
+			queued, err := w.r.QueuedAsks(ctx)
+			if err != nil {
+				w.Report(ctx, err)
+
+				return "", false, false
+			}
+
+			earlier, read = earlierReports(dir, w.id, qs, queued), true
+		}
+
+		id, ok = earlier[seq]
+
+		return id, ok, true
+	}
 
 	for _, q := range qs {
 		reportID, sent := bridge.Marked(dir, q.Seq, "report")
 		if bridge.Withdrawn(dir, q.Seq) {
-			withdraw(ctx, w, q.Seq, reportID, sent)
+			if w.dropped[q.Seq] {
+				continue
+			}
+
+			drop := []string{reportID}
+			if !sent {
+				// A relay stopped before its mark may have queued the derived id, and an earlier release its own.
+				drop = []string{daemon.QuestionReportID(w.id, q.Seq)}
+
+				id, ok, known := earlierOf(q.Seq)
+				if !known {
+					continue
+				}
+
+				if ok {
+					_ = bridge.Mark(dir, q.Seq, "report", id)
+					drop = append(drop, id)
+				}
+			}
+
+			withdraw(ctx, w, q.Seq, drop)
 
 			continue
 		}
@@ -950,23 +994,16 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 			continue
 		}
 
-		if w.adopted {
-			if !read {
-				if queued, err = w.r.QueuedAsks(ctx); err != nil {
-					w.Report(ctx, err)
+		reportID, adopted, known := earlierOf(q.Seq)
+		if !known {
+			continue
+		}
 
-					continue
-				}
+		if adopted {
+			_ = bridge.Mark(dir, q.Seq, "report", reportID)
+			recordAcknowledged(dir, q.Seq, reportID)
 
-				read = true
-			}
-
-			if reportID, ok := earlierReport(dir, w.id, qs, q, queued); ok {
-				_ = bridge.Mark(dir, q.Seq, "report", reportID)
-				recordAcknowledged(dir, q.Seq, reportID)
-
-				continue
-			}
+			continue
 		}
 
 		reportID, err := w.r.Ask(ctx, q.Seq, q.Ask)
@@ -981,21 +1018,16 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 	}
 }
 
-// withdraw takes a withdrawn question out of the outbox, once for each reader: the one it was sent with, or else the
-// one derived from it, which a relay stopped before its mark may have queued (issue #1553, Q4).
-func withdraw(ctx context.Context, w *Worker, seq int, reportID string, sent bool) {
-	if w.dropped[seq] {
-		return
-	}
+// withdraw takes a withdrawn question out of the outbox, once for each reader: the report it was sent with, or else
+// the one derived from it, which a relay stopped before its mark may have queued, and the one an earlier release queued
+// for it (issue #1553, Q4; review round 1 of PR #1722).
+func withdraw(ctx context.Context, w *Worker, seq int, reportIDs []string) {
+	for _, reportID := range reportIDs {
+		if err := w.r.Withdraw(ctx, reportID); err != nil {
+			w.Report(ctx, err)
 
-	if !sent {
-		reportID = daemon.QuestionReportID(w.id, seq)
-	}
-
-	if err := w.r.Withdraw(ctx, reportID); err != nil {
-		w.Report(ctx, err)
-
-		return
+			return
+		}
 	}
 
 	if w.dropped == nil {
@@ -1020,50 +1052,67 @@ func answeredUnmarked(dir, dispatchID string, seq int) (string, bool) {
 	return "", false
 }
 
-// earlierReport finds the report an earlier release queued for a question under a random id, and stopped before it
-// marked the question (the joint design's follow-up 4, adopted in issue #1553's review): the oldest queued question
-// of the same text that no other bridge question was marked with. Questions are taken oldest first on both sides, so
-// the same asks pair in order. Asked again under the derived id, it would be asked twice.
-func earlierReport(dir, dispatchID string, qs []bridge.Question, q bridge.Question,
-	queued []nodeproto.Report,
-) (string, bool) {
-	want, err := json.Marshal(q.Ask)
-	if err != nil {
-		return "", false
-	}
+// earlierReports pairs the bridge questions an earlier release relayed without marking them with the reports it
+// queued for them under random ids (the joint design's follow-up 4, adopted in issue #1553's review): each such
+// question, oldest first, takes the oldest queued question of the same text that no bridge question was marked with
+// and no earlier one took. Asked again under the derived id, it would be asked twice. A question this release relayed
+// (its derived id queued or answered) is none of them. A withdrawn question takes its report too, so the daemon finds
+// that report withdrawn and the next question of the same text keeps its own (review round 1 of PR #1722).
+func earlierReports(dir, dispatchID string, qs []bridge.Question, queued []nodeproto.Report) map[int]string {
+	taken, derived := map[string]bool{}, map[string]bool{}
 
-	taken := map[string]bool{}
-
-	for _, other := range qs {
-		if id, ok := bridge.Marked(dir, other.Seq, "report"); ok {
+	for _, q := range qs {
+		if id, ok := bridge.Marked(dir, q.Seq, "report"); ok {
 			taken[id] = true
 		}
 	}
 
 	for _, r := range queued {
-		if taken[r.ReportID] {
-			continue
-		}
-
-		if _, derived := daemon.QuestionSeq(dispatchID, r.ReportID); derived {
-			continue
-		}
-
-		var a nodeproto.Ask
-		if json.Unmarshal(r.Payload, &a) != nil {
-			continue
-		}
-
-		if got, err := json.Marshal(a); err == nil && bytes.Equal(got, want) {
-			return r.ReportID, true
+		if _, ok := daemon.QuestionSeq(dispatchID, r.ReportID); ok {
+			derived[r.ReportID] = true
 		}
 	}
 
-	return "", false
+	out := map[int]string{}
+
+	for _, q := range qs {
+		if _, sent := bridge.Marked(dir, q.Seq, "report"); sent {
+			continue
+		}
+
+		if _, ok := answeredUnmarked(dir, dispatchID, q.Seq); ok || derived[daemon.QuestionReportID(dispatchID, q.Seq)] {
+			continue
+		}
+
+		want, err := json.Marshal(q.Ask)
+		if err != nil {
+			continue
+		}
+
+		for _, r := range queued {
+			if taken[r.ReportID] || derived[r.ReportID] {
+				continue
+			}
+
+			var a nodeproto.Ask
+			if json.Unmarshal(r.Payload, &a) != nil {
+				continue
+			}
+
+			if got, err := json.Marshal(a); err == nil && bytes.Equal(got, want) {
+				out[q.Seq], taken[r.ReportID] = r.ReportID, true
+
+				break
+			}
+		}
+	}
+
+	return out
 }
 
 // Withdrawn says the worker withdrew the question it asked with reportID (issue #1553, Q4): the daemon checks it just
-// before it sends the question.
+// before it sends the question. A report an earlier release queued for a question it never marked is found through
+// the same pairing the relay adopts it by, so it is found before a relay ran (review round 1 of PR #1722).
 func (s *Supervisor) Withdrawn(id, reportID string) bool {
 	dir := bridge.Dir(s.dir(id))
 
@@ -1079,6 +1128,22 @@ func (s *Supervisor) Withdrawn(id, reportID string) bool {
 	for _, q := range qs {
 		if marked, _ := bridge.Marked(dir, q.Seq, "report"); marked == reportID {
 			return bridge.Withdrawn(dir, q.Seq)
+		}
+	}
+
+	w := s.get(id)
+	if w == nil {
+		return false
+	}
+
+	queued, err := w.r.QueuedAsks(context.Background())
+	if err != nil {
+		return false
+	}
+
+	for seq, earlier := range earlierReports(dir, id, qs, queued) {
+		if earlier == reportID {
+			return bridge.Withdrawn(dir, seq)
 		}
 	}
 
