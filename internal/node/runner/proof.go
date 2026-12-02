@@ -20,6 +20,8 @@ const (
 	stopRecordFile = "stopped.json"
 	// proofScopeEmptied is the proof of a kill that found the Dispatch's verified scope empty or gone.
 	proofScopeEmptied = "scope-emptied"
+	// proofScopeKilled is written before the kill and proves nothing: the scope was killed and not yet seen empty.
+	proofScopeKilled = "scope-killed"
 )
 
 // stopRecord is what the run directory's stop record says: the proof's kind, and the boot it was seen in.
@@ -28,15 +30,15 @@ type stopRecord struct {
 	BootID string `json:"boot_id"`
 }
 
-// writeStopRecord keeps the proof that the Dispatch's scope was emptied in its run directory, through a temporary
-// file of its own and a rename, so a reader sees the whole record or none.
-func writeStopRecord(dir string) error {
+// writeStopRecord keeps what a kill of the Dispatch's scope proved in its run directory, through a temporary file of
+// its own and a rename, so a reader sees the whole record or none.
+func writeStopRecord(dir, proof string) error {
 	boot, err := shim.BootID()
 	if err != nil || boot == "" {
 		return errors.Join(errors.New("the boot id cannot be read"), err)
 	}
 
-	raw, err := json.Marshal(stopRecord{Proof: proofScopeEmptied, BootID: boot})
+	raw, err := json.Marshal(stopRecord{Proof: proof, BootID: boot})
 	if err != nil {
 		return err
 	}
@@ -75,7 +77,7 @@ func stopProof(dir string) (proven, recorded bool, why string) {
 	if err == nil {
 		err = json.Unmarshal(raw, &record)
 	}
-	if err == nil && (record.Proof != proofScopeEmptied || record.BootID == "") {
+	if err == nil && ((record.Proof != proofScopeEmptied && record.Proof != proofScopeKilled) || record.BootID == "") {
 		err = fmt.Errorf("unknown proof %q", record.Proof)
 	}
 	if err != nil {
@@ -89,6 +91,11 @@ func stopProof(dir string) (proven, recorded bool, why string) {
 
 	if record.BootID != boot {
 		return true, true, ""
+	}
+
+	if record.Proof == proofScopeKilled {
+		return false, true, "the scope was killed but never seen empty: a process may be left in it, or the node " +
+			"stopped before the proof was kept"
 	}
 
 	if !shim.SessionGone(dir) {

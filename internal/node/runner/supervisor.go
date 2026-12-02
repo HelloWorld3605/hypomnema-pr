@@ -230,6 +230,9 @@ type Worker struct {
 	started          bool
 	startFailure     string
 	stoppedUnstarted bool
+	// spareScope says a release or the daemon's shutdown canceled the worker's start: no scope is killed for it, not
+	// even once its revoked launch confirms its end (issue #1705, I2; review round 1 of PR #1731).
+	spareScope bool
 
 	mu       sync.Mutex
 	pid      int
@@ -530,11 +533,15 @@ func (s *Supervisor) startFailed(ctx context.Context, w *Worker, err error) {
 	w.stopping = ctx.Err() != nil
 	w.confirming = true
 
-	if rollsBack(ctx) {
-		s.rollBack(ctx, w)
+	stop := s.proof(w.dir, w.adopted)
+	if !rollsBack(ctx) {
+		w.spareScope = true
+	} else if dir := s.rollBack(ctx, w); dir != "" {
+		// The stop proves the scope empty with the scope the rollback killed, found before the kill.
+		stop.Dir = dir
 	}
 
-	if stopErr := s.stopShim(ctx, w, w.startFailure); stopErr != nil {
+	if stopErr := shim.StopWith(ctx, w.socketDir, w.startFailure, stop); stopErr != nil {
 		s.Logger.WarnContext(ctx, "stopping a worker whose start failed",
 			slog.String("event", "node.start_stop_failed"), slog.String("dispatch_id", w.id),
 			slog.String("error", stopErr.Error()))
@@ -552,9 +559,10 @@ func rollsBack(ctx context.Context) bool {
 // the stop then proves the scope empty (issue #1705, D2c): the scope was made by this same start, as runc destroys
 // what a start that failed made, its count of kills for memory read first (libcontainer/process_linux.go:800-832 at
 // 7403426c0f95). Without a verified scope nothing is killed, and the Dispatch stays starting until a stop confirms it.
-func (s *Supervisor) rollBack(ctx context.Context, w *Worker) {
+// It returns the scope it killed.
+func (s *Supervisor) rollBack(ctx context.Context, w *Worker) string {
 	if !s.scopeOps().on() {
-		return
+		return ""
 	}
 
 	dir, err := s.verifiedScope(context.WithoutCancel(ctx), w)
@@ -563,10 +571,14 @@ func (s *Supervisor) rollBack(ctx context.Context, w *Worker) {
 			slog.String("event", "node.start_rollback_unverified"), slog.String("dispatch_id", w.id),
 			slog.String("error", err.Error()))
 
-		return
+		return ""
 	}
 
-	s.emptyScope(context.WithoutCancel(ctx), w, dir, "a start that failed", func() bool { return rollsBack(ctx) })
+	if !s.emptyScope(context.WithoutCancel(ctx), w, dir, "a start that failed", func() bool { return rollsBack(ctx) }) {
+		return ""
+	}
+
+	return dir
 }
 
 func waitSocket(ctx context.Context, dir string) error {
@@ -712,17 +724,20 @@ func (s *Supervisor) confirmStop(w *Worker) {
 			return
 		}
 
-		if s.killScope(ctx, w) {
-			w.Report(ctx, s.stopShim(ctx, w, reason))
+		// The stop proves the scope empty with the scope found before the kill: the kill takes an adopted worker's
+		// holder with it, after which no holder names the scope (review round 1 of PR #1731).
+		if dir := s.killScope(ctx, w); dir != "" {
+			w.Report(ctx, shim.StopWith(ctx, w.socketDir, reason, shim.Scope{On: true, Dir: dir}))
 		}
 	}()
 }
 
-// killScope kills every process left in the worker's verified scope (verifiedScope). Without such a scope, nothing is
-// killed, and the owner's command ends the stop.
-func (s *Supervisor) killScope(ctx context.Context, w *Worker) bool {
+// killScope kills every process left in the worker's verified scope (verifiedScope) and returns that scope; empty
+// when it found none or killed nothing. Without such a scope, nothing is killed, and the owner's command ends the
+// stop.
+func (s *Supervisor) killScope(ctx context.Context, w *Worker) string {
 	if !s.scopeOps().on() {
-		return false
+		return ""
 	}
 
 	dir, err := s.verifiedScope(ctx, w)
@@ -731,12 +746,16 @@ func (s *Supervisor) killScope(ctx context.Context, w *Worker) bool {
 			slog.String("event", "node.stop_unconfirmed"), slog.String("dispatch_id", w.id),
 			slog.String("error", err.Error()))
 
-		return false
+		return ""
 	}
 
 	// A release after the lookup wins: once Release dropped the worker no scope is killed for it, and Release waits
 	// for a kill already being written.
-	return s.emptyScope(ctx, w, dir, "a stop that could not be confirmed", func() bool { return s.get(w.id) == w })
+	if !s.emptyScope(ctx, w, dir, "a stop that could not be confirmed", func() bool { return s.get(w.id) == w }) {
+		return ""
+	}
+
+	return dir
 }
 
 // verifiedScope is the worker's verified scope: for an adopted worker the one its holder is in (memlimit.Held), else
@@ -776,15 +795,27 @@ const scopeEmptyWait = 2 * time.Second
 // of the scope and its descendants is killed with cgroup.kill (t3code's AgentScope.kill,
 // apps/server/src/process/agentScope.ts:371-428 at 4374266d290a; Nomad's process wrangler,
 // client/lib/proclib/wrangler.go:67-86 at e69216abad09), and the scope is waited on until its subtree reads
-// "populated 0" or it is gone. That proof is kept in the run directory's stop record (writeStopRecord). mine says,
-// under the worker's killMu, that the kill is still the caller's to write; why names the caller in the log. It says
-// whether the kill was written.
+// "populated 0" or it is gone. That proof is kept in the run directory's stop record (writeStopRecord); before the
+// kill, the record says the scope was killed and not yet seen empty, so a kill whose proof never follows, a scope
+// still populated past the wait or a node stopped before the proof, keeps the Dispatch's temp directory rather than
+// let a later cleanup take the shim's group for proof (review round 1 of PR #1731). A kill whose record cannot be
+// written is not made. mine says, under the worker's killMu, that the kill is still the caller's to write; why names
+// the caller in the log. It says whether the kill was written.
 func (s *Supervisor) emptyScope(ctx context.Context, w *Worker, dir, why string, mine func() bool) bool {
 	ops := s.scopeOps()
 
 	w.killMu.Lock()
 	if !mine() {
 		w.killMu.Unlock()
+
+		return false
+	}
+
+	if err := writeStopRecord(w.dir, proofScopeKilled); err != nil {
+		w.killMu.Unlock()
+		s.Logger.WarnContext(ctx, "the scope of "+why+" is not killed: its stop record could not be written",
+			slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
 
 		return false
 	}
@@ -812,9 +843,9 @@ func (s *Supervisor) emptyScope(ctx context.Context, w *Worker, dir, why string,
 		return true
 	}
 
-	// An interruption or a failed rename here leaves no record: a later cleanup then has no proof from the scope,
-	// and keeps the Dispatch's temp directory unless another proof holds (the design's P2 note).
-	if err := writeStopRecord(w.dir); err != nil {
+	// An interruption or a failed rename here leaves the record of the kill alone: a later cleanup keeps the
+	// Dispatch's temp directory and says why (the design's P2 note).
+	if err := writeStopRecord(w.dir, proofScopeEmptied); err != nil {
 		s.Logger.WarnContext(ctx, "the scope of "+why+" was emptied, but its proof could not be kept",
 			slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", w.id),
 			slog.String("error", err.Error()))
@@ -1307,7 +1338,7 @@ func (s *Supervisor) heldScope(w *Worker) string {
 // its stop, client/lib/proclib/wrangler.go:83-84 at e69216abad09). held is an adopted worker's scope, read before its
 // holder was stopped. A worker released before its end was read kills nothing: a release is no proof.
 func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) {
-	if !s.scopeOps().on() || ctx.Err() != nil {
+	if !s.scopeOps().on() || ctx.Err() != nil || w.spareScope {
 		return
 	}
 
@@ -1327,7 +1358,7 @@ func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) 
 		// Only a scope still populated after the end is killed, as t3code stops only such a scope; an empty one, as
 		// after a stop's kill or the holder's stop, gives its proof as it is.
 		if empty, err := memlimit.ScopeEmpty(dir, 0); err == nil && empty {
-			if err := writeStopRecord(w.dir); err != nil {
+			if err := writeStopRecord(w.dir, proofScopeEmptied); err != nil {
 				s.Logger.WarnContext(lookup, "the scope of an ended worker is empty, but its proof could not be kept",
 					slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", w.id),
 					slog.String("error", err.Error()))

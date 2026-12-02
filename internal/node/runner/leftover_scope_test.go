@@ -322,7 +322,7 @@ func TestAStopRecordWithALiveSessionMemberKeepsTheTemp(t *testing.T) {
 }
 
 // Scenario (issue #1705, the design's last diff): the kill is written but the scope stays populated past the wait:
-// no proof is recorded, and the next cleanup keeps the Dispatch's temp directory while the shim's group lives.
+// no proof is recorded, only that the scope was killed, and the next cleanup keeps the Dispatch's temp directory.
 func TestAScopeStillPopulatedAfterTheKillRecordsNoProof(t *testing.T) {
 	t.Parallel()
 
@@ -331,19 +331,17 @@ func TestAScopeStillPopulatedAfterTheKillRecordsNoProof(t *testing.T) {
 	e.follow(t, false)
 
 	require.Eventually(t, func() bool { return scopes.killed() == 1 }, 10*time.Second, 20*time.Millisecond)
-	assert.Never(t, func() bool {
-		_, err := os.Stat(filepath.Join(e.dir, "stopped.json"))
-		return err == nil
-	}, 4*time.Second, 50*time.Millisecond)
+	assert.Never(t, func() bool { return recordIn(t, e.dir)["proof"] != "scope-killed" }, 4*time.Second,
+		50*time.Millisecond)
 
 	assert.False(t, e.sup.Stopped("dsp_1", false))
-	require.ErrorIs(t, e.sup.CleanTemp(t.Context(), "dsp_1"), diskguard.ErrInUse)
+	require.ErrorIs(t, e.sup.CleanTemp(t.Context(), "dsp_1"), diskguard.ErrStopUnproven)
 	assert.DirExists(t, filepath.Join(e.dir, "tmp"))
 }
 
-// Scenario (issue #1705's P2 note): the scope is emptied but its record cannot be saved, as when the node is
-// interrupted before the rename: no record is left, not even a partial one.
-func TestAStopRecordThatCannotBeSavedLeavesNone(t *testing.T) {
+// Scenario (issue #1705's P2 note; review round 1 of PR #1731): the record of a kill cannot be saved. The scope is not
+// killed, since nothing would then tell a later cleanup that the kill ran, and no partial record is left.
+func TestAKillWhoseRecordCannotBeSavedIsNotMade(t *testing.T) {
 	t.Parallel()
 
 	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
@@ -352,12 +350,11 @@ func TestAStopRecordThatCannotBeSavedLeavesNone(t *testing.T) {
 	e.sup.Logger = slog.New(slog.NewJSONHandler(logs, nil))
 	require.NoError(t, os.Mkdir(filepath.Join(e.dir, "stopped.json"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(e.dir, "stopped.json", "keep"), nil, 0o600))
-	scopes.before = func() { _ = syscall.Kill(e.left, syscall.SIGKILL) }
 	e.follow(t, false)
 
 	require.Eventually(t, func() bool { return strings.Contains(logs.String(), `"node.stop_record_failed"`) },
-		10*time.Second, 20*time.Millisecond, "the node says the proof was not kept: %s", logs.String())
-	assert.Equal(t, 1, scopes.killed())
+		10*time.Second, 20*time.Millisecond, "the node says the record could not be written: %s", logs.String())
+	assert.Zero(t, scopes.killed())
 	entries, err := os.ReadDir(e.dir)
 	require.NoError(t, err)
 	for _, entry := range entries {
@@ -618,7 +615,9 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 	}
 
 	limit := memlimit.Probe(t.Context())
-	require.True(t, limit.On(), limit.Reason)
+	if !limit.On() {
+		t.Skip("no delegated systemd user scope here: " + limit.Reason)
+	}
 
 	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
 	t.Cleanup(sup.ending.Wait)
