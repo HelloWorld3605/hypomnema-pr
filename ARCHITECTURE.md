@@ -7568,8 +7568,9 @@ Node (`internal/node`):
     the pipe (one that called `setsid` or double-forked) cannot hide the exit, and a slow sync of the journal loses
     no line (issue #1705, D1; t3code #21299). After the exit it reads the scope's kills for memory, kills what is
     left of the worker's tree and reaps it until the kernel says it has no child left (ECHILD; on Linux, where it
-    is the tree's subreaper, as OpenClaw's drain), copies what is left in the pipe until it ends or stays empty for
-    1 s (the bound Gitea act_runner's `WaitDelay` puts on a held pipe), syncs the journal, and only then renames
+    is the tree's subreaper, as OpenClaw's drain), copies the rest of the pipe until it ends or for 1 s at most (the
+    bound Gitea act_runner's `WaitDelay` puts on a held pipe), then what the pipe holds at that moment, which keeps
+    all the worker wrote however a process outside the tree goes on writing, syncs the journal, and only then renames
     `exit.json`, whose `reaped` says the drain reached ECHILD: a diagnostic, not a
     proof, as a process that left the tree another way is not seen. A stop's record waits for the same drain.
     The Supervisor reads the journal from a
