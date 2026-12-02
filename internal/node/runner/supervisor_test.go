@@ -824,9 +824,11 @@ func checkAdoptedWorkerCanBeStopped(t *testing.T, fixture *rig) {
 	assert.Equal(t, 1, second.stopped)
 	assert.Empty(t, second.started, "the adopted worker was already reported started")
 	if runtime.GOOS == "linux" {
-		require.Eventually(t, func() bool { return again.sup.Stopped("dsp_1", false) }, 5*time.Second, 20*time.Millisecond)
-		require.NoError(t, again.sup.CleanTemp(t.Context(), "dsp_1"))
-		assert.NoDirExists(t, temp)
+		// The rig's node runs no scopes: only another boot proves the stop (the owner's strict rule of 2026-12-02,
+		// issue #1705's D3), so the cleanup keeps the temp directory and says why.
+		assert.False(t, again.sup.Stopped("dsp_1", false))
+		require.ErrorContains(t, again.sup.CleanTemp(t.Context(), "dsp_1"), shim.StrictReason)
+		assert.DirExists(t, temp)
 		assert.FileExists(t, filepath.Join(again.sup.dir("dsp_1"), shim.JournalFile))
 	}
 }
@@ -1671,5 +1673,7 @@ func TestAnAdoptedWorkersKillForMemoryIsNotLost(t *testing.T) {
 	assert.Equal(t, "worker_error", f.Class)
 	assert.Equal(t, "oom_killed", f.Exit.Reason)
 	assert.True(t, strings.HasPrefix(f.Summary, "oom_killed: "), f.Summary)
-	assert.NoFileExists(t, filepath.Join(again.sup.dir("dsp_1"), "scope-holder.json"), "the holder is stopped")
+	// The holder outlives the end, for the cleanup that proves the stop (issue #1705, I4).
+	t.Cleanup(func() { memlimit.StopHolder(again.sup.dir("dsp_1")) })
+	assert.FileExists(t, filepath.Join(again.sup.dir("dsp_1"), "scope-holder.json"), "the holder waits for the cleanup")
 }

@@ -43,6 +43,9 @@ type fakeScopes struct {
 	// heldWhileAlive finds it only while the holder lives, as memlimit.Held checks the holder's pid and start time:
 	// a kill of the scope kills the holder with it.
 	heldWhileAlive bool
+	// heldVerified finds it only for the holder the run directory records, while that process runs with the
+	// recorded start time, as memlimit.Held reads scope-holder.json and checks the pid's start time; holder is unused.
+	heldVerified bool
 	// A kill, when set: removes the scope, as systemd removes a scope with its last process (gone); leaves it
 	// populated, as a process that cannot be killed does (stays); removes its memory.events with it (collects).
 	gone, stays, collects bool
@@ -68,6 +71,19 @@ func (f *fakeScopes) held(dir string) (string, int) {
 
 	if f.heldWhileAlive && !lives(f.holder) {
 		return "", 0
+	}
+
+	if f.heldVerified {
+		raw, err := os.ReadFile(filepath.Join(dir, "scope-holder.json")) //nolint:gosec // the test's run directory
+		var h struct {
+			PID   int   `json:"pid"`
+			Start int64 `json:"start"`
+		}
+		if err != nil || json.Unmarshal(raw, &h) != nil || h.PID <= 1 || !lives(h.PID) || startTicks(h.PID) != h.Start {
+			return "", 0
+		}
+
+		return f.dir, h.PID
 	}
 
 	return f.dir, f.holder
@@ -561,7 +577,7 @@ func TestAStopConfirmedAfterTheKillsWaitKeepsItsProof(t *testing.T) {
 	require.Equal(t, 1, scopes.killed())
 
 	assert.Equal(t, "scope-emptied", proofIn(dir), "the stop keeps the proof it confirmed")
-	later := &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger}
+	later := &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger, scopes: scopes}
 	require.NoError(t, later.CleanTemp(t.Context(), "dsp_1"))
 	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
 }

@@ -106,7 +106,9 @@ func inSlice(dir string) bool {
 // 0: its cgroup.events reads "populated 0", which the kernel writes only when no live process is in the cgroup and its
 // descendants (Documentation/admin-guide/cgroup-v2.rst, "populated"); or the scope is gone, as systemd removes a
 // scope with its last process; or every cgroup.procs of the subtree lists only holder, the process that keeps an
-// adopted worker's scope until its end is read (Holder). What cannot be read is not taken for empty.
+// adopted worker's scope until the cleanup proves its stop (Holder). This is the one check of "only the holder is
+// left, over the whole tree" that a stop's proof, the wait after a scope's kill and the cleanup's proof (D3 (b2) of
+// issue #1705) all use. What cannot be read is not taken for empty.
 func ScopeEmpty(dir string, holder int) (bool, error) {
 	events, err := os.ReadFile(filepath.Join(dir, "cgroup.events")) //nolint:gosec // the kernel's file
 	if errors.Is(err, fs.ErrNotExist) {

@@ -20,10 +20,12 @@ import (
 const cleanupEvery = 5 * time.Minute
 
 type Maintenance struct {
-	NodeHome      string
-	Binary        string
-	ShimRoot      string
-	Stopped       func(id string, missingOK bool) bool
+	NodeHome string
+	Binary   string
+	ShimRoot string
+	// Stopped says whether a Dispatch's worker is proven stopped: nil, or a diskguard.ErrInUse, which is a
+	// diskguard.ErrStopUnproven saying why for an ended Dispatch whose stop is not proven (issue #1705).
+	Stopped       func(id string, missingOK bool) error
 	CleanTemp     func(ctx context.Context, id string) error
 	CleanWorktree func(ctx context.Context, path string, hasRepo bool, stopped func() bool) error
 	// TrimCaches frees room on the worktree volume and reports whether it is still below its floor.
@@ -81,7 +83,7 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 				r.Blocked = d.diskBlocked
 				d.diskMu.Unlock()
 			} else {
-				r.Blocked = d.trimCaches(guarded)
+				r.Blocked = d.trimCaches(guarded, &r)
 			}
 		}
 	}
@@ -99,12 +101,12 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 
 // trimCaches trims the caches and keeps whether the volume is still below its floor. A recovery a heartbeat saw while
 // the trim ran clears what it says: a later drop is reported blocked only by a trim that ran after it (issue #1017).
-func (d *Daemon) trimCaches(ctx context.Context) bool {
+func (d *Daemon) trimCaches(ctx context.Context, r *CleanupReport) bool {
 	d.diskMu.Lock()
 	before := d.diskRecoveries
 	d.diskMu.Unlock()
 
-	blocked := d.cfg.Maintenance.TrimCaches(ctx, func(prune func()) { d.whileIdle(ctx, prune) })
+	blocked := d.cfg.Maintenance.TrimCaches(ctx, func(prune func()) { d.whileIdle(ctx, prune, r) })
 
 	d.diskMu.Lock()
 	d.diskBlocked = blocked && d.diskRecoveries == before
@@ -207,9 +209,12 @@ func (d *Daemon) cleanBatch(ctx context.Context, out chan<- nodeproto.Message, a
 		tree.Path = filepath.Join(root, tree.RunID, tree.TaskID)
 
 		stopped := func() bool {
-			return d.worktreeStopped(ctx, tree)
+			return d.worktreeStopped(ctx, tree) == nil
 		}
-		if !stopped() {
+		if err := d.worktreeStopped(ctx, tree); errors.Is(err, diskguard.ErrStopUnproven) {
+			d.stopUnproven(ctx, r, ClassWorktree, id, err)
+			continue
+		} else if err != nil {
 			r.kept(ClassWorktree, id, KeepInUse)
 			continue
 		}
@@ -283,13 +288,15 @@ func awaitCleanup(ctx context.Context, out chan<- nodeproto.Message, acks <-chan
 	}
 }
 
-func (d *Daemon) worktreeStopped(ctx context.Context, tree nodeproto.CleanupWorktree) bool {
+// worktreeStopped says whether every Dispatch of a worktree is proven stopped: nil, or why not, as Maintenance's
+// Stopped says it.
+func (d *Daemon) worktreeStopped(ctx context.Context, tree nodeproto.CleanupWorktree) error {
 	if ctx.Err() != nil {
-		return false
+		return ctx.Err()
 	}
 	held, err := d.db.List(ctx)
 	if err != nil {
-		return false
+		return err
 	}
 	var paths []string
 	for _, h := range held {
@@ -297,22 +304,25 @@ func (d *Daemon) worktreeStopped(ctx context.Context, tree nodeproto.CleanupWork
 			continue
 		}
 		if slices.Contains(tree.Dispatches, h.ID) {
-			return false
+			return diskguard.ErrInUse
 		}
 		if h.Offer.Worktree != "" {
 			paths = append(paths, h.Offer.Worktree)
 		}
 	}
 	if len(paths) > 0 && diskguard.Protect(diskguard.WithProtection(ctx, paths...), tree.Path, "", "") != nil {
-		return false
+		return diskguard.ErrInUse
 	}
 	for _, id := range tree.Dispatches {
-		if !platform.IsID("dsp", id) || !d.cfg.Maintenance.Stopped(id, !slices.Contains(tree.Accepted, id)) {
-			return false
+		if !platform.IsID("dsp", id) {
+			return diskguard.ErrInUse
+		}
+		if err := d.cfg.Maintenance.Stopped(id, !slices.Contains(tree.Accepted, id)); err != nil {
+			return err
 		}
 	}
 
-	return ctx.Err() == nil
+	return ctx.Err()
 }
 
 func (d *Daemon) cleanTemps(ctx context.Context, r *CleanupReport) {
@@ -344,7 +354,9 @@ func worktreeID(path nodeproto.WorktreePath) string {
 	return path.RunID + "/" + path.TaskID
 }
 
-func (d *Daemon) whileIdle(ctx context.Context, prune func()) {
+// whileIdle runs the pnpm store's prune only while no worker runs: no Dispatch is live and every one's worker is
+// proven stopped. One whose stop is not proven goes in the report r, with why (issue #1705).
+func (d *Daemon) whileIdle(ctx context.Context, prune func(), r *CleanupReport) {
 	if !d.diskWorkers.TryLock() {
 		return
 	}
@@ -363,7 +375,13 @@ func (d *Daemon) whileIdle(ctx context.Context, prune func()) {
 		return
 	}
 	for _, entry := range entries {
-		if platform.IsID("dsp", entry.Name()) && !d.cfg.Maintenance.Stopped(entry.Name(), false) {
+		if !platform.IsID("dsp", entry.Name()) {
+			continue
+		}
+		if err := d.cfg.Maintenance.Stopped(entry.Name(), false); err != nil {
+			if errors.Is(err, diskguard.ErrStopUnproven) {
+				d.stopUnproven(ctx, r, ClassPnpmStore, entry.Name(), err)
+			}
 			return
 		}
 	}

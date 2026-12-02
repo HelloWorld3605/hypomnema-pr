@@ -13,7 +13,12 @@ func identityStart(pid int, _ string) (int64, error) { return wallStart(pid) }
 
 func identifyShim(pid int, dir string) (processIdentity, error) {
 	started, err := wallStart(pid)
-	return processIdentity{PID: pid, Started: started, Dir: dir}, err
+	if err != nil {
+		return processIdentity{}, err
+	}
+	// The boot is recorded for the stop's proof alone (issue #1705, review round 1 of PR #1735): BootID stays empty,
+	// so a recorded kill and the hello behave as before.
+	return processIdentity{PID: pid, Started: started, Dir: dir, ProofBoot: bootOrEmpty(proofBoot)}, nil
 }
 
 func recordWorker(*os.Root, int) error { return nil }

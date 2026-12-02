@@ -266,7 +266,7 @@ func (e *ended) follow(t *testing.T, adopted bool) {
 
 // Scenario (issue #1705, D2a and the new checks of the design's last diff): a worker's end is confirmed while a
 // process of its is left in the Dispatch's verified scope: the scope named for it, or, for a worker an earlier
-// daemon started, the scope its holder is in, read before the end stops the holder. The end is reported without
+// daemon started, the scope its holder is in, which the end leaves to the cleanup. The end is reported without
 // waiting for the cleanup (the owner's I1, t3code agentScope.ts:371-388); then the scope is killed, the holder with
 // it, and the kill keeps its proof. A later cleanup, with no holder left, takes the stop as proven from that record
 // and the gone shim, group and session, and removes the Dispatch's temp directory; a dry run before it removes and
@@ -299,10 +299,6 @@ func TestAnEndKillsWhatIsLeftInTheVerifiedScope(t *testing.T) {
 			boot, err := shim.BootID()
 			require.NoError(t, err)
 			assert.Equal(t, boot, record["boot_id"])
-			if adopted {
-				assert.NoFileExists(t, filepath.Join(e.dir, "scope-holder.json"), "the holder is stopped")
-				assert.False(t, lives(scopes.holder))
-			}
 
 			dry := diskguard.WithDryRun(t.Context())
 			require.NoError(t, e.sup.CleanTemp(dry, "dsp_1"))
@@ -311,6 +307,12 @@ func TestAnEndKillsWhatIsLeftInTheVerifiedScope(t *testing.T) {
 			assert.True(t, e.sup.Stopped("dsp_1", false), "worktree removal and the pnpm prune are not blocked")
 			require.NoError(t, e.sup.CleanTemp(t.Context(), "dsp_1"))
 			assert.NoDirExists(t, filepath.Join(e.dir, "tmp"))
+			if adopted {
+				// The fake kill spares the holder, which a real cgroup.kill takes: the cleanup stops what is left of it
+				// (issue #1705, I4).
+				assert.NoFileExists(t, filepath.Join(e.dir, "scope-holder.json"), "the holder is stopped")
+				assert.Eventually(t, func() bool { return !lives(scopes.holder) }, 5*time.Second, 10*time.Millisecond)
+			}
 		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 )
 
@@ -22,6 +23,9 @@ const (
 	proofScopeEmptied = "scope-emptied"
 	// proofScopeKilled is written before the kill and proves nothing: the scope was killed and not yet seen empty.
 	proofScopeKilled = "scope-killed"
+	// proofHolderOnly is the proof of a cleanup that found only an adopted worker's verified holder left over its
+	// scope's whole subtree (D3 (b2) of issue #1705), kept before it stops the holder, which takes the scope away.
+	proofHolderOnly = "holder-only"
 )
 
 // stopRecord is what the run directory's stop record says: the proof's kind, and the boot it was seen in.
@@ -30,20 +34,64 @@ type stopRecord struct {
 	BootID string `json:"boot_id"`
 }
 
-// writeStopRecord keeps what a kill of the Dispatch's scope proved in its run directory, through a temporary file of
-// its own and a rename, so a reader sees the whole record or none.
-func writeStopRecord(dir, proof string) error {
-	boot, err := shim.BootID()
-	if err != nil || boot == "" {
-		return errors.Join(errors.New("the boot id cannot be read"), err)
+// adoptedFile marks a run directory whose worker an earlier daemon started and this node adopted (Supervisor.Adopt).
+// It outlives the holder, which a release stops and forgets, so a later cleanup still proves the stop of an adopted
+// worker only through its holder's scope or a stop record, never through the scope its shim recorded at launch (the
+// design of issue #1705, Diff 1 of its extra round; review round 1 of PR #1735).
+const adoptedFile = "adopted"
+
+// launchedFile marks a run directory whose worker this node's Start launched and no daemon has adopted since: only
+// such a Dispatch may prove its stop through the scope its shim recorded at launch (D3 (b1)). Start writes it before
+// the shim runs; an adoption removes it before it follows the worker, which needs no free space, unlike writing
+// adoptedFile. A run directory without it, or whose marker cannot be read, is not provably a fresh start and proves
+// its stop only by another boot, a never-written pid or a stop record (review round 2 of PR #1735).
+const launchedFile = "launched"
+
+// markLaunched writes the fresh start's marker in dir, synced, before the shim runs.
+func markLaunched(dir string) error {
+	return writeSynced(dir, launchedFile, nil)
+}
+
+// forgetLaunch removes the fresh start's marker from dir, and syncs dir so the removal outlives a crash.
+func forgetLaunch(dir string) error {
+	if err := os.Remove(filepath.Join(dir, launchedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 
-	raw, err := json.Marshal(stopRecord{Proof: proof, BootID: boot})
+	handle, err := os.Open(dir) //nolint:gosec // the runner's own directory
 	if err != nil {
 		return err
 	}
 
-	temp, err := os.CreateTemp(dir, "."+stopRecordFile+".*")
+	err = handle.Sync()
+	if closeErr := handle.Close(); err == nil {
+		err = closeErr
+	}
+
+	return err
+}
+
+// freshLaunch says dir holds the fresh start's marker, a regular file: its worker was launched here and not adopted.
+func freshLaunch(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, launchedFile))
+	return err == nil && info.Mode().IsRegular() && !wasAdopted(dir)
+}
+
+// markAdopted writes the adoption's marker in dir, synced, through a temporary file of its own and a rename.
+func markAdopted(dir string) error {
+	return writeSynced(dir, adoptedFile, nil)
+}
+
+// wasAdopted says the run directory dir has the adoption's marker; one that cannot be read is taken for adopted.
+func wasAdopted(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, adoptedFile))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// writeSynced writes raw as dir's file name through a temporary file of its own, synced, and a rename, so a reader
+// sees the whole file or none.
+func writeSynced(dir, name string, raw []byte) error {
+	temp, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return err
 	}
@@ -60,14 +108,31 @@ func writeStopRecord(dir, proof string) error {
 		return err
 	}
 
-	return os.Rename(temp.Name(), filepath.Join(dir, stopRecordFile))
+	return os.Rename(temp.Name(), filepath.Join(dir, name))
+}
+
+// writeStopRecord keeps what a kill of the Dispatch's scope proved in its run directory, through a temporary file of
+// its own and a rename, so a reader sees the whole record or none.
+func writeStopRecord(dir, proof string) error {
+	boot, err := shim.ProofBootID()
+	if err != nil || boot == "" {
+		return errors.Join(errors.New("the boot id cannot be read"), err)
+	}
+
+	raw, err := json.Marshal(stopRecord{Proof: proof, BootID: boot})
+	if err != nil {
+		return err
+	}
+
+	return writeSynced(dir, stopRecordFile, raw)
 }
 
 // stopProof says, reading only, whether the run directory dir's stop record proves its worker gone: recorded says
 // there is a record, and why, when it does not prove it, what keeps it. A record of another boot proves it, as the
-// reboot ended every process; one of this boot needs the shim, its group and its session gone too. It never writes
-// and never signals, so a dry run may call it.
-func stopProof(dir string) (proven, recorded bool, why string) {
+// reboot ended every process; one of this boot needs the node to run its workers in scopes (on: the owner's strict
+// rule of 2026-12-02), and the shim, its group and its session gone too. It never writes and never signals, so a dry
+// run may call it.
+func stopProof(dir string, on bool) (proven, recorded bool, why string) {
 	raw, err := os.ReadFile(filepath.Join(dir, stopRecordFile)) //nolint:gosec // the runner's own directory
 	if errors.Is(err, os.ErrNotExist) {
 		return false, false, ""
@@ -77,20 +142,25 @@ func stopProof(dir string) (proven, recorded bool, why string) {
 	if err == nil {
 		err = json.Unmarshal(raw, &record)
 	}
-	if err == nil && ((record.Proof != proofScopeEmptied && record.Proof != proofScopeKilled) || record.BootID == "") {
+	known := record.Proof == proofScopeEmptied || record.Proof == proofScopeKilled || record.Proof == proofHolderOnly
+	if err == nil && (!known || record.BootID == "") {
 		err = fmt.Errorf("unknown proof %q", record.Proof)
 	}
 	if err != nil {
-		return false, true, "the stop record cannot be read: " + err.Error()
+		return false, true, "the stop record cannot be read: " + diskguard.FailureReason(err)
 	}
 
-	boot, err := shim.BootID()
+	boot, err := shim.ProofBootID()
 	if err != nil || boot == "" {
 		return false, true, "the boot id cannot be read"
 	}
 
 	if record.BootID != boot {
 		return true, true, ""
+	}
+
+	if !on {
+		return false, true, shim.StrictReason
 	}
 
 	if record.Proof == proofScopeKilled {

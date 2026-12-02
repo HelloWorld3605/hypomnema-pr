@@ -39,7 +39,7 @@ func StartHolder(string) (Holder, error) { return Holder{}, errors.New("cgroups 
 // HeldScope is never asked off Linux.
 func HeldScope(string) string { return "" }
 
-// StopHolder is never asked off Linux.
+// StopHolder has no holder to stop off Linux.
 func StopHolder(string) {}
 
 // OwnCgroup is never asked off Linux.
