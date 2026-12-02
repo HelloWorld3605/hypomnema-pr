@@ -3,7 +3,6 @@
 package runner
 
 import (
-	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -92,6 +91,7 @@ func TestALiveTaggedProcessKeepsTheTemp(t *testing.T) {
 
 	id := platform.NewID("dsp")
 	c := newProofCaseFor(t, id, false)
+	c.identity(t, "Cgroup", c.scope)
 	c.sup.Tagged = TaggedProcesses
 	tagged := sleeper(t, id)
 
@@ -116,6 +116,7 @@ func TestAMissingTagProvesNothing(t *testing.T) {
 
 	id := platform.NewID("dsp")
 	c := newProofCaseFor(t, id, true)
+	c.identity(t, "Cgroup", c.scope)
 	c.sup.Tagged = TaggedProcesses
 
 	err := c.sup.CleanTemp(t.Context(), id)
@@ -296,13 +297,17 @@ func TestTheOwnersCommandWithoutYesKillsNothing(t *testing.T) {
 
 // Scenario (issue #1705, the owner's command): with --yes it reads the scope's kills for memory first, kills the
 // named Dispatch's verified scope and no other, waits for it to be empty and keeps the proof in the stop record, as
-// every kill of a scope does (emptyScope); the tagged process outside the scope is not killed.
+// every kill of a scope does (emptyScope); the tagged process outside the scope is not killed, and a process the daemon
+// ran outside every scope is neither listed nor killed.
 func TestTheOwnersCommandKillsOnlyTheNamedScope(t *testing.T) {
 	t.Parallel()
 
 	c := newKillCase(t)
+	// A process the daemon started, as nodeexec's background command or the emulator: no tag, in no Dispatch's scope.
+	background := sleeper(t, "")
 	done, err := c.sup.KillScope(t.Context(), c.id, notLive, true)
 	require.NoError(t, err)
+	assert.NotContains(t, append(pidsOf(done.Processes), pidsOf(done.Tagged)...), background)
 
 	assert.True(t, done.Killed)
 	assert.Equal(t, int64(2), done.OOMKills)
@@ -318,7 +323,7 @@ func TestTheOwnersCommandKillsOnlyTheNamedScope(t *testing.T) {
 // Scenario (issue #1705, the owner's command): on a machine whose user manager delegates memory, a real scope of the
 // test's own, named for a Dispatch made for the test, holds a process; the command kills it and the stop record says
 // the scope was emptied. It runs only when HYPOMNEMA_TEST_SYSTEMD_SCOPE is set: it starts a transient unit of the
-// user's systemd.
+// user's systemd. A process outside the scope, as a background command the daemon ran, survives it.
 func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 	if os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") == "" {
 		t.Skip("set HYPOMNEMA_TEST_SYSTEMD_SCOPE=1 to start a real systemd scope")
@@ -333,6 +338,8 @@ func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 	id := platform.NewID("dsp")
 	dir := runDir(t, sup, id, false)
 
+	// A process the daemon started, as nodeexec's background command or the emulator: no tag, in no Dispatch's scope.
+	background := sleeper(t, "")
 	argv := append(limit.Scope(id, 0), "sleep", "60")
 	left := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
 	require.NoError(t, left.Start())
@@ -355,9 +362,10 @@ func TestTheOwnersCommandKillsARealScope(t *testing.T) {
 	select {
 	case err := <-exited:
 		var exit *exec.ExitError
-		require.True(t, errors.As(err, &exit), "the scope's process was killed: %v", err)
+		require.ErrorAs(t, err, &exit, "the scope's process was killed")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the scope's process was not killed")
 	}
 	assert.Equal(t, proofScopeEmptied, proofIn(dir))
+	assert.True(t, lives(background), "only the scope's processes are killed")
 }

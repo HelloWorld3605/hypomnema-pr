@@ -140,6 +140,10 @@ type Supervisor struct {
 	// Memory runs each worker, with its shim, in a systemd scope of its own inside the node's workers' slice,
 	// under the memory ceiling the control plane sends (issue #1313); off: in the daemon's own cgroup, as before.
 	Memory memlimit.Limit
+	// Tagged lists the live processes that carry the tag of each of ids (TaggedProcesses), which keep a Dispatch's
+	// temp directory and are counted with what it left (issue #1705, D4 and D5); nil: none is looked for, as a test
+	// whose workers share made-up ids with another test's needs.
+	Tagged func(ids map[string]bool) map[string][]int
 	Logger *slog.Logger
 
 	mu   sync.Mutex
@@ -473,7 +477,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 
 	spec.Dir = o.Worktree
-	spec.Env = tempEnv(spec.Env, temp)
+	spec.Env = tagEnv(tempEnv(spec.Env, temp), d.ID)
 	spec.MemoryScope = s.Memory.On()
 	if s.Isolation.On() {
 		spec.Argv, spec.Bwrap = s.Isolation.Wrap(spec.Argv, temp), true
@@ -843,26 +847,35 @@ func (s *Supervisor) killScope(ctx context.Context, w *Worker) string {
 // workers' slice (memlimit.OwnScope); never a path a file recorded (N4 of the joint design for issues #1546 and
 // #1548).
 func (s *Supervisor) verifiedScope(ctx context.Context, w *Worker) (string, error) {
+	dir, _, err := s.verifiedScopeOf(ctx, w.id, w.dir, w.adopted)
+
+	return dir, err
+}
+
+// verifiedScopeOf is verifiedScope for the Dispatch id whose run directory is runDir, adopted or not, with the pid
+// of the holder in it, 0 for none.
+func (s *Supervisor) verifiedScopeOf(ctx context.Context, id, runDir string, adopted bool) (string, int, error) {
 	ops := s.scopeOps()
 
 	var dir string
+	var holder int
 	var err error
-	if w.adopted {
-		dir, _ = ops.held(w.dir)
+	if adopted {
+		dir, holder = ops.held(runDir)
 	} else {
-		dir, err = ops.named(ctx, w.id)
+		dir, err = ops.named(ctx, id)
 	}
 
 	switch {
 	case err != nil:
-		return "", err
+		return "", 0, err
 	case dir == "":
-		return "", errors.New("no holder keeps the scope of the Dispatch")
-	case !memlimit.OwnScope(dir, w.id):
-		return "", fmt.Errorf("%s is not the Dispatch's own scope", dir)
+		return "", 0, errors.New("no holder keeps the scope of the Dispatch")
+	case !memlimit.OwnScope(dir, id):
+		return "", 0, fmt.Errorf("%s is not the Dispatch's own scope", dir)
 	}
 
-	return dir, nil
+	return dir, holder, nil
 }
 
 // scopeEmptyWait bounds the wait, after a scope's kill, for the scope to be empty: as long as a stop waits for its

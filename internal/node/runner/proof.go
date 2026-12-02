@@ -133,19 +133,11 @@ func writeStopRecord(dir, proof string) error {
 // rule of 2026-12-02), and the shim, its group and its session gone too. It never writes and never signals, so a dry
 // run may call it.
 func stopProof(dir string, on bool) (proven, recorded bool, why string) {
-	raw, err := os.ReadFile(filepath.Join(dir, stopRecordFile)) //nolint:gosec // the runner's own directory
+	record, err := readStopRecord(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, false, ""
 	}
 
-	var record stopRecord
-	if err == nil {
-		err = json.Unmarshal(raw, &record)
-	}
-	known := record.Proof == proofScopeEmptied || record.Proof == proofScopeKilled || record.Proof == proofHolderOnly
-	if err == nil && (!known || record.BootID == "") {
-		err = fmt.Errorf("unknown proof %q", record.Proof)
-	}
 	if err != nil {
 		return false, true, "the stop record cannot be read: " + diskguard.FailureReason(err)
 	}
@@ -173,4 +165,25 @@ func stopProof(dir string, on bool) (proven, recorded bool, why string) {
 	}
 
 	return true, true, ""
+}
+
+// readStopRecord is the run directory dir's stop record, one of a known proof and a boot; an error wrapping
+// os.ErrNotExist when there is none.
+func readStopRecord(dir string) (stopRecord, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, stopRecordFile)) //nolint:gosec // the runner's own directory
+	if err != nil {
+		return stopRecord{}, err
+	}
+
+	var record stopRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		return stopRecord{}, err
+	}
+
+	known := record.Proof == proofScopeEmptied || record.Proof == proofScopeKilled || record.Proof == proofHolderOnly
+	if !known || record.BootID == "" {
+		return stopRecord{}, fmt.Errorf("unknown proof %q", record.Proof)
+	}
+
+	return record, nil
 }

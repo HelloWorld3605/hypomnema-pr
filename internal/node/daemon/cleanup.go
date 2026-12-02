@@ -36,6 +36,9 @@ type Maintenance struct {
 	// ProcessesUsing says which of the directories a process uses, and whether that could be known, in one scan;
 	// ProcessesUsingAny when nil.
 	ProcessesUsing func(dirs []string) (inUse map[string]bool, known bool)
+	// Leftovers counts what Dispatches that are not live left running, for a dry run only; live says the node holds a
+	// Dispatch that has not ended (issue #1705, D5). Nil: nothing is counted.
+	Leftovers func(ctx context.Context, live func(id string) bool) Leftovers
 }
 
 func (d *Daemon) maintain(ctx context.Context, out chan<- nodeproto.Message, acks <-chan nodeproto.CleanupAck) {
@@ -93,10 +96,44 @@ func (d *Daemon) cleanupPass(ctx context.Context, out chan<- nodeproto.Message, 
 		r.notLookedAt(ClassConversationTemp, "no protections from the control plane")
 		r.notLookedAt(ClassGoCache, "no protections from the control plane")
 	}
+	if r.DryRun {
+		d.countLeftovers(ctx, &r)
+	}
 	if (r.Blocked || r.DryRun) && d.cfg.Maintenance.CacheAges != nil && ctx.Err() == nil {
 		r.GoCache = d.cfg.Maintenance.CacheAges(ctx)
 	}
 	return r
+}
+
+// countLeftovers counts, for a dry run, what the Dispatches the node does not hold live left running (issue #1705, D5).
+// It needs no control plane: a Dispatch is live while the node's state holds it and it has not ended.
+func (d *Daemon) countLeftovers(ctx context.Context, r *CleanupReport) {
+	if d.cfg.Maintenance.Leftovers == nil || ctx.Err() != nil {
+		return
+	}
+	held, err := d.db.List(ctx)
+	if err != nil {
+		r.notLookedAt(ClassLeftovers, "the node's state could not be read")
+		return
+	}
+	live := map[string]bool{}
+	for _, h := range held {
+		if h.State != statedb.StateEnded {
+			live[h.ID] = true
+		}
+	}
+	count := d.cfg.Maintenance.Leftovers(ctx, func(id string) bool { return live[id] })
+	r.Leftovers = &count
+}
+
+// Live says the node holds the Dispatch and it has not ended; one whose state cannot be read is taken for live, so
+// the owner's command kills nothing of it (issue #1705).
+func (d *Daemon) Live(ctx context.Context, id string) bool {
+	held, err := d.db.Get(ctx, id)
+	if errors.Is(err, statedb.ErrNotFound) {
+		return false
+	}
+	return err != nil || held.State != statedb.StateEnded
 }
 
 // trimCaches trims the caches and keeps whether the volume is still below its floor. A recovery a heartbeat saw while

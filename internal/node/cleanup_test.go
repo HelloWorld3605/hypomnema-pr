@@ -111,7 +111,7 @@ func TestADryRunPrintsTheLeftovers(t *testing.T) {
 
 	text := out.String()
 	assert.Contains(t, text, "Leftovers of Dispatches that are not live (counted only; nothing was stopped):")
-	assert.Regexp(t, `dsp_1\s+hypomnema-worker-dsp_1\.scope`, text)
+	assert.Contains(t, text, "  dsp_1 (hypomnema-worker-dsp_1.scope):")
 	assert.Regexp(t, `4242\s+2026-12-02T08:00:00Z\s+300\.0 MiB\s+scope\s+gradle`, text)
 	assert.Regexp(t, `4250\s+-\s+2\.0 MiB\s+tag\s+node`, text)
 	assert.Contains(t, text, "Not counted: untagged processes outside a verified scope")
