@@ -7782,6 +7782,14 @@ Node (`internal/node`):
     record. A dry run writes and stops nothing, and says it would remove the directory. Release still stops the
     holder at once. A Dispatch kept so is in the cleanup's record as `stop-unproven: <why>`, for its temp directory,
     its worktree or the pnpm store's prune, and logged (`node.cleanup_kept`).
+    Each worker's environment carries its Dispatch's tag, `HYPOMNEMA_DISPATCH_ID=<dispatch id>`, set in the worker's
+    spec only, once, in place of any the node's or a git host's environment had (issue #1705, D4; GitHub's runner
+    `JobExtension.cs:589-593`, Gitea act_runner `host_environment.go:269-274`, omp `session-processes.ts:4-15`). The
+    shim, the holder, the daemon's background commands (`nodeexec`), its terminals and the emulator do not carry it.
+    The tag works one way only: whatever else proves a stop, a live process whose `/proc/<pid>/environ` carries the
+    Dispatch's tag keeps its temp directory, its worktree and the pnpm prune (`a live process carries the
+    Dispatch's tag`, I3), and it is counted below; a process without it proves nothing, as `env -i`, a clean exec or a
+    worker an older node started drops or never had it. Nothing is killed by the tag. Off Linux no tag is read.
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in
@@ -8148,6 +8156,52 @@ Node (`internal/node`):
   that runs every check, the control plane's included, removes nothing and changes no mode, trims no cache, and gives
   its record with the caches by age and whether the last real trim left the volume below its floor (issue #1517) (Hermes' `worktree prune --dry-run`, t3code's manual run); it needs the
   node to be connected. The record is not shown on the Machines page.
+- The dry run also counts what Dispatches that are not live left running (issue #1705, D5), and stops nothing: only
+  Dispatches whose run directory is under this node's home (so another node's on the same machine and a test's are
+  left out) that the node does not follow and whose state is missing or ended. For each, the processes of its
+  verified scope and every cgroup under it (`cgroup.procs`, each pid once; an adopted worker's holder left out), then
+  the live processes outside it that carry its tag. Each is listed with its pid, its command, its start (omp
+  `session-processes.ts:36-42`) and its RSS (Nomad `procstats/getstats.go:86-99`). The command is the process's
+  name, as GitHub's runner lists what it finds by its tag (`JobExtension.cs:926`), and only the kernel's:
+  `/proc/<pid>/comm`, at most 15 bytes. It is never read from the process's arguments, which may hold a token, nor
+  completed from them as gopsutil's `Name` does for a 15-byte name; off Linux it is empty. A Dispatch whose end the
+  node is still following up, killing what is left in its scope by itself (D2a above), is not counted: the record
+  names it with "the node is emptying its scope after its end", and the owner's command below refuses it. It says
+  what cannot be counted: untagged processes outside a verified scope, such as those of a worker an older node
+  started or of an adopted worker whose holder is gone, and, on a node without scopes, every scope.
+- Counted leftovers are stopped only by the owner, by hand, one Dispatch at a time (the owner's decision of
+  2026-12-02): `hypomnema-node cleanup kill-scope [--yes] [--home DIR] <dispatch>` asks the running node over the same
+  socket (it needs no control plane). The command refuses an id that is not a Dispatch's before it asks the node,
+  so no id can carry a word the node would read as `--yes`. The node refuses a Dispatch it follows or whose state is
+  not ended (or cannot be read), one whose scope it is still emptying after its end, an id that is not a
+  Dispatch's, one with no run directory under its home, a node without scopes, and a Dispatch with no verified scope:
+  the one its unit's name finds (`systemctl --user show`) that passes `memlimit.OwnScope`, or an adopted worker's
+  holder's. Without `--yes` it lists what it would kill and kills nothing.
+  With it, it reads the scope's kills for memory, then kills the scope with the one kill every stop uses (the stop
+  record, `cgroup.kill`, the wait for `populated 0`, `scope-emptied`), and prints what it killed, the proof and whether
+  the cleanup now takes the stop as proven. Tagged processes outside the scope are listed, never killed. Nothing in
+  the daemon calls it: no pass, Release, hello or start kills a counted leftover. Its output, made from fakes:
+
+  ```text
+  $ hypomnema-node cleanup kill-scope dsp_aaaaaaaaaaaaaaaaaaaaaaaaaa
+  Would kill the scope hypomnema-worker-dsp_aaaaaaaaaaaaaaaaaaaaaaaaaa.scope of dsp_aaaaaaaaaaaaaaaaaaaaaaaaaa: 1 process.
+    PID    STARTED               RSS        FOUND BY  COMMAND
+    48211  2026-12-02T08:14:03Z  412.0 MiB  scope     java
+  Outside the scope with the Dispatch's tag, not killed:
+    PID    STARTED               RSS       FOUND BY  COMMAND
+    48390  2026-12-02T08:20:41Z  61.0 MiB  tag       node
+  Nothing was killed. Run it again with --yes to kill this scope.
+  $ hypomnema-node cleanup kill-scope --yes dsp_aaaaaaaaaaaaaaaaaaaaaaaaaa
+  Read the scope's kills for memory first: 0.
+  Killed the scope hypomnema-worker-dsp_aaaaaaaaaaaaaaaaaaaaaaaaaa.scope of dsp_aaaaaaaaaaaaaaaaaaaaaaaaaa: 1 process.
+    PID    STARTED               RSS        FOUND BY  COMMAND
+    48211  2026-12-02T08:14:03Z  412.0 MiB  scope     java
+  Outside the scope with the Dispatch's tag, not killed:
+    PID    STARTED               RSS       FOUND BY  COMMAND
+    48390  2026-12-02T08:20:41Z  61.0 MiB  tag       node
+  Proof: scope-emptied.
+  Cleanup: still kept: a live process carries the Dispatch's tag (HYPOMNEMA_DISPATCH_ID): pid 48390.
+  ```
 
 ### Workers' memory ceiling (issue #1313)
 

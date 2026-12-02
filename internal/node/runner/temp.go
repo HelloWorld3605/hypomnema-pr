@@ -62,7 +62,25 @@ func stopErr(ok bool, why string, _ bool) error {
 // holder over its whole subtree (b2). A stop record a kill of the verified scope kept stands for the scope part of
 // (b), the rest still checked (stopProof). On a node without scopes nothing but another boot proves it (the owner's
 // strict rule of 2026-12-02).
+//
+// Whatever proves the stop, a live process that carries the Dispatch's tag keeps it (issue #1705, D4 and I3); a
+// process without the tag proves nothing.
 func (s *Supervisor) stopped(id string, missingOK, withoutLaunching bool) (ok bool, why string, held bool) {
+	ok, why, held = s.proven(id, missingOK, withoutLaunching)
+	if !ok {
+		return false, why, false
+	}
+
+	if pids := s.tagged(id)[id]; len(pids) > 0 {
+		return false, fmt.Sprintf("a live process carries the Dispatch's tag (%s): pid %d", DispatchTag, pids[0]),
+			false
+	}
+
+	return true, why, held
+}
+
+// proven is stopped without the look for the Dispatch's tag.
+func (s *Supervisor) proven(id string, missingOK, withoutLaunching bool) (ok bool, why string, held bool) {
 	if s.get(id) != nil {
 		return false, "", false
 	}

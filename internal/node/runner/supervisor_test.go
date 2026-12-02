@@ -120,6 +120,9 @@ func fakeCLI(mode string) int {
 			if mode == "commit" {
 				commitInWorktree()
 			}
+			if mode == "tag" && !writeScratch(".", "tag.txt", tagsOf(os.Environ())) {
+				return 6
+			}
 			say(line{Type: "started", Session: "ses_fake"})
 
 			if mode == "linger" && !linger() {
@@ -192,6 +195,18 @@ func commitInWorktree() {
 	}
 }
 
+// tagsOf is every HYPOMNEMA_DISPATCH_ID of an environment, a line each.
+func tagsOf(env []string) string {
+	var tags []string
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "HYPOMNEMA_DISPATCH_ID=") {
+			tags = append(tags, kv)
+		}
+	}
+
+	return strings.Join(tags, "\n")
+}
+
 func writeIsolatedScratch() bool {
 	temp, err := os.Stat(os.Getenv("TMPDIR")) //nolint:gosec // the supervisor sets this to the fixture's scratch
 	if err != nil {
@@ -250,6 +265,8 @@ func ask(say func(line)) int {
 type fake struct {
 	exe  string
 	mode string
+	// env is put in the worker's environment after the node's, as a git host's is.
+	env []string
 	// turns are the turns made, the adopted one included.
 	mu    sync.Mutex
 	turns []*fakeTurn
@@ -262,7 +279,7 @@ func (f *fake) Prepare(context.Context, statedb.Dispatch) (Launch, error) {
 		Write: func(dir string, hostEnv []string) (shim.Spec, error) {
 			env := append(os.Environ(), "FAKE_CLI="+f.mode, "FAKE_BRIDGE="+bridge.Dir(dir))
 
-			return shim.Spec{Argv: []string{f.exe}, Env: append(env, hostEnv...)}, nil
+			return shim.Spec{Argv: []string{f.exe}, Env: append(append(env, f.env...), hostEnv...)}, nil
 		},
 		First: [][]byte{[]byte(`{"type":"go"}`)},
 		Turn:  f.turn(),
@@ -869,6 +886,24 @@ func checkAdoptedWorkerCanBeStopped(t *testing.T, fixture *rig) {
 		assert.DirExists(t, temp)
 		assert.FileExists(t, filepath.Join(again.sup.dir("dsp_1"), shim.JournalFile))
 	}
+}
+
+// Scenario: issue #1705, D4. A worker's environment carries its Dispatch's tag, HYPOMNEMA_DISPATCH_ID, once and with
+// its own id, whatever the node's or a git host's environment said of it, as GitHub's runner sets its tracking id in
+// each step's environment (JobExtension.cs:589-593).
+func TestAWorkerCarriesItsDispatchsTag(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, "tag")
+	g.rt.env = []string{"HYPOMNEMA_DISPATCH_ID=dsp_another"}
+	report := newReporter()
+	g.start(report)
+	t.Cleanup(func() { _ = shim.KillRecorded(g.sup.dir("dsp_1")) })
+
+	raw, err := os.ReadFile(filepath.Join(g.worktree, "tag.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "HYPOMNEMA_DISPATCH_ID=dsp_1", string(raw))
+	g.sup.Stop("dsp_1")
+	report.wait(t)
 }
 
 func TestWorkerWithoutTempIsolationUsesGoTemp(t *testing.T) {

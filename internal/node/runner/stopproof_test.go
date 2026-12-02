@@ -46,10 +46,17 @@ type proofCase struct {
 func newProofCase(t *testing.T, left bool) *proofCase {
 	t.Helper()
 
-	scope := fakeScope(t, "dsp_1", false)
+	return newProofCaseFor(t, "dsp_1", left)
+}
+
+// newProofCaseFor is newProofCase for the Dispatch id.
+func newProofCaseFor(t *testing.T, id string, left bool) *proofCase {
+	t.Helper()
+
+	scope := fakeScope(t, id, false)
 	scopes := &fakeScopes{dir: scope, heldVerified: true}
 	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes})
-	dir := sup.dir("dsp_1")
+	dir := sup.dir(id)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
 	_, process := deadShim(t, dir, "group")
 	if !left {

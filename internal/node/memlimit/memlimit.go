@@ -159,6 +159,53 @@ func ScopeEmpty(dir string, holder int) (bool, error) {
 	return err == nil && !others, err
 }
 
+// ScopeProcs lists every process of a scope's cgroup and every cgroup under it, from each one's cgroup.procs, each
+// pid once: what a kill of the scope (cgroup.kill) would kill (Documentation/admin-guide/cgroup-v2.rst, "cgroup.kill":
+// the cgroup and all its descendants). A scope that is gone holds none; what cannot be read is an error.
+func ScopeProcs(dir string) ([]int, error) {
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	seen := map[int]bool{}
+
+	var pids []int
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+
+		procs, err := os.ReadFile(filepath.Join(path, "cgroup.procs")) //nolint:gosec // the kernel's file
+		if err != nil {
+			return err
+		}
+
+		for _, field := range strings.Fields(string(procs)) {
+			pid, err := strconv.Atoi(field)
+			if err != nil || pid <= 0 {
+				return fmt.Errorf("cgroup.procs lists %q", field)
+			}
+
+			if !seen[pid] {
+				seen[pid] = true
+				pids = append(pids, pid)
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		// systemd removes a scope with its last process, which may be while it is read.
+		if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	return pids, nil
+}
+
 // Scope is the command that runs the argv after it in the Dispatch's scope inside WorkerSlice: systemd-run moves
 // itself into the new scope and then executes the argv, which keeps its pid. memoryMax, when more than 0, is the
 // worker's own MemoryMax, from its profile's limits.memory. Nil when the limit is off.

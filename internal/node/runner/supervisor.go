@@ -140,10 +140,18 @@ type Supervisor struct {
 	// Memory runs each worker, with its shim, in a systemd scope of its own inside the node's workers' slice,
 	// under the memory ceiling the control plane sends (issue #1313); off: in the daemon's own cgroup, as before.
 	Memory memlimit.Limit
+	// Tagged lists the live processes that carry the tag of each of ids (TaggedProcesses), which keep a Dispatch's
+	// temp directory and are counted with what it left (issue #1705, D4 and D5); nil: none is looked for, as a test
+	// whose workers share made-up ids with another test's needs.
+	Tagged func(ids map[string]bool) map[string][]int
 	Logger *slog.Logger
 
 	mu   sync.Mutex
 	jobs map[string]*Worker
+	// emptying are the Dispatches whose end was confirmed and whose scope the node may still kill by itself
+	// (emptyAfterEnd): the count of leftovers leaves them out and the owner's command refuses them, so the owner is
+	// never shown, to stop by hand, what the node is about to stop (review round 1 of PR #1743).
+	emptying map[string]bool
 
 	// scopes finds and kills a Dispatch's scope for a stop; nil: the host's, through Memory.
 	scopes scopeOps
@@ -381,6 +389,32 @@ func (s *Supervisor) drop(id string) *Worker {
 	return w
 }
 
+// setEmptying says whether the node may still kill the scope of the Dispatch id by itself after its end.
+func (s *Supervisor) setEmptying(id string, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !on {
+		delete(s.emptying, id)
+
+		return
+	}
+
+	if s.emptying == nil {
+		s.emptying = map[string]bool{}
+	}
+
+	s.emptying[id] = true
+}
+
+// isEmptying says the node may still kill the scope of the Dispatch id by itself after its end (setEmptying).
+func (s *Supervisor) isEmptying(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.emptying[id]
+}
+
 // forget drops w, unless its Dispatch was started again since.
 func (s *Supervisor) forget(w *Worker) {
 	s.mu.Lock()
@@ -473,7 +507,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 
 	spec.Dir = o.Worktree
-	spec.Env = tempEnv(spec.Env, temp)
+	spec.Env = tagEnv(tempEnv(spec.Env, temp), d.ID)
 	spec.MemoryScope = s.Memory.On()
 	if s.Isolation.On() {
 		spec.Argv, spec.Bwrap = s.Isolation.Wrap(spec.Argv, temp), true
@@ -843,26 +877,35 @@ func (s *Supervisor) killScope(ctx context.Context, w *Worker) string {
 // workers' slice (memlimit.OwnScope); never a path a file recorded (N4 of the joint design for issues #1546 and
 // #1548).
 func (s *Supervisor) verifiedScope(ctx context.Context, w *Worker) (string, error) {
+	dir, _, err := s.verifiedScopeOf(ctx, w.id, w.dir, w.adopted)
+
+	return dir, err
+}
+
+// verifiedScopeOf is verifiedScope for the Dispatch id whose run directory is runDir, adopted or not, with the pid
+// of the holder in it, 0 for none.
+func (s *Supervisor) verifiedScopeOf(ctx context.Context, id, runDir string, adopted bool) (string, int, error) {
 	ops := s.scopeOps()
 
 	var dir string
+	var holder int
 	var err error
-	if w.adopted {
-		dir, _ = ops.held(w.dir)
+	if adopted {
+		dir, holder = ops.held(runDir)
 	} else {
-		dir, err = ops.named(ctx, w.id)
+		dir, err = ops.named(ctx, id)
 	}
 
 	switch {
 	case err != nil:
-		return "", err
+		return "", 0, err
 	case dir == "":
-		return "", errors.New("no holder keeps the scope of the Dispatch")
-	case !memlimit.OwnScope(dir, w.id):
-		return "", fmt.Errorf("%s is not the Dispatch's own scope", dir)
+		return "", 0, errors.New("no holder keeps the scope of the Dispatch")
+	case !memlimit.OwnScope(dir, id):
+		return "", 0, fmt.Errorf("%s is not the Dispatch's own scope", dir)
 	}
 
-	return dir, nil
+	return dir, holder, nil
 }
 
 // scopeEmptyWait bounds the wait, after a scope's kill, for the scope to be empty: as long as a stop waits for its
@@ -1537,6 +1580,8 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	held, holder := s.heldScope(w)
 	defer s.emptyAfterEnd(ctx, w, held, holder)
 
+	// Marked before the worker is forgotten, so no look finds it neither followed nor being emptied.
+	s.setEmptying(w.id, true)
 	s.forget(w)
 
 	w.mu.Lock()
@@ -1632,10 +1677,14 @@ func (s *Supervisor) heldScope(w *Worker) (string, int) {
 // is no proof.
 func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string, holder int) {
 	if !s.scopeOps().on() || ctx.Err() != nil || w.spared() {
+		s.setEmptying(w.id, false)
+
 		return
 	}
 
 	s.ending.Go(func() {
+		defer s.setEmptying(w.id, false)
+
 		lookup := context.WithoutCancel(ctx)
 
 		dir := held

@@ -52,7 +52,8 @@ import (
 
 var errUsage = errors.New("usage: hypomnema-node install --url URL [--home DIR] [--worktree-root DIR] " +
 	"[--no-start] [--device android] | init --url URL --token-file FILE [--home DIR] " +
-	"[--worktree-root DIR] | check | run | service | cleanup [--dry-run] [--home DIR] | version")
+	"[--worktree-root DIR] | check | run | service | cleanup [--dry-run] [--home DIR] | " +
+	"cleanup kill-scope [--yes] [--home DIR] DISPATCH | version")
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -160,6 +161,10 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 	case "cleanup":
+		if len(args) > 1 && args[1] == "kill-scope" {
+			return killScope(ctx, args[2:], stdout)
+		}
+
 		// The record of the node's last cleanup pass, or a pass of the running node that removes nothing (issue
 		// #1472).
 		fs := flag.NewFlagSet("cleanup", flag.ContinueOnError)
@@ -220,4 +225,29 @@ func homeDir(flagValue string) (string, error) {
 	}
 
 	return node.DefaultHome()
+}
+
+// killScope is `hypomnema-node cleanup kill-scope [--yes] [--home DIR] DISPATCH`, the owner's command that kills the
+// verified scope of one Dispatch that is not live on the node (issue #1705); without --yes it says what it would kill.
+// The flags may come before or after the Dispatch's id.
+func killScope(ctx context.Context, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("cleanup kill-scope", flag.ContinueOnError)
+	home := fs.String("home", "", "the node's home (default ~/.hypomnema-node)")
+	yes := fs.Bool("yes", false, "kill the scope; without it, only say what would be killed")
+
+	if err := fs.Parse(args); err != nil || fs.NArg() < 1 {
+		return errUsage
+	}
+
+	id := fs.Arg(0)
+	if err := fs.Parse(fs.Args()[1:]); err != nil || fs.NArg() != 0 {
+		return errUsage
+	}
+
+	dir, err := homeDir(*home)
+	if err != nil {
+		return err
+	}
+
+	return node.KillScope(ctx, dir, id, *yes, stdout)
 }
