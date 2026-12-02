@@ -11020,6 +11020,12 @@ components:
         name:
           type: string
           description: What a client calls the model.
+        display_name:
+          type: string
+          description: >-
+            The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for qoder/cmodel, issue
+            #1750), which GET /v1/models gives as its display_name; absent when the vendor gives none, and for a
+            name made in the table.
         hidden:
           type: boolean
           description: >-
@@ -12103,6 +12109,11 @@ components:
         provider: { type: string }
         name: { type: string }
         kind: { type: string }
+        display_name:
+          type: string
+          description: >-
+            The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for cmodel, issue #1750);
+            absent when the vendor gives none.
         hidden:
           type: boolean
           description: >-

@@ -2755,3 +2755,50 @@ test("the light destructive colour holds 4.5:1 on the page background", async ({
   })()`)
   expect(ratio).toBeGreaterThanOrEqual(4.5)
 })
+
+// Qoder's models as the server lists them (issue #1750): each with the full name Qoder's list gives it.
+const qoderModels = [
+  { provider: "qoder", name: "cmodel", kind: "qoder", hidden: false, display_name: "Cantus" },
+  {
+    provider: "qoder",
+    name: "qmodel_38max",
+    kind: "qoder",
+    hidden: false,
+    display_name: "Qwen3.8-Max",
+  },
+  {
+    provider: "qoder",
+    name: "dfmodel",
+    kind: "qoder",
+    hidden: false,
+    display_name: "DeepSeek-V4-Flash",
+  },
+]
+
+// Scenario (issue #1750): the composer's picker lists a Qoder model by the full name Qoder's list gives it, with its
+// maker's mark, and names the chosen one by it.
+for (const theme of ["light", "dark"] as const) {
+  test(`the composer's picker names a Qoder model by its full name in ${theme}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    await fakeServer(page, (text) => ({ status: 201, body: message(2, { role: "owner", text }) }))
+    await page.route("**/api/v1/models", (route) =>
+      route.fulfill({ json: { data: [...models, ...qoderModels] } }),
+    )
+    await open(page)
+    await write(page, state(false))
+
+    const model = page.getByRole("combobox", { name: /^Model:/ })
+    await model.click()
+    await page.getByRole("combobox", { name: "Search models" }).fill("qoder")
+    await expect(page.getByRole("option").first()).toBeVisible()
+    await shot(page, `chat-1750-picker-${theme}`)
+
+    await expect(page.getByRole("option", { name: /Qwen3\.8-Max/ })).toBeVisible()
+    await page.getByRole("option", { name: /Cantus/ }).click()
+    await expect(model).toHaveAccessibleName("Model: Cantus")
+    await expect(model.locator("svg:not(.lucide)").first()).toBeVisible()
+    await shot(page, `chat-1750-chosen-${theme}`)
+  })
+}

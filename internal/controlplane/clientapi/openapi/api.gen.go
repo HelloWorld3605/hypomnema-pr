@@ -5038,6 +5038,9 @@ type GatewayModel struct {
 	// Attributes What a client needs to know of the model, each value with where it came from: set in the model's YAML, from models.dev for the model of its first target, or unknown.
 	Attributes GatewayModelAttributes `json:"attributes"`
 
+	// DisplayName The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for qoder/cmodel, issue #1750), which GET /v1/models gives as its display_name; absent when the vendor gives none, and for a name made in the table.
+	DisplayName *string `json:"display_name,omitempty"`
+
 	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
 	Hidden bool `json:"hidden"`
 
@@ -6549,6 +6552,9 @@ type MessagingMessageList struct {
 
 // Model defines model for Model.
 type Model struct {
+	// DisplayName The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for cmodel, issue #1750); absent when the vendor gives none.
+	DisplayName *string `json:"display_name,omitempty"`
+
 	// Hidden The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
 	Hidden   bool   `json:"hidden"`
 	Kind     string `json:"kind"`

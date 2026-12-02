@@ -62,7 +62,8 @@ func (*Qoder) Refresh(context.Context, vault.Payload) (vault.Refreshed, error) {
 // Identify implements Vendor: a PAT names nobody until it is exchanged.
 func (*Qoder) Identify(vault.Payload) (Identity, error) { return Identity{}, nil }
 
-// Models implements ModelLister with the account's own list, each model with its window and largest output.
+// Models implements ModelLister with the account's own list, each model with its window, largest output and full
+// name.
 func (q *Qoder) Models(ctx context.Context, token Token) ([]ServedModel, error) {
 	creds, err := q.credentials(ctx, token)
 	if err != nil {

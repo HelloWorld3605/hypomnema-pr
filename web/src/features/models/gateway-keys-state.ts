@@ -27,6 +27,7 @@ function providerTitle(provider: string, kind: string) {
   if (kind === "codex_subscription") return "Codex subscription"
   if (kind === "antigravity_subscription") return "Antigravity"
   if (kind === "opencode_go") return "OpenCode Go"
+  if (kind === "opencode_free") return "OpenCode Free"
   if (kind === "openrouter") return "OpenRouter"
   if (kind === "qoder") return "Qoder"
 
@@ -51,7 +52,7 @@ export function pickGroups(models: GatewayModel[], providers: Provider[]): PickG
 
     group.models.push({
       id: model.name,
-      name: modelName(model.name),
+      name: model.display_name ?? modelName(model.name),
       provider,
       kind,
       hidden: model.hidden,

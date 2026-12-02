@@ -1010,8 +1010,9 @@ type ServedModel struct {
 	// Free says the vendor's list prices the model 0 in and out (OpenCode Go, issue #1424); a model it gives no
 	// price is not free.
 	Free bool
-	// DisplayName is the model's full name as the vendor's list gives it (Qoder's display_name, issue #1752); empty
-	// when it gives none.
+	// DisplayName is the model's full name as the vendor's list gives it (Qoder's display_name, issues #1750 and
+	// #1752, as 9router-go's dashboard names a Qoder model, internal/handlers/dashboard/qoder_catalog.go
+	// qoderModelFromEntry); empty when it gives none.
 	DisplayName string
 }
 

@@ -181,3 +181,35 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 	resolve(target("claude-subscription", "claude-opus-5-5"))
 	assert.Empty(t, asked, "only Antigravity's models are asked of")
 }
+
+// Scenario: a Qoder model the gateway serves under its own name is listed by the full name Qoder's list gives it
+// (issue #1750), as 9router-go's dashboard names it; a name made in the table keeps its own, and a model whose vendor
+// gives no name has none.
+func TestAQoderModelHasTheFullNameQoderGivesIt(t *testing.T) {
+	t.Parallel()
+
+	g := newSubscriptionGateway(t).WithServedName(func(_ context.Context, kind, upstream string) (string, bool) {
+		if kind == profilestore.ProviderQoder && upstream == "cmodel" {
+			return "Cantus", true
+		}
+
+		return "", false
+	})
+	ctx := t.Context()
+
+	name := func(m modelgateway.Model) string {
+		t.Helper()
+
+		got, err := g.Resolve(ctx, m)
+		require.NoError(t, err)
+
+		return got.VendorName
+	}
+	cmodel := []modelgateway.Target{{Provider: "qoder", UpstreamModel: "cmodel"}}
+
+	assert.Equal(t, "Cantus", name(modelgateway.Model{Name: "qoder/cmodel", Targets: cmodel}))
+	assert.Empty(t, name(modelgateway.Model{Name: "fast", Targets: cmodel}), "a table's name stays its own")
+	assert.Empty(t, name(modelgateway.Model{
+		Name: "qoder/smodel", Targets: []modelgateway.Target{{Provider: "qoder", UpstreamModel: "smodel"}},
+	}), "no name given")
+}

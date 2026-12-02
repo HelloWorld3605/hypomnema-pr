@@ -539,3 +539,69 @@ test("with no key the page says what to do", async ({ page }) => {
   await expect(page.getByText("No gateway keys yet")).toBeVisible()
   await shot(page, "gateway-keys-empty")
 })
+
+// Scenario (issue #1750): the key's model picker heads OpenCode Free and Qoder with their own marks and lists each
+// model with its maker's mark; a Qoder model by the full name Qoder's list gives it. OpenRouter has no group: its
+// provider lists no models (profilestore/providers.go).
+test("the key's model picker shows OpenCode Free's and Qoder's marks and Qoder's full names", async ({
+  page,
+  isMobile,
+}) => {
+  await fakeServer(page)
+  const of = (provider: string, upstream: string, display_name?: string) => ({
+    name: `${provider}/${upstream}`,
+    display_name,
+    targets: [{ provider, upstream_model: upstream }],
+    updated_at: iso(now),
+  })
+  await page.route("**/api/v1/gateway/models", (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          of("qoder", "cmodel", "Cantus"),
+          of("qoder", "qmodel_38max", "Qwen3.8-Max"),
+          of("qoder", "dfmodel", "DeepSeek-V4-Flash"),
+          of("opencode-free", "big-pickle"),
+          of("opencode-free", "nemotron-3-super-free"),
+          of("opencode-free", "hy4-flash-free"),
+        ],
+      },
+    }),
+  )
+  await page.route("**/api/v1/providers", (route) =>
+    route.fulfill({
+      json: {
+        data: [
+          { name: "qoder", kind: "qoder", models: [] },
+          { name: "opencode-free", kind: "opencode_free", models: [] },
+        ],
+      },
+    }),
+  )
+  await page.goto("/settings/gateway-keys")
+  if (isMobile) await page.keyboard.press("Escape")
+
+  await page.getByRole("button", { name: "Create key" }).click()
+  const sheet = page.getByRole("dialog", { name: /gateway key/ })
+  await sheet.getByRole("button", { name: "Only these", exact: true }).click()
+  await sheet.getByRole("combobox", { name: "Search models" }).click()
+  const qoder = page.getByRole("group", { name: "Qoder" })
+  await expect(qoder).toBeVisible()
+  await shot(page, "gateway-keys-1750-picker")
+
+  await expect(qoder).toContainText("Cantus")
+  await expect(qoder).toContainText("qoder/cmodel")
+  await expect(qoder).toContainText("Qwen3.8-Max")
+  await expect(qoder).toContainText("DeepSeek-V4-Flash")
+  for (const name of ["Qoder", "OpenCode Free"]) {
+    const group = page.getByRole("group", { name })
+    await expect(group.locator("svg:not(.lucide)").first()).toBeVisible()
+    for (const svg of await group.getByRole("option").all()) {
+      await expect(svg.locator("svg:not(.lucide)").first()).toBeVisible()
+    }
+  }
+
+  await pick(sheet, "cantus", /Cantus/)
+  await expect(sheet.getByLabel("Cantus", { exact: true })).toBeVisible()
+  await shot(page, "gateway-keys-1750-chosen")
+})

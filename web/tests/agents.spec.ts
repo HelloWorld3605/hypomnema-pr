@@ -487,3 +487,50 @@ test("an agent is deleted after a question, unless a Bot names it", async ({ pag
   await expect(page.getByRole("article", { name: "explorer" })).toHaveCount(0)
   await expect(page.getByRole("article", { name: "reviewer" })).toBeVisible()
 })
+
+// Qoder's models as the server lists them (issue #1750): each with the full name Qoder's list gives it.
+const qoderModels = [
+  { provider: "qoder", name: "cmodel", kind: "qoder", hidden: false, display_name: "Cantus" },
+  {
+    provider: "qoder",
+    name: "qmodel_38max",
+    kind: "qoder",
+    hidden: false,
+    display_name: "Qwen3.8-Max",
+  },
+  {
+    provider: "qoder",
+    name: "dfmodel",
+    kind: "qoder",
+    hidden: false,
+    display_name: "DeepSeek-V4-Flash",
+  },
+]
+
+// Scenario (issue #1750): an agent's model picker lists a Qoder model by the full name Qoder's list gives it, with its
+// maker's mark, and the field names the chosen one by it.
+for (const theme of ["light", "dark"] as const) {
+  test(`an agent's model picker names a Qoder model by its full name in ${theme}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    await fakeServer(page)
+    await page.route("**/api/v1/models", (route) =>
+      route.fulfill({ json: { data: [...models, ...qoderModels] } }),
+    )
+    await page.goto("/settings/agents")
+    await page.getByRole("link", { name: "reviewer" }).click()
+
+    const field = page.getByLabel("Model", { exact: true })
+    await field.click()
+    await page.getByLabel("Search models").fill("qoder")
+    await expect(page.getByRole("option").first()).toBeVisible()
+    await shot(page, `agents-1750-picker-${theme}`)
+
+    await expect(page.getByRole("option", { name: /Cantus/ })).toContainText("cmodel")
+    await page.getByRole("option", { name: /Cantus/ }).click()
+    await expect(field).toContainText("Cantus")
+    await expect(field.locator("svg:not(.lucide)").first()).toBeVisible()
+    await shot(page, `agents-1750-chosen-${theme}`)
+  })
+}

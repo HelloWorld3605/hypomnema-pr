@@ -12,6 +12,8 @@ import {
   restLabel,
   subscriptionState,
   subscriptionsOf,
+  freeProvidersOf,
+  apiProvidersOf,
   tryDue,
   until,
   workspaceGroups,
@@ -382,5 +384,22 @@ describe("an account the owner may use again now", () => {
     for (const code of ["rate_limit", "billing", "auth", "overloaded", "unknown"] as const) {
       expect(usageLimitRest(account("a", { ...rests, cooling_code: code }), now)).toBe(false)
     }
+  })
+})
+
+// Scenario (issue #1750): OpenCode Free has no account and no key, so neither the subscriptions nor the API providers
+// keep it; it is a free provider of its own.
+describe("the free providers", () => {
+  const of = (name: string, kind: string) => ({ name, kind, models: [] }) as unknown as Provider
+  const providers = [
+    of("opencode-free", "opencode_free"),
+    of("opencode-go", "opencode_go"),
+    of("router", "openai_compatible"),
+  ]
+
+  it("are OpenCode Free alone, which no other list keeps", () => {
+    expect(freeProvidersOf(providers).map((p) => p.name)).toEqual(["opencode-free"])
+    expect(subscriptionsOf(providers, []).map((s) => s.provider.name)).toEqual(["opencode-go"])
+    expect(apiProvidersOf(providers).map((p) => p.name)).toEqual(["router"])
   })
 })

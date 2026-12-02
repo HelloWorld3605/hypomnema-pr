@@ -161,6 +161,9 @@ type Resolved struct {
 	Efforts       Value[[]string]
 	// Price is nil when the price book has none.
 	Price *prices.Price
+	// VendorName is the full name a subscription's vendor gives a model the gateway serves under its own name
+	// (Qoder's display_name, issue #1750); empty when it gives none, and for a name made in the table.
+	VendorName string
 }
 
 func resolve[T any](set, seed *T) Value[T] {
@@ -239,6 +242,15 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 	}
 
 	out := resolveAttributes(m.Name, m.Attributes, kind, upstream)
+
+	// A subscription's model, served under "<provider>/<model>", takes the full name its vendor's list gives it, as
+	// 9router-go's dashboard names a Qoder model by its display_name (qoder_catalog.go qoderModelFromEntry); a name
+	// made in the table keeps its own.
+	if len(m.Targets) == 1 && m.Name == m.Targets[0].Provider+"/"+upstream {
+		if name, ok := s.ServedName(ctx, kind, upstream); ok {
+			out.VendorName = name
+		}
+	}
 
 	// What Google serves an Antigravity model with comes before the copied table, as omp takes maxTokens and
 	// maxOutputTokens from fetchAvailableModels (issue #587); a value the model sets still wins.

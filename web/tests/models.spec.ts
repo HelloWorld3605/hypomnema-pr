@@ -1755,3 +1755,176 @@ for (const theme of ["light", "dark"] as const) {
     expect(calls).toContain("POST /accounts")
   })
 }
+
+// Scenario (issue #1750): OpenRouter and Qoder head their rows with their own marks (OpenRouter's lists no models, as
+// the server allows it none), and each of Qoder's models has its maker's mark: a Qoder key its maker's (qmodel Qwen, kmodel Kimi, dfmodel DeepSeek, gmodel GLM, mmodel MiniMax) or
+// Qoder's own (Sonus, Cantus, the tiers), and the full name Qoder's list gives it, its key below.
+for (const theme of ["light", "dark"] as const) {
+  test(`OpenRouter and Qoder show their marks and Qoder its models' full names in ${theme}`, async ({
+    page,
+  }) => {
+    const accounts: Account[] = [
+      { id: "acc_qoder", runtime: "qoder", label: "pro", status: "active", position: 1 },
+      { id: "acc_router", runtime: "openrouter", label: "main", status: "active", position: 1 },
+    ]
+    await fakeServer(page, accounts)
+    await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
+    const full: Record<string, string> = {
+      cmodel: "Cantus",
+      smodel: "Sonus",
+      qmodel_38max: "Qwen3.8-Max",
+      kmodel: "Kimi-K2.7",
+      dfmodel: "DeepSeek-V4-Flash",
+      gmodel: "GLM-5.1",
+      mmodel: "MiniMax-M3",
+    }
+    // Nine, so that the list has its filter (FILTER_THRESHOLD).
+    const qoderModels = [...Object.keys(full), "auto", "efficient"]
+    const served = (provider: string, upstream: string, display_name?: string) => ({
+      name: `${provider}/${upstream}`,
+      display_name,
+      targets: [{ provider, upstream_model: upstream }],
+      hidden: false,
+      updated_at: iso(now),
+      attributes: {
+        context_window: { value: 200000, source: "models_dev" },
+        max_output: { source: "unknown" },
+        input: { source: "unknown" },
+        reasoning: { source: "unknown" },
+        efforts: { source: "unknown" },
+      },
+    })
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            provider("qoder", "qoder", qoderModels),
+            // OpenRouter's provider lists no models: the server refuses any (profilestore/providers.go, issue #1216).
+            provider("openrouter", "openrouter", []),
+            ...providers.filter((p) => p.name !== "openrouter"),
+          ],
+        },
+      }),
+    )
+    await page.route("**/api/v1/gateway/models", (route) =>
+      route.fulfill({
+        json: {
+          data: [...qoderModels.map((m) => served("qoder", m, full[m]))],
+        },
+      }),
+    )
+    await page.goto("/settings/models")
+
+    const qoder = await card(page, "Qoder")
+    await openModels(qoder)
+    await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await qoder.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-qoder-${theme}`)
+
+    const router = await card(page, "OpenRouter")
+    await expect(router.getByLabel("OpenRouter account main")).toBeVisible()
+    await router.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-openrouter-${theme}`)
+
+    for (const [key, name] of Object.entries(full)) {
+      const model = qoder.getByLabel(`Model qoder/${key}`)
+      await expect(model.locator('[data-slot="item-title"]')).toHaveText(name)
+      await expect(model).toContainText(`qoder/${key}`)
+      await expect(model.locator("svg:not(.lucide)").first()).toBeVisible()
+    }
+    await expect(qoder.getByLabel("Model qoder/auto").locator("svg:not(.lucide)")).toBeVisible()
+
+    // The filter finds a model by the name it shows, as well as by its key (review of PR #1754).
+    const filter = qoder.getByLabel("Filter qoder's models")
+    await filter.fill("Cantus")
+    await expect(qoder.getByLabel(/^Model qoder\//)).toHaveCount(1)
+    await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await filter.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-qoder-filtered-${theme}`)
+    await filter.fill("cmodel")
+    await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await filter.fill("")
+    for (const head of [qoder, router]) {
+      await expect(
+        head.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
+      ).toBeVisible()
+    }
+    expect(await fits(page)).toBe(true)
+  })
+}
+
+// Scenario (issue #1750): OpenCode Free has no account and no key, yet the gateway serves its models: the page lists it
+// as a free provider of its own, with OpenCode's mark, the plain facts and its models, each with its maker's mark,
+// as 9router lists its keyless free providers (open-sse/providers/registry/opencode.js noAuth).
+for (const theme of ["light", "dark"] as const) {
+  test(`OpenCode Free is listed as a free provider with its models in ${theme}`, async ({
+    page,
+  }) => {
+    await fakeServer(page)
+    await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
+    // OpenCode's own free models as its list names them (models.dev opencode); Flint is Recursive's, which has no
+    // mark, so it keeps the plain one.
+    const free = [
+      "big-pickle",
+      "nemotron-3-super-free",
+      "hy4-flash-free",
+      "iceman-free",
+      "seaglass-alpha-free",
+      "flint-40b-free",
+    ]
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: { data: [...providers, provider("opencode-free", "opencode_free", free)] },
+      }),
+    )
+    await page.route("**/api/v1/gateway/models", (route) =>
+      route.fulfill({
+        json: {
+          data: free.map((m) => ({
+            name: `opencode-free/${m}`,
+            targets: [{ provider: "opencode-free", upstream_model: m }],
+            hidden: false,
+            updated_at: iso(now),
+            attributes: {
+              context_window: { value: 200000, source: "models_dev" },
+              max_output: { source: "unknown" },
+              input: { source: "unknown" },
+              reasoning: { source: "unknown" },
+              efforts: { source: "unknown" },
+            },
+          })),
+        },
+      }),
+    )
+    await page.goto("/settings/models")
+
+    // The picture is of the page's end, where the free providers are, taken first so that a build without them
+    // gives its own.
+    const rows = page.getByTestId("provider-row")
+    await expect(rows.first()).toBeVisible()
+    await rows.last().scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-opencode-free-closed-${theme}`)
+
+    await expect(page.getByRole("heading", { name: "Free providers" })).toBeVisible()
+    await expect(row(page, "OpenCode Free")).toContainText("No account, no key")
+    const go = await card(page, "OpenCode Free")
+    await openModels(go)
+    await expect(go.getByLabel("Model opencode-free/big-pickle")).toBeVisible()
+    await go.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-opencode-free-${theme}`)
+
+    await expect(go.getByText("Free", { exact: true })).toBeVisible()
+    await expect(
+      go.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
+    ).toBeVisible()
+    for (const name of free.filter((n) => n !== "flint-40b-free")) {
+      await expect(
+        go.getByLabel(`Model opencode-free/${name}`).locator("svg:not(.lucide)"),
+      ).toBeVisible()
+    }
+    await expect(
+      go.getByLabel("Model opencode-free/flint-40b-free").locator("svg.lucide-box"),
+    ).toBeVisible()
+    expect(await fits(page)).toBe(true)
+  })
+}

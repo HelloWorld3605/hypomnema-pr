@@ -5,6 +5,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
@@ -183,9 +184,20 @@ func (s *Server) ListModels(ctx context.Context, _ openapi.ListModelsRequestObje
 		return nil, err
 	}
 
+	// A subscription's model takes the full name its vendor lists it by (issue #1750), its accounts read once for
+	// the whole list (issue #1582).
+	ctx = subscription.WithAccountsRead(ctx)
+
 	out := openapi.ListModels200JSONResponse{Data: make([]openapi.Model, 0, len(models))}
 	for _, m := range models {
-		out.Data = append(out.Data, openapi.Model{Provider: m.Provider, Name: m.Name, Kind: m.Kind, Hidden: m.Hidden})
+		model := openapi.Model{Provider: m.Provider, Name: m.Name, Kind: m.Kind, Hidden: m.Hidden}
+		if s.gatewayModels != nil {
+			if name, ok := s.gatewayModels.ServedName(ctx, m.Kind, m.Name); ok {
+				model.DisplayName = &name
+			}
+		}
+
+		out.Data = append(out.Data, model)
 	}
 
 	return out, nil
