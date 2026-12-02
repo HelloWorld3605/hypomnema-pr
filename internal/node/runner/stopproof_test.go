@@ -4,7 +4,6 @@ package runner
 
 import (
 	"encoding/json"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,7 +48,7 @@ func newProofCase(t *testing.T, left bool) *proofCase {
 
 	scope := fakeScope(t, "dsp_1", false)
 	scopes := &fakeScopes{dir: scope, heldVerified: true}
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes})
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
 	_, process := deadShim(t, dir, "group")
@@ -244,7 +243,7 @@ func TestAnAdoptedWorkersHolderIsStoppedOnlyByTheCleanupThatProvesItsScope(t *te
 	c.fill(t, ".", strconv.Itoa(c.holder.PID))
 
 	e.follow(t, true)
-	e.sup.ending.Wait()
+	e.sup.settle()
 
 	assert.True(t, lives(c.holder.PID), "the end leaves the holder to the cleanup")
 	assert.FileExists(t, filepath.Join(e.dir, "scope-holder.json"))
@@ -319,7 +318,7 @@ func TestARealScopeWithOnlyItsHolderProvesTheStop(t *testing.T) {
 		t.Skip("no delegated systemd user scope here: " + limit.Reason)
 	}
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), Memory: limit})
 	id := "dsp_test" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	dir := sup.dir(id)
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
