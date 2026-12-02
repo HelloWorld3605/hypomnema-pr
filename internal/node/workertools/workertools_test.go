@@ -203,7 +203,7 @@ func TestCancelledAskEnds(t *testing.T) {
 	qs, err := bridge.Questions(c.dir)
 	require.NoError(t, err)
 	require.Len(t, qs, 1)
-	assert.True(t, bridge.Withdrawn(c.dir, qs[0].Seq), "a cancelled ask is recorded as withdrawn")
+	assert.True(t, bridge.Withdrawn(c.dir, qs[0].Seq), "a canceled ask is recorded as withdrawn")
 }
 
 // Scenario: a worker's options, as the ask and finish tools take them

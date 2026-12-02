@@ -213,7 +213,7 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		// A reattach's answer moves the questions still queued to its epoch, when the control plane said it takes
 		// them there (issue #1553, Q1 and Q6).
 		d.mu.Lock()
-		moveAsks := r.Kind == nodeproto.ReportReattach && d.asksAcrossEpochs && false // tests first
+		moveAsks := r.Kind == nodeproto.ReportReattach && d.asksAcrossEpochs
 		d.mu.Unlock()
 
 		again, err := d.db.Accept(ctx, r.DispatchID, a, moveAsks)
@@ -447,9 +447,7 @@ func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) 
 // it (issue #1553, Q5): asked again after a restart, it is the same report. The Runner learns its id through Asked,
 // with the report id returned here.
 func (w *Worker) Ask(ctx context.Context, seq int, a nodeproto.Ask) (string, error) {
-	_ = seq // tests first: a random id, as on main
-
-	return w.report(ctx, nodeproto.ReportQuestion, a)
+	return w.reportAs(ctx, QuestionReportID(w.id, seq), nodeproto.ReportQuestion, a)
 }
 
 // QueuedAsks are the worker's questions that wait in the outbox, in the order queued.

@@ -626,6 +626,7 @@ func (s *server) ask(ctx context.Context, raw json.RawMessage, report func(n int
 		case <-ctx.Done():
 			// The node never sends a withdrawn question, and takes one still queued out of its outbox (issue
 			// #1553, Q4; the owner's rule on that issue).
+			_ = bridge.Withdraw(s.dir, seq)
 
 			return toolsmcp.Text("The question was withdrawn.", true), nil
 		case <-progress.C:

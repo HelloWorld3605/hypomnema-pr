@@ -906,11 +906,19 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 		return
 	}
 
-	var queued *[]nodeproto.Report
+	// queued are the questions waiting in the outbox, read once a relay needs them (read).
+	var (
+		queued []nodeproto.Report
+		read   bool
+	)
 
 	for _, q := range qs {
 		reportID, sent := bridge.Marked(dir, q.Seq, "report")
-		_ = withdraw // tests first: a withdrawn question is sent
+		if bridge.Withdrawn(dir, q.Seq) {
+			withdraw(ctx, w, q.Seq, reportID, sent)
+
+			continue
+		}
 
 		if sent {
 			recordAcknowledged(dir, q.Seq, reportID)
@@ -933,7 +941,7 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 			}
 		}
 
-		if reportID, ok := answeredUnmarked(dir, w.id, q.Seq); ok && false { // tests first
+		if reportID, ok := answeredUnmarked(dir, w.id, q.Seq); ok {
 			// The control plane answered the report before the daemon that sent it marked the question: it is not
 			// sent again.
 			_ = bridge.Mark(dir, q.Seq, "report", reportID)
@@ -942,19 +950,18 @@ func (s *Supervisor) relay(ctx context.Context, w *Worker) {
 			continue
 		}
 
-		if w.adopted && false { // tests first
-			if queued == nil {
-				all, err := w.r.QueuedAsks(ctx)
-				if err != nil {
+		if w.adopted {
+			if !read {
+				if queued, err = w.r.QueuedAsks(ctx); err != nil {
 					w.Report(ctx, err)
 
 					continue
 				}
 
-				queued = &all
+				read = true
 			}
 
-			if reportID, ok := earlierReport(dir, w.id, qs, q, *queued); ok {
+			if reportID, ok := earlierReport(dir, w.id, qs, q, queued); ok {
 				_ = bridge.Mark(dir, q.Seq, "report", reportID)
 				recordAcknowledged(dir, q.Seq, reportID)
 
@@ -1060,8 +1067,8 @@ func earlierReport(dir, dispatchID string, qs []bridge.Question, q bridge.Questi
 func (s *Supervisor) Withdrawn(id, reportID string) bool {
 	dir := bridge.Dir(s.dir(id))
 
-	if true { // tests first
-		return false
+	if seq, ok := daemon.QuestionSeq(id, reportID); ok {
+		return bridge.Withdrawn(dir, seq)
 	}
 
 	qs, err := bridge.Questions(dir)

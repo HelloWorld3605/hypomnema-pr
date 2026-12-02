@@ -325,14 +325,14 @@ func writeFile(dir, name string, v any) error {
 	return os.Rename(tmp, filepath.Join(dir, name))
 }
 
-// withdrawnKey is the mark of a question whose ask was cancelled before an answer came (issue #1553, Q4).
+// withdrawnKey is the mark of a question whose ask was canceled before an answer came (issue #1553, Q4).
 const withdrawnKey = "withdrawn"
 
-// Withdraw records that the worker's ask of a question was cancelled: the daemon never sends it, and takes it out of
+// Withdraw records that the worker's ask of a question was canceled: the daemon never sends it, and takes it out of
 // its outbox if it waits there (issue #1553, Q4; the owner's rule on that issue).
 func Withdraw(dir string, seq int) error { return Mark(dir, seq, withdrawnKey, "") }
 
-// Withdrawn says the worker's ask of a question was cancelled.
+// Withdrawn says the worker's ask of a question was canceled.
 func Withdrawn(dir string, seq int) bool {
 	_, ok := Marked(dir, seq, withdrawnKey)
 

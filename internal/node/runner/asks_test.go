@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -89,18 +88,17 @@ func TestOneAskRelayedTwiceGivesOneID(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, first.askIDs[0], marked)
 
-	t.Run("its answer was kept before the restart", func(t *testing.T) {
-		g.crashBeforeMark(seq)
-		g.sup.Asked("dsp_1", first.askIDs[0], "q_1")
+	// Its answer was kept before the next restart, which also came before the mark.
+	g.crashBeforeMark(seq)
+	g.sup.Asked("dsp_1", first.askIDs[0], "q_1")
 
-		third := newReporter()
-		g.sup.relay(t.Context(), g.reader(third, true))
-		assert.Zero(t, third.asked(), "not sent again")
+	third := newReporter()
+	g.sup.relay(t.Context(), g.reader(third, true))
+	assert.Zero(t, third.asked(), "not sent again")
 
-		qid, ok := bridge.Marked(g.bridge(), seq, "question")
-		require.True(t, ok)
-		assert.Equal(t, "q_1", qid)
-	})
+	qid, ok := bridge.Marked(g.bridge(), seq, "question")
+	require.True(t, ok)
+	assert.Equal(t, "q_1", qid)
 }
 
 // Scenario (issue #1553, Q4): the worker's ask was withdrawn. Withdrawn before the relay saw it, the question is never
@@ -174,12 +172,14 @@ func TestAnAskQueuedByAnEarlierReleaseIsAdopted(t *testing.T) {
 	assert.True(t, g.sup.Withdrawn("dsp_1", "rep_older_a"))
 
 	t.Run("a worker this daemon started adopts nothing", func(t *testing.T) {
+		t.Parallel()
+
 		g := newRelayRig(t)
 		seq := g.ask("which?")
 
 		r := newReporter()
 		r.queued = []nodeproto.Report{report("rep_older_a", "which?")}
-		g.sup.relay(context.Background(), g.reader(r, false))
+		g.sup.relay(t.Context(), g.reader(r, false))
 		assert.Equal(t, []string{daemon.QuestionReportID("dsp_1", seq)}, r.askIDs)
 	})
 }

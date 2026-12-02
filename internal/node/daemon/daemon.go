@@ -726,6 +726,11 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 	starting := map[string]bool{}
 	reattaching := map[string]bool{}
 	for _, r := range pending {
+		if d.asksAcrossEpochs && r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
+			reattaching[r.DispatchID] = true
+		}
+	}
+	for _, r := range pending {
 		if staleReattach(r, epochs) {
 			d.logger.InfoContext(ctx, "an answered reattach left in the outbox is not sent again",
 				slog.String("event", "node.reattach_stale"), slog.String("dispatch_id", r.DispatchID),
@@ -945,7 +950,7 @@ func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
 	across := d.asksAcrossEpochs
 	d.mu.Unlock()
 
-	if !across || !waitsForReattach(r) || true { // tests first: nothing waits behind a reattach yet
+	if !across || !waitsForReattach(r) {
 		return false
 	}
 
@@ -973,7 +978,7 @@ func waitsForReattach(r nodeproto.Report) bool {
 // outbox and never sent (issue #1553, Q4; the owner's rule on that issue). A question already sent stays with the
 // control plane (the design's "left out": a report that cancels a kept question is a protocol change).
 func (d *Daemon) withdrawn(ctx context.Context, r nodeproto.Report) bool {
-	if r.Kind != nodeproto.ReportQuestion || d.runner == nil || true { // tests first: not checked yet
+	if r.Kind != nodeproto.ReportQuestion || d.runner == nil || !d.runner.Withdrawn(r.DispatchID, r.ReportID) {
 		return false
 	}
 

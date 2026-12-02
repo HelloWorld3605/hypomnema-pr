@@ -147,7 +147,11 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted, moveAs
 			return fmt.Errorf("recording the accept of %s: %w", id, err)
 		}
 
-		_ = moveQueuedAsks // tests first: nothing moves yet
+		if moveAsks {
+			if again, err = moveQueuedAsks(ctx, tx, id, a.Epoch); err != nil {
+				return err
+			}
+		}
 
 		if State(state) != StateEnded {
 			return nil
@@ -410,15 +414,34 @@ func (s *DB) Enqueue(ctx context.Context, r nodeproto.Report) error {
 // Q1). A report already queued under its id stays as it was queued and is returned, so a question relayed again
 // after a restart is the same report (Q5). It returns the report as queued.
 func (s *DB) EnqueueHeld(ctx context.Context, r nodeproto.Report) (nodeproto.Report, error) {
-	// Tests first: main's behaviour, the epoch read before the transaction.
-	h, err := s.Get(ctx, r.DispatchID)
-	if err != nil {
-		return r, err
-	}
+	err := s.tx(ctx, func(tx *sql.Tx, now int64) error {
+		err := tx.QueryRowContext(ctx, `SELECT epoch FROM dispatches WHERE id = ?`, r.DispatchID).Scan(&r.Epoch)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: dispatch %s", ErrNotFound, r.DispatchID)
+		}
 
-	r.Epoch = h.Epoch
+		if err != nil {
+			return fmt.Errorf("reading the epoch of %s: %w", r.DispatchID, err)
+		}
 
-	return r, s.Enqueue(ctx, r)
+		if err := enqueue(ctx, tx, now, r); err != nil {
+			return err
+		}
+
+		var raw string
+		if err := tx.QueryRowContext(ctx, `SELECT report FROM outbox WHERE report_id = ?`, r.ReportID).
+			Scan(&raw); err != nil {
+			return fmt.Errorf("reading report %s: %w", r.ReportID, err)
+		}
+
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			return fmt.Errorf("decoding report %s: %w", r.ReportID, err)
+		}
+
+		return nil
+	})
+
+	return r, err
 }
 
 func enqueue(ctx context.Context, tx *sql.Tx, now int64, r nodeproto.Report) error {
