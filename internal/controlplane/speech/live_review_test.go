@@ -330,3 +330,58 @@ func TestRound2EndQuietWithLatePartial(t *testing.T) {
 	require.Len(t, v.said(), 1)
 	assert.Equal(t, "Final.", v.said()[0].Text)
 }
+
+// The review of PR #1733, round 2, a P2: Soniox times the replayed word from the old end on (600-660 ms after
+// ElevenLabs's 200-600 ms); it is still the kept line's word, and dropped.
+func TestRound2ReplayDropsDuplicateShiftedToTheBoundary(t *testing.T) {
+	t.Parallel()
+
+	second := 10 * len(tenth())
+	p := &providers{keys: bothKeys(), settings: elevenLabsFirst()}
+	p.elevenLabs = &speechtest.ElevenLabsRealtime{
+		Answer: func(stream int, _ url.Values, received int) ([]string, bool) {
+			if stream == 0 && received == second {
+				return speechtest.Messages(
+					speechtest.Committed(speechtest.Word{Text: "Before.", Start: 0.2, End: 0.6}),
+					`{"message_type":"quota_exceeded","error":"spent"}`,
+				), false
+			}
+
+			return nil, false
+		},
+	}
+	p.soniox = &speechtest.Realtime{
+		Answer: func(_ int, _ map[string]any, received int) ([]string, bool) {
+			if received == 2*second {
+				return []string{speechtest.Tokens(true, true,
+					speechtest.Token{Text: "Before.", Start: 600, End: 660, Speaker: "1"},
+					speechtest.Token{Text: " After.", Start: 1500, End: 1900, Speaker: "1"})}, false
+			}
+
+			return nil, false
+		},
+	}
+	svc := p.service(t)
+	v := &voices{}
+
+	live, err := svc.Live(t.Context(), speech.LiveRequest{After: -1}, v.listener())
+	require.NoError(t, err)
+
+	for range 10 {
+		require.NoError(t, live.Append(tenth()))
+	}
+
+	require.Eventually(t, func() bool { return len(p.soniox.Streams()) == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	for range 10 {
+		require.NoError(t, live.Append(tenth()))
+	}
+
+	require.Eventually(t, func() bool { return len(v.said()) >= 2 }, 5*time.Second, 5*time.Millisecond)
+	live.Finish(t.Context())
+
+	assert.Equal(t, []speech.Segment{
+		{Start: 200 * time.Millisecond, End: 600 * time.Millisecond, Text: "Before."},
+		{Start: 1500 * time.Millisecond, End: 1900 * time.Millisecond, Text: "After.", Speaker: "1"},
+	}, v.said())
+}

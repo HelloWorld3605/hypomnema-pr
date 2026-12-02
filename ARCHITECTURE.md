@@ -6226,7 +6226,7 @@ gateway chat model writes its summary, decisions and actions.
   `include_timestamps=true`, the meeting's `language_code` and the Dictionary's first 50 words of at most 20
   characters as `keyterms`, the key in `xi-api-key`; the audio as base64 `input_audio_chunk`s, an empty chunk as the
   keepalive and an empty commit as the end, after which the stream ends once a commit came, every plain commit has
-  its timestamped copy and 2 s pass without another (LiveKit's pairing and end-of-speech grace), so a VAD commit on
+  its timestamped copy and 2 s pass without another commit (a partial does not hold it) (LiveKit's pairing and end-of-speech grace), so a VAD commit on
   its way does not cut the last words; a `partial_transcript` is the preview and only each commit's
   `committed_transcript_with_timestamps` becomes a line (its plain copy is skipped), without a speaker (shown as the
   track's unnamed voice, an online microphone still "You"); an `auth_error`, `quota_exceeded` or `rate_limited`
@@ -6237,7 +6237,8 @@ gateway chat model writes its summary, decisions and actions.
   sends it that audio before the end; a track whose socket drops keeps the words already final, and stays among the
   meeting's tracks until they are kept; a final token that ends at or before the track's last kept line is dropped, so
   a replay, or a browser that reconnects with an earlier offset, never keeps a line twice; after a failover to another
-  provider a final word that starts before that line's end is dropped too, as two providers time words apart. A stream more than 30 s
+  provider, which times words a little apart, a final word that reaches back to that line's end is dropped too when
+  it is one of that line's words there (by its letters and digits), and kept when it is new. A stream more than 30 s
   behind ends its track. Lines are appended as final (`meetingstore.AppendLine`). Each track's PCM is written to
   `<id>.<track>.pcm` at its offset on the meeting's clock; `POST /meetings/{id}/end` first stops any track opening
   (one still opening ends at once, having heard nothing, its stream closed by its opening or by the end, whichever
