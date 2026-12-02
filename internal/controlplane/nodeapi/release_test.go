@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -125,4 +126,69 @@ func TestAnExitConfirmsAnUnconfirmedStopOnlyFromANodeThatConfirmsItsExits(t *tes
 			assert.Equal(t, orchestration.TaskCanceled, p.taskStatus(task.ID))
 		})
 	}
+}
+
+// stopUnknown takes the next offer on conn, starts its worker, has the owner cancel its Task, and lets the lease run
+// out before the stop is confirmed: the Dispatch is stop_unknown at epoch 1.
+func (p *plane) stopUnknown(conn *websocket.Conn) (orchestration.Task, string) {
+	p.t.Helper()
+
+	task := p.task()
+
+	var offer nodeproto.Offer
+	require.NoError(p.t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	require.Equal(p.t, task.ID, offer.TaskID)
+	require.Equal(p.t, nodeproto.AckCommitted,
+		p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+	require.Equal(p.t, nodeproto.AckCommitted, p.report(conn, nodeproto.Report{
+		Kind: nodeproto.ReportStarted, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(p.t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
+	}).Status)
+
+	require.NoError(p.t, p.svc.CancelTask(p.t.Context(), task.ID))
+	p.exec("UPDATE dispatches SET lease_expires_at = 1 WHERE id = '" + offer.DispatchID + "'")
+	reaped, err := p.svc.Reap(p.t.Context())
+	require.NoError(p.t, err)
+	require.Equal(p.t, []string{offer.DispatchID}, reaped.StopUnknown)
+
+	return task, offer.DispatchID
+}
+
+// Scenario (issue #1548, review round 2 of PR #1709): a node holds two Dispatches whose stops were not confirmed
+// before their leases ran out. An exit its earlier release queued for one waits in its outbox, so its hello does not
+// say it confirms its exits; the exit it queued now for the other says in its payload that it was confirmed. The
+// confirmed one settles its stop and cancels its Task; the earlier one is refused and its Dispatch stays
+// stop_unknown. The confirmed exit sent again without the payload is the same receipt, as a control plane that does
+// not read the payload hashes none.
+func TestAConfirmedExitSettlesItsStopWhateverTheHelloSaid(t *testing.T) {
+	t.Parallel()
+
+	p := newPlane(t)
+	conn := p.connect()
+
+	legacyTask, legacy := p.stopUnknown(conn)
+	confirmedTask, confirmed := p.stopUnknown(conn)
+
+	refused := p.report(conn, nodeproto.Report{Kind: nodeproto.ReportExited, DispatchID: legacy, Epoch: 1})
+	assert.Equal(t, nodeproto.AckRejected, refused.Status, "an exit an earlier release queued confirms nothing")
+
+	exited := nodeproto.Report{
+		ReportID: "rep_confirmed_exit", Kind: nodeproto.ReportExited, DispatchID: confirmed, Epoch: 1,
+		Payload: json.RawMessage(`{"confirmed":true}`),
+	}
+	ack := p.report(conn, exited)
+	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+	exited.Payload = nil
+	assert.Equal(t, ack, p.report(conn, exited), "the same receipt with or without the payload")
+
+	got, err := p.svc.GetDispatch(t.Context(), confirmed)
+	require.NoError(t, err)
+	assert.Equal(t, orchestration.DispatchCanceled, got.Status)
+	assert.Equal(t, orchestration.TaskCanceled, p.taskStatus(confirmedTask.ID))
+
+	got, err = p.svc.GetDispatch(t.Context(), legacy)
+	require.NoError(t, err)
+	assert.Equal(t, orchestration.DispatchStopUnknown, got.Status)
+	assert.Equal(t, orchestration.TaskBlocked, p.taskStatus(legacyTask.ID))
 }
