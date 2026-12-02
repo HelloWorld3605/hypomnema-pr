@@ -5015,7 +5015,9 @@ capabilities do not exist yet.
   Bot, Bot version or chat on Zen keeps no model and no fallbacks, since fallbacks follow a primary
   (`CheckFallbacksTx`), so it saves and restores again; another keeps its fallbacks but Zen's; the gateway's Zen
   targets go (a gateway model with no other target with them). A profile version's YAML, as the editor shows and
-  Restore applies it, leaves out a model its row no longer has (`EditableSource`). A role routing the owner applied,
+  Restore applies it, leaves out a provider or model its row no longer has and keeps the effort the row kept
+  (`model: {effort: high}`), writing out YAML aliases and merge keys first (`EditableSource`). An undo of a Bot's
+  change checks its fallbacks as a save does, so it never puts back a fallback whose provider is gone. A role routing the owner applied,
   a gateway model's YAML and a gateway key's list of models are left as written, Zen's names in them included. Past
   `gateway_usage` rows stay as history, and an account of runtime `opencode_zen` stays until the owner deletes it,
   served by nothing. Its Down seeds `opencode-zen` again as 00156 did, without what Up took off.

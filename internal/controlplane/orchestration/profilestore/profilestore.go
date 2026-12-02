@@ -784,12 +784,21 @@ func editableProfileSource(p Profile) string {
 	policyKept := agenttool.DefaultPreset(source.Preset) == p.Preset && slices.Equal(source.Tools, p.Tools) &&
 		slices.Equal(source.ToolsOff, p.ToolsOff)
 	fallbacksKept := slices.Equal(source.Fallbacks, p.Fallbacks)
-	// Applying a source always stores the model it names, so a version whose source names one and whose row has none
-	// lost it to a migration.
-	modelKept := p.Model != "" || source.Model == nil || source.Model.Name == ""
+	// Applying a source always stores the provider and model it names, so a version whose source names one its row
+	// has not lost it to a migration; the effort the row kept stays (review of PR #1712, round 2).
+	modelKept := source.Model == nil ||
+		(source.Model.Name == "" || p.Model != "") && (source.Model.Provider == "" || p.Provider != "")
 
 	if policyKept && fallbacksKept && modelKept && source.Instruction == "" {
 		return p.Source
+	}
+
+	// A key projected may come through a YAML merge or hold an anchor another key names: the document is written out
+	// whole first, each alias and merge by what it stands for, as the YAML spec's merge key reads it
+	// (yaml.org/type/merge.html: a key of the map itself wins, then the merged maps in their order).
+	if !modelKept || !fallbacksKept {
+		root = expandAliases(root)
+		doc.Content[0] = root
 	}
 
 	keys := make([]*yaml.Node, 0, len(root.Content)+6)
@@ -799,6 +808,9 @@ func editableProfileSource(p Profile) string {
 		switch {
 		case !policyKept && slices.Contains([]string{"preset", "tools", "tools_off"}, key.Value):
 		case !modelKept && key.Value == "model":
+			if model := keptModel(p); model != nil {
+				keys = append(keys, key, model)
+			}
 		case !fallbacksKept && key.Value == "fallbacks":
 			if len(p.Fallbacks) > 0 {
 				keys = append(keys, key, sequence(p.Fallbacks))
@@ -834,6 +846,80 @@ func editableProfileSource(p Profile) string {
 	}
 
 	return string(raw)
+}
+
+// keptModel is what a version's row kept of a model a migration took off, as a YAML flow mapping: its effort alone
+// is model: {effort: high}, the shape the profile builder writes for an effort without a model
+// (web/src/features/agents/profiles-state.ts); nil when it kept nothing.
+func keptModel(p Profile) *yaml.Node {
+	node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: yaml.FlowStyle}
+
+	for _, field := range [][2]string{{"provider", p.Provider}, {"name", p.Model}, {"effort", p.Effort}} {
+		if field[1] != "" {
+			node.Content = append(node.Content,
+				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: field[0]},
+				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: field[1]})
+		}
+	}
+
+	if len(node.Content) == 0 {
+		return nil
+	}
+
+	return node
+}
+
+// expandAliases is a copy of a node with each alias written as the node it names and each merge key (<<) as the
+// keys it merges that the map does not set itself, earlier merged maps first, and no anchors left.
+func expandAliases(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		return expandAliases(n.Alias)
+	}
+
+	out := *n
+	out.Anchor = ""
+	out.Content = nil
+
+	if n.Kind != yaml.MappingNode {
+		for _, child := range n.Content {
+			out.Content = append(out.Content, expandAliases(child))
+		}
+
+		return &out
+	}
+
+	set := map[string]bool{}
+	for index := 0; index+1 < len(n.Content); index += 2 {
+		if key := n.Content[index]; key.ShortTag() != "!!merge" {
+			set[key.Value] = true
+		}
+	}
+
+	for index := 0; index+1 < len(n.Content); index += 2 {
+		key, value := n.Content[index], n.Content[index+1]
+		if key.ShortTag() != "!!merge" {
+			out.Content = append(out.Content, expandAliases(key), expandAliases(value))
+
+			continue
+		}
+
+		merged := expandAliases(value)
+		maps := []*yaml.Node{merged}
+		if merged.Kind == yaml.SequenceNode {
+			maps = merged.Content
+		}
+
+		for _, m := range maps {
+			for at := 0; m.Kind == yaml.MappingNode && at+1 < len(m.Content); at += 2 {
+				if name := m.Content[at].Value; !set[name] {
+					set[name] = true
+					out.Content = append(out.Content, m.Content[at], m.Content[at+1])
+				}
+			}
+		}
+	}
+
+	return &out
 }
 
 // sequence is a list of names as a YAML flow sequence, as the editor writes one.
