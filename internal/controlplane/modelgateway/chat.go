@@ -101,6 +101,7 @@ var chatAdapters = map[string]chatAdapter{
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeZenKind:            openCode{openCodeZenProvider},
+	openCodeFreeKind:           openCodeFree{},
 }
 
 // openAICompatible serves any provider that takes OpenAI's chat format at
@@ -282,6 +283,12 @@ func (s *Service) upstreamFor(ctx context.Context, t Target) (upstream, chatAdap
 	switch {
 	case !ok:
 		return upstream{}, nil, fmt.Errorf("provider %q is of kind %s, which the gateway does not serve", p.Name, p.Kind)
+	case p.Kind == openCodeFreeKind && !slices.Contains(p.Models, t.UpstreamModel):
+		// OpenCode Free serves only what the free tier's list gives now (issue #1706, decision 2), a gateway name made
+		// for a model that left it too (review of PR #1711): as a model no account's list has, the next target, or
+		// the Bot's fallback, is tried.
+		return upstream{}, nil, fmt.Errorf("%w: %s is not among OpenCode's free models now", ErrModelNotServed,
+			t.UpstreamModel)
 	case !adapter.declared():
 		// A built-in provider has its address in its adapter and its
 		// credentials in the accounts logged in on the control plane.

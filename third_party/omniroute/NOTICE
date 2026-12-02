@@ -1,0 +1,23 @@
+OmniRoute
+Copyright (c) 2026 diegosouzapw
+
+Used under the MIT License (third_party/omniroute/LICENSE). Source: https://github.com/diegosouzapw/OmniRoute at
+73b23ce051.
+
+What is copied from it here, verbatim, each copy carrying the MIT notice (issue #1706, OpenCode Free):
+
+- OpenCode's CLI build-agent system prompt and the CLI's tool schemas, open-sse/executors/opencodeCliPrompt.ts
+  (OPENCODE_CLI_PROMPT_TEMPLATE, OPENCODE_CLI_TOOLS), kept as data in
+  internal/controlplane/modelgateway/opencodefree/cli.json.
+- The Bun relay, scripts/ops/opencode-free-relay.ts, as deploy/controlplane/opencode-free-relay.ts.
+
+What is adapted from it, rewritten in Go (internal/controlplane/modelgateway/opencodefree,
+internal/controlplane/modelgateway/opencode_free_adapter.go, internal/controlplane/subscription/opencode_free.go):
+the free-tier request contract (open-sse/executors/opencodeFreeTierContract.ts applyCanonicalRelayContract,
+canonicalOpencodeSystemPrompt, FREE_TIER_PUBLIC_CREDENTIAL, deriveFreeIdsFromCatalog, rebuildJsonFromForcedStream),
+the relay's dispatch path (opencodeRelay.ts freeTierDispatchBase), the session id
+(open-sse/utils/opencodeHeaders.ts canonicalId), the filter of the injected tools' calls
+(opencodeInjectedToolFilter.ts) and the reading of a free-tier refusal (opencodeFreeTierRetry.ts,
+opencodeGeoBlock.ts isOpencodeFreeTierRefusal).
+
+Files changed by Hypomnema are Hypomnema's; the notices above say what each was copied or adapted from.

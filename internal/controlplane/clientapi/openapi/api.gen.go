@@ -1895,6 +1895,7 @@ const (
 	ProviderKindCodexSubscription       ProviderKind = "codex_subscription"
 	ProviderKindModelGateway            ProviderKind = "model_gateway"
 	ProviderKindOpenaiCompatible        ProviderKind = "openai_compatible"
+	ProviderKindOpencodeFree            ProviderKind = "opencode_free"
 	ProviderKindOpencodeGo              ProviderKind = "opencode_go"
 	ProviderKindOpencodeZen             ProviderKind = "opencode_zen"
 )
@@ -1913,6 +1914,8 @@ func (e ProviderKind) Valid() bool {
 	case ProviderKindModelGateway:
 		return true
 	case ProviderKindOpenaiCompatible:
+		return true
+	case ProviderKindOpencodeFree:
 		return true
 	case ProviderKindOpencodeGo:
 		return true

@@ -370,11 +370,14 @@ type HelloRequest struct {
 	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
 	// token, as before, since an App's token ends after an hour.
 	GitHubApp bool `json:"github_app,omitempty"`
-	// ConfirmsExits says the node reports a worker's exit only once it is confirmed: the shim's own record, a
-	// changed boot ID, or proof the worker never started (issue #1548). The control plane then takes its exit as
-	// the confirmation of a stop that was not confirmed in time (stop_unknown). A node of an earlier release does
-	// not say it, and its exit in stop_unknown is refused, as before.
+	// ConfirmsExits says the node reports a worker's end only from an exit record that proves it, and keeps the
+	// worker until one does (N1, N2 and N3 of the joint design for issues #1546 and #1548): its exited report during a
+	// stop the control plane could not confirm then confirms that stop. A node of an earlier release does not say it,
+	// and its exited report is refused there, as before. A node says it only while no exited report an earlier
+	// release queued waits in its outbox (one whose payload is not Exited with Confirmed), so the hello never vouches
+	// for an exit the node could not confirm (review round 1 of PR #1709).
 	ConfirmsExits bool `json:"confirms_exits,omitempty"`
+
 	// MemoryLimit says whether the node runs its workers in its systemd user slice WorkerSlice, under the memory
 	// ceiling the control plane sends as WorkerMemoryMax (issue #1313); nil: a node of an earlier release, which
 	// does not say.
@@ -878,10 +881,11 @@ const (
 	ErrorInvalid  = "invalid_message"
 )
 
-// Exited is the payload of an exited report. Confirmed says the node queued it from an exit record that proves the
-// worker ended (the joint design for issues #1546 and #1548, N3); a report an earlier release queued has no payload.
-// The control plane takes a confirmed exit as the confirmation of a stop that was not confirmed in time, whatever the
-// node's hello said, and hashes no payload into its receipt, so a repeat with or without it is the same call.
+// Exited is the payload of an exited report. Confirmed says the node queued it from an exit record that proves
+// the worker ended (the joint design for issues #1546 and #1548, N3): set by every node that says ConfirmsExits,
+// absent from a report an earlier release queued. The control plane takes a confirmed exit as the confirmation of a
+// stop that was not confirmed in time, whatever the node's hello said, and hashes no payload into its receipt, so a
+// repeat with or without it is the same call; a control plane that does not read it ignores it.
 type Exited struct {
 	Confirmed bool `json:"confirmed,omitempty"`
 }

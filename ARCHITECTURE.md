@@ -4181,8 +4181,9 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   both. Each key is served its own workspace's list, and a model goes only to a key whose list has it, as a Codex
   account's does (#814): two keys may be of two workspaces. `accounts models` reads the Console list, `GET opencode.ai/console/api/v1/models`, provider `opencode`: the
   models the workspace has enabled, their chat models on a wire the gateway calls, each with its wire, window and
-  largest output, leaving out models priced 0 in and out (free models, which OpenCode serves only to OpenCode and
-  refuses with 403 to other clients, even with a key; omniroute tells them by their price). There is no limits
+  largest output, leaving out models priced 0 in and out (free models, which OpenCode refuses with 403 to a key,
+  even one of its own Console; omniroute tells them by their price; the gateway serves them with no key as OpenCode
+  Free, below, issue #1706). There is no limits
   call: Zen spends the workspace's balance, and no balance or usage is read. The gateway's OpenCode Zen provider runs
   under these accounts (below).
 - While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
@@ -4270,15 +4271,15 @@ flowchart LR
 
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
 [decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
-OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions, OpenCode Go and OpenCode Zen, searches the web and reads pages, and makes images (below). Other provider formats and other
+OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
+Claude subscriptions, OpenCode Go, OpenCode Zen and OpenCode Free, searches the web and reads pages, and makes images (below). Other provider formats and other
 capabilities do not exist yet.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
   kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
-  `claude_subscription`, `opencode_go`, `opencode_zen`) and
+  `claude_subscription`, `opencode_go`, `opencode_zen`, `opencode_free`) and
   a model that provider offers, so a model that cannot
   be served is refused when applied.
 - The gateway serves every model of every subscription under `<provider>/<model>`, such as
@@ -4302,6 +4303,12 @@ capabilities do not exist yet.
   as in 9router-go and 9router, issue #1491) and OpenCode Go
   (`GET opencode.ai/inference/go/v1/models`, its chat models on a wire the gateway calls, each with its wire, window
   and largest output; issue #854) and OpenCode Zen (each key's Console list above, unioned as Codex's; issue #965).
+  OpenCode Free, which has no account, is given OpenCode's public list read with no key (`GET opencode.ai/zen/v1/models`,
+  `subscription.OpenCodeFree`), its chat models on the chat completions wire priced 0 in and out and not deprecated,
+  at each update (`VendorModels.WithFreeModels`; issue #1706, as OmniRoute's `deriveFreeIdsFromCatalog` reads the free
+  tier from the live catalog): its provider is set to every list OpenCode answers, one naming no free model too, so a
+  model the free tier stopped giving is no longer served; a model a Bot or profile uses leaves with the others
+  (`ReplaceProviderModels`, review of PR #1711), and only a list that cannot be read leaves it as it is.
   OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
   and Zen's providers also drop a model they list that two readings in a row left out
   (each counted once, by when it was read), since its requests go only to accounts whose list has the model (issue
@@ -5044,7 +5051,7 @@ capabilities do not exist yet.
   - Each model is called at `opencode.ai/inference` (OpenCode's inference root, not the references' older `/zen/v1`)
     on the wire the Console list names for it, at the same three paths, translated the same way, with the same
     headers: the key, `User-Agent: hypomnema/<version>` and the hashed `x-opencode-session`. No OpenCode identity is
-    sent (owner, 2026-11-20), so OpenCode's free models are not served.
+    sent under a key (owner, 2026-11-20), so Zen serves none of OpenCode's free models: `opencode-free` does (below).
   - A 402, or a refusal carrying one of OpenCode's quota codes (`insufficient_quota`, `usage_not_included`,
     `billing_error`, `budgetlimiterror`, `creditlimitexceeded`, read where opencode reads codes: `code`,
     `error_type`, `error.code`, `error.type`, `error.error_type`, or a message's `[code]` label), is a used-up balance
@@ -5053,9 +5060,49 @@ capabilities do not exist yet.
     answered as 402, the class opencode reads both as (`provider-error.ts` `QUOTA_CODES` and its 402; omniroute's
     402 `quota_exhausted`). A 401
     marks the key refused. Any other refusal rests the key as every built-in provider's account rests (above).
-  - Not built: the free models (`Bearer public` and OpenCode's identity, which the owner refused), Zen's balance or
-    usage, recording the `usage.cost` Zen answers or using its price rows for billing (the maker's row still applies
-    where available), Gemini, `interactions`, image models.
+  - Not built: Zen's balance or usage, recording the `usage.cost` Zen answers or using its price rows for billing
+    (the maker's row still applies where available), Gemini, `interactions`, image models. The free models, left out
+    here on 2026-11-20, are served by `opencode-free` since issue #1706 (owner, 2026-12-02).
+- `opencode-free` (kind `opencode_free`, issue #1706, seeded by its migration unless the owner already named a provider
+  `opencode-free`, which is then left as it is; its way back clears what names it as 00156's does for Zen) serves
+  OpenCode's free models as `opencode-free/<model>` with no account and no key, done as OmniRoute does it (owner,
+  2026-12-02; OmniRoute `73b23ce051`, 9Router `5ae63d2`, both MIT, `third_party/omniroute/NOTICE`,
+  `third_party/9router/NOTICE`). Its list is OpenCode's public one (above); a model not in it is refused, under
+  `opencode-free/<model>` (`model_not_found`) and as the target of a gateway name made before it left the list
+  (`upstreamFor`: not served, so the name's next target or the Bot's fallback is tried). A Bot or profile whose free
+  model left the list keeps naming it, and its requests are refused until the owner chooses another. No role chain
+  or profile names a free model.
+  - Chat completions only (`modelgateway/opencode_free_adapter.go`, `modelgateway/opencodefree`): the chat route
+    serves it; `/v1/messages` answers 400 ("served on /v1/chat/completions only") when only free targets are left,
+    and `/v1/responses` serves none of them. The request goes to the Bun relay on the
+    control plane's host, `http://127.0.0.1:20199/inference/v1/chat/completions` (`Config.OpenCodeFreeRelayURL`),
+    which re-sends it to `https://opencode.ai` with its path, headers and body unchanged and streams the answer back
+    (`deploy/controlplane/opencode-free-relay.ts`, OmniRoute's `scripts/ops/opencode-free-relay.ts` copied verbatim:
+    the free tier answers 429 to any client but Bun's fetch with OpenCode's CLI request, issue #1706's live check of
+    2026-12-02).
+  - The body is the CLI's (`opencodefree.Body`, OmniRoute `applyCanonicalRelayContract`): `messages[0]` is OpenCode's
+    CLI build-agent system prompt for the model and the day, the caller's messages (its system ones too) after it,
+    the caller's tools first and then every CLI tool it did not declare by name, `stream: true` with its usage. The
+    prompt and the tool schemas are OmniRoute's `opencodeCliPrompt.ts` copied verbatim (`opencodefree/cli.json`).
+  - The headers are the CLI's (`opencodefree.Header`; 9Router `opencode-zen.js`, OmniRoute `opencodeHeaders.ts`):
+    `Authorization: Bearer public`, `User-Agent: opencode/1.18.31`, `x-opencode-client: desktop`,
+    `x-opencode-project: global`, `x-opencode-session` minted as the CLI mints one (`ses_`, 12 hex of
+    `~(ms*0x1000+1)` over 48 bits with `ms` less than a day before the start of today, stable for a conversation
+    through the day, and 14 base62 of its hash), `x-opencode-request` (`msg_`, the time and 14 random base62),
+    `Accept: text/event-stream`.
+  - The answer: calls to the CLI tools the gateway declared are dropped from the stream, the caller's own calls keep
+    their order numbered from 0, and a `tool_calls` finish with none of them left is `stop` (OmniRoute
+    `opencodeInjectedToolFilter.ts`); a caller that asked for JSON gets one completion rebuilt from the stream
+    (`translated`, as OmniRoute's `rebuildJsonFromForcedStream`). Its usage is recorded at cost 0.
+  - A 429 `FreeUsageLimitError` or 403 `FreeTierError` rests the model in memory, there being no account to rest,
+    until the reset OpenCode names (at most two hours), else two minutes, and the request moves on to the model's
+    next target and the Bot's fallbacks, its code `usage_limit` or `auth`; it is never sent again in the same shape
+    (OmniRoute `opencodeFreeTierRetry.ts`: the request, not the account, was refused). While the model rests the
+    gateway answers it as a model whose accounts all rest, and writes the wait placement reads.
+  - Not built: OmniRoute's other free-tier machinery (placeholder tools, shape probes, egress throttle, a v2
+    fingerprint, proxies), which its own notes say no longer works since 2026-11-05; the Responses and Messages wires
+    upstream; `jev-1.13-free` on `/zen/v1/systemone` (issue #1216). OpenCode gates its free tier and has changed the
+    gate before; requests carry no account, so a block falls on the control plane's IP.
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
@@ -6921,6 +6968,11 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   of the node service, a reconnect) and a hello without one (an older node, a system without one) record nothing,
   and the latter keeps the saved ID. The boot ID decides nothing about Dispatches and is not in the client API,
   the web client or the metrics.
+- A node of this release also says it confirms its exits (`confirms_exits`): it reports a worker's end only from an
+  exit record that proves it (the shim item below), and each `exited` report it queues says so in its payload
+  (`{"confirmed": true}`). While an `exited` report an earlier release queued, without that payload, waits in the
+  outbox, the hello leaves the field out, so it never vouches for an exit the earlier release may have made up. A
+  node of an earlier release leaves the field out.
 - It then holds one WebSocket at `/node/v1/socket` with JSON `{type, payload}` frames of at most 1 MiB.
 - Installing a node (after Omnara's `GET /install/omnarad.sh` and `omnarad install`): the control plane serves a
   shell script at `GET /install/node.sh`, which holds no secret. It names the control plane (`HYPOMNEMA_PUBLIC_URL`,
@@ -6940,7 +6992,15 @@ Node API (`internal/controlplane/nodeapi`, protocol in `internal/shared/nodeprot
   - `deploy/controlplane/setup-controlplane.sh`, run once with sudo, runs the control plane as
     `hypomnema-cp.service` (its user, its `env` sourced, logging to `serve.log`) and installs
     `hypomnema-update.service`, a root oneshot, with `hypomnema-update.timer`, two minutes after boot and every five
-    minutes after.
+    minutes after. For OpenCode Free (issue #1706) it also installs Bun, pinned by version and checksum, in the
+    control plane user's `~/.local` (`deploy/controlplane/install-bun.sh`, run as that user), puts the relay script
+    root-owned in `/usr/local/lib/hypomnema/opencode-free-relay.ts`, and writes and starts
+    `hypomnema-opencode-relay.service`, a systemd user unit of that user bound to `127.0.0.1:20199` only, letting the
+    user linger so that its manager runs without a login. The unit clears `OPENCODE_FREE_RELAY_TOKEN`,
+    `OPENCODE_FREE_RELAY_PROXY_ALLOWLIST` and `OPENCODE_FREE_RELAY_UPSTREAM`, so the copied relay's other paths (a bind
+    off loopback with a token, another upstream) stay closed, and the gateway never sends the relay's
+    `x-opencode-relay-proxy` or `x-opencode-relay-auth` header. The relay's tests run under `make pi-extension-check` with
+    Node 24, and under Bun where it is installed.
   - The oneshot runs the root-owned `/usr/local/bin/hypomnema update --user U --home DIR`
     (`internal/controlplane/selfupdate`). It holds a `flock` on `/var/lib/hypomnema-update/lock` (a second update
     gives up), reads the latest release's manifest, and does nothing unless the release is newer than its own
@@ -7520,7 +7580,25 @@ Node (`internal/node`):
     and closes stdin. If the worker is still alive after 30 s, the Supervisor asks the shim to kill it over the
     Dispatch's private socket, not by a recorded PID. A stop first revokes a launch the shim has not claimed; a
     shim that does not answer is killed with its process group only if its recorded identity still matches (the
-    temp-directory item below), and its exit stays unconfirmed.
+    temp-directory item below). The exit record that stop writes is confirmed only on proof that the worker ended
+    (the joint design for issues #1546 and #1548): no PID was recorded (the shim records it before it may claim its
+    launch), the shim was recorded in another boot, or, on a node whose workers run in scopes, the shim, its group
+    and its session are gone and the Dispatch's scope holds no live process over its subtree (`cgroup.events`
+    `populated 0`, the scope gone, or only an adopted worker's holder left). The scope taken is the one the shim
+    recorded in its identity when it was its Dispatch's own (`memlimit.OwnScope`), or an adopted worker's holder's.
+    On a node without scopes only the first two prove it (the owner's strict rule, 2026-12-02). Otherwise the record
+    is unconfirmed, and a later stop goes on past it, replacing it through a temporary file of its own once proved.
+    The Supervisor reports a worker's end only from a confirmed record: an unconfirmed one reports nothing and the
+    reader keeps the Dispatch, so no other worker starts for it, until a confirmed record replaces it or the worker
+    is released. A shim found dead is stopped once and its record read, never a made-up exit; a start that fails
+    after its shim launched stops it and hands it to the reader, which reports the failure (or the stop, for a start
+    a stop canceled) once confirmed. Each stop the control plane asks again (each lease renewal's `StopRequested`)
+    retries the kill of a worker whose end is unconfirmed; when that still proves nothing, the node reads the scope's
+    kills for memory and writes `cgroup.kill` of the Dispatch's verified scope (found by its unit's name with
+    `systemctl --user show` and checked as its own, or an adopted worker's holder's scope, as t3code's
+    `AgentScope.kill` and Nomad's process wrangler), and tries once more. Release, a hello's `release` and a reattach
+    never kill a scope: a hello's `release` cancels a start still running and releases the worker without asking it
+    to stop, and Release waits for a kill already being written and keeps any later one from starting. Without a verified scope the stop stays unconfirmed for the owner.
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in
@@ -8694,7 +8772,8 @@ the internet, so that a machine created at a provider can install the node from 
 
 - Control plane: zm, user `dat`, `~/hypomnema-cp` (binary, `env`, SQLite in `data/`), since 2026-11-13 the systemd
   unit `hypomnema-cp.service` (a tmux session `hyp-cp` until then) updated from each release by
-  `hypomnema-update.timer` (v0.9.7 was the first), listening on `0.0.0.0:18990` since 2026-11-16 (`127.0.0.1:18990`
+  `hypomnema-update.timer` (v0.9.7 was the first). OpenCode Free's relay unit, `hypomnema-opencode-relay.service`
+  (issue #1706), is not on zm yet (2026-12-02); `setup-controlplane.sh`, run again with sudo, puts it there. The control plane listens on `0.0.0.0:18990` since 2026-11-16 (`127.0.0.1:18990`
   until then; the owner's choice, issue #581), so that the machine's Nginx Proxy Manager container reaches it at
   `172.17.0.1:18990`. It publishes `https://hypomnema.vadan.app` (Let's Encrypt, HTTPS forced, websockets on,
   buffering off, 130 MiB bodies, a 4 MiB request body buffer, 720 s timeouts; proxy host 33, its advanced config

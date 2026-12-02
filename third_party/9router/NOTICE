@@ -1,0 +1,11 @@
+9Router
+Copyright (c) 2024-2026 decolua and contributors
+
+Used under the MIT License (third_party/9router/LICENSE). Source: https://github.com/decolua/9router at 5ae63d2.
+
+What is adapted from it here, rewritten in Go (issue #1706, OpenCode Free;
+internal/controlplane/modelgateway/opencodefree/headers.go): the headers a free model's request carries and the
+request id (open-sse/executors/opencode-zen.js buildHeaders, generateRequestId), and the keyless provider of
+OpenCode's free models (open-sse/providers/registry/opencode.js, "OpenCode Free", noAuth).
+
+Files changed by Hypomnema are Hypomnema's; the notice above says what each was adapted from.

@@ -49,8 +49,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,6 +90,72 @@ func (l Limit) Hello() *nodeproto.MemoryLimit {
 
 // ScopeName is the transient scope a Dispatch's worker runs in.
 func ScopeName(dispatchID string) string { return "hypomnema-worker-" + dispatchID + ".scope" }
+
+// OwnScope reports whether dir is the Dispatch's own scope in WorkerSlice: the only cgroup a stop may kill or take
+// as proof that a worker ended (the joint design for issues #1546 and #1548, N3 and N4).
+func OwnScope(dir, dispatchID string) bool {
+	return inSlice(dir) && filepath.Base(dir) == ScopeName(dispatchID)
+}
+
+// inSlice says a cgroup directory is a scope inside WorkerSlice.
+func inSlice(dir string) bool {
+	return strings.Contains(dir, "/"+nodeproto.WorkerSlice+"/")
+}
+
+// ScopeEmpty says no live process is left in a scope's cgroup and every cgroup under it, but holder, when more than
+// 0: its cgroup.events reads "populated 0", which the kernel writes only when no live process is in the cgroup and its
+// descendants (Documentation/admin-guide/cgroup-v2.rst, "populated"); or the scope is gone, as systemd removes a
+// scope with its last process; or every cgroup.procs of the subtree lists only holder, the process that keeps an
+// adopted worker's scope until its end is read (Holder). What cannot be read is not taken for empty.
+func ScopeEmpty(dir string, holder int) (bool, error) {
+	events, err := os.ReadFile(filepath.Join(dir, "cgroup.events")) //nolint:gosec // the kernel's file
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+			return true, nil
+		}
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	populated, err := eventCount(events, "populated")
+	if err != nil {
+		return false, err
+	}
+
+	if populated == 0 {
+		return true, nil
+	}
+
+	if holder <= 0 {
+		return false, nil
+	}
+
+	others := false
+	err = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return err
+		}
+
+		procs, err := os.ReadFile(filepath.Join(path, "cgroup.procs")) //nolint:gosec // the kernel's file
+		if err != nil {
+			return err
+		}
+
+		for _, field := range strings.Fields(string(procs)) {
+			if field != strconv.Itoa(holder) {
+				others = true
+
+				return filepath.SkipAll
+			}
+		}
+
+		return nil
+	})
+
+	return err == nil && !others, err
+}
 
 // Scope is the command that runs the argv after it in the Dispatch's scope inside WorkerSlice: systemd-run moves
 // itself into the new scope and then executes the argv, which keeps its pid. memoryMax, when more than 0, is the
@@ -126,16 +195,26 @@ func SliceProperties(memoryMax int64) []string {
 // OOMKills is the oom_kill count of a cgroup's memory.events: how many of its processes, and its descendants',
 // any OOM killer killed (the kernel's Documentation/admin-guide/cgroup-v2.rst).
 func OOMKills(events []byte) (int64, error) {
+	n, err := eventCount(events, "oom_kill")
+	if err != nil {
+		return 0, fmt.Errorf("memory.events: %w", err)
+	}
+
+	return n, nil
+}
+
+// eventCount is the count of a key of a cgroup's flat-keyed events file, such as memory.events or cgroup.events.
+func eventCount(events []byte, key string) (int64, error) {
 	sc := bufio.NewScanner(bytes.NewReader(events))
 	for sc.Scan() {
-		key, value, ok := strings.Cut(strings.TrimSpace(sc.Text()), " ")
-		if !ok || key != "oom_kill" {
+		name, value, ok := strings.Cut(strings.TrimSpace(sc.Text()), " ")
+		if !ok || name != key {
 			continue
 		}
 
 		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		if err != nil || n < 0 {
-			return 0, fmt.Errorf("memory.events has oom_kill %q", value)
+			return 0, fmt.Errorf("%s is %q", key, value)
 		}
 
 		return n, nil
@@ -145,7 +224,7 @@ func OOMKills(events []byte) (int64, error) {
 		return 0, err
 	}
 
-	return 0, errors.New("memory.events has no oom_kill")
+	return 0, fmt.Errorf("no %s", key)
 }
 
 // Ceiling applies the control plane's ceiling to WorkerSlice, once each time it changes.

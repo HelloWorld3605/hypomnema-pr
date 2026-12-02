@@ -120,10 +120,12 @@ func NewOpenCodeGo(base string, clock platform.Clock) *OpenCodeGo {
 // openCodeModel is one row of Go's model list, or one model of the Console list (opencode
 // console/api/models.mdx: the same models.dev fields).
 type openCodeModel struct {
-	ID    string                     `json:"id"`
-	Type  string                     `json:"type"`
-	API   map[string]json.RawMessage `json:"api"`
-	Limit struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// Status is models.dev's status, "deprecated" for a model on its way out (OpenCode Free's list leaves one out).
+	Status string                     `json:"status"`
+	API    map[string]json.RawMessage `json:"api"`
+	Limit  struct {
 		Context int64 `json:"context"`
 		Output  int64 `json:"output"`
 	} `json:"limit"`
