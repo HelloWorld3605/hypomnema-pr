@@ -222,7 +222,9 @@ func TestReviewLiveCatalogUsesListModelsResponse(t *testing.T) {
 		Keys: func(context.Context) ([]speech.Key, error) {
 			return []speech.Key{{Provider: "elevenlabs", Name: "speech-elevenlabs", Value: "xi"}}, nil
 		},
-		Settings:      func(context.Context) (speech.Settings, error) { return speech.Settings{Off: []string{"soniox"}}, nil },
+		Settings: func(context.Context) (speech.Settings, error) {
+			return speech.Settings{Off: []string{"soniox"}}, nil
+		},
 		ElevenLabsURL: srv.URL,
 	})
 
