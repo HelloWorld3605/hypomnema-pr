@@ -35,6 +35,8 @@ type Realtime struct {
 	Answer  func(stream int, start map[string]any, received int) (messages []string, drop bool)
 	End     func(stream int, start map[string]any) []string
 	Opening func(connection int)
+	// Refuse is asked before each connection is accepted, for a status to refuse its handshake with (0 accepts it).
+	Refuse func(connection int) int
 
 	mu          sync.Mutex
 	streams     []*Stream
@@ -75,6 +77,14 @@ func (f *Realtime) serve(w http.ResponseWriter, r *http.Request) {
 
 	if f.Opening != nil {
 		f.Opening(connection)
+	}
+
+	if f.Refuse != nil {
+		if status := f.Refuse(connection); status != 0 {
+			http.Error(w, "refused", status)
+
+			return
+		}
 	}
 
 	conn, err := websocket.Accept(w, r, nil)

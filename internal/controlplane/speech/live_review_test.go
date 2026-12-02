@@ -242,3 +242,63 @@ func TestReviewLiveCatalogUsesListModelsResponse(t *testing.T) {
 
 	assert.Equal(t, []string{"scribe_v2_realtime"}, live)
 }
+
+// The review of PR #1733, round 2, the P1: with the default order and waits, Soniox keeps "Before." up to 2.60 s and
+// its stream drops; its key is then refused, so ElevenLabs hears the replay and times a new word, "Next", at
+// 2.58-2.75 s, a little before the old end. The duplicate is dropped; the new word is kept.
+func TestRound2DefaultOrderKeepsNextWordAfterSonioxFails(t *testing.T) {
+	t.Parallel()
+
+	second := 10 * len(tenth())
+	soniox := &speechtest.Realtime{
+		Refuse: func(connection int) int {
+			if connection > 0 {
+				return http.StatusUnauthorized
+			}
+
+			return 0
+		},
+		Answer: func(stream int, _ map[string]any, received int) ([]string, bool) {
+			if stream == 0 && received == 3*second {
+				return []string{speechtest.Tokens(true, true,
+					speechtest.Token{Text: "Before.", Start: 2000, End: 2600, Speaker: "1"})}, true
+			}
+
+			return nil, false
+		},
+	}
+	elevenLabs := &speechtest.ElevenLabsRealtime{
+		Answer: func(_ int, _ url.Values, received int) ([]string, bool) {
+			if received == 3*second {
+				return speechtest.Messages(speechtest.Committed(
+					speechtest.Word{Text: "Before.", Start: 2.0, End: 2.6},
+					speechtest.Word{Text: "Next", Start: 2.58, End: 2.75},
+					speechtest.Word{Text: "item.", Start: 2.75, End: 2.9},
+				)), false
+			}
+
+			return nil, false
+		},
+	}
+	svc := speech.New(speech.Config{
+		Keys:              func(context.Context) ([]speech.Key, error) { return bothKeys(), nil },
+		SonioxRealtimeURL: soniox.Serve(t), ElevenLabsRealtimeURL: elevenLabs.Serve(t),
+	})
+	v := &voices{}
+
+	live, err := svc.Live(t.Context(), speech.LiveRequest{After: -1}, v.listener())
+	require.NoError(t, err)
+	t.Cleanup(live.Close)
+
+	for range 30 {
+		require.NoError(t, live.Append(tenth()))
+	}
+
+	require.Eventually(t, func() bool { return len(v.said()) >= 2 }, 15*time.Second, 10*time.Millisecond)
+
+	assert.Equal(t, []speech.Segment{
+		{Start: 2 * time.Second, End: 2600 * time.Millisecond, Text: "Before.", Speaker: "1"},
+		{Start: 2580 * time.Millisecond, End: 2900 * time.Millisecond, Text: "Next item."},
+	}, v.said())
+	assert.Equal(t, speech.ProviderElevenLabs, live.Provider())
+}
