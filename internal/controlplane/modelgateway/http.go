@@ -45,9 +45,6 @@ type Config struct {
 	// OpenCodeGoBaseURL is OpenCode Go's inference root; empty: opencode.ai's.
 	// Tests name their own.
 	OpenCodeGoBaseURL string
-	// OpenCodeZenBaseURL is OpenCode's inference root, where Zen's models are
-	// served; empty: opencode.ai's. Tests name their own.
-	OpenCodeZenBaseURL string
 	// Web searches the web and reads pages for /v1/search and /v1/web/fetch
 	// (issue #354); nil: those routes answer that there is none.
 	Web *websearch.Service
@@ -72,8 +69,6 @@ type Server struct {
 	antigravity    *antigravityState
 	// goURL is OpenCode Go's inference root (issue #854).
 	goURL string
-	// zenURL is OpenCode's inference root, for OpenCode Zen (issue #965).
-	zenURL string
 	// accountState is what is remembered of every built-in provider's accounts.
 	accountState *accountState
 	// web serves the web's search and pages; nil when the control plane gave none.
@@ -121,10 +116,6 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenCodeGoBaseURL = openCodeGoBaseURL
 	}
 
-	if cfg.OpenCodeZenBaseURL == "" {
-		cfg.OpenCodeZenBaseURL = openCodeZenBaseURL
-	}
-
 	if cfg.AntigravityBaseURL == "" {
 		cfg.AntigravityBaseURL = cloudcode.DailyHost
 	}
@@ -137,7 +128,6 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		antigravityURL:  strings.TrimRight(cfg.AntigravityBaseURL, "/"),
 		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
 		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
 		accountState:    newAccountState(),
 		web:             cfg.Web,
 		wholeChatClient: &http.Client{Transport: wholeChatTransport},

@@ -254,9 +254,7 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 
 	const (
 		antigravity       = "antigravity-subscription"
-		zen               = "opencode-zen"
 		antigravitySource = modelgateway.SourceAntigravity
-		snapshotSource    = modelgateway.SourceModelsDev
 		unknown           = modelgateway.SourceUnknown
 	)
 	g := newSubscriptionGateway(t)
@@ -277,9 +275,6 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 			[]string{"-low", "-medium", "-high", "-xhigh", "-sonar", "-tiered-high", "-tiered-xhigh"},
 			1048576, 65536, antigravitySource},
 		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 1048576, 65536, antigravitySource},
-		{zen, "glm-5.3", []string{""}, 1000000, 131072, snapshotSource},
-		{zen, "kimi-k3", []string{""}, 1048576, 1048576, snapshotSource},
-		{zen, "minimax-m3", []string{""}, 512000, 128000, snapshotSource},
 		{antigravity, "gemini-4-neon-unlisted-low", []string{""}, 0, 0, unknown},
 	} {
 		for _, variant := range family.variants {

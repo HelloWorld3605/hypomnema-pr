@@ -49,8 +49,8 @@ type Model struct {
 
 // priced reports whether the gateway uses this model's price.
 func (m Model) priced() bool {
-	// The OpenCode Zen snapshot supplies model attributes. Zen retains its
-	// existing pricing fallback to the maker's row.
+	// models.dev's opencode rows are kept in the book (gen's vendors) but never
+	// priced: a model of theirs is priced from its maker's row.
 	return m.Vendor != "opencode" && m.Input != nil && m.Output != nil
 }
 
@@ -99,8 +99,6 @@ func vendorsOf(kind, model string) []string {
 		out = append(out, "openai")
 	case "opencode_go":
 		out = append(out, "opencode-go")
-	case "opencode_zen":
-		out = append(out, "opencode")
 	}
 
 	lower := strings.ToLower(model)

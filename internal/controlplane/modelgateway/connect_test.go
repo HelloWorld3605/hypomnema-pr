@@ -42,7 +42,7 @@ func newConnectGateway(t *testing.T) (g, bare *modelgateway.Service) {
 			return "responses", true
 		case kind == "opencode_go" && upstream == "glm-5.3":
 			return "chat-completions", true
-		case kind == "opencode_go" || kind == "opencode_zen":
+		case kind == "opencode_go":
 			return "messages", true
 		}
 

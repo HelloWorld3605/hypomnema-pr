@@ -400,8 +400,8 @@ func TestTaskValuesWinOverProfileDefaults(t *testing.T) {
 	}, got, "the gateway's names of the subscription's models (issue #549); a Task's model under its own provider")
 }
 
-// Scenario: OpenCode Zen comes to offer the models a profile and a Task name (issues #965, #1002). The profile keeps
-// the provider it names and the Task the one its model names, so both dispatch where they did before.
+// Scenario: a second provider comes to offer the models a profile and a Task name (issues #965, #1002). The profile
+// keeps the provider it names and the Task the one its model names, so both dispatch where they did before.
 func TestAProviderAddedLaterChangesNoDispatch(t *testing.T) {
 	t.Parallel()
 
@@ -412,7 +412,7 @@ func TestAProviderAddedLaterChangesNoDispatch(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = w.s.Profiles().ApplyProvider(t.Context(), "",
-		"name: opencode-zen\nkind: opencode_zen\nmodels: [claude-opus-5-5, claude-haiku-5-5]\n")
+		"name: opencode-go\nkind: opencode_go\nmodels: [claude-opus-5-5, claude-haiku-5-5]\n")
 	require.NoError(t, err)
 
 	w.gatewayAccount("claude")

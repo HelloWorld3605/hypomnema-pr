@@ -10593,7 +10593,7 @@ components:
           description: The model's or the key's name, or the account's label; empty for an account since removed.
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen).
+          description: An account's runtime (claude, codex, antigravity, opencode_go).
         counts: { $ref: "#/components/schemas/GatewayUsageCounts" }
     GatewayPerformance:
       type: object
@@ -10787,10 +10787,10 @@ components:
       properties:
         runtime:
           type: string
-          enum: [claude, opencode_go, opencode_zen]
+          enum: [claude, opencode_go]
           description: >-
             The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go
-            (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
+            (issue #854), whose Console API key is the account.
         label:
           type: string
           minLength: 1
@@ -11017,9 +11017,8 @@ components:
         Where a value comes from; codex is the window Codex itself gives a Codex
         subscription's model, antigravity the window or largest output
         CLIProxyAPI's registry gives an Antigravity subscription's model,
-        opencode_go the one OpenCode Go's model list gives a Go model,
-        opencode_zen the one OpenCode's Console list gives a Zen model.
-      enum: [set, models_dev, codex, antigravity, opencode_go, opencode_zen, unknown]
+        opencode_go the one OpenCode Go's model list gives a Go model.
+      enum: [set, models_dev, codex, antigravity, opencode_go, unknown]
     GatewayModelInputKind:
       type: string
       enum: [text, image]
@@ -12035,7 +12034,6 @@ components:
             - codex_subscription
             - antigravity_subscription
             - opencode_go
-            - opencode_zen
             - model_gateway
         base_url: { type: string }
         api_key_ref:

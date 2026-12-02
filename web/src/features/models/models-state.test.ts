@@ -154,22 +154,14 @@ describe("a subscription", () => {
     expect(claude?.name).toBe("Claude")
   })
 
-  it("keeps OpenCode Go's keys and OpenCode Zen's apart", () => {
-    const [go, zen] = subscriptionsOf(
-      [provider("opencode-go", "opencode_go"), provider("opencode-zen", "opencode_zen")],
-      [
-        account("go-key", { runtime: "opencode_go" }),
-        account("zen-key", { runtime: "opencode_zen" }),
-      ],
+  it("gives OpenCode Go its own keys and no other runtime's", () => {
+    const [go] = subscriptionsOf(
+      [provider("opencode-go", "opencode_go")],
+      [account("go-key", { runtime: "opencode_go" }), account("claude-key", { runtime: "claude" })],
     )
 
+    expect(go).toMatchObject({ name: "OpenCode Go", account: "OpenCode Go key", runtime: "opencode_go" })
     expect(go?.accounts.map((a) => a.id)).toEqual(["go-key"])
-    expect(zen).toMatchObject({
-      name: "OpenCode Zen",
-      account: "OpenCode Zen key",
-      runtime: "opencode_zen",
-    })
-    expect(zen?.accounts.map((a) => a.id)).toEqual(["zen-key"])
   })
 
   it("serves while one account can, and says why when none can", () => {

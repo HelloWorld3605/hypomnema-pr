@@ -415,8 +415,7 @@ func ownersToFix(code CoolingCode) bool {
 
 // ownersWait is how long a rest the owner ends (ownersToFix) lasts: the usage wait, or the reset the provider names
 // when that is later, at most maxProviderReset. A shorter Retry-After is not trusted: a used-up balance comes back
-// only when the owner adds credit (opencode_adapter.go's Zen rest, "an hour whatever Retry-After says"; review of
-// PR #1342).
+// only when the owner adds credit (review of PR #1342).
 func ownersWait(now, reset time.Time) time.Duration {
 	return max(quotaCooldown, min(reset.Sub(now), maxProviderReset))
 }

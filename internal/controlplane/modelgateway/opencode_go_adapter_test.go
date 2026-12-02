@@ -391,3 +391,103 @@ func TestGoRefusalsAreReadAsOpencodeReadsThem(t *testing.T) {
 		assert.Equal(t, c.code, modelgateway.ClassifyFailure(c.status, codes, c.body), name)
 	}
 }
+
+// Scenario (issue #1707, OpenCode Zen removed): each of Go's wires is still sent the request it was sent before Zen
+// went: a POST to the same path under Go's inference root, with the same headers and nothing else of the client's.
+func TestGoIsSentTheSameRequestAfterZenWent(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu    sync.Mutex
+		lines []string
+	)
+
+	backend := newGoBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		lines = append(lines, r.Method+" "+r.URL.RequestURI())
+		mu.Unlock()
+
+		switch r.URL.Path {
+		case "/openai/v1/chat/completions":
+			stream("data: "+`{"id":"c1","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":"stop"}]}`+
+				"\n\n", "data: [DONE]\n\n")(w, r)
+		case "/anthropic/v1/messages":
+			stream(claudeHello...)(w, r)
+		case "/openai/v1/responses":
+			stream(helloEvents...)(w, r)
+		default:
+			http.Error(w, "unexpected "+r.URL.Path, http.StatusTeapot)
+		}
+	})
+	g := newGoGateway(t, backend, &accounts{})
+
+	for model, want := range map[string]http.Header{
+		"glm-5.3": {
+			"Authorization": {"Bearer access-0"}, "Accept": {"text/event-stream"},
+		},
+		"minimax-m3": {
+			"X-Api-Key": {"access-0"}, "Anthropic-Version": {"2023-06-01"}, "Accept": {"text/event-stream"},
+		},
+		"gpt-6-luna": {
+			"Authorization": {"Bearer access-0"}, "Accept": {"text/event-stream"},
+		},
+	} {
+		status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, model))
+		require.Equal(t, http.StatusOK, status, "%s: %s", model, body)
+
+		mu.Lock()
+		line := lines[len(lines)-1]
+		mu.Unlock()
+		assert.Equal(t, map[string]string{
+			"glm-5.3": "POST /openai/v1/chat/completions", "minimax-m3": "POST /anthropic/v1/messages",
+			"gpt-6-luna": "POST /openai/v1/responses",
+		}[model], line, model)
+
+		headers, _ := backend.got.last(t)
+		session := headers.Get("X-Opencode-Session")
+		assert.Len(t, session, 32, model)
+
+		want.Set("Content-Type", "application/json")
+		want.Set("User-Agent", "hypomnema/"+platform.Version)
+		want.Set("X-Opencode-Session", session)
+
+		got := http.Header{}
+		for name := range headers {
+			switch name {
+			case "Accept-Encoding", "Content-Length":
+				// Go's HTTP client sets these itself.
+			default:
+				got[name] = headers.Values(name)
+			}
+		}
+
+		assert.Equal(t, want, got, model)
+	}
+}
+
+// Scenario: a client names a subscription's model without its provider (issue #1002). The gateway serves a
+// subscription's models only as <provider>/<model>, or under a name of its own table, as LiteLLM's proxy serves a
+// model_name and 9router an alias: a bare name reaches no provider on any wire, and the same name with its provider
+// is served on each (TestEachGoModelIsCalledOnItsOwnWire, TestGoPassesARouteItsOwnWire).
+func TestABareModelNameReachesNoProvider(t *testing.T) {
+	t.Parallel()
+
+	backend := newGoBackend(t, stream(
+		"data: "+`{"id":"c1","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\n",
+		"data: [DONE]\n\n"))
+	g := newGoGateway(t, backend, &accounts{})
+
+	status, _, body := g.call(t, g.key, `{"model":"glm-5.3","messages":[{"role":"user","content":"hi"}]}`)
+	assert.Equal(t, http.StatusBadRequest, status, "chat: %s", body)
+	assert.Contains(t, body, "glm-5.3")
+
+	status, _, body = g.send(t, "/v1/messages",
+		`{"model":"minimax-m3","max_tokens":8,"messages":[{"role":"user","content":"hi"}]}`,
+		claudeCodeHeaders(g.key)...)
+	assert.Equal(t, http.StatusNotFound, status, "messages: %s", body)
+
+	status, _, body = g.respond(t, g.key, `{"model":"gpt-6-luna","input":"hi"}`)
+	assert.Equal(t, http.StatusBadRequest, status, "responses: %s", body)
+
+	assert.Zero(t, backend.got.calls(), "no provider is asked")
+}

@@ -360,7 +360,7 @@ type messagesAttempt struct {
 	target   Target
 	upstream upstream
 	// claude says the target answers in Messages' own format: a Claude
-	// subscription, or an OpenCode Go or Zen model served on Messages
+	// subscription, or an OpenCode Go model served on Messages
 	// (openCode, its provider).
 	claude   bool
 	openCode *openCodeProvider
@@ -381,7 +381,7 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 		}
 
 		claudeTarget := u.Kind == "claude_subscription"
-		// An OpenCode Go (issue #854) or Zen (issue #965) model served on Messages is passed the request as it is.
+		// An OpenCode Go (issue #854) model served on Messages is passed the request as it is.
 		var openCode *openCodeProvider
 		if p, ok := openCodeOf(u.Kind); ok && call.generates && s.accounts != nil &&
 			s.svc.openCodeWire(ctx, u.Kind, u.Model) == goWireMessages {
@@ -400,7 +400,7 @@ func (s *Server) messagesAttempts(ctx context.Context, call messagesCall, model 
 	return attempts
 }
 
-// openCodeMessages passes a request to an OpenCode Go or Zen model served on
+// openCodeMessages passes a request to an OpenCode Go model served on
 // Messages under the provider's keys: the client's body with the model's name
 // at OpenCode (issues #854, #965).
 func (s *Server) openCodeMessages(
