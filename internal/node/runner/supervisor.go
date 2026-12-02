@@ -140,6 +140,17 @@ type Supervisor struct {
 
 	mu   sync.Mutex
 	jobs map[string]*Worker
+
+	// scopes is a stub: not read yet.
+	scopes scopeOps
+}
+
+// scopeOps is a stub: not read yet.
+type scopeOps interface {
+	on() bool
+	held(dir string) (string, int)
+	named(ctx context.Context, id string) (string, error)
+	kill(dir string) error
 }
 
 // Worker is one worker the Supervisor follows.

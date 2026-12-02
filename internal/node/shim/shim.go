@@ -395,6 +395,16 @@ func ReadExit(dir string) (Exit, bool, error) {
 	return e, true, nil
 }
 
+// Scope is what a stop may take as proof from the Dispatch's scope (stub: not read yet).
+type Scope struct {
+	On     bool
+	Dir    string
+	Holder int
+}
+
+// StopWith is Stop (stub: the scope is not read yet).
+func StopWith(ctx context.Context, socketDir, reason string, _ Scope) error { return Stop(ctx, socketDir, reason) }
+
 // Stop asks the shim at this Dispatch's socket to kill its own worker and waits for its exit record.
 // socketDir is the path the shim was started with; its files are in the real directory it names.
 func Stop(ctx context.Context, socketDir, reason string) error {
@@ -530,6 +540,7 @@ type processIdentity struct {
 	BootID  string `json:",omitempty"`
 	Group   int64  `json:",omitempty"`
 	Session int64  `json:",omitempty"`
+	Cgroup  string `json:",omitempty"`
 }
 
 func wallStart(pid int) (int64, error) {
