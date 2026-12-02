@@ -298,3 +298,58 @@ func TestABridgeQuestionAskedTwiceIsOneReport(t *testing.T) {
 		assert.False(t, ok, other)
 	}
 }
+
+// Scenario (review round 1 of PR #1722, finding 1): the relay queues a question, and the worker an answer-ack, while
+// the Dispatch's reattach waits; the reattach's answer moves both rows to epoch 2 before their own sends read whether
+// a reattach is pending. The copies they hold, at epoch 1, are not sent: only the moved rows go, at epoch 2, once
+// each. The control plane's answer to the question then reaches the worker, and nothing is left queued or refused.
+func TestACopyQueuedBeforeAReattachsAnswerIsNotSentAtTheOldEpoch(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db := openState(t)
+	runner := newWithdrawRunner()
+	d := runningAtOne(t, db, runner, true)
+	require.NoError(t, db.Enqueue(ctx, reattachAt(1)))
+
+	out, err := d.openOut(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"rep_reattach"}, idsAt(t, drain(t, out), 1))
+
+	question, err := db.EnqueueHeld(ctx, questionAt(5, 9))
+	require.NoError(t, err)
+	ack, err := db.EnqueueHeld(ctx, nodeproto.Report{
+		ReportID: "rep_ack", Kind: nodeproto.ReportAnswerAck, DispatchID: "dsp_1",
+		Payload: json.RawMessage(`{"question_id":"qst_0"}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, question.Epoch)
+	require.Equal(t, 1, ack.Epoch)
+
+	// The reattach's answer commits first; the sends of the relay and of the answer-ack come after it, then applied's.
+	moved, err := db.Accept(ctx, "dsp_1", nodeproto.Accepted{Epoch: 2}, true)
+	require.NoError(t, err)
+	require.Len(t, moved, 2)
+
+	d.sendDurable(ctx, question)
+	d.sendDurable(ctx, ack)
+	for _, r := range moved {
+		d.sendDurable(ctx, r)
+	}
+
+	assert.Equal(t, []string{question.ReportID, "rep_ack"}, idsAt(t, drain(t, out), 2),
+		"only the moved rows go, at epoch 2, once each")
+
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{
+		ReportID: question.ReportID, Status: nodeproto.AckCommitted, Response: json.RawMessage(`{"question_id":"qst_1"}`),
+	}))
+	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: "rep_ack", Status: nodeproto.AckCommitted}))
+
+	asked, refused := runner.state()
+	assert.Equal(t, map[string]string{question.ReportID: "qst_1"}, asked, "the worker learns its question's id")
+	assert.Empty(t, refused)
+
+	pending, err := db.Pending(ctx)
+	require.NoError(t, err)
+	assert.Len(t, pending, 1, "only the answered reattach is left, for its own acknowledgement")
+}

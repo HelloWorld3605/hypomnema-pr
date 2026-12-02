@@ -183,3 +183,43 @@ func TestAnAskQueuedByAnEarlierReleaseIsAdopted(t *testing.T) {
 		assert.Equal(t, []string{daemon.QuestionReportID("dsp_1", seq)}, r.askIDs)
 	})
 }
+
+// Scenario (review round 1 of PR #1722, finding 2): a node of the earlier release queued a question under a random
+// report id and stopped before it marked the bridge question; the worker's ask was withdrawn after the upgrade. The
+// daemon's check just before a send finds the withdrawal of that report, even before a relay ran; the relay takes
+// it out of the outbox and never asks the question. A question of the same text that was not withdrawn keeps its own
+// earlier report.
+func TestAWithdrawnAskAnEarlierReleaseQueuedIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	g := newRelayRig(t)
+	withdrawn := g.ask("which?")
+	kept := g.ask("which?")
+	require.NoError(t, bridge.Withdraw(g.bridge(), withdrawn))
+
+	report := func(id string) nodeproto.Report {
+		raw, err := json.Marshal(nodeproto.Ask{Text: "which?", To: "owner"})
+		require.NoError(t, err)
+
+		return nodeproto.Report{ReportID: id, Kind: nodeproto.ReportQuestion, DispatchID: "dsp_1", Epoch: 1, Payload: raw}
+	}
+
+	r := newReporter()
+	r.queued = []nodeproto.Report{report("rep_older_a"), report("rep_older_b")}
+	w := g.reader(r, true)
+	require.True(t, g.sup.put(w))
+
+	assert.True(t, g.sup.Withdrawn("dsp_1", "rep_older_a"), "found before any relay")
+	assert.False(t, g.sup.Withdrawn("dsp_1", "rep_older_b"), "the other question's report")
+
+	g.sup.relay(t.Context(), w)
+
+	assert.Zero(t, r.asked(), "nothing is asked again")
+	assert.Contains(t, r.withdrawn, "rep_older_a", "the earlier report is taken out of the outbox")
+	assert.NotContains(t, r.withdrawn, "rep_older_b")
+
+	id, _ := bridge.Marked(g.bridge(), kept, "report")
+	assert.Equal(t, "rep_older_b", id)
+	assert.True(t, g.sup.Withdrawn("dsp_1", "rep_older_a"))
+	assert.False(t, g.sup.Withdrawn("dsp_1", "rep_older_b"))
+}
