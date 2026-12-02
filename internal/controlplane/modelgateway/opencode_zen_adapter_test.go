@@ -83,11 +83,11 @@ func newZenGateway(t *testing.T, zen, goRoot *goBackend, subs modelgateway.Subsc
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
-	modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
-		modelgateway.Config{Subscriptions: subs, OpenCodeGoBaseURL: goRoot.URL, OpenCodeZenBaseURL: zen.URL}).
-		Register(mux)
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
+		modelgateway.Config{Subscriptions: subs, OpenCodeGoBaseURL: goRoot.URL, OpenCodeZenBaseURL: zen.URL})
+	server.Register(mux)
 
-	return chatGateway{svc: svc, mux: mux, key: key}
+	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
 }
 
 const askZen = `{"model":"opencode-zen/%s","messages":[{"role":"user","content":"hi"}],"stream":true}`

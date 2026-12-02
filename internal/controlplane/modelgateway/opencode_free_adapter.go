@@ -96,7 +96,8 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 
 	return s.translated(ctx, call, resp, translation{
 		event: stream.Event, finished: stream.Finished, failed: stream.Failed, completion: stream.Completion,
-		refusal: func() *http.Response {
+		// No account or key rests here, so a client that left gets the same refusal (issue #1621).
+		refusal: func(bool) *http.Response {
 			message := stream.Failure()
 			if message == "" {
 				message = "OpenCode Free ended its answer early"

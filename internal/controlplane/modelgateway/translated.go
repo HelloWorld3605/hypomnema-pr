@@ -28,13 +28,15 @@ type translation struct {
 	// completion is the whole answer as one chat completion.
 	completion func() []byte
 	// refusal is the answer for a stream that failed or ended early before
-	// anything was shown. It also does what the failure calls for, such as
-	// cooling an account down.
-	refusal func() *http.Response
+	// anything was shown. With rest, the failure is the provider's, and it also
+	// does what the failure calls for, such as cooling an account down; without
+	// it, the same answer is made for a client that left, and nothing rests
+	// (issue #1621).
+	refusal func(rest bool) *http.Response
 	// release is called once the answer is over, however it ends; may be nil.
 	release func()
-	// opened is called once the provider's 200 is its own answer: at once for a client's request, and for Complete
-	// once the read ended other than by its caller leaving (issue #1620), before a refusal; may be nil.
+	// opened is called once the provider's 200 is its own answer: once the read ended other than by its caller
+	// leaving (issues #1620 and #1621), before a refusal; may be nil.
 	opened func()
 	// succeeded is called once the provider has ended the answer with no error
 	// in it; may be nil.
@@ -44,8 +46,8 @@ type translation struct {
 // translated turns a provider's event stream into the answer. Nothing is
 // promised to the client before the provider has sent something to show: an
 // error that comes first becomes an error status, so the model's next target
-// can still be tried. For Complete, a read its caller ends is no answer: the
-// caller's context error, with nothing rested (issue #1620).
+// can still be tried. A read its caller ends, a client of a route or a caller
+// of Complete, rests nothing (issues #1620 and #1621).
 func (s *Server) translated(
 	ctx context.Context, call chatCall, resp *http.Response, t translation,
 ) (*http.Response, error) {
@@ -65,12 +67,6 @@ func (s *Server) translated(
 		if t.opened != nil {
 			t.opened()
 		}
-	}
-
-	// Complete's caller may leave before the answer is read: until then, the account's failures in a row are kept.
-	whole := inProcess(ctx) && !call.req.stream
-	if !whole {
-		opened()
 	}
 
 	events := bufio.NewScanner(resp.Body)
@@ -105,7 +101,22 @@ func (s *Server) translated(
 
 		release()
 
-		return t.refusal(), nil
+		return t.refusal(true), nil
+	}
+
+	// left answers a read its caller ended: nothing rests and nothing more is tried. Complete's caller gets its
+	// context's error (issue #1620). A route's client gets the refusal of an answer that ended early, as before, so
+	// the route records what it did; only the rest and the back-off change (issue #1621; owner, 2026-12-01).
+	left := func() (*http.Response, error) {
+		_ = resp.Body.Close()
+
+		release()
+
+		if inProcess(ctx) {
+			return nil, ctx.Err()
+		}
+
+		return t.refusal(false), nil
 	}
 
 	if !call.req.stream {
@@ -115,19 +126,13 @@ func (s *Server) translated(
 			}
 		}
 
-		if whole {
-			// What ended the read decides: a failure or an end the provider sent stops the read with no error, and
-			// stays the provider's even when the caller leaves right after (issue #1620).
-			if callerLeft(ctx, events.Err()) {
-				_ = resp.Body.Close()
-
-				release()
-
-				return nil, ctx.Err()
-			}
-
-			opened()
+		// What ended the read decides: a failure or an end the provider sent stops the read with no error, and stays
+		// the provider's even when the caller leaves right after (issue #1620).
+		if callerLeft(ctx, events.Err()) {
+			return left()
 		}
+
+		opened()
 
 		if !t.finished() {
 			return fail()
@@ -146,6 +151,12 @@ func (s *Server) translated(
 
 	first := next()
 	if len(first) == 0 {
+		if callerLeft(ctx, events.Err()) {
+			return left()
+		}
+
+		opened()
+
 		return fail()
 	}
 
@@ -154,11 +165,22 @@ func (s *Server) translated(
 	go func() {
 		defer release()
 
+		// served forgets the account's failures in a row once the stream is over, unless its client left before the
+		// provider ended or failed it: such a stream is neither a failure nor a success (CLIProxyAPI
+		// conductor_stream.go, success is recorded only while the context is alive).
+		served := func() {
+			if t.finished() || t.failed() || ctx.Err() == nil {
+				opened()
+			}
+		}
+
 		chunks := first
 
 		for len(chunks) > 0 {
 			for _, chunk := range chunks {
 				if _, err := fmt.Fprintf(writer, "data: %s\n\n", chunk); err != nil {
+					served()
+
 					return // The reader closed: the client left or the stream sat idle.
 				}
 			}
@@ -174,10 +196,12 @@ func (s *Server) translated(
 			chunks = next()
 		}
 
+		served()
+
 		if t.failed() {
 			// The refusal is not sent, a 200 being on its way already, but
 			// what the failure calls for is still done.
-			refusal := t.refusal()
+			refusal := t.refusal(true)
 			frame := policyRefusalFrame(refusal)
 			_ = refusal.Body.Close()
 
