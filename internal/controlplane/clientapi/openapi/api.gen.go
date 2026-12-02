@@ -14345,6 +14345,13 @@ type ClientInterface interface {
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+	//
+	// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
+	//
+	// Corresponds with POST /tasks/{task_id}/end-stop (the `EndUnconfirmedStop` operationId).
+	EndUnconfirmedStop(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// FollowUpTaskWithBody Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	//
 	// The Task goes back to ready, and its next Dispatch continues the worker's open Conversation in the same worktree and branch, with the note in the worker's instructions. Only a succeeded Task, or one blocked at a gate, of an open Run whose worker's Conversation is still open takes one; otherwise the work is a new Task from the branch hyp/<task_id>. A follow-up to a Task blocked at a gate replaces the gate, which is closed with the reason superseded.
@@ -22168,6 +22175,23 @@ func (c *Client) GetTask(ctx context.Context, taskId TaskID, reqEditors ...Reque
 // Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 func (c *Client) CancelTask(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCancelTaskRequest(c.Server, taskId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+//
+// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
+//
+// Corresponds with POST /tasks/{task_id}/end-stop (the `EndUnconfirmedStop` operationId).
+func (c *Client) EndUnconfirmedStop(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEndUnconfirmedStopRequest(c.Server, taskId)
 	if err != nil {
 		return nil, err
 	}
@@ -37380,6 +37404,40 @@ func NewCancelTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	return req, nil
 }
 
+// NewEndUnconfirmedStopRequest constructs an http.Request for the EndUnconfirmedStop method
+func NewEndUnconfirmedStopRequest(server string, taskId TaskID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/end-stop", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewFollowUpTaskRequest calls the generic FollowUpTask builder with application/json body
 func NewFollowUpTaskRequest(server string, taskId TaskID, body FollowUpTaskJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -41911,6 +41969,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/cancel (the `CancelTask` operationId).
 	CancelTaskWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*CancelTaskResponse, error)
+
+	// EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+	//
+	// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/end-stop (the `EndUnconfirmedStop` operationId).
+	EndUnconfirmedStopWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*EndUnconfirmedStopResponse, error)
 
 	// FollowUpTaskWithBodyWithResponse Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	//
@@ -57121,6 +57188,54 @@ func (r CancelTaskResponse) ContentType() string {
 	return ""
 }
 
+type EndUnconfirmedStopResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Task
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EndUnconfirmedStopResponse) GetJSON200() *Task {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r EndUnconfirmedStopResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r EndUnconfirmedStopResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EndUnconfirmedStopResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EndUnconfirmedStopResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EndUnconfirmedStopResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type FollowUpTaskResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -64331,6 +64446,21 @@ func (c *ClientWithResponses) CancelTaskWithResponse(ctx context.Context, taskId
 		return nil, err
 	}
 	return ParseCancelTaskResponse(rsp)
+}
+
+// EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+//
+// For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking. The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/end-stop (the `EndUnconfirmedStop` operationId).
+func (c *ClientWithResponses) EndUnconfirmedStopWithResponse(ctx context.Context, taskId TaskID, reqEditors ...RequestEditorFn) (*EndUnconfirmedStopResponse, error) {
+	rsp, err := c.EndUnconfirmedStop(ctx, taskId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEndUnconfirmedStopResponse(rsp)
 }
 
 // FollowUpTaskWithBodyWithResponse Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
@@ -75104,6 +75234,39 @@ func ParseCancelTaskResponse(rsp *http.Response) (*CancelTaskResponse, error) {
 	return response, nil
 }
 
+// ParseEndUnconfirmedStopResponse parses an HTTP response from a EndUnconfirmedStopWithResponse call
+func ParseEndUnconfirmedStopResponse(rsp *http.Response) (*EndUnconfirmedStopResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EndUnconfirmedStopResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Task
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseFollowUpTaskResponse parses an HTTP response from a FollowUpTaskWithResponse call
 func ParseFollowUpTaskResponse(rsp *http.Response) (*FollowUpTaskResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -76711,6 +76874,9 @@ type ServerInterface interface {
 	// CancelTask Cancel a Task; a running worker is stopped first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+	// (POST /tasks/{task_id}/end-stop)
+	EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID)
 	// FollowUpTask Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	// (POST /tasks/{task_id}/follow-ups)
 	FollowUpTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
@@ -86677,6 +86843,32 @@ func (siw *ServerInterfaceWrapper) CancelTask(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// EndUnconfirmedStop operation middleware
+func (siw *ServerInterfaceWrapper) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EndUnconfirmedStop(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // FollowUpTask operation middleware
 func (siw *ServerInterfaceWrapper) FollowUpTask(w http.ResponseWriter, r *http.Request) {
 
@@ -87459,6 +87651,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks", wrapper.ListTasks)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}", wrapper.GetTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/cancel", wrapper.CancelTask)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/end-stop", wrapper.EndUnconfirmedStop)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/reopen", wrapper.ReopenTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/follow-ups", wrapper.FollowUpTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/dispatches/{dispatch_id}/items", wrapper.ListDispatchItems)
@@ -100385,6 +100578,45 @@ func (response CancelTaskdefaultJSONResponse) VisitCancelTaskResponse(w http.Res
 	return err
 }
 
+type EndUnconfirmedStopRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+}
+
+type EndUnconfirmedStopResponseObject interface {
+	VisitEndUnconfirmedStopResponse(w http.ResponseWriter) error
+}
+
+type EndUnconfirmedStop200JSONResponse Task
+
+func (response EndUnconfirmedStop200JSONResponse) VisitEndUnconfirmedStopResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EndUnconfirmedStopdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response EndUnconfirmedStopdefaultJSONResponse) VisitEndUnconfirmedStopResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type FollowUpTaskRequestObject struct {
 	TaskId TaskID `json:"task_id"`
 	Body   *FollowUpTaskJSONRequestBody
@@ -102218,6 +102450,9 @@ type StrictServerInterface interface {
 	// CancelTask Cancel a Task; a running worker is stopped first
 	// (POST /tasks/{task_id}/cancel)
 	CancelTask(ctx context.Context, request CancelTaskRequestObject) (CancelTaskResponseObject, error)
+	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+	// (POST /tasks/{task_id}/end-stop)
+	EndUnconfirmedStop(ctx context.Context, request EndUnconfirmedStopRequestObject) (EndUnconfirmedStopResponseObject, error)
 	// FollowUpTask Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	// (POST /tasks/{task_id}/follow-ups)
 	FollowUpTask(ctx context.Context, request FollowUpTaskRequestObject) (FollowUpTaskResponseObject, error)
@@ -111344,6 +111579,32 @@ func (sh *strictHandler) CancelTask(w http.ResponseWriter, r *http.Request, task
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelTaskResponseObject); ok {
 		if err := validResponse.VisitCancelTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EndUnconfirmedStop operation middleware
+func (sh *strictHandler) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request EndUnconfirmedStopRequestObject
+
+	request.TaskId = taskId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EndUnconfirmedStop(ctx, request.(EndUnconfirmedStopRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EndUnconfirmedStop")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EndUnconfirmedStopResponseObject); ok {
+		if err := validResponse.VisitEndUnconfirmedStopResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

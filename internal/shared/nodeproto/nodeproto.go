@@ -672,6 +672,11 @@ type HelloResponse struct {
 	// (Ask.OneQuestion): a Dispatch offered by a later control plane may
 	// report to an earlier one after a reconnect.
 	QuestionParts bool `json:"question_parts,omitempty"`
+	// AsksAcrossEpochs says this control plane answers a question asked again at a later epoch, under its first
+	// report id, with the question it kept at an earlier one (issue #1553). A node moves a question still queued or
+	// unanswered to the epoch a reattach gave only when it is said; a control plane of an earlier release does not
+	// say it, and the node keeps its earlier replay.
+	AsksAcrossEpochs bool `json:"asks_across_epochs,omitempty"`
 	// WorkerMemoryMax is the memory, in bytes, that all the node's workers may use together: its allocatable
 	// memory as the control plane computes it (issue #1313). The node makes it WorkerSlice's MemoryMax. Zero (a
 	// node that never said its memory, or whose owner reserved all of it) and nil (not said, by a control plane of
@@ -878,7 +883,9 @@ const (
 
 // Exited is the payload of an exited report. Confirmed says the node queued it from an exit record that proves
 // the worker ended (the joint design for issues #1546 and #1548, N3): set by every node that says ConfirmsExits,
-// absent from a report an earlier release queued. A control plane that does not read it ignores it.
+// absent from a report an earlier release queued. The control plane takes a confirmed exit as the confirmation of a
+// stop that was not confirmed in time, whatever the node's hello said, and hashes no payload into its receipt, so a
+// repeat with or without it is the same call; a control plane that does not read it ignores it.
 type Exited struct {
 	Confirmed bool `json:"confirmed,omitempty"`
 }

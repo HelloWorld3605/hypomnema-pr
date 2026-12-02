@@ -258,6 +258,23 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/end-stop:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: EndUnconfirmedStop
+      summary: End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
+      description: >-
+        For a Task whose Dispatch is stop_unknown: its node could not confirm the worker stopped, and keeps asking.
+        The Dispatch is canceled and the Task is canceled, never retried; the worker may still run on its node (issue
+        #1548). Only the owner's token or session may; any other Dispatch status is refused with a conflict.
+      responses:
+        "200":
+          description: The Task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        default: { $ref: "#/components/responses/Error" }
   /tasks/{task_id}/reopen:
     parameters:
       - $ref: "#/components/parameters/TaskID"

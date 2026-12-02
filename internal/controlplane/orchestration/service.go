@@ -790,6 +790,39 @@ func (s *Service) cancelTask(ctx context.Context, q *store.Queries, now int64, i
 	}
 }
 
+// summaryStopEnded is the result of a Dispatch whose unconfirmed stop the owner ended.
+const summaryStopEnded = "The owner ended a stop that could not be confirmed; its worker may still run " +
+	"(stop_unknown ended by the owner)."
+
+// EndUnconfirmedStop is the owner's word on a Task whose worker's stop could not be confirmed (its Dispatch is
+// stop_unknown): the Dispatch is canceled, as the coordinator's decision rather than the worker's, so its
+// Conversation is closed, and the Task is canceled, never retried (issue #1548; owner, 2026-12-02). Abandoned is not
+// used: it counts a failure and retries the Task (afterSettle), and a second worker could start while the first may
+// still run. The caller checks that the owner asks.
+func (s *Service) EndUnconfirmedStop(ctx context.Context, taskID string) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		if _, err := q.GetTask(ctx, taskID); err != nil {
+			return notFound(err, "task", taskID)
+		}
+
+		d, err := q.ActiveDispatchOfTask(ctx, taskID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: task %s has no stop waiting to be confirmed", ErrConflict, taskID)
+		}
+
+		if err != nil {
+			return fmt.Errorf("reading the dispatch of task %s: %w", taskID, err)
+		}
+
+		if DispatchStatus(d.Status) != DispatchStopUnknown {
+			return fmt.Errorf("%w: dispatch %s of task %s is %s; only a stop that could not be confirmed is ended",
+				ErrConflict, d.ID, taskID, d.Status)
+		}
+
+		return s.settle(ctx, q, now, d, DispatchCanceled, FailureNone, &Result{Summary: summaryStopEnded}, nil, false)
+	})
+}
+
 // ReopenTask gives a failed Task, or one blocked because its account needed a
 // login, a new start: its failure count is reset, and the Tasks blocked only
 // because of it go back to waiting (Orca resets its breaker the same way,

@@ -67,6 +67,7 @@ var policies = map[string]policy{
 	"ListDispatchItems":          {scope: scopeDispatch, long: true},
 	"CancelTask":                 {scope: scopeTask},
 	"ReopenTask":                 {scope: scopeTask},
+	"EndUnconfirmedStop":         {scope: scopeOwner},
 	"FollowUpTask":               {scope: scopeTask},
 	"ListQuestions":              {},
 	"GetQuestion":                {},
