@@ -88,9 +88,15 @@ func testWorker(mode string) int {
 		time.Sleep(15 * time.Second)
 		return 0
 	default:
+		if worker, ok := platformWorkers[mode]; ok {
+			return worker()
+		}
 		return 1
 	}
 }
+
+// platformWorkers are the test workers of one operating system, by mode.
+var platformWorkers = map[string]func() int{}
 
 // holderLines is how many journal lines a holder worker writes before it ends.
 const holderLines = 200
