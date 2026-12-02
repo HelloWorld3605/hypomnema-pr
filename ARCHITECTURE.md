@@ -7689,10 +7689,15 @@ Node (`internal/node`):
     a node whose workers run in scopes, the shim's pid is dead, its group gone, no process started since it is in
     its session, and its verified scope holds nothing: the scope its identity recorded reads `populated 0` or is gone,
     or every `cgroup.procs` of an adopted worker's holder's scope, the root and each cgroup under it, lists only that
-    holder, checked by pid and start time (`memlimit.ScopeEmpty`, the one check of "only the holder" that the stops
+    holder, checked by pid and start time. A worker the node adopted is marked so in its run directory (`adopted`,
+    written as it is adopted), and is never proven through the scope its shim recorded at launch, which the adoption
+    reused: once a release has stopped its holder, only another boot or a stop record proves it (`memlimit.ScopeEmpty`, the one check of "only the holder" that the stops
     above use too). A `stopped.json` of another boot proves the stop; `scope-emptied` (or `holder-only`, below) stands
     for the scope's part when the shim, its group and its session are gone. On a node without scopes only another
-    boot or a never-written `shim.pid` proves it (the owner's strict rule, 2026-12-02): every other Dispatch that
+    boot or a never-written `shim.pid` proves it (the owner's strict rule, 2026-12-02). On macOS, which has no boot
+    ID, the shim's identity records the boot session UUID (`kern.bootsessionuuid`, fixed for a boot's life, unlike
+    `kern.boottime`, which a clock step shifts) for this proof alone; the hello and a recorded kill still see no boot
+    ID there, and a run directory an older shim recorded without it is kept. Every other Dispatch that
     started keeps its temp directory, blocks its worktree's removal and the pnpm prune until the machine reboots,
     with the reason "no memory scope: a stop cannot be proven (strict rule)"; the Go and golangci-lint trims still
     run. Neither `reaped` nor an adoption proves anything. An adopted worker's holder outlives its end (issue #1705,

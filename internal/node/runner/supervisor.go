@@ -648,6 +648,14 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return fmt.Errorf("nothing of %s is left on the node: %w", d.ID, err)
 	}
 
+	// The adoption is marked before the worker is followed: once a release has stopped its holder, the scope its shim
+	// recorded at launch must not prove its stop (review round 1 of PR #1735).
+	if err := markAdopted(dir); err != nil {
+		s.Logger.WarnContext(ctx, "could not mark an adopted worker's run directory",
+			slog.String("event", "node.adopt_mark_failed"), slog.String("dispatch_id", d.ID),
+			slog.String("error", err.Error()))
+	}
+
 	_, state := readCheckpoint(dir)
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,

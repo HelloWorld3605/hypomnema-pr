@@ -34,20 +34,27 @@ type stopRecord struct {
 	BootID string `json:"boot_id"`
 }
 
-// writeStopRecord keeps what a kill of the Dispatch's scope proved in its run directory, through a temporary file of
-// its own and a rename, so a reader sees the whole record or none.
-func writeStopRecord(dir, proof string) error {
-	boot, err := shim.BootID()
-	if err != nil || boot == "" {
-		return errors.Join(errors.New("the boot id cannot be read"), err)
-	}
+// adoptedFile marks a run directory whose worker an earlier daemon started and this node adopted (Supervisor.Adopt).
+// It outlives the holder, which a release stops and forgets, so a later cleanup still proves the stop of an adopted
+// worker only through its holder's scope or a stop record, never through the scope its shim recorded at launch (the
+// design of issue #1705, Diff 1 of its extra round; review round 1 of PR #1735).
+const adoptedFile = "adopted"
 
-	raw, err := json.Marshal(stopRecord{Proof: proof, BootID: boot})
-	if err != nil {
-		return err
-	}
+// markAdopted writes the adoption's marker in dir, synced, through a temporary file of its own and a rename.
+func markAdopted(dir string) error {
+	return writeSynced(dir, adoptedFile, nil)
+}
 
-	temp, err := os.CreateTemp(dir, "."+stopRecordFile+".*")
+// wasAdopted says the run directory dir has the adoption's marker; one that cannot be read is taken for adopted.
+func wasAdopted(dir string) bool {
+	_, err := os.Lstat(filepath.Join(dir, adoptedFile))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// writeSynced writes raw as dir's file name through a temporary file of its own, synced, and a rename, so a reader
+// sees the whole file or none.
+func writeSynced(dir, name string, raw []byte) error {
+	temp, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return err
 	}
@@ -64,7 +71,23 @@ func writeStopRecord(dir, proof string) error {
 		return err
 	}
 
-	return os.Rename(temp.Name(), filepath.Join(dir, stopRecordFile))
+	return os.Rename(temp.Name(), filepath.Join(dir, name))
+}
+
+// writeStopRecord keeps what a kill of the Dispatch's scope proved in its run directory, through a temporary file of
+// its own and a rename, so a reader sees the whole record or none.
+func writeStopRecord(dir, proof string) error {
+	boot, err := shim.ProofBootID()
+	if err != nil || boot == "" {
+		return errors.Join(errors.New("the boot id cannot be read"), err)
+	}
+
+	raw, err := json.Marshal(stopRecord{Proof: proof, BootID: boot})
+	if err != nil {
+		return err
+	}
+
+	return writeSynced(dir, stopRecordFile, raw)
 }
 
 // stopProof says, reading only, whether the run directory dir's stop record proves its worker gone: recorded says
@@ -90,7 +113,7 @@ func stopProof(dir string, on bool) (proven, recorded bool, why string) {
 		return false, true, "the stop record cannot be read: " + diskguard.FailureReason(err)
 	}
 
-	boot, err := shim.BootID()
+	boot, err := shim.ProofBootID()
 	if err != nil || boot == "" {
 		return false, true, "the boot id cannot be read"
 	}

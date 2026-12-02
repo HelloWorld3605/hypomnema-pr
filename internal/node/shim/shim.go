@@ -547,6 +547,10 @@ type Scope struct {
 	// holder's pid, the one process that may be left in it. Empty: the scope the shim recorded in its identity.
 	Dir    string
 	Holder int
+	// Adopted says an earlier daemon started the worker: only Dir, its holder's scope, may prove (b), never the scope
+	// the shim recorded at its launch, which the adoption reused and may not hold all it moved (the design of issue
+	// #1705, Diff 1 of its extra round; review round 1 of PR #1735).
+	Adopted bool
 }
 
 // proofWait bounds how long a stop waits, after its kill, for the proof that what it killed is gone.
@@ -688,16 +692,18 @@ func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 	if err != nil || identity.PID <= 1 {
 		return false, true, "the shim's recorded identity cannot be read"
 	}
-	if identity.BootID != "" {
-		if boot, err := bootID(); err == nil && boot != "" && boot != identity.BootID {
-			return true, true, ""
-		}
+	if rebooted(identity) {
+		return true, true, ""
 	}
 	// The owner's strict rule (2026-12-02): without a scope nothing else proves a worker gone.
 	if !scope.On {
 		return false, true, StrictReason
 	}
 	cgroup, holder := scope.Dir, scope.Holder
+	if cgroup == "" && scope.Adopted {
+		return false, true, "no verified scope: the Dispatch's worker was adopted and no live holder keeps its scope, " +
+			"and no stop record proves its stop"
+	}
 	if cgroup == "" {
 		cgroup, holder = identity.Cgroup, 0
 	}
@@ -802,6 +808,32 @@ const identityFile = "shim.identity"
 // system without one. The node says it at hello (issue #1608).
 func BootID() (string, error) { return bootID() }
 
+// ProofBootID is the boot a stop's proof is kept with and compared to: the kernel's boot ID on Linux, the boot session
+// UUID on macOS, empty elsewhere (issue #1705).
+func ProofBootID() (string, error) { return proofBoot() }
+
+// rebootedFrom says the identity was recorded in another boot than the current one: by its BootID against boot, or,
+// without one, by its ProofBoot against proof. A boot that cannot be read, recorded or current, proves nothing.
+func rebootedFrom(identity processIdentity, boot, proof string) bool {
+	if identity.BootID != "" {
+		return boot != "" && boot != identity.BootID
+	}
+	return identity.ProofBoot != "" && proof != "" && proof != identity.ProofBoot
+}
+
+// rebooted is rebootedFrom with the machine's current boot.
+func rebooted(identity processIdentity) bool {
+	boot, err := bootID()
+	if err != nil {
+		boot = ""
+	}
+	proof, err := proofBoot()
+	if err != nil {
+		proof = ""
+	}
+	return rebootedFrom(identity, boot, proof)
+}
+
 type processIdentity struct {
 	PID     int
 	Started int64
@@ -809,6 +841,9 @@ type processIdentity struct {
 	BootID  string `json:",omitempty"`
 	Group   int64  `json:",omitempty"`
 	Session int64  `json:",omitempty"`
+	// ProofBoot is the boot the shim was recorded in where the system has no BootID, macOS's boot session UUID
+	// (proofBoot): a stop's proof (a) compares it, and nothing else reads it (issue #1705, review round 1 of PR #1735).
+	ProofBoot string `json:",omitempty"`
 	// Cgroup is the shim's cgroup when it is its Dispatch's own scope in the workers' slice (memlimit.OwnScope); a
 	// stop takes it as proof once it is empty (N3 (b) of the joint design for issues #1546 and #1548).
 	Cgroup string `json:",omitempty"`

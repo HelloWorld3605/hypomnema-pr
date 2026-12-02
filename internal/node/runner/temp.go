@@ -82,6 +82,7 @@ func (s *Supervisor) stopped(id string, missingOK, withoutLaunching bool) (ok bo
 	pidFile := filepath.Join(dir, shim.PIDFile)
 	if info, err := os.Lstat(pidFile); err == nil && info.Mode().IsRegular() {
 		scope := s.proof(dir, true)
+		scope.Adopted = wasAdopted(dir)
 		proven, recorded, recordWhy := stopProof(dir, scope.On)
 		if proven {
 			return true, "", false
