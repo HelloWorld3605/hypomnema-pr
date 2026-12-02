@@ -3,10 +3,13 @@ package modelgateway_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -561,6 +564,109 @@ func TestAClientThatLeavesWhileTheEndIsWrittenKeepsTheBackOff(t *testing.T) {
 				rc.askInto(ctx, t, g, true, w)
 				require.True(t, w.gone, "the client left on the end frame")
 				assert.Equal(t, modelgateway.OutcomeClientGone, g.lastUsage(t).Outcome)
+
+				rc.ask(t.Context(), t, g, true)
+
+				assert.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second},
+					subs.waited("acc_1"))
+			})
+		})
+	}
+}
+
+// dyingConn is the gateway's side of a client's connection that dies while the frame holding marker is flushed to
+// it: that write fails and the connection closes, as when a client closes its connection at that moment.
+type dyingConn struct {
+	net.Conn
+
+	marker string
+	died   *atomic.Bool
+}
+
+func (c *dyingConn) Write(p []byte) (int, error) {
+	if c.died.Load() || strings.Contains(string(p), c.marker) {
+		c.died.Store(true)
+		_ = c.Conn.Close()
+
+		return 0, net.ErrClosed
+	}
+
+	return c.Conn.Write(p)
+}
+
+// dyingNetwork is the network of a gateway served by net/http on an in-memory network, whose connections die on
+// marker.
+type dyingNetwork struct {
+	*pipeNetwork
+
+	marker string
+	died   atomic.Bool
+}
+
+func (n *dyingNetwork) Accept() (net.Conn, error) {
+	c, err := n.pipeNetwork.Accept()
+	if err != nil {
+		return nil, err
+	}
+
+	return &dyingConn{Conn: c, marker: n.marker, died: &n.died}, nil
+}
+
+// Scenario (issue #1621, review round 3 of PR #1627): the gateway is served by net/http, whose writes go to a
+// buffer first, and its client closes the connection exactly while the answer's end frame is flushed to it, the
+// provider's stream still open. The client did not get the end: the account keeps its level, 8 s. Before the fix, a
+// write into the buffer counted as the end delivered and the level was forgotten, 2 s; the translated Responses path
+// round 3 added among them.
+func TestAClientWhoseConnectionDiesOnTheEndsFlushKeepsTheBackOff(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct{ name, whole, marker string }{
+		{"responses/OpenCode Go chat", chatChunk + chatEnd, "response.completed"},
+		{"responses/Codex", strings.Join(helloEvents, ""), "response.completed"},
+		{"messages/Claude", strings.Join(claudeHello, ""), "message_stop"},
+		{"messages/OpenCode Go chat", chatChunk + chatEnd, "message_stop"},
+		{"chat/OpenCode Go chat", chatChunk + chatEnd, "finish_reason"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				rc := caseNamed(t, c.name)
+				backend := &pipeBackend{}
+				upstream, providers := pipeProvider(t, backend.serve(overloadedThen(openThenWait(sse, c.whole, func() {}))))
+				g, subs := rc.path.gateway(t, upstream)
+				subs.keepCooling = true
+				g.server.DialProviders(t, providers.dial)
+
+				clients := &dyingNetwork{
+					pipeNetwork: &pipeNetwork{conns: make(chan net.Conn), closed: make(chan struct{})}, marker: c.marker,
+				}
+				gateway := httptest.NewUnstartedServer(g.mux)
+				require.NoError(t, gateway.Listener.Close())
+				gateway.Listener = clients
+				gateway.Start()
+				t.Cleanup(gateway.Close)
+
+				client := &http.Client{Transport: &http.Transport{DialContext: clients.dial}}
+				t.Cleanup(client.CloseIdleConnections)
+
+				for range 2 {
+					rc.ask(t.Context(), t, g, true)
+				}
+
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://gateway.test"+rc.route,
+					strings.NewReader(rc.body(rc.path.model, true)))
+				require.NoError(t, err)
+				req.Header.Set("Authorization", "Bearer "+g.key)
+
+				resp, err := client.Do(req)
+				require.NoError(t, err)
+				got, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+
+				synctest.Wait()
+				require.True(t, clients.died.Load(), "the connection died on the end frame")
+				assert.NotContains(t, string(got), c.marker, "the client did not get the end")
 
 				rc.ask(t.Context(), t, g, true)
 
