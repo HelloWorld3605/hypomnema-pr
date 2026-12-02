@@ -106,8 +106,10 @@
   `pnpm --dir web exec playwright install-deps --dry-run chromium` names the system libraries it lacks, which take
   sudo. Without `make` (it takes sudo too), run the recipes of the Makefile's targets by hand: `make verify` is
   `verify-static` (`tidy-check`, `lint`, `deps-check` (with `cross-build-check`), `sqlc-check`, `openapi-check`,
-  `migration-check`, `goose-version-check`), `unit` and `race`, with `go` for `$(GO)`. What needs sudo, such as gcc for `make race` and
-  Chromium's libraries, is left to CI and said in the pull request
+  `migration-check`, `goose-version-check`), `unit` and `race`, with `go` for `$(GO)`. A check the change needs
+  that cannot run for a missing tool (gcc for `make race`, Chromium's libraries) is not skipped quietly: the worker
+  asks, with the `ask` tool, for the tool to be installed on its node, and runs the check once it is; only a check
+  the owner says to leave goes to CI, and the pull request says so (owner, 2026-12-02)
   ([research](docs/research/2026-11-12-a-repository-tools-for-workers.md); owner, 2026-11-12; issue #718).
 - Work in its own `git worktree` when another session may use this checkout; never switch the branch of a checkout
   you did not start.
