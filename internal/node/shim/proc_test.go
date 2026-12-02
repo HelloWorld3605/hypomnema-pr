@@ -30,6 +30,9 @@ func TestMain(tests *testing.M) {
 
 func testWorker(mode string) int {
 	switch mode {
+	case "lasting":
+		time.Sleep(60 * time.Second)
+		return 0
 	case "detached":
 		time.Sleep(3 * time.Second)
 		_ = os.WriteFile("survived", nil, 0o600)
@@ -43,13 +46,15 @@ func testWorker(mode string) int {
 			time.Sleep(20 * time.Millisecond)
 		}
 		return 1
-	case "parent", "orphan-parent", "launcher":
+	case "parent", "orphan-parent", "launcher", "lasting-parent":
 		exe, err := os.Executable()
 		if err != nil {
 			return 1
 		}
 		childMode := "detached"
-		if mode == "orphan-parent" {
+		if mode == "lasting-parent" {
+			childMode = "lasting"
+		} else if mode == "orphan-parent" {
 			childMode = "launcher"
 		} else if mode == "launcher" {
 			childMode = "orphan"

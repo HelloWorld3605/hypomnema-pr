@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 )
 
 const workerIdentityFile = "shim.worker"
@@ -67,7 +69,45 @@ func identifyShim(pid int, dir string) (processIdentity, error) {
 	}
 	return processIdentity{
 		PID: pid, Dir: dir, BootID: boot, Started: stat.started, Group: stat.group, Session: stat.session,
+		Cgroup: ownScope(dir),
 	}, nil
+}
+
+// ownScope is the shim's cgroup when it is its Dispatch's own scope in the workers' slice, the run directory's name
+// being the Dispatch's; empty in any other cgroup, as on a node whose workers' memory is not limited.
+func ownScope(dir string) string {
+	cgroup, err := memlimit.OwnCgroup()
+	if err != nil || !memlimit.OwnScope(cgroup, filepath.Base(dir)) {
+		return ""
+	}
+	return cgroup
+}
+
+// sessionGone says the recorded shim, its process group and its session have no live process left: the shim's pid
+// is gone or names a later process, and no live process started since the shim is in its group or its session. A
+// zombie is dead. A shim not recorded as its group's and session's leader cannot be checked.
+func sessionGone(identity processIdentity) bool {
+	if identity.Group != int64(identity.PID) || identity.Session != int64(identity.PID) || identity.Started <= 0 {
+		return false
+	}
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || !entry.IsDir() || pid <= 1 {
+			continue
+		}
+		stat, err := readProcStat(pid)
+		if err != nil || stat.state == "Z" || stat.state == "X" || stat.started < identity.Started {
+			continue
+		}
+		if pid == identity.PID || stat.group == identity.Group || stat.session == identity.Session {
+			return false
+		}
+	}
+	return true
 }
 
 type workerIdentity struct {

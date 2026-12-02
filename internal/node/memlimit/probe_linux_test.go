@@ -9,9 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
 // fakeSystemd puts systemd-run, systemctl and busctl on PATH, which the probe looks for; the commands themselves are run
@@ -176,4 +179,87 @@ func TestOOMKillHelper(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("oom_kills=%d", n)
 	_, _ = os.Stdout.WriteString("oom_kills=" + strconv.FormatInt(n, 10) + "\n") // read by the parent test
+}
+
+// Scenario (N4 of the joint design for issues #1546 and #1548): the scope a stop kills is found by its unit's name in
+// the user's manager, and only an active one that is the Dispatch's own in the workers' slice, as t3code's
+// AgentScope.kill finds it. The manager here is a stand-in that prints what systemctl show prints.
+func TestScopeDirIsTheDispatchsActiveScope(t *testing.T) {
+	t.Parallel()
+
+	slice := "/user.slice/user-1000.slice/user@1000.service/hypomnema.slice/hypomnema-workers.slice"
+	for _, tc := range []struct {
+		name, shown, want string
+	}{
+		{name: "active", shown: "ActiveState=active\nControlGroup=" + slice + "/hypomnema-worker-dsp_1.scope\n",
+			want: cgroupRoot + slice + "/hypomnema-worker-dsp_1.scope"},
+		{name: "inactive", shown: "ActiveState=inactive\nControlGroup=\n"},
+		{name: "in another cgroup", shown: "ActiveState=active\nControlGroup=/user.slice/hypomnema-worker-dsp_1.scope\n"},
+		{name: "with no cgroup", shown: "ActiveState=active\nControlGroup=\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			systemctl := filepath.Join(t.TempDir(), "systemctl")
+			args := systemctl + ".args"
+			shown := strings.ReplaceAll(tc.shown, "\n", `\n`)
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + args + "\nprintf '" + shown + "'\n"
+			// Written with forks held off, so a parallel test's fork cannot keep it busy (golang/go#22315).
+			require.NoError(t, platform.WriteExecutable(systemctl, script))
+
+			dir, err := Limit{SystemdRun: "systemd-run", Systemctl: systemctl}.ScopeDir(t.Context(), "dsp_1")
+			if tc.want == "" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, dir)
+
+			raw, err := os.ReadFile(args) //nolint:gosec // the stand-in's own record
+			require.NoError(t, err)
+			assert.Equal(t, "--user\nshow\nhypomnema-worker-dsp_1.scope\n--property=ActiveState,ControlGroup\n", string(raw))
+		})
+	}
+
+	_, err := Limit{}.ScopeDir(t.Context(), "dsp_1")
+	require.Error(t, err, "a node without scopes has none")
+}
+
+// Scenario (N3 (b) and N4): on a machine whose user manager delegates memory, a real scope of the test's own in the
+// workers' slice is found by its name, holds a live process, is killed with cgroup.kill, and is then empty. It runs
+// only when HYPOMNEMA_TEST_SYSTEMD_SCOPE is set: it starts a transient unit of the user's systemd.
+func TestARealScopeIsKilledAndThenEmpty(t *testing.T) {
+	if os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") == "" {
+		t.Skip("set HYPOMNEMA_TEST_SYSTEMD_SCOPE=1 to start a real systemd scope")
+	}
+
+	l := Probe(t.Context())
+	require.True(t, l.On(), l.Reason)
+
+	id := "test-" + filepath.Base(t.TempDir())
+	argv := append(l.Scope(id, 0), "sleep", "60")
+	cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+	var dir string
+	require.Eventually(t, func() bool {
+		var err error
+		dir, err = l.ScopeDir(t.Context(), id)
+
+		return err == nil
+	}, 10*time.Second, 50*time.Millisecond)
+	assert.True(t, OwnScope(dir, id))
+	empty, err := ScopeEmpty(dir, 0)
+	require.NoError(t, err)
+	require.False(t, empty)
+
+	require.NoError(t, KillScope(dir))
+
+	require.Error(t, cmd.Wait(), "the scope's process was killed")
+	require.Eventually(t, func() bool {
+		empty, err := ScopeEmpty(dir, 0)
+
+		return err == nil && empty
+	}, 10*time.Second, 50*time.Millisecond)
 }

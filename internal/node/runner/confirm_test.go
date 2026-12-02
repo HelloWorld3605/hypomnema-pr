@@ -36,6 +36,9 @@ type fakeScopes struct {
 	dir    string
 	holder int
 
+	// before, when set, runs as the scope is killed.
+	before func()
+
 	mu    sync.Mutex
 	kills int
 }
@@ -47,6 +50,10 @@ func (f *fakeScopes) held(string) (string, int) { return f.dir, f.holder }
 func (f *fakeScopes) named(context.Context, string) (string, error) { return f.dir, nil }
 
 func (f *fakeScopes) kill(dir string) error {
+	if f.before != nil {
+		f.before()
+	}
+
 	f.mu.Lock()
 	f.kills++
 	f.mu.Unlock()
@@ -194,11 +201,12 @@ func TestADeadShimWithALingeringWorkerReportsOnlyAfterAVerifiedKill(t *testing.T
 	t.Parallel()
 
 	g := newRig(t, "linger")
-	g.sup.scopes = &fakeScopes{dir: fakeScope(t, "dsp_1", false)}
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", false)}
+	g.sup.scopes = scopes
 	r := &endWatch{reporter: newReporter()}
 	r.pid = g.lingering(r)
 	dir := g.sup.dir("dsp_1")
-	recordScope(t, dir, g.sup.scopes.(*fakeScopes).dir)
+	recordScope(t, dir, scopes.dir)
 
 	killShim(t, dir)
 	r.wait(t)
@@ -248,12 +256,15 @@ func TestAnUnverifiableKillReportsNothing(t *testing.T) {
 	}
 }
 
-// Scenario (N1): a daemon restarts and finds an unconfirmed exit record. It reports nothing from it, and keeps
-// following the Dispatch.
+// Scenario (N1, N4): a daemon restarts and finds an unconfirmed exit record, as after a claim one epoch behind that
+// the control plane told it to reattach. It reports nothing from it, keeps following the Dispatch, and kills nothing
+// until a stop is asked.
 func TestAnAdoptedUnconfirmedExitReportsNothing(t *testing.T) {
 	t.Parallel()
 
 	g := newRig(t, "hang")
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+	g.sup.scopes = scopes
 	d := g.dispatch()
 	d.StartQueued = true
 	dir := g.sup.dir(d.ID)
@@ -268,6 +279,30 @@ func TestAnAdoptedUnconfirmedExitReportsNothing(t *testing.T) {
 
 	assert.Never(t, func() bool { return r.ends() > 0 }, time.Second, 20*time.Millisecond)
 	assert.NotNil(t, g.sup.get(d.ID), "the reader keeps the Dispatch")
+	assert.Zero(t, scopes.killed())
+}
+
+// Scenario (N4): the control plane takes back a Dispatch whose stop could not be confirmed (a release at hello, or
+// a refused report). Release stops the shim as before and reports nothing; it never kills the Dispatch's scope.
+func TestReleaseNeverKillsTheScope(t *testing.T) {
+	t.Parallel()
+
+	g := newRig(t, "hang")
+	scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+	g.sup.scopes = scopes
+	r := newReporter()
+	require.NoError(t, g.sup.Start(t.Context(), noInterruptStart{noInterruptRuntime{g.rt}}, g.dispatch(), r))
+	require.Eventually(t, func() bool { return r.startedCount() == 1 }, 20*time.Second, 20*time.Millisecond)
+	dir := g.sup.dir("dsp_1")
+	recordScope(t, dir, scopes.dir)
+	require.NoError(t, os.Remove(filepath.Join(dir, shim.SocketFile)))
+	g.sup.Stop("dsp_1")
+	require.Eventually(t, func() bool { return g.sup.get("dsp_1").isConfirming() }, 5*time.Second, 20*time.Millisecond)
+
+	g.sup.Release("dsp_1")
+
+	assert.Never(t, func() bool { return r.ends() > 0 || scopes.killed() > 0 }, time.Second, 20*time.Millisecond)
+	assert.Nil(t, g.sup.get("dsp_1"))
 }
 
 // noInterruptStart is the fake runtime with a turn that has no interrupt, so a stop kills the worker at once.
@@ -293,6 +328,7 @@ func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 
 			g := newRig(t, "hang")
 			scopes := &fakeScopes{dir: fakeScope(t, "dsp_1", true)}
+			require.NoError(t, os.WriteFile(filepath.Join(scopes.dir, "memory.events"), []byte("oom_kill 2\n"), 0o600))
 			g.sup.scopes = scopes
 			first := newReporter()
 			require.NoError(t, g.sup.Start(t.Context(), noInterruptStart{noInterruptRuntime{g.rt}}, g.dispatch(), first))
@@ -311,6 +347,15 @@ func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 				recordScope(t, dir, scopes.dir)
 			}
 			t.Cleanup(func() { sup.Release("dsp_1") })
+			// The scope's count of kills for memory is read before it is killed (runc).
+			var oomRead int64
+			scopes.before = func() {
+				if w := sup.get("dsp_1"); w != nil {
+					w.mu.Lock()
+					oomRead = w.oomKills
+					w.mu.Unlock()
+				}
+			}
 			// The shim cannot be reached.
 			require.NoError(t, os.Remove(filepath.Join(dir, shim.SocketFile)))
 
@@ -333,6 +378,7 @@ func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 
 			assert.Never(t, func() bool { return r.ends() > 1 }, 500*time.Millisecond, 20*time.Millisecond)
 			assert.Equal(t, 1, scopes.killed())
+			assert.Equal(t, int64(2), oomRead)
 			assert.Nil(t, sup.get("dsp_1"))
 		})
 	}

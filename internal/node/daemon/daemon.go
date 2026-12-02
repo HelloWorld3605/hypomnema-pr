@@ -391,6 +391,7 @@ func (d *Daemon) hello(ctx context.Context, claims []nodeproto.Claim, held []str
 		Device: d.cfg.Device, KVM: d.cfg.KVM != nil && d.cfg.KVM(), DeviceState: d.phoneState(),
 		QuestionParts: true, GitHubApp: true, Takes: d.heldTakes(), ListsTakes: d.cfg.Takes != nil && held != nil,
 		TempIsolation: d.cfg.TempIsolation, MemoryLimit: d.cfg.MemoryLimit, BootID: d.connectBootID(held),
+		ConfirmsExits: true,
 	})
 	if err != nil {
 		return nodeproto.HelloResponse{}, fmt.Errorf("encoding hello: %w", err)

@@ -370,6 +370,12 @@ type HelloRequest struct {
 	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
 	// token, as before, since an App's token ends after an hour.
 	GitHubApp bool `json:"github_app,omitempty"`
+	// ConfirmsExits says the node reports a worker's end only from an exit record that proves it, and keeps the
+	// worker until one does (N1, N2 and N3 of the joint design for issues #1546 and #1548): its exited report during a
+	// stop the control plane could not confirm then confirms that stop. A node of an earlier release does not say it,
+	// and its exited report is refused there, as before.
+	ConfirmsExits bool `json:"confirms_exits,omitempty"`
+
 	// MemoryLimit says whether the node runs its workers in its systemd user slice WorkerSlice, under the memory
 	// ceiling the control plane sends as WorkerMemoryMax (issue #1313); nil: a node of an earlier release, which
 	// does not say.

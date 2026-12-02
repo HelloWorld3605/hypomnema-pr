@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 )
 
 // The scenarios of the joint design for issues #1546 and #1548 (N3): a stop's exit record is confirmed only by
@@ -192,4 +194,59 @@ func readRecord(t *testing.T, dir string) Exit {
 	require.NoError(t, err)
 	require.True(t, found)
 	return exit
+}
+
+// Scenario (N3 (b) and N4, on a real scope): a shim started in its Dispatch's own scope records it. Its worker started
+// a process in a session of its own, which the kill of the shim's group leaves alive in the scope: the stop stays
+// unconfirmed. Once the scope is killed with cgroup.kill, the stop finds it empty and is confirmed. It runs only when
+// HYPOMNEMA_TEST_SYSTEMD_SCOPE is set: the shim runs in a transient unit of the user's systemd, the test's own.
+func TestARealScopeConfirmsAStopOnceItIsEmpty(t *testing.T) {
+	if os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") == "" {
+		t.Skip("set HYPOMNEMA_TEST_SYSTEMD_SCOPE=1 to start a real systemd scope")
+	}
+	limit := memlimit.Probe(t.Context())
+	require.True(t, limit.On(), limit.Reason)
+
+	dir := shimTestDir(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	spec := Spec{Argv: []string{exe, "shim-test-worker", "lasting-parent"}, Dir: dir, Env: os.Environ(), MemoryScope: true}
+	require.NoError(t, WriteSpec(dir, spec))
+	_, err = Start(exe, dir, limit.Scope(filepath.Base(dir), 0)...)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if scope, err := limit.ScopeDir(t.Context(), filepath.Base(dir)); err == nil {
+			_ = memlimit.KillScope(scope)
+		}
+	})
+
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	var child int
+	require.Eventually(t, func() bool {
+		raw, err := root.ReadFile("child.pid")
+		if err != nil {
+			return false
+		}
+		child, err = strconv.Atoi(string(raw))
+		return err == nil
+	}, 10*time.Second, 20*time.Millisecond)
+
+	scope, err := limit.ScopeDir(t.Context(), filepath.Base(dir))
+	require.NoError(t, err)
+	identity, err := recordedIdentity(dir)
+	require.NoError(t, err)
+	assert.Equal(t, scope, identity.Cgroup, "the shim records its own scope")
+
+	require.NoError(t, root.Remove(SocketFile))
+	require.NoError(t, StopWith(t.Context(), dir, "the worker was asked to stop", Scope{On: true}))
+	assert.True(t, readRecord(t, dir).Unconfirmed, "a process left its shim's session but not its scope")
+	requireProcessKeepsRunning(t, child)
+
+	require.NoError(t, memlimit.KillScope(scope))
+	require.NoError(t, StopWith(t.Context(), dir, "the worker was asked to stop", Scope{On: true}))
+
+	assert.False(t, readRecord(t, dir).Unconfirmed)
+	requireProcessStopped(t, child)
 }
