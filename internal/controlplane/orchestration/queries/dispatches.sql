@@ -169,6 +169,15 @@ SET updated_at = @now, status = 'running', epoch = epoch + 1, unknown_cause = NU
 WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
   AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
 
+-- name: RestoreReattached :execrows
+-- A reattach the control plane took, sent again after the Dispatch's lease ran out once more (issue #1546, D1; review
+-- round 1 of PR #1708): the Dispatch runs again at the epoch that reattach gave, with a lease, before the node is told.
+UPDATE dispatches
+SET updated_at = @now, status = 'running', unknown_cause = NULL,
+    lease_expires_at = CAST(@lease_expires_at AS INTEGER), progress_at = @now
+WHERE id = @id AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = @epoch
+  AND node_id = @node_id AND process_ref = CAST(@process_ref AS TEXT);
+
 -- name: ListQueuedSince :many
 SELECT id FROM dispatches WHERE status = 'queued' AND created_at <= @created_before ORDER BY created_at;
 

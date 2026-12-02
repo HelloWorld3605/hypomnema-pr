@@ -1426,6 +1426,40 @@ func (q *Queries) RequestStop(ctx context.Context, arg RequestStopParams) (int64
 	return result.RowsAffected()
 }
 
+const restoreReattached = `-- name: RestoreReattached :execrows
+UPDATE dispatches
+SET updated_at = ?1, status = 'running', unknown_cause = NULL,
+    lease_expires_at = CAST(?2 AS INTEGER), progress_at = ?1
+WHERE id = ?3 AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = ?4
+  AND node_id = ?5 AND process_ref = CAST(?6 AS TEXT)
+`
+
+type RestoreReattachedParams struct {
+	Now            int64
+	LeaseExpiresAt int64
+	ID             string
+	Epoch          int64
+	NodeID         string
+	ProcessRef     string
+}
+
+// A reattach the control plane took, sent again after the Dispatch's lease ran out once more (issue #1546, D1; review
+// round 1 of PR #1708): the Dispatch runs again at the epoch that reattach gave, with a lease, before the node is told.
+func (q *Queries) RestoreReattached(ctx context.Context, arg RestoreReattachedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreReattached,
+		arg.Now,
+		arg.LeaseExpiresAt,
+		arg.ID,
+		arg.Epoch,
+		arg.NodeID,
+		arg.ProcessRef,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const retainLease = `-- name: RetainLease :execrows
 UPDATE dispatches
 SET updated_at = ?1, lease_expires_at = CAST(?2 AS INTEGER)

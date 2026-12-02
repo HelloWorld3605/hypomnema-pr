@@ -447,7 +447,9 @@ sequenceDiagram
   the answer and removing the report): it leaves the outbox unsent at the next replay, so it neither releases the
   worker nor holds back a reattach or a heartbeat at the epoch held (issue #1548). A reattach the control plane
   already took, sent again with or without its receipt (its answer lost, the receipt trimmed, or two queued by a node
-  before #1498), gets the same epoch and a renewed lease, once the node, the process and the next epoch match; and a
+  before #1498), gets the same epoch and a renewed lease, once the node, the process and the next epoch match (a lease that ran
+  out once more since is restored first, `unknown` back to `running` at that epoch, and a repeat that renews nothing
+  is refused; review round 1 of PR #1708); and a
   claim one epoch behind a running or stopping Dispatch that has a process is answered `reattach` (issue #1546,
   after Temporal's request id kept with the entity and Omnara's committed state deciding each claim). A stop that
   was not confirmed (`stop_unknown`) stays the node's at the same epoch: its claim at that epoch is answered
