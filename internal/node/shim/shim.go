@@ -7,11 +7,13 @@
 // writes on stdout to D/journal.jsonl with an fsync, and writes to the
 // worker's stdin what clients send on the unix socket D/in.sock. A line
 // {"type":"shim_close"} closes the worker's stdin. When the worker exits the
-// shim writes D/exit.json and exits.
+// shim kills and reaps what is left of its tree, completes the journal, then
+// writes D/exit.json and exits.
 package shim
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -80,6 +82,10 @@ type Exit struct {
 	// OOMKills is how many processes of the worker the kernel killed for memory while it ran, from its scope's
 	// memory.events (issue #1313); 0 outside a scope.
 	OOMKills int64 `json:"oom_kills,omitempty"`
+	// Reaped says the shim, its worker's subreaper on Linux, killed and reaped what was left of the worker's tree
+	// until the kernel said it had no child left (ECHILD) before it wrote this record (issue #1705, D1). It is a
+	// diagnostic only: it proves nothing about a process that left the shim's tree.
+	Reaped bool `json:"reaped,omitempty"`
 }
 
 // WriteSpec writes the spec a shim will run into dir, private to the owner.
@@ -159,13 +165,13 @@ func Main(ctx context.Context, socketDir string) error {
 
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // the daemon's own spec
 	cmd.Env, cmd.Dir, cmd.Stderr = spec.Env, spec.Dir, stderr
+	// The worker's stdout goes to a writer, so Wait returns once the worker has exited, at most outputWait after it,
+	// even when a process it left holds the pipe open (Gitea act_runner host_environment.go:268,275 and
+	// treekill.go:57,80-89 at ff4f626; t3code #21299 observes the exit apart from stdio).
+	out := &journalWriter{file: journal}
+	cmd.Stdout, cmd.WaitDelay = out, outputWait
 
 	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-
-	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
@@ -181,7 +187,8 @@ func Main(ctx context.Context, socketDir string) error {
 	if err := recordWorker(root, cmd.Process.Pid); err != nil {
 		_, _ = stop.kill()
 		_ = cmd.Wait()
-		return writeExit(root, Exit{Code: -1, Error: err.Error()})
+		exit := Exit{Code: -1, Error: err.Error(), Reaped: stop.drain()}
+		return writeExit(root, exit.with(out.close()))
 	}
 	stopReaping := reapOrphans(cmd.Process.Pid)
 	defer stopReaping()
@@ -191,11 +198,7 @@ func Main(ctx context.Context, socketDir string) error {
 	stopping := make(chan string, 1)
 	go accept(ln, in, stopping)
 	finished := make(chan Exit, 1)
-	go func() {
-		copyErr := copyLines(stdout, journal)
-		waitErr := cmd.Wait()
-		finished <- oom.since(exitOf(cmd, spec.Bwrap, errors.Join(copyErr, waitErr)))
-	}()
+	go func() { finished <- ended(cmd, spec.Bwrap, oom, stop, out) }()
 
 	select {
 	case exit := <-finished:
@@ -209,16 +212,48 @@ func Main(ctx context.Context, socketDir string) error {
 		if err != nil {
 			exit.Error = errors.Join(errors.New(reason), err).Error()
 		}
-		select {
-		case actual := <-finished:
-			exit.Code = actual.Code
-			if actual.Signal != "" {
-				exit.Signal = actual.Signal
-			}
-		case <-time.After(250 * time.Millisecond):
+		// The stop's record, too, waits for the drain: nothing the worker started outlives it.
+		actual := <-finished
+		exit.Code, exit.Reaped = actual.Code, actual.Reaped
+		if actual.Signal != "" {
+			exit.Signal = actual.Signal
 		}
 		return writeExit(root, exit)
 	}
+}
+
+// outputWait bounds how long the shim reads the worker's stdout once the worker has exited, while a process it left
+// holds the pipe: then the pipe is closed and the leftovers are killed. Gitea waits 10 s (treekill.go:20); this is
+// shorter, as issue #1705's acceptance check 1 wants the exit recorded within 3 s.
+const outputWait = time.Second
+
+// ended waits for the worker's exit and makes its record (issue #1705, D1): the kills for memory are read first, as
+// runc reads them before it kills (process_linux.go:802-805 at 7403426c0f95); then what is left of the worker's tree
+// is killed and reaped to ECHILD, so no process the worker started still holds its stdout, and the journal is
+// completed and synced. Only then may the record be written: the reader reads one more batch after it.
+func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *journalWriter) Exit {
+	err := cmd.Wait()
+	// A leftover holding a successful worker's stdout does not fail it (Gitea treekill.go:80-89); the journal's own
+	// error, which stopped the copy, is the one close reports.
+	if errors.Is(err, exec.ErrWaitDelay) || (out.err != nil && errors.Is(err, out.err)) {
+		err = nil
+	}
+	exit := exitOf(cmd, bwrap, err)
+	exit.OOMKills = oom.since()
+	exit.Reaped = stop.drain()
+	return exit.with(out.close())
+}
+
+// with is e with err added to its error.
+func (e Exit) with(err error) Exit {
+	switch {
+	case err == nil:
+	case e.Error == "":
+		e.Error = err.Error()
+	default:
+		e.Error = errors.Join(errors.New(e.Error), err).Error()
+	}
+	return e
 }
 
 // oomCount is the shim's scope's oom_kill count when its worker started, to tell the kills of this worker's run.
@@ -242,18 +277,18 @@ func countOOM(scope bool) oomCount {
 	return oomCount{on: true, base: n}
 }
 
-// since is e with the kills since the count was taken, read before the shim exits: its scope, and the cgroup that
-// holds the count, go with its last process (containerd internal/cri/server/events.go:211-225).
-func (c oomCount) since(e Exit) Exit {
+// since is the kills since the count was taken, read before the shim exits: its scope, and the cgroup that holds the
+// count, go with its last process (containerd internal/cri/server/events.go:211-225).
+func (c oomCount) since() int64 {
 	if !c.on {
-		return e
+		return 0
 	}
 
 	if n, err := memlimit.OwnOOMKills(); err == nil && n > c.base {
-		e.OOMKills = n - c.base
+		return n - c.base
 	}
 
-	return e
+	return 0
 }
 
 // input serializes writes to the worker's stdin from every client.
@@ -309,35 +344,55 @@ func accept(ln net.Listener, in *input, stopping chan<- string) {
 	}
 }
 
-// copyLines appends each line of r to the journal and syncs it, so a line
-// the daemon reads is on disk.
-func copyLines(r io.Reader, journal *os.File) error {
-	br := bufio.NewReaderSize(r, 64<<10)
+// journalWriter appends each whole line the worker writes on stdout to the journal and syncs it, so a line the
+// daemon reads is on disk. Wait's copy calls Write; close, once Wait has returned, ends a last line that has no
+// newline and syncs the journal.
+type journalWriter struct {
+	file    *os.File
+	partial []byte
+	err     error
+}
 
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			if line[len(line)-1] != '\n' {
-				line = append(line, '\n')
-			}
-
-			if _, werr := journal.Write(line); werr != nil {
-				return fmt.Errorf("writing the journal: %w", werr)
-			}
-
-			if serr := journal.Sync(); serr != nil {
-				return fmt.Errorf("syncing the journal: %w", serr)
-			}
-		}
-
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-
-		if err != nil {
-			return fmt.Errorf("reading the worker's output: %w", err)
-		}
+func (j *journalWriter) Write(p []byte) (int, error) {
+	if j.err != nil {
+		return 0, j.err
 	}
+	j.partial = append(j.partial, p...)
+	end := bytes.LastIndexByte(j.partial, '\n')
+	if end < 0 {
+		return len(p), nil
+	}
+	j.err = j.append(j.partial[:end+1])
+	j.partial = append(j.partial[:0], j.partial[end+1:]...)
+	if j.err != nil {
+		return 0, j.err
+	}
+	return len(p), nil
+}
+
+func (j *journalWriter) append(lines []byte) error {
+	if _, err := j.file.Write(lines); err != nil {
+		return fmt.Errorf("writing the journal: %w", err)
+	}
+	if err := j.file.Sync(); err != nil {
+		return fmt.Errorf("syncing the journal: %w", err)
+	}
+	return nil
+}
+
+func (j *journalWriter) close() error {
+	if j.err != nil {
+		return j.err
+	}
+	if len(j.partial) > 0 {
+		j.err = j.append(append(j.partial, '\n'))
+		j.partial = nil
+		return j.err
+	}
+	if err := j.file.Sync(); err != nil {
+		j.err = fmt.Errorf("syncing the journal: %w", err)
+	}
+	return j.err
 }
 
 func exitOf(cmd *exec.Cmd, bwrap bool, err error) Exit {

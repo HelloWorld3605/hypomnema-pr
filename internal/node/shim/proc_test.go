@@ -163,7 +163,9 @@ func startShimUntil(t *testing.T, mode, file string) (string, int, int) {
 	dir := shimTestDir(t)
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	require.NoError(t, WriteSpec(dir, Spec{Argv: []string{exe, "shim-test-worker", mode}, Dir: dir, Env: os.Environ()}))
+	// The race detector sleeps a second as each of the worker's processes exits; a worker here does not.
+	env := append(os.Environ(), "GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+	require.NoError(t, WriteSpec(dir, Spec{Argv: []string{exe, "shim-test-worker", mode}, Dir: dir, Env: env}))
 	pid, err := Start(exe, dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = Stop(t.Context(), dir, "test cleanup") })
@@ -251,4 +253,27 @@ func TestStopDoesNotTrustAReusedPID(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, exit.Unconfirmed)
 	assert.Empty(t, exit.Signal)
+}
+
+// Scenario: the copy hands the journal a line split over several reads, and the worker's last line has no newline.
+// The journal holds whole lines only, and the last one is ended when the output closes.
+func TestTheJournalHoldsWholeLines(t *testing.T) {
+	t.Parallel()
+	file, err := os.Create(filepath.Join(t.TempDir(), JournalFile))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	out := &journalWriter{file: file}
+
+	for _, chunk := range []string{`{"a":`, `1}` + "\n" + `{"b"`, `:2}` + "\n" + `{"c":3}`} {
+		_, err := out.Write([]byte(chunk))
+		require.NoError(t, err)
+		raw, err := os.ReadFile(file.Name())
+		require.NoError(t, err)
+		assert.True(t, len(raw) == 0 || raw[len(raw)-1] == '\n', "a part of a line reached the journal: %q", raw)
+	}
+	require.NoError(t, out.close())
+
+	raw, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+	assert.Equal(t, `{"a":1}`+"\n"+`{"b":2}`+"\n"+`{"c":3}`+"\n", string(raw))
 }

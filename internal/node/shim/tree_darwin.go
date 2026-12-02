@@ -34,3 +34,10 @@ func infoOf(process *unix.KinfoProc) processInfo {
 }
 
 func reapOrphans(int) func() { return func() {} }
+
+// drain kills what is left of the worker's tree. The shim is no subreaper here: what the worker's children left goes
+// to launchd, so nothing proves the tree gone (issue #1705, D1).
+func (stop workerStop) drain() bool {
+	_, _ = stop.kill()
+	return false
+}

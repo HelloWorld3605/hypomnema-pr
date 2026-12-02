@@ -7563,7 +7563,14 @@ Node (`internal/node`):
     snapshot are off (`CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1`, issue #1019, as OpenClaw): the snapshot is rebuilt
     when a session resumes and would rewrite the cached prefix of each follow-up.
   - The shim appends each line of the worker's stdout to a journal with an fsync, writes what arrives on its unix
-    socket to the worker's stdin, and writes `exit.json` when the worker exits. The Supervisor reads the journal from a
+    socket to the worker's stdin, and writes `exit.json` when the worker exits. It reads the worker's stdout through a
+    writer with a 1 s `WaitDelay`, so a process the worker left holding the pipe (one that called `setsid` or
+    double-forked) cannot hide the exit (issue #1705, D1; Gitea act_runner's `TreeKill`). After the exit it reads
+    the scope's kills for memory, kills what is left of the worker's tree and reaps it until the kernel says it has
+    no child left (ECHILD; on Linux, where it is the tree's subreaper, as OpenClaw's drain), completes and syncs the
+    journal, and only then renames `exit.json`, whose `reaped` says the drain reached ECHILD: a diagnostic, not a
+    proof, as a process that left the tree another way is not seen. A stop's record waits for the same drain.
+    The Supervisor reads the journal from a
     saved offset, so a new daemon adopts a running worker and handles no line twice. A stop sends an interrupt
     and closes stdin. If the worker is still alive after 30 s, the Supervisor asks the shim to kill it over the
     Dispatch's private socket, not by a recorded PID. A stop first revokes a launch the shim has not claimed; a

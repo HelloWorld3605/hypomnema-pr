@@ -30,6 +30,7 @@ type record struct {
 func requireSubreaper(t *testing.T) {
 	t.Helper()
 	var flag int32
+	//nolint:gosec // PR_GET_CHILD_SUBREAPER writes the flag through this pointer
 	if err := unix.Prctl(unix.PR_GET_CHILD_SUBREAPER, uintptr(unsafe.Pointer(&flag)), 0, 0, 0); err != nil {
 		t.Skipf("no child subreaper on this kernel: %v", err)
 	}
