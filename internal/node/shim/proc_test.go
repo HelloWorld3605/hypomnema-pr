@@ -3,11 +3,14 @@ package shim
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +49,30 @@ func testWorker(mode string) int {
 			time.Sleep(20 * time.Millisecond)
 		}
 		return 1
+	case "holder", "holder-stdin", "holder-lasting":
+		return holderWorker(mode)
+	case "holder-launcher":
+		return launchHolder("lasting")
+	case "ticker-launcher":
+		return launchHolder("ticker")
+	case "slow-lines", "slow-lines-holder", "ticking-lines":
+		return slowLinesWorker(mode)
+	case "ticker":
+		// A holder of the worker's stdout that keeps writing, until it can no longer.
+		for {
+			if _, err := fmt.Fprintln(os.Stdout, "tick"); err != nil {
+				return 0
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	case "flood":
+		line := strings.Repeat("x", 1023) + "\n"
+		for range 1024 {
+			if _, err := fmt.Fprint(os.Stdout, line); err != nil {
+				return 1
+			}
+		}
+		return 0
 	case "parent", "orphan-parent", "launcher", "lasting-parent":
 		exe, err := os.Executable()
 		if err != nil {
@@ -79,8 +106,92 @@ func testWorker(mode string) int {
 		time.Sleep(15 * time.Second)
 		return 0
 	default:
+		if worker, ok := platformWorkers[mode]; ok {
+			return worker()
+		}
 		return 1
 	}
+}
+
+// platformWorkers are the test workers of one operating system, by mode.
+var platformWorkers = map[string]func() int{}
+
+// holderLines is how many journal lines a holder worker writes before it ends.
+const holderLines = 200
+
+// holderWorker leaves a process holding its stdout: it double-forks a holder in a session of its own (the launcher
+// calls setsid, starts the holder, which calls setsid again, and exits), writes its lines, and then ends by itself,
+// after its stdin closes, or never (holder-lasting), with a last line that has no newline.
+func holderWorker(mode string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	//nolint:noctx,gosec // this test launches itself to exercise the shim
+	launcher := exec.Command(exe, "shim-test-worker", "holder-launcher")
+	launcher.Stdout = os.Stdout
+	detach(launcher)
+	if err := launcher.Run(); err != nil {
+		return 1
+	}
+	for line := range holderLines {
+		_, _ = fmt.Fprintf(os.Stdout, `{"line":%d,"pad":"%s"}`+"\n", line, strings.Repeat("x", 80))
+	}
+	switch mode {
+	case "holder-stdin":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		_, _ = fmt.Fprintln(os.Stdout, `{"stdin":"closed"}`)
+	case "holder-lasting":
+		time.Sleep(60 * time.Second)
+	}
+	_, _ = fmt.Fprint(os.Stdout, `{"last":true}`)
+	return 0
+}
+
+// slowLinesWorker writes a line, and another once the first was read, then exits; slow-lines-holder first leaves a
+// holder of its stdout, as holderWorker does, and ticking-lines one that writes a line every 200 ms.
+func slowLinesWorker(mode string) int {
+	if mode != "slow-lines" {
+		exe, err := os.Executable()
+		if err != nil {
+			return 1
+		}
+		launcherMode := "holder-launcher"
+		if mode == "ticking-lines" {
+			launcherMode = "ticker-launcher"
+		}
+		//nolint:noctx,gosec // this test launches itself to exercise the shim
+		launcher := exec.Command(exe, "shim-test-worker", launcherMode)
+		launcher.Stdout = os.Stdout
+		detach(launcher)
+		if err := launcher.Run(); err != nil {
+			return 1
+		}
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "first line")
+	time.Sleep(300 * time.Millisecond)
+	_, _ = fmt.Fprintln(os.Stdout, "second line")
+	return 0
+}
+
+// launchHolder is the middle of the double fork: it starts the holder in mode with this stdout, says its pid, and
+// exits.
+func launchHolder(mode string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	//nolint:noctx,gosec // this test launches itself to exercise the shim
+	holder := exec.Command(exe, "shim-test-worker", mode)
+	holder.Stdout = os.Stdout
+	detach(holder)
+	if err := holder.Start(); err != nil {
+		return 1
+	}
+	if err := os.WriteFile("holder.pid", []byte(strconv.Itoa(holder.Process.Pid)), 0o600); err != nil {
+		return 1
+	}
+	return 0
 }
 
 func shimTestDir(t *testing.T) string {
@@ -96,10 +207,18 @@ func shimTestDir(t *testing.T) string {
 
 func startTestShim(t *testing.T, mode string) (string, int, int) {
 	t.Helper()
+	return startShimUntil(t, mode, "child.pid")
+}
+
+// startShimUntil starts a shim over the test worker in mode and waits for the pid the worker's tree writes in file.
+func startShimUntil(t *testing.T, mode, file string) (string, int, int) {
+	t.Helper()
 	dir := shimTestDir(t)
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	require.NoError(t, WriteSpec(dir, Spec{Argv: []string{exe, "shim-test-worker", mode}, Dir: dir, Env: os.Environ()}))
+	// The race detector sleeps a second as each of the worker's processes exits; a worker here does not.
+	env := append(os.Environ(), "GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+	require.NoError(t, WriteSpec(dir, Spec{Argv: []string{exe, "shim-test-worker", mode}, Dir: dir, Env: env}))
 	pid, err := Start(exe, dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = Stop(t.Context(), dir, "test cleanup") })
@@ -108,7 +227,7 @@ func startTestShim(t *testing.T, mode string) (string, int, int) {
 	t.Cleanup(func() { _ = root.Close() })
 	var child int
 	require.Eventually(t, func() bool {
-		raw, err := root.ReadFile("child.pid")
+		raw, err := root.ReadFile(file)
 		if err != nil {
 			return false
 		}
@@ -187,4 +306,27 @@ func TestStopDoesNotTrustAReusedPID(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, exit.Unconfirmed)
 	assert.Empty(t, exit.Signal)
+}
+
+// Scenario: the copy hands the journal a line split over several reads, and the worker's last line has no newline.
+// The journal holds whole lines only, and the last one is ended when the output closes.
+func TestTheJournalHoldsWholeLines(t *testing.T) {
+	t.Parallel()
+	file, err := os.Create(filepath.Join(t.TempDir(), JournalFile))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	out := &journalWriter{file: file}
+
+	for _, chunk := range []string{`{"a":`, `1}` + "\n" + `{"b"`, `:2}` + "\n" + `{"c":3}`} {
+		_, err := out.Write([]byte(chunk))
+		require.NoError(t, err)
+		raw, err := os.ReadFile(file.Name())
+		require.NoError(t, err)
+		assert.True(t, len(raw) == 0 || raw[len(raw)-1] == '\n', "a part of a line reached the journal: %q", raw)
+	}
+	require.NoError(t, out.close())
+
+	raw, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+	assert.Equal(t, `{"a":1}`+"\n"+`{"b":2}`+"\n"+`{"c":3}`+"\n", string(raw))
 }

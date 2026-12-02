@@ -1,11 +1,13 @@
 package shim
 
 import (
+	"errors"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -79,5 +81,27 @@ func reapChildren(workerPID int) {
 		if info.parent == os.Getpid() && info.dead && pid != workerPID {
 			_, _ = unix.Wait4(pid, nil, unix.WNOHANG, nil)
 		}
+	}
+}
+
+// drain kills what is left of the worker's tree and reaps it until the kernel says the shim has no child left
+// (ECHILD), and says whether it got there. The shim is the tree's subreaper, so a process the worker left, in a session
+// of its own too, is the shim's child once its parents are gone; one that left the tree another way is not seen. It
+// is called once the worker itself was waited for, and is not bounded in time, as OpenClaw's drain
+// (linux-child-subreaper.ts:156-165, service-child-group-anchor.ts:217-225 at 2c71e58e910b).
+func (stop workerStop) drain() bool {
+	_, _ = stop.kill()
+	for {
+		pid, err := unix.Wait4(-1, nil, unix.WNOHANG, nil)
+		switch {
+		case errors.Is(err, unix.ECHILD):
+			return true
+		case errors.Is(err, unix.EINTR) || (err == nil && pid > 0):
+			continue
+		case err != nil:
+			return false
+		}
+		_, _ = stop.tree.kill(0)
+		time.Sleep(10 * time.Millisecond)
 	}
 }

@@ -117,6 +117,12 @@ func (stop workerStop) close() { _ = windows.CloseHandle(stop.job) }
 
 func (stop workerStop) kill() (bool, error) { return false, windows.TerminateJobObject(stop.job, 1) }
 
+// drain ends what is left in the worker's Job Object; nothing proves it gone (issue #1705, D1).
+func (stop workerStop) drain() bool {
+	_, _ = stop.kill()
+	return false
+}
+
 func reapOrphans(int) func() { return func() {} }
 
 func signalOf(*os.ProcessState) string { return "" }

@@ -2,15 +2,18 @@ package shim
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/kl3inIT/hypomnema/internal/node/tempns"
 )
@@ -57,6 +60,8 @@ func startIdentitySpec(t *testing.T, spec Spec) (*os.Root, *exec.Cmd) {
 	return root, leader
 }
 
+// Scenario: an isolated worker (bubblewrap) ends by itself or by a signal, leaving a background child. The shim kills
+// and reaps the child before it records the exit (issue #1705, D1), and reports the worker's own end.
 func TestIsolatedWorkerExitAndOrphanedGroup(t *testing.T) {
 	t.Parallel()
 	isolation := tempns.Probe(t.Context(), "")
@@ -72,9 +77,9 @@ func TestIsolatedWorkerExitAndOrphanedGroup(t *testing.T) {
 			name: "exit",
 			script: `test -f /tmp/fixture || exit 2
 				/bin/sleep 30 >/dev/null 2>&1 </dev/null & printf '%s' "$!" > /tmp/child; exit 42`,
-			want: Exit{Code: 42},
+			want: Exit{Code: 42, Reaped: true},
 		},
-		{name: "signal", script: `kill -TERM "$$"`, want: Exit{Code: -1, Signal: "terminated"}},
+		{name: "signal", script: `kill -TERM "$$"`, want: Exit{Code: -1, Signal: "terminated", Reaped: true}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
@@ -93,9 +98,8 @@ func TestIsolatedWorkerExitAndOrphanedGroup(t *testing.T) {
 				require.NoError(t, err)
 				child, err := strconv.Atoi(string(raw))
 				require.NoError(t, err)
-				requireProcessKeepsRunning(t, child)
-				require.NoError(t, KillRecorded(root.Name()))
-				requireProcessStopped(t, child)
+				_, err = readProcStat(child)
+				require.ErrorIs(t, err, os.ErrNotExist, "the shim recorded the exit before it reaped the child")
 			}
 		})
 	}
@@ -145,27 +149,96 @@ func TestKillRecordedSignalsVerifiedGroupAfterLeaderExits(t *testing.T) {
 	requireProcessStopped(t, worker.PID)
 }
 
+func init() { platformWorkers["subreaper"] = subreaper }
+
+// subreaper stands for the daemon above a shim: it starts the shim of HYPOMNEMA_TEST_SHIM_DIR in a session of its
+// own and, as the subreaper of what it starts, reaps the shim and its orphaned worker whatever PID 1 does. It exits
+// once it has no child left.
+func subreaper() int {
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		return 1
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	//nolint:noctx,gosec // this test launches itself as the shim
+	shim := exec.Command(exe, "-test.run=^TestShimIdentityHelper$")
+	detach(shim)
+	if err := shim.Start(); err != nil {
+		return 1
+	}
+	for {
+		_, err := unix.Wait4(-1, nil, 0, nil)
+		switch {
+		case errors.Is(err, unix.ECHILD):
+			return 0
+		case err != nil && !errors.Is(err, unix.EINTR):
+			return 1
+		}
+	}
+}
+
+// startOrphanedGroupFixture leaves a background child of a worker in the group of a shim that is gone and could not
+// drain its tree: the shim was killed (as by the kernel for memory), then its worker. A subreaper the test started
+// reaps both, so the worker is gone whatever PID 1 does.
 func startOrphanedGroupFixture(t *testing.T) (*os.Root, int) {
 	t.Helper()
+	dir := shimTestDir(t)
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, root.Close()) })
 	shell, err := exec.LookPath("sh")
 	require.NoError(t, err)
-	root, leader := startIdentityFixture(t, shell, "-c",
-		`/bin/sleep 30 >/dev/null 2>&1 </dev/null & printf '%s' "$!" > child`)
-	require.NoError(t, leader.Wait())
-	group := leader.Process.Pid
-	require.False(t, Alive(group))
+	require.NoError(t, WriteSpec(dir, Spec{Dir: dir, Argv: []string{shell, "-c",
+		`/bin/sleep 30 >/dev/null 2>&1 </dev/null & printf '%s' "$!" > child; exec /bin/sleep 30`}}))
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	// Not bound to the test's context, which ends before its cleanup: the reaper must outlive the group's kill there,
+	// to reap what it kills.
+	reaper := exec.Command(exe, "shim-test-worker", "subreaper") //nolint:gosec,noctx // the test binary
+	reaper.Env = append(os.Environ(), "HYPOMNEMA_TEST_SHIM_DIR="+dir)
+	require.NoError(t, reaper.Start())
+	reaped := make(chan struct{})
+	go func() { _ = reaper.Wait(); close(reaped) }()
+	group := 0
+	t.Cleanup(func() {
+		if group > 1 {
+			_ = Kill(group)
+		}
+		select {
+		case <-reaped:
+		case <-time.After(5 * time.Second):
+			_ = reaper.Process.Kill()
+			<-reaped
+		}
+	})
 
+	waitForWorker(t, root)
+	group, err = PID(dir)
+	require.NoError(t, err)
 	raw, err := root.ReadFile(workerIdentityFile)
 	require.NoError(t, err)
 	var worker workerIdentity
 	require.NoError(t, json.Unmarshal(raw, &worker))
-	_, err = readProcStat(worker.PID)
-	require.ErrorIs(t, err, os.ErrNotExist, "the shim already reaped the worker")
+	var child int
+	require.Eventually(t, func() bool {
+		raw, err := root.ReadFile("child")
+		if err != nil {
+			return false
+		}
+		child, err = strconv.Atoi(string(raw))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, syscall.Kill(group, syscall.SIGKILL))
+	require.Eventually(t, func() bool { return !Alive(group) }, 5*time.Second, 10*time.Millisecond,
+		"the shim was not reaped")
+	require.NoError(t, syscall.Kill(worker.PID, syscall.SIGKILL))
+	require.Eventually(t, func() bool {
+		_, err := readProcStat(worker.PID)
+		return os.IsNotExist(err)
+	}, 5*time.Second, 10*time.Millisecond, "the worker was not reaped")
 
-	raw, err = root.ReadFile("child")
-	require.NoError(t, err)
-	child, err := strconv.Atoi(string(raw))
-	require.NoError(t, err)
 	stat, err := readProcStat(child)
 	require.NoError(t, err)
 	require.Equal(t, int64(group), stat.group)

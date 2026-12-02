@@ -7,11 +7,13 @@
 // writes on stdout to D/journal.jsonl with an fsync, and writes to the
 // worker's stdin what clients send on the unix socket D/in.sock. A line
 // {"type":"shim_close"} closes the worker's stdin. When the worker exits the
-// shim writes D/exit.json and exits.
+// shim kills and reaps what is left of its tree, completes the journal, then
+// writes D/exit.json and exits.
 package shim
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -80,6 +82,10 @@ type Exit struct {
 	// OOMKills is how many processes of the worker the kernel killed for memory while it ran, from its scope's
 	// memory.events (issue #1313); 0 outside a scope.
 	OOMKills int64 `json:"oom_kills,omitempty"`
+	// Reaped says the shim, its worker's subreaper on Linux, killed and reaped what was left of the worker's tree
+	// until the kernel said it had no child left (ECHILD) before it wrote this record (issue #1705, D1). It is a
+	// diagnostic only: it proves nothing about a process that left the shim's tree.
+	Reaped bool `json:"reaped,omitempty"`
 }
 
 // WriteSpec writes the spec a shim will run into dir, private to the owner.
@@ -159,13 +165,12 @@ func Main(ctx context.Context, socketDir string) error {
 
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // the daemon's own spec
 	cmd.Env, cmd.Dir, cmd.Stderr = spec.Env, spec.Dir, stderr
-
-	stdin, err := cmd.StdinPipe()
+	out, err := newOutput(cmd, journal)
 	if err != nil {
 		return err
 	}
 
-	stdout, err := cmd.StdoutPipe()
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
 	}
@@ -174,14 +179,16 @@ func Main(ctx context.Context, socketDir string) error {
 		return nil
 	}
 	stop, err := startWorker(cmd)
+	out.started()
 	if err != nil {
-		return writeExit(root, Exit{Code: -1, Error: err.Error()})
+		return writeExit(root, Exit{Code: -1, Error: err.Error()}.with(out.finish()))
 	}
 	defer stop.close()
 	if err := recordWorker(root, cmd.Process.Pid); err != nil {
 		_, _ = stop.kill()
 		_ = cmd.Wait()
-		return writeExit(root, Exit{Code: -1, Error: err.Error()})
+		exit := Exit{Code: -1, Error: err.Error(), Reaped: stop.drain()}
+		return writeExit(root, exit.with(out.finish()))
 	}
 	stopReaping := reapOrphans(cmd.Process.Pid)
 	defer stopReaping()
@@ -191,11 +198,7 @@ func Main(ctx context.Context, socketDir string) error {
 	stopping := make(chan string, 1)
 	go accept(ln, in, stopping)
 	finished := make(chan Exit, 1)
-	go func() {
-		copyErr := copyLines(stdout, journal)
-		waitErr := cmd.Wait()
-		finished <- oom.since(exitOf(cmd, spec.Bwrap, errors.Join(copyErr, waitErr)))
-	}()
+	go func() { finished <- ended(cmd, spec.Bwrap, oom, stop, out) }()
 
 	select {
 	case exit := <-finished:
@@ -209,16 +212,129 @@ func Main(ctx context.Context, socketDir string) error {
 		if err != nil {
 			exit.Error = errors.Join(errors.New(reason), err).Error()
 		}
-		select {
-		case actual := <-finished:
-			exit.Code = actual.Code
-			if actual.Signal != "" {
-				exit.Signal = actual.Signal
-			}
-		case <-time.After(250 * time.Millisecond):
+		// The stop's record, too, waits for the drain: nothing the worker started outlives it.
+		actual := <-finished
+		exit.Code, exit.Reaped = actual.Code, actual.Reaped
+		if actual.Signal != "" {
+			exit.Signal = actual.Signal
 		}
 		return writeExit(root, exit)
 	}
+}
+
+// outputWait bounds how long the shim goes on copying the worker's stdout once its tree is drained, while a process
+// that left the tree still holds the pipe. Gitea waits 10 s (treekill.go:20); this is shorter, as issue #1705's
+// acceptance check 1 wants the exit recorded within 3 s.
+const outputWait = time.Second
+
+// ended waits for the worker's exit and makes its record (issue #1705, D1): the kills for memory are read first, as
+// runc reads them before it kills (process_linux.go:802-805 at 7403426c0f95); then what is left of the worker's tree
+// is killed and reaped to ECHILD, so no process the worker started still writes to its stdout, and the journal gets
+// all that is left in the pipe and is synced. Only then may the record be written: the reader reads one more batch
+// after it.
+func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *output) Exit {
+	exit := exitOf(cmd, bwrap, cmd.Wait())
+	exit.OOMKills = oom.since()
+	exit.Reaped = stop.drain()
+	return exit.with(out.finish())
+}
+
+// output carries the worker's stdout to the journal, apart from its exit: the worker writes to a pipe the shim made,
+// so Wait returns when the worker exits, even when a process it left holds the pipe (t3code #21299 observes the exit
+// apart from stdio). The copy runs on its own, as slowly as the journal syncs. Once the worker's tree is drained, the
+// copy gets one total bound, outputWait, as Gitea's WaitDelay bounds the pipes after the exit (act_runner
+// treekill.go:16-20,57 at ff4f626): then it copies what the pipe holds at that moment, which is all the worker wrote
+// that was not yet copied, and stops, however a process that left the tree goes on writing.
+type output struct {
+	read, write *os.File
+	journal     *journalWriter
+	copied      chan error
+}
+
+// newOutput gives cmd a pipe for its stdout; call it before the worker starts.
+func newOutput(cmd *exec.Cmd, journal syncWriter) (*output, error) {
+	read, write, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("making the output pipe: %w", err)
+	}
+	cmd.Stdout = write
+	return &output{read: read, write: write, journal: &journalWriter{file: journal}, copied: make(chan error, 1)}, nil
+}
+
+// started closes the shim's copy of the worker's end, so the pipe ends with the last process that holds it, and
+// starts the copy; it is called once the worker was started, or failed to start. The copy closes the pipe as soon as
+// it stops, so a writer gets an error, not a full pipe, when the journal fails.
+func (o *output) started() {
+	_ = o.write.Close()
+	go func() {
+		err := o.copy()
+		_ = o.read.Close()
+		o.copied <- err
+	}()
+}
+
+func (o *output) copy() error {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := o.read.Read(buf)
+		if n > 0 {
+			if _, werr := o.journal.Write(buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return o.copyReady(buf)
+		case err != nil:
+			return fmt.Errorf("reading the worker's output: %w", err)
+		}
+	}
+}
+
+// copyReady copies what the pipe holds now that its bound has passed: a read that comes after the deadline fails
+// before it looks at the pipe, and by then the pipe holds the rest of what the worker wrote.
+func (o *output) copyReady(buf []byte) error {
+	if err := o.read.SetReadDeadline(time.Time{}); err != nil {
+		return nil //nolint:nilerr // a pipe that cannot take a deadline never had one
+	}
+	for left := readyBytes(o.read); left > 0; {
+		n, err := o.read.Read(buf[:min(left, len(buf))])
+		if n > 0 {
+			if _, werr := o.journal.Write(buf[:n]); werr != nil {
+				return werr
+			}
+			left -= n
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading the worker's output: %w", err)
+		}
+	}
+	return nil
+}
+
+// finish copies the rest of the pipe, until it ends or for outputWait at most, then ends the journal and syncs it;
+// it is called once the worker was waited for and its tree drained.
+func (o *output) finish() error {
+	_ = o.read.SetReadDeadline(time.Now().Add(outputWait))
+	err := <-o.copied
+	return errors.Join(err, o.journal.close())
+}
+
+// with is e with err added to its error.
+func (e Exit) with(err error) Exit {
+	switch {
+	case err == nil:
+	case e.Error == "":
+		e.Error = err.Error()
+	default:
+		e.Error = errors.Join(errors.New(e.Error), err).Error()
+	}
+	return e
 }
 
 // oomCount is the shim's scope's oom_kill count when its worker started, to tell the kills of this worker's run.
@@ -242,18 +358,18 @@ func countOOM(scope bool) oomCount {
 	return oomCount{on: true, base: n}
 }
 
-// since is e with the kills since the count was taken, read before the shim exits: its scope, and the cgroup that
-// holds the count, go with its last process (containerd internal/cri/server/events.go:211-225).
-func (c oomCount) since(e Exit) Exit {
+// since is the kills since the count was taken, read before the shim exits: its scope, and the cgroup that holds the
+// count, go with its last process (containerd internal/cri/server/events.go:211-225).
+func (c oomCount) since() int64 {
 	if !c.on {
-		return e
+		return 0
 	}
 
 	if n, err := memlimit.OwnOOMKills(); err == nil && n > c.base {
-		e.OOMKills = n - c.base
+		return n - c.base
 	}
 
-	return e
+	return 0
 }
 
 // input serializes writes to the worker's stdin from every client.
@@ -309,35 +425,61 @@ func accept(ln net.Listener, in *input, stopping chan<- string) {
 	}
 }
 
-// copyLines appends each line of r to the journal and syncs it, so a line
-// the daemon reads is on disk.
-func copyLines(r io.Reader, journal *os.File) error {
-	br := bufio.NewReaderSize(r, 64<<10)
+// syncWriter is the journal's file: what is written to it is on disk once it is synced.
+type syncWriter interface {
+	io.Writer
+	Sync() error
+}
 
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			if line[len(line)-1] != '\n' {
-				line = append(line, '\n')
-			}
+// journalWriter appends each whole line the worker writes on stdout to the journal and syncs it, so a line the
+// daemon reads is on disk. Wait's copy calls Write; close, once Wait has returned, ends a last line that has no
+// newline and syncs the journal.
+type journalWriter struct {
+	file    syncWriter
+	partial []byte
+	err     error
+}
 
-			if _, werr := journal.Write(line); werr != nil {
-				return fmt.Errorf("writing the journal: %w", werr)
-			}
-
-			if serr := journal.Sync(); serr != nil {
-				return fmt.Errorf("syncing the journal: %w", serr)
-			}
-		}
-
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-
-		if err != nil {
-			return fmt.Errorf("reading the worker's output: %w", err)
-		}
+func (j *journalWriter) Write(p []byte) (int, error) {
+	if j.err != nil {
+		return 0, j.err
 	}
+	j.partial = append(j.partial, p...)
+	end := bytes.LastIndexByte(j.partial, '\n')
+	if end < 0 {
+		return len(p), nil
+	}
+	j.err = j.append(j.partial[:end+1])
+	j.partial = append(j.partial[:0], j.partial[end+1:]...)
+	if j.err != nil {
+		return 0, j.err
+	}
+	return len(p), nil
+}
+
+func (j *journalWriter) append(lines []byte) error {
+	if _, err := j.file.Write(lines); err != nil {
+		return fmt.Errorf("writing the journal: %w", err)
+	}
+	if err := j.file.Sync(); err != nil {
+		return fmt.Errorf("syncing the journal: %w", err)
+	}
+	return nil
+}
+
+func (j *journalWriter) close() error {
+	if j.err != nil {
+		return j.err
+	}
+	if len(j.partial) > 0 {
+		j.err = j.append(append(j.partial, '\n'))
+		j.partial = nil
+		return j.err
+	}
+	if err := j.file.Sync(); err != nil {
+		j.err = fmt.Errorf("syncing the journal: %w", err)
+	}
+	return j.err
 }
 
 func exitOf(cmd *exec.Cmd, bwrap bool, err error) Exit {

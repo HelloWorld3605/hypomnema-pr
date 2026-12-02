@@ -19,6 +19,9 @@ func (stop workerStop) kill() (bool, error) {
 	return err == nil, err
 }
 
+// drain proves nothing here: the shim has no view of its worker's tree.
+func (stop workerStop) drain() bool { return false }
+
 func reapOrphans(int) func() { return func() {} }
 
 // Tree is the shim alone: this system has no process table the node reads.
