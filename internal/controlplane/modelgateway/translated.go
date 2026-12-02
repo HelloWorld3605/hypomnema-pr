@@ -168,8 +168,12 @@ func (s *Server) translated(
 		// served forgets the account's failures in a row once the stream is over, unless its client left before the
 		// provider ended or failed it: such a stream is neither a failure nor a success (CLIProxyAPI
 		// conductor_stream.go, success is recorded only while the context is alive).
+		var forgotten bool
+
 		served := func() {
-			if t.finished() || t.failed() || ctx.Err() == nil {
+			if !forgotten && (t.finished() || t.failed() || ctx.Err() == nil) {
+				forgotten = true
+
 				opened()
 			}
 		}
@@ -177,6 +181,12 @@ func (s *Server) translated(
 		chunks := first
 
 		for len(chunks) > 0 {
+			if t.finished() {
+				// Before the last frames reach the reader: once the relay has them it may answer and record, and
+				// the next request must find the failures in a row forgotten, not this goroutine yet to run.
+				served()
+			}
+
 			for _, chunk := range chunks {
 				if _, err := fmt.Fprintf(writer, "data: %s\n\n", chunk); err != nil {
 					served()
