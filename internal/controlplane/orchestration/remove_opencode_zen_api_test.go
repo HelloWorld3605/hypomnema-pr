@@ -112,3 +112,158 @@ func TestAZenBotSavesAndRestoresAfterZenWent(t *testing.T) {
 	assert.Empty(t, restored.Provider)
 	assert.Empty(t, restored.Fallbacks)
 }
+
+// zenProfiles saves each source through the API on main's schema, as main saved it, moves what it names to Zen with
+// each statement (the API of this code knows no Zen), and returns the control plane, the migration and each
+// profile's first version by its name.
+func zenProfiles(
+	t *testing.T, sources map[string]string, moves ...string,
+) (s *Service, up func(), first map[string]string) {
+	t.Helper()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_remove_opencode_zen_provider.sql")
+	db, p := databaseAt(t, version-1)
+	s = New(db, platform.SystemClock{}, platform.NewID)
+	first = map[string]string{}
+
+	for name, source := range sources {
+		profile, _, err := s.Profiles().ApplyProfile(ctx, "", source)
+		require.NoError(t, err, name)
+
+		first[name] = profile.VersionID
+
+		// A later version, so restoring the first makes a version of its own.
+		_, _, err = s.Profiles().ApplyProfile(ctx, "",
+			"name: "+name+"\ndescription: later\nruntime: omp\nmodel: {provider: opencode-go, name: glm-5.3}\n")
+		require.NoError(t, err, name)
+	}
+
+	for _, stmt := range moves {
+		_, err := db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	return s, func() {
+		t.Helper()
+
+		_, err := p.UpTo(ctx, version)
+		require.NoError(t, err)
+	}, first
+}
+
+// zenProvider moves the first versions' own model to Zen, in their columns and their YAML.
+const zenProvider = `UPDATE profile_versions SET provider = 'opencode-zen',
+	source = replace(source, 'provider: opencode-go', 'provider: opencode-zen') WHERE version = 1`
+
+// Scenario (review of PR #1712, round 2, P1): a profile version on a Zen model with effort high, then a later
+// version. Once Zen is gone, restoring the first keeps its effort: the migration kept it, so the YAML restored keeps
+// model: {effort: high}, the shape the profile builder writes for an effort without a model.
+func TestARestoredZenProfileVersionKeepsItsEffort(t *testing.T) {
+	t.Parallel()
+
+	s, up, first := zenProfiles(t, map[string]string{
+		"zen-effort": "name: zen-effort\ndescription: d\nruntime: omp\n" +
+			"model: {provider: opencode-go, name: kimi-k3, effort: high}\n",
+	}, zenProvider)
+	up()
+
+	restored, _, err := s.RestoreProfileVersion(t.Context(), "", "zen-effort", first["zen-effort"])
+	require.NoError(t, err)
+	assert.Empty(t, restored.Model)
+	assert.Equal(t, "high", restored.Effort)
+}
+
+// Scenario (review of PR #1712, round 2, P2): profile versions written by hand, each of a shape main saved and
+// restored: a model of a Zen provider alone, a model and a fallback through a YAML merge, and an alias to an anchor
+// inside the model taken off. Once Zen is gone, each restores, without Zen and with what else it said.
+func TestHandWrittenZenProfileVersionsRestoreAfterZenWent(t *testing.T) {
+	t.Parallel()
+
+	s, up, first := zenProfiles(t, map[string]string{
+		"zen-alone": "name: zen-alone\ndescription: d\nruntime: omp\nmodel: {provider: opencode-go}\n",
+		"zen-merged-model": "name: zen-merged-model\ndescription: d\nruntime: omp\n" +
+			"<<: {model: {provider: opencode-go, name: kimi-k3, effort: high}}\n",
+		"zen-merged-fallback": "name: zen-merged-fallback\ndescription: d\nruntime: omp\n" +
+			"model: {provider: opencode-go, name: kimi-k3}\n" +
+			"<<: {fallbacks: [opencode-go/glm-5.3, opencode-go/minimax-m3]}\n",
+		"zen-anchor": "name: zen-anchor\nruntime: omp\n" +
+			"model: {provider: opencode-go, name: kimi-k3, effort: &e high}\ndescription: *e\n",
+	},
+		`UPDATE profile_versions SET provider = 'opencode-zen',
+		 source = replace(source, 'provider: opencode-go', 'provider: opencode-zen')
+		 WHERE version = 1 AND profile <> 'zen-merged-fallback'`,
+		`UPDATE profile_versions SET source = replace(source, 'opencode-go/glm-5.3', 'opencode-zen/glm-5.3'),
+		 fallbacks = replace(fallbacks, 'opencode-go/glm-5.3', 'opencode-zen/glm-5.3')
+		 WHERE version = 1 AND profile = 'zen-merged-fallback'`,
+	)
+	up()
+
+	for name, want := range map[string]struct {
+		effort, description string
+		fallbacks           []string
+	}{
+		"zen-alone":           {description: "d"},
+		"zen-merged-model":    {effort: "high", description: "d"},
+		"zen-merged-fallback": {description: "d", fallbacks: []string{"opencode-go/minimax-m3"}},
+		"zen-anchor":          {effort: "high", description: "high"},
+	} {
+		restored, _, err := s.RestoreProfileVersion(t.Context(), "", name, first[name])
+		if !assert.NoError(t, err, name) {
+			continue
+		}
+
+		assert.NotContains(t, restored.Source, "opencode-zen", name)
+		assert.Equal(t, want.effort, restored.Effort, name)
+		assert.Equal(t, want.description, restored.Description, name)
+		assert.Equal(t, want.fallbacks, restored.Fallbacks, name)
+	}
+}
+
+// Scenario (review of PR #1712, round 2, P2): the main Bot took a Go Bot's Zen fallback off from its chat, before Zen
+// went. Undoing that change would put back a fallback no provider serves: the undo is refused, as an undo of a model
+// no longer served is, and the Bot stays as it is and saves.
+func TestUndoingAChangeDoesNotBringBackAZenFallback(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	version := migrationVersion(t, "_remove_opencode_zen_provider.sql")
+	db, p := databaseAt(t, version-1)
+	s := New(db, platform.SystemClock{}, platform.NewID)
+
+	bot, err := s.PutBot(ctx, Bot{
+		Name: "Go", AgentSpec: AgentSpec{
+			Provider: "opencode-go", Model: "kimi-k3", Fallbacks: []string{"opencode-go/glm-5.3"},
+		},
+	})
+	require.NoError(t, err)
+
+	chat, err := s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	bot.Fallbacks = nil
+	_, err = s.PutBotFromChat(ctx, chat.ID, bot)
+	require.NoError(t, err)
+
+	changes, err := s.ListSetupChanges(ctx, chat.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, changes)
+
+	_, err = db.ExecContext(ctx, `UPDATE setup_changes
+		SET before = replace(before, 'opencode-go/glm-5.3', 'opencode-zen/glm-5.3') WHERE id = ?`,
+		changes[len(changes)-1].ID)
+	require.NoError(t, err)
+
+	_, err = p.UpTo(ctx, version)
+	require.NoError(t, err)
+
+	_, err = s.UndoSetupChange(ctx, changes[len(changes)-1].ID)
+	require.Error(t, err, "the change made before cannot be put back")
+
+	b, err := s.GetBot(ctx, bot.ID)
+	require.NoError(t, err)
+	assert.Empty(t, b.Fallbacks)
+
+	_, err = s.PutBot(ctx, b)
+	require.NoError(t, err, "the Bot saves as it is")
+}
