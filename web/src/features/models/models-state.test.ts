@@ -160,7 +160,11 @@ describe("a subscription", () => {
       [account("go-key", { runtime: "opencode_go" }), account("claude-key", { runtime: "claude" })],
     )
 
-    expect(go).toMatchObject({ name: "OpenCode Go", account: "OpenCode Go key", runtime: "opencode_go" })
+    expect(go).toMatchObject({
+      name: "OpenCode Go",
+      account: "OpenCode Go key",
+      runtime: "opencode_go",
+    })
     expect(go?.accounts.map((a) => a.id)).toEqual(["go-key"])
   })
 
