@@ -162,14 +162,25 @@ export function readChoice(answer) {
   return { choice: a.choice, p };
 }
 
-// larkText is a Lark message's text: its content's text, else the content as it is.
+// media is a message with no text of its own, a sticker, an image or a file, as its kind in brackets, so that the
+// question keeps that it was sent (review round 1 of PR #1719: a sticker after an ask is the owner's answer, case 8).
+const media = (kind) => (kind ? `[${kind}]` : "");
+
+// larkText is a Lark message's text: a text message's, a rich post's title and text runs (im-v1 message content,
+// msg_type post: { title, content: [[{ tag, text }]] }), else its kind (msg_type), never its content's keys.
 function larkText(m) {
+  let c;
   try {
-    const c = JSON.parse(m.body?.content ?? "");
-    return typeof c.text === "string" ? c.text : m.body?.content;
+    c = JSON.parse(m.body?.content ?? "");
   } catch {
-    return m.body?.content;
+    c = {};
   }
+  if (!m.msg_type || m.msg_type === "text") return typeof c.text === "string" ? c.text : "";
+  if (m.msg_type === "post") {
+    const runs = (c.content ?? []).flat().map((r) => r?.text).filter((t) => typeof t === "string");
+    return [c.title, ...runs].filter(Boolean).join(" ");
+  }
+  return media(m.msg_type);
 }
 
 // conversationOf is what the decision model reads of a found conversation, read again with the check's tools: a
@@ -182,7 +193,8 @@ async function conversationOf(f, tools, call, config) {
     const answer = await call("account_read", { account, host: "gmail.googleapis.com", method: "GET",
       path: `/gmail/v1/users/me/threads/${thread}?format=metadata&metadataHeaders=From&metadataHeaders=Subject` });
     if (answer.status >= 400) throw new Error(`${account} could not be read: HTTP ${answer.status}`);
-    const mails = answer.records?.messages ?? [];
+    // A thread's mails come the oldest first; the latest are kept, as many as a chat's.
+    const mails = (answer.records?.messages ?? []).slice(-decision.read);
     return {
       conversation: { source: "mail", name: header(mails[0] ?? {}, "Subject"), direct },
       messages: mails.map((m) => ({ from: (m.labelIds ?? []).includes("SENT") ? "owner" : header(m, "From"),
@@ -219,7 +231,8 @@ async function conversationOf(f, tools, call, config) {
   return {
     conversation: { source: service, name: f.name, direct },
     messages: messages.filter((m) => !m.Revoked).reverse()
-      .map((m) => ({ from: m.FromMe ? "owner" : m.SenderName || m.Sender, text: m.Text || m.Caption })),
+      .map((m) => ({ from: m.FromMe ? "owner" : m.SenderName || m.Sender,
+        text: m.Text || m.Caption || media(m.MediaType) })),
   };
 }
 
@@ -886,7 +899,8 @@ function merge(carried, f) {
 // queue, TriageOrchestratorService.java:186).
 //
 // decide asks the decision model, with the body of POST /v1/systemone and { signal }, and gives its answer; it is
-// asked only with triageDecisions on (above, "The triage's decision").
+// asked only with triageDecisions on (above, "The triage's decision"). Besides what main uses, the result names every
+// conversation the check knows, told now or waiting for the next check, for the replay (triage-decision-replay.mjs).
 export async function check({
   tools, call, state = {}, config = {}, now = new Date(), decide, decisionTimeoutMs = decision.timeoutMs,
 }) {
@@ -958,7 +972,7 @@ export async function check({
   if (found.length === 0) {
     return {
       wake: false, text: [...lines, JSON.stringify({ wakeAgent: false })].join("\n"),
-      state: { sources: kept, ...woke, ...holding },
+      state: { sources: kept, ...woke, ...holding }, conversations: held.map((f) => f.where),
     };
   }
   const corrections = `The owner's own changes to his Inbox since the last run: inbox_list with owner_changed_since ` +
@@ -983,6 +997,7 @@ export async function check({
     state: {
       sources: kept, woke: now.toISOString(), ...(held.length + carry.length ? { carry: [...held, ...carry] } : {}),
     },
+    conversations: [...found, ...held].map((f) => f.where),
   };
 }
 

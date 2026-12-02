@@ -140,7 +140,8 @@ func TestTheTriageReplayGoesThroughTheGateway(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, node, filepath.Join(root, "deploy", "thu-ky", "triage-decision-replay.mjs"), "--json")
+	replay := filepath.Join(root, "deploy", "thu-ky", "triage-decision-replay.mjs")
+	cmd := exec.CommandContext(ctx, node, replay, "--json") //nolint:gosec // The repository's own script, under node.
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "HYPOMNEMA_GATEWAY_URL="+srv.URL, "HYPOMNEMA_GATEWAY_KEY="+g.key,
 		"THU_KY_CLAUDE="+filepath.Join(root, "deploy", "thu-ky", "triage-fake-claude.mjs"), "TMPDIR="+t.TempDir())
