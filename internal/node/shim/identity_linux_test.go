@@ -194,7 +194,9 @@ func startOrphanedGroupFixture(t *testing.T) (*os.Root, int) {
 		`/bin/sleep 30 >/dev/null 2>&1 </dev/null & printf '%s' "$!" > child; exec /bin/sleep 30`}}))
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	reaper := exec.CommandContext(t.Context(), exe, "shim-test-worker", "subreaper") //nolint:gosec // the test binary
+	// Not bound to the test's context, which ends before its cleanup: the reaper must outlive the group's kill there,
+	// to reap what it kills.
+	reaper := exec.Command(exe, "shim-test-worker", "subreaper") //nolint:gosec,noctx // the test binary
 	reaper.Env = append(os.Environ(), "HYPOMNEMA_TEST_SHIM_DIR="+dir)
 	require.NoError(t, reaper.Start())
 	reaped := make(chan struct{})
