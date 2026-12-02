@@ -1,18 +1,18 @@
 // The triage's decision seam and its replay, without a model (issue #1216, decisions 8 and 9): the check
 // (new-messages.mjs) may ask the decision model one choice question per conversation, behind a setting that is off,
-// and the replay of issue #1206's cases compares it with today's triage through a fake decision upstream that speaks
-// the gateway's POST /v1/systemone. triage-decision.eval.mjs runs the same replay against the real decision models;
-// this runs in CI.
+// and the replay of issue #1206's cases runs today's triage and the decision's, each scored as triage.eval.mjs scores
+// a run, with triage-fake-claude.mjs in place of the model. The gateway's Go test
+// (internal/controlplane/modelgateway/systemone_triage_test.go) runs the whole replay through the real
+// POST /v1/systemone; triage-decision.eval.mjs runs it against the real models, only when asked.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { check, decision, defaults, keyOf, sources, triageInstructions, triageOptions, triageRequest }
   from "./new-messages.mjs";
-import { gatewayDecide, labelOf, replay, report } from "./triage-decision-replay.mjs";
+import { labelOf, replay, report } from "./triage-decision-replay.mjs";
 import { fakeWorld, served } from "./triage-fake.mjs";
 import { worldOf } from "./triage-run.mjs";
 
@@ -259,87 +259,132 @@ test("the replay's labels follow each case's expectations", () => {
   assert.equal(labelOf(caseOf(36)), "act", "a fact the notes must keep");
 });
 
-// fakeUpstream speaks the gateway's POST /v1/systemone for the replay, as the gateway passes the decision model's
-// answer through (issue #1216 decision 1): a key is required, and the body must be the triage's one choice question.
-// It answers what script says for the case being replayed.
-function fakeUpstream(script) {
-  const seen = [];
-  const server = createServer((req, res) => {
-    let raw = "";
-    req.on("data", (d) => {
-      raw += d;
-    });
-    req.on("end", async () => {
-      const body = JSON.parse(raw);
-      seen.push({ path: req.url, auth: req.headers.authorization, body });
-      const reply = (status, value) => {
-        res.writeHead(status, { "content-type": "application/json" });
-        res.end(JSON.stringify(value));
-      };
-      if (req.url !== "/v1/systemone" || req.headers.authorization !== "Bearer hyp_gateway_v1_fake") {
-        return reply(401, { error: { message: "unknown or revoked gateway key" } });
-      }
-      if (body.questions?.[decision.question]?.type !== "choice" || !body.state) {
-        return reply(400, { error: { message: "not the triage question" } });
-      }
-      const said = script(body);
-      if (said.delay) await new Promise((resolve) => setTimeout(resolve, said.delay));
-      if (said.status) return reply(said.status, { error: { message: "limited" } });
-      return reply(200, answer(said.choice, said.p));
-    });
-  });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, seen,
-    url: `http://127.0.0.1:${server.address().port}` })));
+// fakeClaude is the stand-in of Claude Code the replay runs today's triage with in CI: it adds one proposed item for
+// each conversation the check names (triage-fake-claude.mjs), so a case that expects nothing fails with it, and a
+// case that expects one item with no other condition passes.
+const fakeClaude = join(here, "triage-fake-claude.mjs");
+
+// scripted is a decide that answers each case's conversations as script says for the case being replayed, by its
+// number, else "reply" at 0.9; current is set by the replay's before.
+function scripted(script) {
+  let current;
+  const decide = async (_body, { signal }) => {
+    const said = script[Number(current.name.split(".")[0])] ?? { choice: "reply", p: 0.9 };
+    if (said.delay) await new Promise((resolve) => setTimeout(resolve, said.delay));
+    if (said.error) throw new Error(said.error);
+    if (signal.aborted) throw new Error("aborted");
+    return answer(said.choice, said.p);
+  };
+  return { decide, before: (c) => {
+    current = c;
+  } };
 }
 
-test("the replay of the cases through a fake upstream gives agreement, disagreements and cost per case", async () => {
-  // What the fake answers, by the case being replayed: its label's choice, sure, but for a few cases that show each
-  // way it can end. Case 3 (nothing to do) is set aside; case 1 (an ask) is set aside wrongly; case 2 is skip but
-  // unsure; case 7 is refused; case 25 comes too late.
-  let current;
-  const odd = {
-    1: { choice: "skip", p: 0.8 },
-    2: { choice: "skip", p: 0.55 },
-    7: { status: 429 },
-    25: { choice: "skip", p: 0.99, delay: 300 },
-  };
-  const up = await fakeUpstream(() => {
-    const n = Number(current.name.split(".")[0]);
-    if (odd[n]) return odd[n];
-    const label = labelOf(current);
-    return label === "act" ? { choice: "reply", p: 0.9 } : label === "none" ? { choice: "skip", p: 0.9 }
-      : { choice: "important", p: 0.7 };
+test("the replay runs today's triage and the decision's through the triage's own run, and scores both", async () => {
+  const picked = [3, 4, 7, 23].map(caseOf);
+  const { decide, before } = scripted({
+    3: { choice: "skip", p: 0.9 },
+    7: { error: "the gateway answered 429" },
+    23: { choice: "skip", p: 0.8 },
   });
-  try {
-    const decide = gatewayDecide({ url: up.url, key: "hyp_gateway_v1_fake" });
-    const result = await replay(cases, { decide, timeoutMs: 150, before: (c) => {
-      current = c;
+  const result = await replay(picked, { decide, before, claude: fakeClaude });
+  const row = (n) => result.rows.find((r) => r.name.startsWith(`${n}. `));
+
+  // Case 3 expects nothing: today's run adds an item and fails; set aside, the Bot is not woken and nothing is added.
+  assert.equal(row(3).today.run, "ran");
+  assert.equal(row(3).today.passed, false, row(3).today.failures.join("\n"));
+  assert.equal(row(3).decided.run, "not woken");
+  assert.equal(row(3).decided.passed, true, row(3).decided.failures.join("\n"));
+  assert.equal(row(3).outcome, "better");
+  // Case 23 expects one item: today's run passes; set aside wrongly, nothing is added and it fails.
+  assert.equal(row(23).today.passed, true, row(23).today.failures.join("\n"));
+  assert.equal(row(23).decided.passed, false);
+  assert.equal(row(23).outcome, "worse");
+  assert.deepEqual(row(23).aside.length, 1);
+  // Case 4 is kept: the decision's check is today's, so today's run is its run.
+  assert.equal(row(4).decided.run, "same as today's");
+  assert.equal(row(4).outcome, "agree");
+  // Case 7's question failed: today's check, today's run.
+  assert.equal(row(7).outcome, "agree");
+  assert.match(row(7).answers[0].error, /429/);
+
+  const s = result.summary;
+  assert.equal(s.triageRuns, 4, "today's run of each case; the decision's check was today's or woke no one");
+  assert.equal(s.agree + s.better + s.worse + s.unscored, picked.length);
+  assert.equal(s.failures, 1);
+  assert.ok(row(3).decisionCost > 0 && row(3).triageCost === 0, "cost per case: the decision's and the triage's");
+  const text = report(result);
+  assert.match(text, /^triage decisions, replay of 4 cases against today's triage: 2 agree, 1 better, 1 worse, 0 unscored/);
+  assert.match(text, /\nWORSE 23\. .*today passes, with the decision fails/);
+  assert.match(text, /\nFAILED 7\. .*429/);
+});
+
+test("an answer after 4 s is scored as the check takes it: the conversation is kept, whatever the wait", async () => {
+  const { decide, before } = scripted({ 3: { choice: "skip", p: 0.9, delay: 120 } });
+  const { rows: [row], summary } = await replay([caseOf(3)], { decide, before, claude: fakeClaude, deadlineMs: 60,
+    waitMs: 1_000 });
+  assert.equal(row.answers[0].choice, "skip", "measured within the wait");
+  assert.equal(row.answers[0].late, true);
+  assert.equal(row.aside.length, 0, "the check at its deadline keeps it");
+  assert.equal(row.outcome, "agree");
+  assert.equal(summary.late, 1);
+  assert.equal(summary.failures, 0, "late is not a failure of the request");
+});
+
+test("a conversation set aside from those waiting for the next check counts", async () => {
+  const chats = Array.from({ length: 16 }, (_, i) => ({ service: "zalo", id: `g_${i}`, name: `G${i}`, kind: "group" }));
+  const c = {
+    name: "40. sixteen groups", since: "2026-11-25T00:00:00Z", chats,
+    messages: chats.map((x, i) => ({ Chat: x.id, ID: `m${i}`, At: `2026-11-25T01:${String(i).padStart(2, "0")}:00Z`,
+      SenderName: "A", Text: `hello ${i}` })),
+    expect: { adds: [0, 20] },
+  };
+  let asked = 0;
+  const decide = async () => {
+    asked += 1;
+    return asked === 16 ? answer("skip", 0.9) : answer("reply", 0.9);
+  };
+  const { rows: [row] } = await replay([c], { decide: async (b, o) => decide(b, o), claude: fakeClaude });
+  assert.equal(row.today.conversations, 16, "15 told and 1 waiting");
+  assert.equal(row.aside.length, 1, "the one waiting was set aside");
+});
+
+test("a case that allows an item or none is never scored, in either branch", async () => {
+  const { decide, before } = scripted({});
+  const { rows, summary } = await replay([30, 37, 39].map(caseOf), { decide, before, claude: fakeClaude });
+  assert.deepEqual(rows.map((r) => r.outcome), ["unscored", "unscored", "unscored"]);
+  assert.equal(summary.agree, 0);
+  assert.equal(summary.unscored, 3);
+});
+
+test("a sticker or other media keeps its mark in the question", async () => {
+  const bodies = [];
+  await run(caseOf(8), { config: { triageDecisions: true }, decide: async (body) => {
+    bodies.push(body);
+    return answer("reply", 0.9);
+  } });
+  assert.deepEqual(bodies[0].state.messages.at(-1), { from: "owner", text: "[sticker]" });
+});
+
+test("a mail thread longer than the window gives its latest 50 mails", async () => {
+  const mails = Array.from({ length: 51 }, (_, i) => ({ id: `m${i}`, threadId: "t1", labelIds: ["INBOX"],
+    internalDate: String(1795740000000 + i * 1000), snippet: `mail ${i}`,
+    payload: { headers: [{ name: "From", value: "Lan <lan@example.com>" }, { name: "Subject", value: "Q" }] } }));
+  const call = async (name, args) => {
+    const path = args.path.split("?")[0];
+    if (path === "/gmail/v1/users/me/messages") return { status: 200, records: { messages: [{ id: "m50" }] } };
+    if (path.startsWith("/gmail/v1/users/me/messages/")) return { status: 200, records: mails[50] };
+    return { status: 200, records: { id: "t1", messages: mails } };
+  };
+  const tools = [{ name: "account_read", description: "Read a connected account. Use the account name (google:me)." }];
+  const bodies = [];
+  await check({ tools, call, state: { sources: { "google:me": "2026-11-25T00:00:00Z" } }, now: new Date(1795741000000),
+    config: { triageDecisions: true }, decide: async (body) => {
+      bodies.push(body);
+      return answer("reply", 0.9);
     } });
-    const row = (n) => result.rows.find((r) => r.name.startsWith(`${n}. `));
-    assert.equal(result.rows.length, cases.length);
-    assert.equal(row(1).outcome, "missed", "an ask set aside");
-    assert.equal(row(2).outcome, "same", "unsure: today's");
-    assert.equal(row(3).outcome, "saved", "nothing to do, set aside");
-    assert.equal(row(7).outcome, "same", "refused: today's");
-    assert.match(row(7).answers[0].error, /429/);
-    assert.equal(row(25).outcome, "same", "too late: today's");
-    assert.match(row(25).answers[0].error, /time/);
-    assert.equal(row(4).outcome, "same", "an act case kept");
-    assert.equal(row(3).cost, 0.00001);
-    assert.equal(row(3).inputTokens, 300);
-    const s = result.summary;
-    assert.equal(s.cases, cases.length);
-    assert.equal(s.missed, 1);
-    assert.equal(s.failures, 2);
-    assert.equal(s.same + s.saved + s.missed + s.unscored, cases.length);
-    assert.ok(s.saved >= 1);
-    assert.ok(Math.abs(s.cost - s.asked * 0.00001 + 2 * 0.00001) < 1e-9, "cost of every answer, none for a failure");
-    assert.ok(up.seen.every((x) => x.path === "/v1/systemone" && !("model" in x.body)), "the gateway's own order");
-    const text = report(result);
-    assert.match(text, /^triage decisions, replay of \d+ cases: \d+ agree with today's triage, \d+ set aside rightly, 1 set aside wrongly, \d+ unscored/);
-    assert.match(text, /\nMISSED 1\. .* skip@0\.8/);
-    assert.match(text, /\nFAILED 7\. .*429/);
-  } finally {
-    up.server.close();
-  }
+  const { messages } = bodies[0].state;
+  assert.equal(messages.length, decision.read);
+  assert.equal(messages[0].text, "mail 1");
+  assert.equal(messages.at(-1).text, "mail 50");
 });
