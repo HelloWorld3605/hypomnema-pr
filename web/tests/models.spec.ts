@@ -1469,7 +1469,7 @@ test("a deactivated workspace's accounts are one group without Add credits or a 
   }
 
   await (await card(page, "Codex")).getByLabel("Codex account team-a").getByRole("switch").click()
-  expect(calls).toContain("POST /accounts/acc_team_a/enable")
+  await expect.poll(() => calls).toContain("POST /accounts/acc_team_a/enable")
 })
 
 // Scenario (issue #1401): the page opens with one short row per provider. Closed, a row names its account or how

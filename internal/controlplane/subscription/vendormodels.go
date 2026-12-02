@@ -50,6 +50,7 @@ type providerModels interface {
 	ListProviders(ctx context.Context) ([]profilestore.Provider, error)
 	AddProviderModels(ctx context.Context, name string, models []string) ([]string, error)
 	SetProviderModels(ctx context.Context, name string, models []string) (added, removed []string, err error)
+	ReplaceProviderModels(ctx context.Context, name string, models []string) (added, removed []string, err error)
 	RemoveProviderModel(ctx context.Context, name, model string) (bool, error)
 }
 
@@ -67,12 +68,22 @@ type VendorModels struct {
 	providers providerModels
 	logger    *slog.Logger
 	drops     *drops
+	// free lists OpenCode's free models, which no account is needed for (issue #1706); nil lists none.
+	free func(ctx context.Context) ([]string, error)
 }
 
 // NewVendorModels gives the providers what subs' accounts are served (Service.ServedList); providers is
 // orchestration.Service.
 func NewVendorModels(subs servedNames, providers providerModels, logger *slog.Logger) *VendorModels {
 	return &VendorModels{subs: subs, providers: providers, logger: logger}
+}
+
+// WithFreeModels gives the providers of kind opencode_free the free models OpenCode's public list names (issue
+// #1706, decision 2), read by list at each update; NewOpenCodeFree's Models.
+func (v *VendorModels) WithFreeModels(list func(ctx context.Context) ([]string, error)) *VendorModels {
+	v.free = list
+
+	return v
 }
 
 // Update gives each subscription provider what its vendor serves now.
@@ -85,6 +96,58 @@ func (v *VendorModels) Update(ctx context.Context) {
 	}
 
 	addVendorModels(ctx, v.subs, v.providers, v.logger, v.drops)
+	setFreeModels(ctx, v.free, v.providers, v.logger)
+}
+
+// setFreeModels makes the list of each provider of kind opencode_free OpenCode's free models now, as Go's list is
+// its vendor's (rosterRuntimes): a model the list no longer names is no longer served, as OmniRoute reads the free
+// tier from the live catalog (opencodeFreeTierContract.ts deriveFreeIdsFromCatalog). Every list OpenCode answers is
+// taken, one naming no free model too, and a model a Bot or profile uses leaves with the others
+// (ReplaceProviderModels; review of PR #1711): the gateway refuses it as any model off the list. Only a list that
+// cannot be read leaves the providers as they are.
+func setFreeModels(
+	ctx context.Context, list func(ctx context.Context) ([]string, error), providers providerModels,
+	logger *slog.Logger,
+) {
+	if list == nil {
+		return
+	}
+
+	all, err := providers.ListProviders(ctx)
+	if err != nil || !slices.ContainsFunc(all, func(p profilestore.Provider) bool {
+		return p.Kind == profilestore.ProviderOpenCodeFree
+	}) {
+		return
+	}
+
+	names, err := list(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "OpenCode's free models could not be read",
+			slog.String("event", "gateway.vendor_models_failed"), slog.String("error", err.Error()))
+
+		return
+	}
+
+	for _, p := range all {
+		if p.Kind != profilestore.ProviderOpenCodeFree {
+			continue
+		}
+
+		added, removed, err := providers.ReplaceProviderModels(ctx, p.Name, names)
+		if err != nil {
+			logger.WarnContext(ctx, "a provider was not given its vendor's models",
+				slog.String("event", "gateway.vendor_models_failed"), slog.String("provider", p.Name),
+				slog.String("error", err.Error()))
+
+			continue
+		}
+
+		if len(added) > 0 || len(removed) > 0 {
+			logger.InfoContext(ctx, "a provider was given the models its vendor serves",
+				slog.String("event", "gateway.vendor_models_added"), slog.String("provider", p.Name),
+				slog.String("models", strings.Join(added, ",")), slog.String("removed", strings.Join(removed, ",")))
+		}
+	}
 }
 
 // dropAfter is how many readings in a row must leave a model out before a Codex provider drops it (review of #832):
