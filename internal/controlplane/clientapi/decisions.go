@@ -180,15 +180,15 @@ func (s *Server) decisionModels(ctx context.Context) (openapi.Decisions, error) 
 	return out, nil
 }
 
-// decisionRefusal is a decision the gateway refused, or every model of the order refused, with its status and the
+// decisionError is a decision the gateway refused, or every model of the order refused, with its status and the
 // provider's words.
-type decisionRefusal struct {
+type decisionError struct {
 	status     int
 	message    string
 	retryAfter string
 }
 
-func (e *decisionRefusal) Error() string { return e.message }
+func (e *decisionError) Error() string { return e.message }
 
 // refusedDecision is the refusal of a decision answered with an error: OpenAI's error shape, the gateway's own, or
 // another provider's message, else its status.
@@ -215,13 +215,13 @@ func refusedDecision(answer modelgateway.DecisionAnswer) error {
 		message = fmt.Sprintf("the decision was refused (%d %s)", answer.Status, http.StatusText(answer.Status))
 	}
 
-	return &decisionRefusal{status: answer.Status, message: message, retryAfter: answer.RetryAfter}
+	return &decisionError{status: answer.Status, message: message, retryAfter: answer.RetryAfter}
 }
 
 // decisionCode is the code of a refused decision: a limit is rate limited, a refusal of the request the caller's to
 // fix, anything else unavailable; ok is false for any other error.
 func decisionCode(err error) (openapi.ErrorCode, bool) {
-	var refused *decisionRefusal
+	var refused *decisionError
 	if !errors.As(err, &refused) {
 		return "", false
 	}
@@ -238,7 +238,7 @@ func decisionCode(err error) (openapi.ErrorCode, bool) {
 
 // decisionWait is the Retry-After of a refused decision that named one.
 func decisionWait(err error) (string, bool) {
-	var refused *decisionRefusal
+	var refused *decisionError
 	if !errors.As(err, &refused) || refused.retryAfter == "" {
 		return "", false
 	}

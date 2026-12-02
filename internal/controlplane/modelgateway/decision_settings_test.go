@@ -75,10 +75,8 @@ func TestADecisionOrderRefusesAModelOutsideTheCatalog(t *testing.T) {
 		"a model twice":              {"openrouter/typesafe/jev-1.13", "openrouter/typesafe/jev-1.13"},
 		"no model":                   {},
 	} {
-		t.Run(name, func(t *testing.T) {
-			err := g.svc.SetDecisionOrder(t.Context(), order)
-			require.ErrorIs(t, err, modelgateway.ErrInvalid)
-		})
+		err := g.svc.SetDecisionOrder(t.Context(), order)
+		require.ErrorIs(t, err, modelgateway.ErrInvalid, name)
 	}
 
 	order, err := g.svc.DecisionOrder(t.Context())
