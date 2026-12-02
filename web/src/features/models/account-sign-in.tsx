@@ -155,7 +155,7 @@ export function AccountSignInDialog({
       (
         await addTokenAccount({
           body: {
-            runtime: keyOnly ? "opencode_go" : "claude",
+            runtime: keyRuntime ?? "claude",
             label: input.label,
             token: input.token,
           },
