@@ -540,9 +540,10 @@ test("with no key the page says what to do", async ({ page }) => {
   await shot(page, "gateway-keys-empty")
 })
 
-// Scenario (issue #1750): the key's model picker heads OpenCode Free, OpenRouter and Qoder with their own marks and
-// lists each model with its maker's mark; a Qoder model by the full name Qoder's list gives it.
-test("the key's model picker shows OpenCode Free's, OpenRouter's and Qoder's marks and Qoder's full names", async ({
+// Scenario (issue #1750): the key's model picker heads OpenCode Free and Qoder with their own marks and lists each
+// model with its maker's mark; a Qoder model by the full name Qoder's list gives it. OpenRouter has no group: its
+// provider lists no models (profilestore/providers.go).
+test("the key's model picker shows OpenCode Free's and Qoder's marks and Qoder's full names", async ({
   page,
   isMobile,
 }) => {
@@ -562,8 +563,7 @@ test("the key's model picker shows OpenCode Free's, OpenRouter's and Qoder's mar
           of("qoder", "dfmodel", "DeepSeek-V4-Flash"),
           of("opencode-free", "big-pickle"),
           of("opencode-free", "nemotron-3-super-free"),
-          of("opencode-free", "hy4-turbo-free"),
-          of("openrouter", "openrouter/auto"),
+          of("opencode-free", "hy4-flash-free"),
         ],
       },
     }),
@@ -574,7 +574,6 @@ test("the key's model picker shows OpenCode Free's, OpenRouter's and Qoder's mar
         data: [
           { name: "qoder", kind: "qoder", models: [] },
           { name: "opencode-free", kind: "opencode_free", models: [] },
-          { name: "openrouter", kind: "openrouter", models: [] },
         ],
       },
     }),
@@ -594,7 +593,7 @@ test("the key's model picker shows OpenCode Free's, OpenRouter's and Qoder's mar
   await expect(qoder).toContainText("qoder/cmodel")
   await expect(qoder).toContainText("Qwen3.8-Max")
   await expect(qoder).toContainText("DeepSeek-V4-Flash")
-  for (const name of ["Qoder", "OpenCode Free", "OpenRouter"]) {
+  for (const name of ["Qoder", "OpenCode Free"]) {
     const group = page.getByRole("group", { name })
     await expect(group.locator("svg:not(.lucide)").first()).toBeVisible()
     for (const svg of await group.getByRole("option").all()) {

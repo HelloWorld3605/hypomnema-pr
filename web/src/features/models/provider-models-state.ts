@@ -68,14 +68,20 @@ export function modelRowsOf(provider: Provider, gateway: GatewayModel[]): ModelR
 // (ProviderModelsSection.tsx:31).
 export const FILTER_THRESHOLD = 8
 
-// matchesFilter keeps a row whose words or name a client calls it hold the text typed, as t3code's filter matches
-// a model's name or slug (ProviderModelsSection.tsx:181-190).
+// rowTitle is what a row is called: the full name its vendor lists the model by (Qoder's, issue #1750), else its
+// id as people read it.
+export function rowTitle(row: ModelRow) {
+  return row.gateway?.display_name ?? modelName(row.table ? row.name : row.upstream)
+}
+
+// matchesFilter keeps a row whose shown name, words or name a client calls it hold the text typed, as t3code's
+// filter matches a model's name or slug (ProviderModelsSection.tsx:181-190): "Cantus" finds qoder/cmodel.
 export function matchesFilter(row: ModelRow, filter: string) {
   const text = filter.trim().toLowerCase()
   if (text === "") return true
 
-  return (
-    modelName(row.upstream).toLowerCase().includes(text) || row.name.toLowerCase().includes(text)
+  return [rowTitle(row), modelName(row.upstream), row.name].some((words) =>
+    words.toLowerCase().includes(text),
   )
 }
 

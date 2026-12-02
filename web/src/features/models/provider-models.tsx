@@ -67,7 +67,13 @@ import {
   tokensHint,
   type ModelForm,
 } from "./gateway-models-state"
-import { FILTER_THRESHOLD, matchesFilter, modelsText, type ModelRow } from "./provider-models-state"
+import {
+  FILTER_THRESHOLD,
+  matchesFilter,
+  modelsText,
+  rowTitle,
+  type ModelRow,
+} from "./provider-models-state"
 import { useHideModel, useRefreshGatewayModels } from "./use-models"
 
 // ProviderModels keeps a model count visible with the provider's details, as OpenClaw does (issue #1491).
@@ -101,8 +107,8 @@ export function ProviderModels({ provider, rows }: { provider: Provider; rows: M
         onSuccess: () =>
           said(
             hidden
-              ? `${modelName(row.upstream)} is hidden from the pickers`
-              : `${modelName(row.upstream)} is shown in the pickers`,
+              ? `${rowTitle(row)} is hidden from the pickers`
+              : `${rowTitle(row)} is shown in the pickers`,
           ),
       },
     )
@@ -188,8 +194,7 @@ function ModelRowItem({
 }) {
   const model = row.gateway
   const a = model?.attributes
-  // A model's full name is the one its vendor lists it by (Qoder's, issue #1750), else its id as people read it.
-  const words = model?.display_name ?? modelName(row.table ? row.name : row.upstream)
+  const words = rowTitle(row)
 
   return (
     <div className={row.hidden ? "opacity-60" : undefined} data-hidden={row.hidden || undefined}>

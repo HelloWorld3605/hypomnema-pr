@@ -1160,3 +1160,53 @@ test("a Bot's versions say who saved them, and an older one is restored", async 
   await page.getByLabel("Instructions").scrollIntoViewIfNeeded()
   await shot(page, "bot-version-restored")
 })
+
+// Qoder's models as the server lists them (issue #1750): each with the full name Qoder's list gives it.
+const qoderModels = [
+  { provider: "qoder", name: "cmodel", kind: "qoder", hidden: false, display_name: "Cantus" },
+  {
+    provider: "qoder",
+    name: "qmodel_38max",
+    kind: "qoder",
+    hidden: false,
+    display_name: "Qwen3.8-Max",
+  },
+  {
+    provider: "qoder",
+    name: "dfmodel",
+    kind: "qoder",
+    hidden: false,
+    display_name: "DeepSeek-V4-Flash",
+  },
+]
+
+// Scenario (issue #1750): a Bot on a Qoder model is shown with the full name Qoder's list gives it, on its card, in the
+// table and on its page, and its model picker lists Qoder's models by theirs.
+for (const theme of ["light", "dark"] as const) {
+  test(`a Bot on a Qoder model shows its full name in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    await fakeServer(page, [coordinator, bot("writer", { provider: "qoder", model: "cmodel" })])
+    await page.route("**/api/v1/models", (route) =>
+      route.fulfill({ json: { data: [...models, ...qoderModels] } }),
+    )
+    await page.goto("/bots")
+
+    const card = page.getByRole("article", { name: "writer" })
+    await expect(card).toBeVisible()
+    await shot(page, `bots-1750-grid-${theme}`)
+    await expect(card).toContainText("Model:Cantus(qoder)")
+
+    await page.getByRole("button", { name: "table" }).click()
+    await expect(page.getByRole("row", { name: /writer/ })).toContainText("Cantus")
+    await shot(page, `bots-1750-table-${theme}`)
+
+    await page.goto("/bots/writer")
+    await expect(page.getByRole("heading", { name: "writer", level: 2 })).toBeVisible()
+    await page.getByLabel("Model", { exact: true }).click()
+    await page.getByLabel("Search models").fill("qoder")
+    await expect(page.getByRole("option").first()).toBeVisible()
+    await shot(page, `bots-1750-picker-${theme}`)
+    await expect(page.getByText("Bot · Cantus (qoder)")).toBeVisible()
+    await expect(page.getByRole("option", { name: /Qwen3\.8-Max/ })).toBeVisible()
+  })
+}

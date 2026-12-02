@@ -1756,8 +1756,8 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
-// Scenario (issue #1750): OpenRouter and Qoder head their rows with their own marks, and each of their models has its
-// maker's mark: a Qoder key its maker's (qmodel Qwen, kmodel Kimi, dfmodel DeepSeek, gmodel GLM, mmodel MiniMax) or
+// Scenario (issue #1750): OpenRouter and Qoder head their rows with their own marks (OpenRouter's lists no models, as
+// the server allows it none), and each of Qoder's models has its maker's mark: a Qoder key its maker's (qmodel Qwen, kmodel Kimi, dfmodel DeepSeek, gmodel GLM, mmodel MiniMax) or
 // Qoder's own (Sonus, Cantus, the tiers), and the full name Qoder's list gives it, its key below.
 for (const theme of ["light", "dark"] as const) {
   test(`OpenRouter and Qoder show their marks and Qoder its models' full names in ${theme}`, async ({
@@ -1778,12 +1778,8 @@ for (const theme of ["light", "dark"] as const) {
       gmodel: "GLM-5.1",
       mmodel: "MiniMax-M3",
     }
-    const qoderModels = [...Object.keys(full), "auto"]
-    const routerModels = [
-      "openrouter/auto",
-      "anthropic/claude-sonnet-5-5",
-      "nvidia/nemotron-3-super",
-    ]
+    // Nine, so that the list has its filter (FILTER_THRESHOLD).
+    const qoderModels = [...Object.keys(full), "auto", "efficient"]
     const served = (provider: string, upstream: string, display_name?: string) => ({
       name: `${provider}/${upstream}`,
       display_name,
@@ -1803,7 +1799,8 @@ for (const theme of ["light", "dark"] as const) {
         json: {
           data: [
             provider("qoder", "qoder", qoderModels),
-            provider("openrouter", "openrouter", routerModels),
+            // OpenRouter's provider lists no models: the server refuses any (profilestore/providers.go, issue #1216).
+            provider("openrouter", "openrouter", []),
             ...providers.filter((p) => p.name !== "openrouter"),
           ],
         },
@@ -1812,10 +1809,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.route("**/api/v1/gateway/models", (route) =>
       route.fulfill({
         json: {
-          data: [
-            ...qoderModels.map((m) => served("qoder", m, full[m])),
-            ...routerModels.map((m) => served("openrouter", m)),
-          ],
+          data: [...qoderModels.map((m) => served("qoder", m, full[m]))],
         },
       }),
     )
@@ -1828,8 +1822,7 @@ for (const theme of ["light", "dark"] as const) {
     await shot(page, `models-1750-qoder-${theme}`)
 
     const router = await card(page, "OpenRouter")
-    await openModels(router)
-    await expect(router.getByLabel("Model openrouter/openrouter/auto")).toBeVisible()
+    await expect(router.getByLabel("OpenRouter account main")).toBeVisible()
     await router.scrollIntoViewIfNeeded()
     await shot(page, `models-1750-openrouter-${theme}`)
 
@@ -1840,14 +1833,18 @@ for (const theme of ["light", "dark"] as const) {
       await expect(model.locator("svg:not(.lucide)").first()).toBeVisible()
     }
     await expect(qoder.getByLabel("Model qoder/auto").locator("svg:not(.lucide)")).toBeVisible()
+
+    // The filter finds a model by the name it shows, as well as by its key (review of PR #1754).
+    const filter = qoder.getByLabel("Filter qoder's models")
+    await filter.fill("Cantus")
+    await expect(qoder.getByLabel(/^Model qoder\//)).toHaveCount(1)
+    await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await filter.fill("cmodel")
+    await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await filter.fill("")
     for (const head of [qoder, router]) {
       await expect(
         head.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
-      ).toBeVisible()
-    }
-    for (const name of routerModels) {
-      await expect(
-        router.getByLabel(`Model openrouter/${name}`).locator("svg:not(.lucide)"),
       ).toBeVisible()
     }
     expect(await fits(page)).toBe(true)
@@ -1863,7 +1860,16 @@ for (const theme of ["light", "dark"] as const) {
   }) => {
     await fakeServer(page)
     await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
-    const free = ["big-pickle", "nemotron-3-super-free", "hy4-turbo-free", "iceman"]
+    // OpenCode's own free models as its list names them (models.dev opencode); Flint is Recursive's, which has no
+    // mark, so it keeps the plain one.
+    const free = [
+      "big-pickle",
+      "nemotron-3-super-free",
+      "hy4-flash-free",
+      "iceman-free",
+      "seaglass-alpha-free",
+      "flint-40b-free",
+    ]
     await page.route("**/api/v1/providers", (route) =>
       route.fulfill({
         json: { data: [...providers, provider("opencode-free", "opencode_free", free)] },
@@ -1909,11 +1915,14 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       go.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
     ).toBeVisible()
-    for (const name of free) {
+    for (const name of free.filter((n) => n !== "flint-40b-free")) {
       await expect(
         go.getByLabel(`Model opencode-free/${name}`).locator("svg:not(.lucide)"),
       ).toBeVisible()
     }
+    await expect(
+      go.getByLabel("Model opencode-free/flint-40b-free").locator("svg.lucide-box"),
+    ).toBeVisible()
     expect(await fits(page)).toBe(true)
   })
 }

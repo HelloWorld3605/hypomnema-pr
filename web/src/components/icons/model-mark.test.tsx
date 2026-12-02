@@ -60,8 +60,13 @@ it.each([
   ["hy4-turbo", HunyuanIcon],
   ["big-pickle", OpenCodeMark],
   ["iceman", OpenCodeMark],
-  ["flint", OpenCodeMark],
+  ["iceman-free", OpenCodeMark],
   ["opencode-free/seaglass", OpenCodeMark],
+  ["seaglass-alpha-free", OpenCodeMark],
+  ["opencode-free/big-pickle", OpenCodeMark],
+  ["hy3-free", HunyuanIcon],
+  ["hy4-flash-free", HunyuanIcon],
+  ["jev-1.13-free", TypeSafeIcon],
   ["jev-1", TypeSafeIcon],
   ["pplx-decider-1", PerplexityIcon],
   // OpenRouter's own router; a model it serves keeps its maker's mark.
@@ -73,8 +78,24 @@ it.each([
   )
 })
 
-it("keeps the generic model mark for an unknown maker", () => {
-  expect(renderToStaticMarkup(<ModelMark name="unknown-model" />)).toBe(
+// A name none of the makers names keeps the plain mark: Flint, Recursive's (models.dev recursive/flint), whose mark
+// lobe-icons lacks, and names that only look like a maker's keys (review of PR #1754).
+it.each([
+  "unknown-model",
+  "flint",
+  "flint-40b-free",
+  "opencode-free/flint-40b-free",
+  "vendor/smodel-xl",
+  "vendor/cmodeling",
+  "vendor/hy400",
+  "vendor/jev",
+  "jev",
+  "jevian",
+  "qmodelx",
+  "gemmodel",
+  "my-dmodel",
+])("keeps the generic model mark for %s", (name) => {
+  expect(renderToStaticMarkup(<ModelMark name={name} />)).toBe(
     renderToStaticMarkup(<Box className="text-muted-foreground" aria-hidden />),
   )
 })

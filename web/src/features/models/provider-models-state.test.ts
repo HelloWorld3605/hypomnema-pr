@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { GatewayModel, Provider } from "@/api/generated/types.gen"
 
-import { matchesFilter, modelRowsOf, modelsText } from "./provider-models-state"
+import { matchesFilter, modelRowsOf, modelsText, rowTitle } from "./provider-models-state"
 
 const provider = (name: string, models: string[], hidden: string[] = []): Provider => ({
   name,
@@ -71,6 +71,18 @@ describe("a provider's models (issue #1401)", () => {
     expect(matchesFilter(luna!, "CX/")).toBe(true)
     expect(matchesFilter(luna!, "sol")).toBe(false)
     expect(matchesFilter(luna!, " ")).toBe(true)
+  })
+
+  // Issue #1750: a Qoder model is shown by the full name Qoder's list gives it, and found by it as well as by its key.
+  it("names and finds a Qoder model by its full name", () => {
+    const cantus = { ...served("qoder/cmodel", ["qoder", "cmodel"]), display_name: "Cantus" }
+    const [row] = modelRowsOf(provider("qoder", ["cmodel"]), [cantus])
+
+    expect(rowTitle(row!)).toBe("Cantus")
+    expect(matchesFilter(row!, "Cantus")).toBe(true)
+    expect(matchesFilter(row!, "cant")).toBe(true)
+    expect(matchesFilter(row!, "cmodel")).toBe(true)
+    expect(matchesFilter(row!, "sonus")).toBe(false)
   })
 
   it("says one model, and nothing of none", () => {
