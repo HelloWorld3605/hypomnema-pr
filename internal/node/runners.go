@@ -106,6 +106,8 @@ func (rs runners) Refused(id, reportID, reason string) {
 	rs.supervisor.Refused(id, reportID, reason)
 }
 
+func (rs runners) Withdrawn(id, reportID string) bool { return rs.supervisor.Withdrawn(id, reportID) }
+
 func (rs runners) ItemsAcked(ack nodeproto.ItemsAck) {
 	if rs.transcripts != nil {
 		rs.transcripts.ItemsAcked(ack)

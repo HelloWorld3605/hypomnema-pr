@@ -18,6 +18,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -59,7 +60,13 @@ var errLeaseRefused = errors.New("the control plane refused a lease heartbeat")
 type Reporter interface {
 	ID() string
 	Started(ctx context.Context, processRef, cliSessionRef string) error
-	Ask(ctx context.Context, a nodeproto.Ask) (string, error)
+	// Ask queues the question the worker asked as bridge question seq, under a report id derived from it (issue
+	// #1553, Q5), and returns that id.
+	Ask(ctx context.Context, seq int, a nodeproto.Ask) (string, error)
+	// QueuedAsks are the worker's questions that wait in the outbox, in the order queued.
+	QueuedAsks(ctx context.Context) ([]nodeproto.Report, error)
+	// Withdraw takes a question out of the outbox if it waits there: its ask was withdrawn (issue #1553, Q4).
+	Withdraw(ctx context.Context, reportID string) error
 	AnswerReceived(ctx context.Context, questionID string) error
 	PublishedHead(ctx context.Context, head nodeproto.PublishedHead) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
@@ -88,6 +95,9 @@ type Runner interface {
 	// Refused tells the worker the control plane refused for good the question it asked with reportID, and why
 	// (issue #1518); a failure that may pass is never one: the question is sent again.
 	Refused(id, reportID, reason string)
+	// Withdrawn says the worker withdrew the question it asked with reportID: the daemon does not send it (issue
+	// #1553, Q4).
+	Withdrawn(id, reportID string) bool
 	// ItemsAcked passes on the control plane's answer to a transcript batch sent with SendItems.
 	ItemsAcked(ack nodeproto.ItemsAck)
 }
@@ -200,7 +210,11 @@ type Daemon struct {
 	// questionParts is what the control plane said at the last hello: it keeps a question's several decisions
 	// (issue #1219). A question reported on a connection without it is folded into one (oneQuestionOf).
 	questionParts bool
-	hellos        chan struct{}
+	// asksAcrossEpochs is what the control plane said at the last hello: it answers a question asked again at a
+	// later epoch with the one it kept (issue #1553, Q6). Only then does a question wait behind its Dispatch's
+	// reattach and move to the epoch the reattach gives (Q1, Q2); otherwise the node replays as before.
+	asksAcrossEpochs bool
+	hellos           chan struct{}
 	// uploadNow has the takes' uploads tried at once (takes.go).
 	uploadNow chan struct{}
 	// base is Run's context, for what outlives one socket: a terminal's connection.
@@ -339,6 +353,11 @@ func (d *Daemon) connectOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+
+	// Said before the dispositions, which queue reattaches and let the adopted workers relay their questions.
+	d.mu.Lock()
+	d.asksAcrossEpochs = resp.AsksAcrossEpochs
+	d.mu.Unlock()
 
 	if err := d.dispose(ctx, held, resp.Dispositions); err != nil {
 		return false, err
@@ -705,6 +724,12 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 	epochs := heldEpochs(held)
 	out := make(chan nodeproto.Message, len(pending)+256)
 	starting := map[string]bool{}
+	reattaching := map[string]bool{}
+	for _, r := range pending {
+		if d.asksAcrossEpochs && r.Kind == nodeproto.ReportReattach && !staleReattach(r, epochs) {
+			reattaching[r.DispatchID] = true
+		}
+	}
 	for _, r := range pending {
 		if staleReattach(r, epochs) {
 			d.logger.InfoContext(ctx, "an answered reattach left in the outbox is not sent again",
@@ -724,6 +749,14 @@ func (d *Daemon) openOut(ctx context.Context) (chan nodeproto.Message, error) {
 
 		if r.Kind == nodeproto.ReportStarted {
 			starting[r.DispatchID] = true
+		}
+
+		if reattaching[r.DispatchID] && waitsForReattach(r) {
+			continue
+		}
+
+		if d.withdrawn(ctx, r) {
+			continue
 		}
 
 		if msg, err := reportMessage(r, d.questionParts); err == nil {
@@ -898,13 +931,32 @@ func waitsForStart(r nodeproto.Report) bool {
 // reports behind an unsettled one; review round 1 of PR #1467). It is sent once the start is settled (release),
 // or replayed after a reconnect.
 func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
-	if !waitsForStart(r) {
+	if waitsForStart(r) {
+		pending, err := d.db.StartPending(ctx, r.DispatchID)
+		if err != nil {
+			d.logger.WarnContext(ctx, "could not read whether a start is pending; the report waits for the next replay",
+				slog.String("event", "node.report_held"), slog.String("dispatch_id", r.DispatchID),
+				slog.String("error", err.Error()))
+
+			return true
+		}
+
+		if pending {
+			return true
+		}
+	}
+
+	d.mu.Lock()
+	across := d.asksAcrossEpochs
+	d.mu.Unlock()
+
+	if !across || !waitsForReattach(r) {
 		return false
 	}
 
-	pending, err := d.db.StartPending(ctx, r.DispatchID)
+	pending, err := d.db.ReattachPending(ctx, r.DispatchID)
 	if err != nil {
-		d.logger.WarnContext(ctx, "could not read whether a start is pending; the report waits for the next replay",
+		d.logger.WarnContext(ctx, "could not read whether a reattach is pending; the report waits for the next replay",
 			slog.String("event", "node.report_held"), slog.String("dispatch_id", r.DispatchID),
 			slog.String("error", err.Error()))
 
@@ -914,11 +966,93 @@ func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
 	return pending
 }
 
-// sendDurable sends a queued report unless it waits for its Dispatch's start.
+// waitsForReattach says a durable report of a Dispatch waits in the outbox behind its Dispatch's queued reattach that
+// was not answered yet, and goes once the answer moved it to the new epoch (issue #1553, Q1 and Q2): sent at the old
+// epoch, it would be refused as stale. It holds only when the control plane said asks_across_epochs (Q6). From: the
+// start hold (#1444, waitsForStart).
+func waitsForReattach(r nodeproto.Report) bool {
+	return r.Kind == nodeproto.ReportQuestion || r.Kind == nodeproto.ReportAnswerAck
+}
+
+// withdrawn says a queued question's ask was withdrawn, checked just before it is sent: it is taken out of the
+// outbox and never sent (issue #1553, Q4; the owner's rule on that issue). A question already sent stays with the
+// control plane (the design's "left out": a report that cancels a kept question is a protocol change).
+func (d *Daemon) withdrawn(ctx context.Context, r nodeproto.Report) bool {
+	if r.Kind != nodeproto.ReportQuestion || d.runner == nil || !d.runner.Withdrawn(r.DispatchID, r.ReportID) {
+		return false
+	}
+
+	d.logger.InfoContext(ctx, "a withdrawn question is not sent",
+		slog.String("event", "node.question_withdrawn"), slog.String("dispatch_id", r.DispatchID),
+		slog.String("report_id", r.ReportID))
+
+	if err := d.db.DropQuestion(ctx, r.DispatchID, r.ReportID); err != nil {
+		d.logger.WarnContext(ctx, "could not take a withdrawn question out of the outbox",
+			slog.String("event", "node.question_withdrawn"), slog.String("dispatch_id", r.DispatchID),
+			slog.String("error", err.Error()))
+	}
+
+	return true
+}
+
+// QuestionReportID is the report id of the question a worker asked as bridge question seq: derived from what the
+// report is, so a relay repeated after a restart gives the same one (issue #1553, Q5; Orca's
+// worker-turn-stop-report.ts:325-331 derives its report ids, and #1497 the final report's).
+func QuestionReportID(dispatchID string, seq int) string {
+	return "rep_" + dispatchID + "_q" + strconv.Itoa(seq)
+}
+
+// QuestionSeq is the bridge question a report id of QuestionReportID names, if it is one of the Dispatch's.
+func QuestionSeq(dispatchID, reportID string) (int, bool) {
+	rest, ok := strings.CutPrefix(reportID, "rep_"+dispatchID+"_q")
+	if !ok {
+		return 0, false
+	}
+
+	seq, err := strconv.Atoi(rest)
+	if err != nil || seq < 0 || strconv.Itoa(seq) != rest {
+		return 0, false
+	}
+
+	return seq, true
+}
+
+// sendDurable sends a queued report unless it waits for its Dispatch's start or reattach, was moved on since this copy
+// was taken, or is a question the worker withdrew.
 func (d *Daemon) sendDurable(ctx context.Context, r nodeproto.Report) {
-	if !d.held(ctx, r) {
+	if !d.held(ctx, r) && !d.superseded(ctx, r) && !d.withdrawn(ctx, r) {
 		d.sendReport(r)
 	}
+}
+
+// superseded says a copy of a question or an answer-ack no longer is the row the outbox holds: a reattach's answer
+// moved the row to a later epoch after the copy was queued (issue #1553, Q1), or the report was settled. The row is
+// sent by the path that moved it, or by the next replay, so the copy at the old epoch is never sent: refused as stale,
+// it would end the worker's ask and settle the row the control plane keeps at the new epoch (review round 1 of PR
+// #1722). It is read after held, so a reattach that was pending then holds the copy, and one answered since has moved
+// the row before this read: the reattach's answer moves the rows and makes itself stale in one transaction. A queued
+// message stamped with an older epoch is not acted on once a newer one is held (Nomad client.go updateAlloc's
+// AllocModifyIndex check; Omnara report_outbox.go skips on replay what the local state says is settled), as
+// staleReattach does.
+func (d *Daemon) superseded(ctx context.Context, r nodeproto.Report) bool {
+	if !waitsForReattach(r) {
+		return false
+	}
+
+	stored, err := d.db.Report(ctx, r.ReportID)
+	if errors.Is(err, statedb.ErrNotFound) {
+		return true
+	}
+
+	if err != nil {
+		d.logger.WarnContext(ctx, "could not read a queued report; it waits for the next replay",
+			slog.String("event", "node.report_held"), slog.String("dispatch_id", r.DispatchID),
+			slog.String("error", err.Error()))
+
+		return true
+	}
+
+	return stored.Epoch != r.Epoch
 }
 
 // release sends the reports of a Dispatch that waited for its start, now settled, in the order queued.

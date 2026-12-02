@@ -89,7 +89,7 @@ func TestARefusedQuestionReachesTheAskThatWaitsForIt(t *testing.T) {
 	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
 	w.eventually(task.ID, orchestration.TaskRunning)
 
-	tooLong, err := worker.Ask(t.Context(), nodeproto.Ask{Text: vietnamese(4001), To: "owner"})
+	tooLong, err := worker.Ask(t.Context(), 1, nodeproto.Ask{Text: vietnamese(4001), To: "owner"})
 	require.NoError(t, err)
 
 	var reason string
@@ -103,7 +103,7 @@ func TestARefusedQuestionReachesTheAskThatWaitsForIt(t *testing.T) {
 	assert.Empty(t, w.questions(task.ID), "a refused question is not kept")
 	assert.NotContains(t, r.snapshot().asked, tooLong)
 
-	retry, err := worker.Ask(t.Context(), nodeproto.Ask{Text: vietnamese(4000), To: "owner"})
+	retry, err := worker.Ask(t.Context(), 2, nodeproto.Ask{Text: vietnamese(4000), To: "owner"})
 	require.NoError(t, err)
 
 	var questionID string

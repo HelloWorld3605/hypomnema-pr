@@ -210,9 +210,21 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		if err := json.Unmarshal(ack.Response, &a); err != nil {
 			return fmt.Errorf("decoding the accept of %s: %w", r.DispatchID, err)
 		}
-		again, err := d.db.Accept(ctx, r.DispatchID, a)
+		// A reattach's answer moves the questions still queued to its epoch, when the control plane said it takes
+		// them there (issue #1553, Q1 and Q6).
+		d.mu.Lock()
+		moveAsks := r.Kind == nodeproto.ReportReattach && d.asksAcrossEpochs
+		d.mu.Unlock()
+
+		again, err := d.db.Accept(ctx, r.DispatchID, a, moveAsks)
 		if err != nil {
 			return err
+		}
+
+		// The questions that waited behind the reattach go now, at the new epoch (Q2), and the final report of a
+		// worker that ended before the answer came goes at the new epoch too (issue #1497), in queue order.
+		for _, queued := range again {
+			d.sendDurable(ctx, queued)
 		}
 
 		h, err := d.db.Get(ctx, r.DispatchID)
@@ -221,11 +233,6 @@ func (d *Daemon) applied(ctx context.Context, r nodeproto.Report, ack nodeproto.
 		}
 
 		if h.State == statedb.StateEnded {
-			// The worker ended before the answer came: its final report goes at the new epoch (issue #1497).
-			for _, final := range again {
-				d.sendDurable(ctx, final)
-			}
-
 			return nil
 		}
 
@@ -395,17 +402,25 @@ func (d *Daemon) worker(id string) *Worker { return &Worker{d: d, id: id} }
 func (w *Worker) ID() string { return w.id }
 
 func (w *Worker) report(ctx context.Context, kind string, payload any) (string, error) {
-	h, err := w.d.db.Get(ctx, w.id)
-	if err != nil {
-		return "", err
-	}
+	return w.reportAs(ctx, w.d.newID("rep"), kind, payload)
+}
 
-	r := nodeproto.Report{ReportID: w.d.newID("rep"), Kind: kind, DispatchID: w.id, Epoch: h.Epoch}
+// reportAs queues a durable report under reportID, at the epoch held, read in the transaction that queues it (issue
+// #1553, Q1, as End does for #1497), and sends it.
+func (w *Worker) reportAs(ctx context.Context, reportID, kind string, payload any) (string, error) {
+	r := nodeproto.Report{ReportID: reportID, Kind: kind, DispatchID: w.id}
 	if payload != nil {
 		r.Payload = mustJSON(payload)
 	}
 
-	return r.ReportID, w.d.submit(ctx, r)
+	r, err := w.d.db.EnqueueHeld(ctx, r)
+	if err != nil {
+		return "", err
+	}
+
+	w.d.sendDurable(ctx, r)
+
+	return r.ReportID, nil
 }
 
 // Started reports the worker's process and its CLI session.
@@ -428,10 +443,21 @@ func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) 
 	return nil
 }
 
-// Ask asks a question the worker waits for; the Runner learns its id through
-// Asked, with the report id returned here.
-func (w *Worker) Ask(ctx context.Context, a nodeproto.Ask) (string, error) {
-	return w.report(ctx, nodeproto.ReportQuestion, a)
+// Ask asks a question the worker waits for, bridge question seq, under the report id QuestionReportID derives from
+// it (issue #1553, Q5): asked again after a restart, it is the same report. The Runner learns its id through Asked,
+// with the report id returned here.
+func (w *Worker) Ask(ctx context.Context, seq int, a nodeproto.Ask) (string, error) {
+	return w.reportAs(ctx, QuestionReportID(w.id, seq), nodeproto.ReportQuestion, a)
+}
+
+// QueuedAsks are the worker's questions that wait in the outbox, in the order queued.
+func (w *Worker) QueuedAsks(ctx context.Context) ([]nodeproto.Report, error) {
+	return w.d.db.QueuedQuestions(ctx, w.id)
+}
+
+// Withdraw takes the worker's question out of the outbox if it waits there (issue #1553, Q4).
+func (w *Worker) Withdraw(ctx context.Context, reportID string) error {
+	return w.d.db.DropQuestion(ctx, w.id, reportID)
 }
 
 // AnswerReceived acknowledges an answer the worker now has.

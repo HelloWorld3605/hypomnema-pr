@@ -57,6 +57,7 @@ func (r *callRunner) Adopt(context.Context, statedb.Dispatch, Reporter) error { 
 func (r *callRunner) Stop(string)                                             { r.note("stop") }
 func (r *callRunner) Release(string)                                          { r.note("release") }
 func (r *callRunner) Answer(string, nodeproto.Question)                       {}
+func (r *callRunner) Withdrawn(string, string) bool                           { return false }
 func (r *callRunner) ItemsAcked(nodeproto.ItemsAck)                           {}
 func (r *callRunner) Asked(string, string, string)                            {}
 func (r *callRunner) Refused(string, string, string)                          {}

@@ -457,7 +457,16 @@ sequenceDiagram
   again, and only the node's `stopped`, a final report, or a confirmed `exited` (its payload says `confirmed`, or
   the node's hello said `confirms_exits`; the receipt hashes no payload) settles it (issue #1548, after Omnara sending an accepted terminate again). Ask receipts are kept
   out of the count trim, and an ask sent again at a later epoch under its report id gets the question kept at an
-  earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Nothing
+  earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Only
+  after a hello that said it, a node holds a question or an answer-ack behind its Dispatch's unanswered reattach,
+  and the reattach's answer moves each one still queued to the new epoch in the same transaction, with its report id
+  and its place in the queue, and a copy taken before the move is never sent at the old epoch; else it replays as
+  before. A question's report id is derived from its bridge question
+  (`rep_<dispatch>_q<seq>`), so a relay repeated after a restart sends the same report, and a question an earlier
+  release queued under a random id and never marked is taken for the bridge question of the same text, withdrawn
+  or not. A cancelled
+  `ask` marks its bridge question `withdrawn`: the node never sends it, takes it out of its outbox, and checks the
+  mark again just before a send; one already sent stays with the control plane (issue #1553). Nothing
   else ends an unknown Dispatch: no timer does, and no route or command settles one, but for the owner's
   `POST /tasks/{task_id}/end-stop` (`hypomnema tasks end-stop`), which ends a `stop_unknown` Dispatch and its Task
   `canceled`, never retried (owner, 2026-12-02). A cancel stops the Dispatch and cancels the Task only once
