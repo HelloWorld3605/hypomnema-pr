@@ -30,7 +30,11 @@ import (
 //     (kept meanwhile up to LiveMaxBehind), and the new stream's times shifted by the audio before them, so the
 //     meeting's clock goes on;
 //   - no line twice: a final word of a replay that ends at or before the end of the last segment given is dropped
-//     (the review of issue #820, finding 7, which MemoryOS lacks).
+//     (the review of issue #820, finding 7, which MemoryOS lacks); after a failover the new provider times the same
+//     words a little apart from the old one, so a word that starts before that end is dropped too (the review of
+//     #1733, finding 3);
+//   - each provider counts the audio it was sent, the replay included: a replayed second is counted on the provider
+//     that heard it again, not on the one that failed (the review of #1733, finding 4).
 //
 // Audio and text are never logged.
 
@@ -125,18 +129,21 @@ type Live struct {
 	queue  [][]byte
 	queued int
 	// replay is the retained audio a new stream is sent again before the queue; replayBytes its bytes.
-	replay      [][]byte
+	replay      []liveFrame
 	replayBytes int
 	// retained is the last liveReplay of audio sent, replayed into a new stream.
-	retained      [][]byte
+	retained      []liveFrame
 	retainedBytes int
 	sent          int64
-	// usage is the audio of the queue each provider's model was sent, in the order they heard it.
-	usage        []liveHeard
-	base         time.Duration
-	lastSend     time.Time
-	current      *segmentBuilder
-	lastEnd      time.Duration
+	// usage is the audio each provider's model was sent, in the order they heard it; heardBy is the stream's own.
+	usage    []liveHeard
+	heardBy  int
+	base     time.Duration
+	lastSend time.Time
+	current  *segmentBuilder
+	lastEnd  time.Duration
+	// lastBy is the provider that heard the last segment given; empty for none, or one kept before the stream.
+	lastBy       string
 	finishing    bool
 	ended        bool
 	reconnecting bool
@@ -158,6 +165,12 @@ type Live struct {
 type liveHeard struct {
 	provider, model string
 	bytes           int64
+}
+
+// liveFrame is audio sent, and the usage it is counted on.
+type liveFrame struct {
+	pcm []byte
+	by  int
 }
 
 type segmentBuilder struct {
@@ -306,6 +319,8 @@ func (l *Live) use(s opened) {
 	if lastOf(l.usage, s.provider, s.model) < 0 {
 		l.usage = append(l.usage, liveHeard{provider: s.provider, model: s.model})
 	}
+
+	l.heardBy = lastOf(l.usage, s.provider, s.model)
 
 	l.emit(func() {
 		if l.listener.Opened != nil {
@@ -486,18 +501,17 @@ func (l *Live) write(ctx context.Context) {
 
 			switch {
 			case len(l.replay) > 0:
-				pcm := l.replay[0]
+				f := l.replay[0]
 				l.replay = l.replay[1:]
-				l.replayBytes -= len(pcm)
-				l.retain(pcm)
+				l.replayBytes -= len(f.pcm)
+				l.heard(f)
 				l.lastSend = l.svc.now()
-				typ, frame = proto.audio(pcm)
+				typ, frame = proto.audio(f.pcm)
 			case len(l.queue) > 0:
 				pcm := l.queue[0]
 				l.queue = l.queue[1:]
 				l.queued -= len(pcm)
-				l.retain(pcm)
-				l.heard(len(pcm))
+				l.heard(liveFrame{pcm: pcm, by: -1})
 				l.lastSend = l.svc.now()
 				typ, frame = proto.audio(pcm)
 			case l.finishing && !l.ended:
@@ -529,11 +543,16 @@ func (l *Live) write(ctx context.Context) {
 	}
 }
 
-// heard counts audio of the queue sent to the provider that hears the stream now. The caller holds l.mu.
-func (l *Live) heard(n int) {
-	if i := lastOf(l.usage, l.provider, l.model); i >= 0 {
-		l.usage[i].bytes += int64(n)
+// heard counts audio sent on the provider that hears the stream now and retains it: a replayed frame moves from the
+// provider it was counted on, so the sum stays the audio given. The caller holds l.mu.
+func (l *Live) heard(f liveFrame) {
+	n := int64(len(f.pcm))
+	if f.by >= 0 {
+		l.usage[f.by].bytes -= n
 	}
+
+	l.usage[l.heardBy].bytes += n
+	l.retain(liveFrame{pcm: f.pcm, by: l.heardBy})
 }
 
 // read reads one stream's messages until it closes.
@@ -585,8 +604,8 @@ func (l *Live) failed(ctx context.Context, gen int, reason string, cause error) 
 	l.conn = nil
 	l.generation++
 	// What the new stream did not get to send again stays to be replayed; the queue waits for the next stream.
-	for _, frame := range l.replay {
-		l.retain(frame)
+	for _, f := range l.replay {
+		l.retain(f)
 	}
 
 	l.replay, l.replayBytes = nil, 0
@@ -640,10 +659,9 @@ func (l *Live) reconnect(base context.Context, gen int) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(base, liveConnectTimeout)
-	stream, err := l.dial(ctx, first)
-
-	cancel()
+	// Each provider's open has its own liveConnectTimeout (sonioxDial, elevenLabsDial), so one that hangs its
+	// handshake falls through to the next within this new stream (the review of #1733, finding 2).
+	stream, err := l.dial(base, first)
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -698,14 +716,25 @@ func (l *Live) reconnect(base context.Context, gen int) {
 }
 
 // retain keeps a frame sent among the last liveReplay of audio. The caller holds l.mu.
-func (l *Live) retain(frame []byte) {
-	l.retained = append(l.retained, frame)
-	l.retainedBytes += len(frame)
+func (l *Live) retain(f liveFrame) {
+	l.retained = append(l.retained, f)
+	l.retainedBytes += len(f.pcm)
 
-	for len(l.retained) > 1 && l.retainedBytes-len(l.retained[0]) >= int(durationToBytes(liveReplay)) {
-		l.retainedBytes -= len(l.retained[0])
+	for len(l.retained) > 1 && l.retainedBytes-len(l.retained[0].pcm) >= int(durationToBytes(liveReplay)) {
+		l.retainedBytes -= len(l.retained[0].pcm)
 		l.retained = l.retained[1:]
 	}
+}
+
+// replayed says whether a final word was given already: it ends at or before the last segment given, or, heard by
+// another provider than that segment's, starts before its end, as two providers time the same words a little apart.
+// The caller holds l.mu.
+func (l *Live) replayed(start, end time.Duration) bool {
+	if end <= l.lastEnd {
+		return true
+	}
+
+	return l.lastBy != "" && l.lastBy != l.provider && start < l.lastEnd
 }
 
 // flush gives the segment being built, if any. The caller holds l.mu.
@@ -723,6 +752,7 @@ func (l *Live) flush() {
 	}
 
 	l.lastEnd = max(l.lastEnd, seg.end)
+	l.lastBy = l.provider
 	out := Segment{Start: seg.start, End: seg.end, Text: text, Speaker: seg.speaker}
 
 	l.emit(func() {

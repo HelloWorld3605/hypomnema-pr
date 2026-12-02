@@ -294,7 +294,7 @@ func TestBothRetriesFitTheSpeechBudget(t *testing.T) {
 }
 
 // Scenario: Settings → Audio lists ElevenLabs's speech models, each with the languages it covers; a model that does
-// not speak text is not listed. Its realtime models follow, for a meeting recorded live (issue #1732).
+// not speak text is not listed.
 func TestElevenLabsModelsAreListedWithTheirLanguages(t *testing.T) {
 	t.Parallel()
 
@@ -311,8 +311,6 @@ func TestElevenLabsModelsAreListedWithTheirLanguages(t *testing.T) {
 			ID: "eleven_multilingual_v2", Name: "Eleven Multilingual v2", Provider: "elevenlabs",
 			Kind: "tts", Languages: []string{"en", "pt"},
 		},
-		{ID: "scribe_v2_realtime", Name: "scribe_v2_realtime", Provider: "elevenlabs", Kind: "live", Languages: []string{}},
-		{ID: "scribe_v3_live", Name: "scribe_v3_live", Provider: "elevenlabs", Kind: "live", Languages: []string{}},
 	}, models)
 }
 

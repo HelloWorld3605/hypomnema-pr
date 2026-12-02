@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -25,6 +26,11 @@ import (
 //   - the audio as {"message_type":"input_audio_chunk","audio_base_64":…,"commit":false,"sample_rate":24000}, an
 //     empty chunk to keep it open (LiveKit's keepalive_task), and the end as an empty chunk with commit true, which
 //     makes the provider commit what it heard last (LiveKit's flush; elevenlabs-python's commit);
+//   - once the end is sent, a commit of VAD may still come before the end's own, and each commit's timestamped copy
+//     comes later than its plain one (LiveKit stt.py:622-633). So each plain commit waits for its timestamped copy,
+//     as LiveKit pairs them (_turn_detection.py:173-190), and the stream is done once a commit came after the end,
+//     none waits for its copy, and nothing more came for LiveKit's end-of-speech grace (_turn_detection.py:248-253:
+//     the 1.5 s silence threshold plus 0.5 s); Live.Finish bounds the whole (the review of #1733, finding 1);
 //   - a partial_transcript is the preview; each commit comes twice, and with timestamps asked only its
 //     committed_transcript_with_timestamps is read (LiveKit's _final_message_type; pipecat's
 //     _on_committed_transcript): its words become a line, at the meeting's time, those of a replay dropped;
@@ -38,19 +44,14 @@ import (
 // (ElevenLabsRealtimeSTTService's settings) and LiveKit's realtime model (stt.py:96).
 const ElevenLabsRealtimeModel = "scribe_v2_realtime"
 
-// ElevenLabsRealtimeModels are the models served over the realtime WebSocket (LiveKit's _REALTIME_MODELS, stt.py:96):
-// ElevenLabs's GET /v1/models lists the text-to-speech models, with no flag for transcription.
+// ElevenLabsRealtimeModels are the models served over the realtime WebSocket (LiveKit's _REALTIME_MODELS, stt.py:96).
+// ElevenLabs's GET /v1/models has no flag for transcription, so its entries with these ids are the live models
+// offered; one it does not list is not (the review of #1733, finding 5).
 func ElevenLabsRealtimeModels() []string { return []string{ElevenLabsRealtimeModel, "scribe_v3_live"} }
 
-// elevenLabsRealtimeInfo are the realtime models, for the owner's choice of the live kind.
-func elevenLabsRealtimeInfo() []ModelInfo {
-	out := make([]ModelInfo, 0, len(ElevenLabsRealtimeModels()))
-	for _, m := range ElevenLabsRealtimeModels() {
-		out = append(out, ModelInfo{ID: m, Name: m, Provider: ProviderElevenLabs, Kind: KindLive, Languages: []string{}})
-	}
-
-	return out
-}
+// elevenLabsEndQuiet is how long the stream waits, once the end is answered, for a commit still on its way: LiveKit's
+// end-of-speech grace, the default 1.5 s silence threshold plus 0.5 s (_turn_detection.py:248-253).
+const elevenLabsEndQuiet = 2 * time.Second
 
 const (
 	// elevenLabsMaxKeyterms and elevenLabsMaxKeyterm bound the realtime keyterms (elevenlabs-python realtime/scribe.py:
@@ -59,8 +60,13 @@ const (
 	elevenLabsMaxKeyterm  = 20
 )
 
-// elevenLabsRealtime is ElevenLabs's realtime protocol.
-type elevenLabsRealtime struct{}
+// elevenLabsRealtime is ElevenLabs's realtime protocol, with one stream's commits: those whose timestamped copy is
+// still to come, those that came once the end was sent, and the wait for one more. Its fields are the track's l.mu's.
+type elevenLabsRealtime struct {
+	pending  int
+	afterEnd int
+	quiet    *time.Timer
+}
 
 // elevenLabsDial opens one realtime stream with a key.
 func (s *Service) elevenLabsDial(ctx context.Context, r route, req LiveRequest) (opened, error) {
@@ -84,7 +90,7 @@ func (s *Service) elevenLabsDial(ctx context.Context, r route, req LiveRequest) 
 
 	conn.SetReadLimit(liveMaxMessage)
 
-	return opened{conn: conn, proto: elevenLabsRealtime{}, route: r}, nil
+	return opened{conn: conn, proto: &elevenLabsRealtime{}, route: r}, nil
 }
 
 // elevenLabsRealtimeQuery is a session's settings, in elevenlabs-python's order (_build_websocket_url).
@@ -138,13 +144,13 @@ func elevenLabsChunk(pcm []byte, commit bool) []byte {
 	return body
 }
 
-func (elevenLabsRealtime) audio(pcm []byte) (websocket.MessageType, []byte) {
+func (*elevenLabsRealtime) audio(pcm []byte) (websocket.MessageType, []byte) {
 	return websocket.MessageText, elevenLabsChunk(pcm, false)
 }
 
-func (elevenLabsRealtime) keepalive() []byte { return elevenLabsChunk(nil, false) }
+func (*elevenLabsRealtime) keepalive() []byte { return elevenLabsChunk(nil, false) }
 
-func (elevenLabsRealtime) end() (websocket.MessageType, []byte) {
+func (*elevenLabsRealtime) end() (websocket.MessageType, []byte) {
 	return websocket.MessageText, elevenLabsChunk(nil, true)
 }
 
@@ -170,7 +176,7 @@ func elevenLabsRefusal(messageType string) error {
 }
 
 // message reads one message of ElevenLabs; false when the stream is done with.
-func (elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data []byte) bool {
+func (e *elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data []byte) bool {
 	var m struct {
 		MessageType string               `json:"message_type"`
 		Text        string               `json:"text"`
@@ -184,9 +190,8 @@ func (elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data []
 	}
 
 	switch m.MessageType {
-	case "partial_transcript", "committed_transcript_with_timestamps":
-	case "session_started", "committed_transcript":
-		// The session's id, and the commit's copy without timestamps, which the next message repeats.
+	case "partial_transcript", "committed_transcript_with_timestamps", "committed_transcript":
+	case "session_started":
 		return true
 	default:
 		// Any other message is an error (elevenlabs-python's RealtimeEvents); its type says what to fix, its words
@@ -203,23 +208,53 @@ func (elevenLabsRealtime) message(ctx context.Context, l *Live, gen int, data []
 		return false
 	}
 
-	if m.MessageType == "partial_transcript" {
+	e.stopQuiet()
+
+	switch m.MessageType {
+	case "partial_transcript":
 		l.preview("", m.Text)
 
 		return true
+	case "committed_transcript":
+		// The commit's copy without timestamps: its words come with its timestamped copy.
+		e.pending++
+		if l.ended {
+			e.afterEnd++
+		}
+
+		return true
+	}
+
+	e.pending = max(e.pending-1, 0)
+	if l.ended {
+		e.afterEnd++
 	}
 
 	l.commit(m.Text, m.Words)
 	l.preview("", "")
 
-	if l.ended {
-		// The end's commit: the last words are given.
-		l.closeFinished()
+	if l.ended && e.afterEnd > 0 && e.pending == 0 {
+		// The end is answered: the stream is done unless another commit comes meanwhile.
+		e.quiet = time.AfterFunc(elevenLabsEndQuiet, func() {
+			l.mu.Lock()
+			defer l.mu.Unlock()
 
-		return false
+			if !l.closed && gen == l.generation {
+				l.flush()
+				l.closeFinished()
+			}
+		})
 	}
 
 	return true
+}
+
+// stopQuiet stops the wait for one more commit. The caller holds l.mu.
+func (e *elevenLabsRealtime) stopQuiet() {
+	if e.quiet != nil {
+		e.quiet.Stop()
+		e.quiet = nil
+	}
 }
 
 // commit gives a committed transcript as a line: its words at the meeting's time, a replay's dropped. The caller
@@ -247,7 +282,7 @@ func (l *Live) commit(text string, words []elevenLabsLiveWord) {
 		end := l.base + seconds(w.End)
 
 		// A replay hears again the end of what was given: none of it is given twice.
-		if end <= l.lastEnd {
+		if l.replayed(start, end) {
 			space = false
 
 			continue

@@ -158,7 +158,7 @@ func (sonioxRealtime) message(ctx context.Context, l *Live, gen int, data []byte
 		end := l.base + time.Duration(t.EndMs)*time.Millisecond
 
 		// A replay hears again the end of what was given: none of it is given twice.
-		if end <= l.lastEnd {
+		if l.replayed(start, end) {
 			continue
 		}
 

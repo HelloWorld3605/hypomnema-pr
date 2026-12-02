@@ -350,7 +350,7 @@ func TestADroppedElevenLabsStreamReopensWithoutALineTwice(t *testing.T) {
 }
 
 // Scenario: ElevenLabs says mid-stream that its quota is spent. Its key rests, the new stream goes to Soniox, the
-// next in the order, with the audio replayed, and each provider counts the audio it heard.
+// next in the order, with the audio replayed, which is counted on Soniox.
 func TestAnElevenLabsStreamOutOfCreditsGoesOnOnSoniox(t *testing.T) {
 	t.Parallel()
 
@@ -406,9 +406,9 @@ func TestAnElevenLabsStreamOutOfCreditsGoesOnOnSoniox(t *testing.T) {
 	assert.Equal(t, speech.ProviderSoniox, live.Provider())
 	assert.Len(t, p.elevenLabs.Streams(), 1, "the key out of credits rests")
 	assert.Equal(t, []speech.LiveUsage{
-		{Provider: speech.ProviderElevenLabs, Model: speech.ElevenLabsRealtimeModel, Audio: time.Second},
-		{Provider: speech.ProviderSoniox, Model: speech.SonioxRealtimeModel, Audio: time.Second},
-	}, live.Usage(), "each provider counts what it heard")
+		{Provider: speech.ProviderElevenLabs, Model: speech.ElevenLabsRealtimeModel},
+		{Provider: speech.ProviderSoniox, Model: speech.SonioxRealtimeModel, Audio: 2 * time.Second},
+	}, live.Usage(), "the replayed second is Soniox's, which heard it again (the review of #1733, finding 4)")
 	assert.Empty(t, v.errors())
 
 	// The key rests as any refusal of its credits does: the next track does not ask it.
