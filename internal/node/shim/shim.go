@@ -836,6 +836,22 @@ func KillRecorded(dir string) error {
 	return Kill(pid)
 }
 
+// SessionGone says, reading only, that the shim recorded in the run directory dir, its process group and its session
+// have no live process left: the shim's pid is dead, its group is gone, and no process started since the shim is in
+// its session (N3 (b) of the joint design for issues #1546 and #1548). A shim whose identity cannot be read, or was
+// not recorded as its group's and session's leader, is not taken for gone.
+func SessionGone(dir string) bool {
+	dir, err := realShimDir(dir)
+	if err != nil {
+		return false
+	}
+	identity, err := recordedIdentity(dir)
+	if err != nil || identity.PID <= 1 {
+		return false
+	}
+	return GroupGone(identity.PID) && sessionGone(identity)
+}
+
 // recordedIdentity is the identity the shim of the real directory dir recorded, when it matches its PID file and dir.
 func recordedIdentity(dir string) (processIdentity, error) {
 	pid, err := PID(dir)

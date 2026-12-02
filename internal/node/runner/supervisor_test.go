@@ -593,11 +593,37 @@ func newRig(t *testing.T, mode string) *rig {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	return &rig{
+	g := &rig{
 		t: t, worktree: filepath.Join(t.TempDir(), "wt"),
 		sup: &Supervisor{Home: socketTestHome(t), Exe: exe, Logger: slog.New(slog.DiscardHandler)},
 		rt:  &fake{exe: exe, mode: mode},
 	}
+	// A scope's kill after a worker's end writes in its run directory: it ends before the home is removed.
+	t.Cleanup(g.sup.settle)
+
+	return g
+}
+
+// settle ends what the Supervisor still runs once its test is done, as a daemon that goes away does (restart): it
+// stops following each worker it still holds, then waits for every journal reader and, after them, for the kills
+// of what their ends left in a scope. A reader adds such a kill as it ends, so the kills are waited for only after
+// the readers: a WaitGroup's first Add must happen before its Wait, which the race detector checks.
+func (s *Supervisor) settle() {
+	s.mu.Lock()
+	held := make([]*Worker, 0, len(s.jobs))
+	for _, w := range s.jobs {
+		held = append(held, w)
+	}
+	s.mu.Unlock()
+
+	for _, w := range held {
+		w.killMu.Lock()
+		w.cancel()
+		w.killMu.Unlock()
+	}
+
+	s.tails.Wait()
+	s.ending.Wait()
 }
 
 func (g *rig) dispatch() statedb.Dispatch {
@@ -624,10 +650,13 @@ func (g *rig) restart() *rig {
 	w.cancel()
 	<-w.done
 
-	return &rig{
+	again := &rig{
 		t: g.t, worktree: g.worktree, rt: &fake{exe: g.rt.exe, mode: g.rt.mode},
 		sup: &Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: g.sup.Logger},
 	}
+	g.t.Cleanup(again.sup.settle)
+
+	return again
 }
 
 func TestAdoptionReportsUnreadStartBeforeQuestionAndFinish(t *testing.T) {

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -29,6 +31,8 @@ type callRunner struct {
 	mu       sync.Mutex
 	calls    []string
 	starting chan struct{}
+	// cause is why the start was canceled (issue #1705, D2c).
+	cause error
 }
 
 func (r *callRunner) note(call string) {
@@ -50,7 +54,18 @@ func (r *callRunner) Start(ctx context.Context, _ statedb.Dispatch, _ Reporter) 
 	close(r.starting)
 	<-ctx.Done()
 
+	r.mu.Lock()
+	r.cause = context.Cause(ctx)
+	r.mu.Unlock()
+
 	return nil
+}
+
+func (r *callRunner) canceledBy() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.cause
 }
 
 func (r *callRunner) Adopt(context.Context, statedb.Dispatch, Reporter) error { return nil }
@@ -97,6 +112,65 @@ func TestAHelloReleaseNeverAsksTheRunnerToStop(t *testing.T) {
 
 	assert.Contains(t, runner.seen(), "release")
 	assert.NotContains(t, runner.seen(), "stop", "a release is no stop: it must not retry a kill")
+	assert.ErrorIs(t, runner.canceledBy(), ErrReleased, "the start knows a release canceled it, and kills no scope")
+}
+
+// Scenario (issue #1705, D2c and I2): the runner learns why its start was canceled. Only a stop the control plane
+// asked lets it roll the launch back in the Dispatch's scope; a release, above, and the daemon's shutdown do not.
+func TestAStartKnowsWhatCanceledIt(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		cancel func(d *Daemon, shutdown context.CancelFunc)
+		stop   bool
+	}{
+		{name: "a stop", cancel: func(d *Daemon, _ context.CancelFunc) { d.stop("dsp_1") }, stop: true},
+		{name: "the daemon's shutdown", cancel: func(_ *Daemon, shutdown context.CancelFunc) { shutdown() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			base, shutdown := context.WithCancel(t.Context())
+			defer shutdown()
+			runner := &callRunner{starting: make(chan struct{})}
+			d := New(Config{}, openState(t), runner, slog.New(slog.DiscardHandler))
+			d.base = base
+
+			d.start(statedb.Dispatch{ID: "dsp_1", State: statedb.StateAccepted, Epoch: 1})
+			select {
+			case <-runner.starting:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the start did not begin")
+			}
+
+			tc.cancel(d, shutdown)
+			d.starting.Wait()
+
+			if tc.stop {
+				assert.ErrorIs(t, runner.canceledBy(), ErrStopAsked)
+			} else {
+				require.Error(t, runner.canceledBy())
+				require.NotErrorIs(t, runner.canceledBy(), ErrStopAsked)
+				require.NotErrorIs(t, runner.canceledBy(), ErrReleased)
+			}
+		})
+	}
+}
+
+// Scenario (issue #1705, the design's P2 note): a Dispatch's temp directory kept because its stop is not proven is
+// kept with that reason, not as one in use.
+func TestATempWhoseStopIsNotProvenIsKeptWithThatReason(t *testing.T) {
+	t.Parallel()
+
+	d := &Daemon{logger: slog.New(slog.DiscardHandler)}
+	var r CleanupReport
+	err := fmt.Errorf("%w: a process of the shim's session still runs", diskguard.ErrStopUnproven)
+
+	d.outcome(t.Context(), &r, ClassDispatchTemp, "dsp_1", "/run/dsp_1/tmp", 0, err)
+
+	assert.Equal(t, []ReportItem{{Class: ClassDispatchTemp, ID: "dsp_1", Reason: KeepStopUnproven}}, r.Kept)
+	assert.Empty(t, r.Failed)
 }
 
 // Scenario: an earlier release queued an exited report from an exit it made up when its shim died, while a

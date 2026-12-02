@@ -197,7 +197,7 @@ type Daemon struct {
 	out       chan nodeproto.Message // the current session's send queue; nil while disconnected
 	ephemeral map[string]nodeproto.Report
 	known     map[string]bool // Dispatches the Runner has this process
-	starts    map[string]context.CancelFunc
+	starts    map[string]context.CancelCauseFunc
 	stops     map[string]bool
 	// released holds the starts a release canceled, while they return.
 	released map[string]bool
@@ -247,7 +247,7 @@ func New(cfg Config, db *statedb.DB, runner Runner, logger *slog.Logger) *Daemon
 		cfg: cfg, db: db, runner: runner, logger: logger, http: &http.Client{Timeout: 30 * time.Second},
 		newID: platform.NewID, instance: platform.NewID("ins"),
 		ephemeral: map[string]nodeproto.Report{}, known: map[string]bool{},
-		starts: map[string]context.CancelFunc{}, stops: map[string]bool{}, released: map[string]bool{},
+		starts: map[string]context.CancelCauseFunc{}, stops: map[string]bool{}, released: map[string]bool{},
 		diskProbe: make(chan struct{}, 1), statsProbe: make(chan struct{}, 1), maintenance: make(chan struct{}, 1),
 		dryRuns: make(chan chan<- CleanupReport),
 		hellos:  make(chan struct{}, 1), uploadNow: make(chan struct{}, 1),
