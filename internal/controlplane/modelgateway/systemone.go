@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -395,9 +396,12 @@ func decisionMovesOn(try *decisionTry) (CoolingCode, bool) {
 	var cooling *CoolingError
 
 	switch {
+	case try.err == nil && try.resp.StatusCode != http.StatusOK && safetyRefusal(peekBody(try.resp)):
+		// A refusal for the provider's safety policy is the request's, on any status: it moves nowhere (issue #1413).
+		return CoolingUnknown, false
 	case try.err == nil:
 		code, moves := targetMovesOn(try.resp)
-		if !moves && try.resp.StatusCode == http.StatusNotFound && !refusedForPolicy(peekBody(try.resp)) {
+		if !moves && try.resp.StatusCode == http.StatusNotFound {
 			// The provider has no endpoint for the model now ("No endpoints found", the design's live check): the
 			// next model may serve the request. A refusal for the provider's safety policy is the request's and
 			// moves nowhere (issue #1413).
@@ -416,30 +420,66 @@ func decisionMovesOn(try *decisionTry) (CoolingCode, bool) {
 	}
 }
 
-// readDecisionAnswer reads a 200 whole and checks it is a System One answer, an object whose answers are a map
-// (OpenRouter's DecisionsResponse requires model, answers and usage), before anything of it reaches the caller: an
-// answer that breaks off or is no answer is the model's failure, and the next model of the order is asked (review
-// round 1 of PR #1713).
-func readDecisionAnswer(resp *http.Response, name string) ([]byte, error) {
+// readDecisionAnswer reads a 200 whole and checks it is a System One answer before anything of it reaches the
+// caller: an object with its model, its answers (a map) and its usage, the three OpenRouter's DecisionsResponse
+// requires (openrouter.ai/docs/api/api-reference/systemone). A 200 that carries only an error is the refusal it
+// carries: its status is the error's code, as OpenRouter's errors name their HTTP status in error.code
+// (openrouter.ai/docs/api_reference/errors-and-debugging), else 502, for refused to answer it as any refusal is. An
+// answer that breaks off or is anything else is the model's failure, and the next model of the order is asked
+// (review rounds 1 and 2 of PR #1713).
+func readDecisionAnswer(resp *http.Response, name string) (answer []byte, refused int, err error) {
 	defer resp.Body.Close() //nolint:errcheck // Read whole here; closing adds nothing.
 
-	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxDecisionAnswer+1))
+	answer, err = io.ReadAll(io.LimitReader(resp.Body, maxDecisionAnswer+1))
 
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("reading the decision: %w", err)
+		return nil, 0, fmt.Errorf("reading the decision: %w", err)
 	case len(answer) > maxDecisionAnswer:
-		return nil, fmt.Errorf("the decision's answer is larger than %d bytes", maxDecisionAnswer)
+		return nil, 0, fmt.Errorf("the decision's answer is larger than %d bytes", maxDecisionAnswer)
 	}
 
 	var shape struct {
+		Model   string          `json:"model"`
 		Answers json.RawMessage `json:"answers"`
-	}
-	if json.Unmarshal(answer, &shape) != nil || !isObject(shape.Answers) {
-		return nil, fmt.Errorf("%s answered 200 with no System One answer", name)
+		Usage   json.RawMessage `json:"usage"`
+		Error   json.RawMessage `json:"error"`
 	}
 
-	return answer, nil
+	if json.Unmarshal(answer, &shape) != nil {
+		return nil, 0, fmt.Errorf("%s answered 200 with no System One answer", name)
+	}
+
+	switch {
+	case shape.Model != "" && isObject(shape.Answers) && isObject(shape.Usage):
+		return answer, 0, nil
+	case len(shape.Answers) == 0 && len(shape.Error) > 0 && string(shape.Error) != "null":
+		return answer, errorStatus(shape.Error), nil
+	default:
+		return nil, 0, fmt.Errorf("%s answered 200 with no System One answer (model, answers and usage)", name)
+	}
+}
+
+// errorStatus is the HTTP status an error object names in its code, 400 to 599, else 502.
+func errorStatus(raw json.RawMessage) int {
+	var e struct {
+		Code json.Number `json:"code"`
+	}
+
+	if json.Unmarshal(raw, &e) == nil {
+		if code, err := e.Code.Int64(); err == nil && code >= http.StatusBadRequest && code < 600 {
+			return int(code)
+		}
+	}
+
+	return http.StatusBadGateway
+}
+
+// safetyRefusal says a refusal is one for the provider's safety policy, whatever its status: the codes and words the
+// gateway already reads as one (classifyFailure's contentCodes and contentText; policyrefusal, issue #1413). It is
+// the request's, and never moves to the next model (review round 2 of PR #1713).
+func safetyRefusal(body []byte) bool {
+	return refusedForPolicy(body) || hasCode(providerCodes(body), contentCodes) || contentText.Match(body)
 }
 
 // decisionInvalid answers a model that is no decision model, or a failure to read its provider.
@@ -483,9 +523,17 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 			return s.decisionRefused(ctx, target, token, resp, free), nil
 		}
 
-		answer, err := readDecisionAnswer(resp, target.p.name)
+		answer, refused, err := readDecisionAnswer(resp, target.p.name)
 		if err != nil {
 			return nil, err
+		}
+
+		if refused != 0 {
+			carried := &http.Response{
+				StatusCode: refused, Header: resp.Header.Clone(), Body: io.NopCloser(bytes.NewReader(answer)),
+			}
+
+			return s.decisionRefused(ctx, target, token, carried, free), nil
 		}
 
 		s.accountState.served(token.AccountID)
@@ -580,12 +628,81 @@ func (s *Server) decisionRefused(
 // withoutKey is a refusal's body with the key it was asked with taken out, wherever the provider echoed it, before it
 // reaches the caller, the usage row or the account's rest (OmniRoute open-sse/handlers/systemOne.ts
 // redactConnectionSecrets: the whole configured value is always removed; review round 1 of PR #1713).
+//
+// The key is also found escaped (review round 2 of PR #1713): JSON's \u escapes are decoded by reading the body as
+// JSON and every string of it (keys too) is cleaned, the body written again; a text's URL escapes (%61) are decoded
+// where they hide the key.
 func withoutKey(body []byte, key string) []byte {
 	if key == "" {
 		return body
 	}
 
-	return bytes.ReplaceAll(body, []byte(key), []byte("[redacted]"))
+	var value any
+
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+
+	if dec.Decode(&value) == nil && !dec.More() {
+		if cleaned, changed := keyOutOfJSON(value, key); changed {
+			var out bytes.Buffer
+
+			enc := json.NewEncoder(&out)
+			enc.SetEscapeHTML(false)
+
+			if err := enc.Encode(cleaned); err == nil {
+				return bytes.TrimRight(out.Bytes(), "\n")
+			}
+		}
+	}
+
+	return []byte(keyOutOfText(string(body), key))
+}
+
+// redactedKey stands where a key was.
+const redactedKey = "[redacted]"
+
+// keyOutOfText is a text without the key, as written or behind URL escapes.
+func keyOutOfText(text, key string) string {
+	text = strings.ReplaceAll(text, key, redactedKey)
+
+	if decoded, err := url.PathUnescape(text); err == nil && strings.Contains(decoded, key) {
+		text = strings.ReplaceAll(decoded, key, redactedKey)
+	}
+
+	return text
+}
+
+// keyOutOfJSON is a decoded JSON value with the key taken out of every string, and whether it held one.
+func keyOutOfJSON(value any, key string) (any, bool) {
+	switch v := value.(type) {
+	case string:
+		cleaned := keyOutOfText(v, key)
+
+		return cleaned, cleaned != v
+	case []any:
+		changed := false
+
+		for i, item := range v {
+			var c bool
+			v[i], c = keyOutOfJSON(item, key)
+			changed = changed || c
+		}
+
+		return v, changed
+	case map[string]any:
+		out, changed := make(map[string]any, len(v)), false
+
+		for name, item := range v {
+			cleanedName := keyOutOfText(name, key)
+			cleaned, c := keyOutOfJSON(item, key)
+			out[cleanedName] = cleaned
+			changed = changed || c || cleanedName != name
+		}
+
+		return out, changed
+	default:
+		return value, false
+	}
 }
 
 // answerDecision answers the request with what its last decision model ended with, and records it.
