@@ -18,8 +18,7 @@ func identifyShim(pid int, dir string) (processIdentity, error) {
 	}
 	// The boot is recorded for the stop's proof alone (issue #1705, review round 1 of PR #1735): BootID stays empty,
 	// so a recorded kill and the hello behave as before.
-	boot, err := proofBoot()
-	return processIdentity{PID: pid, Started: started, Dir: dir, ProofBoot: boot}, err
+	return processIdentity{PID: pid, Started: started, Dir: dir, ProofBoot: bootOrEmpty(proofBoot)}, nil
 }
 
 func recordWorker(*os.Root, int) error { return nil }

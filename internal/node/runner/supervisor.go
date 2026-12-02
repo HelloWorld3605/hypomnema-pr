@@ -414,6 +414,11 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return err
 	}
 
+	// Only a launch this marks may prove its stop through its launch scope (review round 2 of PR #1735).
+	if err := markLaunched(dir); err != nil {
+		return fmt.Errorf("marking the launch: %w", err)
+	}
+
 	temp := filepath.Join(dir, "tmp")
 	if err := os.Mkdir(temp, 0o700); err != nil {
 		return fmt.Errorf("making the Dispatch temp directory: %w", err)
@@ -651,7 +656,13 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 
 	// The adoption is marked before the worker is followed: once a release has stopped its holder, the scope its shim
-	// recorded at launch must not prove its stop (review round 1 of PR #1735).
+	// recorded at launch must not prove its stop (review rounds 1 and 2 of PR #1735). The launch's marker goes first,
+	// which a full disk does not stop; a worker whose marker stays is not adopted, as one whose run directory is gone
+	// is not, and stays a launch no daemon adopted.
+	if err := forgetLaunch(dir); err != nil {
+		return fmt.Errorf("forgetting the launch of %s: %w", d.ID, err)
+	}
+
 	mark := s.markAdoption
 	if mark == nil {
 		mark = markAdopted

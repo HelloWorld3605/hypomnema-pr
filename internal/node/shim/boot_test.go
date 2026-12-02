@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,4 +33,13 @@ func TestAnotherBootIsProvenOnlyFromABootBothKnow(t *testing.T) {
 			assert.Equal(t, tc.rebooted, rebootedFrom(tc.identity, tc.boot, tc.proof))
 		})
 	}
+}
+
+// Scenario (review round 2 of PR #1735, P2): macOS refuses to read its boot session UUID. The shim still starts, its
+// identity naming no boot, rather than fail before it writes its pid.
+func TestABootThatCannotBeReadIsRecordedEmpty(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, bootOrEmpty(func() (string, error) { return "", errors.New("sysctl refused") }))
+	assert.Equal(t, "u1", bootOrEmpty(func() (string, error) { return "u1", nil }))
 }

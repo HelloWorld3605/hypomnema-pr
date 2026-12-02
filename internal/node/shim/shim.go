@@ -547,9 +547,9 @@ type Scope struct {
 	// holder's pid, the one process that may be left in it. Empty: the scope the shim recorded in its identity.
 	Dir    string
 	Holder int
-	// Adopted says an earlier daemon started the worker: only Dir, its holder's scope, may prove (b), never the scope
-	// the shim recorded at its launch, which the adoption reused and may not hold all it moved (the design of issue
-	// #1705, Diff 1 of its extra round; review round 1 of PR #1735).
+	// Adopted says the worker is not provably a fresh start that no daemon adopted: only Dir, its holder's scope, may
+	// prove (b), never the scope the shim recorded at its launch, which an adoption reuses and may not hold all it
+	// moved (the design of issue #1705, Diff 1 of its extra round; review rounds 1 and 2 of PR #1735).
 	Adopted bool
 }
 
@@ -701,8 +701,8 @@ func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 	}
 	cgroup, holder := scope.Dir, scope.Holder
 	if cgroup == "" && scope.Adopted {
-		return false, true, "no verified scope: the Dispatch's worker was adopted and no live holder keeps its scope, " +
-			"and no stop record proves its stop"
+		return false, true, "no verified scope: the Dispatch's worker was adopted, or launched before its launch was " +
+			"marked, no live holder keeps its scope, and no stop record proves its stop"
 	}
 	if cgroup == "" {
 		cgroup, holder = identity.Cgroup, 0
@@ -811,6 +811,16 @@ func BootID() (string, error) { return bootID() }
 // ProofBootID is the boot a stop's proof is kept with and compared to: the kernel's boot ID on Linux, the boot session
 // UUID on macOS, empty elsewhere (issue #1705).
 func ProofBootID() (string, error) { return proofBoot() }
+
+// bootOrEmpty is the boot read reads, or empty when it cannot be read: a shim whose boot cannot be read still starts,
+// and its stop is then proven only by a never-written pid (review round 2 of PR #1735).
+func bootOrEmpty(read func() (string, error)) string {
+	boot, err := read()
+	if err != nil {
+		return ""
+	}
+	return boot
+}
 
 // rebootedFrom says the identity was recorded in another boot than the current one: by its BootID against boot, or,
 // without one, by its ProofBoot against proof. A boot that cannot be read, recorded or current, proves nothing.

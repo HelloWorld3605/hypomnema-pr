@@ -58,6 +58,8 @@ func newProofCase(t *testing.T, left bool) *proofCase {
 		require.Eventually(t, func() bool { return !lives(process) }, 5*time.Second, 10*time.Millisecond)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+	// A fresh start, as Start marks it before its shim runs.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "launched"), nil, 0o600))
 
 	return &proofCase{sup: sup, dir: dir, scope: scope, scopes: scopes, left: process}
 }
@@ -66,6 +68,8 @@ func newProofCase(t *testing.T, left bool) *proofCase {
 func (c *proofCase) adopt(t *testing.T) {
 	t.Helper()
 
+	// An adoption forgets the launch.
+	require.NoError(t, os.Remove(filepath.Join(c.dir, "launched")))
 	holder, err := memlimit.StartHolder(c.dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = syscall.Kill(holder.PID, syscall.SIGKILL) })

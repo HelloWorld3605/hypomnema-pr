@@ -40,6 +40,43 @@ type stopRecord struct {
 // design of issue #1705, Diff 1 of its extra round; review round 1 of PR #1735).
 const adoptedFile = "adopted"
 
+// launchedFile marks a run directory whose worker this node's Start launched and no daemon has adopted since: only
+// such a Dispatch may prove its stop through the scope its shim recorded at launch (D3 (b1)). Start writes it before
+// the shim runs; an adoption removes it before it follows the worker, which needs no free space, unlike writing
+// adoptedFile. A run directory without it, or whose marker cannot be read, is not provably a fresh start and proves
+// its stop only by another boot, a never-written pid or a stop record (review round 2 of PR #1735).
+const launchedFile = "launched"
+
+// markLaunched writes the fresh start's marker in dir, synced, before the shim runs.
+func markLaunched(dir string) error {
+	return writeSynced(dir, launchedFile, nil)
+}
+
+// forgetLaunch removes the fresh start's marker from dir, and syncs dir so the removal outlives a crash.
+func forgetLaunch(dir string) error {
+	if err := os.Remove(filepath.Join(dir, launchedFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	handle, err := os.Open(dir) //nolint:gosec // the runner's own directory
+	if err != nil {
+		return err
+	}
+
+	err = handle.Sync()
+	if closeErr := handle.Close(); err == nil {
+		err = closeErr
+	}
+
+	return err
+}
+
+// freshLaunch says dir holds the fresh start's marker, a regular file: its worker was launched here and not adopted.
+func freshLaunch(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, launchedFile))
+	return err == nil && info.Mode().IsRegular() && !wasAdopted(dir)
+}
+
 // markAdopted writes the adoption's marker in dir, synced, through a temporary file of its own and a rename.
 func markAdopted(dir string) error {
 	return writeSynced(dir, adoptedFile, nil)
