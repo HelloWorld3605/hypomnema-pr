@@ -172,6 +172,23 @@ describe("a subscription", () => {
     expect(zen?.accounts.map((a) => a.id)).toEqual(["zen-key"])
   })
 
+  it("puts the OpenRouter keys under OpenRouter, a provider of its own kind (issue #1216)", () => {
+    const [router] = subscriptionsOf(
+      [provider("openrouter", "openrouter")],
+      [
+        account("router-key", { runtime: "openrouter" }),
+        account("go-key", { runtime: "opencode_go" }),
+      ],
+    )
+
+    expect(router).toMatchObject({
+      name: "OpenRouter",
+      account: "OpenRouter key",
+      runtime: "openrouter",
+    })
+    expect(router?.accounts.map((a) => a.id)).toEqual(["router-key"])
+  })
+
   it("serves while one account can, and says why when none can", () => {
     const resting = account("r", { cooling_until: later })
     const signedOut = account("s", { sign_in: "login_required" })

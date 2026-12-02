@@ -48,6 +48,9 @@ type Config struct {
 	// OpenCodeZenBaseURL is OpenCode's inference root, where Zen's models are
 	// served; empty: opencode.ai's. Tests name their own.
 	OpenCodeZenBaseURL string
+	// OpenRouterBaseURL is OpenRouter's API root, where decisions are asked (issue #1216); empty: openrouter.ai's.
+	// Tests name their own.
+	OpenRouterBaseURL string
 	// Web searches the web and reads pages for /v1/search and /v1/web/fetch
 	// (issue #354); nil: those routes answer that there is none.
 	Web *websearch.Service
@@ -74,6 +77,8 @@ type Server struct {
 	goURL string
 	// zenURL is OpenCode's inference root, for OpenCode Zen (issue #965).
 	zenURL string
+	// openRouterURL is OpenRouter's API root, for its decision models (issue #1216).
+	openRouterURL string
 	// accountState is what is remembered of every built-in provider's accounts.
 	accountState *accountState
 	// web serves the web's search and pages; nil when the control plane gave none.
@@ -125,6 +130,10 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenCodeZenBaseURL = openCodeZenBaseURL
 	}
 
+	if cfg.OpenRouterBaseURL == "" {
+		cfg.OpenRouterBaseURL = openRouterBaseURL
+	}
+
 	if cfg.AntigravityBaseURL == "" {
 		cfg.AntigravityBaseURL = cloudcode.DailyHost
 	}
@@ -138,6 +147,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
 		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
 		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
+		openRouterURL:   strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
 		accountState:    newAccountState(),
 		web:             cfg.Web,
 		wholeChatClient: &http.Client{Transport: wholeChatTransport},
@@ -172,6 +182,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/audio/transcriptions", longBody(s.audioTranscriptions))
 	mux.HandleFunc("POST /v1/audio/speech", longAnswer(s.audioSpeech))
 	mux.HandleFunc("GET /v1/audio/voices", s.audioVoices)
+	// Decision models (issue #1216): a typed question answered with its probabilities, passed through (systemone.go).
+	mux.HandleFunc("POST /v1/systemone", longAnswer(s.systemOne))
 }
 
 // longAnswer lifts the server's write timeout for a model's answer, which streams for as long as the model works:

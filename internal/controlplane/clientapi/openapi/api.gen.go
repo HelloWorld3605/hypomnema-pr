@@ -908,16 +908,19 @@ func (e ErrorCode) Valid() bool {
 
 // Defines values for GatewayEndpoint.
 const (
-	GatewayEndpointAudio  GatewayEndpoint = "audio"
-	GatewayEndpointFetch  GatewayEndpoint = "fetch"
-	GatewayEndpointImages GatewayEndpoint = "images"
-	GatewayEndpointSearch GatewayEndpoint = "search"
+	GatewayEndpointAudio     GatewayEndpoint = "audio"
+	GatewayEndpointDecisions GatewayEndpoint = "decisions"
+	GatewayEndpointFetch     GatewayEndpoint = "fetch"
+	GatewayEndpointImages    GatewayEndpoint = "images"
+	GatewayEndpointSearch    GatewayEndpoint = "search"
 )
 
 // Valid indicates whether the value is a known member of the GatewayEndpoint enum.
 func (e GatewayEndpoint) Valid() bool {
 	switch e {
 	case GatewayEndpointAudio:
+		return true
+	case GatewayEndpointDecisions:
 		return true
 	case GatewayEndpointFetch:
 		return true
@@ -932,11 +935,12 @@ func (e GatewayEndpoint) Valid() bool {
 
 // Defines values for GatewayEndpointSelection.
 const (
-	GatewayEndpointSelectionAsterisk GatewayEndpointSelection = "*"
-	GatewayEndpointSelectionAudio    GatewayEndpointSelection = "audio"
-	GatewayEndpointSelectionFetch    GatewayEndpointSelection = "fetch"
-	GatewayEndpointSelectionImages   GatewayEndpointSelection = "images"
-	GatewayEndpointSelectionSearch   GatewayEndpointSelection = "search"
+	GatewayEndpointSelectionAsterisk  GatewayEndpointSelection = "*"
+	GatewayEndpointSelectionAudio     GatewayEndpointSelection = "audio"
+	GatewayEndpointSelectionDecisions GatewayEndpointSelection = "decisions"
+	GatewayEndpointSelectionFetch     GatewayEndpointSelection = "fetch"
+	GatewayEndpointSelectionImages    GatewayEndpointSelection = "images"
+	GatewayEndpointSelectionSearch    GatewayEndpointSelection = "search"
 )
 
 // Valid indicates whether the value is a known member of the GatewayEndpointSelection enum.
@@ -945,6 +949,8 @@ func (e GatewayEndpointSelection) Valid() bool {
 	case GatewayEndpointSelectionAsterisk:
 		return true
 	case GatewayEndpointSelectionAudio:
+		return true
+	case GatewayEndpointSelectionDecisions:
 		return true
 	case GatewayEndpointSelectionFetch:
 		return true
@@ -1697,6 +1703,7 @@ const (
 	NewTokenAccountRuntimeClaude      NewTokenAccountRuntime = "claude"
 	NewTokenAccountRuntimeOpencodeGo  NewTokenAccountRuntime = "opencode_go"
 	NewTokenAccountRuntimeOpencodeZen NewTokenAccountRuntime = "opencode_zen"
+	NewTokenAccountRuntimeOpenrouter  NewTokenAccountRuntime = "openrouter"
 )
 
 // Valid indicates whether the value is a known member of the NewTokenAccountRuntime enum.
@@ -1707,6 +1714,8 @@ func (e NewTokenAccountRuntime) Valid() bool {
 	case NewTokenAccountRuntimeOpencodeGo:
 		return true
 	case NewTokenAccountRuntimeOpencodeZen:
+		return true
+	case NewTokenAccountRuntimeOpenrouter:
 		return true
 	default:
 		return false
@@ -1897,6 +1906,7 @@ const (
 	ProviderKindOpenaiCompatible        ProviderKind = "openai_compatible"
 	ProviderKindOpencodeGo              ProviderKind = "opencode_go"
 	ProviderKindOpencodeZen             ProviderKind = "opencode_zen"
+	ProviderKindOpenrouter              ProviderKind = "openrouter"
 )
 
 // Valid indicates whether the value is a known member of the ProviderKind enum.
@@ -1917,6 +1927,8 @@ func (e ProviderKind) Valid() bool {
 	case ProviderKindOpencodeGo:
 		return true
 	case ProviderKindOpencodeZen:
+		return true
+	case ProviderKindOpenrouter:
 		return true
 	default:
 		return false
@@ -4910,7 +4922,7 @@ type FollowUp struct {
 	Note      string    `json:"note"`
 }
 
-// GatewayEndpoint A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and /v1/audio/voices.
+// GatewayEndpoint A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and /v1/audio/voices, decisions is /v1/systemone.
 type GatewayEndpoint string
 
 // GatewayEndpointSelection defines model for GatewayEndpointSelection.
@@ -5327,7 +5339,7 @@ type GatewayUsageGroup struct {
 	// Name The model's or the key's name, or the account's label; empty for an account since removed.
 	Name string `json:"name"`
 
-	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen).
+	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen, openrouter).
 	Runtime *string `json:"runtime,omitempty"`
 }
 
@@ -6932,14 +6944,14 @@ type NewTokenAccount struct {
 	// Label The account's name for the owner; a token names no e-mail.
 	Label string `json:"label"`
 
-	// Runtime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
+	// Runtime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
 	Runtime NewTokenAccountRuntime `json:"runtime"`
 
-	// Token The token `claude setup-token` prints, or the OpenCode Console key, one line.
+	// Token The token `claude setup-token` prints, the OpenCode Console key or the OpenRouter API key, one line.
 	Token *string `json:"token,omitempty"`
 }
 
-// NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
+// NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
 type NewTokenAccountRuntime string
 
 // Node defines model for Node.

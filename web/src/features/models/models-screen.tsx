@@ -453,6 +453,10 @@ function CheckAnswer({ answer }: { answer: AccountLimits }) {
 
 // AccountRow is one account: where it stands in the order, who it is, the one thing wrong with it, and what the
 // owner can do: take it out of use, and remove it when it was signed in here.
+// The runtimes whose account is a key the owner pastes: OpenCode Go (issue #854), OpenCode Zen (issue #965) and
+// OpenRouter (issue #1216).
+const keyRuntimes = ["opencode_go", "opencode_zen", "openrouter"]
+
 function AccountRow({
   account,
   order,
@@ -567,8 +571,8 @@ function AccountRow({
                 onCheckedChange={(next) => change.mutate(next)}
               />
             </span>
-            {/* An OpenCode Go or Zen key is not signed in again: a new key is a new account (issues #854, #965). */}
-            {here && owner.runtime !== "opencode_go" && owner.runtime !== "opencode_zen" && (
+            {/* A pasted key is not signed in again: a new key is a new account. */}
+            {here && !keyRuntimes.includes(owner.runtime) && (
               <AccountSignInDialog
                 runtime={owner.runtime as SignInRuntime}
                 name={subscription}
