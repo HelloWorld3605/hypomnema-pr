@@ -52,9 +52,27 @@ func testWorker(mode string) int {
 	case "holder", "holder-stdin", "holder-lasting":
 		return holderWorker(mode)
 	case "holder-launcher":
-		return launchHolder()
-	case "slow-lines", "slow-lines-holder":
+		return launchHolder("lasting")
+	case "ticker-launcher":
+		return launchHolder("ticker")
+	case "slow-lines", "slow-lines-holder", "ticking-lines":
 		return slowLinesWorker(mode)
+	case "ticker":
+		// A holder of the worker's stdout that keeps writing, until it can no longer.
+		for {
+			if _, err := fmt.Fprintln(os.Stdout, "tick"); err != nil {
+				return 0
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	case "flood":
+		line := strings.Repeat("x", 1023) + "\n"
+		for range 1024 {
+			if _, err := fmt.Fprint(os.Stdout, line); err != nil {
+				return 1
+			}
+		}
+		return 0
 	case "parent", "orphan-parent", "launcher", "lasting-parent":
 		exe, err := os.Executable()
 		if err != nil {
@@ -131,15 +149,19 @@ func holderWorker(mode string) int {
 }
 
 // slowLinesWorker writes a line, and another once the first was read, then exits; slow-lines-holder first leaves a
-// holder of its stdout, as holderWorker does.
+// holder of its stdout, as holderWorker does, and ticking-lines one that writes a line every 200 ms.
 func slowLinesWorker(mode string) int {
-	if mode == "slow-lines-holder" {
+	if mode != "slow-lines" {
 		exe, err := os.Executable()
 		if err != nil {
 			return 1
 		}
+		launcherMode := "holder-launcher"
+		if mode == "ticking-lines" {
+			launcherMode = "ticker-launcher"
+		}
 		//nolint:noctx,gosec // this test launches itself to exercise the shim
-		launcher := exec.Command(exe, "shim-test-worker", "holder-launcher")
+		launcher := exec.Command(exe, "shim-test-worker", launcherMode)
 		launcher.Stdout = os.Stdout
 		detach(launcher)
 		if err := launcher.Run(); err != nil {
@@ -152,14 +174,15 @@ func slowLinesWorker(mode string) int {
 	return 0
 }
 
-// launchHolder is the middle of the double fork: it starts the holder with this stdout, says its pid, and exits.
-func launchHolder() int {
+// launchHolder is the middle of the double fork: it starts the holder in mode with this stdout, says its pid, and
+// exits.
+func launchHolder(mode string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return 1
 	}
 	//nolint:noctx,gosec // this test launches itself to exercise the shim
-	holder := exec.Command(exe, "shim-test-worker", "lasting")
+	holder := exec.Command(exe, "shim-test-worker", mode)
 	holder.Stdout = os.Stdout
 	detach(holder)
 	if err := holder.Start(); err != nil {
