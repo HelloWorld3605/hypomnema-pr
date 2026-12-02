@@ -55,9 +55,13 @@ type fakeScopes struct {
 	// before, when set, runs as the scope is killed; finding, as the scope is looked up by its name.
 	before  func()
 	finding func()
+	// byID, when set, is each Dispatch's scope as its unit's name finds it; dir for one it does not name.
+	byID map[string]string
 
 	mu    sync.Mutex
 	kills int
+	// killedDirs are the scopes killed, in order.
+	killedDirs []string
 }
 
 func (f *fakeScopes) on() bool { return !f.off }
@@ -89,9 +93,13 @@ func (f *fakeScopes) held(dir string) (string, int) {
 	return f.dir, f.holder
 }
 
-func (f *fakeScopes) named(context.Context, string) (string, error) {
+func (f *fakeScopes) named(_ context.Context, id string) (string, error) {
 	if f.finding != nil {
 		f.finding()
+	}
+
+	if dir, ok := f.byID[id]; ok {
+		return dir, nil
 	}
 
 	return f.dir, nil
@@ -104,6 +112,7 @@ func (f *fakeScopes) kill(dir string) error {
 
 	f.mu.Lock()
 	f.kills++
+	f.killedDirs = append(f.killedDirs, dir)
 	f.mu.Unlock()
 
 	switch {

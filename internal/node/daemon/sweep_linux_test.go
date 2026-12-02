@@ -238,6 +238,37 @@ func TestDryRunListsWhatTheRealPassDoes(t *testing.T) {
 	assert.Empty(t, done.Failed)
 }
 
+// Scenario: issue #1705, D5. A dry run counts what the Dispatches the node does not hold live left, and a real pass
+// counts nothing: the count is the owner's, to read before the command that kills one scope, and never a step of the
+// cleanup.
+func TestDryRunCountsWhatNonLiveDispatchesLeft(t *testing.T) {
+	t.Parallel()
+	w := newSweepWorld(t)
+	counted := 0
+	live := map[string]bool{}
+	left := Leftovers{Dispatches: []DispatchLeftovers{{ID: w.endedDispatch, Scope: "hypomnema-worker-" +
+		w.endedDispatch + ".scope", Processes: []LeftoverProcess{{PID: 4242, Command: "sleep", RSS: 1 << 20}}}}}
+	w.d.cfg.Maintenance.Leftovers = func(_ context.Context, isLive func(string) bool) Leftovers {
+		counted++
+		for _, id := range []string{w.endedDispatch, w.liveDispatch, w.worker} {
+			live[id] = isLive(id)
+		}
+		return left
+	}
+
+	dry := w.pass(t, diskguard.WithDryRun(t.Context()))
+
+	require.NotNil(t, dry.Leftovers)
+	assert.Equal(t, left, *dry.Leftovers)
+	assert.Equal(t, map[string]bool{w.endedDispatch: false, w.liveDispatch: true, w.worker: true}, live,
+		"the Dispatches the node holds and that have not ended are live")
+
+	done := w.pass(t, t.Context())
+
+	assert.Nil(t, done.Leftovers)
+	assert.Equal(t, 1, counted, "a real pass counts nothing")
+}
+
 // Scenario: issue #1472, sections 6 and 7. A pass that leaves the node blocked records the build caches by age and
 // saves its record; one that does not leaves the ages out.
 func TestBlockedPassRecordsTheCacheByAge(t *testing.T) {
