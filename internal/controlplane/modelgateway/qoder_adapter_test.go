@@ -436,13 +436,13 @@ func TestEveryQoderModelHasItsWindow(t *testing.T) {
 }
 
 // redPNG is a 32x32 solid red PNG, the picture of issue #1752's live check.
-const redPNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQCgUAgEAgEgi/BAjLD/" +
-	"C5w/SM9AAAAAElFTkSuQmCC"
+const redPNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQC" +
+	"gUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC"
 
 // askQoderImage is a user turn with a question and an OpenAI image_url part.
 func askQoderImage(url string) string {
 	return `{"model":"qoder/qmodel_latest","messages":[{"role":"user","content":[` +
-		`{"type":"text","text":"What colour is this square?"},` +
+		`{"type":"text","text":"What color is this square?"},` +
 		`{"type":"image_url","image_url":{"url":"` + url + `"}}]}]}`
 }
 
@@ -473,13 +473,13 @@ func TestAnImageReachesQoderAsAnUploadedURL(t *testing.T) {
 		return string(raw)
 	}
 
-	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What colour is this square?"},`+
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
 		`{"type":"image_url","image_url":{"url":"`+qodertest.UploadedURL+`"}}]}]`, sentMessages(0))
 
 	status, _, body = g.call(t, g.key, askQoderImage("https://images.example/red.png"))
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Equal(t, 1, stand.Count(qodertest.Upload), "an https image is not uploaded")
-	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What colour is this square?"},`+
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
 		`{"type":"image_url","image_url":{"url":"https://images.example/red.png"}}]}]`, sentMessages(1))
 	assert.NotContains(t, g.logs.String(), "qoder_image_upload_failed")
 }
