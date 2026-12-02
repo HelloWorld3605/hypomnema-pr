@@ -6252,8 +6252,7 @@ gateway chat model writes its summary, decisions and actions.
   audio queued, its offset the time of the first queued frame, which nothing is dropped before until the new
   socket is ready. A meeting left recording offers Resume recording or End; the player shows once it is transcribed.
   The sidebar's Meetings (`/meetings`) lists them grouped Today, Yesterday, Earlier as the Machines
-  page's cards (When, Speakers, Actions, From and the state) or a table, with a search and an Actions tab across
-  meetings filtered by who and state. Upload recording asks the file and language, and behind More details the
+  page's cards (When, Speakers, Actions, From and the state) or a table, with a search. Upload recording asks the file and language, and behind More details the
   title and people; it links the meeting settings' Dictionary for the words. A meeting's page (`/meetings/{id}`, and
   `?line=<n>` to open its Transcript at that line, brought into view and marked, as an Inbox item from a meeting
   links it; issue #1105) has the player (adapted from
