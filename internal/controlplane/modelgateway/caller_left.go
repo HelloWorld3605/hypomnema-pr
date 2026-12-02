@@ -65,6 +65,13 @@ func answerEnded(body io.Reader) {
 	}
 }
 
+// delivered flushes what a relay wrote to its client and says whether it reached the connection: a write may only
+// fill net/http's buffer, and a connection the client closes fails at the flush, so a failed flush means the client
+// did not get the end (review round 3 of PR #1627).
+func delivered(w http.ResponseWriter) bool {
+	return http.NewResponseController(w).Flush() == nil
+}
+
 // answerEnder is a provider's answer that can be told its end event was passed on: an answer passed on as it came,
 // or one read through a translation of it (chatAsResponses).
 type answerEnder interface{ answerEnded() }

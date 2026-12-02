@@ -69,7 +69,8 @@ func newChatAsResponses(resp *http.Response, stream *responseschat.Stream) *chat
 	return r
 }
 
-// answerEnded passes on to the chat answer that relayResponses wrote the end event it translates to (issue #1621).
+// answerEnded passes on to the chat answer that the end event it translates to reached the client: relayResponses
+// calls it only once that event's frame was flushed (delivered; issue #1621).
 func (r *chatAsResponses) answerEnded() { answerEnded(r.src) }
 
 func (r *chatAsResponses) Read(p []byte) (int, error) {

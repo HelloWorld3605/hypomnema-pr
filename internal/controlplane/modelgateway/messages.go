@@ -531,8 +531,8 @@ func (s *Server) relayFromChat(
 				break
 			}
 
-			if stream.Ended() && failure == "" {
-				// The translated end, message_stop, was written whole (issue #1621).
+			if stream.Ended() && failure == "" && delivered(w) {
+				// The translated end, message_stop, reached the client whole (issue #1621).
 				answerEnded(resp.Body)
 			}
 		}
@@ -753,8 +753,8 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 			flush()
 			record.firstChunk(s.svc.clock.Now())
 
-			if stopped && failure == "" {
-				// The frame of message_stop was written whole (issue #1621).
+			if stopped && failure == "" && delivered(w) {
+				// The frame of message_stop reached the client whole (issue #1621).
 				answerEnded(resp.Body)
 			}
 		}

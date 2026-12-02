@@ -757,8 +757,8 @@ func (s *Server) relayStream(
 		flush()
 		record.firstChunk(s.svc.clock.Now())
 
-		if finished && failure == "" {
-			// The frame of the chunk with the finish reason was written whole (issue #1621).
+		if finished && failure == "" && delivered(w) {
+			// The frame of the chunk with the finish reason reached the client whole (issue #1621).
 			answerEnded(resp.Body)
 		}
 	}
@@ -773,7 +773,7 @@ func (s *Server) relayStream(
 		// (Bifrost); the end mark is the gateway's to send.
 		record.Outcome = OutcomeOK
 
-		if _, err := io.WriteString(w, "data: [DONE]\n\n"); err == nil {
+		if _, err := io.WriteString(w, "data: [DONE]\n\n"); err == nil && delivered(w) {
 			answerEnded(resp.Body)
 		}
 	default:

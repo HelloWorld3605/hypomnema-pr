@@ -485,8 +485,8 @@ func (s *Server) relayResponses(
 			flush()
 			record.firstChunk(s.svc.clock.Now())
 
-			if completed && failure == "" {
-				// The frame of the event that completes the answer was written whole (issue #1621).
+			if completed && failure == "" && delivered(w) {
+				// The frame of the event that completes the answer reached the client whole (issue #1621).
 				answerEnded(resp.Body)
 			}
 		}
