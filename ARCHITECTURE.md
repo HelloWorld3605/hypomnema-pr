@@ -2656,7 +2656,9 @@ flowchart LR
   orchestrate, omp and Codex) is the one home of the reviewer's rules, with their sources: the spec alone is the
   bar; P0 to P3 as omp and Codex define them, P2 and P3 never blocking; a P0 or P1 makes the verdict `incorrect` only with proof
   at the head commit, a trigger that documented use with the default configuration reaches, and a break of the
-  spec's intent, the rest listed as follow-ups; from a second round, only what the diff since the reviewed head
+  spec's intent, the rest listed as follow-ups (a trigger that needs a misconfigured setting, a hand-placed file,
+  input built by hand in a shape no doc or UI shows and no stored or live data has, or an unstated assumption is P2
+  at most, with what live data was checked or the precondition named; issue #1724); from a second round, only what the diff since the reviewed head
   adds may newly block; it runs the checks that touch the diff, answers CodeRabbit's Critical and Major findings,
   passes a pull request only when its body's Verification section says what was run and seen and is enough for
   the diff (a fix's test red on the base and green with it, or why no cheap test reaches the bug and the closest

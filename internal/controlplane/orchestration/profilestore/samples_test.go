@@ -54,6 +54,8 @@ func TestTheReviewerSampleBlocksOnlyOnBugsSupportedUseReaches(t *testing.T) {
 		"documented, supported use with the default configuration reaches its trigger":                                     "Codex codex-rs/prompts/templates/review/rubric.md:14,17,18",
 		"and it breaks the spec's intent":                                                                "skills/interrogate/SKILL.md:19-23",
 		"is P2 at most: list it as a follow-up that names its precondition":                              "rubric.md:14,17,18 (criteria 3, 6, 7) and :27",
+		"input built by hand in a shape that no doc or UI shows and that no stored or live data has":     "owner, 2026-12-02, issue #1724",
+		"Where the product has live data you can read, say what you checked":                             "owner, 2026-12-02, issue #1724",
 		"A problem the base already has does not block unless the change copies it or newly reaches it.": "pstack skills/poteto-mode/playbooks/autopilot-full.md:16",
 		"a new blocking finding must be in the diff since that head":                                     "omp packages/coding-agent/src/prompts/agents/reviewer.md:73",
 		"Run the checks and tests that touch the diff, and each finding's repro":                         "pstack skills/interrogate/SKILL.md:19-23",
