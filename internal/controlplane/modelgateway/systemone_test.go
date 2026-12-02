@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -767,4 +768,64 @@ func TestTheFreeJevMovesOnToOpenRouter(t *testing.T) {
 			assert.Equal(t, []string{"jev-1.13-free"}, free.asked(), "the limited free Jev rests")
 		}
 	}
+}
+
+// Scenario (review round 4 of PR #1713, P1): with no model, OpenCode's free Jev sends no headers within the gateway's
+// own wait for them, while the caller still waits. That deadline is the upstream's failure, not the caller's: the
+// order moves on to OpenRouter's free Perplexity decider and the caller gets its answer, as the chat route stops only
+// when its caller's context is done (chat.go, botFallbacks).
+func TestAFreeJevThatNeverAnswersMovesOn(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusOK, pplxAnswer),
+	})
+	free := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"jev-1.13-free": func(_ http.ResponseWriter, r *http.Request) {
+			// No headers until the gateway gives up waiting for them and closes the connection.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		},
+	})
+	g := newDecisionGatewayWith(t, upstream, free, &accounts{})
+	g.server.ShortenProviderHeaderTimeouts(200*time.Millisecond, 200*time.Millisecond)
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, pplxAnswer, body)
+	assert.Equal(t, []string{"jev-1.13-free"}, free.asked())
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked())
+	assert.Equal(t, 2, g.lastUsage(t).Attempts)
+}
+
+// Scenario (review round 4 of PR #1713, P2): the free Jev rests after OpenCode's FreeUsageLimitError. A caller that
+// names it is told the model rests (model_resting, with when it is free again), not that no account can be used,
+// and its row records no missing account.
+func TestARestingFreeJevSaysTheModelRests(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusOK, pplxAnswer),
+	})
+	free := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"jev-1.13-free": plain(http.StatusTooManyRequests,
+			`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Rate limit exceeded. Please try again later."}}`),
+	})
+	g := newDecisionGatewayWith(t, upstream, free, &accounts{})
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+
+	status, header, body := g.decide(t, g.key, decisionAsk("opencode-free/jev-1.13-free"))
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, "model_resting")
+	assert.NotContains(t, body, "account_unavailable")
+	assert.NotEmpty(t, header.Get("Retry-After"))
+	assert.Equal(t, []string{"jev-1.13-free"}, free.asked(), "a resting model is not asked")
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "opencode-free/jev-1.13-free", u.Model)
+	assert.NotEqual(t, modelgateway.OutcomeNoAccount, u.Outcome)
 }
