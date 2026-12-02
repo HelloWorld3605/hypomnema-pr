@@ -209,9 +209,7 @@ func TestHandWrittenZenProfileVersionsRestoreAfterZenWent(t *testing.T) {
 		"zen-anchor":          {effort: "high", description: "high"},
 	} {
 		restored, _, err := s.RestoreProfileVersion(t.Context(), "", name, first[name])
-		if !assert.NoError(t, err, name) {
-			continue
-		}
+		require.NoError(t, err, name)
 
 		assert.NotContains(t, restored.Source, "opencode-zen", name)
 		assert.Equal(t, want.effort, restored.Effort, name)
