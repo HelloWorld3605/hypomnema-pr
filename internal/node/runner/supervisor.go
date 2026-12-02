@@ -1149,13 +1149,18 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		w.Report(ctx, err)
 	}
 
-	if w.adopted && !started && (finished || res.Done) {
+	// A worker whose start the control plane may not have heard says it again before its result: an adopted one, or
+	// one whose CLI said it started but whose start report could not be queued (issue #1547). If it still cannot be,
+	// the worker ends start_failed with the reason, the one outcome a Dispatch still starting admits, rather than a
+	// result the control plane refuses while the Task waits on it.
+	unqueued := w.adopted || w.startFailure != ""
+	if unqueued && !started && (finished || res.Done) {
 		w.Started(ctx, "")
 		started = w.started
 	}
 
 	switch {
-	case !started && (!res.Done || w.adopted):
+	case !started && (!res.Done || unqueued):
 		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{Class: "start_failed", Summary: summary, Exit: ex}))
 	case finished:
