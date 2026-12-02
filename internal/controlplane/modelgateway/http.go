@@ -45,9 +45,6 @@ type Config struct {
 	// OpenCodeGoBaseURL is OpenCode Go's inference root; empty: opencode.ai's.
 	// Tests name their own.
 	OpenCodeGoBaseURL string
-	// OpenCodeZenBaseURL is OpenCode's inference root, where Zen's models are
-	// served; empty: opencode.ai's. Tests name their own.
-	OpenCodeZenBaseURL string
 	// OpenRouterBaseURL is OpenRouter's API root, where decisions are asked (issue #1216); empty: openrouter.ai's.
 	// Tests name their own.
 	OpenRouterBaseURL string
@@ -81,8 +78,6 @@ type Server struct {
 	antigravity    *antigravityState
 	// goURL is OpenCode Go's inference root (issue #854).
 	goURL string
-	// zenURL is OpenCode's inference root, for OpenCode Zen (issue #965).
-	zenURL string
 	// openRouterURL is OpenRouter's API root, for its decision models (issue #1216).
 	openRouterURL string
 	// freeDecisionURL is where OpenCode's free decision model is asked (issue #1216).
@@ -137,10 +132,6 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenCodeGoBaseURL = openCodeGoBaseURL
 	}
 
-	if cfg.OpenCodeZenBaseURL == "" {
-		cfg.OpenCodeZenBaseURL = openCodeZenBaseURL
-	}
-
 	if cfg.OpenRouterBaseURL == "" {
 		cfg.OpenRouterBaseURL = openRouterBaseURL
 	}
@@ -165,7 +156,6 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		antigravityURL:  strings.TrimRight(cfg.AntigravityBaseURL, "/"),
 		antigravity:     newAntigravityState(cfg.AntigravityManifestURL, svc.clock.Now),
 		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
-		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
 		openRouterURL:   strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
 		freeDecisionURL: strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
 		freeRelayURL:    strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),

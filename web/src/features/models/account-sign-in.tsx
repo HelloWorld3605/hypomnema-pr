@@ -34,13 +34,7 @@ import { said } from "@/lib/said"
 
 import { useRefreshAccounts, useResetAccountLimits } from "./use-models"
 
-export type SignInRuntime =
-  | "claude"
-  | "codex"
-  | "antigravity"
-  | "opencode_go"
-  | "opencode_zen"
-  | "openrouter"
+export type SignInRuntime = "claude" | "codex" | "antigravity" | "opencode_go" | "openrouter"
 
 type Way = "sign-in" | "token" | "file"
 
@@ -101,12 +95,9 @@ export function AccountSignInDialog({
   const formId = useId()
   const refresh = useRefreshAccounts()
   const resetLimits = useResetAccountLimits()
-  // An OpenCode Go (issue #854) or Zen (issue #965) account is its Console API key and nothing else, and an OpenRouter
-  // account its API key (issue #1216): the dialog is the token's form.
-  const keyRuntime =
-    runtime === "opencode_go" || runtime === "opencode_zen" || runtime === "openrouter"
-      ? runtime
-      : null
+  // An OpenCode Go account (issue #854) is its Console API key and nothing else, and an OpenRouter account its API
+  // key (issue #1216): the dialog is the token's form.
+  const keyRuntime = runtime === "opencode_go" || runtime === "openrouter" ? runtime : null
   const keyOnly = keyRuntime !== null
   const firstWay: Way = keyOnly ? "token" : "sign-in"
   const [open, setOpen] = useState(false)
@@ -135,7 +126,7 @@ export function AccountSignInDialog({
 
   const begin = useMutation({
     mutationFn: async () => {
-      if (runtime === "opencode_go" || runtime === "opencode_zen" || runtime === "openrouter") {
+      if (runtime === "opencode_go" || runtime === "openrouter") {
         throw new Error(`An ${name} account is a key to paste.`)
       }
       return (await beginAccountSignIn({ body: { runtime } })).data
@@ -254,13 +245,11 @@ export function AccountSignInDialog({
               ? "Bring the session Claude Code saved on a machine: its .credentials.json, in ~/.claude or the account's config folder. Hypomnema refreshes it from then on, so that machine may have to sign in again."
               : keyRuntime === "openrouter"
                 ? "Paste an API key from OpenRouter's settings. Each key is an account; the gateway asks OpenRouter's decision models with it, not its chat models. When one key is limited or out of credits, the next is used."
-                : keyRuntime === "opencode_zen"
-                  ? "Paste an API key from OpenCode's Console. Each key is an account whose models are paid from its workspace's balance; free models are left out. The gateway moves to the next key when one's balance or budget runs out."
-                  : keyOnly
-                    ? "Paste an API key from OpenCode's Console, of a workspace with a Go subscription. Each key is an account; the gateway moves to the next key when one reaches its limit."
-                    : way === "token"
-                      ? "On any machine with Claude Code, run claude setup-token and paste the token it prints. It lasts a year; it calls models but may not show the account's limits."
-                      : `Sign in on ${name}'s own page, in a browser on any machine. Nothing is opened on the server, and your password does not pass through Hypomnema.`}
+                : keyOnly
+                  ? "Paste an API key from OpenCode's Console, of a workspace with a Go subscription. Each key is an account; the gateway moves to the next key when one reaches its limit."
+                  : way === "token"
+                    ? "On any machine with Claude Code, run claude setup-token and paste the token it prints. It lasts a year; it calls models but may not show the account's limits."
+                    : `Sign in on ${name}'s own page, in a browser on any machine. Nothing is opened on the server, and your password does not pass through Hypomnema.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

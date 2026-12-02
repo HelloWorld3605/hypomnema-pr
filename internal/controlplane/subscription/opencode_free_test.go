@@ -122,7 +122,7 @@ func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 	require.NoError(t, err)
 
 	list := &publicList{body: freeList}
-	v := NewVendorModels(&zenReadings{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
+	v := NewVendorModels(fakeServed{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
 		WithFreeModels(NewOpenCodeFree(list.serve(t)).Models)
 
 	v.Update(ctx)
@@ -135,7 +135,7 @@ func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 	v.Update(ctx)
 	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(), "an unread list changes nothing")
 
-	failing := NewVendorModels(&zenReadings{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
+	failing := NewVendorModels(fakeServed{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
 		WithFreeModels(func(context.Context) ([]string, error) { return nil, errors.New("offline") })
 	failing.Update(ctx)
 	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models())

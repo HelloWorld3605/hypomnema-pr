@@ -241,16 +241,15 @@ type (
 	}
 )
 
-// gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or
-// an OpenCode Zen key (issue #965) is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
+// gatewayServedLimits gives the gateway what an Antigravity account (issue #587) or an OpenCode Go key (issue #854)
+// is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
 // issue #814).
 func gatewayServedLimits(
 	subs servedLimits,
 ) func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 	return func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 		switch kind {
-		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
-			profilestore.ProviderOpenCodeZen:
+		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo:
 			runtime, _ := subscription.ProviderRuntime(kind)
 
 			return subs.ServedLimits(keyAccounts(listDeadline(ctx)), runtime, upstream)
@@ -260,11 +259,11 @@ func gatewayServedLimits(
 	}
 }
 
-// gatewayServedWire gives the gateway the wire OpenCode Go (issue #854) or OpenCode Zen (issue #965) serves each
-// model on, from its model list, waiting as gatewayServedLimits does.
+// gatewayServedWire gives the gateway the wire OpenCode Go (issue #854) serves each model on, from its model list,
+// waiting as gatewayServedLimits does.
 func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstream string) (string, bool) {
 	return func(ctx context.Context, kind, upstream string) (string, bool) {
-		if kind != profilestore.ProviderOpenCodeGo && kind != profilestore.ProviderOpenCodeZen {
+		if kind != profilestore.ProviderOpenCodeGo {
 			return "", false
 		}
 

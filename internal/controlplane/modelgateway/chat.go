@@ -100,7 +100,6 @@ var chatAdapters = map[string]chatAdapter{
 	"antigravity_subscription": antigravitySubscription{},
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
-	openCodeZenKind:            openCode{openCodeZenProvider},
 	openCodeFreeKind:           openCodeFree{},
 }
 

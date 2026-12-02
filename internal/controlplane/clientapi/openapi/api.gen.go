@@ -1020,7 +1020,6 @@ const (
 	GatewayModelSourceCodex       GatewayModelSource = "codex"
 	GatewayModelSourceModelsDev   GatewayModelSource = "models_dev"
 	GatewayModelSourceOpencodeGo  GatewayModelSource = "opencode_go"
-	GatewayModelSourceOpencodeZen GatewayModelSource = "opencode_zen"
 	GatewayModelSourceSet         GatewayModelSource = "set"
 	GatewayModelSourceUnknown     GatewayModelSource = "unknown"
 )
@@ -1035,8 +1034,6 @@ func (e GatewayModelSource) Valid() bool {
 	case GatewayModelSourceModelsDev:
 		return true
 	case GatewayModelSourceOpencodeGo:
-		return true
-	case GatewayModelSourceOpencodeZen:
 		return true
 	case GatewayModelSourceSet:
 		return true
@@ -1700,10 +1697,9 @@ func (e NewTodoState) Valid() bool {
 
 // Defines values for NewTokenAccountRuntime.
 const (
-	NewTokenAccountRuntimeClaude      NewTokenAccountRuntime = "claude"
-	NewTokenAccountRuntimeOpencodeGo  NewTokenAccountRuntime = "opencode_go"
-	NewTokenAccountRuntimeOpencodeZen NewTokenAccountRuntime = "opencode_zen"
-	NewTokenAccountRuntimeOpenrouter  NewTokenAccountRuntime = "openrouter"
+	NewTokenAccountRuntimeClaude     NewTokenAccountRuntime = "claude"
+	NewTokenAccountRuntimeOpencodeGo NewTokenAccountRuntime = "opencode_go"
+	NewTokenAccountRuntimeOpenrouter NewTokenAccountRuntime = "openrouter"
 )
 
 // Valid indicates whether the value is a known member of the NewTokenAccountRuntime enum.
@@ -1712,8 +1708,6 @@ func (e NewTokenAccountRuntime) Valid() bool {
 	case NewTokenAccountRuntimeClaude:
 		return true
 	case NewTokenAccountRuntimeOpencodeGo:
-		return true
-	case NewTokenAccountRuntimeOpencodeZen:
 		return true
 	case NewTokenAccountRuntimeOpenrouter:
 		return true
@@ -1906,7 +1900,6 @@ const (
 	ProviderKindOpenaiCompatible        ProviderKind = "openai_compatible"
 	ProviderKindOpencodeFree            ProviderKind = "opencode_free"
 	ProviderKindOpencodeGo              ProviderKind = "opencode_go"
-	ProviderKindOpencodeZen             ProviderKind = "opencode_zen"
 	ProviderKindOpenrouter              ProviderKind = "openrouter"
 )
 
@@ -1928,8 +1921,6 @@ func (e ProviderKind) Valid() bool {
 	case ProviderKindOpencodeFree:
 		return true
 	case ProviderKindOpencodeGo:
-		return true
-	case ProviderKindOpencodeZen:
 		return true
 	case ProviderKindOpenrouter:
 		return true
@@ -5043,7 +5034,7 @@ type GatewayModelEffort string
 type GatewayModelEfforts struct {
 	ModelsDev *[]GatewayModelEffort `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, opencode_zen the one OpenCode's Console list gives a Zen model.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model.
 	Source GatewayModelSource    `json:"source"`
 	Value  *[]GatewayModelEffort `json:"value,omitempty"`
 }
@@ -5052,7 +5043,7 @@ type GatewayModelEfforts struct {
 type GatewayModelInput struct {
 	ModelsDev *[]GatewayModelInputKind `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, opencode_zen the one OpenCode's Console list gives a Zen model.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model.
 	Source GatewayModelSource       `json:"source"`
 	Value  *[]GatewayModelInputKind `json:"value,omitempty"`
 }
@@ -5077,7 +5068,7 @@ type GatewayModelPrice struct {
 type GatewayModelReasoning struct {
 	ModelsDev *bool `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, opencode_zen the one OpenCode's Console list gives a Zen model.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model.
 	Source GatewayModelSource `json:"source"`
 	Value  *bool              `json:"value,omitempty"`
 }
@@ -5091,7 +5082,7 @@ type GatewayModelSettings struct {
 	Reasoning     *bool                    `json:"reasoning,omitempty"`
 }
 
-// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, opencode_zen the one OpenCode's Console list gives a Zen model.
+// GatewayModelSource Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model.
 type GatewayModelSource string
 
 // GatewayModelTarget defines model for GatewayModelTarget.
@@ -5105,7 +5096,7 @@ type GatewayModelTokens struct {
 	// ModelsDev What models.dev gives, when it gives one.
 	ModelsDev *int64 `json:"models_dev,omitempty"`
 
-	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model, opencode_zen the one OpenCode's Console list gives a Zen model.
+	// Source Where a value comes from; codex is the window Codex itself gives a Codex subscription's model, antigravity the window or largest output CLIProxyAPI's registry gives an Antigravity subscription's model, opencode_go the one OpenCode Go's model list gives a Go model.
 	Source GatewayModelSource `json:"source"`
 
 	// Value The number of tokens used; absent when unknown.
@@ -5342,7 +5333,7 @@ type GatewayUsageGroup struct {
 	// Name The model's or the key's name, or the account's label; empty for an account since removed.
 	Name string `json:"name"`
 
-	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen, openrouter).
+	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, openrouter).
 	Runtime *string `json:"runtime,omitempty"`
 }
 
@@ -6947,14 +6938,14 @@ type NewTokenAccount struct {
 	// Label The account's name for the owner; a token names no e-mail.
 	Label string `json:"label"`
 
-	// Runtime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
+	// Runtime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
 	Runtime NewTokenAccountRuntime `json:"runtime"`
 
 	// Token The token `claude setup-token` prints, the OpenCode Console key or the OpenRouter API key, one line.
 	Token *string `json:"token,omitempty"`
 }
 
-// NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
+// NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
 type NewTokenAccountRuntime string
 
 // Node defines model for Node.

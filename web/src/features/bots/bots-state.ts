@@ -229,8 +229,7 @@ export function gatewayModels(models: Model[]) {
     (model) =>
       model.kind === "model_gateway" ||
       model.kind.endsWith("_subscription") ||
-      model.kind === "opencode_go" ||
-      model.kind === "opencode_zen",
+      model.kind === "opencode_go",
   )
 }
 

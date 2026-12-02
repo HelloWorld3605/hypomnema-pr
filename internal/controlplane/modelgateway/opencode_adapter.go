@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/claude"
@@ -23,13 +22,8 @@ import (
 
 // OpenCode Go (issue #854): OpenCode's subscription for open models, a
 // built-in provider served as opencode-go/<model> under the Go keys the owner
-// pastes, each an account of runtime opencode_go. OpenCode Zen (issue #965):
-// OpenCode's models paid from the workspace's balance, served the same way as
-// opencode-zen/<model> under the Zen keys, each an account of runtime
-// opencode_zen, from OpenCode's inference root rather than Go's (opencode
-// console/api/inference.mdx "Endpoints"). What it does is learned from the
-// references (docs/research/2026-11-18-opencode-go-provider.md,
-// docs/research/2026-11-20-opencode-zen-provider.md):
+// pastes, each an account of runtime opencode_go. What it does is learned
+// from the references (docs/research/2026-11-18-opencode-go-provider.md):
 //
 //   - each model is called on its own wire, not translated: OpenAI's chat at
 //     /openai/v1/chat/completions, OpenAI's Responses at /openai/v1/responses,
@@ -47,11 +41,7 @@ import (
 //     (omniroute open-sse/config/providerErrorRules.ts
 //     opencode-monthly-quota-resets-in; opencode packages/ai/src/provider-error.ts
 //     QUOTA_CODES, not retried);
-//   - on Zen, a 402 or one of OpenCode's quota codes is a used-up balance or
-//     budget: the key rests for an hour (quotaCooldown) and the next key is
-//     tried (opencode provider-error.ts QUOTA_CODES and its 402; omniroute
-//     providerErrorRules.ts catchAllReason, 402 is quota_exhausted);
-//   - a 401 marks the key refused, on either provider.
+//   - a 401 marks the key refused.
 
 const (
 	// openCodeGoKind is the provider kind (profilestore.ProviderOpenCodeGo).
@@ -61,14 +51,6 @@ const (
 	// openCodeGoBaseURL is Go's inference root (opencode go.mdx; litellm
 	// llms/opencode/common_utils.py).
 	openCodeGoBaseURL = "https://opencode.ai/inference/go"
-	// openCodeZenKind is the provider kind (profilestore.ProviderOpenCodeZen).
-	openCodeZenKind = "opencode_zen"
-	// openCodeZenRuntime is the runtime of a Zen key's account.
-	openCodeZenRuntime = "opencode_zen"
-	// openCodeZenBaseURL is OpenCode's inference root, where Zen's models are
-	// served (opencode console/api/inference.mdx), beside Go's /inference/go
-	// rather than the references' older /zen/v1.
-	openCodeZenBaseURL = "https://opencode.ai/inference"
 	// openCodeGoAnthropicVersion is the Messages API version sent on Go's
 	// Anthropic path, as Anthropic's SDK sends it.
 	openCodeGoAnthropicVersion = "2023-06-01"
@@ -89,36 +71,18 @@ type openCodeProvider struct {
 	kind, runtime string
 	// name is what the provider is called in what the gateway says.
 	name string
-	// zen says the provider is Zen: its own inference root and its refusals.
-	zen bool
 }
 
-var (
-	openCodeGoProvider  = openCodeProvider{kind: openCodeGoKind, runtime: openCodeGoRuntime, name: "OpenCode Go"}
-	openCodeZenProvider = openCodeProvider{
-		kind: openCodeZenKind, runtime: openCodeZenRuntime, name: "OpenCode Zen", zen: true,
-	}
-)
+var openCodeGoProvider = openCodeProvider{kind: openCodeGoKind, runtime: openCodeGoRuntime, name: "OpenCode Go"}
 
 // openCodeOf is the OpenCode provider of a kind, or ok false for another kind.
 func openCodeOf(kind string) (openCodeProvider, bool) {
 	switch kind {
 	case openCodeGoKind:
 		return openCodeGoProvider, true
-	case openCodeZenKind:
-		return openCodeZenProvider, true
 	default:
 		return openCodeProvider{}, false
 	}
-}
-
-// openCodeURL is the provider's inference root.
-func (s *Server) openCodeURL(p openCodeProvider) string {
-	if p.zen {
-		return s.zenURL
-	}
-
-	return s.goURL
 }
 
 // openCodeUserAgent is how the gateway names itself to OpenCode, which asks a
@@ -141,7 +105,7 @@ func (s *Service) openCodeWire(ctx context.Context, kind, model string) string {
 
 // openCodeGoSession is the x-opencode-session of a conversation: a hash of the
 // gateway's own session, so it is stable for the conversation and names
-// nothing of the client to OpenCode. Go and Zen are sent the same one.
+// nothing of the client to OpenCode.
 func openCodeGoSession(session string) string {
 	sum := sha256.Sum256([]byte("hypomnema:opencode-go:" + session))
 
@@ -164,7 +128,7 @@ func chatSession(call chatCall) string {
 	return "key:" + call.keyID
 }
 
-// openCode serves chat from OpenCode Go or OpenCode Zen.
+// openCode serves chat from OpenCode Go.
 type openCode struct{ p openCodeProvider }
 
 func (openCode) declared() bool { return false }
@@ -293,8 +257,7 @@ func (s *Server) openCodeChatAsResponses(
 		})
 }
 
-// goPaths are where each wire is called under Go's or Zen's inference root
-// (go.mdx; inference.mdx "Endpoints").
+// goPaths are where each wire is called under Go's inference root (go.mdx).
 var goPaths = map[string]string{
 	goWireChat:      "/openai/v1/chat/completions",
 	goWireResponses: "/openai/v1/responses",
@@ -305,11 +268,8 @@ var goPaths = map[string]string{
 // in turn: a key it refuses rests and the next is tried (underAccounts).
 // answer, when given, turns a 200 into the answer and calls opened, which
 // forgets the key's failures in a row, as translated does; without it the 200
-// is the answer (whenOpened). A Zen key goes only to a model its own workspace's Console list
-// names, as Codex and Antigravity accounts do (issue #814): the list is the
-// workspace's (opencode console/api/models.mdx "Every provider and model the
-// caller can use"), and two keys may be of two workspaces. Go's list is the
-// same for every key.
+// is the answer (whenOpened). Go's list is the same for every key, so any key
+// serves any of its models.
 func (s *Server) underOpenCode(
 	ctx context.Context, p openCodeProvider, model, session, wire string, body []byte, accept string,
 	answer func(token AccountToken, resp *http.Response, opened func()) (*http.Response, error),
@@ -347,18 +307,13 @@ func (s *Server) underOpenCode(
 
 		return answer(token, resp, opened)
 	}
-	accountsFor := forModel{}
-	if p.zen {
-		accountsFor = listedModel(model)
-	}
-
-	return s.underModelAccounts(ctx, p.runtime, accountsFor, session, nil, modelReset, attempt)
+	return s.underModelAccounts(ctx, p.runtime, forModel{}, session, nil, modelReset, attempt)
 }
 
 // openCodeFree says OpenCode Go gives a model free: its list prices it 0 in and out (issue #1424; Service.free). A
-// model of no price is not free, and Zen serves no free model (issue #965).
+// model of no price is not free.
 func (s *Service) openCodeFree(ctx context.Context, p openCodeProvider, model string) bool {
-	return !p.zen && s.free != nil && s.free(ctx, p.kind, model)
+	return s.free != nil && s.free(ctx, p.kind, model)
 }
 
 // openCodeModelResting is the answer of a key whose free model rests (openCodeCool): a 429 Go is not asked for, so
@@ -386,7 +341,7 @@ func (s *Server) modelReset(model string) func(string) Rest {
 func (s *Server) openCodePost(
 	ctx context.Context, p openCodeProvider, token AccountToken, session, wire string, body []byte, accept string,
 ) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.openCodeURL(p)+goPaths[wire],
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.goURL+goPaths[wire],
 		bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("building the request to %s: %w", p.name, err)
@@ -432,13 +387,6 @@ func (s *Server) openCodeRefused(
 		Body: io.NopCloser(bytes.NewReader(body)),
 	}
 
-	// A used-up Zen balance or budget that OpenCode answers on a status the next key is not tried on (a 400
-	// insufficient_quota) is answered as the 402 opencode reads it as (provider-error.ts classifyProviderFailure:
-	// a 402 and a quota code are one QuotaExceededError), so the next key is tried (movesOn) as on a 402.
-	if p.zen && !movesOn(resp.StatusCode) && zenQuotaUsedUp(resp.StatusCode, body) {
-		out.StatusCode = http.StatusPaymentRequired
-	}
-
 	if out.Header.Get("Content-Type") == "" {
 		out.Header.Set("Content-Type", "application/json")
 	}
@@ -453,9 +401,8 @@ func (s *Server) openCodeRefused(
 // openCodeCool rests a key after a refusal and says until when, when it
 // knows: a used-up Go allowance, a 5-hour, weekly or monthly one, until the
 // reset Go names (providerReset), uncapped as omniroute keeps its cooldown,
-// else an hour (quotaCooldown); a used-up Zen balance or budget an hour,
-// whatever Retry-After says (zenQuotaUsedUp); anything else as every
-// built-in provider's account rests (cool). The key keeps why
+// else an hour (quotaCooldown); anything else as every built-in provider's
+// account rests (cool). The key keeps why
 // (classifyFailure) beside OpenCode's own words (issue #1305).
 //
 // Go's allowance is its paid models' alone (issue #1424; opencode
@@ -473,22 +420,6 @@ func (s *Server) openCodeCool(
 	now := s.svc.clock.Now()
 	code := classifyFailure(status, providerCodes(body), string(body))
 	message := providerMessage(body)
-
-	if p.zen {
-		if zenQuotaUsedUp(status, body) {
-			// An hour whatever Retry-After says: a used-up balance or budget comes back only when the owner adds
-			// credit or raises the budget, not after a throttle's wait (opencode provider-error.ts: a quota is
-			// not retried; 9router-go QuotaExhaustedCooldownMs).
-			until := now.Add(quotaCooldown)
-			s.park(ctx, p.runtime, token, until, code, message)
-
-			return until
-		}
-
-		s.cool(ctx, p.runtime, token, status, false, reset, code, message)
-
-		return reset
-	}
 
 	// Any of Go's windows used up, 5-hour, weekly or monthly: its typed GoUsageLimitError, or a 429 whose words say a
 	// usage limit (opencode provider-error.ts:152 QUOTA_TEXT; issue #1305).
@@ -539,28 +470,9 @@ func (s *Server) restFreeModel(
 	return until
 }
 
-// zenCodeLabel is the `[code]` OpenCode keeps at the start of a message whose
+// openCodeLabel is the `[code]` OpenCode keeps at the start of a message whose
 // upstream code it rewrote (provider-error.ts GATEWAY_CODE_LABEL).
-var zenCodeLabel = regexp.MustCompile(`^[^:\n]+: \[([A-Za-z0-9_.-]+)\]`)
-
-// zenQuotaUsedUp reads whether a Zen refusal says the key's balance or budget
-// is used up: a 402, or a code of a spent balance or budget where opencode
-// reads one (billingCodes: provider-error.ts QUOTA_CODES less Go's and the
-// free tier's, which a Zen key's paid models do not answer;
-// utils/provider-codes.ts).
-func zenQuotaUsedUp(status int, body []byte) bool {
-	if status == http.StatusPaymentRequired {
-		return true
-	}
-
-	for _, code := range providerCodes(body) {
-		if billingCodes[strings.ToLower(code)] {
-			return true
-		}
-	}
-
-	return false
-}
+var openCodeLabel = regexp.MustCompile(`^[^:\n]+: \[([A-Za-z0-9_.-]+)\]`)
 
 // withModel is a JSON body with the model's name replaced, everything else as
 // the client sent it.

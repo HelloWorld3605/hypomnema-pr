@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Issue #1707: OpenCode Zen removed from the Models page</title>
+<style>body{font:14px system-ui;margin:16px}figure{display:inline-block;margin:8px;vertical-align:top}img{max-width:480px;border:1px solid #ccc}figcaption{font-size:12px}</style>
+<h1>Issue #1707: the Models page without OpenCode Zen</h1>
+<p>Taken with a scratch Playwright test in web/tests/models.spec.ts against its fake client API, on the build of main (before: the providers list holds the opencode-zen provider its migration seeded) and of this branch (after: the list the server gives once the migration has removed it); desktop (Desktop Chrome) and phone (Pixel 7), light and dark. OpenCode Go and the other subscriptions are unchanged.</p>
+<h2>light</h2>
+<figure><img src="before-models-subscriptions-light-desktop.png" loading="lazy" alt="before-models-subscriptions-light-desktop.png"><figcaption>before-models-subscriptions-light-desktop.png</figcaption></figure>
+<figure><img src="after-models-subscriptions-light-desktop.png" loading="lazy" alt="after-models-subscriptions-light-desktop.png"><figcaption>after-models-subscriptions-light-desktop.png</figcaption></figure>
+<figure><img src="before-models-subscriptions-light-phone.png" loading="lazy" alt="before-models-subscriptions-light-phone.png"><figcaption>before-models-subscriptions-light-phone.png</figcaption></figure>
+<figure><img src="after-models-subscriptions-light-phone.png" loading="lazy" alt="after-models-subscriptions-light-phone.png"><figcaption>after-models-subscriptions-light-phone.png</figcaption></figure>
+<h2>dark</h2>
+<figure><img src="before-models-subscriptions-dark-desktop.png" loading="lazy" alt="before-models-subscriptions-dark-desktop.png"><figcaption>before-models-subscriptions-dark-desktop.png</figcaption></figure>
+<figure><img src="after-models-subscriptions-dark-desktop.png" loading="lazy" alt="after-models-subscriptions-dark-desktop.png"><figcaption>after-models-subscriptions-dark-desktop.png</figcaption></figure>
+<figure><img src="before-models-subscriptions-dark-phone.png" loading="lazy" alt="before-models-subscriptions-dark-phone.png"><figcaption>before-models-subscriptions-dark-phone.png</figcaption></figure>
+<figure><img src="after-models-subscriptions-dark-phone.png" loading="lazy" alt="after-models-subscriptions-dark-phone.png"><figcaption>after-models-subscriptions-dark-phone.png</figcaption></figure>

@@ -154,7 +154,7 @@ const (
 )
 
 // responsesWayOf says how /v1/responses reaches a target of this kind and model: a Codex subscription, or an
-// OpenCode Go (issue #854) or Zen (issue #965) model served on Responses, is passed the request; an OpenCode model
+// OpenCode Go (issue #854) model served on Responses, is passed the request; an OpenCode model
 // served on chat, or an OpenAI-compatible provider, is asked in chat's format (issue #1144, as CLIProxyAPI and
 // LiteLLM serve Responses from a chat model). A Claude or Antigravity subscription, and an OpenCode model on
 // Messages, are not reached.

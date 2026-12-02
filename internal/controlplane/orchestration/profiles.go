@@ -127,7 +127,6 @@ var subscriptionAccounts = map[string]string{
 	profilestore.ProviderCodexSubscription:       "codex",
 	profilestore.ProviderAntigravitySubscription: "antigravity",
 	profilestore.ProviderOpenCodeGo:              OpenCodeGoRuntime,
-	profilestore.ProviderOpenCodeZen:             OpenCodeZenRuntime,
 }
 
 // PiModel is a chat's model as pi names it: the gateway's name under PiProvider when the gateway serves it, as it

@@ -1,6 +1,7 @@
 package subscription_test
 
 import (
+	"log/slog"
 	"net/http"
 	"sync"
 	"testing"
@@ -250,8 +251,11 @@ func TestTheOwnersActionNeedsAFreshReadingAndTheSameCooldown(t *testing.T) {
 	})
 
 	t.Run("a vendor that does not say its limits", func(t *testing.T) {
-		subs, add := newZenWorld(t)
-		a := add("zen", "sk-zen-1")
+		// Every vendor the control plane runs reads its limits since OpenCode Zen went (issue #1707): a control plane
+		// given no vendor for an account's runtime stands in for one that does not.
+		w := newGoWorld(t)
+		a := w.addKey("go", "sk-go-1")
+		subs := subscription.New(w.orch, w.vault, w.clock, slog.New(slog.DiscardHandler))
 
 		_, err := subs.EndUsageLimit(t.Context(), a.ID)
 		require.ErrorIs(t, err, subscription.ErrNoLimits)

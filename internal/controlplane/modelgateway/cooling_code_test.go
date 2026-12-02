@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
 // Why an account rests, in one closed set for every adapter (issue #1305).
@@ -77,19 +76,6 @@ var adapterCases = []adapterCase{
 
 			return newGoGateway(t, newGoBackend(t, handle), subs), fmt.Sprintf(askGo, "glm-5.3"),
 				func() modelgateway.CoolingCode { return subs.codeOf("acc_1") }
-		},
-		body: openAIBody,
-	},
-	{
-		name: "opencode zen",
-		serve: func(t *testing.T, handle http.HandlerFunc) (chatGateway, string, func() modelgateway.CoolingCode) {
-			t.Helper()
-
-			subs := newByRuntime("acc_1")
-
-			return newZenGateway(t, newGoBackend(t, handle), newGoBackend(t, chatHi), subs),
-				fmt.Sprintf(askZen, "glm-5.3"),
-				func() modelgateway.CoolingCode { return subs.of(orchestration.OpenCodeZenRuntime).codeOf("acc_1") }
 		},
 		body: openAIBody,
 	},
