@@ -188,7 +188,8 @@ function ModelRowItem({
 }) {
   const model = row.gateway
   const a = model?.attributes
-  const words = modelName(row.table ? row.name : row.upstream)
+  // A model's full name is the one its vendor lists it by (Qoder's, issue #1750), else its id as people read it.
+  const words = model?.display_name ?? modelName(row.table ? row.name : row.upstream)
 
   return (
     <div className={row.hidden ? "opacity-60" : undefined} data-hidden={row.hidden || undefined}>

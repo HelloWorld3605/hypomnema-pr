@@ -387,6 +387,10 @@ func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.Gatew
 		},
 	}
 
+	if r.VendorName != "" {
+		out.DisplayName = &r.VendorName
+	}
+
 	if p := r.Price; p != nil {
 		out.Attributes.Price = &openapi.GatewayModelPrice{
 			Input: dollars(p.Input), Output: dollars(p.Output), CacheRead: dollarsOrNil(p.CacheRead),

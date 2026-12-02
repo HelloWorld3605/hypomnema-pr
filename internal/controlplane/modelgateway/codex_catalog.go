@@ -378,7 +378,7 @@ func codexCatalogEntry(name string, order int, upstream, kind string, r Resolved
 	}
 
 	entry.set("slug", name)
-	entry.set("display_name", DisplayName(name))
+	entry.set("display_name", r.displayName(name))
 	entry.set("visibility", "list")
 	entry.set("supported_in_api", true)
 	entry.set("priority", order)
@@ -488,14 +488,14 @@ func (s *Server) codexModels(w http.ResponseWriter, r *http.Request) {
 // listed is a model as GET /v1/models lists it (modelItem): its first target says its wire and Codex's
 // description of it, and Resolve its window and levels.
 func (s *Service) listed(ctx context.Context, m Model) (modelItem, error) {
-	item := modelItem{
-		ID: m.Name, Object: "model", Created: m.CreatedAt.Unix(), OwnedBy: "hypomnema", Name: DisplayName(m.Name),
-		DisplayName: DisplayName(m.Name), SupportedEndpointTypes: []string{"openai"},
-	}
-
 	r, err := s.Resolve(ctx, m)
 	if err != nil {
 		return modelItem{}, err
+	}
+
+	item := modelItem{
+		ID: m.Name, Object: "model", Created: m.CreatedAt.Unix(), OwnedBy: "hypomnema", Name: r.displayName(m.Name),
+		DisplayName: r.displayName(m.Name), SupportedEndpointTypes: []string{"openai"},
 	}
 
 	item.ContextLength, item.Reasoning = r.ContextWindow.Value, r.Reasoning.Value

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import type { GatewayKey } from "@/api/generated/types.gen"
+import type { GatewayKey, GatewayModel, Provider } from "@/api/generated/types.gen"
 
 import {
   connectSnippet,
+  pickGroups,
   routingBadges,
   routingBody,
   routingOf,
@@ -95,4 +96,52 @@ it("gives a tool the base URL and the key", () => {
   expect(snippet).toContain(
     "ANTHROPIC_BASE_URL=https://hyp.example\nANTHROPIC_AUTH_TOKEN=hyp_gateway_v1_x",
   )
+})
+
+// Scenario (issue #1750): the key's picker names a Qoder model by the full name Qoder's list gives it, and keeps its
+// id; a model of no full name is named as people read its id.
+describe("the key's model picker", () => {
+  const served = (name: string, provider: string, display_name?: string): GatewayModel => ({
+    name,
+    display_name,
+    targets: [{ provider, upstream_model: name.slice(provider.length + 1) }],
+    hidden: false,
+    updated_at: new Date().toISOString(),
+    attributes: {
+      context_window: { source: "unknown" },
+      max_output: { source: "unknown" },
+      input: { source: "unknown" },
+      reasoning: { source: "unknown" },
+      efforts: { source: "unknown" },
+    },
+  })
+  const providers = [
+    { name: "qoder", kind: "qoder" },
+    { name: "codex-subscription", kind: "codex_subscription" },
+  ] as Provider[]
+
+  it("names a Qoder model by its full name", () => {
+    const groups = pickGroups(
+      [
+        served("qoder/cmodel", "qoder", "Cantus"),
+        served("qoder/qmodel_38max", "qoder", "Qwen3.8-Max"),
+        served("codex-subscription/gpt-6.1-sol", "codex-subscription"),
+      ],
+      providers,
+    )
+
+    expect(groups.map((g) => [g.title, g.models.map((m) => [m.name, m.id])])).toEqual([
+      [
+        "Qoder",
+        [
+          ["Cantus", "qoder/cmodel"],
+          ["Qwen3.8-Max", "qoder/qmodel_38max"],
+        ],
+      ],
+      [
+        "Codex subscription",
+        [["codex-subscription/GPT-6.1-Sol", "codex-subscription/gpt-6.1-sol"]],
+      ],
+    ])
+  })
 })

@@ -1755,3 +1755,101 @@ for (const theme of ["light", "dark"] as const) {
     expect(calls).toContain("POST /accounts")
   })
 }
+
+// Scenario (issue #1750): OpenRouter and Qoder head their rows with their own marks, and each of their models has its
+// maker's mark: a Qoder key its maker's (qmodel Qwen, kmodel Kimi, dfmodel DeepSeek, gmodel GLM, mmodel MiniMax) or
+// Qoder's own (Sonus, Cantus, the tiers), and the full name Qoder's list gives it, its key below.
+for (const theme of ["light", "dark"] as const) {
+  test(`OpenRouter and Qoder show their marks and Qoder its models' full names in ${theme}`, async ({
+    page,
+  }) => {
+    const accounts: Account[] = [
+      { id: "acc_qoder", runtime: "qoder", label: "pro", status: "active", position: 1 },
+      { id: "acc_router", runtime: "openrouter", label: "main", status: "active", position: 1 },
+    ]
+    await fakeServer(page, accounts)
+    await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
+    const full: Record<string, string> = {
+      cmodel: "Cantus",
+      smodel: "Sonus",
+      qmodel_38max: "Qwen3.8-Max",
+      kmodel: "Kimi-K2.7",
+      dfmodel: "DeepSeek-V4-Flash",
+      gmodel: "GLM-5.1",
+      mmodel: "MiniMax-M3",
+    }
+    const qoderModels = [...Object.keys(full), "auto"]
+    const routerModels = [
+      "openrouter/auto",
+      "anthropic/claude-sonnet-5-5",
+      "nvidia/nemotron-3-super",
+    ]
+    const served = (provider: string, upstream: string, display_name?: string) => ({
+      name: `${provider}/${upstream}`,
+      display_name,
+      targets: [{ provider, upstream_model: upstream }],
+      hidden: false,
+      updated_at: iso(now),
+      attributes: {
+        context_window: { value: 200000, source: "models_dev" },
+        max_output: { source: "unknown" },
+        input: { source: "unknown" },
+        reasoning: { source: "unknown" },
+        efforts: { source: "unknown" },
+      },
+    })
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            provider("qoder", "qoder", qoderModels),
+            provider("openrouter", "openrouter", routerModels),
+            ...providers.filter((p) => p.name !== "openrouter"),
+          ],
+        },
+      }),
+    )
+    await page.route("**/api/v1/gateway/models", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            ...qoderModels.map((m) => served("qoder", m, full[m])),
+            ...routerModels.map((m) => served("openrouter", m)),
+          ],
+        },
+      }),
+    )
+    await page.goto("/settings/models")
+
+    const qoder = await card(page, "Qoder")
+    await openModels(qoder)
+    await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await qoder.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-qoder-${theme}`)
+
+    const router = await card(page, "OpenRouter")
+    await openModels(router)
+    await expect(router.getByLabel("Model openrouter/openrouter/auto")).toBeVisible()
+    await router.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-openrouter-${theme}`)
+
+    for (const [key, name] of Object.entries(full)) {
+      const model = qoder.getByLabel(`Model qoder/${key}`)
+      await expect(model.locator('[data-slot="item-title"]')).toHaveText(name)
+      await expect(model).toContainText(`qoder/${key}`)
+      await expect(model.locator("svg:not(.lucide)").first()).toBeVisible()
+    }
+    await expect(qoder.getByLabel("Model qoder/auto").locator("svg:not(.lucide)")).toBeVisible()
+    for (const head of [qoder, router]) {
+      await expect(
+        head.locator('[data-slot="collapsible-trigger"] > svg:not(.lucide)').first(),
+      ).toBeVisible()
+    }
+    for (const name of routerModels) {
+      await expect(
+        router.getByLabel(`Model openrouter/${name}`).locator("svg:not(.lucide)"),
+      ).toBeVisible()
+    }
+    expect(await fits(page)).toBe(true)
+  })
+}

@@ -8,6 +8,7 @@ import type {
   Model,
   ToolPreset,
 } from "@/api/generated/types.gen"
+import { modelTitle } from "@/features/agents/model-choices"
 import { modelKey, splitModel } from "@/features/agents/profiles-state"
 import { toolEntries } from "@/features/tools/tools-state"
 
@@ -57,9 +58,9 @@ export const defaultBotModel = "claude-opus-5-5"
 // defaultModelLabel says which model a Bot with none runs on.
 export const defaultModelLabel = `Default (${modelName(defaultBotModel)})`
 
-// modelLine is a Bot's model as a card says it: the name, or the default.
-export function modelLine(bot: Pick<Bot, "model">) {
-  return bot.model ? modelName(bot.model) : defaultModelLabel
+// modelLine is a Bot's model as a card says it: its full name among the models (issue #1750), or the default.
+export function modelLine(bot: Pick<Bot, "model" | "provider">, models: Model[] = []) {
+  return bot.model ? modelTitle(models, bot.provider ?? "", bot.model) : defaultModelLabel
 }
 
 // memoryEntries is a Bot's memory as a list: one entry a line.

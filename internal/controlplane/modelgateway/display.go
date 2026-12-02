@@ -48,6 +48,16 @@ func DisplayName(id string) string {
 	return prefix + strings.Join(words, " ")
 }
 
+// displayName is the full name a model of the name is listed by: its vendor's (VendorName, issue #1750), else
+// DisplayName of its name.
+func (r Resolved) displayName(name string) string {
+	if r.VendorName != "" {
+		return r.VendorName
+	}
+
+	return DisplayName(name)
+}
+
 func capitalize(s string) string {
 	if s == "" {
 		return s

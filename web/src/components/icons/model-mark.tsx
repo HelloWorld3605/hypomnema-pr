@@ -1,13 +1,20 @@
 import { Box, Waypoints } from "lucide-react"
+import { createElement, type ComponentType } from "react"
 
 import {
   AntigravityIcon,
   DeepSeekIcon,
   GeminiIcon,
+  HunyuanIcon,
   KimiIcon,
   LongCatIcon,
   MiniMaxIcon,
+  NvidiaIcon,
+  OpenRouterIcon,
+  PerplexityIcon,
+  QoderIcon,
   QwenIcon,
+  TypeSafeIcon,
   XAIIcon,
   XiaomiMiMoIcon,
   ZhipuIcon,
@@ -22,35 +29,70 @@ import { cn } from "@/lib/utils"
 // Elements fetches its logos from models.dev; the control plane serves images from itself only, so these are the
 // SVG components the project already keeps.
 
+type Mark = ComponentType<{ className?: string }>
+
+// makers are the marks of models' makers, each with the patterns of the names it makes, tried in order: the first
+// that matches wins. It is lobe-icons' table (MIT, https://github.com/lobehub/lobe-icons,
+// src/features/modelConfig.ts at 5034719, matched as ModelIcon does, a case-blind RegExp of each keyword), with its
+// keywords for Nvidia, Hunyuan, Perplexity, TypeSafe and OpenRouter. Qoder serves its models under opaque keys
+// (issue #1750; 9router-go internal/providers/qoder_aliases.go): qmodel* are Qwen, kmodel* Kimi, dmodel and dfmodel
+// DeepSeek, gmodel, gfmodel and gm51model GLM, mmodel MiniMax; Sonus (smodel), Cantus (cmodel) and its tiers are
+// Qoder's own. OpenCode Free's big-pickle, iceman, flint and seaglass name no maker, in its list or lobe-icons': they
+// are OpenCode's.
+const makers: [Mark, RegExp][] = [
+  [ClaudeMark, /claude/i],
+  [GeminiIcon, /gemini/i],
+  [CodexMark, /gpt/i],
+  [DeepSeekIcon, /deepseek|(^|\/)df?model/i],
+  [ZhipuIcon, /glm|(^|\/)g[a-z0-9]*model/i],
+  [KimiIcon, /kimi|(^|\/)kmodel/i],
+  [MiniMaxIcon, /minimax|(^|\/)mmodel/i],
+  [QwenIcon, /qwen|(^|\/)q[a-z0-9]*model/i],
+  [XiaomiMiMoIcon, /mimo/i],
+  [LongCatIcon, /longcat/i],
+  [XAIIcon, /grok/i],
+  [NvidiaIcon, /nemotron/i],
+  [HunyuanIcon, /hunyuan|(^|\/)hy[34]/i],
+  [PerplexityIcon, /pplx|sonar/i],
+  [TypeSafeIcon, /(^|\/)jev($|-)|typesafe/i],
+  [QoderIcon, /(^|\/)[sc]model|^(qoder\/)?(auto|efficient|performance|ultimate|lite)$/i],
+  [OpenCodeMark, /(^|\/)(big-pickle|iceman|flint|seaglass)($|-)/i],
+  [OpenRouterIcon, /^openrouter(\/|$)/i],
+]
+
+// makerOf is the mark of a model's maker, or undefined for one none of makers names.
+function makerOf(name: string): Mark | undefined {
+  return makers.find(([, pattern]) => pattern.test(name))?.[0]
+}
+
 // ModelMark is the mark of a model's maker. The server gives a model's name, provider and kind but no maker, so
 // it is read from the name (inferred): AI Elements' example carries the maker in its data.
 export function ModelMark({ name, className }: { name: string; className?: string }) {
-  const model = name.toLowerCase()
-
-  if (model.includes("claude")) return <ClaudeMark className={className} />
-  if (model.includes("gemini")) return <GeminiIcon className={className} />
-  if (model.includes("gpt")) return <CodexMark className={className} />
-  if (model.includes("deepseek")) return <DeepSeekIcon className={className} />
-  if (model.includes("glm")) return <ZhipuIcon className={className} />
-  if (model.includes("kimi")) return <KimiIcon className={className} />
-  if (model.includes("minimax")) return <MiniMaxIcon className={className} />
-  if (model.includes("qwen")) return <QwenIcon className={className} />
-  if (model.includes("mimo")) return <XiaomiMiMoIcon className={className} />
-  if (model.includes("longcat")) return <LongCatIcon className={className} />
-  if (model.includes("grok")) return <XAIIcon className={className} />
+  // The mark is one of makers, never made during render; createElement renders it as the table picks it.
+  const maker = makerOf(name)
+  if (maker) return createElement(maker, { className })
 
   return <Box className={cn("text-muted-foreground", className)} aria-hidden />
 }
 
-// ProviderMark is the mark of what offers a model, by the provider's kind (api/openapi.yaml, Model.kind): a
-// subscription has its product's mark, a gateway or a compatible endpoint a plain one.
+// providerMarks are the marks of what offers a model, by the provider's kind (api/openapi.yaml, Model.kind): a
+// subscription has its product's mark, OpenRouter and Qoder theirs (issue #1750).
+const providerMarks: Record<string, Mark> = {
+  claude_subscription: ClaudeMark,
+  anthropic: ClaudeMark,
+  codex_subscription: CodexMark,
+  antigravity_subscription: AntigravityIcon,
+  opencode_go: OpenCodeMark,
+  opencode_free: OpenCodeMark,
+  openrouter: OpenRouterIcon,
+  qoder: QoderIcon,
+}
+
+// ProviderMark is the mark of what offers a model, by its provider's kind; a gateway or a compatible endpoint has a
+// plain one.
 export function ProviderMark({ kind, className }: { kind: string; className?: string }) {
-  if (kind === "claude_subscription" || kind === "anthropic") {
-    return <ClaudeMark className={className} />
-  }
-  if (kind === "codex_subscription") return <CodexMark className={className} />
-  if (kind === "antigravity_subscription") return <AntigravityIcon className={className} />
-  if (kind === "opencode_go") return <OpenCodeMark className={className} />
+  const mark = providerMarks[kind]
+  if (mark) return createElement(mark, { className })
 
   return <Waypoints className={cn("text-muted-foreground", className)} aria-hidden />
 }

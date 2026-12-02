@@ -69,11 +69,20 @@ func TestAQoderPATIsAnAccountWithItsModelsAndCredits(t *testing.T) {
 	}
 
 	assert.Equal(t, []string{"cmodel", "dfmodel", "qmodel_latest", "smodel"}, names)
-	assert.Equal(t, subscription.ServedModel{Name: "dfmodel", Remaining: -1, Window: 128000, Output: 32768}, models[1])
+	assert.Equal(t, subscription.ServedModel{
+		Name: "dfmodel", Remaining: -1, Window: 128000, Output: 32768, DisplayName: "DeepSeek-V4-Flash",
+	}, models[1])
 
 	listed, _, ok := waitServed(t, subs)
 	require.True(t, ok)
 	assert.Equal(t, names, listed)
+
+	// Each model's full name is the one the list gives it (issue #1750): Sonus and Cantus have theirs too.
+	for model, want := range map[string]string{"dfmodel": "DeepSeek-V4-Flash", "cmodel": "Cantus", "smodel": "Sonus"} {
+		got, ok := subs.ServedDisplayName(t.Context(), orchestration.QoderRuntime, model)
+		assert.True(t, ok, model)
+		assert.Equal(t, want, got, model)
+	}
 
 	subscription.NewVendorModels(subs, orch.Profiles(), slog.New(slog.DiscardHandler)).Update(t.Context())
 

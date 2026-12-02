@@ -239,6 +239,9 @@ type (
 	servedFree interface {
 		ServedFree(ctx context.Context, runtime, model string) bool
 	}
+	servedNames interface {
+		ServedDisplayName(ctx context.Context, runtime, model string) (name string, ok bool)
+	}
 )
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587) or an OpenCode Go key (issue #854)
@@ -270,6 +273,20 @@ func gatewayServedWire(subs servedWires) func(ctx context.Context, kind, upstrea
 		runtime, _ := subscription.ProviderRuntime(kind)
 
 		return subs.ServedWire(keyAccounts(listDeadline(ctx)), runtime, upstream)
+	}
+}
+
+// gatewayServedName gives the gateway the full name Qoder's list gives each model (its display_name, issue #1750),
+// waiting as gatewayServedLimits does.
+func gatewayServedName(subs servedNames) func(ctx context.Context, kind, upstream string) (string, bool) {
+	return func(ctx context.Context, kind, upstream string) (string, bool) {
+		if kind != profilestore.ProviderQoder {
+			return "", false
+		}
+
+		runtime, _ := subscription.ProviderRuntime(kind)
+
+		return subs.ServedDisplayName(keyAccounts(listDeadline(ctx)), runtime, upstream)
 	}
 }
 

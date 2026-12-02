@@ -3997,6 +3997,10 @@ export type GatewayModel = {
    */
   name: string;
   /**
+   * The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for qoder/cmodel, issue #1750), which GET /v1/models gives as its display_name; absent when the vendor gives none, and for a name made in the table.
+   */
+  display_name?: string;
+  /**
    * The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
    */
   hidden: boolean;
@@ -4919,6 +4923,10 @@ export type Model = {
   provider: string;
   name: string;
   kind: string;
+  /**
+   * The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for cmodel, issue #1750); absent when the vendor gives none.
+   */
+  display_name?: string;
   /**
    * The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
    */

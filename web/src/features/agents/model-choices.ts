@@ -33,11 +33,20 @@ export function choices(all: Model[], model: string, defaultLabel: string): Grou
         .map((m) => ({
           key: modelKey(m.provider, m.name),
           id: m.name,
-          name: modelName(m.name),
+          name: m.display_name ?? modelName(m.name),
           provider,
         })),
     })),
   ]
+}
+
+// modelTitle is what a model of a provider is called: the full name its vendor lists it by (Qoder's display_name,
+// issue #1750, as 9router-go's dashboard names a Qoder model), else its id as modelName reads it. A bare name, of no
+// provider, is looked up among every provider's.
+export function modelTitle(all: Model[], provider: string, name: string) {
+  const found = all.find((m) => m.name === name && (provider === "" || m.provider === provider))
+
+  return found?.display_name ?? modelName(name)
 }
 
 // matches keeps a row when every word typed is found in its name, its id or its provider, as t3code's search asks each
