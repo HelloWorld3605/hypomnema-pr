@@ -51,6 +51,9 @@ type Config struct {
 	// OpenRouterBaseURL is OpenRouter's API root, where decisions are asked (issue #1216); empty: openrouter.ai's.
 	// Tests name their own.
 	OpenRouterBaseURL string
+	// OpenCodeFreeDecisionURL is where OpenCode's free decision model is asked, under /systemone (issue #1216);
+	// empty: opencode.ai's /zen/v1. Tests name their own.
+	OpenCodeFreeDecisionURL string
 	// OpenCodeFreeRelayURL is where OpenCode Free's Bun relay listens (issue #1706); empty: its loopback address.
 	// Tests name their own.
 	OpenCodeFreeRelayURL string
@@ -82,6 +85,8 @@ type Server struct {
 	zenURL string
 	// openRouterURL is OpenRouter's API root, for its decision models (issue #1216).
 	openRouterURL string
+	// freeDecisionURL is where OpenCode's free decision model is asked (issue #1216).
+	freeDecisionURL string
 	// freeRelayURL is OpenCode Free's relay (issue #1706); freeRests, its models that rest.
 	freeRelayURL string
 	freeRests    *freeRests
@@ -140,6 +145,10 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		cfg.OpenRouterBaseURL = openRouterBaseURL
 	}
 
+	if cfg.OpenCodeFreeDecisionURL == "" {
+		cfg.OpenCodeFreeDecisionURL = openCodeFreeDecisionURL
+	}
+
 	if cfg.OpenCodeFreeRelayURL == "" {
 		cfg.OpenCodeFreeRelayURL = openCodeFreeRelayURL
 	}
@@ -158,6 +167,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		goURL:           strings.TrimRight(cfg.OpenCodeGoBaseURL, "/"),
 		zenURL:          strings.TrimRight(cfg.OpenCodeZenBaseURL, "/"),
 		openRouterURL:   strings.TrimRight(cfg.OpenRouterBaseURL, "/"),
+		freeDecisionURL: strings.TrimRight(cfg.OpenCodeFreeDecisionURL, "/"),
 		freeRelayURL:    strings.TrimRight(cfg.OpenCodeFreeRelayURL, "/"),
 		freeRests:       newFreeRests(),
 		accountState:    newAccountState(),

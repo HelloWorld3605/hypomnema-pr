@@ -66,9 +66,11 @@ const (
 )
 
 // decisionOrder is the order of the decision models a request without a model is asked of (issue #1216, decision
-// 8a): the free Perplexity decider, then TypeSafe's Jev, paid, each when the one before is limited or fails. The
-// design puts OpenCode's free Jev first, on the keyless opencode-free provider (#1706); it is not in the order yet.
-var decisionOrder = []string{"openrouter/perplexity/pplx-decider-v1.3:free", "openrouter/typesafe/jev-1.13"}
+// 8a): OpenCode's free Jev, with no key, then OpenRouter's free Perplexity decider, then TypeSafe's Jev on OpenRouter,
+// paid, each when the one before is limited or fails.
+var decisionOrder = []string{
+	"opencode-free/jev-1.13-free", "openrouter/perplexity/pplx-decider-v1.3:free", "openrouter/typesafe/jev-1.13",
+}
 
 // The map a decision model takes beside the state: a decision model's typed questions, or an extraction model's
 // fields (9Router validateSystemonePayload, payloadShape "questions" or "fields").
@@ -94,6 +96,8 @@ var openRouterDecisionModels = map[string]string{
 // decisionProvider is a provider kind whose models are decision models, and where they are asked.
 type decisionProvider struct {
 	runtime string
+	// keyless says the provider is asked with no account (OpenCode Free, issue #1706).
+	keyless bool
 	// name is what the provider is called in what the gateway says.
 	name string
 	// models are its decision models, by its own id, each with the map it takes (shapeQuestions, shapeFields).
@@ -103,7 +107,15 @@ type decisionProvider struct {
 // decisionProviders are the kinds of provider asked on /v1/systemone.
 var decisionProviders = map[string]decisionProvider{
 	openRouterKind: {runtime: openRouterRuntime, name: "OpenRouter", models: openRouterDecisionModels},
+	// OpenCode's free Jev, on #1706's keyless provider opencode-free (9Router providers/registry/opencode.js: OpenCode
+	// Free, noAuth, jev-1.13-free of kind systemone on /zen/v1/systemone).
+	openCodeFreeKind: {name: "OpenCode Free", keyless: true, models: map[string]string{"jev-1.13-free": shapeQuestions}},
 }
+
+// openCodeFreeDecisionURL is where OpenCode's free decision model is asked, under /systemone (9Router
+// providers/registry/opencode.js systemoneConfig.baseUrl; the design's live check of 2026-12-02 answered there with
+// Bearer public and an honest User-Agent).
+const openCodeFreeDecisionURL = "https://opencode.ai/zen/v1"
 
 // decisionTarget is one decision model as the request names it, and where it is asked.
 type decisionTarget struct {
@@ -496,6 +508,10 @@ func (s *Server) decisionInvalid(w http.ResponseWriter, r *http.Request, err err
 // decideUnder asks one decision model under its provider's accounts in turn (tryAccounts): a key refused, limited or
 // out of credit rests and the next key is asked; the answer, or the last refusal, is returned.
 func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, error) {
+	if target.p.keyless {
+		return s.decideKeyless(ctx, target, raw)
+	}
+
 	if s.accounts == nil {
 		return nil, fmt.Errorf("%w: %s has no accounts", ErrNoAccount, target.p.name)
 	}
@@ -543,6 +559,60 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 	}
 
 	return s.tryAccounts(ctx, target.p.runtime, forModel{}, "", nil, attempt, nil)
+}
+
+// decideKeyless asks OpenCode's free Jev (decision 8a of issue #1216), with no account: on OpenCode's
+// /zen/v1/systemone directly, with Bearer public, the gateway's own User-Agent and no OpenCode client header, never
+// through #1706's Bun relay or its CLI contract, which only its chat needs (the design's live check: 200 so). A
+// refusal is passed on as #1706's free chat passes one on, and a free-tier refusal rests the model, there being no
+// account to rest (openCodeFreeRefused); while it rests it is passed over as a model whose accounts all rest.
+func (s *Server) decideKeyless(ctx context.Context, target decisionTarget, raw []byte) (*http.Response, error) {
+	now := s.svc.clock.Now()
+	if rest := s.freeRests.of(target.upstream, now); !rest.Until.IsZero() {
+		return nil, &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
+	}
+
+	body, err := withModel(raw, target.upstream, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.freeDecisionURL+systemOnePath,
+		bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("building the decision to %s: %w", target.p.name, err)
+	}
+
+	req.Header.Set("Authorization", "Bearer public")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "hypomnema/"+platform.Version)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("calling %s: %w", target.p.name, err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return s.openCodeFreeRefused(ctx, target.upstream, resp), nil
+	}
+
+	answer, refused, err := readDecisionAnswer(resp, target.p.name)
+	if err != nil {
+		return nil, err
+	}
+
+	if refused != 0 {
+		carried := &http.Response{
+			StatusCode: refused, Header: resp.Header.Clone(), Body: io.NopCloser(bytes.NewReader(answer)),
+		}
+
+		return s.openCodeFreeRefused(ctx, target.upstream, carried), nil
+	}
+
+	resp.Body = io.NopCloser(bytes.NewReader(answer))
+
+	return resp, nil
 }
 
 // postDecision sends a decision to the provider under a key, with the gateway's own name (owner, 2026-11-20: it
