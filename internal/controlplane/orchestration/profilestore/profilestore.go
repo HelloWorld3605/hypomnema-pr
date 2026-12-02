@@ -888,17 +888,24 @@ func expandAliases(n *yaml.Node) *yaml.Node {
 		return &out
 	}
 
+	// A key that is an alias is the key it names, before a merge is weighed against it (review of PR #1712,
+	// round 3): its anchor's name is not a key.
+	keys := make([]*yaml.Node, 0, len(n.Content)/2)
 	set := map[string]bool{}
 	for index := 0; index+1 < len(n.Content); index += 2 {
-		if key := n.Content[index]; key.ShortTag() != "!!merge" {
+		key := n.Content[index]
+		if key.ShortTag() != "!!merge" {
+			key = expandAliases(key)
 			set[key.Value] = true
 		}
+
+		keys = append(keys, key)
 	}
 
 	for index := 0; index+1 < len(n.Content); index += 2 {
-		key, value := n.Content[index], n.Content[index+1]
+		key, value := keys[index/2], n.Content[index+1]
 		if key.ShortTag() != "!!merge" {
-			out.Content = append(out.Content, expandAliases(key), expandAliases(value))
+			out.Content = append(out.Content, key, expandAliases(value))
 
 			continue
 		}
