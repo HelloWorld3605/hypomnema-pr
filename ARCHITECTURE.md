@@ -4561,19 +4561,28 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   One's shape as 9Router (`src/app/api/v1/systemone/route.js`, `open-sse/handlers/systemoneCore.js`), 9router-go
   (`media_systemone.go`) and OmniRoute (`open-sse/handlers/systemOne.ts`) serve it: `{model?, state, questions}`, or
   `fields` for an extraction model, passed upstream as it came with the model's own name, and the answer `{model,
-  answers, usage}` passed back as the upstream sent it, with no chat translation. The gateway checks only that
-  `state` is there, that `questions` (or `fields`) is a map and that `model` is `<provider>/<model>` under a
-  provider of a decisions kind; the question's schema is the upstream's (9Router `validateSystemonePayload`). The
-  only such kind is `openrouter` (below), asked at `https://openrouter.ai/api/v1/systemone` with an OpenRouter key and
-  `User-Agent: hypomnema/<version>`. A request without a model asks `openrouter/perplexity/pplx-decider-v1.3:free`,
-  then `openrouter/typesafe/jev-1.13` (paid), the next when the one before is limited, its accounts rest or are
-  missing, it is out of capacity or its call fails (the order of the issue's design, decision 8a; `opencode-free/
-  jev-1.13-free` goes first once the keyless OpenCode provider of #1706 is on main); a named model is that model
-  alone. Any key of the kind `decisions` may ask, whatever chat models it may use, as for an image. Under one model
+  answers, usage}` passed back as the upstream sent it, with no chat translation. The gateway checks that `state`
+  is there, that `model` is a decision model and that the request carries the map that model takes; the question's
+  schema is the upstream's (9Router `validateSystemonePayload`). A decision model is one of its provider's list
+  (`decisionProviders`): for `openrouter` (below), `typesafe/jev-1.13`, `perplexity/pplx-decider-v1.3:free`,
+  `perplexity/pplx-decider-flash-v1.3:free`, `antdigital/lingdt-decision-fast-1.0:free` and
+  `respan/span-01-lite:free`, the decision models of OpenRouter's catalog the design's live check names; any other
+  model, such as one of OpenRouter's chat models, is refused 400. Each takes `questions` (OpenRouter's `/systemone`
+  requires them); `fields` are an extraction model's, and none is listed yet. OpenRouter is asked at
+  `https://openrouter.ai/api/v1/systemone` with an OpenRouter key and `User-Agent: hypomnema/<version>`. A request
+  without a model asks `openrouter/perplexity/pplx-decider-v1.3:free`, then `openrouter/typesafe/jev-1.13` (paid), the
+  next when the one before is limited, its accounts rest or are missing, it is out of capacity, OpenRouter has no
+  endpoint for it (404), or its call fails, a 200 that breaks off or is no System One answer included: a 200 is read
+  whole and checked (`answers` a map) before anything of it reaches the caller (the order of the issue's design,
+  decision 8a; `opencode-free/jev-1.13-free` goes first once the keyless OpenCode provider of #1706 is on main). A
+  refusal for the provider's safety policy never moves on. A named model is that model alone, its status kept (502
+  for an answer that breaks off). Any key of the kind `decisions` may ask, whatever chat models it may use, as for an image. Under one model
   the provider's accounts are taken in turn as chat's are (`tryAccounts`): a refusal keeps its status and body (400,
   402, 404, 429, ...) and rests the account as a chat call's refusal does, a spent balance an hour and a limit until
   its reset; a free model's (`:free`) own limit rests only that model of the key, as a free OpenCode Go model's does
-  (issue #1424), so the paid model after it is asked on the same key. Each request is one usage row under the
+  (issue #1424), so the paid model after it is asked on the same key. The key is taken out of a refusal's body
+  wherever the provider echoed it, before the caller, the usage row or the account's rest sees it (OmniRoute
+  `redactConnectionSecrets`). Each request is one usage row under the
   model's name, with `usage.input_tokens` and `output_tokens` as its tokens and `usage.cost` as its cost
   (`cost_micros`, priced as the model the answer names), never the question or the answer. Errors: 400
   `invalid_request` or `invalid_model` before anything is asked, 403 `endpoint_not_allowed`, 429
@@ -5074,7 +5083,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     usage, recording the `usage.cost` Zen answers or using its price rows for billing (the maker's row still applies
     where available), Gemini, `interactions`, image models.
 - `openrouter` (kind `openrouter`, issue #1216, seeded by its migration with no models unless the owner already named
-  a provider `openrouter`, which is then left as it is) holds the OpenRouter keys the owner added as accounts (above)
+  a provider `openrouter`, which is then left as it is, as Zen's seed leaves one: the decision models are then not
+  served, and a decision says why, 503 or 400 "provider "openrouter" is of kind …", with a warning in the log, until
+  the owner renames that provider and applies one of kind `openrouter`) holds the OpenRouter keys the owner added as accounts (above)
   for the decision models of `POST /v1/systemone` (above). Its chat models are not switched on: a provider of the kind
   that lists a model is refused when applied, and the gateway has no chat adapter for the kind. Not built: OpenRouter's
   chat models, reading its model list or its key's limits (`GET /api/v1/key`), the attribution headers.
