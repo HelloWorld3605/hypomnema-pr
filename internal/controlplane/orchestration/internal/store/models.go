@@ -509,6 +509,12 @@ type GatewayAudioProvider struct {
 	LiveModel   string
 }
 
+type GatewayDecisionModel struct {
+	Model     string
+	Position  int64
+	UpdatedAt int64
+}
+
 type GatewayImageProvider struct {
 	Provider  string
 	Off       int64

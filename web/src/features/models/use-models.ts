@@ -7,6 +7,8 @@ import {
   getAccountLimitsQueryKey,
   getAudioOptions,
   getAudioQueryKey,
+  getDecisionsOptions,
+  getDecisionsQueryKey,
   getGatewayUsageOptions,
   getImagesOptions,
   getImagesQueryKey,
@@ -28,7 +30,7 @@ import {
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import { getAccountLimits, hideProviderModel, showProviderModel } from "@/api/generated/sdk.gen"
-import type { AccountLimits, Audio, Images, WebSearch } from "@/api/generated/types.gen"
+import type { AccountLimits, Audio, Decisions, Images, WebSearch } from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
 import type { Period, RequestPeriod } from "./usage-state"
@@ -178,6 +180,19 @@ export function useShowImages() {
   const queryClient = useQueryClient()
 
   return (images: Images) => queryClient.setQueryData(getImagesQueryKey(), images)
+}
+
+// The decision models in their order (issue #1751). A rest ends on its own, so they are read again now and then
+// while the page is open, as the image providers are.
+export function useDecisions() {
+  return useQuery({ ...getDecisionsOptions(), refetchInterval: 30_000 })
+}
+
+// useShowDecisions shows the models the server answered a change with: the body of their read.
+export function useShowDecisions() {
+  const queryClient = useQueryClient()
+
+  return (decisions: Decisions) => queryClient.setQueryData(getDecisionsQueryKey(), decisions)
 }
 
 // The audio providers and each kind's order. A key's rest ends on its own, so they are read again now and then while

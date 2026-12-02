@@ -8,6 +8,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const accountExists = `-- name: AccountExists :one
@@ -19,6 +20,21 @@ func (q *Queries) AccountExists(ctx context.Context, id string) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const addGatewayDecisionModel = `-- name: AddGatewayDecisionModel :exec
+INSERT INTO gateway_decision_models (model, position, updated_at) VALUES (?1, ?2, ?3)
+`
+
+type AddGatewayDecisionModelParams struct {
+	Model    string
+	Position int64
+	Now      int64
+}
+
+func (q *Queries) AddGatewayDecisionModel(ctx context.Context, arg AddGatewayDecisionModelParams) error {
+	_, err := q.db.ExecContext(ctx, addGatewayDecisionModel, arg.Model, arg.Position, arg.Now)
+	return err
 }
 
 const addGatewayKeyAccount = `-- name: AddGatewayKeyAccount :exec
@@ -162,6 +178,15 @@ func (q *Queries) AddGatewayUsageDaily(ctx context.Context, arg AddGatewayUsageD
 	return err
 }
 
+const clearGatewayDecisionModels = `-- name: ClearGatewayDecisionModels :exec
+DELETE FROM gateway_decision_models
+`
+
+func (q *Queries) ClearGatewayDecisionModels(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearGatewayDecisionModels)
+	return err
+}
+
 const clearGatewayKeyAccounts = `-- name: ClearGatewayKeyAccounts :exec
 DELETE FROM gateway_key_accounts WHERE key_id = ?1
 `
@@ -217,6 +242,68 @@ func (q *Queries) CountGatewayAudioCalls(ctx context.Context, since int64) ([]Co
 			&i.Failed,
 			&i.AudioMs,
 			&i.Characters,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countGatewayDecisionCalls = `-- name: CountGatewayDecisionCalls :many
+SELECT model,
+       CAST(SUM(outcome = 'ok') AS INTEGER) AS answered,
+       CAST(SUM(outcome IN ('upstream_error', 'transport_error', 'truncated')) AS INTEGER) AS failed,
+       CAST(COALESCE(SUM(cost_micros), 0) AS INTEGER) AS cost_micros
+FROM gateway_usage WHERE created_at >= ?1 AND model IN (/*SLICE:models*/?)
+GROUP BY model ORDER BY model
+`
+
+type CountGatewayDecisionCallsParams struct {
+	Since  int64
+	Models []string
+}
+
+type CountGatewayDecisionCallsRow struct {
+	Model      string
+	Answered   int64
+	Failed     int64
+	CostMicros int64
+}
+
+// Each decision model's requests since a moment: what answered, what failed, and what the answers cost, for the
+// Decisions page.
+func (q *Queries) CountGatewayDecisionCalls(ctx context.Context, arg CountGatewayDecisionCallsParams) ([]CountGatewayDecisionCallsRow, error) {
+	query := countGatewayDecisionCalls
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Since)
+	if len(arg.Models) > 0 {
+		for _, v := range arg.Models {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:models*/?", strings.Repeat(",?", len(arg.Models))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:models*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountGatewayDecisionCallsRow{}
+	for rows.Next() {
+		var i CountGatewayDecisionCallsRow
+		if err := rows.Scan(
+			&i.Model,
+			&i.Answered,
+			&i.Failed,
+			&i.CostMicros,
 		); err != nil {
 			return nil, err
 		}
@@ -966,6 +1053,34 @@ func (q *Queries) ListGatewayAudioProviders(ctx context.Context) ([]GatewayAudio
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGatewayDecisionModels = `-- name: ListGatewayDecisionModels :many
+SELECT model FROM gateway_decision_models ORDER BY position
+`
+
+// The order of the decision models, as the owner set it on Settings, Decisions (issue #1751).
+func (q *Queries) ListGatewayDecisionModels(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listGatewayDecisionModels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var model string
+		if err := rows.Scan(&model); err != nil {
+			return nil, err
+		}
+		items = append(items, model)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

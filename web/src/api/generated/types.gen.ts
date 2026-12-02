@@ -1048,6 +1048,95 @@ export type AudioSpeech = {
   errors?: Array<WebSearchError>;
 };
 
+export type DecisionModelLink = {
+  /**
+   * The model as a request names it and usage rows record it, "<provider>/<model>".
+   */
+  model: string;
+  /**
+   * The model's full name, as its provider's catalog names it; absent when it cannot be asked.
+   */
+  model_name?: string;
+  /**
+   * The provider's name, the part of the model before the first slash.
+   */
+  provider: string;
+  /**
+   * The provider's kind (openrouter, opencode_free), for its mark; absent when it cannot be asked.
+   */
+  provider_kind?: string;
+  /**
+   * What the provider is called, such as OpenRouter.
+   */
+  provider_name?: string;
+  /**
+   * It costs nothing, a model with no key or one OpenRouter gives free.
+   */
+  free: boolean;
+  /**
+   * ready: it is asked in its turn. resting: it, or each account that may ask it, rests until `resting_until`, after a limit. not_set_up: no OpenRouter key is added and in use. unavailable: its provider is gone or serves no decisions (`unavailable_reason`).
+   */
+  state: 'ready' | 'resting' | 'not_set_up' | 'unavailable';
+  resting_until?: string;
+  cooling_code?: CoolingCode;
+  /**
+   * The provider's own words for why it rests, while it rests.
+   */
+  cooling_reason?: string;
+  unavailable_reason?: string;
+  /**
+   * The accounts that may ask it, now or after their rest; absent for a model asked with none.
+   */
+  accounts?: number;
+  usage: WebSearchUsage;
+};
+
+export type Decisions = {
+  /**
+   * The decision models, in the order a decision request that names none asks them.
+   */
+  models: Array<DecisionModelLink>;
+};
+
+export type DecisionOrder = {
+  models: Array<string>;
+};
+
+/**
+ * A System One request, passed on as it is.
+ */
+export type DecisionAsk = {
+  [key: string]: unknown;
+};
+
+/**
+ * System One's answer, as the decision model gave it.
+ */
+export type DecisionAnswer = {
+  /**
+   * The model that answered, as its provider names it.
+   */
+  model: string;
+  /**
+   * Each question's answer by its name: a choice question's `choice`, its `probabilities` by option and its `confidence`, as the model gives them.
+   */
+  answers: {
+    [key: string]: {
+      [key: string]: unknown;
+    };
+  };
+  usage: DecisionUsage;
+};
+
+export type DecisionUsage = {
+  input_tokens?: number;
+  output_tokens?: number;
+  /**
+   * What the answer cost in dollars, as the provider said.
+   */
+  cost?: number;
+};
+
 export type ImageProvider = 'codex' | 'antigravity';
 
 export type Images = {
@@ -11136,6 +11225,81 @@ export type SetImageOrderResponses = {
 };
 
 export type SetImageOrderResponse = SetImageOrderResponses[keyof SetImageOrderResponses];
+
+export type GetDecisionsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/decisions';
+};
+
+export type GetDecisionsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetDecisionsError = GetDecisionsErrors[keyof GetDecisionsErrors];
+
+export type GetDecisionsResponses = {
+  /**
+   * The decision models.
+   */
+  200: Decisions;
+};
+
+export type GetDecisionsResponse = GetDecisionsResponses[keyof GetDecisionsResponses];
+
+export type SetDecisionOrderData = {
+  body: DecisionOrder;
+  path?: never;
+  query?: never;
+  url: '/gateway/decisions/order';
+};
+
+export type SetDecisionOrderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetDecisionOrderError = SetDecisionOrderErrors[keyof SetDecisionOrderErrors];
+
+export type SetDecisionOrderResponses = {
+  /**
+   * The decision models in their new order.
+   */
+  200: Decisions;
+};
+
+export type SetDecisionOrderResponse = SetDecisionOrderResponses[keyof SetDecisionOrderResponses];
+
+export type TryDecisionData = {
+  body: DecisionAsk;
+  path?: never;
+  query?: never;
+  url: '/gateway/decisions/try';
+};
+
+export type TryDecisionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type TryDecisionError = TryDecisionErrors[keyof TryDecisionErrors];
+
+export type TryDecisionResponses = {
+  /**
+   * The decision model's answer.
+   */
+  200: DecisionAnswer;
+};
+
+export type TryDecisionResponse = TryDecisionResponses[keyof TryDecisionResponses];
 
 export type GetListeningData = {
   body?: never;
