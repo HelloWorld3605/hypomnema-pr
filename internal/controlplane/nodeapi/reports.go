@@ -96,6 +96,14 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 
 		return beat, err
 	case nodeproto.ReportExited:
+		p, err := decode[nodeproto.Exited](r.Payload)
+		if err != nil {
+			return nil, err
+		}
+
+		// The report's own word that its exit was confirmed counts whatever the hello said (issue #1548).
+		call.ConfirmsExits = call.ConfirmsExits || p.Confirmed
+
 		return nil, svc.ReportExited(ctx, call)
 	case nodeproto.ReportStopped:
 		return nil, svc.ReportStopped(ctx, call)

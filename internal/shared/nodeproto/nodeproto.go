@@ -878,6 +878,14 @@ const (
 	ErrorInvalid  = "invalid_message"
 )
 
+// Exited is the payload of an exited report. Confirmed says the node queued it from an exit record that proves the
+// worker ended (the joint design for issues #1546 and #1548, N3); a report an earlier release queued has no payload.
+// The control plane takes a confirmed exit as the confirmation of a stop that was not confirmed in time, whatever the
+// node's hello said, and hashes no payload into its receipt, so a repeat with or without it is the same call.
+type Exited struct {
+	Confirmed bool `json:"confirmed,omitempty"`
+}
+
 // Started is the payload of a started report.
 type Started struct {
 	ProcessRef    string `json:"process_ref"`

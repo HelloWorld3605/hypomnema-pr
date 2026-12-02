@@ -527,7 +527,7 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 // report. That is never a success (Orca's finished_unverified): the outcome is
 // unknown until a report or the coordinator settles it. During a stop, the
 // exit is the confirmation of the stop; once the stop was not confirmed in
-// time (stop_unknown), only from a node that confirms its exits (issue #1548).
+// time (stop_unknown), only when the exit is confirmed (NodeCall.ConfirmsExits, issue #1548).
 func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 	return nodeVoid(ctx, s, call, "exited", nil, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
@@ -538,10 +538,10 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 		case DispatchStopping:
 			return s.settleStopped(ctx, q, now, d)
 		case DispatchStopUnknown:
-			// A stop that was not confirmed in time is confirmed by an exit only from a node that reports an exit once
-			// it is confirmed (issue #1548, N2): an earlier node's exit may be one it assumed.
+			// A stop that was not confirmed in time is confirmed only by an exit that is (issue #1548, N2): an exit an
+			// earlier release queued may be one it assumed.
 			if !call.ConfirmsExits {
-				return fmt.Errorf("%w: dispatch %s is %s, and its node does not confirm its exits",
+				return fmt.Errorf("%w: dispatch %s is %s, and this exit is not confirmed",
 					ErrConflict, d.ID, d.Status)
 			}
 

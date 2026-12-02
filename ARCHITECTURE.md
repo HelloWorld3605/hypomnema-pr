@@ -452,8 +452,8 @@ sequenceDiagram
   after Temporal's request id kept with the entity and Omnara's committed state deciding each claim). A stop that
   was not confirmed (`stop_unknown`) stays the node's at the same epoch: its claim at that epoch is answered
   `retain` with the lease renewed, at another epoch `release`; each heartbeat renews its lease and asks for the stop
-  again, and only the node's `stopped`, a final report, or an `exited` from a node whose hello said
-  `confirms_exits` settles it (issue #1548, after Omnara sending an accepted terminate again). Ask receipts are kept
+  again, and only the node's `stopped`, a final report, or a confirmed `exited` (its payload says `confirmed`, or
+  the node's hello said `confirms_exits`; the receipt hashes no payload) settles it (issue #1548, after Omnara sending an accepted terminate again). Ask receipts are kept
   out of the count trim, and an ask sent again at a later epoch under its report id gets the question kept at an
   earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Nothing
   else ends an unknown Dispatch: no timer does, and no route or command settles one, but for the owner's

@@ -221,9 +221,12 @@ type NodeCall struct {
 	DispatchID string
 	Epoch      int
 	RequestID  string
-	// ConfirmsExits says the node said at its last hello that it reports a worker's exit only once it is confirmed
-	// (HelloRequest.ConfirmsExits, issue #1548), so an exit confirms a stop that was not confirmed in time. It is
-	// not part of the call's payload: a receipt matches with or without it.
+	// ConfirmsExits says an exited report of this call is confirmed (issue #1548), so it confirms a stop that was not
+	// confirmed in time: its payload says so (nodeproto.Exited.Confirmed), or the node said at its last hello that it
+	// reports a worker's exit only once it is confirmed (HelloRequest.ConfirmsExits). A node with an exit its earlier
+	// release queued does not say the latter, so the report's own word is what counts for a new one (review round 2
+	// of PR #1709). It is not part of the call's payload: a receipt matches with or without it, as a control plane
+	// that does not read it hashes none.
 	ConfirmsExits bool
 }
 
