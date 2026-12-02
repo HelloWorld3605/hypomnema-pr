@@ -236,7 +236,7 @@ func endedWorker(t *testing.T, mode string, adopted bool, scopes *fakeScopes) *e
 	t.Helper()
 
 	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes}
-	t.Cleanup(sup.ending.Wait)
+	t.Cleanup(sup.settle)
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
 	_, left := deadShim(t, dir, mode)
@@ -667,7 +667,7 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 	}
 
 	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
-	t.Cleanup(sup.ending.Wait)
+	t.Cleanup(sup.settle)
 	id := "dsp_test" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	dir := sup.dir(id)
 	require.NoError(t, os.MkdirAll(dir, 0o700))

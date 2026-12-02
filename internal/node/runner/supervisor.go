@@ -150,6 +150,9 @@ type Supervisor struct {
 	// ending counts the kills of what was left in a scope after a worker's end (issue #1705, D2a), which run after the
 	// end is reported.
 	ending sync.WaitGroup
+	// tails counts the goroutines that follow a worker until it ends (watch). One adds to ending as it ends, so a
+	// wait for ending is whole only after this one: a WaitGroup's Add from zero must happen before its Wait.
+	tails sync.WaitGroup
 }
 
 // scopeOps is how a stop proves a worker ended in its scope (N3 (b) of the joint design for issues #1546 and #1548)
@@ -682,7 +685,7 @@ func (s *Supervisor) watch(ctx context.Context, w *Worker) {
 		return
 	}
 
-	go s.tail(ctx, w)
+	s.tails.Go(func() { s.tail(ctx, w) })
 }
 
 // Stop sends the turn's interrupt and closes the worker's input; one still
