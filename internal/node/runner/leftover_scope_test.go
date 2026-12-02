@@ -67,7 +67,7 @@ func sessionHelper(mode string) int {
 		return 2
 	}
 
-	fmt.Println(child.Process.Pid) //nolint:forbidigo // the test reads it
+	fmt.Println(child.Process.Pid)
 	_, _ = io.Copy(io.Discard, os.Stdin)
 
 	return 0
@@ -100,20 +100,25 @@ func mutedShim(dir, scope string) int {
 		return 2
 	}
 
-	for _, step := range []func() error{
-		func() error {
-			return os.WriteFile(filepath.Join(dir, "leftover.pid"), []byte(strconv.Itoa(left.Process.Pid)), 0o600)
-		},
-		func() error { return os.WriteFile(filepath.Join(dir, "shim.identity"), identity, 0o600) },
-		func() error { return os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte(strconv.Itoa(pid)), 0o600) },
-		func() error {
-			return os.Rename(filepath.Join(dir, shim.LaunchingFile), filepath.Join(dir, shim.ClaimedFile))
-		},
-		func() error { return os.WriteFile(filepath.Join(dir, "spawned"), nil, 0o600) },
-	} {
-		if step() != nil {
+	// The run directory is the one the shim was started with, as the real shim's.
+	files := []struct {
+		name string
+		raw  []byte
+	}{
+		{"leftover.pid", []byte(strconv.Itoa(left.Process.Pid))},
+		{"shim.identity", identity},
+		{shim.PIDFile, []byte(strconv.Itoa(pid))},
+	}
+	for _, f := range files {
+		if os.WriteFile(filepath.Join(dir, f.name), f.raw, 0o600) != nil { //nolint:gosec // the shim's run directory
 			return 2
 		}
+	}
+
+	claimed := os.Rename(filepath.Join(dir, shim.LaunchingFile), //nolint:gosec // the shim's run directory
+		filepath.Join(dir, shim.ClaimedFile))
+	if claimed != nil || os.WriteFile(filepath.Join(dir, "spawned"), nil, 0o600) != nil { //nolint:gosec // as above
+		return 2
 	}
 
 	time.Sleep(time.Minute)
@@ -123,7 +128,7 @@ func mutedShim(dir, scope string) int {
 
 // startTicks is a process's start time in clock ticks since boot (proc(5), /proc/<pid>/stat field 22); 0 when gone.
 func startTicks(pid int) int64 {
-	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")) //nolint:gosec // the kernel's file
 	if err != nil {
 		return 0
 	}
@@ -168,7 +173,8 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shim.identity"), identity, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte(strconv.Itoa(pid)), 0o600))
+	pidFile := []byte(strconv.Itoa(pid))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), pidFile, 0o600)) //nolint:gosec // the test's dir
 
 	require.NoError(t, stdin.Close())
 	require.NoError(t, helper.Wait())
@@ -177,8 +183,15 @@ func deadShim(t *testing.T, dir, mode string) (int, int) {
 	return pid, left
 }
 
-// stopRecord is the run directory's stop record, as JSON.
-func stopRecord(t *testing.T, dir string) map[string]any {
+// reaped says a process is gone, not even a zombie left in its group.
+func reaped(pid int) bool {
+	_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid)))
+
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// recordIn is the run directory's stop record, as JSON.
+func recordIn(t *testing.T, dir string) map[string]any {
 	t.Helper()
 
 	raw, err := os.ReadFile(filepath.Join(dir, "stopped.json")) //nolint:gosec // the test's own run directory
@@ -205,6 +218,7 @@ func endedWorker(t *testing.T, mode string, adopted bool, scopes *fakeScopes) *e
 	t.Helper()
 
 	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes}
+	t.Cleanup(sup.ending.Wait)
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
 	_, left := deadShim(t, dir, mode)
@@ -259,11 +273,11 @@ func TestAnEndKillsWhatIsLeftInTheVerifiedScope(t *testing.T) {
 
 			require.Eventually(t, func() bool {
 				_, err := os.Stat(filepath.Join(e.dir, "stopped.json"))
-				return err == nil && !lives(e.left)
+				return err == nil && reaped(e.left)
 			}, 10*time.Second, 20*time.Millisecond, "the scope is killed and its proof kept")
 			assert.Equal(t, 1, scopes.killed())
 			assert.Equal(t, 1, e.r.exited, "one end, reported before the kill")
-			record := stopRecord(t, e.dir)
+			record := recordIn(t, e.dir)
 			assert.Equal(t, "scope-emptied", record["proof"])
 			boot, err := shim.BootID()
 			require.NoError(t, err)
@@ -302,7 +316,7 @@ func TestAStopRecordWithALiveSessionMemberKeepsTheTemp(t *testing.T) {
 	assert.False(t, e.sup.Stopped("dsp_1", false))
 	err := e.sup.CleanTemp(t.Context(), "dsp_1")
 	require.ErrorIs(t, err, diskguard.ErrStopUnproven)
-	assert.ErrorIs(t, err, diskguard.ErrInUse)
+	require.ErrorIs(t, err, diskguard.ErrInUse)
 	assert.Contains(t, err.Error(), "session")
 	assert.DirExists(t, filepath.Join(e.dir, "tmp"))
 }
@@ -514,6 +528,7 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 	require.True(t, limit.On(), limit.Reason)
 
 	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
+	t.Cleanup(sup.ending.Wait)
 	id := "dsp_test" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	dir := sup.dir(id)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -537,7 +552,7 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 	select {
 	case err := <-exited:
 		var exit *exec.ExitError
-		assert.True(t, errors.As(err, &exit), "the scope's process was killed: %v", err)
+		require.ErrorAs(t, err, &exit, "the scope's process was killed")
 	case <-time.After(10 * time.Second):
 		t.Fatal("the scope's process was not killed")
 	}

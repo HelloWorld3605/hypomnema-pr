@@ -280,11 +280,12 @@ var (
 )
 
 func (d *Daemon) start(h statedb.Dispatch) {
-	ctx, cancel := context.WithCancel(d.base)
+	ctx, cancel := context.WithCancelCause(d.base)
 	d.mu.Lock()
 	d.starts[h.ID] = cancel
 	if d.stops[h.ID] {
-		cancel()
+		// Nothing was launched yet: no cause lets the runner kill anything.
+		cancel(nil)
 	}
 	d.mu.Unlock()
 
@@ -294,7 +295,7 @@ func (d *Daemon) start(h statedb.Dispatch) {
 			delete(d.starts, h.ID)
 			delete(d.released, h.ID)
 			d.mu.Unlock()
-			cancel()
+			cancel(nil)
 		}()
 		if err := d.startAccepted(ctx, h); err != nil && ctx.Err() == nil {
 			d.logger.WarnContext(ctx, "could not queue a low-disk report",
@@ -362,10 +363,12 @@ func (d *Daemon) cancelStart(id string, released bool) {
 
 	d.stops[id] = true
 	if cancel := d.starts[id]; cancel != nil {
+		cause := ErrStopAsked
 		if released {
 			d.released[id] = true
+			cause = ErrReleased
 		}
-		cancel()
+		cancel(cause)
 	}
 }
 

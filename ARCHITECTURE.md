@@ -7681,6 +7681,18 @@ Node (`internal/node`):
     `AgentScope.kill` and Nomad's process wrangler), and tries once more. Release, a hello's `release` and a reattach
     never kill a scope: a hello's `release` cancels a start still running and releases the worker without asking it
     to stop, and Release waits for a kill already being written and keeps any later one from starting. Without a verified scope the stop stays unconfirmed for the owner.
+    The same kill serves two more cases (issue #1705, D2a and D2c). Once a worker's end is confirmed and reported, the
+    node kills what is still left in the Dispatch's verified scope (a scope still populated after the exit, as t3code
+    stops one; an adopted worker's holder's scope is read before the end stops the holder); the report does not wait
+    for it (the owner's decision, 2026-12-02). A start that fails after its shim launched, by its own error or a stop
+    the control plane asked, kills the verified scope before it stops the shim, as runc destroys what a failed start
+    made; one a release or the daemon's shutdown canceled kills none (the daemon gives the cause with the cancel).
+    Each kill reads the scope's kills for memory first, then waits up to 2 s for the scope's subtree to read
+    `populated 0` or for the scope to be gone, and then keeps that proof in the run directory's `stopped.json` (the
+    proof's kind and the boot id, written through a temporary file and a rename). A later cleanup reads it, without
+    writing: with the record, the stop is proven when the boot changed since, or when the shim, its group and its
+    session are gone; otherwise the Dispatch's temp directory is kept with the reason `stop-unproven`. Without a
+    record, the cleanup still checks only that the shim's group is gone.
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in

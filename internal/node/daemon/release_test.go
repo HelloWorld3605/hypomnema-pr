@@ -150,8 +150,8 @@ func TestAStartKnowsWhatCanceledIt(t *testing.T) {
 				assert.ErrorIs(t, runner.canceledBy(), ErrStopAsked)
 			} else {
 				require.Error(t, runner.canceledBy())
-				assert.NotErrorIs(t, runner.canceledBy(), ErrStopAsked)
-				assert.NotErrorIs(t, runner.canceledBy(), ErrReleased)
+				require.NotErrorIs(t, runner.canceledBy(), ErrStopAsked)
+				require.NotErrorIs(t, runner.canceledBy(), ErrReleased)
 			}
 		})
 	}

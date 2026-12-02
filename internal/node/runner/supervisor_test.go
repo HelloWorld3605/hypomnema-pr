@@ -567,11 +567,15 @@ func newRig(t *testing.T, mode string) *rig {
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	return &rig{
+	g := &rig{
 		t: t, worktree: filepath.Join(t.TempDir(), "wt"),
 		sup: &Supervisor{Home: socketTestHome(t), Exe: exe, Logger: slog.New(slog.DiscardHandler)},
 		rt:  &fake{exe: exe, mode: mode},
 	}
+	// A scope's kill after a worker's end writes in its run directory: it ends before the home is removed.
+	t.Cleanup(g.sup.ending.Wait)
+
+	return g
 }
 
 func (g *rig) dispatch() statedb.Dispatch {
@@ -598,10 +602,13 @@ func (g *rig) restart() *rig {
 	w.cancel()
 	<-w.done
 
-	return &rig{
+	again := &rig{
 		t: g.t, worktree: g.worktree, rt: &fake{exe: g.rt.exe, mode: g.rt.mode},
 		sup: &Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: g.sup.Logger},
 	}
+	g.t.Cleanup(again.sup.ending.Wait)
+
+	return again
 }
 
 func TestAdoptionReportsUnreadStartBeforeQuestionAndFinish(t *testing.T) {

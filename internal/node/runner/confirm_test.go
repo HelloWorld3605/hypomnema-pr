@@ -451,7 +451,7 @@ func TestAnUnconfirmedStopSettlesOnceARetriedKillConfirmsIt(t *testing.T) {
 			assert.Equal(t, 1, scopes.killed())
 			assert.Equal(t, int64(2), oomRead)
 			assert.Nil(t, sup.get("dsp_1"))
-			assert.Equal(t, "scope-emptied", stopRecord(t, dir)["proof"])
+			assert.Equal(t, "scope-emptied", recordIn(t, dir)["proof"])
 		})
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -144,6 +145,9 @@ type Supervisor struct {
 
 	// scopes finds and kills a Dispatch's scope for a stop; nil: the host's, through Memory.
 	scopes scopeOps
+	// ending counts the kills of what was left in a scope after a worker's end (issue #1705, D2a), which run after the
+	// end is reported.
+	ending sync.WaitGroup
 }
 
 // scopeOps is how a stop proves a worker ended in its scope (N3 (b) of the joint design for issues #1546 and #1548)
@@ -526,11 +530,43 @@ func (s *Supervisor) startFailed(ctx context.Context, w *Worker, err error) {
 	w.stopping = ctx.Err() != nil
 	w.confirming = true
 
+	if rollsBack(ctx) {
+		s.rollBack(ctx, w)
+	}
+
 	if stopErr := s.stopShim(ctx, w, w.startFailure); stopErr != nil {
 		s.Logger.WarnContext(ctx, "stopping a worker whose start failed",
 			slog.String("event", "node.start_stop_failed"), slog.String("dispatch_id", w.id),
 			slog.String("error", stopErr.Error()))
 	}
+}
+
+// rollsBack says a start that failed after its shim launched may kill what it launched in the Dispatch's scope: it
+// failed by its own error, or a stop the control plane asked canceled it. A release, which is no proof the worker may
+// go, and the daemon's shutdown never do (issue #1705, I2).
+func rollsBack(ctx context.Context) bool {
+	return ctx.Err() == nil || errors.Is(context.Cause(ctx), daemon.ErrStopAsked)
+}
+
+// rollBack kills what a start that failed launched in the Dispatch's verified scope, before its shim is stopped, so
+// the stop then proves the scope empty (issue #1705, D2c): the scope was made by this same start, as runc destroys
+// what a start that failed made, its count of kills for memory read first (libcontainer/process_linux.go:800-832 at
+// 7403426c0f95). Without a verified scope nothing is killed, and the Dispatch stays starting until a stop confirms it.
+func (s *Supervisor) rollBack(ctx context.Context, w *Worker) {
+	if !s.scopeOps().on() {
+		return
+	}
+
+	dir, err := s.verifiedScope(context.WithoutCancel(ctx), w)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "a start that failed found no scope of the Dispatch to roll back",
+			slog.String("event", "node.start_rollback_unverified"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	s.emptyScope(context.WithoutCancel(ctx), w, dir, "a start that failed", func() bool { return rollsBack(ctx) })
 }
 
 func waitSocket(ctx context.Context, dir string) error {
@@ -682,14 +718,33 @@ func (s *Supervisor) confirmStop(w *Worker) {
 	}()
 }
 
-// killScope kills every process left in the worker's verified scope: the scope named for its Dispatch and checked as
-// its own (memlimit.OwnScope), or for an adopted worker the one its holder is in; never a path a file recorded.
-// Without such a scope, nothing is killed, and the owner's command ends the stop.
+// killScope kills every process left in the worker's verified scope (verifiedScope). Without such a scope, nothing is
+// killed, and the owner's command ends the stop.
 func (s *Supervisor) killScope(ctx context.Context, w *Worker) bool {
-	ops := s.scopeOps()
-	if !ops.on() {
+	if !s.scopeOps().on() {
 		return false
 	}
+
+	dir, err := s.verifiedScope(ctx, w)
+	if err != nil {
+		s.Logger.WarnContext(ctx, "a stop that could not be confirmed found no scope of the Dispatch to kill",
+			slog.String("event", "node.stop_unconfirmed"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
+
+		return false
+	}
+
+	// A release after the lookup wins: once Release dropped the worker no scope is killed for it, and Release waits
+	// for a kill already being written.
+	return s.emptyScope(ctx, w, dir, "a stop that could not be confirmed", func() bool { return s.get(w.id) == w })
+}
+
+// verifiedScope is the worker's verified scope: for an adopted worker the one its holder is in (memlimit.Held), else
+// the one named for its Dispatch (memlimit.Limit.ScopeDir), and either only when it is the Dispatch's own in the
+// workers' slice (memlimit.OwnScope); never a path a file recorded (N4 of the joint design for issues #1546 and
+// #1548).
+func (s *Supervisor) verifiedScope(ctx context.Context, w *Worker) (string, error) {
+	ops := s.scopeOps()
 
 	var dir string
 	var err error
@@ -699,37 +754,91 @@ func (s *Supervisor) killScope(ctx context.Context, w *Worker) bool {
 		dir, err = ops.named(ctx, w.id)
 	}
 
-	if err != nil || dir == "" || !memlimit.OwnScope(dir, w.id) {
-		s.Logger.WarnContext(ctx, "a stop that could not be confirmed found no scope of the Dispatch to kill",
-			slog.String("event", "node.stop_unconfirmed"), slog.String("dispatch_id", w.id),
-			slog.Any("error", err))
-
-		return false
+	switch {
+	case err != nil:
+		return "", err
+	case dir == "":
+		return "", errors.New("no holder keeps the scope of the Dispatch")
+	case !memlimit.OwnScope(dir, w.id):
+		return "", fmt.Errorf("%s is not the Dispatch's own scope", dir)
 	}
 
-	// A release after the lookup wins: once Release dropped the worker no scope is killed for it, and Release waits
-	// for a kill already being written.
-	w.killMu.Lock()
-	defer w.killMu.Unlock()
+	return dir, nil
+}
 
-	if s.get(w.id) != w {
+// scopeEmptyWait bounds the wait, after a scope's kill, for the scope to be empty: as long as a stop waits for its
+// proof after its own kill (the shim's proofWait).
+const scopeEmptyWait = 2 * time.Second
+
+// emptyScope is the one kill of a Dispatch's verified scope dir, for every caller (N4 of the joint design for issues
+// #1546 and #1548, which issue #1705 reuses for D2a and D2c): the scope's count of kills for memory is read first, as
+// the kill may take the scope away (runc, libcontainer/process_linux.go:800-832 at 7403426c0f95), then every process
+// of the scope and its descendants is killed with cgroup.kill (t3code's AgentScope.kill,
+// apps/server/src/process/agentScope.ts:371-428 at 4374266d290a; Nomad's process wrangler,
+// client/lib/proclib/wrangler.go:67-86 at e69216abad09), and the scope is waited on until its subtree reads
+// "populated 0" or it is gone. That proof is kept in the run directory's stop record (writeStopRecord). mine says,
+// under the worker's killMu, that the kill is still the caller's to write; why names the caller in the log. It says
+// whether the kill was written.
+func (s *Supervisor) emptyScope(ctx context.Context, w *Worker, dir, why string, mine func() bool) bool {
+	ops := s.scopeOps()
+
+	w.killMu.Lock()
+	if !mine() {
+		w.killMu.Unlock()
+
 		return false
 	}
 
 	s.readScope(w, dir)
+	err := ops.kill(dir)
+	w.killMu.Unlock()
 
-	if err := ops.kill(dir); err != nil {
-		s.Logger.WarnContext(ctx, "could not kill the scope of a stop that could not be confirmed",
+	// A scope already gone has nothing left to kill: systemd removes a scope with its last process.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.Logger.WarnContext(ctx, "could not kill the scope of "+why,
 			slog.String("event", "node.scope_kill_failed"), slog.String("dispatch_id", w.id),
 			slog.String("cgroup", dir), slog.String("error", err.Error()))
 
 		return false
 	}
 
-	s.Logger.InfoContext(ctx, "killed the scope of a stop that could not be confirmed",
+	s.Logger.InfoContext(ctx, "killed the scope of "+why,
 		slog.String("event", "node.scope_killed"), slog.String("dispatch_id", w.id), slog.String("cgroup", dir))
 
+	if !scopeEmptied(dir) {
+		s.Logger.WarnContext(ctx, "the scope of "+why+" still holds a process after its kill; no proof is kept",
+			slog.String("event", "node.scope_not_empty"), slog.String("dispatch_id", w.id), slog.String("cgroup", dir))
+
+		return true
+	}
+
+	// An interruption or a failed rename here leaves no record: a later cleanup then has no proof from the scope,
+	// and keeps the Dispatch's temp directory unless another proof holds (the design's P2 note).
+	if err := writeStopRecord(w.dir); err != nil {
+		s.Logger.WarnContext(ctx, "the scope of "+why+" was emptied, but its proof could not be kept",
+			slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", w.id),
+			slog.String("error", err.Error()))
+	}
+
 	return true
+}
+
+// scopeEmptied waits, up to scopeEmptyWait, for a killed scope to hold no live process over its whole subtree, or to
+// be gone (memlimit.ScopeEmpty with no holder: the kill killed the holder too).
+func scopeEmptied(dir string) bool {
+	deadline := time.Now().Add(scopeEmptyWait)
+
+	for {
+		if empty, err := memlimit.ScopeEmpty(dir, 0); err == nil && empty {
+			return true
+		}
+
+		if !time.Now().Before(deadline) {
+			return false
+		}
+
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 // Release kills the worker and forgets it, reporting nothing. It returns once
@@ -1100,6 +1209,11 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 		return
 	}
 
+	// What is left in the verified scope is killed once the end is reported (issue #1705, D2a); an adopted worker's
+	// scope is the one its holder is in, read before scopeKills stops the holder.
+	held := s.heldScope(w)
+	defer s.emptyAfterEnd(ctx, w, held)
+
 	s.forget(w)
 
 	w.mu.Lock()
@@ -1173,6 +1287,57 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	default:
 		w.Report(ctx, w.r.Finished(ctx, w.turn.Outcome(ex)))
 	}
+}
+
+// heldScope is the scope an adopted worker's holder is in, while the holder runs; empty for any other worker.
+func (s *Supervisor) heldScope(w *Worker) string {
+	if !w.adopted || !s.scopeOps().on() {
+		return ""
+	}
+
+	dir, _ := s.scopeOps().held(w.dir)
+
+	return dir
+}
+
+// emptyAfterEnd kills what is left in the verified scope of a worker whose end is confirmed and reported: processes
+// that left the shim's tree, or that an older shim, which did not drain its tree, left behind (issue #1705, D2a). The
+// report is not held back for it (the owner's decision I1 of 2026-12-02, as t3code stops a run's scope after its exit
+// without blocking, apps/server/src/process/agentScope.ts:371-388 at 4374266d290a; Nomad kills a task's cgroup at
+// its stop, client/lib/proclib/wrangler.go:83-84 at e69216abad09). held is an adopted worker's scope, read before its
+// holder was stopped. A worker released before its end was read kills nothing: a release is no proof.
+func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) {
+	if !s.scopeOps().on() || ctx.Err() != nil {
+		return
+	}
+
+	s.ending.Go(func() {
+		lookup := context.WithoutCancel(ctx)
+
+		dir := held
+		if !w.adopted {
+			dir, _ = s.scopeOps().named(lookup, w.id)
+		}
+
+		// A scope already gone, as systemd removes one with its last process, leaves nothing to kill.
+		if dir == "" || !memlimit.OwnScope(dir, w.id) {
+			return
+		}
+
+		// Only a scope still populated after the end is killed, as t3code stops only such a scope; an empty one, as
+		// after a stop's kill or the holder's stop, gives its proof as it is.
+		if empty, err := memlimit.ScopeEmpty(dir, 0); err == nil && empty {
+			if err := writeStopRecord(w.dir); err != nil {
+				s.Logger.WarnContext(lookup, "the scope of an ended worker is empty, but its proof could not be kept",
+					slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", w.id),
+					slog.String("error", err.Error()))
+			}
+
+			return
+		}
+
+		s.emptyScope(lookup, w, dir, "an ended worker", func() bool { return ctx.Err() == nil })
+	})
 }
 
 // endedForMemory ends a worker one of whose processes the kernel killed for memory the same way whenever it
