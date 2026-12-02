@@ -154,5 +154,9 @@ func TestRemovingOpenCodeZenTakesOffItsProviderAndWhatNamesIt(t *testing.T) {
 	assert.Equal(t, 5, count(`SELECT count(*) FROM models WHERE provider = 'opencode-zen'`))
 
 	up()
+
+	// The migrations after it, so the schema is the binary's whatever came after (as cleanup_migrations_test.go).
+	_, err = p.Up(ctx)
+	require.NoError(t, err)
 	require.NoError(t, CheckSchema(ctx, db))
 }
