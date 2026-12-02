@@ -53,6 +53,8 @@ func testWorker(mode string) int {
 		return holderWorker(mode)
 	case "holder-launcher":
 		return launchHolder()
+	case "slow-lines", "slow-lines-holder":
+		return slowLinesWorker(mode)
 	case "parent", "orphan-parent", "launcher", "lasting-parent":
 		exe, err := os.Executable()
 		if err != nil {
@@ -119,6 +121,28 @@ func holderWorker(mode string) int {
 		time.Sleep(60 * time.Second)
 	}
 	_, _ = fmt.Fprint(os.Stdout, `{"last":true}`)
+	return 0
+}
+
+// slowLinesWorker writes a line, and another once the first was read, then exits; slow-lines-holder first leaves a
+// holder of its stdout, as holderWorker does.
+func slowLinesWorker(mode string) int {
+	if mode == "slow-lines-holder" {
+		exe, err := os.Executable()
+		if err != nil {
+			return 1
+		}
+		//nolint:noctx,gosec // this test launches itself to exercise the shim
+		launcher := exec.Command(exe, "shim-test-worker", "holder-launcher")
+		launcher.Stdout = os.Stdout
+		detach(launcher)
+		if err := launcher.Run(); err != nil {
+			return 1
+		}
+	}
+	_, _ = fmt.Fprintln(os.Stdout, "first line")
+	time.Sleep(300 * time.Millisecond)
+	_, _ = fmt.Fprintln(os.Stdout, "second line")
 	return 0
 }
 
