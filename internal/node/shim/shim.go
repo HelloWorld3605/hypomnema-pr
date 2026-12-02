@@ -165,11 +165,10 @@ func Main(ctx context.Context, socketDir string) error {
 
 	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...) //nolint:gosec // the daemon's own spec
 	cmd.Env, cmd.Dir, cmd.Stderr = spec.Env, spec.Dir, stderr
-	// The worker's stdout goes to a writer, so Wait returns once the worker has exited, at most outputWait after it,
-	// even when a process it left holds the pipe open (Gitea act_runner host_environment.go:268,275 and
-	// treekill.go:57,80-89 at ff4f626; t3code #21299 observes the exit apart from stdio).
-	out := &journalWriter{file: journal}
-	cmd.Stdout, cmd.WaitDelay = out, outputWait
+	out, err := newOutput(cmd, journal)
+	if err != nil {
+		return err
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -180,15 +179,16 @@ func Main(ctx context.Context, socketDir string) error {
 		return nil
 	}
 	stop, err := startWorker(cmd)
+	out.started()
 	if err != nil {
-		return writeExit(root, Exit{Code: -1, Error: err.Error()})
+		return writeExit(root, Exit{Code: -1, Error: err.Error()}.with(out.finish()))
 	}
 	defer stop.close()
 	if err := recordWorker(root, cmd.Process.Pid); err != nil {
 		_, _ = stop.kill()
 		_ = cmd.Wait()
 		exit := Exit{Code: -1, Error: err.Error(), Reaped: stop.drain()}
-		return writeExit(root, exit.with(out.close()))
+		return writeExit(root, exit.with(out.finish()))
 	}
 	stopReaping := reapOrphans(cmd.Process.Pid)
 	defer stopReaping()
@@ -231,18 +231,38 @@ const outputWait = time.Second
 // runc reads them before it kills (process_linux.go:802-805 at 7403426c0f95); then what is left of the worker's tree
 // is killed and reaped to ECHILD, so no process the worker started still holds its stdout, and the journal is
 // completed and synced. Only then may the record be written: the reader reads one more batch after it.
-func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *journalWriter) Exit {
+func ended(cmd *exec.Cmd, bwrap bool, oom oomCount, stop workerStop, out *output) Exit {
 	err := cmd.Wait()
 	// A leftover holding a successful worker's stdout does not fail it (Gitea treekill.go:80-89); the journal's own
-	// error, which stopped the copy, is the one close reports.
-	if errors.Is(err, exec.ErrWaitDelay) || (out.err != nil && errors.Is(err, out.err)) {
+	// error, which stopped the copy, is the one finish reports.
+	if errors.Is(err, exec.ErrWaitDelay) || (out.journal.err != nil && errors.Is(err, out.journal.err)) {
 		err = nil
 	}
 	exit := exitOf(cmd, bwrap, err)
 	exit.OOMKills = oom.since()
 	exit.Reaped = stop.drain()
-	return exit.with(out.close())
+	return exit.with(out.finish())
 }
+
+// output carries the worker's stdout to the journal. Its stdout goes to a writer, so Wait returns once the worker has
+// exited, at most outputWait after it, even when a process it left holds the pipe open (Gitea act_runner
+// host_environment.go:268,275 and treekill.go:57,80-89 at ff4f626; t3code #21299 observes the exit apart from stdio).
+type output struct {
+	journal *journalWriter
+}
+
+// newOutput sends cmd's stdout to the journal; call it before the worker starts.
+func newOutput(cmd *exec.Cmd, journal syncWriter) (*output, error) {
+	o := &output{journal: &journalWriter{file: journal}}
+	cmd.Stdout, cmd.WaitDelay = o.journal, outputWait
+	return o, nil
+}
+
+// started is called once the worker was started, or failed to start.
+func (o *output) started() {}
+
+// finish ends the journal once the worker was waited for and its tree drained.
+func (o *output) finish() error { return o.journal.close() }
 
 // with is e with err added to its error.
 func (e Exit) with(err error) Exit {
@@ -344,11 +364,17 @@ func accept(ln net.Listener, in *input, stopping chan<- string) {
 	}
 }
 
+// syncWriter is the journal's file: what is written to it is on disk once it is synced.
+type syncWriter interface {
+	io.Writer
+	Sync() error
+}
+
 // journalWriter appends each whole line the worker writes on stdout to the journal and syncs it, so a line the
 // daemon reads is on disk. Wait's copy calls Write; close, once Wait has returned, ends a last line that has no
 // newline and syncs the journal.
 type journalWriter struct {
-	file    *os.File
+	file    syncWriter
 	partial []byte
 	err     error
 }
