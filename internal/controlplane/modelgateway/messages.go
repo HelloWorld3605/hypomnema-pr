@@ -155,6 +155,12 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 
+	if record.Attempts == 0 {
+		// Refused before any target was tried (a model served on chat completions only, issue #1706): nothing was
+		// served, so nothing is recorded, as /v1/responses records nothing then (issue #1147).
+		return
+	}
+
 	record.Duration = s.svc.clock.Now().Sub(started)
 
 	// The client may be gone by now; the record is kept all the same.
