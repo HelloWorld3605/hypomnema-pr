@@ -340,7 +340,7 @@ func (s *Server) recordResponsesCooling(
 }
 
 // passResponses sends a Responses request to one target: a Codex subscription
-// under its accounts, or an OpenCode Go or Zen model under the provider's keys,
+// under its accounts, or an OpenCode Go model under the provider's keys,
 // the client's body with the model's name at OpenCode and as a stream (issues
 // #854, #965). A body that
 // cannot be sent, the client's to fix, is a *badMessagesError.

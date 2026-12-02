@@ -40,11 +40,14 @@ type fakeRunner struct {
 	released []string
 	answers  map[string][]nodeproto.Question
 	asked    map[string]string // report id → question id
+	// withdrawn are the questions the worker withdrew, by report id.
+	withdrawn map[string]bool
 }
 
 func newFakeRunner() *fakeRunner {
 	return &fakeRunner{
 		workers: map[string]daemon.Reporter{}, answers: map[string][]nodeproto.Question{}, asked: map[string]string{},
+		withdrawn: map[string]bool{},
 	}
 }
 
@@ -89,6 +92,22 @@ func (r *fakeRunner) Answer(id string, q nodeproto.Question) {
 }
 
 func (r *fakeRunner) ItemsAcked(nodeproto.ItemsAck) {}
+
+// Withdrawn says a question's ask was withdrawn, as withdraw recorded it.
+func (r *fakeRunner) Withdrawn(_, reportID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.withdrawn[reportID]
+}
+
+// withdraw records that the worker withdrew the question it asked with reportID.
+func (r *fakeRunner) withdraw(reportID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.withdrawn[reportID] = true
+}
 
 func (r *fakeRunner) Asked(_, reportID, questionID string) {
 	r.mu.Lock()
@@ -624,7 +643,7 @@ func TestWorkerAsksAndGetsTheAnswer(t *testing.T) {
 	worker := r.worker(t)
 	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
 
-	reportID, err := worker.Ask(t.Context(), nodeproto.Ask{
+	reportID, err := worker.Ask(t.Context(), 1, nodeproto.Ask{
 		Text: "goth or hand-written OAuth?", Options: []nodeproto.Option{{Label: "goth"}, {Label: "hand-written"}},
 		To: "owner",
 	})

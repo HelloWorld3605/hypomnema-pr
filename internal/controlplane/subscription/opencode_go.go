@@ -54,8 +54,8 @@ const (
 	WireMessages  = "messages"
 )
 
-// openCodeKey is what OpenCode's two providers keyed by a Console API key share (OpenCode Go, issue #854, and OpenCode
-// Zen, issue #965): a key the owner pastes, never a login, nothing to refresh, and the gateway's name on each call.
+// openCodeKey is what an OpenCode provider keyed by a Console API key needs (OpenCode Go, issue #854): a key the owner
+// pastes, never a login, nothing to refresh, and the gateway's name on each call.
 type openCodeKey struct {
 	runtime, product string
 	// base is OpenCode's origin; a test names its own.
@@ -99,7 +99,7 @@ func (k *openCodeKey) Refresh(context.Context, vault.Payload) (vault.Refreshed, 
 func (*openCodeKey) Identify(vault.Payload) (Identity, error) { return Identity{}, nil }
 
 // header is what every call to OpenCode carries: the key and the gateway's name, as Go asks of a client (go.mdx
-// "Where can I use it?"); Zen is called the same way, with no OpenCode identity (owner, 2026-11-20).
+// "Where can I use it?"), with no OpenCode identity (owner, 2026-11-20).
 func (*openCodeKey) header(token Token) http.Header {
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token.AccessToken)
@@ -257,4 +257,13 @@ func (*OpenCodeGo) limitsPlan(status int, current string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// free says a model is priced 0 both in and out ("`0` means free", models.mdx
+// "Fields"; omniroute opencodeFreeTierContract.ts). A model with no price is
+// not taken for free.
+func (m openCodeModel) free() bool {
+	in, out := m.Cost.Text.Input.Price, m.Cost.Text.Output.Price
+
+	return in != nil && out != nil && *in == 0 && *out == 0
 }

@@ -189,8 +189,8 @@ func TestAnAntigravityImageWithCreditsSpentRestsTheUsageWait(t *testing.T) {
 }
 
 // Scenario (review of PR #1342, P2): Anthropic refuses the sign-in with a Retry-After of 30 s. A refused sign-in
-// changes only when the owner signs in again, so the account rests the usage wait whatever the header says, as a
-// spent Zen balance does (opencode_adapter.go, "An hour whatever Retry-After says").
+// changes only when the owner signs in again, so the account rests the usage wait whatever the header says
+// (ownersWait).
 func TestARefusedClaudeSignInIgnoresAShortRetryAfter(t *testing.T) {
 	t.Parallel()
 

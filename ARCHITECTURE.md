@@ -457,7 +457,16 @@ sequenceDiagram
   again, and only the node's `stopped`, a final report, or a confirmed `exited` (its payload says `confirmed`, or
   the node's hello said `confirms_exits`; the receipt hashes no payload) settles it (issue #1548, after Omnara sending an accepted terminate again). Ask receipts are kept
   out of the count trim, and an ask sent again at a later epoch under its report id gets the question kept at an
-  earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Nothing
+  earlier one, on the node's own live Dispatch; the hello's answer says `asks_across_epochs` (issue #1553). Only
+  after a hello that said it, a node holds a question or an answer-ack behind its Dispatch's unanswered reattach,
+  and the reattach's answer moves each one still queued to the new epoch in the same transaction, with its report id
+  and its place in the queue, and a copy taken before the move is never sent at the old epoch; else it replays as
+  before. A question's report id is derived from its bridge question
+  (`rep_<dispatch>_q<seq>`), so a relay repeated after a restart sends the same report, and a question an earlier
+  release queued under a random id and never marked is taken for the bridge question of the same text, withdrawn
+  or not. A cancelled
+  `ask` marks its bridge question `withdrawn`: the node never sends it, takes it out of its outbox, and checks the
+  mark again just before a send; one already sent stays with the control plane (issue #1553). Nothing
   else ends an unknown Dispatch: no timer does, and no route or command settles one, but for the owner's
   `POST /tasks/{task_id}/end-stop` (`hypomnema tasks end-stop`), which ends a `stop_unknown` Dispatch and its Task
   `canceled`, never retried (owner, 2026-12-02). A cancel stops the Dispatch and cancels the Task only once
@@ -2583,8 +2592,8 @@ flowchart LR
   first slash (`profilestore` `ModelRef`, as 9router's `parseModel`). A bare name is refused when it is applied,
   when the Task is made and when it is dispatched, with the names it could be written as ("name it
   <provider>/<model>, such as …", as omniroute's "Use provider/model prefix" and LiteLLM's "Pass model as E.g.
-  huggingface/starcoder"); it is never resolved by which provider offers it, so a provider added later (OpenCode
-  Zen, #965) changes no meaning.
+  huggingface/starcoder"); it is never resolved by which provider offers it, so a provider added later changes no
+  meaning.
   A profile version is restored by its id (`POST /profiles/{name}/versions/{version_id}/restore`, the profile page's
   Restore): its own source as the page shows it, with its tool policy as migration 00123 re-expressed it (never the
   old allowlist its YAML still writes); the
@@ -4178,18 +4187,6 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   a window Go calls `rate-limited` shown used up (omp `opencode-go.ts`). A 403 there is a key whose workspace has no
   Go subscription: the account's plan is set to "no Go subscription" (opencode `usage-limits.ts`); an answer clears
   it. The gateway's OpenCode Go provider runs under these accounts (below).
-- OpenCode Zen (issue #965, [research](docs/research/2026-11-20-opencode-zen-provider.md)): no login. Each Console
-  API key is an account of runtime `opencode_zen`, added as a Go key is (`accounts add opencode_zen <label> --token -`
-  or the Models page); a runtime of its own, so a Go key resting on its monthly limit does not stop Zen and an empty
-  balance does not stop Go (9router and omniroute keep the two providers apart). The same key may be added under
-  both. Each key is served its own workspace's list, and a model goes only to a key whose list has it, as a Codex
-  account's does (#814): two keys may be of two workspaces. `accounts models` reads the Console list, `GET opencode.ai/console/api/v1/models`, provider `opencode`: the
-  models the workspace has enabled, their chat models on a wire the gateway calls, each with its wire, window and
-  largest output, leaving out models priced 0 in and out (free models, which OpenCode refuses with 403 to a key,
-  even one of its own Console; omniroute tells them by their price; the gateway serves them with no key as OpenCode
-  Free, below, issue #1706). There is no limits
-  call: Zen spends the workspace's balance, and no balance or usage is read. The gateway's OpenCode Zen provider runs
-  under these accounts (below).
 - OpenRouter (issue #1216): no login. Each OpenRouter API key is an account of runtime `openrouter`, added as a Go key
   is (`accounts add openrouter <label> --token -` or the Models page's "Add account" under OpenRouter), sealed in the
   vault, with nothing to refresh, as 9Router keeps one OpenRouter connection with its API key
@@ -4280,15 +4277,15 @@ flowchart LR
 
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
 [decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
-OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions, OpenCode Go, OpenCode Zen and OpenCode Free, searches the web and reads pages, makes images,
-and asks OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
+OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
+Claude subscriptions, OpenCode Go and OpenCode Free, searches the web and reads pages, makes images, and asks
+OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
   kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
-  `claude_subscription`, `opencode_go`, `opencode_zen`, `opencode_free`) and
+  `claude_subscription`, `opencode_go`, `opencode_free`) and
   a model that provider offers, so a model that cannot
   be served is refused when applied.
 - The gateway serves every model of every subscription under `<provider>/<model>`, such as
@@ -4305,13 +4302,13 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
   no other's; when a read of an account with no list yet ends, answered or not, the providers are updated then, not at
   the next hour), and for Claude the last list an account answered, kept for an hour and then replaced only by a
   newer answer from its first active account that answers, whatever accounts are disabled or fail meanwhile, as before
-  (neither reads Anthropic's list per account; OpenCode Go's and Zen's wires are read the same way),
+  (neither reads Anthropic's list per account; OpenCode Go's wires are read the same way),
   Codex (`GET chatgpt.com/backend-api/codex/models`, the models it lists in its picker), Anthropic
   (`GET api.anthropic.com/v1/models` with the OAuth token), Antigravity (`fetchAvailableModels`, without internal
   or disabled ones, omp's denylist `chat_20706`, `chat_23310`, `gemini-2.5-pro`, and names starting with `tab_`
   as in 9router-go and 9router, issue #1491) and OpenCode Go
   (`GET opencode.ai/inference/go/v1/models`, its chat models on a wire the gateway calls, each with its wire, window
-  and largest output; issue #854) and OpenCode Zen (each key's Console list above, unioned as Codex's; issue #965).
+  and largest output; issue #854).
   OpenCode Free, which has no account, is given OpenCode's public list read with no key (`GET opencode.ai/zen/v1/models`,
   `subscription.OpenCodeFree`), its chat models on the chat completions wire priced 0 in and out and not deprecated,
   at each update (`VendorModels.WithFreeModels`; issue #1706, as OmniRoute's `deriveFreeIdsFromCatalog` reads the free
@@ -4319,7 +4316,7 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
   model the free tier stopped giving is no longer served; a model a Bot or profile uses leaves with the others
   (`ReplaceProviderModels`, review of PR #1711), and only a list that cannot be read leaves it as it is.
   OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
-  and Zen's providers also drop a model they list that two readings in a row left out
+  provider also drops a model it lists that two readings in a row left out
   (each counted once, by when it was read), since its requests go only to accounts whose list has the model (issue
   [#814](https://github.com/kl3inIT/hypomnema/issues/814)); each model is dropped on its own, so a model a profile
   uses keeps only itself. Claude's provider
@@ -4354,13 +4351,12 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
   account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from
   CLIProxyAPI's registry at `dbe641f2` (issues #399, #1491). Claude 5.5, Gemini 3.8 Flash and Gemini 4 effort names
   without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name.
-  OpenCode Zen takes its live Console limits first, then the
-  models.dev `opencode` catalog. Effort levels are only those the gateway gives the first target's provider as
+  Effort levels are only those the gateway gives the first target's provider as
   levels of their own: Codex none to xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is
   low's), Antigravity's Gemini low,
   medium and high and its other models none; an OpenAI-compatible provider gets any. A level set that the provider
   is not given is refused when applied. `GET /gateway/models` answers each model's `attributes`: each value with its
-  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `opencode_zen`, `unknown`) and models.dev's
+  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `unknown`) and models.dev's
   value beside it, and the `price` its usage is counted at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
   `%2F`) sets them in the model's YAML, keeping the rest of it; one left out comes from models.dev again. The Models
   page lists the gateway's models with them, each with an edit form whose empty fields show models.dev's values.
@@ -4431,7 +4427,7 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
 - `POST /v1/responses` (issue #107, after 9router-go;
   [research](docs/research/2026-11-10-codex-responses-passthrough.md)) is for a client that speaks OpenAI's Responses
   format, which the Codex CLI does and nothing else. It serves a model's `codex_subscription` targets, and its
-  `opencode_go` and `opencode_zen` targets whose model OpenCode serves on Responses (issues #854, #965; the body as
+  `opencode_go` targets whose model OpenCode serves on Responses (issue #854; the body as
   the client sent it, the model's name at OpenCode and `stream` on, under the provider's keys as the chat route sends
   it below). A target served on chat, an OpenCode model on chat or an `openai_compatible` provider, is asked in
   chat's format and answered back in Responses events (issue #1144, below):
@@ -4508,9 +4504,9 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
 - `POST /v1/messages` and `POST /v1/messages/count_tokens` (issue #273, after CLIProxyAPI;
   [research](docs/research/2026-11-13-gateway-features.md)) are for a client that speaks Anthropic's Messages format,
   Claude Code above all (`ANTHROPIC_BASE_URL` the gateway's origin, `ANTHROPIC_API_KEY` a gateway key). They try a
-  model's targets in order, the next on a refusal whose cooling code moves on (below). An `opencode_go` or `opencode_zen` target whose model OpenCode
-  serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issues #854,
-  #965), and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
+  model's targets in order, the next on a refusal whose cooling code moves on (below). An `opencode_go` target whose model OpenCode
+  serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issue #854),
+  and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
   - The body is passed on as sent but for the model's name (`modelgateway/claude`, `PassThrough`). A client that is
     Claude Code (`X-App: cli`, a `claude-cli/` User-Agent, a `claude-code-` beta, a `metadata.user_id`) keeps its
     `anthropic-*`, `x-stainless-*`, `x-claude-code-*`, User-Agent and Accept headers, with `oauth-2025-04-20` added
@@ -4864,7 +4860,7 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
     `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
     spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the
     structured code first, then the status, then the words, with opencode's code sets and words
-    (`provider-error.ts`): a 402 is always `billing`; a billing code (Zen's quota codes, Google's
+    (`provider-error.ts`): a 402 is always `billing`; a billing code (OpenCode's quota codes, Google's
     `INSUFFICIENT_G1_CREDITS_BALANCE`), a usage code (`GoUsageLimitError`, `FreeUsageLimitError`, Codex's
     `usage_limit_reached`, Google's `QUOTA_EXHAUSTED`), an auth code, or a server code on no 4xx decides; then
     401/403, a 429 (its words say a spent balance or a used-up plan, else a rate limit), a generic throttle code
@@ -5102,29 +5098,18 @@ and asks OpenRouter's decision models (below). Other provider formats and other 
     nothing. Migration 00205 (`free_go_models_wait_no_more`) forgot once every Go model's wait written before.
   - Not built: the "Extra Usage" balance, a per-model wire for pi's `models.json` (pi speaks chat to a
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
-- `opencode-zen` (kind `opencode_zen`, issue #965, seeded by its migration unless the owner already named a provider
-  `opencode-zen`, which is then left as it is: Zen is served under a provider of kind `opencode_zen` the owner names.
-  Its way back leaves the code before rows it runs: a Task's Zen model is taken off, a profile version, Bot or chat on
-  Zen keeps no model, a Bot's Zen fallbacks and the gateway's Zen targets go (a gateway model with no other target
-  with them), and Zen's accounts stay;
-  [research](docs/research/2026-11-20-opencode-zen-provider.md)) serves OpenCode Zen, OpenCode's models paid from the
-  workspace's balance, as `opencode-zen/<model>` under the Zen keys the owner added as accounts (above). It is
-  OpenCode Go's adapter with Zen's kind, runtime and root:
-  - Each model is called at `opencode.ai/inference` (OpenCode's inference root, not the references' older `/zen/v1`)
-    on the wire the Console list names for it, at the same three paths, translated the same way, with the same
-    headers: the key, `User-Agent: hypomnema/<version>` and the hashed `x-opencode-session`. No OpenCode identity is
-    sent under a key (owner, 2026-11-20), so Zen serves none of OpenCode's free models: `opencode-free` does (below).
-  - A 402, or a refusal carrying one of OpenCode's quota codes (`insufficient_quota`, `usage_not_included`,
-    `billing_error`, `budgetlimiterror`, `creditlimitexceeded`, read where opencode reads codes: `code`,
-    `error_type`, `error.code`, `error.type`, `error.error_type`, or a message's `[code]` label), is a used-up balance
-    or budget: the key rests an hour whatever `Retry-After` says (a balance comes back only when the owner adds
-    credit) and the request moves to the next key; a quota code on a status that would not move on (a 400) is
-    answered as 402, the class opencode reads both as (`provider-error.ts` `QUOTA_CODES` and its 402; omniroute's
-    402 `quota_exhausted`). A 401
-    marks the key refused. Any other refusal rests the key as every built-in provider's account rests (above).
-  - Not built: Zen's balance or usage, recording the `usage.cost` Zen answers or using its price rows for billing
-    (the maker's row still applies where available), Gemini, `interactions`, image models. The free models, left out
-    here on 2026-11-20, are served by `opencode-free` since issue #1706 (owner, 2026-12-02).
+- OpenCode Zen (kind `opencode_zen`, issue #965) is gone (issue #1707; owner, 2026-12-02). Migration
+  `remove_opencode_zen_provider` deletes every provider of kind `opencode_zen` with its models and hidden models,
+  after leaving what named one without it, as 00156's Down did: a Task's Zen model is taken off; a profile version,
+  Bot, Bot version or chat on Zen keeps no model and no fallbacks, since fallbacks follow a primary
+  (`CheckFallbacksTx`), so it saves and restores again; another keeps its fallbacks but Zen's; the gateway's Zen
+  targets go (a gateway model with no other target with them). A profile version's YAML, as the editor shows and
+  Restore applies it, leaves out a provider or model its row no longer has and keeps the effort the row kept
+  (`model: {effort: high}`), writing out YAML aliases and merge keys first (`EditableSource`). An undo of a Bot's
+  change checks its fallbacks as a save does, so it never puts back a fallback whose provider is gone. A role routing the owner applied,
+  a gateway model's YAML and a gateway key's list of models are left as written, Zen's names in them included. Past
+  `gateway_usage` rows stay as history, and an account of runtime `opencode_zen` stays until the owner deletes it,
+  served by nothing. Its Down seeds `opencode-zen` again as 00156 did, without what Up took off.
 - `opencode-free` (kind `opencode_free`, issue #1706, seeded by its migration unless the owner already named a provider
   `opencode-free`, which is then left as it is; its way back clears what names it as 00156's does for Zen) serves
   OpenCode's free models as `opencode-free/<model>` with no account and no key, done as OmniRoute does it (owner,
@@ -6679,7 +6664,11 @@ its client API, its CLI and the Bots' tools.
   (`inbox_update` `why_open` `promised`), as inbox-zero keeps one status per thread; `brief.md`'s replies owed today
   are the `asked_directly` items due today. A run gets at most 15 conversations (`perRun`), direct chats and those that
   tag or name the owner first, then groups, chats with only his own new messages, mail and meetings; the rest is
-  carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). A conversation of
+  carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). With
+  `triageDecisions` on in `thu-ky/filters.json` (off by default, on nowhere), the check asks the decision model one
+  choice question per conversation new this run and sets aside one it answers `skip` at 0.6 or more; anything else,
+  an error or 4 s without an answer leaves it as it was (issue #1216, decision 8). The check's box has no way to reach
+  the gateway yet, so on it only says so (`deploy/thu-ky/README.md`, "The triage's decision"). A conversation of
   Zalo, WhatsApp or Telegram is named `<integration>:<label>`, the label the reads' answers give when the Bot has one account
   and its tools' schemas name none (issue #1124). After the batch, `triage` gives a priority with its reason and a
   project to each open or proposed item of its own that has none (those added before #1157; the store lets a Bot
@@ -8650,7 +8639,7 @@ Node (`internal/node`):
   - `/settings/models` (under Gateway, [issue #199](https://github.com/kl3inIT/hypomnema/issues/199), step 1;
     [research](docs/research/2026-11-12-model-gateway-pages.md)) shows where models come from
     (`web/src/features/models/`).
-    - Each provider, a subscription (Claude, Codex, Antigravity, OpenCode Go, OpenCode Zen) under "Subscriptions"
+    - Each provider, a subscription (Claude, Codex, Antigravity, OpenCode Go) under "Subscriptions"
       or one reached with a key under "API providers", is one row, closed by default (issue #1401, after OpenClaw's
       `ProviderRow`). Closed, it shows its mark, its name, its one account's label or how many accounts it has (a
       key provider: where its key is kept), how many models, with how many of them are hidden, and one status

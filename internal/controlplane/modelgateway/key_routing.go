@@ -49,7 +49,6 @@ var accountRuntimes = map[string]string{
 	"claude_subscription":      claudeAccountRuntime,
 	"antigravity_subscription": antigravityRuntime,
 	openCodeGoKind:             openCodeGoRuntime,
-	openCodeZenKind:            openCodeZenRuntime,
 }
 
 // OwnAccounts reports whether the key may use only the accounts chosen for it.

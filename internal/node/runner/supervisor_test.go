@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/node/daemon"
 	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
@@ -377,12 +378,16 @@ func (t *fakeTurn) seen() []line {
 
 // reporter records what the Supervisor reports.
 type reporter struct {
-	mu       sync.Mutex
-	started  []string
-	asks     []nodeproto.Ask
-	received []string
-	finished []nodeproto.Finished
-	kinds    []string
+	mu      sync.Mutex
+	started []string
+	asks    []nodeproto.Ask
+	askIDs  []string
+	// queued are the questions QueuedAsks says wait in the outbox; withdrawn the report ids Withdraw was given.
+	queued    []nodeproto.Report
+	withdrawn []string
+	received  []string
+	finished  []nodeproto.Finished
+	kinds     []string
 	// startErr and askErr, when set, are what Started and Ask return.
 	startErr error
 	askErr   error
@@ -419,7 +424,8 @@ func (r *reporter) startedCount() int {
 	return len(r.started)
 }
 
-func (r *reporter) Ask(_ context.Context, a nodeproto.Ask) (string, error) {
+// Ask records the question and returns the report id the daemon derives from its bridge question.
+func (r *reporter) Ask(_ context.Context, seq int, a nodeproto.Ask) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -427,10 +433,30 @@ func (r *reporter) Ask(_ context.Context, a nodeproto.Ask) (string, error) {
 		return "", r.askErr
 	}
 
+	reportID := daemon.QuestionReportID(r.ID(), seq)
 	r.asks = append(r.asks, a)
+	r.askIDs = append(r.askIDs, reportID)
 	r.kinds = append(r.kinds, nodeproto.ReportQuestion)
 
-	return "rep_q", nil
+	return reportID, nil
+}
+
+// QueuedAsks are the questions an earlier daemon left in the outbox, as the test put them there.
+func (r *reporter) QueuedAsks(context.Context) ([]nodeproto.Report, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return slices.Clone(r.queued), nil
+}
+
+// Withdraw notes the question taken out of the outbox.
+func (r *reporter) Withdraw(_ context.Context, reportID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.withdrawn = append(r.withdrawn, reportID)
+
+	return nil
 }
 
 func (r *reporter) asked() int {
@@ -1089,8 +1115,8 @@ type ackedBeforeReturn struct {
 	ack func(reportID string)
 }
 
-func (r *ackedBeforeReturn) Ask(ctx context.Context, a nodeproto.Ask) (string, error) {
-	reportID, err := r.reporter.Ask(ctx, a)
+func (r *ackedBeforeReturn) Ask(ctx context.Context, seq int, a nodeproto.Ask) (string, error) {
+	reportID, err := r.reporter.Ask(ctx, seq, a)
 	if err == nil {
 		r.ack(reportID)
 	}
@@ -1244,7 +1270,7 @@ type slowAsk struct {
 	asking, canceled, gate chan struct{}
 }
 
-func (r *slowAsk) Ask(ctx context.Context, _ nodeproto.Ask) (string, error) {
+func (r *slowAsk) Ask(ctx context.Context, _ int, _ nodeproto.Ask) (string, error) {
 	close(r.asking)
 	<-ctx.Done()
 	close(r.canceled)

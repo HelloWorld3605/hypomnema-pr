@@ -118,8 +118,13 @@ func (s *DB) AddOffer(ctx context.Context, o nodeproto.Offer, accept nodeproto.R
 // Accept records the control plane's accept or reattach response. A Dispatch whose worker ended meanwhile stays
 // ended, and its final report, queued at the epoch held before, is queued again at the new epoch, in the same
 // transaction: the reattach proved the same process, and a report at the old epoch would be refused as stale (issue
-// #1497). It returns the reports queued again, for the caller to send.
-func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) ([]nodeproto.Report, error) {
+// #1497). With moveAsks, which the daemon gives for a reattach's answer from a control plane that said
+// asks_across_epochs at hello, every question and answer-ack still queued for the Dispatch at an earlier epoch takes
+// the new one in the same transaction, keeping its report id and its place in the queue (issue #1553, Q1 and Q6;
+// Omnara keeps a report's one id, statedb/report.go:204-226, and Kafka's producer an attempt's identity,
+// RecordAccumulator.java:1036-1048). It returns the reports moved and the reports queued again, in queue order, for
+// the caller to send.
+func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted, moveAsks bool) ([]nodeproto.Report, error) {
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return nil, fmt.Errorf("encoding accepted: %w", err)
@@ -142,16 +147,86 @@ func (s *DB) Accept(ctx context.Context, id string, a nodeproto.Accepted) ([]nod
 			return fmt.Errorf("recording the accept of %s: %w", id, err)
 		}
 
+		if moveAsks {
+			if again, err = moveQueuedAsks(ctx, tx, id, a.Epoch); err != nil {
+				return err
+			}
+		}
+
 		if State(state) != StateEnded {
 			return nil
 		}
 
-		again, err = requeueFinal(ctx, tx, now, id, a.Epoch)
+		finals, err := requeueFinal(ctx, tx, now, id, a.Epoch)
+		again = append(again, finals...)
 
 		return err
 	})
 
 	return again, err
+}
+
+// askKinds are the reports of a worker's questions that a reattach moves to its epoch (issue #1553, Q1).
+var askKinds = []string{nodeproto.ReportQuestion, nodeproto.ReportAnswerAck}
+
+// moveQueuedAsks gives every question and answer-ack of a Dispatch queued at an epoch before epoch that epoch, in
+// place: the same report id and the same place in the queue, so a control plane that kept one at the earlier epoch
+// finds it by its id (issue #1553, Q1 and Q3).
+func moveQueuedAsks(ctx context.Context, tx *sql.Tx, id string, epoch int) ([]nodeproto.Report, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT seq, report FROM outbox
+		WHERE json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') IN (?, ?)
+		  AND json_extract(report, '$.epoch') < ?
+		ORDER BY seq`, id, askKinds[0], askKinds[1], epoch)
+	if err != nil {
+		return nil, fmt.Errorf("reading the questions queued for %s: %w", id, err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	var (
+		seqs  []int64
+		moved []nodeproto.Report
+	)
+
+	for rows.Next() {
+		var (
+			seq int64
+			raw string
+		)
+
+		if err := rows.Scan(&seq, &raw); err != nil {
+			return nil, err
+		}
+
+		var r nodeproto.Report
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			return nil, fmt.Errorf("decoding a queued report: %w", err)
+		}
+
+		r.Epoch = epoch
+		seqs, moved = append(seqs, seq), append(moved, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading the questions queued for %s: %w", id, err)
+	}
+
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("reading the questions queued for %s: %w", id, err)
+	}
+
+	for i, r := range moved {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return nil, fmt.Errorf("encoding report %s: %w", r.ReportID, err)
+		}
+
+		if _, err := tx.ExecContext(ctx, `UPDATE outbox SET report = ? WHERE seq = ?`, string(raw), seqs[i]); err != nil {
+			return nil, fmt.Errorf("moving report %s to epoch %d: %w", r.ReportID, epoch, err)
+		}
+	}
+
+	return moved, nil
 }
 
 // finalKinds are the reports that end a Dispatch (End).
@@ -334,6 +409,41 @@ func (s *DB) Enqueue(ctx context.Context, r nodeproto.Report) error {
 	return s.tx(ctx, func(tx *sql.Tx, now int64) error { return enqueue(ctx, tx, now, r) })
 }
 
+// EnqueueHeld queues a report of a Dispatch the node holds, at the epoch it holds it at, read in the same
+// transaction, as End does (issue #1497): an accept or a reattach answered meanwhile is never missed (issue #1553,
+// Q1). A report already queued under its id stays as it was queued and is returned, so a question relayed again
+// after a restart is the same report (Q5). It returns the report as queued.
+func (s *DB) EnqueueHeld(ctx context.Context, r nodeproto.Report) (nodeproto.Report, error) {
+	err := s.tx(ctx, func(tx *sql.Tx, now int64) error {
+		err := tx.QueryRowContext(ctx, `SELECT epoch FROM dispatches WHERE id = ?`, r.DispatchID).Scan(&r.Epoch)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: dispatch %s", ErrNotFound, r.DispatchID)
+		}
+
+		if err != nil {
+			return fmt.Errorf("reading the epoch of %s: %w", r.DispatchID, err)
+		}
+
+		if err := enqueue(ctx, tx, now, r); err != nil {
+			return err
+		}
+
+		var raw string
+		if err := tx.QueryRowContext(ctx, `SELECT report FROM outbox WHERE report_id = ?`, r.ReportID).
+			Scan(&raw); err != nil {
+			return fmt.Errorf("reading report %s: %w", r.ReportID, err)
+		}
+
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			return fmt.Errorf("decoding report %s: %w", r.ReportID, err)
+		}
+
+		return nil
+	})
+
+	return r, err
+}
+
 func enqueue(ctx context.Context, tx *sql.Tx, now int64, r nodeproto.Report) error {
 	raw, err := json.Marshal(r)
 	if err != nil {
@@ -388,6 +498,54 @@ func (s *DB) StartPending(ctx context.Context, dispatchID string) (bool, error) 
 	}
 
 	return pending, nil
+}
+
+// ReattachPending says a reattach of a Dispatch waits in the outbox that is not older than the epoch the Dispatch is
+// held at: its answer has not been applied yet (the daemon's staleReattach is the other side; issue #1548). A
+// question waits behind it (issue #1553, Q2).
+func (s *DB) ReattachPending(ctx context.Context, dispatchID string) (bool, error) {
+	var pending bool
+
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM outbox o
+		WHERE json_extract(o.report, '$.dispatch_id') = ? AND json_extract(o.report, '$.kind') = ?
+		  AND NOT EXISTS (SELECT 1 FROM dispatches d
+			WHERE d.id = json_extract(o.report, '$.dispatch_id') AND json_extract(o.report, '$.epoch') < d.epoch))`,
+		dispatchID, nodeproto.ReportReattach).Scan(&pending)
+	if err != nil {
+		return false, fmt.Errorf("reading the reattach of %s: %w", dispatchID, err)
+	}
+
+	return pending, nil
+}
+
+// QueuedQuestions returns the questions of a Dispatch that wait in the outbox, in the order queued.
+func (s *DB) QueuedQuestions(ctx context.Context, dispatchID string) ([]nodeproto.Report, error) {
+	pending, err := s.Pending(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []nodeproto.Report
+
+	for _, r := range pending {
+		if r.DispatchID == dispatchID && r.Kind == nodeproto.ReportQuestion {
+			out = append(out, r)
+		}
+	}
+
+	return out, nil
+}
+
+// DropQuestion takes a question of a Dispatch out of the outbox, if it waits there: its ask was withdrawn (issue
+// #1553, Q4).
+func (s *DB) DropQuestion(ctx context.Context, dispatchID, reportID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM outbox WHERE report_id = ?
+		AND json_extract(report, '$.dispatch_id') = ? AND json_extract(report, '$.kind') = ?`,
+		reportID, dispatchID, nodeproto.ReportQuestion); err != nil {
+		return fmt.Errorf("removing question %s: %w", reportID, err)
+	}
+
+	return nil
 }
 
 // Report returns one queued report.

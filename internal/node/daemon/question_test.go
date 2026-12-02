@@ -28,6 +28,7 @@ func (r *askRunner) Adopt(context.Context, statedb.Dispatch, Reporter) error { r
 func (r *askRunner) Stop(string)                                             {}
 func (r *askRunner) Release(string)                                          {}
 func (r *askRunner) Answer(string, nodeproto.Question)                       {}
+func (r *askRunner) Withdrawn(string, string) bool                           { return false }
 func (r *askRunner) ItemsAcked(nodeproto.ItemsAck)                           {}
 
 func (r *askRunner) Asked(_, reportID, questionID string) {
@@ -103,7 +104,7 @@ func TestOnlyARefusalForGoodFailsTheAsk(t *testing.T) {
 	require.Len(t, started, 1)
 	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{ReportID: started[0], Status: nodeproto.AckCommitted}))
 
-	long, err := worker.Ask(ctx, nodeproto.Ask{Text: "too long", To: "owner"})
+	long, err := worker.Ask(ctx, 1, nodeproto.Ask{Text: "too long", To: "owner"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{long}, sent())
 
@@ -136,7 +137,7 @@ func TestOnlyARefusalForGoodFailsTheAsk(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, sent(), "a refused question is settled, not sent again")
 
-	short, err := worker.Ask(ctx, nodeproto.Ask{Text: "short", To: "owner"})
+	short, err := worker.Ask(ctx, 2, nodeproto.Ask{Text: "short", To: "owner"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{short}, sent())
 	require.NoError(t, d.acked(ctx, nodeproto.ReportAck{

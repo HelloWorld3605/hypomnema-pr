@@ -186,7 +186,8 @@ func TestAskWaitsWithProgressUntilAnswered(t *testing.T) {
 }
 
 // Scenario: Claude Code cancels a waiting ask (an interrupt). The call ends
-// at once, saying the question was withdrawn.
+// at once, saying the question was withdrawn, and the question is recorded as
+// withdrawn, so the node never sends it (issue #1553, Q4).
 func TestCancelledAskEnds(t *testing.T) {
 	t.Parallel()
 
@@ -198,6 +199,11 @@ func TestCancelledAskEnds(t *testing.T) {
 	c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 9}})
 
 	assert.Equal(t, "The question was withdrawn.", text(t, c.read()))
+
+	qs, err := bridge.Questions(c.dir)
+	require.NoError(t, err)
+	require.Len(t, qs, 1)
+	assert.True(t, bridge.Withdrawn(c.dir, qs[0].Seq), "a canceled ask is recorded as withdrawn")
 }
 
 // Scenario: a worker's options, as the ask and finish tools take them

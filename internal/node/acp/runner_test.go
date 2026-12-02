@@ -218,7 +218,9 @@ func (r *reporter) Started(_ context.Context, processRef, session string) error 
 	return nil
 }
 
-func (r *reporter) Ask(context.Context, nodeproto.Ask) (string, error) { return "rep_q", nil }
+func (r *reporter) Ask(context.Context, int, nodeproto.Ask) (string, error) { return "rep_q", nil }
+func (r *reporter) QueuedAsks(context.Context) ([]nodeproto.Report, error)  { return nil, nil }
+func (r *reporter) Withdraw(context.Context, string) error                  { return nil }
 
 func (r *reporter) AnswerReceived(context.Context, string) error { return nil }
 

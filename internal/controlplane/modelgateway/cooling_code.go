@@ -245,7 +245,7 @@ func providerCodes(body []byte) []string {
 	}
 
 	if json.Unmarshal(body, &answer) != nil {
-		if m := zenCodeLabel.FindStringSubmatch(string(body)); m != nil {
+		if m := openCodeLabel.FindStringSubmatch(string(body)); m != nil {
 			codes = append(codes, m[1])
 		}
 
@@ -260,7 +260,7 @@ func providerCodes(body []byte) []string {
 
 	label := func(v any) {
 		if text, ok := v.(string); ok {
-			if m := zenCodeLabel.FindStringSubmatch(text); m != nil {
+			if m := openCodeLabel.FindStringSubmatch(text); m != nil {
 				codes = append(codes, m[1])
 			}
 		}

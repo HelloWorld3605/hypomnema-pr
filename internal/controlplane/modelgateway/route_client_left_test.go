@@ -25,23 +25,9 @@ import (
 // was; a failure the provider sent still rests it, and the usage record keeps the outcome it had (owner,
 // 2026-12-01). The tests run in a synctest bubble over an in-memory network, as complete_caller_test.go's.
 
-// zenPaths are OpenCode Zen's models, one on each wire, as completePaths has OpenCode Go's.
-var zenPaths = []completePath{
-	{"OpenCode Zen chat", "opencode-zen/glm-5.3", jsonType, partialJSON, zenGateway},
-	{"OpenCode Zen messages", "opencode-zen/claude-sonnet-5-5", sse, strings.Join(claudeHello[:3], ""), zenGateway},
-	{"OpenCode Zen responses", "opencode-zen/gpt-6.1-sol", sse, helloEvents[0] + helloEvents[1], zenGateway},
-}
-
-func zenGateway(t *testing.T, backend *httptest.Server) (chatGateway, *accounts) {
-	t.Helper()
-
-	subs := &accounts{}
-
-	return newZenGateway(t, &goBackend{Server: backend}, &goBackend{Server: backend}, subs), subs
-}
-
-// chatPaths are the paths of the chat route: completePaths and Zen's.
-var chatPaths = append(append([]completePath{}, completePaths...), zenPaths...)
+// chatPaths are the paths of the chat route: completePaths, whose OpenCode Go paths cover each wire OpenCode Zen's
+// did until it was removed (issue #1707).
+var chatPaths = completePaths
 
 // chatChunk and chatEnd are a chat stream as a provider passed on as it is sends it: a chunk of text, then its end.
 var (
@@ -182,9 +168,6 @@ func routeCases() []routeCase {
 		routeCase{"messages/OpenCode Go messages", "/v1/messages", messagesBody, completePaths[4], both, passedWhole, true},
 		routeCase{"messages/OpenCode Go responses", "/v1/messages", messagesBody, completePaths[5], both,
 			translatedMessages, true},
-		routeCase{"messages/OpenCode Zen messages", "/v1/messages", messagesBody, zenPaths[1], both, passedWhole, true},
-		routeCase{"messages/OpenCode Zen responses", "/v1/messages", messagesBody, zenPaths[2], both,
-			translatedMessages, true},
 		routeCase{"count_tokens/Claude", "/v1/messages/count_tokens", messagesBody, completePaths[1], []bool{false},
 			nil, false},
 		routeCase{"messages/OpenCode Go chat", "/v1/messages", messagesBody, completePaths[3], both, translatedChat, true},
@@ -192,9 +175,6 @@ func routeCases() []routeCase {
 		routeCase{"responses/OpenCode Go responses", "/v1/responses", responsesBody, completePaths[5], stream,
 			clientGone, true},
 		routeCase{"responses/OpenCode Go chat", "/v1/responses", responsesBody, completePaths[3], stream, clientGone, true},
-		routeCase{"responses/OpenCode Zen responses", "/v1/responses", responsesBody, zenPaths[2], stream, clientGone,
-			true},
-		routeCase{"responses/OpenCode Zen chat", "/v1/responses", responsesBody, zenPaths[0], stream, clientGone, true},
 	)
 }
 

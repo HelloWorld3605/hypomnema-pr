@@ -432,6 +432,12 @@ func (s *Service) undoBot(ctx context.Context, q *store.Queries, now int64, r st
 
 	b.Provider = provider
 
+	// Its fallbacks too, as a save checks them (checkBotFallbacks): one whose provider is gone, as OpenCode Zen's
+	// went (issue #1707), would be put back and refuse the Bot's next save (review of PR #1712, round 2).
+	if err := checkBotFallbacks(ctx, q, &b); err != nil {
+		return err
+	}
+
 	if err := profilestore.CheckSkillsTx(ctx, q, b.Skills, b.SkillsOff); err != nil {
 		return err
 	}

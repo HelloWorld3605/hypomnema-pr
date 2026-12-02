@@ -345,7 +345,7 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 // logged-in accounts (internal/registry/model_registry.go). The table is left for a name made on purpose. OpenCode
 // Free has no account but is served the same way, from the list its hourly reading gives it (issue #1706).
 var subscriptionKinds = []string{
-	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind, openCodeZenKind,
+	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind,
 	openCodeFreeKind,
 }
 
@@ -508,8 +508,7 @@ func (s *Service) WithServedLimits(
 	return s
 }
 
-// WithServedWire gives the gateway the API a subscription's vendor serves each model on (OpenCode Go, issue #854,
-// and OpenCode Zen, issue #965).
+// WithServedWire gives the gateway the API a subscription's vendor serves each model on (OpenCode Go, issue #854).
 func (s *Service) WithServedWire(wire func(ctx context.Context, kind, upstream string) (string, bool)) *Service {
 	s.wire = wire
 

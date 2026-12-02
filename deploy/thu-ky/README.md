@@ -16,6 +16,7 @@ triage). Nothing here is built into the server; the server code it relies on is 
 | `triage-cases.json`, `triage.eval.mjs` | The replay cases (issues #1182, #1206), made up, each a world and what the triage must leave, run with `triage.md` and a real model. Only with `THU_KY_EVAL=1 node --test deploy/thu-ky/triage.eval.mjs` on a node with the gateway; CI never runs it. Run it after a change to `triage.md`. `triage-fake.test.mjs` checks the cases and the fake without a model, in CI. |
 | `triage-memory.mjs`, `triage-memory.test.mjs` | The Bot's memory in the replay (issue #1585): each case's notes, and `view`, `create`, `str_replace` and `insert` with the server's paths, limits, results and refusals, in today's layout or the split one (below). It also gives the split's topic list and checks whether a run read a note before it changed the Inbox. The test runs in CI, without a model. |
 | `triage-split.md`, `triage-split-tools.json` | The proposed split's own test inputs (#1468, step 1): the section on the owner's context that replaces `triage.md`'s in a split run, and the memory tool's text for it. Neither is the live prompt or the server's tool. |
+| `triage-decision-replay.mjs`, `triage-decision.test.mjs`, `triage-decision.eval.mjs`, `triage-decision-request.json`, `triage-fake-claude.mjs` | The triage's decision (issue #1216, below): the replay of the cases through today's triage and through the triage with its decision seam on, each run scored as `triage.eval.mjs` scores one (`triage-run.mjs` `judge`). In CI, `triage-fake-claude.mjs` stands in for the model, and the gateway's Go test runs the whole replay through the real `POST /v1/systemone` with a fake decision upstream; the eval runs it with the real models, only when asked. The request file is the triage's question as the check asks it. |
 | `new-messages.mjs` | The check of `triage`: counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (issue #1270), and wakes the Bot only when some are left. |
 | `brief.md` | The prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
 
@@ -118,6 +119,62 @@ another prompt, such as main's `triage.md` for a baseline; `HYPOMNEMA_TEST_CLAUD
 gateway's key allows it.
 
 The live prompt changes only when the owner runs `setup.sh` again after a release.
+
+### The triage's decision (issue #1216, decisions 8 and 9)
+
+The check may ask a decision model, through the model gateway's `POST /v1/systemone`, one `choice` question about
+each conversation before the Bot reads it, as OpenMausBot's routine check asks one about each new email and hands its
+AI turn only what was not called "skip" (`server/host/inbox-triage.ts`, `server/host/routine-checks.ts`). It is the
+setting `triageDecisions` of `thu-ky/filters.json`, **off by default**; off, the check is today's byte for byte and asks
+nothing (`triage-decision.test.mjs`).
+
+- On, each conversation new this run (a chat, a Lark thread, a mail thread; never a meeting, nor one carried from an
+  earlier run or joining a carried one) is read again with the check's tools, its latest 50 messages, and asked, at
+  most 20 a run and 4 at once (OpenMausBot `TRIAGE_BATCH`, `AT_ONCE`). The state is the conversation's source, its
+  name, whether it is direct, and its messages, the oldest first, each at most 500 characters, the newest kept within
+  6,000 (OpenMausBot `room-routing.ts`); the owner's own are from `owner`. The request names no model, so the
+  gateway's order answers: OpenCode's free Jev, then OpenRouter's free Perplexity decider, then its paid Jev.
+- The question (`triage`) is OpenMausBot's inbox triage's (`server/decider/inbox-triage.ts`), worded for chats:
+  `reply`, `important` and `skip`, with `done`, the fourth status of the issue's first use case, for a conversation
+  that finishes something. `triage-decision-request.json` is the question for case 1. A message with no text of its
+  own, a sticker, an image or a file, is its kind in brackets (`[sticker]`); a Lark post is its title and text; a
+  mail thread gives its latest 50 mails, as a chat its latest 50 messages.
+- A conversation answered `skip` at 0.6 or more is set aside: not told the Bot, not carried. Any other answer, a less
+  sure one, an answer that does not check out (a choice not offered, probabilities that are no distribution, a choice
+  that is not the likeliest; OpenMausBot `jev.ts` `parseChoice`), an error, or no answer in 4 s leaves it as the check
+  had it (OpenMausBot `INBOX_TRIAGE_TIMEOUT_MS`, "It fails open").
+- Not built yet: the check runs in its box with the run's token and no model, so it has no gateway key and no way to
+  reach `/v1/systemone`. On, it says so in its output ("the decision model was not asked") and is otherwise today's.
+  The way it reaches the gateway, and on which key its calls are counted, is a design still to choose.
+
+The replay (decision 9, `triage-decision-replay.mjs`) runs every case through the triage twice, as
+`triage.eval.mjs` runs a case: today's (the check as it is, then the triage's run on what it printed) and the
+decision's (the check with the decision on, then the triage's run on what it printed, or no run when it woke no one;
+when its check printed what today's did, today's run is its run). Each run is scored by what the case expects of the
+Inbox and the notes (`triage-run.mjs` `judge`, which `triage.eval.mjs` uses too). The two agree when both pass or both
+fail; the decision is better when only its run passes, worse when only today's does. A case that allows an item or
+none (`labelOf` "either") is reported, not scored. Every conversation the check knows counts, those waiting for the
+next check too. An answer is measured within the wait and scored at the check's 4 s: a later one is recorded and is
+no answer to the check. The report gives, per case and in all, each answer's choice and probability, latency, tokens
+and cost, the triage's runs and their cost, and what made a worse case fail.
+
+In CI, `triage-fake-claude.mjs` stands in for the triage's model (it adds one proposed item for each conversation the
+check names, which only makes each case's outcome known), and the gateway's Go test
+(`internal/controlplane/modelgateway/systemone_triage_test.go`) runs all the cases through the real
+`POST /v1/systemone` with a fake decision upstream, in a pull request's own checks. Against the real models it runs
+only with the owner's go-ahead: the triage's runs cost a model's runs, the cases' text goes to the decision models'
+vendors, and the last model of the order is paid. On a node with the gateway (`ANTHROPIC_BASE_URL`), as
+`triage.eval.mjs`:
+
+```
+THU_KY_DECIDE_EVAL=1 HYPOMNEMA_GATEWAY_URL=<the gateway's root> HYPOMNEMA_GATEWAY_KEY=<a key that may make decisions> \
+  [THU_KY_CLAUDE=claude] [HYPOMNEMA_TEST_CLAUDE_MODEL=<model>] [THU_KY_DECIDE_MODEL=<provider>/<model>] \
+  [THU_KY_CASES=<file>] [THU_KY_PROMPT=<file>] node --test deploy/thu-ky/triage-decision.eval.mjs
+```
+
+OpenRouter's models need the owner's OpenRouter key added as an Account of the `openrouter` provider; the free Jev
+needs none. `THU_KY_DECIDE_MODEL` asks one model in place of the order, to compare them. The eval waits 10 s for an
+answer, to measure it, and says how many took more than 4 s. The setting is turned on only after this replay.
 
 ### Topic notes: today's layout and the split (issue #1585)
 
