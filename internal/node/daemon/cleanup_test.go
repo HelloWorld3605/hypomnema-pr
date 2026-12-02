@@ -110,7 +110,12 @@ func TestReconnectBackfillsOnlyConfirmedStoppedWorktrees(t *testing.T) {
 	d := New(Config{WorktreeRoot: configuredRoot, Maintenance: &Maintenance{
 		NodeHome: root,
 		ShimRoot: filepath.Join(root, "run"),
-		Stopped:  func(id string, _ bool) bool { return id == dispatch && stopped },
+		Stopped: func(id string, _ bool) error {
+			if id == dispatch && stopped {
+				return nil
+			}
+			return diskguard.ErrInUse
+		},
 		CleanWorktree: func(ctx context.Context, path string, _ bool, recheck func() bool) error {
 			return diskguard.RemoveManagedTree(ctx, path, "", "", recheck)
 		},
@@ -189,7 +194,7 @@ func TestOversizedCleanupBatchRetriesWithoutDroppingSibling(t *testing.T) {
 	}
 	var removed []string
 	d := New(Config{WorktreeRoot: root, Maintenance: &Maintenance{
-		Stopped: func(string, bool) bool { return true },
+		Stopped: func(string, bool) error { return nil },
 		CleanWorktree: func(_ context.Context, path string, _ bool, stopped func() bool) error {
 			if stopped() {
 				removed = append(removed, path)
