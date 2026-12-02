@@ -6692,9 +6692,10 @@ its client API, its CLI and the Bots' tools.
   only (#956) gets the family too (`agenttool.ReadRunAllows`), which writes only in the Inbox, and still no tool
   that sends as the owner: `zalo_send` and `whatsapp_send` are refused there by the agent API, and every write
   through the service proxy (a Lark message, a mail) by its read-only check; so the Bot that reads his messages
-  cannot send one as him (owner, 2026-11-17 and 2026-11-21 on #838). A Bot in a chat with the owner, or in a
-  Routine's run with full access, with WhatsApp or Zalo on, still sends: on his turn, or with his Approval of that
-  message. The family's line of
+  cannot send one as him (owner, 2026-11-17 and 2026-11-21 on #838). A Bot in a chat with the owner, with WhatsApp
+  or Zalo on, still sends: on his turn, or with his Approval of that message. A Routine's run is never his turn
+  (`OwnerTurn`), so its send is refused unless he already approved that exact message (#748;
+  `agentapi/messaging_tools.go`). The family's line of
   the "Tools" block carries the Bots' rules (one item per ask, made his promise when he takes it, draft and hand
   back, never send to a client or a boss, close as its own only its work, an ask to him only with his message); the
   block names the Inbox and the meetings for every Bot (`standingTools`, issue #1206). `inbox_get`'s history gives
