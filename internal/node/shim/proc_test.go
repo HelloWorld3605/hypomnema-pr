@@ -3,11 +3,14 @@ package shim
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +49,10 @@ func testWorker(mode string) int {
 			time.Sleep(20 * time.Millisecond)
 		}
 		return 1
+	case "holder", "holder-stdin", "holder-lasting":
+		return holderWorker(mode)
+	case "holder-launcher":
+		return launchHolder()
 	case "parent", "orphan-parent", "launcher", "lasting-parent":
 		exe, err := os.Executable()
 		if err != nil {
@@ -83,6 +90,57 @@ func testWorker(mode string) int {
 	}
 }
 
+// holderLines is how many journal lines a holder worker writes before it ends.
+const holderLines = 200
+
+// holderWorker leaves a process holding its stdout: it double-forks a holder in a session of its own (the launcher
+// calls setsid, starts the holder, which calls setsid again, and exits), writes its lines, and then ends by itself,
+// after its stdin closes, or never (holder-lasting), with a last line that has no newline.
+func holderWorker(mode string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	//nolint:noctx,gosec // this test launches itself to exercise the shim
+	launcher := exec.Command(exe, "shim-test-worker", "holder-launcher")
+	launcher.Stdout = os.Stdout
+	detach(launcher)
+	if err := launcher.Run(); err != nil {
+		return 1
+	}
+	for line := range holderLines {
+		_, _ = fmt.Fprintf(os.Stdout, `{"line":%d,"pad":"%s"}`+"\n", line, strings.Repeat("x", 80))
+	}
+	switch mode {
+	case "holder-stdin":
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		_, _ = fmt.Fprintln(os.Stdout, `{"stdin":"closed"}`)
+	case "holder-lasting":
+		time.Sleep(60 * time.Second)
+	}
+	_, _ = fmt.Fprint(os.Stdout, `{"last":true}`)
+	return 0
+}
+
+// launchHolder is the middle of the double fork: it starts the holder with this stdout, says its pid, and exits.
+func launchHolder() int {
+	exe, err := os.Executable()
+	if err != nil {
+		return 1
+	}
+	//nolint:noctx,gosec // this test launches itself to exercise the shim
+	holder := exec.Command(exe, "shim-test-worker", "lasting")
+	holder.Stdout = os.Stdout
+	detach(holder)
+	if err := holder.Start(); err != nil {
+		return 1
+	}
+	if err := os.WriteFile("holder.pid", []byte(strconv.Itoa(holder.Process.Pid)), 0o600); err != nil {
+		return 1
+	}
+	return 0
+}
+
 func shimTestDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
@@ -96,6 +154,12 @@ func shimTestDir(t *testing.T) string {
 
 func startTestShim(t *testing.T, mode string) (string, int, int) {
 	t.Helper()
+	return startShimUntil(t, mode, "child.pid")
+}
+
+// startShimUntil starts a shim over the test worker in mode and waits for the pid the worker's tree writes in file.
+func startShimUntil(t *testing.T, mode, file string) (string, int, int) {
+	t.Helper()
 	dir := shimTestDir(t)
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -108,7 +172,7 @@ func startTestShim(t *testing.T, mode string) (string, int, int) {
 	t.Cleanup(func() { _ = root.Close() })
 	var child int
 	require.Eventually(t, func() bool {
-		raw, err := root.ReadFile("child.pid")
+		raw, err := root.ReadFile(file)
 		if err != nil {
 			return false
 		}
