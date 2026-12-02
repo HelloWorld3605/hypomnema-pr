@@ -23,10 +23,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 
-import { ActionsTab } from "./actions-tab"
 import {
   actionsText,
   byDay,
@@ -42,7 +40,7 @@ import {
 import { SpeakerBadge } from "./speaker-badge"
 import { RecordMeeting } from "./record-meeting"
 import { UploadMeeting } from "./upload-meeting"
-import { useMeetingActions, useMeetings } from "./use-meetings"
+import { useMeetings } from "./use-meetings"
 
 type Layout = "grid" | "table"
 
@@ -59,12 +57,8 @@ function readLayout(): Layout {
 // MeetingsScreen lists the meetings (issue #721), built from the Machines page (machines-screen.tsx, after Beszel's
 // systems-table: cards with labelled rows, or a table, chosen with a segmented control), its cards' rows the first
 // prototype's (When, Speakers, Actions, From; owner, 2026-11-18), grouped by day as Granola, Otter, Hyprnote and
-// MemoryOS list them. A search finds titles and what was said. The Actions tab lists the actions of every meeting,
-// as Fireflies's Tasks, Otter and Nojoin do.
+// MemoryOS list them. A search finds titles and what was said.
 export function MeetingsScreen() {
-  const [tab, setTab] = useState("meetings")
-  const open = useMeetingActions("", "open").data?.data.length ?? 0
-
   return (
     <main className="flex min-w-0 flex-1 flex-col">
       <PageHeader />
@@ -80,20 +74,7 @@ export function MeetingsScreen() {
             <SettingsLink />
           </div>
         </PageHeading>
-        <Tabs value={tab} onValueChange={(v) => setTab(String(v))}>
-          <TabsList>
-            <TabsTrigger value="meetings">Meetings</TabsTrigger>
-            <TabsTrigger value="actions">
-              Actions{open > 0 && <span className="text-muted-foreground">· {open} open</span>}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="meetings">
-            <MeetingsTab />
-          </TabsContent>
-          <TabsContent value="actions">
-            <ActionsTab />
-          </TabsContent>
-        </Tabs>
+        <MeetingsTab />
       </div>
     </main>
   )
