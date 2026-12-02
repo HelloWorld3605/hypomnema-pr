@@ -2,6 +2,7 @@ package opencodefree_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -49,7 +50,7 @@ func callsOf(t *testing.T, chunks []string) []string {
 		for _, choice := range c.Choices {
 			for _, call := range choice.Delta.ToolCalls {
 				out = append(out, strings.Join([]string{
-					string(rune('0' + call.Index)), call.Function.Name, call.Function.Arguments,
+					strconv.Itoa(call.Index), call.Function.Name, call.Function.Arguments,
 				}, ":"))
 			}
 		}

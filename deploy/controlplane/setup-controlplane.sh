@@ -9,7 +9,14 @@
 #   hypomnema-update.service  a oneshot, as root, running the root-owned /usr/local/bin/hypomnema update, which puts
 #                             a newer release in place with its launchers (internal/controlplane/selfupdate);
 #   hypomnema-update.timer    starts it two minutes after boot and every five minutes after.
-# Running it again rewrites the units and changes nothing else.
+# And, for OpenCode Free (issue #1706), the relay the model gateway sends a free model's request through, since the free
+# tier answers only Bun's fetch (OmniRoute scripts/ops/opencode-free-relay.ts, copied here as opencode-free-relay.ts):
+#   Bun, pinned by version and checksum, in the control plane user's ~/.local (install-bun.sh, run as that user);
+#   the relay script, root-owned, in /usr/local/lib/hypomnema, as setup-coordinator.sh keeps pi's extensions;
+#   hypomnema-opencode-relay.service, a systemd user unit of the control plane's user, bound to 127.0.0.1:20199 only,
+#                             where the gateway sends (modelgateway openCodeFreeRelayURL); the user lingers so that its
+#                             manager runs without a login, as setup-coordinator.sh lets the coordinator linger.
+# Running it again rewrites the units and the relay, and changes nothing else.
 set -eu
 
 cp_user="${1:?the control plane user, such as dat}"
@@ -29,6 +36,13 @@ test -x "$cp_dir/bin/hypomnema" || { echo "$cp_dir/bin/hypomnema is not there" >
 test -f "$cp_dir/env" || { echo "$cp_dir/env is not there" >&2; exit 1; }
 test -x /usr/local/bin/hypomnema || { echo "run setup-coordinator.sh first: /usr/local/bin/hypomnema is not there" >&2; exit 1; }
 id "$cp_user" >/dev/null
+
+# The relay and Bun's installer are beside this script.
+src=$(cd "$(dirname "$0")" && pwd)
+test -f "$src/opencode-free-relay.ts" || { echo "$src/opencode-free-relay.ts is not there" >&2; exit 1; }
+test -f "$src/install-bun.sh" || { echo "$src/install-bun.sh is not there" >&2; exit 1; }
+cp_home=$(getent passwd "$cp_user" | cut -d: -f6)
+cp_uid=$(id -u "$cp_user")
 
 cat > /etc/systemd/system/hypomnema-cp.service <<UNIT
 [Unit]
@@ -81,5 +95,44 @@ echo "== the control plane under systemd"
 systemctl enable --now hypomnema-cp.service
 systemctl enable --now hypomnema-update.timer
 
+echo "== OpenCode Free's relay"
+install -d -o root -g root -m 0755 /usr/local/lib/hypomnema
+install -o root -g root -m 0644 "$src/opencode-free-relay.ts" /usr/local/lib/hypomnema/opencode-free-relay.ts
+# Read from standard input: the control plane's user may not enter this script's folder.
+sudo -u "$cp_user" -H sh -s < "$src/install-bun.sh"
+sudo -u "$cp_user" -H mkdir -p "$cp_home/.config/systemd/user"
+sudo -u "$cp_user" -H tee "$cp_home/.config/systemd/user/hypomnema-opencode-relay.service" >/dev/null <<'UNIT'
+[Unit]
+Description=OpenCode Free's relay for the Hypomnema model gateway, on loopback only (issue #1706)
+
+[Service]
+Environment=OPENCODE_FREE_RELAY_HOST=127.0.0.1
+Environment=OPENCODE_FREE_RELAY_PORT=20199
+ExecStart=%h/.local/bin/bun /usr/local/lib/hypomnema/opencode-free-relay.ts
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+
+# The user's manager runs only while the user lingers; it starts a moment after lingering is turned on.
+loginctl enable-linger "$cp_user"
+bus="/run/user/$cp_uid/bus"
+for _ in $(seq 1 30); do
+  [ -S "$bus" ] && break
+  sleep 1
+done
+[ -S "$bus" ] || { echo "the systemd user manager of $cp_user did not start" >&2; exit 1; }
+
+as_user() {
+  sudo -u "$cp_user" XDG_RUNTIME_DIR="/run/user/$cp_uid" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" "$@"
+}
+as_user systemctl --user daemon-reload
+as_user systemctl --user enable hypomnema-opencode-relay.service
+# A new relay script or Bun is taken at once.
+as_user systemctl --user restart hypomnema-opencode-relay.service
+
 echo "done: the control plane runs as hypomnema-cp.service and updates itself from each release"
 echo "see what an update did: journalctl -u hypomnema-update.service"
+echo "OpenCode Free's relay runs as $cp_user's hypomnema-opencode-relay.service on 127.0.0.1:20199"

@@ -34,6 +34,9 @@ const (
 	// ProviderOpenCodeZen is OpenCode Zen (issue #965), OpenCode's models paid from the workspace's balance, served
 	// by the model gateway only under the Console keys the owner pastes (the root's OpenCodeZenRuntime).
 	ProviderOpenCodeZen = "opencode_zen"
+	// ProviderOpenCodeFree is OpenCode's free models (issue #1706), served by the model gateway only, with no account
+	// and no key, through the Bun relay on the control plane's host.
+	ProviderOpenCodeFree = "opencode_free"
 	// ProviderModelGateway is the control plane's own model gateway: a worker
 	// under it calls the gateway with a key made for its Dispatch, and which
 	// account or API serves the model is the gateway's business (issue #107).
@@ -51,7 +54,7 @@ const GatewayAccountRef = "gateway"
 // subscription runs through the gateway: no subscription token leaves the control plane (issue #381).
 var subscriptionKinds = []string{
 	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo,
-	ProviderOpenCodeZen,
+	ProviderOpenCodeZen, ProviderOpenCodeFree,
 }
 
 // ThroughGateway reports whether a provider of the kind is reached through the model gateway: the gateway itself,
@@ -433,7 +436,8 @@ func padded(v []int, n int) []int {
 func validProvider(in providerSource) error {
 	kinds := []string{
 		ProviderAnthropic, ProviderOpenAICompatible, ProviderClaudeSubscription, ProviderCodexSubscription,
-		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeZen, ProviderModelGateway,
+		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeZen, ProviderOpenCodeFree,
+		ProviderModelGateway,
 	}
 
 	switch {

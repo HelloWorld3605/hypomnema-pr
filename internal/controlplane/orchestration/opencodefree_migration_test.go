@@ -93,13 +93,14 @@ func TestTheOpenCodeFreeMigrationLeavesAnOwnersProviderOfThatName(t *testing.T) 
 	_, err = p.UpTo(ctx, own)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"openai_compatible"}, textColumn(t, db, `SELECT kind FROM providers WHERE name = 'opencode-free'`))
+	kinds := func() []string { return textColumn(t, db, `SELECT kind FROM providers WHERE name = 'opencode-free'`) }
+
+	assert.Equal(t, []string{"openai_compatible"}, kinds())
 	assert.Empty(t, textColumn(t, db, `SELECT name FROM models WHERE provider = 'opencode-free'`))
 
 	_, err = p.Down(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"openai_compatible"}, textColumn(t, db, `SELECT kind FROM providers WHERE name = 'opencode-free'`),
-		"going down leaves the owner's provider too")
+	assert.Equal(t, []string{"openai_compatible"}, kinds(), "going down leaves the owner's provider too")
 }
 
 // textColumn is the one text column a query reads, in its order.

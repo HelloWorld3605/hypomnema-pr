@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -120,8 +119,8 @@ func TestAFreeModelIsAskedThroughTheRelayAsTheCLIAsks(t *testing.T) {
 	assert.Equal(t, "opencode/1.18.31", header.Get("User-Agent"))
 	assert.Equal(t, "desktop", header.Get("X-Opencode-Client"))
 	assert.Equal(t, "global", header.Get("X-Opencode-Project"))
-	assert.Regexp(t, regexp.MustCompile(`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`), header.Get("X-Opencode-Session"))
-	assert.Regexp(t, regexp.MustCompile(`^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$`), header.Get("X-Opencode-Request"))
+	assert.Regexp(t, `^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`, header.Get("X-Opencode-Session"))
+	assert.Regexp(t, `^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$`, header.Get("X-Opencode-Request"))
 	assert.Equal(t, "text/event-stream", header.Get("Accept"))
 	assert.Empty(t, header.Get("X-Client-Header"), "the client's own headers are not passed on")
 

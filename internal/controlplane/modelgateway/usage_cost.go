@@ -49,6 +49,14 @@ func (s *Service) price(ctx context.Context, u *Usage) {
 		kind = p.Kind
 	}
 
+	if kind == openCodeFreeKind {
+		// OpenCode's free models cost nothing (issue #1706, decision 9): recorded at 0, not left unpriced.
+		free := int64(0)
+		u.CostMicros, u.PricedModel = &free, u.UpstreamModel
+
+		return
+	}
+
 	p, ok := prices.Lookup(kind, u.Model, u.UpstreamModel)
 	if !ok {
 		return
