@@ -60,10 +60,16 @@ func Providers() []string { return []string{ProviderSoniox, ProviderElevenLabs} 
 const (
 	KindSTT = "stt"
 	KindTTS = "tts"
+	// KindLive is speech-to-text of a meeting recorded live, streamed (live.go; issue #1732): it asks the providers
+	// in the speech-to-text order and has its own model.
+	KindLive = "live"
 )
 
-// Kinds are both kinds, in the order shown.
+// Kinds are both kinds that have an order, in the order shown.
 func Kinds() []string { return []string{KindSTT, KindTTS} }
+
+// ModelKinds are the kinds a model is chosen for: each kind, and the realtime model of a meeting recorded live.
+func ModelKinds() []string { return []string{KindSTT, KindTTS, KindLive} }
 
 // The model each provider is asked with for each kind by default (issue #694):
 // Soniox's newest async transcription and its TTS (docs.soniox.com /stt/models:
@@ -84,6 +90,10 @@ const (
 // Model is the model a provider is asked with for a kind by default.
 func Model(provider, kind string) string {
 	switch {
+	case provider == ProviderSoniox && kind == KindLive:
+		return SonioxRealtimeModel
+	case kind == KindLive:
+		return ElevenLabsRealtimeModel
 	case provider == ProviderSoniox && kind == KindSTT:
 		return SonioxSTTModel
 	case provider == ProviderSoniox:
@@ -191,13 +201,20 @@ type Settings struct {
 	// STTModels are the transcription model each provider hears with, as the owner chose it (issue #1285, row 1);
 	// a provider not named hears with its default.
 	STTModels map[string]string
+	// LiveModels are the realtime model each provider streams a meeting recorded live to, as the owner chose it
+	// (issue #1732); a provider not named streams to its default.
+	LiveModels map[string]string
 }
 
 // Model is the model a provider is asked with for a kind: the owner's choice, else the default.
 func (set Settings) Model(provider, kind string) string {
 	chosen := set.Models
-	if kind == KindSTT {
+
+	switch kind {
+	case KindSTT:
 		chosen = set.STTModels
+	case KindLive:
+		chosen = set.LiveModels
 	}
 
 	if m := chosen[provider]; m != "" {
@@ -207,7 +224,8 @@ func (set Settings) Model(provider, kind string) string {
 	return Model(provider, kind)
 }
 
-// Order is the providers in the owner's order for a kind.
+// Order is the providers in the owner's order for a kind; a meeting recorded live asks them in the speech-to-text
+// order (issue #1732: no order of its own).
 func (set Settings) Order(kind string) []string {
 	asked := set.STT
 	if kind == KindTTS {
@@ -240,8 +258,10 @@ type Config struct {
 	// SonioxTTSWebSocketURL is Soniox's TTS WebSocket, which gives the characters' times (soniox_tts.go); empty:
 	// theirs.
 	SonioxTTSWebSocketURL string
-	// SonioxRealtimeURL is Soniox's realtime WebSocket (live.go); empty: theirs.
+	// SonioxRealtimeURL is Soniox's realtime WebSocket (live_soniox.go); empty: theirs.
 	SonioxRealtimeURL string
+	// ElevenLabsRealtimeURL is ElevenLabs's realtime WebSocket (live_elevenlabs.go); empty: theirs.
+	ElevenLabsRealtimeURL string
 	// LiveBackoff are the waits before each new realtime stream after a failure; nil: 2, 5, 10, 20, 30 seconds.
 	LiveBackoff []time.Duration
 	// PollInterval is how often a Soniox job is asked after; zero: every 5
@@ -268,6 +288,8 @@ const (
 	// sonioxTTSWebSocketURL is docs.soniox.com /api-reference/tts/websocket-api's endpoint.
 	sonioxTTSWebSocketURL = "wss://tts-rt.soniox.com/tts-websocket"
 	elevenLabsURL         = "https://api.elevenlabs.io"
+	// elevenLabsRealtimeURL is elevenlabs-python's realtime URL (realtime/scribe.py, v1/speech-to-text/realtime).
+	elevenLabsRealtimeURL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime"
 
 	pollEvery = 5 * time.Second
 	pollFor   = 30 * time.Minute
@@ -298,6 +320,7 @@ func New(cfg Config) *Service {
 	}{
 		{&cfg.SonioxURL, sonioxURL}, {&cfg.SonioxTTSURL, sonioxTTSURL}, {&cfg.ElevenLabsURL, elevenLabsURL},
 		{&cfg.SonioxRealtimeURL, sonioxRealtimeURL}, {&cfg.SonioxTTSWebSocketURL, sonioxTTSWebSocketURL},
+		{&cfg.ElevenLabsRealtimeURL, elevenLabsRealtimeURL},
 	} {
 		if *d.field == "" {
 			*d.field = d.value
@@ -624,6 +647,14 @@ func newReference() string {
 func (s *Service) each(ctx context.Context, kind, provider, asked string, pinned bool,
 	ask func(ctx context.Context, r route) error, answered func(provider, model string, failures []Failure),
 ) error {
+	return s.eachFrom(ctx, kind, provider, asked, pinned, "", ask, answered)
+}
+
+// eachFrom is each with the provider first asked before the others, which follow in the owner's order: a live
+// stream that broke asks the provider it was using again first, then the next one (issue #1732).
+func (s *Service) eachFrom(ctx context.Context, kind, provider, asked string, pinned bool, first string,
+	ask func(ctx context.Context, r route) error, answered func(provider, model string, failures []Failure),
+) error {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 
 	switch {
@@ -646,6 +677,9 @@ func (s *Service) each(ctx context.Context, kind, provider, asked string, pinned
 		}
 
 		order = set.Order(kind)
+		if first != "" && slices.Contains(order, first) {
+			order = append([]string{first}, slices.DeleteFunc(order, func(p string) bool { return p == first })...)
+		}
 	}
 
 	keys, err := s.keys(ctx)

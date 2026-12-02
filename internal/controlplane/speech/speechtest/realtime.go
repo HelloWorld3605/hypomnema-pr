@@ -1,5 +1,5 @@
-// Package speechtest is a fake of Soniox's realtime WebSocket for the tests of the meetings recorded live (issue
-// #820): it keeps what each stream was sent and answers what a test scripts.
+// Package speechtest fakes the providers' realtime WebSockets for the tests of the meetings recorded live: Soniox's
+// (issue #820) and ElevenLabs's (issue #1732). Each keeps what each stream was sent and answers what a test scripts.
 package speechtest
 
 import (

@@ -2,11 +2,9 @@ package speech
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -14,29 +12,27 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Soniox's realtime transcription for a meeting recorded live (issue #820), as MemoryOS streams one track
-// (memoryos-core/src/main/java/io/memoryos/voice/SonioxLiveTranscription.java, after anarlog's listener):
+// A meeting recorded live streams each track to a provider's realtime transcription (issue #820), as MemoryOS
+// streams one track (memoryos-core/src/main/java/io/memoryos/voice/SonioxLiveTranscription.java, after anarlog's
+// listener). The track and its new streams are kept here, the same for every provider; each provider's stream is a
+// realtime protocol behind one interface (issue #1732), as pipecat's Soniox and ElevenLabs services are both a
+// WebsocketSTTService (services/soniox/stt.py, services/elevenlabs/stt.py:482) and LiveKit's are its stt.STT
+// streams (livekit-plugins-soniox, livekit-plugins-elevenlabs .../stt.py):
 //
-//   - one WebSocket to wss://stt-rt.soniox.com/transcribe-websocket per track, its key sent with the connection as a
-//     bearer token (Soniox's websocket-api#authentication; the start request's api_key is deprecated), then the start
-//     request: PCM16 24 kHz mono, endpoint detection, diarization when asked, the language hint and the Dictionary's
-//     words as context.terms;
-//   - the audio as binary frames, a {"type":"keepalive"} after five seconds without audio, and the end as an empty
-//     text frame (Soniox's websocket-api#ending-the-stream; MemoryOS's empty binary frame is an empty chunk now);
-//   - final tokens grouped into a segment that ends at a speaker change or an <end> endpoint; the non-final ones and
-//     the segment being built are the preview;
-//   - when the provider's stream fails, a new one after 2/5/10/20/30 seconds, the last five seconds of audio sent
-//     replayed, then the audio not yet sent (kept meanwhile up to LiveMaxBehind), and the new stream's times shifted
-//     by the audio before them, so the meeting's clock goes on;
-//   - no line twice: a final token of a replay that ends at or before the end of the last segment given is dropped
-//     (the issue's review, finding 7, which MemoryOS lacks).
+//   - the stream is asked of the speech-to-text providers that are on and have a key, in the owner's order for
+//     speech-to-text, each provider's keys as every speech call asks them (Service.each): a key's refusal rests it
+//     and the next key is asked, any other failure the next provider (issue #1732);
+//   - Soniox's stream is live_soniox.go, ElevenLabs's live_elevenlabs.go;
+//   - the audio as the provider takes it, a keepalive after five seconds without audio, and the end, after which
+//     the provider gives the last words;
+//   - when the provider's stream fails, a new one after 2/5/10/20/30 seconds, the provider it was using asked first
+//     and then the next one (issue #1732), the last five seconds of audio sent replayed, then the audio not yet sent
+//     (kept meanwhile up to LiveMaxBehind), and the new stream's times shifted by the audio before them, so the
+//     meeting's clock goes on;
+//   - no line twice: a final word of a replay that ends at or before the end of the last segment given is dropped
+//     (the review of issue #820, finding 7, which MemoryOS lacks).
 //
 // Audio and text are never logged.
-
-// SonioxRealtimeModel is the realtime model the meetings stream to, the realtime sibling of SonioxSTTModel: Soniox's
-// newest (docs.soniox.com /stt/models: stt-rt-v5 is removed on 2026-12-15; pipecat services/soniox/stt.py:122
-// defaults to it; issue #1285, row 1).
-const SonioxRealtimeModel = "stt-rt-v6"
 
 // The realtime stream's format and timings (SonioxLiveTranscription's).
 const (
@@ -68,24 +64,45 @@ var ErrBehind = errors.New("the speech provider fell behind the audio")
 type LiveRequest struct {
 	// Language is an ISO-639-1 hint; empty: the provider finds it.
 	Language string
-	// Speakers asks who spoke when.
+	// Speakers asks who spoke when, of a provider that tells it.
 	Speakers bool
 	Terms    []string
 	// Offset is the meeting's time of the first sample sent.
 	Offset time.Duration
-	// After is where the last line kept of this track ends, or negative for none: a final token that ends at or
+	// After is where the last line kept of this track ends, or negative for none: a final word that ends at or
 	// before it is not given again.
 	After time.Duration
 }
 
 // LiveListener is told what the stream hears. Its calls come one at a time, in order.
 type LiveListener struct {
+	// Opened is told who hears the track each time a stream opens: the first, and each new one after a failure.
+	Opened func(provider, model string)
 	// Preview is the speech not yet final, which replaces the one before; empty when there is none.
 	Preview func(speaker, text string)
 	// Segment is a stretch one voice said, final.
 	Segment func(Segment)
 	// Failed: the provider failed after every new stream was tried, or fell behind.
 	Failed func(err error)
+}
+
+// LiveUsage is how much of a track's audio a provider's model heard.
+type LiveUsage struct {
+	Provider, Model string
+	Audio           time.Duration
+}
+
+// realtime is one provider's realtime protocol, for one stream: the frames sent and the messages read. Its calls are
+// made by the stream's one writer and one reader.
+type realtime interface {
+	// audio is a frame of PCM16 as the provider takes it.
+	audio(pcm []byte) (websocket.MessageType, []byte)
+	// keepalive is what keeps a stream without audio open.
+	keepalive() []byte
+	// end ends the stream: the provider gives the last words, then is done.
+	end() (websocket.MessageType, []byte)
+	// message reads one of the provider's messages into the track; false when the stream is done with.
+	message(ctx context.Context, l *Live, gen int, data []byte) bool
 }
 
 // Live is one track's realtime stream.
@@ -95,12 +112,14 @@ type Live struct {
 	listener LiveListener
 	backoff  []time.Duration
 
+	mu sync.Mutex
+	// provider and model hear the stream now; route is the key it was opened with, proto its protocol.
 	provider, model string
-
-	mu         sync.Mutex
-	conn       *websocket.Conn
-	generation int
-	attempt    int
+	route           route
+	proto           realtime
+	conn            *websocket.Conn
+	generation      int
+	attempt         int
 	// queue is the audio given and not yet sent to any stream, kept across a new stream up to LiveMaxBehind;
 	// queued its bytes.
 	queue  [][]byte
@@ -112,14 +131,16 @@ type Live struct {
 	retained      [][]byte
 	retainedBytes int
 	sent          int64
-	base          time.Duration
-	lastSend      time.Time
-	current       *segmentBuilder
-	lastEnd       time.Duration
-	finishing     bool
-	ended         bool
-	// reconnecting: a new stream is awaited after a failure; retry is the wait before it is asked for, if any.
+	// usage is the audio of the queue each provider's model was sent, in the order they heard it.
+	usage        []liveHeard
+	base         time.Duration
+	lastSend     time.Time
+	current      *segmentBuilder
+	lastEnd      time.Duration
+	finishing    bool
+	ended        bool
 	reconnecting bool
+	// retry is the wait before a new stream is asked for, if any.
 	retry        *time.Timer
 	closed       bool
 	finished     chan struct{}
@@ -134,34 +155,49 @@ type Live struct {
 	eventsEnded bool
 }
 
+type liveHeard struct {
+	provider, model string
+	bytes           int64
+}
+
 type segmentBuilder struct {
 	speaker    string
 	start, end time.Duration
 	text       strings.Builder
 }
 
-// Live opens a realtime stream for one track with the first Soniox key that answers.
+// opened is a stream a provider's key gave.
+type opened struct {
+	conn  *websocket.Conn
+	proto realtime
+	route route
+	// provider and model hear it.
+	provider, model string
+}
+
+// Live opens a realtime stream for one track with the first provider that answers, in the speech-to-text order.
 func (s *Service) Live(ctx context.Context, req LiveRequest, listener LiveListener) (*Live, error) {
 	l := &Live{
 		svc: s, req: req, listener: listener, backoff: s.liveBackoff(), base: req.Offset, lastEnd: req.After,
-		provider: ProviderSoniox, model: SonioxRealtimeModel,
 		finished: make(chan struct{}), wake: make(chan struct{}, 1), stop: make(chan struct{}),
 		eventWake: make(chan struct{}, 1), eventsDone: make(chan struct{}), lastSend: s.now(),
 	}
 
-	conn, err := l.dial(ctx)
+	stream, err := l.dial(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 
-	l.conn = conn
+	l.mu.Lock()
+	l.use(stream)
+	l.mu.Unlock()
 
 	// The stream lives until it is finished or closed, past the request that opened it.
 	streaming := context.WithoutCancel(ctx)
 
 	go l.dispatch()
 	go l.write(streaming)
-	go l.read(streaming, conn, 0)
+	go l.read(streaming, stream.conn, stream.proto, 0)
 
 	return l, nil
 }
@@ -174,10 +210,20 @@ func (s *Service) liveBackoff() []time.Duration {
 	return liveBackoff
 }
 
-// Provider and Model say who hears the stream.
-func (l *Live) Provider() string { return l.provider }
+// Provider and Model say who hears the stream now, or heard it last.
+func (l *Live) Provider() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 
-func (l *Live) Model() string { return l.model }
+	return l.provider
+}
+
+func (l *Live) Model() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.model
+}
 
 // Sent is how much audio the stream was given.
 func (l *Live) Sent() time.Duration {
@@ -187,69 +233,85 @@ func (l *Live) Sent() time.Duration {
 	return bytesToDuration(l.sent)
 }
 
-// dial asks the Soniox keys in turn for a stream and sends it the start request.
-func (l *Live) dial(ctx context.Context) (*websocket.Conn, error) {
-	var conn *websocket.Conn
+// Usage is the audio given, by the provider and model that heard it, in the order they did; the audio given and not
+// sent to any is the last one's. Its sum is Sent.
+func (l *Live) Usage() []LiveUsage {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 
-	err := l.svc.each(ctx, KindSTT, ProviderSoniox, "", false, func(ctx context.Context, r route) error {
-		c, err := l.svc.sonioxDial(ctx, r.key, l.req)
-		conn = c
-
-		return err
-	}, func(string, string, []Failure) {})
-	if err != nil {
-		return nil, err
+	left, now := l.sent, lastOf(l.usage, l.provider, l.model)
+	for _, u := range l.usage {
+		left -= u.bytes
 	}
 
-	return conn, nil
-}
+	out := make([]LiveUsage, 0, len(l.usage))
 
-// sonioxDial opens one realtime stream with a key.
-func (s *Service) sonioxDial(ctx context.Context, k Key, req LiveRequest) (*websocket.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, liveConnectTimeout)
-	defer cancel()
-
-	//nolint:bodyclose // The library closes the handshake's body.
-	conn, resp, err := websocket.Dial(ctx, s.cfg.SonioxRealtimeURL, &websocket.DialOptions{
-		HTTPClient: s.client,
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + k.Value}, "User-Agent": {userAgent}},
-	})
-	if err != nil {
-		if resp != nil && resp.StatusCode >= http.StatusBadRequest {
-			return nil, refusal(resp, nil, s.now())
+	for i, u := range l.usage {
+		bytes := u.bytes
+		if i == now {
+			bytes += left
 		}
 
-		return nil, fmt.Errorf("no stream: %w", err)
+		out = append(out, LiveUsage{Provider: u.provider, Model: u.model, Audio: bytesToDuration(bytes)})
 	}
 
-	conn.SetReadLimit(liveMaxMessage)
+	return out
+}
 
-	start := map[string]any{
-		"model": SonioxRealtimeModel, "audio_format": "pcm_s16le", "sample_rate": LiveSampleRate, "num_channels": 1,
-		"enable_endpoint_detection": true, "enable_speaker_diarization": req.Speakers,
+// lastOf is the index of a provider's model among the heard.
+func lastOf(heard []liveHeard, provider, model string) int {
+	for i := len(heard) - 1; i >= 0; i-- {
+		if heard[i].provider == provider && heard[i].model == model {
+			return i
+		}
 	}
 
-	if req.Language != "" {
-		start["language_hints"] = []string{req.Language}
-		start["language_hints_strict"] = true
-	}
+	return -1
+}
 
-	if len(req.Terms) > 0 {
-		start["context"] = map[string]any{"terms": req.Terms}
-	}
+// dial asks the providers that are on in turn for a stream, first the one named, if any.
+func (l *Live) dial(ctx context.Context, first string) (opened, error) {
+	var out opened
 
-	body, err := json.Marshal(start)
-	if err == nil {
-		err = conn.Write(ctx, websocket.MessageText, body)
-	}
+	err := l.svc.eachFrom(ctx, KindLive, "", "", false, first, func(ctx context.Context, r route) error {
+		var (
+			stream opened
+			err    error
+		)
 
+		if r.key.Provider == ProviderSoniox {
+			stream, err = l.svc.sonioxDial(ctx, r, l.req)
+		} else {
+			stream, err = l.svc.elevenLabsDial(ctx, r, l.req)
+		}
+
+		out = stream
+
+		return err
+	}, func(provider, model string, _ []Failure) {
+		out.provider, out.model = provider, model
+	})
 	if err != nil {
-		_ = conn.CloseNow()
-
-		return nil, fmt.Errorf("starting the stream: %w", err)
+		return opened{}, err
 	}
 
-	return conn, nil
+	return out, nil
+}
+
+// use makes a stream the one heard, and tells who hears it. The caller holds l.mu.
+func (l *Live) use(s opened) {
+	l.conn, l.proto, l.route = s.conn, s.proto, s.route
+	l.provider, l.model = s.provider, s.model
+
+	if lastOf(l.usage, s.provider, s.model) < 0 {
+		l.usage = append(l.usage, liveHeard{provider: s.provider, model: s.model})
+	}
+
+	l.emit(func() {
+		if l.listener.Opened != nil {
+			l.listener.Opened(s.provider, s.model)
+		}
+	})
 }
 
 // Append gives the stream audio, PCM16 24 kHz mono. It is refused once the stream ends, and with ErrBehind when the
@@ -409,7 +471,7 @@ func (l *Live) write(ctx context.Context) {
 		for {
 			l.mu.Lock()
 
-			conn, gen := l.conn, l.generation
+			conn, proto, gen := l.conn, l.proto, l.generation
 			if conn == nil {
 				l.mu.Unlock()
 
@@ -424,24 +486,27 @@ func (l *Live) write(ctx context.Context) {
 
 			switch {
 			case len(l.replay) > 0:
-				frame = l.replay[0]
+				pcm := l.replay[0]
 				l.replay = l.replay[1:]
-				l.replayBytes -= len(frame)
-				l.retain(frame)
+				l.replayBytes -= len(pcm)
+				l.retain(pcm)
 				l.lastSend = l.svc.now()
+				typ, frame = proto.audio(pcm)
 			case len(l.queue) > 0:
-				frame = l.queue[0]
+				pcm := l.queue[0]
 				l.queue = l.queue[1:]
-				l.queued -= len(frame)
-				l.retain(frame)
+				l.queued -= len(pcm)
+				l.retain(pcm)
+				l.heard(len(pcm))
 				l.lastSend = l.svc.now()
+				typ, frame = proto.audio(pcm)
 			case l.finishing && !l.ended:
-				// The end is an empty text frame (Soniox's websocket-api#ending-the-stream).
 				l.ended = true
-				typ, frame, message = websocket.MessageText, []byte{}, "end"
+				typ, frame = proto.end()
+				message = "end"
 			case !l.finishing && l.svc.now().Sub(l.lastSend) >= liveKeepaliveAfter:
 				l.lastSend = l.svc.now()
-				typ, frame, message = websocket.MessageText, []byte(`{"type":"keepalive"}`), "keepalive"
+				typ, frame, message = websocket.MessageText, proto.keepalive(), "keepalive"
 			default:
 				l.mu.Unlock()
 			}
@@ -458,14 +523,21 @@ func (l *Live) write(ctx context.Context) {
 			cancel()
 
 			if err != nil {
-				l.failed(ctx, gen, cmpOr(message, "sending audio")+" failed")
+				l.failed(ctx, gen, cmpOr(message, "sending audio")+" failed", nil)
 			}
 		}
 	}
 }
 
+// heard counts audio of the queue sent to the provider that hears the stream now. The caller holds l.mu.
+func (l *Live) heard(n int) {
+	if i := lastOf(l.usage, l.provider, l.model); i >= 0 {
+		l.usage[i].bytes += int64(n)
+	}
+}
+
 // read reads one stream's messages until it closes.
-func (l *Live) read(ctx context.Context, conn *websocket.Conn, gen int) {
+func (l *Live) read(ctx context.Context, conn *websocket.Conn, proto realtime, gen int) {
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -482,135 +554,31 @@ func (l *Live) read(ctx context.Context, conn *websocket.Conn, gen int) {
 				return
 			}
 
-			l.failed(ctx, gen, "the stream closed")
+			l.failed(ctx, gen, "the stream closed", nil)
 
 			return
 		}
 
-		if !l.message(ctx, gen, data) {
+		if !proto.message(ctx, l, gen, data) {
 			return
 		}
 	}
-}
-
-type liveToken struct {
-	Text    string `json:"text"`
-	StartMs int64  `json:"start_ms"`
-	EndMs   int64  `json:"end_ms"`
-	IsFinal bool   `json:"is_final"`
-	Speaker any    `json:"speaker"`
-}
-
-// message reads one message of the provider; false when the stream is done with.
-func (l *Live) message(ctx context.Context, gen int, data []byte) bool {
-	var m struct {
-		Tokens    []liveToken `json:"tokens"`
-		Finished  bool        `json:"finished"`
-		ErrorCode any         `json:"error_code"`
-		ErrorType string      `json:"error_type"`
-	}
-
-	if err := json.Unmarshal(data, &m); err != nil {
-		l.failed(ctx, gen, "an unreadable message")
-
-		return false
-	}
-
-	if m.ErrorCode != nil {
-		// The code and type say what to fix; the provider's own words may carry the account's details.
-		l.failed(ctx, gen, fmt.Sprintf("the provider's error %v %s", m.ErrorCode, m.ErrorType))
-
-		return false
-	}
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if l.closed || gen != l.generation {
-		return false
-	}
-
-	var (
-		pending        strings.Builder
-		pendingSpeaker string
-	)
-
-	for _, t := range m.Tokens {
-		if t.Text == "<end>" {
-			l.flush()
-
-			continue
-		}
-
-		if t.Text == "" || t.Text == "<fin>" {
-			continue
-		}
-
-		speaker := cmpOr(speakerOf(t.Speaker), "1")
-
-		if !t.IsFinal {
-			if pendingSpeaker == "" {
-				pendingSpeaker = speaker
-			}
-
-			pending.WriteString(t.Text)
-
-			continue
-		}
-
-		start := l.base + time.Duration(t.StartMs)*time.Millisecond
-		end := l.base + time.Duration(t.EndMs)*time.Millisecond
-
-		// A replay hears again the end of what was given: none of it is given twice.
-		if end <= l.lastEnd {
-			continue
-		}
-
-		if l.current != nil && l.current.speaker != speaker {
-			l.flush()
-		}
-
-		if l.current == nil {
-			l.current = &segmentBuilder{speaker: speaker, start: start, end: start}
-		}
-
-		l.current.text.WriteString(t.Text)
-		l.current.end = max(l.current.end, end)
-	}
-
-	speaker := pendingSpeaker
-	text := pending.String()
-
-	if l.current != nil {
-		speaker, text = l.current.speaker, l.current.text.String()+text
-	}
-
-	text = strings.TrimSpace(text)
-	l.emit(func() {
-		if l.listener.Preview != nil {
-			l.listener.Preview(speaker, text)
-		}
-	})
-
-	if m.Finished {
-		l.flush()
-		l.closeFinished()
-
-		return false
-	}
-
-	return true
 }
 
 // failed ends a broken stream and opens a new one after a wait, unless the stream was finishing or every wait was
-// spent.
-func (l *Live) failed(ctx context.Context, gen int, reason string) {
+// spent. A refusal of the stream's key (cause) rests the key, as a refusal of any speech call does, so the new
+// stream asks the next key or provider (issue #1732).
+func (l *Live) failed(ctx context.Context, gen int, reason string, cause error) {
 	l.mu.Lock()
 
 	if l.closed || gen != l.generation || l.conn == nil {
 		l.mu.Unlock()
 
 		return
+	}
+
+	if cause != nil {
+		l.svc.failed(l.route, cause)
 	}
 
 	broken := l.conn
@@ -635,7 +603,7 @@ func (l *Live) failed(ctx context.Context, gen int, reason string) {
 	case l.attempt >= len(l.backoff):
 		l.reconnecting = false
 		l.svc.cfg.Logger.WarnContext(ctx, "a live transcription gave up", slog.String("event", "speech.live_abandoned"),
-			slog.Int("attempts", l.attempt), slog.String("reason", reason))
+			slog.Int("attempts", l.attempt), slog.String("provider", l.provider), slog.String("reason", reason))
 		l.emit(func() {
 			if l.listener.Failed != nil {
 				l.listener.Failed(fmt.Errorf("%w: %s", ErrFailed, reason))
@@ -648,7 +616,7 @@ func (l *Live) failed(ctx context.Context, gen int, reason string) {
 
 		l.svc.cfg.Logger.WarnContext(ctx, "a live transcription failed; opening a new one",
 			slog.String("event", "speech.live_reconnecting"), slog.Int("attempt", l.attempt),
-			slog.String("reason", reason))
+			slog.String("provider", l.provider), slog.String("reason", reason))
 		l.reconnecting = true
 		l.retry = time.AfterFunc(wait, func() { l.reconnect(ctx, next) })
 	}
@@ -658,12 +626,14 @@ func (l *Live) failed(ctx context.Context, gen int, reason string) {
 	_ = broken.Close(websocket.StatusNormalClosure, "reconnect")
 }
 
-// reconnect opens a new stream, replays the retained audio into it and shifts its times to the meeting's clock. A
-// stream finishing meanwhile still gets it: the audio waiting is sent to it before the end.
+// reconnect opens a new stream, the provider it was using asked first, replays the retained audio into it and
+// shifts its times to the meeting's clock. A stream finishing meanwhile still gets it: the audio waiting is sent to
+// it before the end.
 func (l *Live) reconnect(base context.Context, gen int) {
 	l.mu.Lock()
 	stale := l.closed || gen != l.generation
 	l.retry = nil
+	first := l.provider
 	l.mu.Unlock()
 
 	if stale {
@@ -671,7 +641,7 @@ func (l *Live) reconnect(base context.Context, gen int) {
 	}
 
 	ctx, cancel := context.WithTimeout(base, liveConnectTimeout)
-	conn, err := l.dial(ctx)
+	stream, err := l.dial(ctx, first)
 
 	cancel()
 
@@ -679,8 +649,8 @@ func (l *Live) reconnect(base context.Context, gen int) {
 	defer l.mu.Unlock()
 
 	if l.closed || gen != l.generation {
-		if conn != nil {
-			_ = conn.CloseNow()
+		if stream.conn != nil {
+			_ = stream.conn.CloseNow()
 		}
 
 		return
@@ -717,14 +687,14 @@ func (l *Live) reconnect(base context.Context, gen int) {
 
 	// Anarlog's replay offset: the new stream starts at the replayed tail, which the audio not yet sent follows, not
 	// at the recording's start.
-	l.conn = conn
+	l.use(stream)
 	l.reconnecting = false
 	l.replay, l.replayBytes = l.retained, l.retainedBytes
 	l.retained, l.retainedBytes = nil, 0
 	l.base = l.req.Offset + bytesToDuration(l.sent-int64(l.queued+l.replayBytes))
 	l.signal(l.wake)
 
-	go l.read(base, conn, gen)
+	go l.read(base, stream.conn, stream.proto, gen)
 }
 
 // retain keeps a frame sent among the last liveReplay of audio. The caller holds l.mu.
@@ -758,6 +728,16 @@ func (l *Live) flush() {
 	l.emit(func() {
 		if l.listener.Segment != nil {
 			l.listener.Segment(out)
+		}
+	})
+}
+
+// preview gives the speech not yet final. The caller holds l.mu.
+func (l *Live) preview(speaker, text string) {
+	text = strings.TrimSpace(text)
+	l.emit(func() {
+		if l.listener.Preview != nil {
+			l.listener.Preview(speaker, text)
 		}
 	})
 }
