@@ -92,3 +92,29 @@ A first version of `alerting`: a read-only Kubernetes source with Versus's break
 to the owner's Lark and to a chosen WhatsApp chat with his approval, and a Bot woken only on a new or escalated
 finding. Log patterns and learning normal (training, shadow, detect) come after. On-call paging, actions on the
 cluster and a separate install are left out: no on-call team exists.
+
+## Order changed: AWS cost, then servers, then Kubernetes (owner, 2026-12-02)
+
+### AWS cost
+
+| Reference | Data and price | Detection | Path |
+|---|---|---|---|
+| Versus (design only) | Cost Explorer, Budgets and recommendations through a read-only role, once a day at 09:00; at most 20 paid requests a day | An increase that stays up three days and adds at least $100 a month, once per increase; today's partial day never fires; one-time fees and credits are their own rows and never alert; a new account is "Learning" for 14 days; "missing is never zero", a failed refresh keeps the last data marked stale | `.tmp/versus-incident/src/in-development/aws-finops-agent.md` |
+| slack-aws-cost-guardian (small, Python) | About 5 Cost Explorer calls a run, daily; the day two days back, credits excluded | 14-day baseline per service; fires on a change of at least $10, or 50 %, or 2.5 standard deviations; a new service at $1 or more; critical at twice a threshold | `.tmp/danjamk-slack-aws-cost-guardian/analysis/anomaly_detector.py:157-200` |
+| Komiser (Go) | Its own inventory | Budget and usage thresholds only, no change detection | `.tmp/tailwarden-komiser/models/alert.go` |
+| AWS Cost Anomaly Detection | `GetAnomalies`; needs a monitor first (`CreateAnomalyMonitor`, a write), 24 h before it detects, 10 days for a new service; per-request price not stated in the pages read | Its own model, about three runs a day, gives root causes; cannot be tuned | docs.aws.amazon.com `API_GetAnomalies.html`, `getting-started-ad.html` |
+| AWS Health, CloudWatch | Health's API needs a Business support plan or higher; a CloudWatch alarm costs $0.10 a month | AWS's events; thresholds on metrics | docs.aws.amazon.com `health-api.html` |
+
+Cost Explorer's API costs $0.01 a request, each page counted (`ce-api-best-practices.html`). Both references with
+code compute their own change from `GetCostAndUsage` by service and day; the one with persistence (Versus) holds an
+increase for days before it counts, as Grafana's `for` does for metrics.
+
+### Servers
+
+| | Beszel | Nezha | Hypomnema node today |
+|---|---|---|---|
+| Metrics | CPU, memory, swap, disk, disk IO, network, temperature, load, GPU (`internal/entities/system/system.go:22`) | The same, with connections, processes and transfer quotas (`model/rule.go`) | Heartbeat every 10 s with CPU %, memory used, disk used of the work volume, load1, GPUs (`internal/shared/nodeproto/nodeproto.go:120,216`) |
+| Rule | Name, threshold `value`, `min` minutes (`internal/alerts/alerts_system.go`) | `Type`, `Min`, `Max`, `Duration`, servers covered (`model/rule.go`) | Disk only: ok, low, told with 30 min debounce (`orchestration/disk.go`) |
+| Holding | Average of stored one-minute rows over `min` minutes | More than 70 % of a window failing | None: only the latest values are kept |
+| Offline | A timer of `min` minutes, cancelled on return; "up" sent only after a "down" (`alerts_status.go`) | An `offline` rule type | Offline after 30 s without a heartbeat (`orchestration/limits.go:110`) |
+| State | `triggered` stored on the alert; history with `resolved` | In memory | Disk alert's state in the database |
