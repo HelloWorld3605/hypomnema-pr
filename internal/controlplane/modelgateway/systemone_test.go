@@ -8,8 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -498,10 +498,15 @@ func TestADecisionWhoseAnswerBreaksIsNotPassedOn(t *testing.T) {
 		assert.JSONEq(t, jevAnswer, body, name)
 		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked(), name)
 
-		status, _, body = g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
+		// A gateway of its own: the refusal a 200 carries rests the free model as an upstream 502 does.
+		named := newDecisionGateway(t, upstream, &accounts{})
+
+		status, _, body = named.decide(t, named.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
 		assert.Equal(t, http.StatusBadGateway, status, "%s: %s", name, body)
-		assert.Contains(t, body, "upstream_failed", name)
 		assert.NotContains(t, body, "needs_reply", name)
+		if name == "cut off" {
+			assert.Contains(t, body, "upstream_failed", name)
+		}
 	}
 }
 
@@ -533,10 +538,9 @@ func TestAKeyEchoedInARefusalIsNotPassedOn(t *testing.T) {
 	t.Parallel()
 
 	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
-		"typesafe/jev-1.13": func(w http.ResponseWriter, r *http.Request) {
-			plain(http.StatusPaymentRequired, `{"error":{"message":"Insufficient credits for key `+
-				strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")+`","code":402}}`)(w, r)
-		},
+		// The key the fake accounts give (access-0), as OpenRouter would echo the one it was sent.
+		"typesafe/jev-1.13": plain(http.StatusPaymentRequired,
+			`{"error":{"message":"Insufficient credits for key access-0","code":402}}`),
 	})
 	g := newDecisionGateway(t, upstream, &accounts{})
 
@@ -571,4 +575,101 @@ func TestADecisionSaysWhenTheNameOpenRouterIsTaken(t *testing.T) {
 	status, _, body = g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
 	assert.Equal(t, http.StatusBadRequest, status, body)
 	assert.Zero(t, upstream.got.calls())
+}
+
+// Scenario (review round 2 of PR #1713, P1): with no model, the free decider answers 200 with answers but no model or
+// usage. OpenRouter's DecisionsResponse requires model, answers and usage: anything less is no answer, so Jev is
+// asked and the one row is Jev's; a caller that named the decider gets 502.
+func TestADecisionAnswerWithoutModelOrUsageIsNoAnswer(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"perplexity/pplx-decider-v1.3:free": plain(http.StatusOK, `{"answers":{}}`),
+		"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+	})
+	g := newDecisionGateway(t, upstream, &accounts{})
+
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, jevAnswer, body)
+	assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free", "typesafe/jev-1.13"}, upstream.asked())
+
+	rows, err := g.svc.ListUsage(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "one row a request")
+	assert.Equal(t, "openrouter/typesafe/jev-1.13", rows[0].Model)
+	assert.Equal(t, 2, rows[0].Attempts)
+
+	status, _, body = g.decide(t, g.key, decisionAsk("openrouter/perplexity/pplx-decider-v1.3:free"))
+	assert.Equal(t, http.StatusBadGateway, status, body)
+	assert.Contains(t, body, "upstream_failed")
+
+	u := g.lastUsage(t)
+	assert.Equal(t, "openrouter/perplexity/pplx-decider-v1.3:free", u.Model)
+	assert.NotEqual(t, modelgateway.OutcomeOK, u.Outcome)
+}
+
+// Scenario (review round 2 of PR #1713, P2): OpenRouter echoes the key escaped, as JSON (\u0061…) or as a URL
+// (%61…). Decoded, it is still the key: it reaches neither the caller, nor the usage row, nor the account's rest.
+func TestAKeyEchoedEscapedIsNotPassedOn(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"typesafe/jev-1.13": plain(http.StatusPaymentRequired,
+			`{"error":{"message":"Insufficient credits for key \u0061ccess-0 (acc%65ss-0)","code":402}}`),
+	})
+	subs := &accounts{}
+	g := newDecisionGateway(t, upstream, subs)
+
+	status, _, body := g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+	assert.Equal(t, http.StatusPaymentRequired, status)
+
+	var refusal struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &refusal), body)
+	shown, err := url.QueryUnescape(refusal.Error.Message)
+	require.NoError(t, err)
+	assert.NotContains(t, shown, "access-0", "the caller")
+	assert.Contains(t, shown, "Insufficient credits")
+
+	u := g.lastUsage(t)
+	assert.NotContains(t, unescaped(t, u.Error), "access-0", "the usage row")
+	assert.NotContains(t, unescaped(t, subs.lastReason()), "access-0", "the account's rest")
+}
+
+// unescaped is a text with its URL escapes decoded.
+func unescaped(t *testing.T, text string) string {
+	t.Helper()
+
+	out, err := url.QueryUnescape(text)
+	require.NoError(t, err)
+
+	return out
+}
+
+// Scenario (review round 2 of PR #1713, P2): a safety refusal OpenRouter wraps in a 404, or in a 200 that carries only
+// an error, is the request's, whatever the status: it never moves to Jev (issue #1413).
+func TestAWrappedSafetyRefusalNeverMovesOn(t *testing.T) {
+	t.Parallel()
+
+	const flagged = `{"error":{"message":"Input was flagged: content_policy_violation","code":403}}`
+
+	for name, handle := range map[string]http.HandlerFunc{
+		"in a 404":        plain(http.StatusNotFound, flagged),
+		"in a 200, alone": plain(http.StatusOK, flagged),
+	} {
+		upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+			"perplexity/pplx-decider-v1.3:free": handle,
+			"typesafe/jev-1.13":                 plain(http.StatusOK, jevAnswer),
+		})
+		g := newDecisionGateway(t, upstream, &accounts{})
+
+		status, _, body := g.decide(t, g.key, decisionAsk(""))
+		assert.NotEqual(t, http.StatusOK, status, "%s: %s", name, body)
+		assert.Contains(t, body, "content_policy_violation", name)
+		assert.Equal(t, []string{"perplexity/pplx-decider-v1.3:free"}, upstream.asked(), name)
+	}
 }
