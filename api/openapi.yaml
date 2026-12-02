@@ -10610,7 +10610,7 @@ components:
           description: The model's or the key's name, or the account's label; empty for an account since removed.
         runtime:
           type: string
-          description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter).
+          description: An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
         counts: { $ref: "#/components/schemas/GatewayUsageCounts" }
     GatewayPerformance:
       type: object
@@ -10804,11 +10804,11 @@ components:
       properties:
         runtime:
           type: string
-          enum: [claude, opencode_go, openrouter]
+          enum: [claude, opencode_go, openrouter, qoder]
           description: >-
             The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go
             (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the
-            account.
+            account, or Qoder (issue #1736), whose Personal Access Token (pt-…) is the account.
         label:
           type: string
           minLength: 1
@@ -10819,7 +10819,9 @@ components:
           minLength: 1
           maxLength: 4096
           writeOnly: true
-          description: The token `claude setup-token` prints, the OpenCode Console key or the OpenRouter API key, one line.
+          description: >-
+            The token `claude setup-token` prints, the OpenCode Console key, the OpenRouter API key or the Qoder
+            Personal Access Token, one line.
     NewAccountImport:
       type: object
       required: [runtime, credentials]
@@ -12054,6 +12056,7 @@ components:
             - opencode_go
             - opencode_free
             - openrouter
+            - qoder
             - model_gateway
         base_url: { type: string }
         api_key_ref:

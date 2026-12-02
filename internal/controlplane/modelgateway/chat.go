@@ -101,6 +101,7 @@ var chatAdapters = map[string]chatAdapter{
 	"claude_subscription":      claudeSubscription{},
 	openCodeGoKind:             openCode{openCodeGoProvider},
 	openCodeFreeKind:           openCodeFree{},
+	qoderKind:                  qoderChat{},
 }
 
 // openAICompatible serves any provider that takes OpenAI's chat format at
