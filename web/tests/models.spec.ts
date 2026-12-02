@@ -1647,3 +1647,45 @@ for (const theme of ["light", "dark"] as const) {
     await shot(page, `model-list-open-${theme}`)
   })
 }
+
+// Scenario (issue #1216): OpenRouter, seeded as a built-in provider, is a row of its own whose account is an API key
+// pasted as an OpenCode Go key is, in the same place. Its chat models are not switched on, so it lists none; the
+// dialog says the key is asked for decision models. The key added is an account of runtime openrouter, under the row.
+for (const theme of ["light", "dark"] as const) {
+  test(`the owner adds an OpenRouter key on the page in ${theme}`, async ({ page }) => {
+    const calls = await fakeServer(page, [])
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({
+        json: {
+          data: [
+            ...providers.filter((p) => p.name !== "openrouter"),
+            provider("openrouter", "openrouter", []),
+          ],
+        },
+      }),
+    )
+    // The fixtures' gateway models target an API provider named openrouter; the built-in one serves none.
+    await page.route("**/api/v1/gateway/models", (route) => route.fulfill({ json: { data: [] } }))
+    await page.goto("/settings/models")
+
+    const router = await card(page, "OpenRouter")
+    await expect(router.getByText("OpenRouter key")).toBeVisible()
+    expect(await fits(page)).toBe(true)
+    await shot(page, `models-openrouter-${theme}`)
+
+    await router.getByRole("button", { name: "Add account" }).click()
+    const dialog = page.getByRole("dialog", { name: "Add a OpenRouter account" })
+    await expect(dialog).toContainText("OpenRouter's decision models")
+    await expect(dialog.getByRole("tab", { name: "Sign in" })).toHaveCount(0)
+    await dialog.getByLabel("Name").fill("main")
+    await dialog.getByLabel("Key").fill("sk-or-v1-made-up")
+    await shot(page, `models-openrouter-key-${theme}`)
+
+    await dialog.getByRole("button", { name: "Add account" }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(router.getByLabel("OpenRouter account main")).toBeVisible()
+    expect(calls).toContain("POST /accounts")
+    expect(calls).not.toContain("POST /account-sign-ins")
+  })
+}

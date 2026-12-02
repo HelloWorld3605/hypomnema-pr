@@ -3493,12 +3493,12 @@ export type GatewayKeyUpdate = {
   search_order?: Array<WebSearchProvider>;
 };
 
-export type GatewayEndpointSelection = 'search' | 'fetch' | 'images' | 'audio' | '*';
+export type GatewayEndpointSelection = 'search' | 'fetch' | 'images' | 'audio' | 'decisions' | '*';
 
 /**
- * A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and /v1/audio/voices.
+ * A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and /v1/audio/voices, decisions is /v1/systemone.
  */
-export type GatewayEndpoint = 'search' | 'fetch' | 'images' | 'audio';
+export type GatewayEndpoint = 'search' | 'fetch' | 'images' | 'audio' | 'decisions';
 
 export type CreatedGatewayKey = {
   key: GatewayKey;
@@ -3659,7 +3659,7 @@ export type GatewayUsageGroup = {
    */
   name: string;
   /**
-   * An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen).
+   * An account's runtime (claude, codex, antigravity, opencode_go, opencode_zen, openrouter).
    */
   runtime?: string;
   counts: GatewayUsageCounts;
@@ -3828,9 +3828,9 @@ export type GatewayRequestList = {
 
 export type NewTokenAccount = {
   /**
-   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
+   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
    */
-  runtime: 'claude' | 'opencode_go' | 'opencode_zen';
+  runtime: 'claude' | 'opencode_go' | 'opencode_zen' | 'openrouter';
   /**
    * The account's name for the owner; a token names no e-mail.
    */
@@ -4887,7 +4887,7 @@ export type ProfileList = {
 
 export type Provider = {
   name: string;
-  kind: 'anthropic' | 'openai_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_zen' | 'opencode_free' | 'model_gateway';
+  kind: 'anthropic' | 'openai_compatible' | 'claude_subscription' | 'codex_subscription' | 'antigravity_subscription' | 'opencode_go' | 'opencode_zen' | 'opencode_free' | 'openrouter' | 'model_gateway';
   base_url?: string;
   /**
    * Where the API key is kept, by name; never the key.
@@ -6643,15 +6643,15 @@ export type NewGitHostTokenWritable = {
 
 export type NewTokenAccountWritable = {
   /**
-   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account.
+   * The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854) or OpenCode Zen (issue #965), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
    */
-  runtime: 'claude' | 'opencode_go' | 'opencode_zen';
+  runtime: 'claude' | 'opencode_go' | 'opencode_zen' | 'openrouter';
   /**
    * The account's name for the owner; a token names no e-mail.
    */
   label: string;
   /**
-   * The token `claude setup-token` prints, or the OpenCode Console key, one line.
+   * The token `claude setup-token` prints, the OpenCode Console key or the OpenRouter API key, one line.
    */
   token: string;
 };

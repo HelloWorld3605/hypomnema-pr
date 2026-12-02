@@ -26,9 +26,9 @@ import (
 // or a login.
 
 const gatewayUsage = "gateway models apply FILE | gateway models list | gateway models rm <name> | " +
-	"gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio|none] [--accounts a,b] " +
+	"gateway keys add <name> [--models a,b] [--endpoints search,fetch,images,audio,decisions|none] [--accounts a,b] " +
 	"[--search-order codex,claude,exa] | gateway keys list | gateway keys revoke <key id> | " +
-	"gateway keys set <key id> [--name NAME] [--models a,b|*] [--endpoints search,fetch,images,audio|none|*] " +
+	"gateway keys set <key id> [--name NAME] [--models a,b|*] [--endpoints search,fetch,images,audio,decisions|none|*] " +
 	"[--accounts a,b|*] [--search-order codex,claude,exa|settings] | " +
 	"gateway keys show-value <key id> | " +
 	"gateway antigravity-rewrites list | gateway antigravity-rewrites set FILE | " +
@@ -517,7 +517,7 @@ func (o *owner) gatewayKeysAdd(ctx context.Context, name string, args []string) 
 
 	models := fs.String("models", "", "the models the key may use, separated by commas (default: every model)")
 	endpoints := fs.String("endpoints", "*",
-		"what the key may use besides chat: search, fetch, images, audio, separated by commas, or none (default: "+
+		"what the key may use besides chat: search, fetch, images, audio, decisions, separated by commas, or none (default: "+
 			"every kind)")
 	accounts := fs.String("accounts", "*", "the only accounts the key may use, separated by commas (default: every "+
 		"account)")

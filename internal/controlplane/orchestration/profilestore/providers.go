@@ -37,6 +37,11 @@ const (
 	// ProviderOpenCodeFree is OpenCode's free models (issue #1706), served by the model gateway only, with no account
 	// and no key, through the Bun relay on the control plane's host.
 	ProviderOpenCodeFree = "opencode_free"
+	// ProviderOpenRouter is OpenRouter (issue #1216), keyed by the API keys the owner pastes (the root's
+	// OpenRouterRuntime). The model gateway asks only its decision models, on POST /v1/systemone; its chat models are
+	// not switched on, so a provider of the kind lists none (OmniRoute open-sse/config/decisionsProviders.ts: a
+	// decisions-only provider is never picked by chat).
+	ProviderOpenRouter = "openrouter"
 	// ProviderModelGateway is the control plane's own model gateway: a worker
 	// under it calls the gateway with a key made for its Dispatch, and which
 	// account or API serves the model is the gateway's business (issue #107).
@@ -460,6 +465,7 @@ func validProvider(in providerSource) error {
 	kinds := []string{
 		ProviderAnthropic, ProviderOpenAICompatible, ProviderClaudeSubscription, ProviderCodexSubscription,
 		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeZen, ProviderOpenCodeFree,
+		ProviderOpenRouter,
 		ProviderModelGateway,
 	}
 
@@ -473,6 +479,9 @@ func validProvider(in providerSource) error {
 			"never the key itself", storeerr.ErrInvalid)
 	case in.BaseURL != "" && !strings.HasPrefix(in.BaseURL, "https://") && !strings.HasPrefix(in.BaseURL, "http://"):
 		return fmt.Errorf("%w: base_url is an http or https URL", storeerr.ErrInvalid)
+	case in.Kind == ProviderOpenRouter && len(in.Models) > 0:
+		return fmt.Errorf("%w: an %s provider lists no models: its chat models are not switched on, and its decision "+
+			"models are asked on the gateway's /v1/systemone", storeerr.ErrInvalid, ProviderOpenRouter)
 	}
 
 	for family, v := range in.MinVersions {

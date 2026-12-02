@@ -19,9 +19,13 @@ import (
 // search by its query at the provider that answered, a transcription by the
 // seconds heard and speech by the characters spoken at the provider's model,
 // and a model's own web searches by the search, added to its tokens'. A
-// model whose tokens have no price stays unpriced, its searches too.
+// model whose tokens have no price stays unpriced, its searches too. A cost the
+// provider's answer gives itself, as a decision's does (issue #1216), is kept.
 func (s *Service) price(ctx context.Context, u *Usage) {
 	switch {
+	case u.CostMicros != nil:
+		// The provider's own bill, as a decision's answer says it (issue #1216): it is what was paid.
+		return
 	case u.Model == ModelWebSearch && u.Provider == websearch.ProviderCodex:
 		s.priceUnits(u, prices.UnitWebSearch, "openai/"+codex.SearchModel, u.WebSearches*1000)
 

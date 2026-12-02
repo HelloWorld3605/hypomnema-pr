@@ -211,7 +211,8 @@ export function duration(ms: number): string {
 
 // runtimeKind is the provider kind whose mark an account of a runtime wears.
 export function runtimeKind(runtime: string | undefined): string {
-  if (runtime === "opencode_go" || runtime === "opencode_zen") return runtime
+  if (runtime === "opencode_go" || runtime === "opencode_zen" || runtime === "openrouter")
+    return runtime
   return runtime ? `${runtime}_subscription` : ""
 }
 

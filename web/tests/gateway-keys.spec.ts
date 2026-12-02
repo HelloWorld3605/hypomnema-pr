@@ -49,7 +49,7 @@ async function fakeServer(page: Page, start?: Key[]) {
       prefix: "hyp_gateway_v1_Zx81Qa",
       masked_value: mask(laptopSecret),
       models: ["*"],
-      endpoints: ["search", "fetch", "images", "audio"],
+      endpoints: ["search", "fetch", "images", "audio", "decisions"],
       search_order: [],
       created_at: iso(now - 9 * 86_400_000),
       last_used_at: iso(now - 40 * 60_000),
@@ -99,7 +99,7 @@ async function fakeServer(page: Page, start?: Key[]) {
         prefix: secret.slice(0, 21),
         masked_value: mask(secret),
         models: body.models?.length ? body.models : ["*"],
-        endpoints: body.endpoints ?? ["search", "fetch", "images", "audio"],
+        endpoints: body.endpoints ?? ["search", "fetch", "images", "audio", "decisions"],
         accounts: accountsOf(body.accounts),
         search_order: body.search_order ?? [],
         created_at: iso(now),
@@ -134,7 +134,7 @@ async function fakeServer(page: Page, start?: Key[]) {
               ...key,
               ...access,
               endpoints: endpoints?.includes("*")
-                ? ["search", "fetch", "images", "audio"]
+                ? ["search", "fetch", "images", "audio", "decisions"]
                 : (kinds ?? key.endpoints),
               accounts: chosen ? accountsOf(chosen) : key.accounts,
               search_order: search_order ?? key.search_order,
@@ -205,13 +205,14 @@ test("the owner sees the gateway's address and keys", async ({ page, isMobile })
   await expect(laptop).not.toContainText(laptopSecret)
   await expect(laptop).toContainText("Every model")
   await expect(laptop).toContainText("Images")
-  await laptop.getByRole("button", { name: "+1", exact: true }).click()
+  await laptop.getByRole("button", { name: "+2", exact: true }).click()
   const also = page.getByRole("dialog", { name: "Also" })
   await expect(also.getByRole("listitem")).toHaveText([
     "Web search",
     "Reading a web page",
     "Making and editing images",
     "Speech to text and text to speech",
+    "Asking a decision model",
   ])
   await page.keyboard.press("Escape")
   await expect(laptop).toContainText("40m ago")
@@ -252,7 +253,7 @@ test("a long model list shows three chips and opens the full list", async ({ pag
       name: "omp-desktop",
       prefix: "hyp_gateway_v1_Lm40Pr",
       models,
-      endpoints: ["search", "fetch", "images", "audio"],
+      endpoints: ["search", "fetch", "images", "audio", "decisions"],
       search_order: [],
       created_at: iso(now - 2 * 86_400_000),
     },
@@ -262,7 +263,7 @@ test("a long model list shows three chips and opens the full list", async ({ pag
       prefix: "hyp_gateway_v1_Zx81Qa",
       masked_value: mask(laptopSecret),
       models: ["*"],
-      endpoints: ["search", "fetch", "images", "audio"],
+      endpoints: ["search", "fetch", "images", "audio", "decisions"],
       search_order: [],
       created_at: iso(now - 9 * 86_400_000),
     },
@@ -401,7 +402,7 @@ test("the owner creates a key in the sheet and sees its value", async ({ page, i
   await expect(phone.getByLabel("Own routing")).toHaveText(/1 Claude account\s*Own search order/)
   await expect(page.getByText(secret)).toHaveCount(0)
   expect(calls).toContain(
-    "POST /gateway/keys opencode-phone claude-opus-5-5,claude-sonnet-5-5,gpt-5.5-codex; search,fetch,audio; acc_1; codex,claude,exa",
+    "POST /gateway/keys opencode-phone claude-opus-5-5,claude-sonnet-5-5,gpt-5.5-codex; search,fetch,audio,decisions; acc_1; codex,claude,exa",
   )
   await shot(page, "gateway-keys-badges")
 })
@@ -464,7 +465,7 @@ test("the owner copies from the masked list, shows and hides, then edits the sam
   await expect(edited.getByText("Images", { exact: true })).toHaveCount(0)
   await expect(edited).toContainText(mask(laptopSecret))
   expect(calls).toContain(
-    "PATCH /gateway/keys/gwk_1 opencode-tool gpt-5.5-codex; search,fetch,audio; undefined; undefined",
+    "PATCH /gateway/keys/gwk_1 opencode-tool gpt-5.5-codex; search,fetch,audio,decisions; undefined; undefined",
   )
   await edited.getByRole("button", { name: "Show key for opencode-tool" }).click()
   await expect(edited.getByText(laptopSecret, { exact: true })).toBeVisible()

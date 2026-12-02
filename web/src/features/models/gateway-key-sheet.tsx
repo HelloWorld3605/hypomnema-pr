@@ -81,7 +81,7 @@ import { providerName } from "./web-search-state"
 const every = "*"
 
 const endpointPaths =
-  "Search: /v1/search and the Codex CLI's own · Pages: /v1/web/fetch · Images: /v1/images/* · Speech: /v1/audio/*"
+  "Search: /v1/search and the Codex CLI's own · Pages: /v1/web/fetch · Images: /v1/images/* · Speech: /v1/audio/* · Decisions: /v1/systemone"
 
 // Every web search provider, in the order Settings lists them first.
 const searchProviders = [
@@ -105,7 +105,7 @@ const keySchema = (key?: GatewayKey) =>
         .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "Lower-case letters, digits and dashes, 63 at most."),
       scope: z.enum(["every", "some"]),
       models: z.array(z.string()),
-      endpoints: z.array(z.enum(["search", "fetch", "images", "audio"])),
+      endpoints: z.array(z.enum(["search", "fetch", "images", "audio", "decisions"])),
       routing: z.object({
         accounts: z.enum(["every", "some"]),
         chosen: z.array(z.string()),
