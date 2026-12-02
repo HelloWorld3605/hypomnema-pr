@@ -2033,7 +2033,7 @@ export const setAudioVoice = <ThrowOnError extends boolean = true>(options: Opti
 /**
  * Set the model a provider is asked with for a kind; only the owner
  *
- * One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+ * One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
  */
 export const setAudioModel = <ThrowOnError extends boolean = true>(options: Options<SetAudioModelData, ThrowOnError>): RequestResult<SetAudioModelResponses, SetAudioModelErrors, ThrowOnError> => (options.client ?? client).put<SetAudioModelResponses, SetAudioModelErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],
@@ -2048,7 +2048,7 @@ export const setAudioModel = <ThrowOnError extends boolean = true>(options: Opti
 /**
  * The models the owner may choose from, each with its kind and the languages it covers
  *
- * ElevenLabs's models that speak text (its GET /v1/models) and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
+ * ElevenLabs's models that speak text (its GET /v1/models) and its realtime models for a meeting recorded live (scribe_v2_realtime, scribe_v3_live), and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
  */
 export const listAudioModels = <ThrowOnError extends boolean = true>(options?: Options<ListAudioModelsData, ThrowOnError>): RequestResult<ListAudioModelsResponses, ListAudioModelsErrors, ThrowOnError> => (options?.client ?? client).get<ListAudioModelsResponses, ListAudioModelsErrors, ThrowOnError>({
   security: [{ scheme: 'bearer', type: 'http' }],

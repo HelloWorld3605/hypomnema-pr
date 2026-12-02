@@ -547,6 +547,10 @@ type Scope struct {
 	// holder's pid, the one process that may be left in it. Empty: the scope the shim recorded in its identity.
 	Dir    string
 	Holder int
+	// Adopted says the worker is not provably a fresh start that no daemon adopted: only Dir, its holder's scope, may
+	// prove (b), never the scope the shim recorded at its launch, which an adoption reuses and may not hold all it
+	// moved (the design of issue #1705, Diff 1 of its extra round; review rounds 1 and 2 of PR #1735).
+	Adopted bool
 }
 
 // proofWait bounds how long a stop waits, after its kill, for the proof that what it killed is gone.
@@ -654,34 +658,70 @@ func proven(dir string, scope Scope) bool {
 
 // prove is one look for the proof; final says another look cannot find it.
 func prove(dir string, scope Scope) (ok, final bool) {
+	ok, final, _ = look(dir, scope, false)
+	return ok, final
+}
+
+// StrictReason is why a node without scopes keeps every Dispatch that started, but on another boot: nothing else
+// proves its worker gone (the owner's strict rule, 2026-12-02).
+const StrictReason = "no memory scope: a stop cannot be proven (strict rule)"
+
+// Proof says, reading only and at once, whether the worker of the shim recorded in the run directory dir ended, by
+// N3 of the joint design for issues #1546 and #1548 as issue #1705's D3 states it, and why not: (c) no PID recorded;
+// (a) the shim recorded in another boot; on a node with scopes only, (b) the shim's pid dead, its group gone, no live
+// process of its session, and the Dispatch's verified scope holding no live process over its subtree. That scope is
+// an adopted worker's holder's (scope.Dir, with only scope.Holder left in any cgroup.procs of the subtree: (b2)), else
+// the one the shim recorded in its identity, empty or gone ((b1)). It never writes and never signals. The reasons name
+// no file.
+func Proof(dir string, scope Scope) (bool, string) {
+	dir, err := realShimDir(dir)
+	if err != nil {
+		return false, "the run directory cannot be resolved"
+	}
+	ok, _, why := look(dir, scope, true)
+	return ok, why
+}
+
+// look is one look for N3's proof, and why it is not there; final says another look cannot find it. group asks for
+// the shim's group to be gone too, apart from the scan of its session.
+func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 	if _, err := os.Lstat(filepath.Join(dir, PIDFile)); errors.Is(err, os.ErrNotExist) {
-		return true, true
+		return true, true, ""
 	}
 	identity, err := recordedIdentity(dir)
 	if err != nil || identity.PID <= 1 {
-		return false, true
+		return false, true, "the shim's recorded identity cannot be read"
 	}
-	if identity.BootID != "" {
-		if boot, err := bootID(); err == nil && boot != "" && boot != identity.BootID {
-			return true, true
-		}
+	if rebooted(identity) {
+		return true, true, ""
 	}
 	// The owner's strict rule (2026-12-02): without a scope nothing else proves a worker gone.
 	if !scope.On {
-		return false, true
+		return false, true, StrictReason
 	}
 	cgroup, holder := scope.Dir, scope.Holder
+	if cgroup == "" && scope.Adopted {
+		return false, true, "no verified scope: the Dispatch's worker was adopted, or launched before its launch was " +
+			"marked, no live holder keeps its scope, and no stop record proves its stop"
+	}
 	if cgroup == "" {
 		cgroup, holder = identity.Cgroup, 0
 	}
 	if cgroup == "" || !memlimit.OwnScope(cgroup, filepath.Base(dir)) {
-		return false, true
+		return false, true, "no verified scope: the shim recorded no scope of the Dispatch, and no live holder " +
+			"keeps one"
 	}
-	if !sessionGone(identity) {
-		return false, false
+	if (group && !GroupGone(identity.PID)) || !sessionGone(identity) {
+		return false, false, "the shim, its group or its session still has a live process"
 	}
 	empty, err := memlimit.ScopeEmpty(cgroup, holder)
-	return err == nil && empty, false
+	switch {
+	case err != nil:
+		return false, false, "the Dispatch's scope cannot be read"
+	case !empty:
+		return false, false, "the Dispatch's scope still holds a process other than its holder"
+	}
+	return true, false, ""
 }
 
 // replaceExit records an exit a stop proved, in place of an unconfirmed one, through a temporary file of its own.
@@ -768,6 +808,42 @@ const identityFile = "shim.identity"
 // system without one. The node says it at hello (issue #1608).
 func BootID() (string, error) { return bootID() }
 
+// ProofBootID is the boot a stop's proof is kept with and compared to: the kernel's boot ID on Linux, the boot session
+// UUID on macOS, empty elsewhere (issue #1705).
+func ProofBootID() (string, error) { return proofBoot() }
+
+// bootOrEmpty is the boot read reads, or empty when it cannot be read: a shim whose boot cannot be read still starts,
+// and its stop is then proven only by a never-written pid (review round 2 of PR #1735).
+func bootOrEmpty(read func() (string, error)) string {
+	boot, err := read()
+	if err != nil {
+		return ""
+	}
+	return boot
+}
+
+// rebootedFrom says the identity was recorded in another boot than the current one: by its BootID against boot, or,
+// without one, by its ProofBoot against proof. A boot that cannot be read, recorded or current, proves nothing.
+func rebootedFrom(identity processIdentity, boot, proof string) bool {
+	if identity.BootID != "" {
+		return boot != "" && boot != identity.BootID
+	}
+	return identity.ProofBoot != "" && proof != "" && proof != identity.ProofBoot
+}
+
+// rebooted is rebootedFrom with the machine's current boot.
+func rebooted(identity processIdentity) bool {
+	boot, err := bootID()
+	if err != nil {
+		boot = ""
+	}
+	proof, err := proofBoot()
+	if err != nil {
+		proof = ""
+	}
+	return rebootedFrom(identity, boot, proof)
+}
+
 type processIdentity struct {
 	PID     int
 	Started int64
@@ -775,6 +851,9 @@ type processIdentity struct {
 	BootID  string `json:",omitempty"`
 	Group   int64  `json:",omitempty"`
 	Session int64  `json:",omitempty"`
+	// ProofBoot is the boot the shim was recorded in where the system has no BootID, macOS's boot session UUID
+	// (proofBoot): a stop's proof (a) compares it, and nothing else reads it (issue #1705, review round 1 of PR #1735).
+	ProofBoot string `json:",omitempty"`
 	// Cgroup is the shim's cgroup when it is its Dispatch's own scope in the workers' slice (memlimit.OwnScope); a
 	// stop takes it as proof once it is empty (N3 (b) of the joint design for issues #1546 and #1548).
 	Cgroup string `json:",omitempty"`

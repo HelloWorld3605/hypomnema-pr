@@ -7,7 +7,6 @@ import {
   getMeetingQueryKey,
   getMeetingSettingsOptions,
   getMeetingSettingsQueryKey,
-  listMeetingActionsOptions,
   listMeetingActionsQueryKey,
   listMeetingWordsOptions,
   listMeetingWordsQueryKey,
@@ -100,7 +99,7 @@ export function useLineSpeaker(id: string) {
   return useMutation({ ...setMeetingLineSpeakerMutation(), onSuccess: (detail) => put(detail) })
 }
 
-// useMarkDone marks an action done or not, from a meeting's page or the Actions page.
+// useMarkDone marks an action done or not, from a meeting's page.
 export function useMarkDone() {
   const queryClient = useQueryClient()
   const refresh = useRefreshMeetings()
@@ -114,14 +113,6 @@ export function useMarkDone() {
         }),
         refresh(),
       ]),
-  })
-}
-
-// useMeetingActions reads the actions of every meeting, of one person and in one state.
-export function useMeetingActions(who: string, state: "open" | "done" | "all") {
-  return useQuery({
-    ...listMeetingActionsOptions({ query: { ...(who ? { who } : {}), state } }),
-    placeholderData: keepPreviousData,
   })
 }
 

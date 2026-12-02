@@ -112,8 +112,9 @@ func (q *Queries) DeleteSilentSpeakers(ctx context.Context, meetingID string) er
 }
 
 const endLiveMeeting = `-- name: EndLiveMeeting :execrows
-UPDATE meetings SET state = 'transcribed', size = ?1, duration_ms = ?2, provider = ?3,
-    model = ?4, updated_at = ?5
+UPDATE meetings SET state = 'transcribed', size = ?1, duration_ms = ?2,
+    provider = CASE WHEN provider = '' THEN ?3 ELSE provider END,
+    model = CASE WHEN provider = '' THEN ?4 ELSE model END, updated_at = ?5
 WHERE id = ?6 AND state = 'recording'
 `
 
@@ -127,6 +128,7 @@ type EndLiveMeetingParams struct {
 }
 
 // A live meeting ends once: only from recording, and never through transcribing, which the work would hear again.
+// Who heard it is the provider a stream last opened on (HeardLiveMeeting), else the one given.
 func (q *Queries) EndLiveMeeting(ctx context.Context, arg EndLiveMeetingParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, endLiveMeeting,
 		arg.Size,
@@ -269,6 +271,22 @@ func (q *Queries) GetMeetingSettings(ctx context.Context) (MeetingSetting, error
 	var i MeetingSetting
 	err := row.Scan(&i.ID, &i.NotesModel, &i.UpdatedAt)
 	return i, err
+}
+
+const heardLiveMeeting = `-- name: HeardLiveMeeting :exec
+UPDATE meetings SET provider = ?1, model = ?2 WHERE id = ?3 AND state = 'recording'
+`
+
+type HeardLiveMeetingParams struct {
+	Provider string
+	Model    string
+	ID       string
+}
+
+// The provider and model a track of a meeting being recorded streams to, each time a stream opens (issue #1732).
+func (q *Queries) HeardLiveMeeting(ctx context.Context, arg HeardLiveMeetingParams) error {
+	_, err := q.db.ExecContext(ctx, heardLiveMeeting, arg.Provider, arg.Model, arg.ID)
+	return err
 }
 
 const insertLiveMeeting = `-- name: InsertLiveMeeting :execrows

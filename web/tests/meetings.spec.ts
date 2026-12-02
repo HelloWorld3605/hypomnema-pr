@@ -4,7 +4,7 @@ import { shot } from "./shot.js"
 
 // The Meetings pages (issues #721, #747), built, against a fake client API, on a phone and a desktop: the list
 // grouped by day, the upload dialog, a meeting's page with its player, notes and transcript, the speaker picker, a
-// word fixed in the transcript, the Actions tab, the meetings' settings behind the gear (issue #1121: the dictionary
+// word fixed in the transcript, the meetings' settings behind the gear (issue #1121: the dictionary
 // and the notes model, Settings' group Meetings until then) and the way back from Settings. The notes have no format to pick: they are sectioned by topic (issue #771).
 
 // Recording live (issue #820) uses the browser's microphone, which Chromium fakes with a tone, granted without asking;
@@ -285,7 +285,9 @@ function silence() {
   return Buffer.concat([head, data])
 }
 
-async function fakeServer(page: Page) {
+// more.stopWith makes each track's socket end at its first audio with that error, as the server ends a track whose
+// provider cannot hear it.
+async function fakeServer(page: Page, more: { stopWith?: string } = {}) {
   const w = world()
   const calls: string[] = []
   // The lines of the meetings recorded live (issue #820), as the fake track sockets keep them.
@@ -313,21 +315,6 @@ async function fakeServer(page: Page) {
           : [],
     }
   }
-  const actions = () =>
-    w.items
-      .filter((i) => i.kind === "action")
-      .map((i) => ({
-        id: i.id,
-        meeting_id: "mtg_weekly",
-        meeting_title: "Weekly sync with Kai",
-        meeting_at: w.meetings[0].created_at,
-        text: i.text,
-        who: i.owner,
-        due: i.due,
-        done: i.done,
-        start_ms: i.start_ms,
-      }))
-
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -490,22 +477,6 @@ async function fakeServer(page: Page) {
     switch (call) {
       case "GET /me":
         return json({ id: "tok_1", name: "web", kind: "owner" })
-      case "GET /meeting-actions": {
-        calls.push(`${call}?${url.searchParams}`)
-        const who = url.searchParams.get("who")
-        const state = url.searchParams.get("state")
-        const all = actions()
-
-        return json({
-          data: all.filter(
-            (a) =>
-              (!who || a.who === who) &&
-              (state !== "open" || !a.done) &&
-              (state !== "done" || a.done),
-          ),
-          people: ["Kai", "Laura"],
-        })
-      }
       case "GET /meeting-settings":
         return json({ notes_model: w.notesModel })
       case "PUT /meeting-settings":
@@ -575,6 +546,12 @@ async function fakeServer(page: Page) {
       }
       if (heard) return
       heard = true
+      if (more.stopWith) {
+        ws.send(JSON.stringify({ type: "error", code: more.stopWith }))
+        void ws.close()
+
+        return
+      }
       const m = w.meetings.find((x) => x.id === id)!
       const kept = live.get(id) ?? []
       const said =
@@ -780,6 +757,34 @@ test("the owner reads a meeting's notes and marks an action done", async ({ page
   await shot(page, "meeting-failed")
 })
 
+// Scenario: a meeting recorded live online was heard by ElevenLabs, first in the speech-to-text order (issue #1732):
+// its page says so under the transcript and beside where it came from, on the light theme as on the dark.
+test("a meeting recorded live says which provider heard it", async ({ page }) => {
+  const { world } = await fakeServer(page)
+  Object.assign(
+    world.meetings.find((m) => m.id === "mtg_weekly")!,
+    {
+      source: "live",
+      kind: "online",
+      provider: "elevenlabs",
+      model: "scribe_v2_realtime",
+    },
+  )
+  await page.goto("/meetings/mtg_weekly")
+  await page.getByRole("tab", { name: "Transcript" }).click()
+
+  await expect(page.getByText(/heard by ElevenLabs/)).toBeVisible()
+  await page.getByText(/heard by ElevenLabs/).scrollIntoViewIfNeeded()
+  await shot(page, "meeting-heard-by")
+
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await page.getByRole("tab", { name: "Transcript" }).click()
+  await page.getByText(/heard by ElevenLabs/).scrollIntoViewIfNeeded()
+  await shot(page, "meeting-heard-by-light")
+})
+
 // Scenario: on the transcript, each voice shows its share of the talk and the name Speaker 3 gave itself. The owner
 // opens line 3's speaker: Laura is suggested (said it, and in People), Kai is in the meeting. For the whole meeting,
 // Speaker 3 is named Laura; then line 5, the second of Kai's turn, alone is given a new name.
@@ -821,32 +826,13 @@ test("the owner names a speaker for the whole meeting or one line", async ({ pag
   await expect.poll(() => calls).toContain("PUT /meetings/mtg_weekly/lines/5/speaker Phụng")
 })
 
-// Scenario: the Actions tab lists the open actions of every meeting; the owner shows Kai's only, then the done
-// ones too, and opens the meeting an action came from.
-test("the owner follows the actions across meetings", async ({ page }) => {
-  const { calls } = await fakeServer(page)
+// Scenario: the Meetings page lists meetings only (issue #1737): it has no Actions tab, so no list of every
+// meeting's actions; a meeting's own actions stay on its page.
+test("the Meetings page has no Actions tab", async ({ page }) => {
+  await fakeServer(page)
   await page.goto("/meetings")
-  await page.getByRole("tab", { name: /Actions/ }).click()
-
-  const table = page.getByRole("table", { name: "Actions" })
-  await expect(table.getByTestId("action")).toHaveCount(2)
-  await expect(table).toContainText("Weekly sync with Kai · 0:20")
-
-  await page.getByLabel("Who").click()
-  await page.getByRole("option", { name: "Kai" }).click()
-  await expect(table.getByTestId("action")).toHaveCount(1)
-  expect(calls).toContain("GET /meeting-actions?who=Kai&state=open")
-
-  await page.getByLabel("Who").click()
-  await page.getByRole("option", { name: "Anyone" }).click()
-  await page.getByLabel("State").click()
-  await page.getByRole("option", { name: "Open and done" }).click()
-  await expect(table.getByTestId("action")).toHaveCount(3)
-  expect(await fits(page)).toBe(true)
-  await shot(page, "meetings-actions")
-
-  await table.getByRole("link", { name: "Weekly sync with Kai" }).first().click()
-  await expect(page.getByRole("heading", { name: "Weekly sync with Kai", level: 2 })).toBeVisible()
+  await expect(page.getByTestId("meeting")).toHaveCount(4)
+  await expect(page.getByRole("tab")).toHaveCount(0)
 })
 
 // Scenario: the gear on the Meetings page opens the meetings' settings, its two sections the dictionary and the notes
@@ -1065,6 +1051,33 @@ test.describe("recording a meeting live", () => {
     )
     expect(await fits(page)).toBe(true)
     await shot(page, "meetings-recorded")
+  })
+
+  // Scenario: no speech-to-text provider can hear the meeting live (issue #1732: Soniox and ElevenLabs are both
+  // asked): the server ends the track with unavailable, and the meeting's page says the recording stopped and where to
+  // add a key of either, on the light theme as on the dark.
+  test("a recording stops when no provider can hear it live", async ({ page }) => {
+    await fakeServer(page, { stopWith: "unavailable" })
+    await page.goto("/meetings")
+
+    await page.getByRole("button", { name: "Record" }).first().click()
+    const dialog = page.getByRole("dialog", { name: "Record a meeting" })
+    await dialog.getByRole("radio", { name: /In person/ }).check()
+    await dialog.getByRole("button", { name: "Start recording" }).click()
+
+    const left = page.getByTestId("not-recording")
+    await expect(left).toContainText(/No speech-to-text provider can hear it live/)
+    await expect(left).toContainText(
+      "Add a Soniox or ElevenLabs key on Settings → Gateway → Audio.",
+    )
+    expect(await fits(page)).toBe(true)
+    await shot(page, "meetings-recording-unavailable")
+
+    await page.evaluate(`localStorage.setItem("theme", "light")`)
+    await page.evaluate(`document.documentElement.classList.remove("dark")`)
+    await expect(page.locator("html")).not.toHaveClass(/dark/)
+    await expect(left).toContainText(/No speech-to-text provider can hear it live/)
+    await shot(page, "meetings-recording-unavailable-light")
   })
 
   // Scenario: the owner pauses a meeting for a private moment (issue #1153): the bar says Paused with a still dot, the

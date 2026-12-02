@@ -147,9 +147,14 @@ type Supervisor struct {
 
 	// scopes finds and kills a Dispatch's scope for a stop; nil: the host's, through Memory.
 	scopes scopeOps
+	// markAdoption writes an adopted worker's marker in its run directory; nil: markAdopted. A test makes it fail.
+	markAdoption func(dir string) error
 	// ending counts the kills of what was left in a scope after a worker's end (issue #1705, D2a), which run after the
 	// end is reported.
 	ending sync.WaitGroup
+	// tails counts the goroutines that follow a worker until it ends (watch). One adds to ending as it ends, so a
+	// wait for ending is whole only after this one: a WaitGroup's Add from zero must happen before its Wait.
+	tails sync.WaitGroup
 }
 
 // scopeOps is how a stop proves a worker ended in its scope (N3 (b) of the joint design for issues #1546 and #1548)
@@ -412,6 +417,11 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return err
 	}
 
+	// Only a launch this marks may prove its stop through its launch scope (review round 2 of PR #1735).
+	if err := markLaunched(dir); err != nil {
+		return fmt.Errorf("marking the launch: %w", err)
+	}
+
 	temp := filepath.Join(dir, "tmp")
 	if err := os.Mkdir(temp, 0o700); err != nil {
 		return fmt.Errorf("making the Dispatch temp directory: %w", err)
@@ -648,6 +658,24 @@ func (s *Supervisor) Adopt(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return fmt.Errorf("nothing of %s is left on the node: %w", d.ID, err)
 	}
 
+	// The adoption is marked before the worker is followed: once a release has stopped its holder, the scope its shim
+	// recorded at launch must not prove its stop (review rounds 1 and 2 of PR #1735). The launch's marker goes first,
+	// which a full disk does not stop; a worker whose marker stays is not adopted, as one whose run directory is gone
+	// is not, and stays a launch no daemon adopted.
+	if err := forgetLaunch(dir); err != nil {
+		return fmt.Errorf("forgetting the launch of %s: %w", d.ID, err)
+	}
+
+	mark := s.markAdoption
+	if mark == nil {
+		mark = markAdopted
+	}
+	if err := mark(dir); err != nil {
+		s.Logger.WarnContext(ctx, "could not mark an adopted worker's run directory",
+			slog.String("event", "node.adopt_mark_failed"), slog.String("dispatch_id", d.ID),
+			slog.String("error", err.Error()))
+	}
+
 	_, state := readCheckpoint(dir)
 	w := &Worker{
 		id: d.ID, dir: dir, socketDir: s.socketDir(d.ID), r: r, turn: rt.Adopted(state), offer: d.Offer,
@@ -682,7 +710,7 @@ func (s *Supervisor) watch(ctx context.Context, w *Worker) {
 		return
 	}
 
-	go s.tail(ctx, w)
+	s.tails.Go(func() { s.tail(ctx, w) })
 }
 
 // Stop sends the turn's interrupt and closes the worker's input; one still
@@ -1505,9 +1533,9 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	}
 
 	// What is left in the verified scope is killed once the end is reported (issue #1705, D2a); an adopted worker's
-	// scope is the one its holder is in, read before scopeKills stops the holder.
-	held := s.heldScope(w)
-	defer s.emptyAfterEnd(ctx, w, held)
+	// scope is the one its holder is in, which the holder keeps until the cleanup proves it (I4).
+	held, holder := s.heldScope(w)
+	defer s.emptyAfterEnd(ctx, w, held, holder)
 
 	s.forget(w)
 
@@ -1584,24 +1612,25 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	}
 }
 
-// heldScope is the scope an adopted worker's holder is in, while the holder runs; empty for any other worker.
-func (s *Supervisor) heldScope(w *Worker) string {
+// heldScope is the scope an adopted worker's holder is in, and the holder's pid, while the holder runs; empty and 0
+// for any other worker.
+func (s *Supervisor) heldScope(w *Worker) (string, int) {
 	if !w.adopted || !s.scopeOps().on() {
-		return ""
+		return "", 0
 	}
 
-	dir, _ := s.scopeOps().held(w.dir)
-
-	return dir
+	return s.scopeOps().held(w.dir)
 }
 
 // emptyAfterEnd kills what is left in the verified scope of a worker whose end is confirmed and reported: processes
 // that left the shim's tree, or that an older shim, which did not drain its tree, left behind (issue #1705, D2a). The
 // report is not held back for it (the owner's decision I1 of 2026-12-02, as t3code stops a run's scope after its exit
 // without blocking, apps/server/src/process/agentScope.ts:371-388 at 4374266d290a; Nomad kills a task's cgroup at
-// its stop, client/lib/proclib/wrangler.go:83-84 at e69216abad09). held is an adopted worker's scope, read before its
-// holder was stopped. A worker released before its end was read kills nothing: a release is no proof.
-func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) {
+// its stop, client/lib/proclib/wrangler.go:83-84 at e69216abad09). held is an adopted worker's scope and holder its
+// holder's pid: a scope where only the holder is left over the whole subtree is not killed, and the holder is left
+// for the cleanup that proves it (D3 (b2) and I4). A worker released before its end was read kills nothing: a release
+// is no proof.
+func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string, holder int) {
 	if !s.scopeOps().on() || ctx.Err() != nil || w.spared() {
 		return
 	}
@@ -1612,6 +1641,7 @@ func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) 
 		dir := held
 		if !w.adopted {
 			dir, _ = s.scopeOps().named(lookup, w.id)
+			holder = 0
 		}
 
 		// A scope already gone, as systemd removes one with its last process, leaves nothing to kill.
@@ -1620,7 +1650,8 @@ func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) 
 		}
 
 		// Only a scope still populated after the end is killed, as t3code stops only such a scope; an empty one, as
-		// after a stop's kill or the holder's stop, gives its proof as it is.
+		// after a stop's kill, gives its proof as it is. One where only the adopted worker's holder is left keeps it:
+		// the cleanup proves it and stops the holder (I4).
 		if empty, err := memlimit.ScopeEmpty(dir, 0); err == nil && empty {
 			if err := writeStopRecord(w.dir, proofScopeEmptied); err != nil {
 				s.Logger.WarnContext(lookup, "the scope of an ended worker is empty, but its proof could not be kept",
@@ -1628,6 +1659,10 @@ func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string) 
 					slog.String("error", err.Error()))
 			}
 
+			return
+		}
+
+		if alone, err := memlimit.ScopeEmpty(dir, holder); holder > 0 && err == nil && alone {
 			return
 		}
 
@@ -1734,7 +1769,8 @@ func (s *Supervisor) watchScope(ctx context.Context, w *Worker) {
 }
 
 // adoptScope moves a worker an earlier daemon started into its scope, with a holder that keeps the scope until the
-// worker's end is read (memlimit.Holder): its shim may not count kills for memory itself. The recorded holder, if
+// cleanup proves the worker's stop (memlimit.Holder; issue #1705, I4): its shim may not count kills for memory
+// itself, and the scope is the proof of its stop. The recorded holder, if
 // still alive, is included in the move so adoption can resume after a daemon dies.
 func (s *Supervisor) adoptScope(ctx context.Context, w *Worker, pid int) (string, error) {
 	holder, err := memlimit.StartHolder(w.dir)
@@ -1774,9 +1810,10 @@ func (s *Supervisor) readScope(w *Worker, dir string) {
 	}
 }
 
-// scopeKills is the kills for memory read in the worker's scope, read once more as it ended, then lets the scope go:
-// an adopted worker's scope is kept by its holder until this read, so a kill its shim did not count is not lost when
-// the worker's last process exits (issue #1313, review round 2).
+// scopeKills is the kills for memory read in the worker's scope, read once more as it ended: an adopted worker's
+// scope is kept by its holder past this read, so a kill its shim did not count is not lost when the worker's last
+// process exits (issue #1313, review round 2). The holder is stopped by the cleanup that proves the worker's stop
+// (issue #1705, I4), or by a release.
 func (s *Supervisor) scopeKills(w *Worker) int64 {
 	w.mu.Lock()
 	dir := w.scope
@@ -1789,8 +1826,6 @@ func (s *Supervisor) scopeKills(w *Worker) int64 {
 	if dir != "" {
 		s.readScope(w, dir)
 	}
-
-	memlimit.StopHolder(w.dir)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -939,7 +939,7 @@ func (q *Queries) ListDispatchesWithGatewayKeys(ctx context.Context) ([]sql.Null
 }
 
 const listGatewayAudioProviders = `-- name: ListGatewayAudioProviders :many
-SELECT provider, off, stt_position, tts_position, updated_at, voice, tts_model, stt_model FROM gateway_audio_providers ORDER BY provider
+SELECT provider, off, stt_position, tts_position, updated_at, voice, tts_model, stt_model, live_model FROM gateway_audio_providers ORDER BY provider
 `
 
 // What the owner set on Settings, Gateway, Audio (issue #694).
@@ -961,6 +961,7 @@ func (q *Queries) ListGatewayAudioProviders(ctx context.Context) ([]GatewayAudio
 			&i.Voice,
 			&i.TtsModel,
 			&i.SttModel,
+			&i.LiveModel,
 		); err != nil {
 			return nil, err
 		}
@@ -1758,6 +1759,23 @@ type RevokeGatewayKeysOfNodeParams struct {
 // The keys of a removed node's Dispatches (issue #996).
 func (q *Queries) RevokeGatewayKeysOfNode(ctx context.Context, arg RevokeGatewayKeysOfNodeParams) error {
 	_, err := q.db.ExecContext(ctx, revokeGatewayKeysOfNode, arg.Now, arg.Reason, arg.NodeID)
+	return err
+}
+
+const setGatewayAudioLiveModel = `-- name: SetGatewayAudioLiveModel :exec
+INSERT INTO gateway_audio_providers (provider, live_model, updated_at) VALUES (?1, ?2, ?3)
+ON CONFLICT (provider) DO UPDATE SET live_model = excluded.live_model, updated_at = excluded.updated_at
+`
+
+type SetGatewayAudioLiveModelParams struct {
+	Provider string
+	Model    string
+	Now      int64
+}
+
+// The realtime model a provider streams a meeting recorded live to (issue #1732); empty: its default.
+func (q *Queries) SetGatewayAudioLiveModel(ctx context.Context, arg SetGatewayAudioLiveModelParams) error {
+	_, err := q.db.ExecContext(ctx, setGatewayAudioLiveModel, arg.Provider, arg.Model, arg.Now)
 	return err
 }
 

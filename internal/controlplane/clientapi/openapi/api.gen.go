@@ -336,6 +336,27 @@ func (e AudioKind) Valid() bool {
 	}
 }
 
+// Defines values for AudioModelKind.
+const (
+	ModelKindLive AudioModelKind = "live"
+	ModelKindSTT  AudioModelKind = "stt"
+	ModelKindTTS  AudioModelKind = "tts"
+)
+
+// Valid indicates whether the value is a known member of the AudioModelKind enum.
+func (e AudioModelKind) Valid() bool {
+	switch e {
+	case ModelKindLive:
+		return true
+	case ModelKindSTT:
+		return true
+	case ModelKindTTS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AudioProvider.
 const (
 	Elevenlabs AudioProvider = "elevenlabs"
@@ -3873,6 +3894,9 @@ type AudioKind string
 
 // AudioKindLink defines model for AudioKindLink.
 type AudioKindLink struct {
+	// LiveModel Speech-to-text only: the realtime model it streams a meeting recorded live to, the owner's choice, else the default (stt-rt-v6 for Soniox, scribe_v2_realtime for ElevenLabs).
+	LiveModel *string `json:"live_model,omitempty"`
+
 	// Model The model it is asked with for this kind, as usage rows name it (audio/<model>): the owner's choice, else the default.
 	Model string `json:"model"`
 
@@ -3886,23 +3910,26 @@ type AudioKindLink struct {
 
 // AudioModelChoice defines model for AudioModelChoice.
 type AudioModelChoice struct {
-	// Kind stt is speech-to-text, tts text-to-speech.
-	Kind  *AudioKind `json:"kind,omitempty"`
-	Model string     `json:"model"`
+	// Kind stt is speech-to-text, tts text-to-speech, and live the realtime speech-to-text of a meeting recorded live, which asks the providers in the speech-to-text order.
+	Kind  *AudioModelKind `json:"kind,omitempty"`
+	Model string          `json:"model"`
 }
 
 // AudioModelInfo defines model for AudioModelInfo.
 type AudioModelInfo struct {
 	Id string `json:"id"`
 
-	// Kind stt is speech-to-text, tts text-to-speech.
-	Kind AudioKind `json:"kind"`
+	// Kind stt is speech-to-text, tts text-to-speech, and live the realtime speech-to-text of a meeting recorded live, which asks the providers in the speech-to-text order.
+	Kind AudioModelKind `json:"kind"`
 
 	// Languages The language codes it covers, as the provider lists them, such as vi.
 	Languages []string      `json:"languages"`
 	Name      string        `json:"name"`
 	Provider  AudioProvider `json:"provider"`
 }
+
+// AudioModelKind stt is speech-to-text, tts text-to-speech, and live the realtime speech-to-text of a meeting recorded live, which asks the providers in the speech-to-text order.
+type AudioModelKind string
 
 // AudioModels defines model for AudioModels.
 type AudioModels struct {
@@ -12139,7 +12166,7 @@ type ClientInterface interface {
 
 	// ListAudioModels The models the owner may choose from, each with its kind and the languages it covers
 	//
-	// ElevenLabs's models that speak text (its GET /v1/models) and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
+	// ElevenLabs's models that speak text (its GET /v1/models) and its realtime models for a meeting recorded live (scribe_v2_realtime, scribe_v3_live), and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
 	//
 	// Corresponds with GET /gateway/audio/models (the `ListAudioModels` operationId).
 	ListAudioModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -12203,7 +12230,7 @@ type ClientInterface interface {
 
 	// SetAudioModelWithBody Set the model a provider is asked with for a kind; only the owner
 	//
-	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -12212,7 +12239,7 @@ type ClientInterface interface {
 
 	// SetAudioModel Set the model a provider is asked with for a kind; only the owner
 	//
-	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -16989,7 +17016,7 @@ func (c *Client) GetAudio(ctx context.Context, reqEditors ...RequestEditorFn) (*
 
 // ListAudioModels The models the owner may choose from, each with its kind and the languages it covers
 //
-// ElevenLabs's models that speak text (its GET /v1/models) and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
+// ElevenLabs's models that speak text (its GET /v1/models) and its realtime models for a meeting recorded live (scribe_v2_realtime, scribe_v3_live), and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
 //
 // Corresponds with GET /gateway/audio/models (the `ListAudioModels` operationId).
 func (c *Client) ListAudioModels(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -17133,7 +17160,7 @@ func (c *Client) RemoveAudioKey(ctx context.Context, provider AudioProvider, nam
 
 // SetAudioModelWithBody Set the model a provider is asked with for a kind; only the owner
 //
-// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 //
 // Takes any type of body and a specified content type.
 //
@@ -17152,7 +17179,7 @@ func (c *Client) SetAudioModelWithBody(ctx context.Context, provider AudioProvid
 
 // SetAudioModel Set the model a provider is asked with for a kind; only the owner
 //
-// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39506,7 +39533,7 @@ type ClientWithResponsesInterface interface {
 
 	// ListAudioModelsWithResponse The models the owner may choose from, each with its kind and the languages it covers
 	//
-	// ElevenLabs's models that speak text (its GET /v1/models) and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
+	// ElevenLabs's models that speak text (its GET /v1/models) and its realtime models for a meeting recorded live (scribe_v2_realtime, scribe_v3_live), and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -39574,7 +39601,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetAudioModelWithBodyWithResponse Set the model a provider is asked with for a kind; only the owner
 	//
-	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -39583,7 +39610,7 @@ type ClientWithResponsesInterface interface {
 
 	// SetAudioModelWithResponse Set the model a provider is asked with for a kind; only the owner
 	//
-	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+	// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -60190,7 +60217,7 @@ func (c *ClientWithResponses) GetAudioWithResponse(ctx context.Context, reqEdito
 
 // ListAudioModelsWithResponse The models the owner may choose from, each with its kind and the languages it covers
 //
-// ElevenLabs's models that speak text (its GET /v1/models) and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
+// ElevenLabs's models that speak text (its GET /v1/models) and its realtime models for a meeting recorded live (scribe_v2_realtime, scribe_v3_live), and Soniox's speech models (GET /v1/tts-models) and transcription models of async jobs (GET /v1/models), of each provider that is on and has a key, read with its first key that answers and kept a day. A list that cannot be read is left out, and why is in errors.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -60306,7 +60333,7 @@ func (c *ClientWithResponses) RemoveAudioKeyWithResponse(ctx context.Context, pr
 
 // SetAudioModelWithBodyWithResponse Set the model a provider is asked with for a kind; only the owner
 //
-// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -60321,7 +60348,7 @@ func (c *ClientWithResponses) SetAudioModelWithBodyWithResponse(ctx context.Cont
 
 // SetAudioModelWithResponse Set the model a provider is asked with for a kind; only the owner
 //
-// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears with Scribe alone. It counts from the next request.
+// One of the provider's models (GET /gateway/audio/models) for its kind, tts when left out; empty sets it back to its default: eleven_v4 for ElevenLabs's speech and scribe_v2_realtime for its live kind, tts-rt-v2 and stt-async-v6 for Soniox's. ElevenLabs hears a recording with Scribe alone, and Soniox streams a meeting recorded live to stt-rt-v6 alone. It counts from the next request, or a meeting's next stream.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

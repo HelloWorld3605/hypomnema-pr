@@ -387,8 +387,9 @@ type modelsRead struct {
 	at     time.Time
 }
 
-// elevenLabsModelsOf lists the text-to-speech models a key may use, with the languages each covers: GET
-// /v1/models, as open-webui lists them for its setting (routers/audio/__init__.py:1588-1601), kept a day.
+// elevenLabsModelsOf lists the text-to-speech models a key may use, with the languages each covers, and the realtime
+// models it lists: GET /v1/models, as open-webui lists them for its setting (routers/audio/__init__.py:1588-1601),
+// kept a day.
 func (s *Service) elevenLabsModelsOf(ctx context.Context, k Key) ([]ModelInfo, error) {
 	s.mu.Lock()
 	kept, ok := s.models[k.Name]
@@ -415,12 +416,20 @@ func (s *Service) elevenLabsModelsOf(ctx context.Context, k Key) ([]ModelInfo, e
 
 	out := make([]ModelInfo, 0, len(answer))
 	for _, m := range answer {
-		if m.ModelID == "" || !m.CanDoTextToSpeech {
+		kind := KindTTS
+
+		switch {
+		case m.ModelID == "":
+			continue
+		case slices.Contains(ElevenLabsRealtimeModels(), m.ModelID):
+			// A realtime model it lists, for a meeting recorded live (issue #1732; LiveKit's _REALTIME_MODELS).
+			kind = KindLive
+		case !m.CanDoTextToSpeech:
 			continue
 		}
 
 		info := ModelInfo{
-			ID: m.ModelID, Name: m.Name, Provider: ProviderElevenLabs, Kind: KindTTS, Languages: []string{},
+			ID: m.ModelID, Name: cmpOr(m.Name, m.ModelID), Provider: ProviderElevenLabs, Kind: kind, Languages: []string{},
 		}
 		for _, l := range m.Languages {
 			if l.LanguageID != "" {
@@ -439,8 +448,9 @@ func (s *Service) elevenLabsModelsOf(ctx context.Context, k Key) ([]ModelInfo, e
 }
 
 // Models lists the models the owner may choose from, for Settings → Audio, of each provider that is on and has a
-// key, read with its first key that answers: ElevenLabs's speech models (issue #1283), Soniox's speech and
-// transcription models (issue #1285, row 1). A list that cannot be read is left out, and its reason returned.
+// key, read with its first key that answers: ElevenLabs's speech models (issue #1283) and its realtime models for a
+// meeting recorded live (issue #1732), Soniox's speech and transcription models (issue #1285, row 1). A list that
+// cannot be read is left out, and its reason returned.
 func (s *Service) Models(ctx context.Context) ([]ModelInfo, []Failure, error) {
 	set, err := s.settings(ctx)
 	if err != nil {

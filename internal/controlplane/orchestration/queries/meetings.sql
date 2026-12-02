@@ -16,9 +16,15 @@ SELECT id FROM meetings WHERE state = 'recording' ORDER BY created_at, id;
 
 -- name: EndLiveMeeting :execrows
 -- A live meeting ends once: only from recording, and never through transcribing, which the work would hear again.
-UPDATE meetings SET state = 'transcribed', size = @size, duration_ms = @duration_ms, provider = @provider,
-    model = @model, updated_at = @now
+-- Who heard it is the provider a stream last opened on (HeardLiveMeeting), else the one given.
+UPDATE meetings SET state = 'transcribed', size = @size, duration_ms = @duration_ms,
+    provider = CASE WHEN provider = '' THEN @provider ELSE provider END,
+    model = CASE WHEN provider = '' THEN @model ELSE model END, updated_at = @now
 WHERE id = @id AND state = 'recording';
+
+-- name: HeardLiveMeeting :exec
+-- The provider and model a track of a meeting being recorded streams to, each time a stream opens (issue #1732).
+UPDATE meetings SET provider = @provider, model = @model WHERE id = @id AND state = 'recording';
 
 -- name: StartLiveNotes :exec
 UPDATE meeting_notes SET state = 'writing', updated_at = @now WHERE meeting_id = @meeting_id AND state = 'waiting';

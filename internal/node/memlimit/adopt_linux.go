@@ -49,7 +49,7 @@ var hostCgroups = cgroupOps{
 }
 
 // Adopt moves a worker an earlier daemon started, the processes tree lists (its shim, everything under it, and the
-// holder that keeps its scope until its end is read, Holder), into the Dispatch's own scope in WorkerSlice, as Start
+// holder that keeps its scope until the cleanup proves its stop, Holder), into the Dispatch's own scope in WorkerSlice, as Start
 // would have put it (issue #1313, review rounds 1 and 2): a node that updated itself while workers ran keeps them
 // under the ceiling. It returns the scope's cgroup directory. If the shim is already in the Dispatch's own scope,
 // adoption finishes the move there.
@@ -200,7 +200,8 @@ func pause(ctx context.Context) error {
 // Holder is a process that does nothing, put in an adopted worker's scope so that the scope, and the memory.events
 // that counts its kills for memory, outlive the worker until the Supervisor has read them (issue #1313, review round
 // 2): a shim an earlier daemon started does not count them itself, and systemd removes a scope with its last process.
-// It is kept in a file of the worker's run directory, with its start time, so a later daemon stops it and no other
+// It lives on past the worker's end until the cleanup proves the worker's stop from the scope, where it is then the
+// only process left, and stops it, or until a release (issue #1705, I4). It is kept in a file of the worker's run directory, with its start time, so a later daemon stops it and no other
 // process that took its pid.
 type Holder struct {
 	PID   int    `json:"pid"`

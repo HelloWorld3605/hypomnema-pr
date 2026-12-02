@@ -26,6 +26,9 @@ func bootID() (string, error) {
 	return strings.TrimSpace(string(raw)), err
 }
 
+// proofBoot is the boot a stop's proof compares: the kernel's boot ID, which the identity's BootID already records.
+func proofBoot() (string, error) { return bootID() }
+
 func readProcStat(pid int) (procStat, error) {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {

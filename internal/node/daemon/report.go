@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
@@ -21,11 +22,14 @@ const (
 	ClassWorktree         = "worktree"
 	ClassConversationTemp = "conversation-temp"
 	ClassGoCache          = "go-cache"
+	// ClassPnpmStore is the pnpm store's prune, which waits for every Dispatch's worker to be proven stopped.
+	ClassPnpmStore = "pnpm-store"
 
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"
 	KeepDirty   = "dirty"
-	// KeepStopUnproven keeps a Dispatch's temp directory whose worker's stop is not proven (issue #1705).
+	// KeepStopUnproven keeps what an ended Dispatch used, its temp directory, its worktree or the pnpm store, while
+	// its worker's stop is not proven (issue #1705); the report's reason says why after it (stopUnproven).
 	KeepStopUnproven = "stop-unproven"
 )
 
@@ -87,11 +91,7 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path 
 		r.removed(class, bytes)
 	case ctx.Err() != nil:
 	case errors.Is(err, diskguard.ErrStopUnproven):
-		// The reason names what was found still running, never a file (issue #1705).
-		r.kept(class, id, KeepStopUnproven)
-		d.logger.WarnContext(ctx, "keeping a Dispatch's temp directory: its worker's stop is not proven",
-			slog.String("event", "node.cleanup_kept"), slog.String("class", class), slog.String("dispatch_id", id),
-			slog.String("reason", err.Error()), slog.Bool("dry_run", r.DryRun))
+		d.stopUnproven(ctx, r, class, id, err)
 	case errors.Is(err, diskguard.ErrInUse):
 		r.kept(class, id, KeepInUse)
 	case errors.Is(err, diskguard.ErrDirty):
@@ -103,6 +103,16 @@ func (d *Daemon) outcome(ctx context.Context, r *CleanupReport, class, id, path 
 			slog.String("class", class), slog.String("path", path), slog.String("reason", reason),
 			slog.Bool("dry_run", r.DryRun))
 	}
+}
+
+// stopUnproven records what an ended Dispatch's unproven stop keeps, with why: the reason names what was found or
+// what cannot be proven, never a file (issue #1705). id is the folder's ids: the Dispatch's, or its worktree's.
+func (d *Daemon) stopUnproven(ctx context.Context, r *CleanupReport, class, id string, err error) {
+	why := strings.TrimPrefix(err.Error(), diskguard.ErrStopUnproven.Error())
+	r.kept(class, id, KeepStopUnproven+why)
+	d.logger.WarnContext(ctx, "keeping what an ended Dispatch used: its worker's stop is not proven",
+		slog.String("event", "node.cleanup_kept"), slog.String("class", class), slog.String("id", id),
+		slog.String("reason", err.Error()), slog.Bool("dry_run", r.DryRun))
 }
 
 // saveReport keeps the record of a real pass where `hypomnema-node cleanup` reads it, and says it in the log.

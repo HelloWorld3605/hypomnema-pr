@@ -88,7 +88,12 @@ func newSweepWorld(t *testing.T) *sweepWorld {
 
 	w.d = New(Config{WorktreeRoot: filepath.Join(home, "worktrees"), Maintenance: &Maintenance{
 		NodeHome: home, ShimRoot: run,
-		Stopped: func(id string, _ bool) bool { return id == w.endedDispatch },
+		Stopped: func(id string, _ bool) error {
+			if id == w.endedDispatch {
+				return nil
+			}
+			return diskguard.ErrInUse
+		},
 		CleanTemp: func(ctx context.Context, id string) error {
 			path := filepath.Join(run, id, "tmp")
 			return diskguard.RemoveManagedTree(ctx, path, home, path, func() bool { return id == w.endedDispatch })

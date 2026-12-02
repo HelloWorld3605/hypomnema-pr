@@ -6109,10 +6109,15 @@ owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, ab
   else its default (`speech.Settings.Model`): Soniox's transcription and speech models, chosen from its `GET
   /v1/models` (async ones) and `GET /v1/tts-models`, `stt-async-v6` and `tts-rt-v2` by default (issue #1285); ElevenLabs
   `scribe_v2` and, for speech, the model the owner chose from ElevenLabs's `GET /v1/models`, `eleven_v4` by default
-  (issue #1283, [research](docs/research/2026-11-27-elevenlabs-integration.md)). `PUT
-  /gateway/audio/providers/{provider}/model` `{model, kind?}` sets one (tts when no kind); `GET /gateway/audio/models`
-  lists both providers' models with their kind. A row's kind is told by its model (`speech.KindOf`: Soniox's
-  `stt-…`, ElevenLabs's Scribe), so the Audio page's tally keeps across a model upgrade. Speech to text and text to speech each ask
+  (issue #1283, [research](docs/research/2026-11-27-elevenlabs-integration.md)). A meeting recorded live streams to
+  a realtime model (the `live` kind, issue #1732): Soniox's `stt-rt-v6` alone, ElevenLabs's the owner's choice,
+  `scribe_v2_realtime` by default (`gateway_audio_providers.live_model`). `PUT
+  /gateway/audio/providers/{provider}/model` `{model, kind?}` sets one (tts when no kind; `live` for ElevenLabs
+  only); `GET /gateway/audio/models` lists both providers' models with their kind, among them the realtime models
+  ElevenLabs's `GET /v1/models` lists (the ids `scribe_v2_realtime` and `scribe_v3_live`, LiveKit's list; one it does
+  not list is not offered). A row's kind is told by its model (`speech.KindOf`: Soniox's
+  `stt-…`, ElevenLabs's Scribe; a realtime model counts as speech to text), so the Audio page's tally keeps across a
+  model upgrade. Speech to text and text to speech each ask
   the providers that are on in the owner's order for that kind; the first that answers wins and the answer says why
   those before it did not.
 - Keys: each provider takes several, vault secrets `speech-<provider>` and `speech-<provider>-<n>` (the lowest free
@@ -6180,19 +6185,20 @@ owner's Soniox and ElevenLabs keys, for the gateway's clients (`/v1/audio/*`, ab
   and a kind's count sums every model it was asked with.
   `GET /gateway/audio` (any token) lists the providers with their switch, `state` (`ready`, `resting` when every key
   rests, `not_set_up` with no key, `off`) and keys (name, state, rest, last used; never a value), and `stt` and `tts`,
-  each kind's providers in order with their model and requests today and this month (UTC) with the seconds heard or
-  characters spoken. The owner's: `PUT /gateway/audio/providers/{provider}` `{on}`, `PUT /gateway/audio/order/{stt|tts}`
+  each kind's providers in order with their model (speech to text also its `live_model`) and requests today and
+  this month (UTC) with the seconds heard or characters spoken. The owner's: `PUT /gateway/audio/providers/{provider}` `{on}`, `PUT /gateway/audio/order/{stt|tts}`
   `{providers}`, `PUT /gateway/audio/providers/{provider}/voice` `{voice}`, `PUT
-  /gateway/audio/providers/{provider}/model` `{model}` (ElevenLabs only; empty, the default), `POST
+  /gateway/audio/providers/{provider}/model` `{model, kind?}` (empty, the default; above), `POST
   /gateway/audio/providers/{provider}/keys` `{key}` (answers the secret's name) and `DELETE
   /gateway/audio/providers/{provider}/keys/{name}`; any token reads `GET /gateway/audio/models` and `GET
   /gateway/audio/voices`, the providers' own lists. Settings → Gateway → Audio (`web/src/features/models/
   audio-screen.tsx`) shows and changes them, built from the Web search and Images pages; ElevenLabs's speech row
   picks its model from its list and its voice for videos by name (typed when the list cannot be read); Soniox's
-  voice is typed by name or id. The CLI: `hypomnema audio
+  voice is typed by name or id. Each speech-to-text row says its realtime model for meetings ("Live …"), and
+  ElevenLabs's picks it from its realtime models (issue #1732). The CLI: `hypomnema audio
   providers`, `audio providers set <provider> on|off`, `audio order stt|tts <provider> <provider>`, `audio keys add
   <provider> --key-file`, `audio keys rm <provider> <name>`.
-- Not built: live (streaming) transcription, prices for audio, an agent tool for audio. Not yet measured:
+- Not built: live (streaming) transcription for the gateway's clients (meetings have it, below), prices for audio, an agent tool for audio. Not yet measured:
   whether the public proxy cuts a long blocking transcription from a tool outside.
 
 Meetings (`internal/controlplane/meetings`, `orchestration/meetingstore`, `modelgateway/complete.go`,
@@ -6249,29 +6255,48 @@ gateway chat model writes its summary, decisions and actions.
   said twice is kept once with what only the repeat said; a section without a title or a point is dropped and one
   whose title came already joins it; a decision that restates an action on its line is
   dropped. An unreadable answer fails the notes and logs a decode diagnostic with no answer text.
-- Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `clientapi/meetinglive.go`; issue #820,
-  after MemoryOS's meeting recorder): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
+- Recording live (`meetings/live.go`, `meetings/wav.go`, `speech/live.go`, `speech/live_soniox.go`,
+  `speech/live_elevenlabs.go`, `clientapi/meetinglive.go`; issue #820, after MemoryOS's meeting recorder; issue
+  #1732 for the provider order): `POST /meetings/live {kind, language?, title?, people?}` makes a meeting
   `recording`, refused while another records (one at a time, so at most two streams). Each track (the microphone;
   online also a shared tab) asks `POST /meetings/{id}/tickets {track}` for a 60 s single-use ticket, then opens the
   WebSocket `/api/v1/meetings/{id}/stream/{ticket}?track=&offset=` (outside the contract, as a terminal's, both
   server deadlines lifted): PCM16 24 kHz mono frames of at most 64 KiB and one `{"type":"end"}` in; `ready`,
   `preview`, `line` (kept), `finished`, `error {code}` out; a ping every 20 s; a track with no audio for 60 s
-  or past 5 h ends. The control plane relays each track to Soniox's realtime WebSocket (`stt-rt-v6`, the key as a
-  bearer header, endpoint detection, diarization except an online microphone, which is the owner, shown "You" and
-  not renamed; the Dictionary as `context.terms`; a keepalive after 5 s without audio; the end as an empty text
-  frame), keys from the same vault pool. A failed Soniox stream reopens after 2/5/10/20/30 s, replays the last 5 s
+  or past 5 h ends. The control plane relays each track to the realtime WebSocket of the first speech-to-text
+  provider that is on, has a key and answers, in the owner's speech-to-text order (no order of its own), each
+  provider's keys and rests as every speech call's (a refused, out-of-credits or rate-limited key rests and the next
+  key or provider is asked; none able ends with the same errors). Soniox's (`speech/live_soniox.go`): `stt-rt-v6`,
+  the key as a bearer header, endpoint detection, diarization except an online microphone, which is the owner, shown
+  "You" and not renamed; the Dictionary as `context.terms`; a keepalive after 5 s without audio; the end as an empty
+  text frame. ElevenLabs's (`speech/live_elevenlabs.go`, after elevenlabs-python, pipecat and LiveKit):
+  `/v1/speech-to-text/realtime` with the chosen model, `audio_format=pcm_24000`, `commit_strategy=vad`,
+  `include_timestamps=true`, the meeting's `language_code` and the Dictionary's first 50 words of at most 20
+  characters as `keyterms`, the key in `xi-api-key`; the audio as base64 `input_audio_chunk`s, an empty chunk as the
+  keepalive and an empty commit as the end, after which the stream ends once a commit came, every plain commit has
+  its timestamped copy and 2 s pass without another commit (a partial does not hold it) (LiveKit's pairing and end-of-speech grace), so a VAD commit on
+  its way does not cut the last words; a `partial_transcript` is the preview and only each commit's
+  `committed_transcript_with_timestamps` becomes a line (its plain copy is skipped), without a speaker (shown as the
+  track's unnamed voice, an online microphone still "You"); an `auth_error`, `quota_exceeded` or `rate_limited`
+  message rests the key as a 401, 402 or 429 would. A failed stream reopens after 2/5/10/20/30 s, the provider it
+  was using asked first and then the next, each open with its own 15 s, replays the last 5 s
   sent, then the audio that came meanwhile (kept up to 30 s; past it the track ends behind), and shifts the new
   stream's times; a stream stopped while a new one is awaited waits for it (a wait before asking is cut short) and
   sends it that audio before the end; a track whose socket drops keeps the words already final, and stays among the
   meeting's tracks until they are kept; a final token that ends at or before the track's last kept line is dropped, so
-  a replay, or a browser that reconnects with an earlier offset, never keeps a line twice. A stream more than 30 s
+  a replay, or a browser that reconnects with an earlier offset, never keeps a line twice; after a failover to another
+  provider, which times words a little apart, a final word that reaches back to that line's end is dropped too when
+  it is one of that line's words there (by its letters and digits), and kept when it is new. A stream more than 30 s
   behind ends its track. Lines are appended as final (`meetingstore.AppendLine`). Each track's PCM is written to
   `<id>.<track>.pcm` at its offset on the meeting's clock; `POST /meetings/{id}/end` first stops any track opening
   (one still opening ends at once, having heard nothing, its stream closed by its opening or by the end, whichever
   comes second, and one asked for later is refused `ended`), lets open or closing tracks keep their last words (at
   most 20 s), mixes the tracks into one WAV as the meeting's recording, removes the track files, and
   moves the meeting to `transcribed` and its notes to `writing` in one guarded transaction, once (never through
-  `transcribing`). Each track's audio seconds are counted on the `meetings` key when it closes. Nothing ends a
+  `transcribing`). The meeting keeps who heard it: each stream that opens writes its provider and model on the
+  recording meeting (`meetingstore.Heard`), and the end keeps it (Soniox's `stt-rt-v6` when no stream opened). Each
+  track's audio seconds are counted on the `meetings` key when it closes, on each provider and model that heard part
+  of it; replayed seconds count on the provider that heard them again. Nothing ends a
   meeting by itself: one left recording keeps its length (`duration_ms`, the longest track kept) to resume from.
 - Speakers: a voice is named for the whole meeting (`PUT /meetings/{id}/speakers/{label}?track=`, the track absent
   for the one track holding the label; a name another voice of its track has merges the two) or one line is given to a name (`PUT /meetings/{id}/lines/{n}/speaker`; a new name is a new
@@ -6300,8 +6325,7 @@ gateway chat model writes its summary, decisions and actions.
   audio queued, its offset the time of the first queued frame, which nothing is dropped before until the new
   socket is ready. A meeting left recording offers Resume recording or End; the player shows once it is transcribed.
   The sidebar's Meetings (`/meetings`) lists them grouped Today, Yesterday, Earlier as the Machines
-  page's cards (When, Speakers, Actions, From and the state) or a table, with a search and an Actions tab across
-  meetings filtered by who and state. Upload recording asks the file and language, and behind More details the
+  page's cards (When, Speakers, Actions, From and the state) or a table, with a search. Upload recording asks the file and language, and behind More details the
   title and people; it links the meeting settings' Dictionary for the words. A meeting's page (`/meetings/{id}`, and
   `?line=<n>` to open its Transcript at that line, brought into view and marked, as an Inbox item from a meeting
   links it; issue #1105) has the player (adapted from
@@ -7720,8 +7744,8 @@ Node (`internal/node`):
     to stop, and Release waits for a kill already being written and keeps any later one from starting. Without a verified scope the stop stays unconfirmed for the owner.
     The same kill serves two more cases (issue #1705, D2a and D2c). Once a worker's end is confirmed and reported, the
     node kills what is still left in the Dispatch's verified scope (a scope still populated after the exit, as t3code
-    stops one; an adopted worker's holder's scope is read before the end stops the holder); the report does not wait
-    for it (the owner's decision, 2026-12-02). A start that fails after its shim launched, by its own error or a stop
+    stops one; an adopted worker's holder's scope is left alone when only the holder is left in it over the whole
+    subtree, for the cleanup below); the report does not wait for it (the owner's decision, 2026-12-02). A start that fails after its shim launched, by its own error or a stop
     the control plane asked, kills the verified scope before it stops the shim, as runc destroys what a failed start
     made; one a release or the daemon's shutdown canceled, at any point before a kill, kills none, not even once its
     revoked launch confirms its end (the daemon gives the cause with the cancel, and the worker keeps its start's
@@ -7731,11 +7755,33 @@ Node (`internal/node`):
     Each kill first writes the run directory's `stopped.json` saying the scope was killed (the proof's kind and the
     boot id, through a temporary file and a rename; a kill whose record cannot be written is not made), reads the
     scope's kills for memory, kills, waits up to 2 s for the scope's subtree to read `populated 0` or for the scope
-    to be gone, and only then rewrites the record as `scope-emptied`. A later cleanup reads it, without writing: a
-    record of another boot proves the stop; `scope-emptied` proves it when the shim, its group and its session are
-    gone; anything else, a scope still populated or a node stopped between the kill and the proof, keeps the
-    Dispatch's temp directory with the reason `stop-unproven`. Without a record, the cleanup still checks only that
-    the shim's group is gone.
+    to be gone, and only then rewrites the record as `scope-emptied`.
+    The cleanup takes an ended Dispatch's worker for stopped only by the same proofs (issue #1705, D3; `shim.Proof`),
+    read without writing or signaling: no `shim.pid` was ever written; the shim was recorded in another boot; or, on
+    a node whose workers run in scopes, the shim's pid is dead, its group gone, no process started since it is in
+    its session, and its verified scope holds nothing: the scope its identity recorded reads `populated 0` or is gone,
+    or every `cgroup.procs` of an adopted worker's holder's scope, the root and each cgroup under it, lists only that
+    holder, checked by pid and start time. Only a fresh start may use the scope its shim recorded at launch: Start
+    marks its run directory (`launched`) before the shim runs, and an adoption removes that marker (which a full disk
+    does not stop; a worker whose marker cannot be removed is not adopted) and writes `adopted` before it follows the
+    worker. A run directory without the marker, an adopted worker's or one launched before the marker existed, proves
+    its stop through its holder's scope, another boot, a never-written pid or a stop record, never through the launch
+    scope the adoption reused (`memlimit.ScopeEmpty`, the one check of "only the holder" that the stops
+    above use too). A `stopped.json` of another boot proves the stop; `scope-emptied` (or `holder-only`, below) stands
+    for the scope's part when the shim, its group and its session are gone. On a node without scopes only another
+    boot or a never-written `shim.pid` proves it (the owner's strict rule, 2026-12-02). On macOS, which has no boot
+    ID, the shim's identity records the boot session UUID (`kern.bootsessionuuid`, fixed for a boot's life, unlike
+    `kern.boottime`, which a clock step shifts) for this proof alone, or none when it cannot be read; the hello and a
+    recorded kill still see no boot ID there, and a run directory an older shim recorded without it is kept. Every other Dispatch that
+    started keeps its temp directory, blocks its worktree's removal and the pnpm prune until the machine reboots,
+    with the reason "no memory scope: a stop cannot be proven (strict rule)"; the Go and golangci-lint trims still
+    run. Neither `reaped` nor an adoption proves anything. An adopted worker's holder outlives its end (issue #1705,
+    I4): the real cleanup that finds only the holder left first keeps that proof as `holder-only` in `stopped.json`,
+    then stops the holder, then removes the temp directory; a record it cannot write stops nothing, and a node
+    stopped between the record and the holder's stop is finished by the next real cleanup, which confirms from the
+    record. A dry run writes and stops nothing, and says it would remove the directory. Release still stops the
+    holder at once. A Dispatch kept so is in the cleanup's record as `stop-unproven: <why>`, for its temp directory,
+    its worktree or the pnpm store's prune, and logged (`node.cleanup_kept`).
     Linux and macOS check ancestry and process start time before signaling descendants, including Claude Bash
     jobs in separate sessions. After a bounded freeze attempt the shim sends SIGKILL even if a child cannot
     freeze. Linux adopts and reaps orphans without consuming the CLI's exit status. Windows runs the worker in
@@ -8091,8 +8137,9 @@ Node (`internal/node`):
   folder it removes, an accepted cost (issue #1555). The rest
   of a Conversation, its CLI's sessions and databases, stays (issue #1472).
 - Each pass writes one record, `cleanup-report.json` in the node home: per class (`dispatch-temp`, `worktree`,
-  `conversation-temp`, `go-cache`), what it removed (count and bytes), what it kept and why (`in-use`,
-  `open-run`, `dirty`, the words of Hermes' `keep-*`, `hermes_cli/worktree_sweep.py:213,290`), what failed and
+  `conversation-temp`, `go-cache`, and `pnpm-store` for a prune an unproven stop held back), what it removed (count
+  and bytes), what it kept and why (`in-use`, `open-run`, `dirty`, the words of Hermes' `keep-*`,
+  `hermes_cli/worktree_sweep.py:213,290`, and `stop-unproven: <why>`, issue #1705), what failed and
   what it did not look at, by ids, never file names. A failed folder is also logged once a pass
   (`node.cleanup_failed`, with the operation and the system's error). When the pass leaves the volume below its
   floor, the record also gives the Go and golangci-lint caches' bytes by age of last use (under 1 h, 1 to 3 h, 3 h
@@ -8133,7 +8180,8 @@ Node (`internal/node`):
   until it is freed (the kernel's `cgroup-v2.rst`, "Memory Ownership"): the ceiling covers what an adopted worker uses
   after it. With the worker, a holder process (`sleep infinity`, kept in the run directory's `scope-holder.json` with
   its start time) is put in the scope, so the scope and its `memory.events` outlive the worker until the Supervisor
-  has read its end, then it is stopped. The holder waits on a pipe for the daemon's word that it is recorded before
+  has read its end, and the scope stays as the proof of its stop until the cleanup proves it and stops the holder
+  (issue #1705, I4), or a release stops it. The holder waits on a pipe for the daemon's word that it is recorded before
   it becomes that sleep, so a daemon that dies before recording it leaves no holder behind (issue #1465; runc's
   init waits for its parent's `procRun` the same way, `libcontainer/init_linux.go` `syncParentReady`). A process whose cgroup cannot be read counts as not moved, and only a
   listing that reads every process inside ends the move. A move that is not done within 5 s, or a thaw that cannot be
@@ -9047,7 +9095,7 @@ internal/node/githubapp   a worker's gh, git credential helper and `hypomnema ci
 internal/controlplane/cloudcode  what is presented to Google's Cloud Code backend: its hosts, the Antigravity IDE's user agent and version
 internal/controlplane/coordinator  the supervisor of pi, the coordinator: one pi in RPC mode per chat
 internal/controlplane/meetings  the meetings' work: the recording kept on disk, transcription, the notes' prompt and its checks, speaker suggestions, a meeting recorded live (its tracks, their audio mixed into one WAV, its end)
-internal/controlplane/speech/speechtest  a fake of Soniox's realtime WebSocket for the tests of meetings recorded live
+internal/controlplane/speech/speechtest  fakes of Soniox's and ElevenLabs's realtime WebSockets for the tests of meetings recorded live
 internal/controlplane/routines  the runner of the Bots' Routines: the tick, a script's run through its launcher, a prompt run followed in its chat
 internal/controlplane/machines  machines created at a provider: the Provider interface, the AWS (EC2) provider, the first-boot script, create, remove and the pass that settles what is left between
 internal/controlplane/orchestration  Runs, Tasks, Dispatches, Conversations, questions, events, nodes, accounts, machine providers, skills, the scheduler; migrations; queries generated by sqlc (internal/store); the facade over its domain stores

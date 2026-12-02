@@ -777,6 +777,11 @@ export type AudioProvider = 'soniox' | 'elevenlabs';
  */
 export type AudioKind = 'stt' | 'tts';
 
+/**
+ * stt is speech-to-text, tts text-to-speech, and live the realtime speech-to-text of a meeting recorded live, which asks the providers in the speech-to-text order.
+ */
+export type AudioModelKind = 'stt' | 'tts' | 'live';
+
 export type Audio = {
   /**
    * The audio providers, each with its switch and keys.
@@ -835,6 +840,10 @@ export type AudioKindLink = {
    * The model it is asked with for this kind, as usage rows name it (audio/<model>): the owner's choice, else the default.
    */
   model: string;
+  /**
+   * Speech-to-text only: the realtime model it streams a meeting recorded live to, the owner's choice, else the default (stt-rt-v6 for Soniox, scribe_v2_realtime for ElevenLabs).
+   */
+  live_model?: string;
   usage: AudioUsage;
 };
 
@@ -865,7 +874,7 @@ export type AudioVoice = {
 
 export type AudioModelChoice = {
   model: string;
-  kind?: AudioKind;
+  kind?: AudioModelKind;
 };
 
 export type AudioModels = {
@@ -878,7 +887,7 @@ export type AudioModels = {
 
 export type AudioModelInfo = {
   provider: AudioProvider;
-  kind: AudioKind;
+  kind: AudioModelKind;
   id: string;
   name: string;
   /**

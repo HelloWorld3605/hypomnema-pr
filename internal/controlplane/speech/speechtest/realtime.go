@@ -1,5 +1,5 @@
-// Package speechtest is a fake of Soniox's realtime WebSocket for the tests of the meetings recorded live (issue
-// #820): it keeps what each stream was sent and answers what a test scripts.
+// Package speechtest fakes the providers' realtime WebSockets for the tests of the meetings recorded live: Soniox's
+// (issue #820) and ElevenLabs's (issue #1732). Each keeps what each stream was sent and answers what a test scripts.
 package speechtest
 
 import (
@@ -15,7 +15,9 @@ import (
 
 // Stream is what one stream of the fake was sent.
 type Stream struct {
-	Auth  string
+	Auth string
+	// URL is the path and query the stream was opened with.
+	URL   string
 	Start map[string]any
 	// Audio is every binary frame's bytes, in order; Texts every text frame after the start ("" is the end).
 	Audio []byte
@@ -33,6 +35,8 @@ type Realtime struct {
 	Answer  func(stream int, start map[string]any, received int) (messages []string, drop bool)
 	End     func(stream int, start map[string]any) []string
 	Opening func(connection int)
+	// Refuse is asked before each connection is accepted, for a status to refuse its handshake with (0 accepts it).
+	Refuse func(connection int) int
 
 	mu          sync.Mutex
 	streams     []*Stream
@@ -75,6 +79,14 @@ func (f *Realtime) serve(w http.ResponseWriter, r *http.Request) {
 		f.Opening(connection)
 	}
 
+	if f.Refuse != nil {
+		if status := f.Refuse(connection); status != 0 {
+			http.Error(w, "refused", status)
+
+			return
+		}
+	}
+
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -91,7 +103,7 @@ func (f *Realtime) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	stream := &Stream{Auth: r.Header.Get("Authorization")}
+	stream := &Stream{Auth: r.Header.Get("Authorization"), URL: r.URL.RequestURI()}
 	_ = json.Unmarshal(data, &stream.Start)
 
 	f.mu.Lock()

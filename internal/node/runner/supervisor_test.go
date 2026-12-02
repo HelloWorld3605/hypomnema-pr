@@ -599,9 +599,31 @@ func newRig(t *testing.T, mode string) *rig {
 		rt:  &fake{exe: exe, mode: mode},
 	}
 	// A scope's kill after a worker's end writes in its run directory: it ends before the home is removed.
-	t.Cleanup(g.sup.ending.Wait)
+	t.Cleanup(g.sup.settle)
 
 	return g
+}
+
+// settle ends what the Supervisor still runs once its test is done, as a daemon that goes away does (restart): it
+// stops following each worker it still holds, then waits for every journal reader and, after them, for the kills
+// of what their ends left in a scope. A reader adds such a kill as it ends, so the kills are waited for only after
+// the readers: a WaitGroup's first Add must happen before its Wait, which the race detector checks.
+func (s *Supervisor) settle() {
+	s.mu.Lock()
+	held := make([]*Worker, 0, len(s.jobs))
+	for _, w := range s.jobs {
+		held = append(held, w)
+	}
+	s.mu.Unlock()
+
+	for _, w := range held {
+		w.killMu.Lock()
+		w.cancel()
+		w.killMu.Unlock()
+	}
+
+	s.tails.Wait()
+	s.ending.Wait()
 }
 
 func (g *rig) dispatch() statedb.Dispatch {
@@ -632,7 +654,7 @@ func (g *rig) restart() *rig {
 		t: g.t, worktree: g.worktree, rt: &fake{exe: g.rt.exe, mode: g.rt.mode},
 		sup: &Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: g.sup.Logger},
 	}
-	g.t.Cleanup(again.sup.ending.Wait)
+	g.t.Cleanup(again.sup.settle)
 
 	return again
 }
@@ -802,9 +824,11 @@ func checkAdoptedWorkerCanBeStopped(t *testing.T, fixture *rig) {
 	assert.Equal(t, 1, second.stopped)
 	assert.Empty(t, second.started, "the adopted worker was already reported started")
 	if runtime.GOOS == "linux" {
-		require.Eventually(t, func() bool { return again.sup.Stopped("dsp_1", false) }, 5*time.Second, 20*time.Millisecond)
-		require.NoError(t, again.sup.CleanTemp(t.Context(), "dsp_1"))
-		assert.NoDirExists(t, temp)
+		// The rig's node runs no scopes: only another boot proves the stop (the owner's strict rule of 2026-12-02,
+		// issue #1705's D3), so the cleanup keeps the temp directory and says why.
+		assert.False(t, again.sup.Stopped("dsp_1", false))
+		require.ErrorContains(t, again.sup.CleanTemp(t.Context(), "dsp_1"), shim.StrictReason)
+		assert.DirExists(t, temp)
 		assert.FileExists(t, filepath.Join(again.sup.dir("dsp_1"), shim.JournalFile))
 	}
 }
@@ -1649,5 +1673,7 @@ func TestAnAdoptedWorkersKillForMemoryIsNotLost(t *testing.T) {
 	assert.Equal(t, "worker_error", f.Class)
 	assert.Equal(t, "oom_killed", f.Exit.Reason)
 	assert.True(t, strings.HasPrefix(f.Summary, "oom_killed: "), f.Summary)
-	assert.NoFileExists(t, filepath.Join(again.sup.dir("dsp_1"), "scope-holder.json"), "the holder is stopped")
+	// The holder outlives the end, for the cleanup that proves the stop (issue #1705, I4).
+	t.Cleanup(func() { memlimit.StopHolder(again.sup.dir("dsp_1")) })
+	assert.FileExists(t, filepath.Join(again.sup.dir("dsp_1"), "scope-holder.json"), "the holder waits for the cleanup")
 }

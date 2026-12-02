@@ -9,6 +9,7 @@ import {
   Mic,
   Plus,
   Power,
+  Radio,
   Timer,
   Trash2,
   type LucideIcon,
@@ -30,6 +31,7 @@ import type {
   AudioKey,
   AudioKind,
   AudioKindLink,
+  AudioModelKind,
   AudioOrder,
   AudioProvider,
   AudioProviderLink,
@@ -76,6 +78,7 @@ import {
   defaultVoice,
   kindName,
   modelChoices,
+  modelWords,
   voiceChoices,
   type AudioChoice,
 } from "./audio-state"
@@ -88,7 +91,8 @@ import { moved } from "./web-search-state"
 // modals take one, and its keys with their rests; then speech to text and text to speech, each in the order it asks
 // the providers, dragged by a handle as the Images page orders its providers (images-screen.tsx), each with its
 // model, ElevenLabs's speech model and each provider's voice for videos picked from its own lists (issue #1283),
-// and what it heard or spoke. The page does what `hypomnema audio providers|keys|order` does.
+// the realtime model a meeting recorded live streams to, ElevenLabs's picked too (issue #1732), and what it heard or
+// spoke. The page does what `hypomnema audio providers|keys|order` does.
 export function AudioScreen() {
   const audio = useAudio()
 
@@ -128,7 +132,7 @@ function AudioSettings({ audio }: { audio: Audio }) {
         id="audio-stt"
         icon={Mic}
         title="Speech to text"
-        note="Asked in this order; drag a provider by its handle to change it. A recording is heard by the first that answers; a Soniox job is waited for up to 30 minutes."
+        note="Asked in this order; drag a provider by its handle to change it. A recording is heard by the first that answers; a Soniox job is waited for up to 30 minutes. A meeting recorded live streams to the first that answers, and to the next if it stops."
       >
         <KindList kind="stt" order={audio.stt} links={links} />
       </SettingsSection>
@@ -487,6 +491,11 @@ function KindRow({
               <Fact icon={Box} title="The model it is asked with">
                 <span className="font-mono">{entry.model}</span>
               </Fact>
+              {entry.live_model && (
+                <Fact icon={Radio} title="The model a meeting recorded live streams to">
+                  Live <span className="font-mono">{entry.live_model}</span>
+                </Fact>
+              )}
               {/* The usage wraps on a phone rather than push the row's name off its line. */}
               <span
                 className="inline-flex min-w-0 items-start gap-1"
@@ -504,6 +513,9 @@ function KindRow({
           {(kind === "tts" || entry.provider === "soniox") && (
             <ModelField kind={kind} provider={entry.provider} model={entry.model} />
           )}
+          {kind === "stt" && entry.provider === "elevenlabs" && entry.live_model && (
+            <ModelField kind="live" provider={entry.provider} model={entry.live_model} />
+          )}
           {kind === "tts" && link && <VoiceField provider={entry.provider} voice={link.voice} />}
         </ItemContent>
       </Item>
@@ -512,15 +524,16 @@ function KindRow({
 }
 
 // ModelField is the model a provider is asked with for a kind (issue #1283, row 1; Soniox's speech and
-// transcription models, issue #1285, row 1), picked from the provider's own list of models of that kind, as
-// open-webui's audio settings pick ElevenLabs's TTS model from its GET /v1/models
-// (backend/open_webui/routers/audio/__init__.py:1588-1601). The choice is saved at once.
+// transcription models, issue #1285, row 1; ElevenLabs's realtime model for a meeting recorded live, issue #1732),
+// picked from the provider's own list of models of that kind, as open-webui's audio settings pick ElevenLabs's TTS
+// model from its GET /v1/models (backend/open_webui/routers/audio/__init__.py:1588-1601). The choice is saved at
+// once.
 function ModelField({
   kind,
   provider,
   model,
 }: {
-  kind: AudioKind
+  kind: AudioModelKind
   provider: AudioProvider
   model: string
 }) {
@@ -531,14 +544,14 @@ function ModelField({
   const save = useChange(
     async (next: string) =>
       (await setAudioModel({ path: { provider }, body: { model: next, kind } })).data,
-    (next) => (kind === "stt" ? `${name} hears with ${next}` : `${name} speaks with ${next}`),
+    (next) => modelWords[kind].picked(name, next),
   )
   const failed = models.data?.errors?.find((e) => e.provider === provider)
 
   return (
     <div className="mt-2 flex flex-col gap-2 sm:max-w-xs">
       <Field>
-        <FieldLabel htmlFor={id}>Model</FieldLabel>
+        <FieldLabel htmlFor={id}>{modelWords[kind].label}</FieldLabel>
         <ChoiceSelect
           id={id}
           value={model}
@@ -549,9 +562,7 @@ function ModelField({
         <FieldDescription>
           {failed
             ? `${name}'s list could not be read: ${failed.message}`
-            : kind === "stt"
-              ? `From ${name}'s own list of transcription models.`
-              : `From ${name}'s own list. A line in a language the model does not cover is spoken without its language.`}
+            : modelWords[kind].from(name)}
         </FieldDescription>
       </Field>
       <ErrorAlert error={save.error ?? models.error} />
