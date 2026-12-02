@@ -16,7 +16,10 @@ var errBadPayload = errors.New("bad payload")
 
 // apply runs one report as a node call and answers it.
 func (s *Server) apply(ctx context.Context, nodeID string, r nodeproto.Report) nodeproto.ReportAck {
-	call := orchestration.NodeCall{NodeID: nodeID, DispatchID: r.DispatchID, Epoch: r.Epoch, RequestID: r.ReportID}
+	call := orchestration.NodeCall{
+		NodeID: nodeID, DispatchID: r.DispatchID, Epoch: r.Epoch, RequestID: r.ReportID,
+		ConfirmsExits: s.confirmsExitsOf(nodeID),
+	}
 
 	resp, err := s.call(ctx, call, r)
 	ack := nodeproto.ReportAck{ReportID: r.ReportID, Status: nodeproto.AckCommitted}

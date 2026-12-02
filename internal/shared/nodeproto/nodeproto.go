@@ -370,6 +370,11 @@ type HelloRequest struct {
 	// say it, and keeps the token an offer carries for the Dispatch's whole life: it is then given the owner's
 	// token, as before, since an App's token ends after an hour.
 	GitHubApp bool `json:"github_app,omitempty"`
+	// ConfirmsExits says the node reports a worker's exit only once it is confirmed: the shim's own record, a
+	// changed boot ID, or proof the worker never started (issue #1548). The control plane then takes its exit as
+	// the confirmation of a stop that was not confirmed in time (stop_unknown). A node of an earlier release does
+	// not say it, and its exit in stop_unknown is refused, as before.
+	ConfirmsExits bool `json:"confirms_exits,omitempty"`
 	// MemoryLimit says whether the node runs its workers in its systemd user slice WorkerSlice, under the memory
 	// ceiling the control plane sends as WorkerMemoryMax (issue #1313); nil: a node of an earlier release, which
 	// does not say.
@@ -664,6 +669,11 @@ type HelloResponse struct {
 	// (Ask.OneQuestion): a Dispatch offered by a later control plane may
 	// report to an earlier one after a reconnect.
 	QuestionParts bool `json:"question_parts,omitempty"`
+	// AsksAcrossEpochs says this control plane answers a question asked again at a later epoch, under its first
+	// report id, with the question it kept at an earlier one (issue #1553). A node moves a question still queued or
+	// unanswered to the epoch a reattach gave only when it is said; a control plane of an earlier release does not
+	// say it, and the node keeps its earlier replay.
+	AsksAcrossEpochs bool `json:"asks_across_epochs,omitempty"`
 	// WorkerMemoryMax is the memory, in bytes, that all the node's workers may use together: its allocatable
 	// memory as the control plane computes it (issue #1313). The node makes it WorkerSlice's MemoryMax. Zero (a
 	// node that never said its memory, or whose owner reserved all of it) and nil (not said, by a control plane of

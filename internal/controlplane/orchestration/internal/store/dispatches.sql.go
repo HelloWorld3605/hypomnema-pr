@@ -1382,7 +1382,8 @@ UPDATE dispatches
 SET updated_at       = ?1,
     lease_expires_at = CAST(?2 AS INTEGER),
     stop_acked_at    = CASE WHEN status = 'stopping' THEN coalesce(stop_acked_at, ?1) ELSE stop_acked_at END
-WHERE id = ?3 AND epoch = ?4 AND status IN ('starting', 'running', 'stopping') AND lease_expires_at > ?1
+WHERE id = ?3 AND epoch = ?4 AND status IN ('starting', 'running', 'stopping', 'stop_unknown')
+  AND lease_expires_at > ?1
 `
 
 type RenewLeaseParams struct {
@@ -1392,7 +1393,8 @@ type RenewLeaseParams struct {
 	Epoch          int64
 }
 
-// A lease that has run out is never renewed. The first heartbeat after a stop request acknowledges it.
+// A lease that has run out is never renewed. The first heartbeat after a stop request acknowledges it. A stop that was
+// not confirmed stays the node's (issue #1548): its lease, which the node's hello gave back, is renewed the same way.
 func (q *Queries) RenewLease(ctx context.Context, arg RenewLeaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, renewLease,
 		arg.Now,
@@ -1427,7 +1429,7 @@ func (q *Queries) RequestStop(ctx context.Context, arg RequestStopParams) (int64
 const retainLease = `-- name: RetainLease :execrows
 UPDATE dispatches
 SET updated_at = ?1, lease_expires_at = CAST(?2 AS INTEGER)
-WHERE id = ?3 AND epoch = ?4 AND status IN ('starting', 'running', 'stopping')
+WHERE id = ?3 AND epoch = ?4 AND status IN ('starting', 'running', 'stopping', 'stop_unknown')
 `
 
 type RetainLeaseParams struct {
@@ -1438,7 +1440,7 @@ type RetainLeaseParams struct {
 }
 
 // A node's hello renews the lease of a Dispatch it is told to retain, even one that ran out while the control plane
-// was down and before the reaper marked it unknown (issue #833).
+// was down and before the reaper marked it unknown (issue #833), and of a stop that was not confirmed (issue #1548).
 func (q *Queries) RetainLease(ctx context.Context, arg RetainLeaseParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, retainLease,
 		arg.Now,
@@ -1569,9 +1571,11 @@ func (q *Queries) StopWaiting(ctx context.Context, arg StopWaitingParams) error 
 
 const trimReceipts = `-- name: TrimReceipts :execrows
 DELETE FROM receipts WHERE rowid IN (
-    SELECT rowid FROM receipts ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?1)
+    SELECT rowid FROM receipts WHERE method <> 'ask' ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?1)
 `
 
+// An ask's receipt is kept until the retention drops it: it links a question asked again after a reattach to the one
+// kept (issue #1553).
 func (q *Queries) TrimReceipts(ctx context.Context, keep int64) (int64, error) {
 	result, err := q.db.ExecContext(ctx, trimReceipts, keep)
 	if err != nil {

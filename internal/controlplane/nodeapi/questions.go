@@ -35,6 +35,29 @@ func (s *Server) appSaid(nodeID string, app bool) {
 	s.githubApp[nodeID] = true
 }
 
+// exitsSaid records whether a node reports a worker's exit only once it is confirmed (issue #1548).
+func (s *Server) exitsSaid(nodeID string, confirms bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !confirms {
+		delete(s.confirmsExits, nodeID)
+
+		return
+	}
+
+	s.confirmsExits[nodeID] = true
+}
+
+// confirmsExitsOf says whether a node said at its last hello that it reports a worker's exit only once it is
+// confirmed.
+func (s *Server) confirmsExitsOf(nodeID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.confirmsExits[nodeID]
+}
+
 // takesAppTokens says whether a node said at its last hello that it gives its workers fresh App tokens.
 func (s *Server) takesAppTokens(nodeID string) bool {
 	s.mu.Lock()

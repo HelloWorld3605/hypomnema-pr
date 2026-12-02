@@ -221,6 +221,10 @@ type NodeCall struct {
 	DispatchID string
 	Epoch      int
 	RequestID  string
+	// ConfirmsExits says the node said at its last hello that it reports a worker's exit only once it is confirmed
+	// (HelloRequest.ConfirmsExits, issue #1548), so an exit confirms a stop that was not confirmed in time. It is
+	// not part of the call's payload: a receipt matches with or without it.
+	ConfirmsExits bool
 }
 
 // Outcome is a worker's final report: success when Class is FailureNone.
