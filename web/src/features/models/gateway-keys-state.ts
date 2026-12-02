@@ -28,6 +28,7 @@ function providerTitle(provider: string, kind: string) {
   if (kind === "antigravity_subscription") return "Antigravity"
   if (kind === "opencode_go") return "OpenCode Go"
   if (kind === "openrouter") return "OpenRouter"
+  if (kind === "qoder") return "Qoder"
 
   return provider
 }
@@ -100,6 +101,7 @@ const runtimeNames: Record<string, string> = {
   antigravity: "Antigravity",
   opencode_go: "OpenCode Go",
   openrouter: "OpenRouter",
+  qoder: "Qoder",
 }
 
 // routingBadges mark a key with its own routing under its name in the keys table: how many accounts of each

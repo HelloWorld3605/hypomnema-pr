@@ -454,7 +454,7 @@ function CheckAnswer({ answer }: { answer: AccountLimits }) {
 // AccountRow is one account: where it stands in the order, who it is, the one thing wrong with it, and what the
 // owner can do: take it out of use, and remove it when it was signed in here.
 // The runtimes whose account is a key the owner pastes: OpenCode Go (issue #854) and OpenRouter (issue #1216).
-const keyRuntimes = ["opencode_go", "openrouter"]
+const keyRuntimes = ["opencode_go", "openrouter", "qoder"]
 
 function AccountRow({
   account,

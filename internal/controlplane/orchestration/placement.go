@@ -722,6 +722,11 @@ const OpenCodeGoRuntime = "opencode_go"
 // worker runs under it; the model gateway asks OpenRouter's decision models with it.
 const OpenRouterRuntime = "openrouter"
 
+// QoderRuntime is the runtime of a Qoder Personal Access Token (issue #1736), kept as an OpenCode Go key is: one
+// account a PAT the owner pastes, as 9router-go keeps a Qoder connection's PAT (internal/proxy/executor/
+// qoder_credentials.go). No worker runs under it; the model gateway serves the provider of kind ProviderQoder with it.
+const QoderRuntime = "qoder"
+
 // runsOnNode reports whether a worker on a node can run under an account:
 // one whose CLI was logged in on that node. An account whose secret the
 // control plane keeps is the gateway's to serve.

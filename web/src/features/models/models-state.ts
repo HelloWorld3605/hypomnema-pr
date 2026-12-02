@@ -12,6 +12,7 @@ const runtimes: Record<string, string> = {
   antigravity_subscription: "antigravity",
   opencode_go: "opencode_go",
   openrouter: "openrouter",
+  qoder: "qoder",
 }
 
 // The name of a subscription as its vendor calls the product, and what kind of account it takes.
@@ -21,6 +22,7 @@ const subscriptions: Record<string, { name: string; account: string }> = {
   antigravity_subscription: { name: "Antigravity", account: "Google subscription" },
   opencode_go: { name: "OpenCode Go", account: "OpenCode Go key" },
   openrouter: { name: "OpenRouter", account: "OpenRouter key" },
+  qoder: { name: "Qoder", account: "Qoder token" },
 }
 
 export type Subscription = {
@@ -28,7 +30,7 @@ export type Subscription = {
   name: string
   // account is what kind of account signs in, such as "ChatGPT subscription".
   account: string
-  // runtime is what its accounts sign in for: claude, codex, antigravity, opencode_go or openrouter.
+  // runtime is what its accounts sign in for: claude, codex, antigravity, opencode_go, openrouter or qoder.
   runtime: string
   accounts: Account[]
 }
@@ -123,6 +125,7 @@ export function restTone(code: CoolingCode | undefined): Tone {
 // account (issue #854).
 function restAction(code: CoolingCode | undefined, runtime: string, reason?: string) {
   if (code === "auth") {
+    if (runtime === "qoder") return "Add a new token"
     return runtime === "opencode_go" ? "Add a new key" : "Sign in again"
   }
   if (code === "billing" && creditsSpent(reason)) return "Add credits"

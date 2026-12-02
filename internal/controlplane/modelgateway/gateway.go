@@ -346,7 +346,7 @@ func (s *Service) checkTarget(ctx context.Context, provider, model string) (stri
 // Free has no account but is served the same way, from the list its hourly reading gives it (issue #1706).
 var subscriptionKinds = []string{
 	"claude_subscription", "codex_subscription", "antigravity_subscription", openCodeGoKind,
-	openCodeFreeKind,
+	openCodeFreeKind, qoderKind,
 }
 
 // subscriptionModel is the model a subscription offers under "<provider>/<model>", or ok false when the name is
