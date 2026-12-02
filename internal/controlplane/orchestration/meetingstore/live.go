@@ -171,7 +171,8 @@ type Ended struct {
 // The meeting shows it once ended; a meeting no longer recording keeps what it had.
 func (s *Store) Heard(ctx context.Context, id, provider, model string) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		if err := q.HeardLiveMeeting(ctx, store.HeardLiveMeetingParams{Provider: provider, Model: model, ID: id}); err != nil {
+		err := q.HeardLiveMeeting(ctx, store.HeardLiveMeetingParams{Provider: provider, Model: model, ID: id})
+		if err != nil {
 			return fmt.Errorf("keeping who hears meeting %s: %w", id, err)
 		}
 

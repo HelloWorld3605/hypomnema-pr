@@ -100,7 +100,7 @@ func (f *ElevenLabsRealtime) serve(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(1 << 20)
 
 	ctx := r.Context()
-	stream := &ElevenLabsStream{Key: r.Header.Get("xi-api-key"), Query: r.URL.Query()}
+	stream := &ElevenLabsStream{Key: r.Header.Get("Xi-Api-Key"), Query: r.URL.Query()}
 
 	f.mu.Lock()
 	n := len(f.streams)
