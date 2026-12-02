@@ -185,6 +185,19 @@ describe("a subscription", () => {
     expect(router?.accounts.map((a) => a.id)).toEqual(["router-key"])
   })
 
+  it("puts the Qoder tokens under Qoder, whose refused token is replaced by a new one (issue #1736)", () => {
+    const [qoder] = subscriptionsOf(
+      [provider("qoder", "qoder")],
+      [
+        account("qoder-pat", { runtime: "qoder" }),
+        account("router-key", { runtime: "openrouter" }),
+      ],
+    )
+
+    expect(qoder).toMatchObject({ name: "Qoder", account: "Qoder token", runtime: "qoder" })
+    expect(qoder?.accounts.map((a) => a.id)).toEqual(["qoder-pat"])
+  })
+
   it("serves while one account can, and says why when none can", () => {
     const resting = account("r", { cooling_until: later })
     const signedOut = account("s", { sign_in: "login_required" })

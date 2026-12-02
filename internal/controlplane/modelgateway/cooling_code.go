@@ -74,6 +74,9 @@ var (
 		"gousagelimiterror": true, "freeusagelimiterror": true, "usage_limit_reached": true,
 		// Google's quota used up (omp rate-limit.ts:210-211, isUsageLimitOutcome :277).
 		"quota_exhausted": true,
+		// Qoder's billing block, its day's count or its credits used up (issue #1736; OmniRoute
+		// open-sse/executors/qoder.ts, codes 110 and 112).
+		"qoder_billing_block": true,
 	}
 	// workspaceCodes is ChatGPT's code for a deactivated workspace (openai/codex#19756), read by sub2api apart from
 	// other 402s (ratelimit_service.go:557-563; issue #1414).

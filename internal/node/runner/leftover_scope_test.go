@@ -235,8 +235,7 @@ type ended struct {
 func endedWorker(t *testing.T, mode string, adopted bool, scopes *fakeScopes) *ended {
 	t.Helper()
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), scopes: scopes}
-	t.Cleanup(sup.settle)
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes})
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
 	_, left := deadShim(t, dir, mode)
@@ -252,7 +251,9 @@ func endedWorker(t *testing.T, mode string, adopted bool, scopes *fakeScopes) *e
 	return &ended{sup: sup, dir: dir, scopes: scopes, left: left, r: newReporter()}
 }
 
-// follow has the Supervisor follow the worker until its end is reported.
+// follow has the Supervisor follow the worker until its end is reported and its reader has returned. The reader
+// starts the kill of what the end left in a scope as it returns (emptyAfterEnd), so only after it may a test wait for
+// that kill (ending): a WaitGroup's Add from zero must happen before its Wait, which the race detector checks.
 func (e *ended) follow(t *testing.T, adopted bool) {
 	t.Helper()
 
@@ -262,6 +263,7 @@ func (e *ended) follow(t *testing.T, adopted bool) {
 		id: "dsp_1", dir: e.dir, socketDir: e.dir, pid: pid, r: e.r, turn: &fakeTurn{}, started: true, adopted: adopted,
 	})
 	e.r.wait(t)
+	e.sup.tails.Wait()
 }
 
 // Scenario (issue #1705, D2a and the new checks of the design's last diff): a worker's end is confirmed while a
@@ -668,8 +670,7 @@ func TestARealScopeLeftAfterAnEndIsKilled(t *testing.T) {
 		t.Skip("no delegated systemd user scope here: " + limit.Reason)
 	}
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
-	t.Cleanup(sup.settle)
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir(), Memory: limit})
 	id := "dsp_test" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	dir := sup.dir(id)
 	require.NoError(t, os.MkdirAll(dir, 0o700))

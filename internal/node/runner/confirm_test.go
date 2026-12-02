@@ -5,7 +5,6 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -586,7 +585,7 @@ func TestAStopConfirmedAfterTheKillsWaitKeepsItsProof(t *testing.T) {
 	require.Equal(t, 1, scopes.killed())
 
 	assert.Equal(t, "scope-emptied", proofIn(dir), "the stop keeps the proof it confirmed")
-	later := &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger, scopes: scopes}
+	later := newTestSupervisor(t, &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger, scopes: scopes})
 	require.NoError(t, later.CleanTemp(t.Context(), "dsp_1"))
 	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
 }
@@ -613,7 +612,7 @@ func (t *pollTurn) Poll(context.Context, *Worker, bool) (bool, string) {
 func TestARealExitWrittenJustBeforeTheShimDiedIsReportedAsIs(t *testing.T) {
 	t.Parallel()
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler)}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir()})
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte(strconv.Itoa(deadPID(t))), 0o600))

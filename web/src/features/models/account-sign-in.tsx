@@ -34,7 +34,13 @@ import { said } from "@/lib/said"
 
 import { useRefreshAccounts, useResetAccountLimits } from "./use-models"
 
-export type SignInRuntime = "claude" | "codex" | "antigravity" | "opencode_go" | "openrouter"
+export type SignInRuntime =
+  | "claude"
+  | "codex"
+  | "antigravity"
+  | "opencode_go"
+  | "openrouter"
+  | "qoder"
 
 type Way = "sign-in" | "token" | "file"
 
@@ -95,9 +101,10 @@ export function AccountSignInDialog({
   const formId = useId()
   const refresh = useRefreshAccounts()
   const resetLimits = useResetAccountLimits()
-  // An OpenCode Go account (issue #854) is its Console API key and nothing else, and an OpenRouter account its API
-  // key (issue #1216): the dialog is the token's form.
-  const keyRuntime = runtime === "opencode_go" || runtime === "openrouter" ? runtime : null
+  // An OpenCode Go account (issue #854) is its Console API key and nothing else, an OpenRouter account its API key
+  // (issue #1216) and a Qoder account its Personal Access Token (issue #1736): the dialog is the token's form.
+  const keyRuntime =
+    runtime === "opencode_go" || runtime === "openrouter" || runtime === "qoder" ? runtime : null
   const keyOnly = keyRuntime !== null
   const firstWay: Way = keyOnly ? "token" : "sign-in"
   const [open, setOpen] = useState(false)
@@ -126,7 +133,7 @@ export function AccountSignInDialog({
 
   const begin = useMutation({
     mutationFn: async () => {
-      if (runtime === "opencode_go" || runtime === "openrouter") {
+      if (runtime === "opencode_go" || runtime === "openrouter" || runtime === "qoder") {
         throw new Error(`An ${name} account is a key to paste.`)
       }
       return (await beginAccountSignIn({ body: { runtime } })).data
@@ -243,13 +250,15 @@ export function AccountSignInDialog({
           <DialogDescription>
             {way === "file"
               ? "Bring the session Claude Code saved on a machine: its .credentials.json, in ~/.claude or the account's config folder. Hypomnema refreshes it from then on, so that machine may have to sign in again."
-              : keyRuntime === "openrouter"
-                ? "Paste an API key from OpenRouter's settings. Each key is an account; the gateway asks OpenRouter's decision models with it, not its chat models. When one key is limited or out of credits, the next is used."
-                : keyOnly
-                  ? "Paste an API key from OpenCode's Console, of a workspace with a Go subscription. Each key is an account; the gateway moves to the next key when one reaches its limit."
-                  : way === "token"
-                    ? "On any machine with Claude Code, run claude setup-token and paste the token it prints. It lasts a year; it calls models but may not show the account's limits."
-                    : `Sign in on ${name}'s own page, in a browser on any machine. Nothing is opened on the server, and your password does not pass through Hypomnema.`}
+              : keyRuntime === "qoder"
+                ? "Paste a Personal Access Token from Qoder's settings; it starts with pt-. Each token is an account; the gateway serves Qoder's models with it, and moves to the next token when one is out of credits. Qoder's models are picked by hand: no default routing uses them."
+                : keyRuntime === "openrouter"
+                  ? "Paste an API key from OpenRouter's settings. Each key is an account; the gateway asks OpenRouter's decision models with it, not its chat models. When one key is limited or out of credits, the next is used."
+                  : keyOnly
+                    ? "Paste an API key from OpenCode's Console, of a workspace with a Go subscription. Each key is an account; the gateway moves to the next key when one reaches its limit."
+                    : way === "token"
+                      ? "On any machine with Claude Code, run claude setup-token and paste the token it prints. It lasts a year; it calls models but may not show the account's limits."
+                      : `Sign in on ${name}'s own page, in a browser on any machine. Nothing is opened on the server, and your password does not pass through Hypomnema.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -354,8 +363,12 @@ export function AccountSignInDialog({
                   {(field) => (
                     <TextField
                       field={field}
-                      label={keyOnly ? "Key" : "Token"}
-                      placeholder={keyOnly ? "sk-…" : "sk-ant-oat01-…"}
+                      label={
+                        keyRuntime === "qoder" ? "Personal Access Token" : keyOnly ? "Key" : "Token"
+                      }
+                      placeholder={
+                        keyRuntime === "qoder" ? "pt-…" : keyOnly ? "sk-…" : "sk-ant-oat01-…"
+                      }
                       secret
                     />
                   )}

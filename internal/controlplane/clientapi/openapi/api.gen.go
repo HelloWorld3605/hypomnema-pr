@@ -1721,6 +1721,7 @@ const (
 	NewTokenAccountRuntimeClaude     NewTokenAccountRuntime = "claude"
 	NewTokenAccountRuntimeOpencodeGo NewTokenAccountRuntime = "opencode_go"
 	NewTokenAccountRuntimeOpenrouter NewTokenAccountRuntime = "openrouter"
+	NewTokenAccountRuntimeQoder      NewTokenAccountRuntime = "qoder"
 )
 
 // Valid indicates whether the value is a known member of the NewTokenAccountRuntime enum.
@@ -1731,6 +1732,8 @@ func (e NewTokenAccountRuntime) Valid() bool {
 	case NewTokenAccountRuntimeOpencodeGo:
 		return true
 	case NewTokenAccountRuntimeOpenrouter:
+		return true
+	case NewTokenAccountRuntimeQoder:
 		return true
 	default:
 		return false
@@ -1922,6 +1925,7 @@ const (
 	ProviderKindOpencodeFree            ProviderKind = "opencode_free"
 	ProviderKindOpencodeGo              ProviderKind = "opencode_go"
 	ProviderKindOpenrouter              ProviderKind = "openrouter"
+	ProviderKindQoder                   ProviderKind = "qoder"
 )
 
 // Valid indicates whether the value is a known member of the ProviderKind enum.
@@ -1944,6 +1948,8 @@ func (e ProviderKind) Valid() bool {
 	case ProviderKindOpencodeGo:
 		return true
 	case ProviderKindOpenrouter:
+		return true
+	case ProviderKindQoder:
 		return true
 	default:
 		return false
@@ -5360,7 +5366,7 @@ type GatewayUsageGroup struct {
 	// Name The model's or the key's name, or the account's label; empty for an account since removed.
 	Name string `json:"name"`
 
-	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, openrouter).
+	// Runtime An account's runtime (claude, codex, antigravity, opencode_go, openrouter, qoder).
 	Runtime *string `json:"runtime,omitempty"`
 }
 
@@ -6965,14 +6971,14 @@ type NewTokenAccount struct {
 	// Label The account's name for the owner; a token names no e-mail.
 	Label string `json:"label"`
 
-	// Runtime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
+	// Runtime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account, or Qoder (issue #1736), whose Personal Access Token (pt-…) is the account.
 	Runtime NewTokenAccountRuntime `json:"runtime"`
 
-	// Token The token `claude setup-token` prints, the OpenCode Console key or the OpenRouter API key, one line.
+	// Token The token `claude setup-token` prints, the OpenCode Console key, the OpenRouter API key or the Qoder Personal Access Token, one line.
 	Token *string `json:"token,omitempty"`
 }
 
-// NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account.
+// NewTokenAccountRuntime The kind of subscription: Claude, whose `claude setup-token` gives a token to paste, or OpenCode Go (issue #854), whose Console API key is the account, or OpenRouter (issue #1216), whose API key is the account, or Qoder (issue #1736), whose Personal Access Token (pt-…) is the account.
 type NewTokenAccountRuntime string
 
 // Node defines model for Node.

@@ -39,6 +39,10 @@ const (
 	// not switched on, so a provider of the kind lists none (OmniRoute open-sse/config/decisionsProviders.ts: a
 	// decisions-only provider is never picked by chat).
 	ProviderOpenRouter = "openrouter"
+	// ProviderQoder is Qoder (issue #1736), served by the model gateway only under the Personal Access Tokens the
+	// owner pastes (the root's QoderRuntime). It is in no default role routing or fallback order: the plan's credits
+	// are few, so its models are picked by hand.
+	ProviderQoder = "qoder"
 	// ProviderModelGateway is the control plane's own model gateway: a worker
 	// under it calls the gateway with a key made for its Dispatch, and which
 	// account or API serves the model is the gateway's business (issue #107).
@@ -56,7 +60,7 @@ const GatewayAccountRef = "gateway"
 // subscription runs through the gateway: no subscription token leaves the control plane (issue #381).
 var subscriptionKinds = []string{
 	ProviderClaudeSubscription, ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo,
-	ProviderOpenCodeFree,
+	ProviderOpenCodeFree, ProviderQoder,
 }
 
 // ThroughGateway reports whether a provider of the kind is reached through the model gateway: the gateway itself,
@@ -462,7 +466,7 @@ func validProvider(in providerSource) error {
 	kinds := []string{
 		ProviderAnthropic, ProviderOpenAICompatible, ProviderClaudeSubscription, ProviderCodexSubscription,
 		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeFree,
-		ProviderOpenRouter,
+		ProviderOpenRouter, ProviderQoder,
 		ProviderModelGateway,
 	}
 

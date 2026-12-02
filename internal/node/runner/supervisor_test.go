@@ -612,13 +612,47 @@ func newRig(t *testing.T, mode string) *rig {
 
 	g := &rig{
 		t: t, worktree: filepath.Join(t.TempDir(), "wt"),
-		sup: &Supervisor{Home: socketTestHome(t), Exe: exe, Logger: slog.New(slog.DiscardHandler)},
+		sup: newTestSupervisor(t, &Supervisor{Home: socketTestHome(t), Exe: exe}),
 		rt:  &fake{exe: exe, mode: mode},
 	}
-	// A scope's kill after a worker's end writes in its run directory: it ends before the home is removed.
-	t.Cleanup(g.sup.settle)
 
 	return g
+}
+
+// newTestSupervisor is how every test makes a Supervisor, with the fields set in s: it gives one without a Logger a
+// discarding one, and has the test settle it before the test's other cleanups (its temp directories) run, so no
+// goroutine the Supervisor started (a journal reader, a kill after an end) outlives the test or reads what the test
+// changes after (issue #1705). A Supervisor made without it is a goroutine leak the race detector finds later.
+func newTestSupervisor(t testing.TB, s *Supervisor) *Supervisor {
+	t.Helper()
+
+	if s.Logger == nil {
+		s.Logger = slog.New(slog.DiscardHandler)
+	}
+
+	t.Cleanup(s.settle)
+
+	return s
+}
+
+// Every Supervisor a test of this package makes comes from newTestSupervisor, so none outlives its test (issue #1705):
+// the race of 2026-12-02 on main (CI run 46890412496) was a goroutine a test did not wait for.
+func TestEveryTestSupervisorComesFromItsConstructor(t *testing.T) {
+	t.Parallel()
+
+	files, err := filepath.Glob("*_test.go")
+	require.NoError(t, err)
+
+	for _, name := range files {
+		raw, err := os.ReadFile(name) //nolint:gosec // this package's own test files
+		require.NoError(t, err)
+
+		for i, line := range strings.Split(string(raw), "\n") {
+			if strings.Contains(line, "&Supervisor{") && !strings.Contains(line, "newTestSupervisor(") {
+				t.Errorf("%s:%d makes a Supervisor without newTestSupervisor", name, i+1)
+			}
+		}
+	}
 }
 
 // settle ends what the Supervisor still runs once its test is done, as a daemon that goes away does (restart): it
@@ -634,6 +668,11 @@ func (s *Supervisor) settle() {
 	s.mu.Unlock()
 
 	for _, w := range held {
+		// A worker a test put in by hand (put) has no reader to stop.
+		if w.cancel == nil {
+			continue
+		}
+
 		w.killMu.Lock()
 		w.cancel()
 		w.killMu.Unlock()
@@ -669,9 +708,8 @@ func (g *rig) restart() *rig {
 
 	again := &rig{
 		t: g.t, worktree: g.worktree, rt: &fake{exe: g.rt.exe, mode: g.rt.mode},
-		sup: &Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: g.sup.Logger},
+		sup: newTestSupervisor(g.t, &Supervisor{Home: g.sup.Home, Exe: g.sup.Exe, Logger: g.sup.Logger}),
 	}
-	g.t.Cleanup(again.sup.settle)
 
 	return again
 }
@@ -780,7 +818,7 @@ func TestAWorkerWhoseStartWasNotQueuedIsSaidStartedBeforeItsSuccess(t *testing.T
 	w := unqueuedStart(t, report)
 	report.startErr = nil
 
-	(&Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
+	newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
 
 	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportFinished}, report.kinds)
 	require.Len(t, report.finished, 1)
@@ -797,7 +835,7 @@ func TestAWorkerWhoseStartCannotBeQueuedEndsStartFailedNotSucceeded(t *testing.T
 	report := newReporter()
 	w := unqueuedStart(t, report)
 
-	(&Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
+	newTestSupervisor(t, &Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
 
 	assert.Equal(t, []string{nodeproto.ReportFinished}, report.kinds)
 	require.Len(t, report.finished, 1)
@@ -977,7 +1015,7 @@ func TestReleaseKillsAWorkerNoDaemonFollows(t *testing.T) {
 func TestAnUnconfirmedExitDoesNotConfirmCancellation(t *testing.T) {
 	t.Parallel()
 	report := newReporter()
-	sup := &Supervisor{}
+	sup := newTestSupervisor(t, &Supervisor{})
 	sup.ended(t.Context(), &Worker{stopping: true, r: report, turn: &fakeTurn{}}, shim.Exit{Unconfirmed: true})
 	assert.Zero(t, report.stopped)
 	assert.Zero(t, report.exited)
@@ -1057,7 +1095,7 @@ func TestRestartReclaimsTempBeforeShimPID(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("mount identity is unavailable on Windows")
 	}
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler)}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir()})
 	dir := sup.dir("dsp_1")
 	tmp := filepath.Join(dir, "tmp")
 	require.NoError(t, os.MkdirAll(tmp, 0o700))
@@ -1258,7 +1296,7 @@ func TestARunDirectoryWithoutAShimEnds(t *testing.T) {
 func TestReleaseWaitsForTheJournalReader(t *testing.T) {
 	t.Parallel()
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler)}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir()})
 	dir := sup.dir("dsp_1")
 	_, err := bridge.Ask(bridge.Dir(dir), nodeproto.Ask{Text: "goth?", To: "owner"})
 	require.NoError(t, err)
@@ -1380,7 +1418,7 @@ func TestAWorkerKilledForMemoryEndsOOMKilled(t *testing.T) {
 	t.Parallel()
 
 	report := newReporter()
-	sup := &Supervisor{}
+	sup := newTestSupervisor(t, &Supervisor{})
 	w := &Worker{id: "dsp_1", dir: t.TempDir(), r: report, turn: &fakeTurn{}, started: true}
 	sup.ended(t.Context(), w, shim.Exit{Code: -1, Signal: "killed", OOMKills: 1})
 
@@ -1413,7 +1451,7 @@ func TestAFinishedWorkerKilledForMemoryFails(t *testing.T) {
 		Summary: "the tests pass", Evidence: []nodeproto.Evidence{{Kind: "commit", Ref: "abc"}},
 	}))
 
-	sup := &Supervisor{}
+	sup := newTestSupervisor(t, &Supervisor{})
 	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: dir, r: report, turn: &fakeTurn{done: true}, started: true},
 		shim.Exit{Code: 0, OOMKills: 2})
 
@@ -1434,7 +1472,7 @@ func TestAWorkerKilledForMemoryBeforeItStartedFailsTheSame(t *testing.T) {
 	t.Parallel()
 
 	report := newReporter()
-	sup := &Supervisor{}
+	sup := newTestSupervisor(t, &Supervisor{})
 	sup.ended(t.Context(), &Worker{id: "dsp_1", dir: t.TempDir(), r: report, turn: &fakeTurn{}, pid: 42},
 		shim.Exit{Code: -1, Signal: "killed", OOMKills: 1})
 
@@ -1656,7 +1694,7 @@ func TestAnAdoptedWorkerKilledForMemoryIsSaidStartedFirst(t *testing.T) {
 	t.Parallel()
 
 	report := newReporter()
-	sup := &Supervisor{}
+	sup := newTestSupervisor(t, &Supervisor{})
 	sup.ended(t.Context(), &Worker{
 		id: "dsp_1", dir: t.TempDir(), r: report, turn: &fakeTurn{}, pid: 42, started: true, adopted: true,
 	}, shim.Exit{Code: -1, Signal: "killed", OOMKills: 1})

@@ -145,6 +145,11 @@ const verifyLink = "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt
 
 // What each account's limits call answers. An account that is not here has a kind that says no limits.
 const limits: Record<string, object> = {
+  // A Qoder account's credits (issue #1736): 500 of its 2,000 used, ending with the month.
+  acc_qoder: {
+    windows: [{ name: "credits", used_percent: 25, resets_at: iso(now + 29 * 86_400_000) }],
+    read_at: iso(now - 20_000),
+  },
   acc_work: {
     windows: [
       { name: "5 hours", used_percent: 38, resets_at: iso(now + 3 * 3600_000) },
@@ -1687,5 +1692,66 @@ for (const theme of ["light", "dark"] as const) {
     await expect(router.getByLabel("OpenRouter account main")).toBeVisible()
     expect(calls).toContain("POST /accounts")
     expect(calls).not.toContain("POST /account-sign-ins")
+  })
+}
+
+// Scenario (issue #1736): Qoder is a provider whose account is a Personal Access Token. Its card lists the account's
+// own models and the account's credits, used and when they end; adding one asks for a Personal Access Token (pt-…),
+// says the models are picked by hand, and sends it as an account of runtime qoder.
+for (const theme of ["light", "dark"] as const) {
+  test(`Qoder takes a Personal Access Token and shows its credits in ${theme}`, async ({
+    page,
+  }) => {
+    const qoderAccount: Account = {
+      id: "acc_qoder",
+      runtime: "qoder",
+      label: "pro",
+      status: "active",
+      position: 1,
+      sign_in: "active",
+    }
+    const calls = await fakeServer(page, [qoderAccount])
+    await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
+    const qoderModels = ["cmodel", "dfmodel", "qmodel_latest", "smodel"]
+    await page.route("**/api/v1/providers", (route) =>
+      route.fulfill({ json: { data: [provider("qoder", "qoder", qoderModels), ...providers] } }),
+    )
+    await page.goto("/settings/models")
+
+    const qoder = await card(page, "Qoder")
+    const account = qoder.getByLabel("Qoder account pro")
+    await expect(account.getByTestId("limits")).toContainText("Credits")
+    await expect(account.getByRole("meter", { name: "Credits used by pro" })).toHaveAttribute(
+      "aria-valuenow",
+      "25",
+    )
+    expect(await fits(page)).toBe(true)
+    await qoder.scrollIntoViewIfNeeded()
+    await shot(page, `models-qoder-${theme}`)
+
+    await openModels(qoder)
+    for (const name of qoderModels) await expect(qoder.getByLabel(`Model ${name}`)).toBeVisible()
+    await qoder.getByLabel("Model smodel").scrollIntoViewIfNeeded()
+    await shot(page, `models-qoder-models-${theme}`)
+
+    await qoder.getByRole("button", { name: "Add account" }).click()
+    const dialog = page.getByRole("dialog", { name: "Add a Qoder account" })
+    await expect(dialog).toContainText("Personal Access Token from Qoder's settings")
+    await expect(dialog).toContainText("picked by hand")
+    await expect(dialog.getByRole("tab")).toHaveCount(0)
+    await dialog.getByLabel("Name").fill("second")
+    const pat = dialog.getByLabel("Personal Access Token")
+    await expect(pat).toHaveAttribute("placeholder", "pt-…")
+    await pat.fill("pt-made-up-token")
+    await shot(page, `models-qoder-add-${theme}`)
+
+    const sent = page.waitForRequest(
+      (request) => request.method() === "POST" && request.url().endsWith("/api/v1/accounts"),
+    )
+    await dialog.getByRole("button", { name: "Add account" }).click()
+    expect((await sent).postDataJSON()).toMatchObject({ runtime: "qoder", label: "second" })
+    await expect(dialog).toHaveCount(0)
+    await expect(qoder.getByLabel("Qoder account second")).toBeVisible()
+    expect(calls).toContain("POST /accounts")
   })
 }

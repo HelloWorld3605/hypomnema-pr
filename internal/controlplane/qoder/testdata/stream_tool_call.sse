@@ -1,0 +1,18 @@
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Let me check \"},\"finish_reason\":null}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"the weather.\"},\"finish_reason\":null}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_w1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\":\"}}]},\"finish_reason\":null}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"Hanoi\\\"}\"}}]},\"finish_reason\":null}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}","statusCodeValue":200,"statusCode":"OK"}
+
+data: {"headers":{"Content-Type":["application/json"]},"body":"{\"id\":\"chatcmpl-q1\",\"object\":\"chat.completion.chunk\",\"created\":1764633600,\"model\":\"auto\",\"choices\":[],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":18,\"total_tokens\":138,\"prompt_tokens_details\":{\"cached_tokens\":64}}}","statusCodeValue":200,"statusCode":"OK"}
+
+data: [DONE]
+

@@ -4192,6 +4192,17 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   vault, with nothing to refresh, as 9Router keeps one OpenRouter connection with its API key
   (`open-sse/providers/registry/openrouter.js`). No model list and no limits are read. The gateway asks OpenRouter's
   decision models with these keys (`POST /v1/systemone`, below); its chat models are not switched on.
+- Qoder (issue #1736): no login. Each Qoder Personal Access Token (`pt-…`) is an account of runtime `qoder`, added as
+  a Go key is (`accounts add qoder <label> --token -` or the Models page's "Add account" under Qoder), sealed in the
+  vault; a token that is not a PAT is refused when added. Nothing refreshes it: whoever calls Qoder exchanges it at
+  `openapi.qoder.sh/api/v1/jobToken/exchange` for a job token, reads its user at `/api/v1/userinfo`, and keeps the job
+  token in memory until five minutes before it ends (`internal/controlplane/qoder`, below). `accounts models` reads
+  the account's own list (`/algo/api/v2/model/list` on `api2.qoder.sh`, COSY-signed with the job token): every row,
+  with its window and largest output, and Sonus (`smodel`) and Cantus (`cmodel`) when the list leaves them out.
+  `accounts limits` reads `openapi.qoder.sh/api/v2/quota/usage` with the job token: the user's credits (`credits`),
+  the organization's and an add-on's when they have a total, each used out of its total and ending at `expiresAt`, the
+  user's shown used up when Qoder says the quota is exceeded (9router-go `usage_providers.go`). Only the international
+  deployment (`qoder.sh`) is reached; the CN region, Qoder's OAuth device login and its daily check-in are not built.
 - While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
   background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
   percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
@@ -4277,15 +4288,15 @@ flowchart LR
 
 The model gateway (`internal/controlplane/modelgateway`, issue #20,
 [decision](docs/decisions/2026-11-10-model-gateway.md)) serves chat to clients that speak OpenAI's API, from
-OpenAI-compatible providers the owner declares and from five built-in providers, the owner's Codex, Antigravity and
-Claude subscriptions, OpenCode Go and OpenCode Free, searches the web and reads pages, makes images, and asks
+OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
+Claude subscriptions, OpenCode Go, OpenCode Free and Qoder, searches the web and reads pages, makes images, and asks
 OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
   the model's name there) in the order tried. Applying a name again replaces it. A target must name a provider of a
   kind the gateway has an adapter for (`openai_compatible`, `codex_subscription`, `antigravity_subscription`,
-  `claude_subscription`, `opencode_go`, `opencode_free`) and
+  `claude_subscription`, `opencode_go`, `opencode_free`, `qoder`) and
   a model that provider offers, so a model that cannot
   be served is refused when applied.
 - The gateway serves every model of every subscription under `<provider>/<model>`, such as
@@ -4315,7 +4326,8 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   tier from the live catalog): its provider is set to every list OpenCode answers, one naming no free model too, so a
   model the free tier stopped giving is no longer served; a model a Bot or profile uses leaves with the others
   (`ReplaceProviderModels`, review of PR #1711), and only a list that cannot be read leaves it as it is.
-  OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list). Codex's
+  OpenCode Go's provider is set to its list as Antigravity's is (OpenClaw, Hermes and pi read Go's live list), and
+  Qoder's to the union of its accounts' own lists, Sonus and Cantus with them (above; 9router-go's live catalog). Codex's
   provider also drops a model it lists that two readings in a row left out
   (each counted once, by when it was read), since its requests go only to accounts whose list has the model (issue
   [#814](https://github.com/kl3inIT/hypomnema/issues/814)); each model is dropped on its own, so a model a profile
@@ -5158,6 +5170,42 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   for the decision models of `POST /v1/systemone` (above). Its chat models are not switched on: a provider of the kind
   that lists a model is refused when applied, and the gateway has no chat adapter for the kind. Not built: OpenRouter's
   chat models, reading its model list or its key's limits (`GET /api/v1/key`), the attribution headers.
+- `qoder` (kind `qoder`, issue #1736, seeded by its migration with 9router-go's rows for Qoder, `ultimate` … `mmodel`
+  then `smodel` and `cmodel`, unless the owner already named a provider `qoder`, which is then left as it is; its way
+  back clears what names it as `opencode-free`'s does) serves Qoder's models as `qoder/<key>` under the Qoder accounts
+  (above), its list then made the accounts' own every hour. It is ported from 9router-go's executor
+  (`internal/proxy/executor/qoder*.go` at `1ff84c8b`, MIT, `third_party/9router-go/NOTICE`) into
+  `internal/controlplane/qoder`, which the subscription and the gateway's adapter (`modelgateway/qoder_adapter.go`)
+  both use. No default role routing, role chain, decision order or fallback names it: its models are picked by hand
+  (a chat, a Bot, a profile, a Task's model), the plan's credits being few.
+  - The model's `model_config` is the account's list's row, found by its key, its display name's id or a marketing
+    alias (`qwen3.7-max` → `qmodel_latest`), read when not known, after an hour, and once more when the model is
+    missing (a failed read waits 30 s while none was ever read); Sonus and Cantus have static rows when the list
+    leaves them out; a model none has answers 404 `model_not_served`.
+  - The chat request becomes Qoder's own payload (`agent_chat_generation`): system and developer messages hoisted
+    into `system` (Claude Code's and Kimi Code's identity lines and a capitalized agent name rewritten as 9router-go
+    does, so Qoder's queue does not park the request), content flattened but for images, which are uploaded to
+    Qoder's file API when inlined (a small one is kept inline when the upload fails), tools, tool calls and tool
+    results as the client wrote them, `max_tokens` within the model's largest output, the `model_config` without its
+    `source`, and a larger window from its `context_config` when the prompt (about four characters, or one CJK
+    character, a token, 15 % headroom) outgrows the selected one. It is JSON-encoded, then encoded for Qoder's WAF
+    (base64, thirds reordered, Qoder's alphabet; `Encode=1`), then COSY-signed: the user and the job token AES-128-CBC
+    encrypted under a fresh key wrapped with Qoder's RSA key, an MD5 over the payload, the wrapped key, the time, the
+    encoded body and the path, a machine id derived from the user, qodercli's `User-Agent`. It is sent to
+    `api2.qoder.sh` (a job token's host) as a stream whatever the client asked.
+  - Qoder's stream wraps every OpenAI chunk in an envelope; the chunks are given back with the client's model name,
+    tool call deltas as Qoder sent them, the finish held until the usage that follows it; a client that asked for
+    JSON gets one completion built from them. A refusal is an envelope whose status is not 200, on an HTTP 200: the
+    10605 queue is 503 `upstream_busy` with Qoder's wait (15 s to a minute) and rests that model on that account,
+    not the account (OmniRoute #18572, #3510), so the next account is tried; a billing block (codes 110, 112, a pricing
+    URL) is 429 `qoder_billing_block`, code `usage_limit`, resting the account an hour; a refused login forgets the
+    job token and asks once more with a new one, then rests the account as `auth`; a PAT the exchange refuses marks
+    the account refused. Another envelope keeps its 4xx or 5xx, else 502.
+  - Not built: 9router-go's queue wait (it holds a request up to ten minutes polling Qoder's queue status; the gateway
+    moves on instead), the `QODER_CONTEXT_TIER` override, `/v1/responses` to Qoder, prices (its usage is recorded
+    unpriced), the CN region, the OAuth device login, the daily check-in, Qoder CLI as a worker runtime. Qoder has no
+    public chat API: this imitates qodercli, so a change of Qoder's signing stops the provider until it is ported
+    again, and the account could be suspended (issue #1736).
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
