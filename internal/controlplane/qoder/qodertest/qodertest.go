@@ -36,6 +36,8 @@ type Server struct {
 	Answers []string
 	// ChatStatus, when set, is the HTTP status of a chat (Qoder answers 200 even to a refusal).
 	ChatStatus int
+	// UploadStatus, when set, is the HTTP status an image upload is refused with.
+	UploadStatus int
 
 	mu      sync.Mutex
 	counts  map[string]int
@@ -167,6 +169,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	case Upload:
 		if r.Method != http.MethodPut || !s.signed(w, r, body, []byte(fmt.Sprint(len(body)))) {
+			return
+		}
+
+		s.mu.Lock()
+		refused := s.UploadStatus
+		s.mu.Unlock()
+
+		if refused != 0 {
+			http.Error(w, `{"code":"500","message":"upload refused"}`, refused)
+
 			return
 		}
 

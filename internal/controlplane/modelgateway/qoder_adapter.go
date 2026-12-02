@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
@@ -115,6 +116,20 @@ func (s *Server) qoderAttempt(ctx context.Context, call chatCall, token AccountT
 	chat, err := s.qoder.BuildChat(ctx, call.req.raw, key, config, creds)
 	if err != nil {
 		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
+	}
+
+	for _, failed := range chat.UploadFailures {
+		words := failed.Error()
+		if creds.AuthToken != "" {
+			words = strings.ReplaceAll(words, creds.AuthToken, "[token]")
+		}
+
+		// 9Router warns of each (attachments.js uploadImageData "image upload failed"): the image is sent inline or
+		// as a stub, and a model may answer as if it saw none.
+		s.logger.WarnContext(ctx, "an image's upload to Qoder failed; the chat goes on without it uploaded",
+			slog.String("event", "modelgateway.qoder_image_upload_failed"),
+			slog.String("account_id", token.AccountID), slog.String("model", model),
+			slog.String("error", words))
 	}
 
 	req, err := s.qoder.ChatRequest(ctx, creds, chat)

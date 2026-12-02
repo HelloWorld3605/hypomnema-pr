@@ -11,6 +11,9 @@ OpenCode's free models (open-sse/providers/registry/opencode.js, "OpenCode Free"
 What is followed from it in Hypomnema's Qoder provider (issue #1736, internal/controlplane/qoder/jobtoken.go): a
 PAT's job token kept until five minutes before it ends, a day when the exchange names no end
 (open-sse/services/qoderModels.js resolvePatCredential, PAT_REFRESH_BUFFER_MS, PAT_DEFAULT_TTL_MS), and the order of
-the COSY payload's fields (open-sse/shared/qoder/cosy.js buildCosyHeaders).
+the COSY payload's fields (open-sse/shared/qoder/cosy.js buildCosyHeaders). An image upload that failed is reported
+to the caller and logged, as 9Router warns "image upload failed" (issue #1752,
+internal/controlplane/qoder/attachments.go and internal/controlplane/modelgateway/qoder_adapter.go;
+open-sse/shared/qoder/attachments.js uploadImageData).
 
 Files changed by Hypomnema are Hypomnema's; the notice above says what each was adapted from.

@@ -28,6 +28,9 @@ type Chat struct {
 	Key     string
 	Payload map[string]any
 	Source  string
+	// UploadFailures are the image uploads Qoder refused or that failed: the chat goes out without those images
+	// uploaded (a small one inline, a large one as a stub), as 9router-go sends it.
+	UploadFailures []error
 }
 
 // BuildChat maps an OpenAI chat body onto Qoder's payload for the model key, with its model_config (ModelConfig):
@@ -43,7 +46,7 @@ func (c *Client) BuildChat(ctx context.Context, body []byte, key string, config 
 	}
 
 	incoming, _ := request["messages"].([]any)
-	c.rewriteAttachments(ctx, incoming, creds)
+	failures := c.rewriteAttachments(ctx, incoming, creds)
 
 	messages, system := normalizedMessages(incoming)
 	system = nameAlone(harnessComma(asAgentSDK(neutralKimi(system))))
@@ -103,7 +106,7 @@ func (c *Client) BuildChat(ctx context.Context, body []byte, key string, config 
 		source = "system"
 	}
 
-	return Chat{Key: key, Payload: payload, Source: source}, nil
+	return Chat{Key: key, Payload: payload, Source: source, UploadFailures: failures}, nil
 }
 
 // ChatRequest is the signed request of a built chat: the payload encoded, a fresh signature over it (one is never

@@ -434,3 +434,81 @@ func TestEveryQoderModelHasItsWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, own, *resolved.ContextWindow.Value, "a window the model sets wins")
 }
+
+// redPNG is a 32x32 solid red PNG, the picture of issue #1752's live check.
+const redPNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQC" +
+	"gUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC"
+
+// askQoderImage is a user turn with a question and an OpenAI image_url part.
+func askQoderImage(url string) string {
+	return `{"model":"qoder/qmodel_latest","messages":[{"role":"user","content":[` +
+		`{"type":"text","text":"What color is this square?"},` +
+		`{"type":"image_url","image_url":{"url":"` + url + `"}}]}]}`
+}
+
+// Scenario: issue #1752, an image sent to a Qoder model through the gateway. A PNG inlined as a data URL is
+// uploaded to Qoder's file API first, signed, and the chat's user turn carries the uploaded URL as an image_url part
+// after its text, which is how 9router-go sends it (qoder_attachments.go qoderRewriteBlock, qoder_request.go
+// qoderNormalizeBlocks); no byte of the image is in the chat. An https image is passed on as it is, uploaded nowhere.
+func TestAnImageReachesQoderAsAnUploadedURL(t *testing.T) {
+	t.Parallel()
+
+	stand := qodertest.New(t)
+	stand.Answer = qodertest.Text("Red.")
+	subs := &qoderAccounts{accounts: &accounts{}, pat: stand.PAT}
+	g := newQoderGateway(t, stand, subs)
+
+	status, _, body := g.call(t, g.key, askQoderImage("data:image/png;base64,"+redPNG))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, "Red.")
+	assert.Equal(t, 1, stand.Count(qodertest.Upload))
+
+	sentMessages := func(i int) string {
+		chats := stand.Chats()
+		require.Len(t, chats, i+1)
+
+		raw, err := json.Marshal(chats[i]["messages"])
+		require.NoError(t, err)
+
+		return string(raw)
+	}
+
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
+		`{"type":"image_url","image_url":{"url":"`+qodertest.UploadedURL+`"}}]}]`, sentMessages(0))
+
+	status, _, body = g.call(t, g.key, askQoderImage("https://images.example/red.png"))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, stand.Count(qodertest.Upload), "an https image is not uploaded")
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
+		`{"type":"image_url","image_url":{"url":"https://images.example/red.png"}}]}]`, sentMessages(1))
+	assert.NotContains(t, g.logs.String(), "qoder_image_upload_failed")
+}
+
+// Scenario: Qoder refuses the image's upload. The chat still goes out, the small image kept inline as 9Router keeps
+// it (attachments.js uploadImageData), and the gateway logs that the upload failed, with Qoder's status, as 9Router
+// warns "image upload failed": without it a request whose image never reached Qoder looked like one that worked.
+func TestARefusedImageUploadIsLogged(t *testing.T) {
+	t.Parallel()
+
+	stand := qodertest.New(t)
+	stand.UploadStatus = http.StatusInternalServerError
+	subs := &qoderAccounts{accounts: &accounts{}, pat: stand.PAT}
+	g := newQoderGateway(t, stand, subs)
+
+	status, _, body := g.call(t, g.key, askQoderImage("data:image/png;base64,"+redPNG))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, stand.Count(qodertest.Upload))
+
+	chats := stand.Chats()
+	require.Len(t, chats, 1)
+
+	raw, err := json.Marshal(chats[0]["messages"])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "data:image/png;base64,"+redPNG, "kept inline")
+
+	logs := g.logs.String()
+	assert.Contains(t, logs, "modelgateway.qoder_image_upload_failed")
+	assert.Contains(t, logs, "500")
+	assert.NotContains(t, logs, stand.JobToken)
+	assert.NotContains(t, logs, stand.PAT)
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -39,14 +40,15 @@ var (
 type uploader func(ctx context.Context, data []byte, mime string) (string, error)
 
 // rewriteAttachments rewrites the messages' attachments in place (RewriteQoderMessageAttachments); an upload that
-// fails leaves a small image inline and stubs a large one.
-func (c *Client) rewriteAttachments(ctx context.Context, messages []any, creds Creds) {
-	c.rewriteWith(ctx, messages, func(ctx context.Context, data []byte, mime string) (string, error) {
+// fails leaves a small image inline and stubs a large one, and is returned, for the caller to say so as 9Router warns
+// "image upload failed" (open-sse/shared/qoder/attachments.js uploadImageData).
+func (c *Client) rewriteAttachments(ctx context.Context, messages []any, creds Creds) []error {
+	return c.rewriteWith(ctx, messages, func(ctx context.Context, data []byte, mime string) (string, error) {
 		return c.uploadImage(ctx, creds, data, mime)
 	})
 }
 
-func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploader) {
+func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploader) []error {
 	u := &uploads{ctx: ctx, upload: upload, cache: map[string]string{}}
 
 	for _, item := range messages {
@@ -83,6 +85,8 @@ func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploade
 	if raw, err := json.Marshal(messages); err == nil && len(raw) > maxPayloadBytes {
 		stripDataURIs(messages)
 	}
+
+	return u.failed
 }
 
 type uploads struct {
@@ -90,6 +94,8 @@ type uploads struct {
 	upload uploader
 	// cache is each image's URL by its bytes' hash, within one request.
 	cache map[string]string
+	// failed are the uploads that failed, in order.
+	failed []error
 }
 
 type uploaded struct {
@@ -123,11 +129,18 @@ func (u *uploads) image(b64, mime string) uploaded {
 	}
 
 	if u.upload != nil {
-		if url, err := u.upload(u.ctx, raw, mime); err == nil && url != "" {
+		url, err := u.upload(u.ctx, raw, mime)
+		if err == nil && url != "" {
 			u.cache[digest] = url
 
 			return uploaded{url: url, bytes: size}
 		}
+
+		if err == nil {
+			err = errors.New("qoder: the image upload answered no URL")
+		}
+
+		u.failed = append(u.failed, err)
 	}
 
 	if size <= inlineFallbackBytes {
