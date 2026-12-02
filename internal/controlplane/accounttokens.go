@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
@@ -35,6 +38,77 @@ func accountSecretName(accountID string) string {
 type accountTokens struct {
 	svc   *orchestration.Service
 	vault *vault.Service
+	// keys reads an account added with a key at once; its zero reads nothing.
+	keys   keyReader
+	logger *slog.Logger
+}
+
+// keyReader reads an account that holds a key again (subscription.Service.Reread) and gives the providers of its
+// runtime the list read (VendorModels.UpdateRuntime), so a Qoder account's own list replaces its provider's seed
+// when the account is added or refreshed, not at the next hourly reading (issue #1752).
+type keyReader struct {
+	subs   *subscription.Service
+	models *subscription.VendorModels
+}
+
+// addReadTimeout bounds reading an account as it is added, which never fails the add: 9router-go's
+// qoderPostLoginCatalogTimeout (internal/handlers/oauth/device_qoder_catalog.go).
+const addReadTimeout = 10 * time.Second
+
+// reread reads the account again; ok is false when there is nothing to read it with.
+func (r keyReader) reread(ctx context.Context, id string) (got subscription.Reading, ok bool, err error) {
+	if r.subs == nil {
+		return subscription.Reading{}, false, nil
+	}
+
+	got, err = r.subs.Reread(ctx, id)
+	if err != nil {
+		return subscription.Reading{}, false, err
+	}
+
+	if got.ListsModels && got.ModelsErr == nil && r.models != nil {
+		r.models.UpdateRuntime(ctx, got.Runtime)
+	}
+
+	return got, true, nil
+}
+
+// afterAdd reads an account just added, at most addReadTimeout; what it could not read is said, not an error.
+func (r keyReader) afterAdd(ctx context.Context, id string) (subscription.Reading, bool) {
+	ctx, cancel := context.WithTimeout(ctx, addReadTimeout)
+	defer cancel()
+
+	got, ok, err := r.reread(ctx, id)
+	if err != nil {
+		return subscription.Reading{}, false
+	}
+
+	return got, ok
+}
+
+// describeReading says what reading an account again found, in a line for the owner.
+func describeReading(r subscription.Reading) string {
+	var parts []string
+
+	switch {
+	case !r.ListsModels:
+		parts = append(parts, "it lists no models")
+	case r.ModelsErr != nil:
+		parts = append(parts, "its models could not be read: "+r.ModelsErr.Error())
+	default:
+		parts = append(parts, fmt.Sprintf("%d models read", len(r.Models)))
+	}
+
+	switch {
+	case !r.ReadsLimits:
+		parts = append(parts, "it gives no limits")
+	case r.LimitsErr != nil:
+		parts = append(parts, "its limits could not be read: "+r.LimitsErr.Error())
+	default:
+		parts = append(parts, fmt.Sprintf("%d limits read", len(r.Limits.Windows)))
+	}
+
+	return strings.Join(parts, "; ")
 }
 
 // accountsAddToken is `accounts add <runtime> <label> --token FILE|-`: an
@@ -58,6 +132,10 @@ func (o *owner) accountsAddToken(ctx context.Context, runtime, label, file strin
 	o.printf("account %s (%s %s); its token is kept here and the model gateway serves it\n",
 		a.ID, a.Runtime, a.Label)
 
+	if got, ok := o.keys.afterAdd(ctx, a.ID); ok {
+		o.printf("read now: %s\n", describeReading(got))
+	}
+
 	return nil
 }
 
@@ -74,6 +152,13 @@ func (a accountTokens) Add(ctx context.Context, runtime, label, token string) (s
 	added, err := addTokenAccount(ctx, a.svc, a.vault, runtime, label, token)
 	if err != nil {
 		return "", err
+	}
+
+	if got, ok := a.keys.afterAdd(ctx, added.ID); ok && a.logger != nil &&
+		(got.ModelsErr != nil || got.LimitsErr != nil) {
+		a.logger.WarnContext(ctx, "an account added with a key could not be read in full",
+			slog.String("event", "accounts.reread_failed"), slog.String("account", added.ID),
+			slog.String("reading", describeReading(got)))
 	}
 
 	return added.ID, nil

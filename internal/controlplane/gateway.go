@@ -241,15 +241,16 @@ type (
 	}
 )
 
-// gatewayServedLimits gives the gateway what an Antigravity account (issue #587) or an OpenCode Go key (issue #854)
-// is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
+// gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
+// Qoder PAT (issue #1752) is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
 // issue #814).
 func gatewayServedLimits(
 	subs servedLimits,
 ) func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 	return func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 		switch kind {
-		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo:
+		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
+			profilestore.ProviderQoder:
 			runtime, _ := subscription.ProviderRuntime(kind)
 
 			return subs.ServedLimits(keyAccounts(listDeadline(ctx)), runtime, upstream)

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -40,7 +39,7 @@ func newSubscriptions(
 	return subscription.New(svc, secrets, clock, logger,
 		subscription.NewCodex(cfg.CodexIssuer, clock), subscription.NewAntigravity(cfg.Antigravity, clock),
 		subscription.NewClaude(cfg.Claude, clock), subscription.NewOpenCodeGo("", clock),
-		subscription.NewOpenRouter(), subscription.NewQoder(qoder.Endpoints{}, clock))
+		subscription.NewOpenRouter(), subscription.NewQoder(cfg.Qoder, clock))
 }
 
 func (o *owner) accounts(ctx context.Context, args []string) error {
@@ -80,6 +79,19 @@ func (o *owner) accounts(ctx context.Context, args []string) error {
 		return o.accountsList(ctx)
 	case len(args) == 2 && args[0] == "refresh":
 		a, err := o.subscriptions.Refresh(ctx, args[1])
+		if errors.Is(err, subscription.ErrNothingToRefresh) {
+			// A key has no token to refresh: its account is read again instead (issue #1752).
+			got, _, err := o.keys.reread(ctx, args[1])
+			if err != nil {
+				return err
+			}
+
+			o.printf("account %s holds a key, which has nothing to refresh; read again: %s\n", args[1],
+				describeReading(got))
+
+			return nil
+		}
+
 		if err != nil {
 			return err
 		}

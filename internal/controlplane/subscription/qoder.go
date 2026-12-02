@@ -53,7 +53,8 @@ func (*Qoder) Begin(context.Context) (*Attempt, error) {
 		"--token -`", ErrUnknownVendor, QoderRuntime)
 }
 
-// Refresh implements Vendor: a PAT has nothing to refresh.
+// Refresh implements Vendor: a PAT has nothing to refresh; `accounts refresh` reads the account again instead
+// (Service.Reread).
 func (*Qoder) Refresh(context.Context, vault.Payload) (vault.Refreshed, error) {
 	return vault.Refreshed{}, errors.New("a Qoder PAT is not refreshed")
 }
@@ -75,7 +76,9 @@ func (q *Qoder) Models(ctx context.Context, token Token) ([]ServedModel, error) 
 
 	served := make([]ServedModel, 0, len(models))
 	for _, m := range models {
-		served = append(served, ServedModel{Name: m.Key, Remaining: -1, Window: m.Window, Output: m.Output})
+		served = append(served, ServedModel{
+			Name: m.Key, Remaining: -1, Window: m.Window, Output: m.Output, DisplayName: m.DisplayName,
+		})
 	}
 
 	return sortedModels(served), nil

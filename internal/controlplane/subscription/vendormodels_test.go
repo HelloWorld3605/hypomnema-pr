@@ -102,7 +102,7 @@ func TestEachSubscriptionProviderIsGivenWhatItsVendorServes(t *testing.T) {
 
 	var logs bytes.Buffer
 
-	addVendorModels(t.Context(), served, providers, slog.New(slog.NewTextHandler(&logs, nil)), nil)
+	addVendorModels(t.Context(), served, providers, slog.New(slog.NewTextHandler(&logs, nil)), nil, "")
 
 	assert.Equal(t, map[string][]string{
 		"codex-subscription": {"gpt-6.1-terra"}, "claude-subscription": {"claude-opus-5-5"},

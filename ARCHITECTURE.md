@@ -4203,6 +4203,13 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   the organization's and an add-on's when they have a total, each used out of its total and ending at `expiresAt`, the
   user's shown used up when Qoder says the quota is exceeded (9router-go `usage_providers.go`). Only the international
   deployment (`qoder.sh`) is reached; the CN region, Qoder's OAuth device login and its daily check-in are not built.
+  A row the list gives no window or output takes 9router-go's (`qoder.StaticModels`), else a window of 131072; each
+  keeps its `display_name`. The gateway gives every `qoder/` model a window and largest output: the account's list's
+  own, else `qoder.StaticModels`' (source `qoder`, issue #1752). An account added with a key (a Qoder PAT, an
+  OpenCode Go key) is read at once, at most ten seconds and never failing the add, and its runtime's providers are
+  made its list then (`VendorModels.UpdateRuntime`), so the seed's models Qoder no longer lists, such as `lite`,
+  leave before the hourly reading; `accounts refresh` of an account that holds a key has nothing to refresh and reads
+  it the same way (`subscription.Service.Reread`: its list and its limits), saying what it read (issue #1752).
 - While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
   background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
   percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
@@ -7294,7 +7301,8 @@ The owner's commands:
     vendor's words; the limits are then what the headers of the account's last answer through the gateway said
     (`anthropic-ratelimit-unified-5h|7d|7d_oi-utilization` and `-reset`, after omp), kept in the server's memory,
     so the command, a process of its own, does not see them; `accounts refresh <account>` and
-    `accounts rm <account>` (which removes the tokens too) are for those logged in here;
+    `accounts rm <account>` (which removes the tokens too) are for those logged in here; `accounts refresh` of an
+    account that holds a key reads its list and limits again instead (issue #1752);
   - `tokens add <name> [--kind owner|coordinator]` prints a client token once; `tokens list` and
     `tokens revoke <id>`;
   - `users add <name>` makes a user of the web and `users passwd <name>` gives one a new password, both reading the

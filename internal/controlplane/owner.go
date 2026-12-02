@@ -60,13 +60,16 @@ func Command(ctx context.Context, cfg Config, args []string, stdin io.Reader, st
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
 	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, secretReferrers(svc))
 	svc.WithShareVault(secrets.Copies())
+	subscriptions := newSubscriptions(cfg, svc, secrets, slog.New(slog.DiscardHandler))
 	o := &owner{
 		publicURL: cfg.PublicURL,
 
 		svc:           svc,
 		vault:         secrets,
 		vaultReady:    cfg.VaultKeys != nil,
-		subscriptions: newSubscriptions(cfg, svc, secrets, slog.New(slog.DiscardHandler)),
+		subscriptions: subscriptions,
+		keys: keyReader{subs: subscriptions, models: subscription.NewVendorModels(subscriptions, svc.Profiles(),
+			slog.New(slog.DiscardHandler))},
 		machines: machineManager(svc, secrets, awsRoles(integration.New(svc, secrets, platform.SystemClock{},
 			platform.NewID, integration.AWS())), cfg.PublicURL, platform.NewLogger(io.Discard, cfg.Log, binary)),
 		gateway: modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
@@ -106,8 +109,10 @@ type owner struct {
 	// vaultReady says the vault has its root key and can seal a secret.
 	vaultReady    bool
 	subscriptions *subscription.Service
-	machines      *machines.Manager
-	gateway       *modelgateway.Service
+	// keys reads an account that holds a key again (issue #1752).
+	keys     keyReader
+	machines *machines.Manager
+	gateway  *modelgateway.Service
 	// agentCLIs is the fleet's agent CLIs (issue #919).
 	agentCLIs *agentclis.Service
 	in        io.Reader

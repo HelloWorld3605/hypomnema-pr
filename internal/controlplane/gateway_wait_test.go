@@ -46,3 +46,27 @@ func TestOpenCodeGosListIsReadWithinTheRequestsWait(t *testing.T) {
 	assert.Equal(t, []time.Time{ends}, seen.wire)
 	assert.Equal(t, []time.Time{ends, ends}, seen.limits)
 }
+
+// limitsByRuntime answers the window and output of each model a runtime's accounts are served with.
+type limitsByRuntime map[string][2]int64
+
+func (l limitsByRuntime) ServedLimits(_ context.Context, runtime, model string) (int64, int64, bool) {
+	got, ok := l[runtime+"/"+model]
+
+	return got[0], got[1], ok
+}
+
+// Scenario: issue #1752. The gateway asks what a Qoder account's list gives a Qoder model, under the qoder runtime,
+// as it asks OpenCode Go's; a kind with no list of its own is not asked.
+func TestAQoderModelTakesTheWindowItsAccountsListGives(t *testing.T) {
+	t.Parallel()
+
+	served := gatewayServedLimits(limitsByRuntime{"qoder/dfmodel": {128000, 32768}, "openrouter/dfmodel": {1, 1}})
+
+	window, output, ok := served(t.Context(), profilestore.ProviderQoder, "dfmodel")
+	assert.True(t, ok)
+	assert.Equal(t, [2]int64{128000, 32768}, [2]int64{window, output})
+
+	_, _, ok = served(t.Context(), profilestore.ProviderOpenRouter, "dfmodel")
+	assert.False(t, ok)
+}
