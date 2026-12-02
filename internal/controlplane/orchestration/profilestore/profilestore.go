@@ -766,8 +766,9 @@ func EditableSource(v store.ProfileVersion) string {
 }
 
 // editableProfileSource projects what a migration changed into the editor without rewriting the version's history:
-// the tool policy (00123), the instructions' name and the fallbacks converted from backup profiles to models (issue
-// #1336). A source a migration left as it was is returned as written.
+// the tool policy (00123), the instructions' name, the fallbacks converted from backup profiles to models (issue
+// #1336) and a model a migration took off, as removing OpenCode Zen took its model off (issue #1707). A source a
+// migration left as it was is returned as written.
 func editableProfileSource(p Profile) string {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(p.Source), &doc); err != nil || len(doc.Content) != 1 {
@@ -783,8 +784,11 @@ func editableProfileSource(p Profile) string {
 	policyKept := agenttool.DefaultPreset(source.Preset) == p.Preset && slices.Equal(source.Tools, p.Tools) &&
 		slices.Equal(source.ToolsOff, p.ToolsOff)
 	fallbacksKept := slices.Equal(source.Fallbacks, p.Fallbacks)
+	// Applying a source always stores the model it names, so a version whose source names one and whose row has none
+	// lost it to a migration.
+	modelKept := p.Model != "" || source.Model == nil || source.Model.Name == ""
 
-	if policyKept && fallbacksKept && source.Instruction == "" {
+	if policyKept && fallbacksKept && modelKept && source.Instruction == "" {
 		return p.Source
 	}
 
@@ -794,6 +798,7 @@ func editableProfileSource(p Profile) string {
 
 		switch {
 		case !policyKept && slices.Contains([]string{"preset", "tools", "tools_off"}, key.Value):
+		case !modelKept && key.Value == "model":
 		case !fallbacksKept && key.Value == "fallbacks":
 			if len(p.Fallbacks) > 0 {
 				keys = append(keys, key, sequence(p.Fallbacks))

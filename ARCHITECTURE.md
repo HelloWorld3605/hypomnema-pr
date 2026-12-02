@@ -5011,11 +5011,14 @@ capabilities do not exist yet.
     Go model), moving the `ocg/*` models off 9Router on zm (#670).
 - OpenCode Zen (kind `opencode_zen`, issue #965) is gone (issue #1707; owner, 2026-12-02). Migration
   `remove_opencode_zen_provider` deletes every provider of kind `opencode_zen` with its models and hidden models,
-  after leaving what named one without it, as 00156's Down did: a Task's Zen model is taken off, a profile version,
-  Bot or chat on Zen keeps no model, a Bot's or profile version's Zen fallbacks and the gateway's Zen targets go (a
-  gateway model with no other target with them). Past `gateway_usage` rows stay as history, and an account of
-  runtime `opencode_zen` stays until the owner deletes it, served by nothing. Its Down seeds `opencode-zen` again as
-  00156 did, without what Up took off.
+  after leaving what named one without it, as 00156's Down did: a Task's Zen model is taken off; a profile version,
+  Bot, Bot version or chat on Zen keeps no model and no fallbacks, since fallbacks follow a primary
+  (`CheckFallbacksTx`), so it saves and restores again; another keeps its fallbacks but Zen's; the gateway's Zen
+  targets go (a gateway model with no other target with them). A profile version's YAML, as the editor shows and
+  Restore applies it, leaves out a model its row no longer has (`EditableSource`). A role routing the owner applied,
+  a gateway model's YAML and a gateway key's list of models are left as written, Zen's names in them included. Past
+  `gateway_usage` rows stay as history, and an account of runtime `opencode_zen` stays until the owner deletes it,
+  served by nothing. Its Down seeds `opencode-zen` again as 00156 did, without what Up took off.
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's

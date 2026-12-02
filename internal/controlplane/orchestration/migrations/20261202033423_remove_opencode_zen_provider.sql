@@ -2,9 +2,12 @@
 -- so every such provider goes with its model rows, whatever the owner named it. It is taken off the way 00156's Down
 -- took it off (review of PR #1000, round 3): what names one of these providers is left without it before the provider
 -- goes, so no foreign key stops the migration and no row names a provider the code cannot serve. A Task's Zen model is
--- taken off, and it runs with its profile's; a profile version, a Bot or a chat on Zen keeps no model, and runs with
--- its default; a Bot's or a profile version's Zen fallbacks and the gateway's Zen targets go, and a gateway model with
--- no other target with them; hidden models go with the provider (ON DELETE CASCADE). Past gateway_usage and
+-- taken off, and it runs with its profile's; a profile version, a Bot, a Bot's version or a chat on Zen keeps no model,
+-- and runs with its default, and keeps no fallbacks either, since fallbacks follow a primary (CheckFallbacksTx, as
+-- OpenClaw's model fallbacks follow its primary; 00198: "a version with no model of its own keeps none"), so it saves
+-- again as it is (review of PR #1712, round 1); the Zen fallbacks of one whose own model stays and the gateway's Zen
+-- targets go, and a gateway model with no other target with them; hidden models go with the provider (ON DELETE
+-- CASCADE). Past gateway_usage and
 -- gateway_usage_daily rows stay as history, and Zen's accounts and their vault secrets stay: only the owner deletes
 -- an account. A provider of another kind the owner named opencode-zen is left as it is.
 
@@ -17,8 +20,9 @@ INSERT INTO zen_providers (name) SELECT name FROM providers WHERE kind = 'openco
 UPDATE tasks SET model = NULL
 WHERE instr(model, '/') > 0 AND substr(model, 1, instr(model, '/') - 1) IN (SELECT name FROM zen_providers);
 
-UPDATE profile_versions SET provider = NULL, model = NULL WHERE provider IN (SELECT name FROM zen_providers);
-UPDATE bots SET provider = NULL, model = NULL WHERE provider IN (SELECT name FROM zen_providers);
+UPDATE profile_versions SET provider = NULL, model = NULL, fallbacks = ''
+WHERE provider IN (SELECT name FROM zen_providers);
+UPDATE bots SET provider = NULL, model = NULL, fallbacks = '' WHERE provider IN (SELECT name FROM zen_providers);
 UPDATE chats SET provider = NULL, model = NULL WHERE provider IN (SELECT name FROM zen_providers);
 
 -- Fallbacks are split at their commas, which no fallback has (checkBotFallbacks, CheckFallbacksTx), never read as
@@ -58,6 +62,30 @@ SET fallbacks = coalesce((
         ORDER BY f.n)), '')
 WHERE EXISTS (SELECT 1 FROM zen_providers z WHERE instr(',' || profile_versions.fallbacks, ',' || z.name || '/') > 0);
 
+-- A Bot's versions keep its settings as JSON (botversions.go), each fallback an item of its own: a version on Zen keeps
+-- no model and no fallbacks, as the Bot does above, and another keeps its fallbacks but Zen's, in their order.
+UPDATE bot_versions SET settings = json_remove(settings, '$.provider', '$.model', '$.fallbacks')
+WHERE json_extract(settings, '$.provider') IN (SELECT name FROM zen_providers);
+
+UPDATE bot_versions
+SET settings = CASE
+    WHEN NOT EXISTS (
+        SELECT 1 FROM json_each(bot_versions.settings, '$.fallbacks') f
+        WHERE NOT (instr(f.value, '/') > 0
+            AND substr(f.value, 1, instr(f.value, '/') - 1) IN (SELECT name FROM zen_providers)))
+    THEN json_remove(settings, '$.fallbacks')
+    ELSE json_set(settings, '$.fallbacks', json((
+        SELECT json_group_array(value) FROM (
+            SELECT f.value FROM json_each(bot_versions.settings, '$.fallbacks') f
+            WHERE NOT (instr(f.value, '/') > 0
+                AND substr(f.value, 1, instr(f.value, '/') - 1) IN (SELECT name FROM zen_providers))
+            ORDER BY f.key))))
+    END
+WHERE EXISTS (
+    SELECT 1 FROM json_each(bot_versions.settings, '$.fallbacks') f
+    WHERE instr(f.value, '/') > 0
+      AND substr(f.value, 1, instr(f.value, '/') - 1) IN (SELECT name FROM zen_providers));
+
 DELETE FROM gateway_models
 WHERE name IN (SELECT model FROM gateway_model_targets WHERE provider IN (SELECT name FROM zen_providers))
   AND NOT EXISTS (
@@ -74,7 +102,7 @@ DROP TABLE zen_providers;
 -- +goose Down
 -- The provider comes back as 00156 seeded it, unless a provider is named opencode-zen or is of kind opencode_zen
 -- already, so the schema is what the code before this migration reads. What Up took off a Task, a profile version,
--- a Bot, a chat or the gateway's table is not put back: the code before serves those without it.
+-- a Bot, a Bot's version, a chat or the gateway's table is not put back: the code before serves those without it.
 INSERT INTO providers (name, kind, source, created_at, updated_at)
 SELECT 'opencode-zen', 'opencode_zen',
        'name: opencode-zen

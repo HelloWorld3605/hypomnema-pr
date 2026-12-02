@@ -40,12 +40,20 @@ func TestRemovingOpenCodeZenTakesOffItsProviderAndWhatNamesIt(t *testing.T) {
 		`INSERT INTO hidden_models (provider, model) VALUES ('opencode-zen', 'glm-5.3'), ('opencode-go', 'glm-5.3')`,
 		`INSERT INTO bots (id, name, provider, model, fallbacks, created_at, updated_at)
 		 VALUES ('zen-bot', 'Zen', 'opencode-zen', 'glm-5.3', 'opencode-go/glm-5.3,my-zen/kimi-k3,opencode-go/kimi-k3', 0, 0),
-		        ('go-bot', 'Go', 'opencode-go', 'glm-5.3', 'opencode-zen/glm-5.3', 0, 0)`,
+		        ('go-bot', 'Go', 'opencode-go', 'glm-5.3', 'opencode-zen/glm-5.3,opencode-go/kimi-k3,my-zen/kimi-k3',
+		         0, 0)`,
+		`INSERT INTO bot_versions (id, bot_id, version, settings, source, created_at)
+		 VALUES ('bv1', 'go-bot', 1, '{"provider":"opencode-go","model":"glm-5.3",` +
+			`"fallbacks":["opencode-zen/glm-5.3","opencode-go/kimi-k3","my-zen/kimi-k3"],"connections":null}', 'save', 0),
+		        ('bv2', 'go-bot', 2, '{"provider":"opencode-go","model":"glm-5.3",` +
+			`"fallbacks":["my-zen/kimi-k3"],"connections":null}', 'save', 0)`,
 		`INSERT INTO profiles (name, current_version_id, created_at, updated_at) VALUES ('zen-profile', 'pv1', 0, 0)`,
 		`INSERT INTO profile_versions (id, profile, version, source, digest, runtime, provider, model, fallbacks,
 		 created_at)
 		 VALUES ('pv1', 'zen-profile', 1, 's', 'd', 'pi', 'opencode-zen', 'glm-5.3',
-		         'opencode-zen/kimi-k3,opencode-go/glm-5.3', 0)`,
+		         'opencode-zen/kimi-k3,opencode-go/glm-5.3', 0),
+		        ('pv2', 'zen-profile', 2, 's', 'd', 'pi', 'opencode-go', 'glm-5.3',
+		         'opencode-zen/kimi-k3,opencode-go/kimi-k3,my-zen/glm-5.3', 0)`,
 		`INSERT INTO chats (id, title, provider, model, created_at, updated_at)
 		 VALUES ('zen-chat', 't', 'my-zen', 'kimi-k3', 0, 0)`,
 		`INSERT INTO runs (id, objective, status, created_by, created_at, updated_at)
@@ -96,12 +104,18 @@ func TestRemovingOpenCodeZenTakesOffItsProviderAndWhatNamesIt(t *testing.T) {
 	}
 
 	assert.False(t, text(`SELECT provider FROM bots WHERE id = 'zen-bot'`).Valid)
-	assert.Equal(t, "opencode-go/glm-5.3,opencode-go/kimi-k3",
-		text(`SELECT fallbacks FROM bots WHERE id = 'zen-bot'`).String)
+	assert.Empty(t, text(`SELECT fallbacks FROM bots WHERE id = 'zen-bot'`).String,
+		"fallbacks follow a primary: a Bot that lost its own model keeps none")
 	assert.Equal(t, "opencode-go", text(`SELECT provider FROM bots WHERE id = 'go-bot'`).String)
-	assert.Empty(t, text(`SELECT fallbacks FROM bots WHERE id = 'go-bot'`).String)
+	assert.Equal(t, "opencode-go/kimi-k3", text(`SELECT fallbacks FROM bots WHERE id = 'go-bot'`).String,
+		"a Bot that keeps its own model keeps its fallbacks but Zen's, in their order")
+	assert.JSONEq(t, `{"provider":"opencode-go","model":"glm-5.3","fallbacks":["opencode-go/kimi-k3"],"connections":null}`,
+		text(`SELECT settings FROM bot_versions WHERE id = 'bv1'`).String, "a version keeps its fallbacks but Zen's")
+	assert.JSONEq(t, `{"provider":"opencode-go","model":"glm-5.3","connections":null}`,
+		text(`SELECT settings FROM bot_versions WHERE id = 'bv2'`).String, "and none when only Zen's were left")
 	assert.False(t, text(`SELECT model FROM profile_versions WHERE id = 'pv1'`).Valid)
-	assert.Equal(t, "opencode-go/glm-5.3", text(`SELECT fallbacks FROM profile_versions WHERE id = 'pv1'`).String)
+	assert.Empty(t, text(`SELECT fallbacks FROM profile_versions WHERE id = 'pv1'`).String)
+	assert.Equal(t, "opencode-go/kimi-k3", text(`SELECT fallbacks FROM profile_versions WHERE id = 'pv2'`).String)
 	assert.False(t, text(`SELECT provider FROM chats WHERE id = 'zen-chat'`).Valid)
 	assert.False(t, text(`SELECT model FROM tasks WHERE id = 'zen-task'`).Valid)
 	assert.Equal(t, "opencode-go/glm-5.3", text(`SELECT model FROM tasks WHERE id = 'go-task'`).String)
