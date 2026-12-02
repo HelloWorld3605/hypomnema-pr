@@ -423,3 +423,61 @@ func TestTheOwnerEndsAnUnconfirmedStopAsCanceled(t *testing.T) {
 	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)), "a late confirmation is harmless")
 	assert.Equal(t, DispatchStopUnknown, w.dispatchOf(running.ID).Status, "only the owner's word ends a stop")
 }
+
+// Scenario (issue #1546, D1; review round 1 of PR #1708): the node's reattach raised the epoch from 1 to 2, its answer
+// was lost, and the node stayed away past another lease, so the reaper made the Dispatch unknown at epoch 2. The node
+// then sends the same reattach again, with its receipt or under the same report id after the receipt expired. The
+// answer it gets is true: the Dispatch runs again at epoch 2 with a lease before it is told so, its Task runs, and a
+// question asked right after is taken. Another process is still refused, and so is the repeat once the Dispatch
+// settled.
+func TestARepeatedReattachAfterAnotherLostLeaseRestoresTheDispatch(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		receipt bool
+	}{
+		{name: "with its receipt", receipt: true},
+		{name: "the same report id after its receipt expired", receipt: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "a"})[0]
+			ds, calls := w.lostReattach(task.ID)
+			d, reattach := ds[0], calls[0]
+
+			w.advance(time.Minute)
+			require.Equal(t, []string{d.ID}, w.loseLease().Unknown, "the node stays away past the lease")
+			require.Equal(t, DispatchUnknown, w.dispatchOf(d.ID).Status)
+
+			if !tc.receipt {
+				_, err := store.New(w.db).DeleteReceiptsBefore(t.Context(), w.clock.now.UnixMilli()+1)
+				require.NoError(t, err)
+			}
+
+			_, err := w.s.ReattachDispatch(t.Context(), w.again(reattach), "pid:99@7")
+			require.ErrorIs(t, err, ErrConflict, "another process is never taken for this one")
+
+			acc, err := w.s.ReattachDispatch(t.Context(), reattach, "pid:42@1")
+			require.NoError(t, err)
+			assert.Equal(t, 2, acc.Epoch)
+
+			got := w.dispatchOf(d.ID)
+			assert.Equal(t, DispatchRunning, got.Status, "the answer is true when it is given")
+			assert.Equal(t, 2, got.Epoch)
+			assert.Equal(t, w.clock.now.Add(LeaseDuration), w.lease(d))
+			assert.Equal(t, TaskRunning, w.task(task.ID).Status)
+
+			c := reattach
+			c.Epoch = acc.Epoch
+			w.ask(c, libraryChoice(AddressOwner))
+			w.heartbeat(c)
+
+			require.NoError(t, w.finish(c, Outcome{Class: FailureWorkerError, Result: Result{Summary: "gave up"}}))
+			_, err = w.s.ReattachDispatch(t.Context(), reattach, "pid:42@1")
+			require.ErrorIs(t, err, ErrConflict, "a settled Dispatch is not reattached, receipt or not")
+		})
+	}
+}
