@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"syscall"
@@ -297,4 +298,74 @@ func TestACleanupInterruptedAfterItsRecordIsFinishedByTheNext(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(c.dir, "tmp"))
 	assert.Eventually(t, func() bool { return !lives(c.holder.PID) }, 5*time.Second, 10*time.Millisecond)
 	assert.NoFileExists(t, filepath.Join(c.dir, "scope-holder.json"))
+}
+
+// Scenario (issue #1705, D3 (b2) and I4, on a real cgroup): an adopted worker's holder is the only process of its
+// scope, the test's own transient scope started with systemd-run. A process moved into the scope keeps the
+// Dispatch; once it is gone the cleanup proves the stop from the scope's cgroup.procs, keeps the record, stops the
+// holder and removes the temp directory. It runs only when HYPOMNEMA_TEST_SYSTEMD_SCOPE is set, and is skipped where
+// the user manager delegates no scope.
+func TestARealScopeWithOnlyItsHolderProvesTheStop(t *testing.T) {
+	if os.Getenv("HYPOMNEMA_TEST_SYSTEMD_SCOPE") == "" {
+		t.Skip("set HYPOMNEMA_TEST_SYSTEMD_SCOPE=1 to start a real systemd scope")
+	}
+
+	limit := memlimit.Probe(t.Context())
+	if !limit.On() {
+		t.Skip("no delegated systemd user scope here: " + limit.Reason)
+	}
+
+	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Memory: limit}
+	id := "dsp_test" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	dir := sup.dir(id)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tmp"), 0o700))
+	_, left := deadShim(t, dir, "group")
+	require.NoError(t, syscall.Kill(left, syscall.SIGKILL))
+	require.Eventually(t, func() bool { return !lives(left) }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+	// The scope's one process plays the holder: systemd-run executes sleep under its own pid.
+	argv := append(limit.Scope(id, 0), "sleep", "60")
+	holder := exec.CommandContext(t.Context(), argv[0], argv[1:]...) //nolint:gosec // the test's own scope
+	require.NoError(t, holder.Start())
+	t.Cleanup(func() { _ = holder.Process.Kill() })
+	var scope string
+	require.Eventually(t, func() bool {
+		scope, _ = limit.ScopeDir(t.Context(), id)
+		raw, err := os.ReadFile(filepath.Join(scope, "cgroup.procs")) //nolint:gosec // the kernel's file
+		return err == nil && string(raw) == strconv.Itoa(holder.Process.Pid)+"\n" && startTicks(holder.Process.Pid) > 0
+	}, 10*time.Second, 50*time.Millisecond)
+	start := startTicks(holder.Process.Pid)
+	require.Positive(t, start)
+	raw, err := json.Marshal(map[string]int64{"pid": int64(holder.Process.Pid), "start": start})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "scope-holder.json"), raw, 0o600))
+
+	other := exec.CommandContext(t.Context(), "sleep", "60")
+	require.NoError(t, other.Start())
+	t.Cleanup(func() { _ = other.Process.Kill() })
+	require.NoError(t, os.WriteFile(filepath.Join(scope, "cgroup.procs"), []byte(strconv.Itoa(other.Process.Pid)), 0o600))
+
+	err = sup.CleanTemp(t.Context(), id)
+	require.ErrorIs(t, err, diskguard.ErrStopUnproven)
+	assert.Contains(t, err.Error(), "scope")
+	assert.True(t, lives(holder.Process.Pid))
+
+	require.NoError(t, other.Process.Kill())
+	_ = other.Wait()
+	require.NoError(t, sup.CleanTemp(t.Context(), id))
+
+	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
+	assert.Equal(t, "holder-only", proofIn(dir))
+	exited := make(chan struct{})
+	go func() {
+		_ = holder.Wait()
+		close(exited)
+	}()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the holder was not stopped")
+	}
+	assert.True(t, sup.Stopped(id, false), "a later check confirms from the record")
 }

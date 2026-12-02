@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 )
 
@@ -22,6 +23,9 @@ const (
 	proofScopeEmptied = "scope-emptied"
 	// proofScopeKilled is written before the kill and proves nothing: the scope was killed and not yet seen empty.
 	proofScopeKilled = "scope-killed"
+	// proofHolderOnly is the proof of a cleanup that found only an adopted worker's verified holder left over its
+	// scope's whole subtree (D3 (b2) of issue #1705), kept before it stops the holder, which takes the scope away.
+	proofHolderOnly = "holder-only"
 )
 
 // stopRecord is what the run directory's stop record says: the proof's kind, and the boot it was seen in.
@@ -65,9 +69,10 @@ func writeStopRecord(dir, proof string) error {
 
 // stopProof says, reading only, whether the run directory dir's stop record proves its worker gone: recorded says
 // there is a record, and why, when it does not prove it, what keeps it. A record of another boot proves it, as the
-// reboot ended every process; one of this boot needs the shim, its group and its session gone too. It never writes
-// and never signals, so a dry run may call it.
-func stopProof(dir string) (proven, recorded bool, why string) {
+// reboot ended every process; one of this boot needs the node to run its workers in scopes (on: the owner's strict
+// rule of 2026-12-02), and the shim, its group and its session gone too. It never writes and never signals, so a dry
+// run may call it.
+func stopProof(dir string, on bool) (proven, recorded bool, why string) {
 	raw, err := os.ReadFile(filepath.Join(dir, stopRecordFile)) //nolint:gosec // the runner's own directory
 	if errors.Is(err, os.ErrNotExist) {
 		return false, false, ""
@@ -77,11 +82,12 @@ func stopProof(dir string) (proven, recorded bool, why string) {
 	if err == nil {
 		err = json.Unmarshal(raw, &record)
 	}
-	if err == nil && ((record.Proof != proofScopeEmptied && record.Proof != proofScopeKilled) || record.BootID == "") {
+	known := record.Proof == proofScopeEmptied || record.Proof == proofScopeKilled || record.Proof == proofHolderOnly
+	if err == nil && (!known || record.BootID == "") {
 		err = fmt.Errorf("unknown proof %q", record.Proof)
 	}
 	if err != nil {
-		return false, true, "the stop record cannot be read: " + err.Error()
+		return false, true, "the stop record cannot be read: " + diskguard.FailureReason(err)
 	}
 
 	boot, err := shim.BootID()
@@ -91,6 +97,10 @@ func stopProof(dir string) (proven, recorded bool, why string) {
 
 	if record.BootID != boot {
 		return true, true, ""
+	}
+
+	if !on {
+		return false, true, shim.StrictReason
 	}
 
 	if record.Proof == proofScopeKilled {

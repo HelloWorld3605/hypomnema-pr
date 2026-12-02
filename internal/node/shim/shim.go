@@ -654,34 +654,68 @@ func proven(dir string, scope Scope) bool {
 
 // prove is one look for the proof; final says another look cannot find it.
 func prove(dir string, scope Scope) (ok, final bool) {
+	ok, final, _ = look(dir, scope, false)
+	return ok, final
+}
+
+// StrictReason is why a node without scopes keeps every Dispatch that started, but on another boot: nothing else
+// proves its worker gone (the owner's strict rule, 2026-12-02).
+const StrictReason = "no memory scope: a stop cannot be proven (strict rule)"
+
+// Proof says, reading only and at once, whether the worker of the shim recorded in the run directory dir ended, by
+// N3 of the joint design for issues #1546 and #1548 as issue #1705's D3 states it, and why not: (c) no PID recorded;
+// (a) the shim recorded in another boot; on a node with scopes only, (b) the shim's pid dead, its group gone, no live
+// process of its session, and the Dispatch's verified scope holding no live process over its subtree. That scope is
+// an adopted worker's holder's (scope.Dir, with only scope.Holder left in any cgroup.procs of the subtree: (b2)), else
+// the one the shim recorded in its identity, empty or gone ((b1)). It never writes and never signals. The reasons name
+// no file.
+func Proof(dir string, scope Scope) (bool, string) {
+	dir, err := realShimDir(dir)
+	if err != nil {
+		return false, "the run directory cannot be resolved"
+	}
+	ok, _, why := look(dir, scope, true)
+	return ok, why
+}
+
+// look is one look for N3's proof, and why it is not there; final says another look cannot find it. group asks for
+// the shim's group to be gone too, apart from the scan of its session.
+func look(dir string, scope Scope, group bool) (ok, final bool, why string) {
 	if _, err := os.Lstat(filepath.Join(dir, PIDFile)); errors.Is(err, os.ErrNotExist) {
-		return true, true
+		return true, true, ""
 	}
 	identity, err := recordedIdentity(dir)
 	if err != nil || identity.PID <= 1 {
-		return false, true
+		return false, true, "the shim's recorded identity cannot be read"
 	}
 	if identity.BootID != "" {
 		if boot, err := bootID(); err == nil && boot != "" && boot != identity.BootID {
-			return true, true
+			return true, true, ""
 		}
 	}
 	// The owner's strict rule (2026-12-02): without a scope nothing else proves a worker gone.
 	if !scope.On {
-		return false, true
+		return false, true, StrictReason
 	}
 	cgroup, holder := scope.Dir, scope.Holder
 	if cgroup == "" {
 		cgroup, holder = identity.Cgroup, 0
 	}
 	if cgroup == "" || !memlimit.OwnScope(cgroup, filepath.Base(dir)) {
-		return false, true
+		return false, true, "no verified scope: the shim recorded no scope of the Dispatch, and no live holder " +
+			"keeps one"
 	}
-	if !sessionGone(identity) {
-		return false, false
+	if (group && !GroupGone(identity.PID)) || !sessionGone(identity) {
+		return false, false, "the shim, its group or its session still has a live process"
 	}
 	empty, err := memlimit.ScopeEmpty(cgroup, holder)
-	return err == nil && empty, false
+	switch {
+	case err != nil:
+		return false, false, "the Dispatch's scope cannot be read"
+	case !empty:
+		return false, false, "the Dispatch's scope still holds a process other than its holder"
+	}
+	return true, false, ""
 }
 
 // replaceExit records an exit a stop proved, in place of an unconfirmed one, through a temporary file of its own.

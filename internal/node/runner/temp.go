@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/node/diskguard"
+	"github.com/kl3inIT/hypomnema/internal/node/memlimit"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 )
 
@@ -24,22 +26,45 @@ func tempEnv(env []string, dir string) []string {
 	return append(env, "TMPDIR="+dir, "TEMP="+dir, "TMP="+dir, "GOTMPDIR="+dir)
 }
 
+// Stopped says the Dispatch's worker is proven stopped, so what it used may be removed.
 func (s *Supervisor) Stopped(id string, missingOK bool) bool {
-	return s.stopped(id, missingOK, false)
+	return s.CheckStopped(id, missingOK) == nil
 }
 
-// stopped is Stopped; withoutLaunching judges a Dispatch as if its launching marker were gone, as CleanTemp removes
-// it from one that never started, for a dry run that removes nothing (issue #1472).
-func (s *Supervisor) stopped(id string, missingOK, withoutLaunching bool) bool {
-	ok, _ := s.stoppedWhy(id, missingOK, withoutLaunching)
-
-	return ok
+// CheckStopped is Stopped as the node's cleanup asks it: nil when the worker is proven stopped, else an
+// diskguard.ErrInUse, a diskguard.ErrStopUnproven that says why when the Dispatch ended but its stop is not proven
+// (issue #1705, D3).
+func (s *Supervisor) CheckStopped(id string, missingOK bool) error {
+	return stopErr(s.stopped(id, missingOK, false))
 }
 
-// stoppedWhy is stopped, and, when the Dispatch's stop record does not prove its worker gone, why (issue #1705).
-func (s *Supervisor) stoppedWhy(id string, missingOK, withoutLaunching bool) (bool, string) {
+// stopErr is the error of what stopped found: nil for a proven stop, else ErrInUse, or ErrStopUnproven with why.
+func stopErr(ok bool, why string, _ bool) error {
+	switch {
+	case ok:
+		return nil
+	case why != "":
+		return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, why)
+	default:
+		return diskguard.ErrInUse
+	}
+}
+
+// stopped says, reading only, whether the Dispatch's worker is proven stopped, and why not when it ended but its stop
+// is not proven; held says the proof is (b2), an adopted worker's verified holder found alone in its scope, which
+// the real CleanTemp keeps in the stop record before it stops the holder (issue #1705, I4). withoutLaunching judges
+// a Dispatch as if its launching marker were gone, as CleanTemp removes it from one that never started, for a dry
+// run that removes nothing (issue #1472).
+//
+// A Dispatch whose shim recorded its PID is judged only by N3 of the joint design for issues #1546 and #1548, as
+// issue #1705's D3 states it (shim.Proof): another boot; or, on a node with scopes, the shim, its group and its
+// session gone and the Dispatch's verified scope empty or gone (b1), or holding only the adopted worker's verified
+// holder over its whole subtree (b2). A stop record a kill of the verified scope kept stands for the scope part of
+// (b), the rest still checked (stopProof). On a node without scopes nothing but another boot proves it (the owner's
+// strict rule of 2026-12-02).
+func (s *Supervisor) stopped(id string, missingOK, withoutLaunching bool) (ok bool, why string, held bool) {
 	if s.get(id) != nil {
-		return false, ""
+		return false, "", false
 	}
 
 	dir := s.dir(id)
@@ -47,52 +72,67 @@ func (s *Supervisor) stoppedWhy(id string, missingOK, withoutLaunching bool) (bo
 		parent := filepath.Dir(dir)
 		_, parentErr := os.Lstat(parent)
 
-		return missingOK && (diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist)), ""
+		return missingOK && (diskguard.RealDir(parent) || errors.Is(parentErr, os.ErrNotExist)), "", false
 	}
 
 	if !diskguard.RealDir(dir) {
-		return false, ""
+		return false, "", false
 	}
 
 	pidFile := filepath.Join(dir, shim.PIDFile)
 	if info, err := os.Lstat(pidFile); err == nil && info.Mode().IsRegular() {
-		// A kill that emptied the Dispatch's verified scope left its proof (issue #1705); without one, the check is
-		// still the shim's group, until the rest of the design's D3 lands.
-		if proven, recorded, why := stopProof(dir); recorded {
-			return proven, why
+		scope := s.proof(dir, true)
+		proven, recorded, recordWhy := stopProof(dir, scope.On)
+		if proven {
+			return true, "", false
 		}
 
-		pid, err := shim.PID(dir)
+		ok, why := shim.Proof(dir, scope)
+		if ok {
+			return true, "", scope.Holder > 0
+		}
 
-		return err == nil && shim.GroupGone(pid), ""
+		// What the record says keeps it, when the live look finds no proof either: a kill never seen empty, say.
+		if recorded {
+			why = recordWhy
+		}
+
+		return false, why, false
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return false, ""
+		return false, "", false
 	}
 
 	info, err := os.Lstat(filepath.Join(dir, neverStartedFile))
 	if err == nil && info.Mode().IsRegular() {
-		return true, ""
+		return true, "", false
 	}
 	for _, name := range []string{shim.LaunchingFile, shim.ClaimedFile} {
 		if name == shim.LaunchingFile && withoutLaunching {
 			continue
 		}
 		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
-			return false, ""
+			return false, "", false
 		}
 	}
 	info, err = os.Lstat(filepath.Join(dir, shim.PreparingFile))
 
-	return err == nil && info.Mode().IsRegular(), ""
+	return err == nil && info.Mode().IsRegular(), "", false
 }
 
+// CleanTemp removes the Dispatch's temp directory once its worker is proven stopped (stopped). A dry run only reads.
+// The real one, when the proof is (b2), keeps it first in the stop record, through a temporary file and a rename,
+// then stops the verified holder, and only then removes the directory: a later check of the same Dispatch, as
+// worktree removal or the pnpm prune makes, finds the proof in the record once the holder and its scope are gone
+// (issue #1705, I4 and I5). A record it cannot keep stops nothing and removes nothing. A node stopped between the
+// record and the holder's stop is finished by the next real call, which confirms from the record; stopping a holder
+// already stopped does nothing.
 func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
 	path := filepath.Join(s.dir(id), "tmp")
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 
-	// why is what keeps a Dispatch whose stop record does not prove its worker gone, for the cleanup's report.
+	// why is what keeps a Dispatch whose stop is not proven, for the cleanup's report.
 	var why string
 	err := diskguard.RemoveManagedTree(ctx, path, s.Home, path, func() bool {
 		dir, err := diskguard.OpenRealDir(s.dir(id))
@@ -108,13 +148,37 @@ func (s *Supervisor) CleanTemp(ctx context.Context, id string) error {
 				return false
 			}
 		}
-		var ok bool
-		ok, why = s.stoppedWhy(id, false, withoutLaunching)
-		return ok
+		var ok, held bool
+		ok, why, held = s.stopped(id, false, withoutLaunching)
+		if !ok || diskguard.DryRun(ctx) {
+			return ok
+		}
+
+		return s.stopHolder(ctx, id, held, &why)
 	})
 	if why != "" && errors.Is(err, diskguard.ErrInUse) {
 		return fmt.Errorf("%w: %s", diskguard.ErrStopUnproven, why)
 	}
 
 	return err
+}
+
+// stopHolder stops the verified holder of a Dispatch whose stop is proven, if it still runs: when held, the proof is
+// (b2), kept first in the stop record; a record that cannot be kept stops nothing and says why.
+func (s *Supervisor) stopHolder(ctx context.Context, id string, held bool, why *string) bool {
+	dir := s.dir(id)
+	if held {
+		if err := writeStopRecord(dir, proofHolderOnly); err != nil {
+			*why = "only the holder is left in the scope, but the proof cannot be kept: " + diskguard.FailureReason(err)
+			s.Logger.WarnContext(ctx, "the holder of a stopped worker's scope is kept: its proof could not be kept",
+				slog.String("event", "node.stop_record_failed"), slog.String("dispatch_id", id),
+				slog.String("error", err.Error()))
+
+			return false
+		}
+	}
+
+	memlimit.StopHolder(dir)
+
+	return true
 }

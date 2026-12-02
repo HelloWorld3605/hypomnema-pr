@@ -458,12 +458,12 @@ func TestTrimThatBeganBeforeARecoveryDoesNotSetBlocked(t *testing.T) {
 			return true
 		}},
 	}, db, nil, slog.New(slog.DiscardHandler))
-	d.trimCaches(ctx)
+	d.trimCaches(ctx, &CleanupReport{})
 	var hb nodeproto.Heartbeat
 	require.NoError(t, json.Unmarshal(d.heartbeat(ctx).Payload, &hb))
 	assert.False(t, hb.Disk.Blocked)
 	d.cfg.Maintenance.TrimCaches = func(context.Context, func(func())) bool { return true }
-	d.trimCaches(ctx)
+	d.trimCaches(ctx, &CleanupReport{})
 	require.NoError(t, json.Unmarshal(d.heartbeat(ctx).Payload, &hb))
 	assert.True(t, hb.Disk.Blocked, "a trim after the drop reports it")
 }
