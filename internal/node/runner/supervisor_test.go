@@ -678,6 +678,61 @@ func TestAnAdoptedWorkerWhoseStartCannotBeQueuedEndsWithTheReason(t *testing.T) 
 	assert.Contains(t, second.finished[0].Summary, "database is locked")
 }
 
+// unqueuedStart is a worker this daemon started whose CLI said it started, but whose start report could not be
+// queued (the node's database refused the write); it then finished with a finish report.
+func unqueuedStart(t *testing.T, report *reporter) *Worker {
+	t.Helper()
+
+	dir := t.TempDir()
+	require.NoError(t, bridge.Finish(bridge.Dir(dir), bridge.Final{Summary: "the tests pass"}))
+
+	w := &Worker{
+		id: "dsp_1", dir: dir, r: report, turn: &fakeTurn{done: true}, pid: 42,
+		logger: slog.New(slog.DiscardHandler),
+	}
+
+	report.startErr = errors.New("disk I/O error")
+	w.Started(t.Context(), "ses_fake")
+	require.False(t, w.started)
+
+	return w
+}
+
+// Scenario: issue #1547. The start report of a worker this daemon started could not be queued once, and the worker
+// went on and finished. Its start is said again before its success, as for an adopted worker whose start was never
+// queued (#1444): the control plane, which never heard the start, admits the success only from running.
+func TestAWorkerWhoseStartWasNotQueuedIsSaidStartedBeforeItsSuccess(t *testing.T) {
+	t.Parallel()
+
+	report := newReporter()
+	w := unqueuedStart(t, report)
+	report.startErr = nil
+
+	(&Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
+
+	assert.Equal(t, []string{nodeproto.ReportStarted, nodeproto.ReportFinished}, report.kinds)
+	require.Len(t, report.finished, 1)
+	assert.Empty(t, report.finished[0].Class, "the success is kept")
+	assert.Equal(t, "the tests pass", report.finished[0].Summary)
+}
+
+// Scenario: issue #1547. The start report still cannot be queued when the worker finishes. A success would be refused
+// by a control plane that never heard the start, and the Task would wait on it: the worker ends start_failed with
+// the reason, as an adopted one does (#1444).
+func TestAWorkerWhoseStartCannotBeQueuedEndsStartFailedNotSucceeded(t *testing.T) {
+	t.Parallel()
+
+	report := newReporter()
+	w := unqueuedStart(t, report)
+
+	(&Supervisor{}).ended(t.Context(), w, shim.Exit{Code: 0})
+
+	assert.Equal(t, []string{nodeproto.ReportFinished}, report.kinds)
+	require.Len(t, report.finished, 1)
+	assert.Equal(t, "start_failed", report.finished[0].Class)
+	assert.Contains(t, report.finished[0].Summary, "disk I/O error")
+}
+
 // Scenario: the daemon restarts while the worker waits. A new Supervisor
 // adopts it from its journal, and a stop through the new one interrupts it
 // and is confirmed.

@@ -7625,7 +7625,9 @@ Node (`internal/node`):
   (`start_queued`); a node before issue #1444 wrote the reference alone first, so such a row has its start reported
   again. An adopted worker without the mark reports its CLI's start when it reads it, or, if the journal checkpoint
   is already past it, before its first question or its end; a start that cannot be queued stops the worker, which
-  ends `start_failed` with that reason.
+  ends `start_failed` with that reason. A worker this daemon started whose start report could not be queued says
+  its start again before its result; if it still cannot, it ends `start_failed` with that reason rather than with a
+  result the control plane refuses while the Dispatch is `starting` (issue #1547).
 - Claude Code workers (`internal/node/claude`) run under a shim (`internal/node/shim`), as every worker:
   - The daemon starts `hypomnema-node shim --dir run/<dispatch>` in its own session. The shim runs `claude -p` with
     bidirectional stream-JSON and host permission prompts (`--resume` when the Conversation continues, `--model`
