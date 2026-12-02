@@ -24,6 +24,8 @@ const (
 	ClassGoCache          = "go-cache"
 	// ClassPnpmStore is the pnpm store's prune, which waits for every Dispatch's worker to be proven stopped.
 	ClassPnpmStore = "pnpm-store"
+	// ClassLeftovers is the dry run's count of what Dispatches that are not live left running (issue #1705, D5).
+	ClassLeftovers = "leftovers"
 
 	KeepInUse   = "in-use"
 	KeepOpenRun = "open-run"
@@ -50,6 +52,39 @@ type CleanupReport struct {
 	// Blocked says the volume was still below its floor after the pass; GoCache is then the build caches by age.
 	Blocked bool                 `json:"blocked,omitempty"`
 	GoCache *diskguard.CacheAges `json:"go_cache_by_age,omitempty"`
+	// Leftovers is what Dispatches that are not live left running, which a dry run counts (issue #1705, D5).
+	Leftovers *Leftovers `json:"leftovers,omitempty"`
+}
+
+// Leftovers is the count of what Dispatches that are not live left running (issue #1705, D5): only Dispatches whose
+// run directory is under this node's home, the processes of each one's verified scope and every cgroup under it, an
+// adopted worker's holder left out, and the processes outside it that carry its tag, each pid once. Counting stops
+// nothing: the owner's command `hypomnema-node cleanup kill-scope` kills one scope (the owner's decision of
+// 2026-12-02). Uncounted says what cannot be counted.
+type Leftovers struct {
+	Dispatches []DispatchLeftovers `json:"dispatches"`
+	Uncounted  []string            `json:"uncounted,omitempty"`
+}
+
+// DispatchLeftovers is what one Dispatch left: Scope is its verified scope's unit, empty when it has none.
+type DispatchLeftovers struct {
+	ID        string            `json:"id"`
+	Scope     string            `json:"scope,omitempty"`
+	Processes []LeftoverProcess `json:"processes"`
+}
+
+// LeftoverProcess is one process a Dispatch left: its pid and command, the process's name as GitHub's runner names the
+// processes it finds by its tag (src/Runner.Worker/JobExtension.cs:926 at a5af204a8578, ProcessName); here the
+// kernel's name alone, /proc/<pid>/comm, at most 15 bytes, never read from its arguments, which may hold a token
+// (empty off Linux), its start (omp's session-processes.ts:36-42 at 211e18d957be) and its RSS
+// (Nomad's procstats, client/lib/procstats/getstats.go:86-99 at e69216abad09). Tagged says it was found by its tag,
+// outside the Dispatch's verified scope.
+type LeftoverProcess struct {
+	PID     int       `json:"pid"`
+	Command string    `json:"command"`
+	Started time.Time `json:"started,omitzero"`
+	RSS     uint64    `json:"rss_bytes"`
+	Tagged  bool      `json:"tagged,omitempty"`
 }
 
 type RemovedClass struct {

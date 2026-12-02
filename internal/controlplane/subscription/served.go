@@ -341,7 +341,8 @@ func (s *Service) read(ctx context.Context, runtime, accountID string, started t
 	r := s.served[accountID]
 	unknown := r.at.IsZero()
 
-	if err == nil {
+	// A reading Reread took meanwhile is newer and stays.
+	if err == nil && !started.Before(r.at) {
 		r.models, r.at = models, started
 	}
 
@@ -354,5 +355,74 @@ func (s *Service) read(ctx context.Context, runtime, accountID string, started t
 
 	if unknown && tell != nil {
 		tell(runtime)
+	}
+}
+
+// Reading is what Reread read of an account again.
+type Reading struct {
+	Runtime string
+	// ListsModels says the account's vendor lists its models; Models is the list read, or ModelsErr why it was not.
+	ListsModels bool
+	Models      []ServedModel
+	ModelsErr   error
+	// ReadsLimits says the account's vendor gives its limits; Limits is the reading, or LimitsErr why there is none.
+	ReadsLimits bool
+	Limits      Limits
+	LimitsErr   error
+}
+
+// Reread reads an account's list of models and its limits now, whatever the age of the last reading: an account
+// that holds a key has no token to refresh (HoldsKey), so `accounts refresh` and adding the account read it instead
+// (issue #1752), as 9router-go fills a Qoder connection's catalog as soon as the connection is saved
+// (internal/handlers/oauth/device_qoder_catalog.go) and reads it live when the connection's models are asked
+// (internal/handlers/dashboard/connections.go, fetchQoderCatalogModels). The list read is the account's reading from then on, and its runtime's list
+// when that is not each account's own (firstServed), so the providers are made it at once (VendorModels.UpdateRuntime).
+// A part that cannot be read keeps what was known and says why; only an account that is not there is an error.
+func (s *Service) Reread(ctx context.Context, id string) (Reading, error) {
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return Reading{}, err
+	}
+
+	out := Reading{Runtime: a.Runtime}
+
+	if _, ok := s.vendors[a.Runtime].(ModelLister); ok {
+		out.ListsModels = true
+		out.Models, out.ModelsErr = s.Models(ctx, id)
+
+		if out.ModelsErr == nil {
+			s.keepReading(a.Runtime, id, out.Models)
+		}
+	}
+
+	if _, ok := s.vendors[a.Runtime].(LimitReader); ok {
+		out.ReadsLimits = true
+		out.Limits, out.LimitsErr = s.Limits(ctx, id, true)
+	}
+
+	return out, nil
+}
+
+// keepReading makes models the account's last reading, read now, and its runtime's list when that is not each
+// account's own.
+func (s *Service) keepReading(runtime, accountID string, models []ServedModel) {
+	now := s.clock.Now()
+
+	s.servedMu.Lock()
+	defer s.servedMu.Unlock()
+
+	r := s.served[accountID]
+	r.models, r.at, r.tried = models, now, now
+	s.served[accountID] = r
+
+	if perAccount[runtime] {
+		return
+	}
+
+	v := newServedView()
+	v.add(r)
+
+	if current, kept := s.firstGood[runtime]; !kept || !v.read.Before(current.read) {
+		s.firstGood[runtime] = v
 	}
 }

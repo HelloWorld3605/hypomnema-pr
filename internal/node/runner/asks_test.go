@@ -2,7 +2,6 @@ package runner
 
 import (
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,7 +29,7 @@ type relayRig struct {
 func newRelayRig(t *testing.T) *relayRig {
 	t.Helper()
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler)}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir()})
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 

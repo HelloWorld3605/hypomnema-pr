@@ -17,6 +17,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -37,11 +39,17 @@ type vaultAPI struct {
 	cfg         Config
 }
 
-func newVaultAPI(t *testing.T) *vaultAPI {
+// newVaultAPI is the client API over a real vault; each option changes its Config. With Qoder's endpoints set, an
+// account added with a key is read at once, as the server reads it (issue #1752).
+func newVaultAPI(t *testing.T, options ...func(*Config)) *vaultAPI {
 	t.Helper()
 
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
+
+	for _, option := range options {
+		option(&cfg)
+	}
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
 	require.NoError(t, err)
@@ -53,13 +61,21 @@ func newVaultAPI(t *testing.T) *vaultAPI {
 		svc: svc, vault: vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers),
 	}
 
+	accounts := accountTokens{svc: svc, vault: tokens.vault}
+	if cfg.Qoder != (qoder.Endpoints{}) {
+		subs := newSubscriptions(cfg, svc, tokens.vault, slog.New(slog.DiscardHandler))
+		accounts.keys = keyReader{
+			subs: subs, models: subscription.NewVendorModels(subs, svc.Profiles(), slog.New(slog.DiscardHandler)),
+		}
+	}
+
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
 
 	mux := http.NewServeMux()
 	require.NoError(t, clientapi.New(svc, slog.New(slog.DiscardHandler), stop).WithHostTokens(tokens).
 		WithSecrets(ownerSecrets{vault: tokens.vault, referrers: referrers}).
-		WithTokenAccounts(accountTokens{svc: svc, vault: tokens.vault}).
+		WithTokenAccounts(accounts).
 		Register(mux))
 
 	hs := httptest.NewServer(mux)

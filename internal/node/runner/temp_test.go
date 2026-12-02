@@ -4,7 +4,6 @@ package runner
 
 import (
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,7 +19,7 @@ func TestCleanTempRemovesAReadOnlyModuleCache(t *testing.T) {
 	t.Parallel()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	sup := &Supervisor{Home: home, Logger: slog.New(slog.DiscardHandler)}
+	sup := newTestSupervisor(t, &Supervisor{Home: home})
 	dir := sup.dir("dsp_1")
 	tmp := filepath.Join(dir, "tmp")
 	module := filepath.Join(tmp, "gomod", "example.com", "lib@v1.0.0")

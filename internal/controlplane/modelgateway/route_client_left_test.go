@@ -656,3 +656,55 @@ func TestAClientWhoseConnectionDiesOnTheEndsFlushKeepsTheBackOff(t *testing.T) {
 		})
 	}
 }
+
+// askingWriter is a client that, once the frame holding marker is written to it, asks again at once: the relay has
+// not read the rest of the answer yet.
+type askingWriter struct {
+	*httptest.ResponseRecorder
+
+	marker string
+	ask    func()
+	asked  bool
+}
+
+func (w *askingWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(p)
+
+	if !w.asked && strings.Contains(string(p), w.marker) {
+		w.asked = true
+		w.ask()
+	}
+
+	return n, err
+}
+
+// Scenario (issue #1747): a client that has the finish reason of a translated answer asks again before the relay reads
+// the end of the answer. The account's failures in a row were forgotten already, so the overload rests it for 2 s, not
+// 8 s. Before the fix, they were forgotten after the end was handed to the relay, and a request that came first met
+// the old level.
+func TestARequestAfterTheFinishReasonFindsTheBackOffForgotten(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		rc := caseNamed(t, "chat/Claude")
+		backend := &pipeBackend{}
+		upstream, network := pipeProvider(t,
+			backend.serve(overloadedThen(openThenWait(sse, wholeAnswers[sse+"/Claude"], func() {}))))
+		g, subs := rc.path.gateway(t, upstream)
+		subs.keepCooling = true
+		g.server.DialProviders(t, network.dial)
+
+		for range 2 {
+			rc.ask(t.Context(), t, g, true)
+		}
+
+		w := &askingWriter{
+			ResponseRecorder: httptest.NewRecorder(), marker: `"finish_reason":"`,
+			ask: func() { rc.ask(t.Context(), t, g, true) },
+		}
+		rc.askInto(t.Context(), t, g, true, w)
+		require.True(t, w.asked)
+
+		assert.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 2 * time.Second}, subs.waited("acc_1"))
+	})
+}

@@ -44,6 +44,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
@@ -144,6 +145,9 @@ type Config struct {
 	// in the source; empty: no Antigravity account can be logged in or
 	// refreshed. Tests set its addresses.
 	Antigravity subscription.AntigravityOptions
+	// Qoder are the origins Qoder is reached at (issue #1736); zero: its international deployment. Tests name their
+	// own, since adding a Qoder account reads its list at once (issue #1752).
+	Qoder qoder.Endpoints
 	// BrowserDir holds the browser every agent shares (issue #193): its
 	// programs, its profile with the owner's sign-ins, and its sockets. From
 	// HYPOMNEMA_BROWSER_DIR; empty: `browser` beside the database.
@@ -423,6 +427,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	mux.Handle("GET "+nodeapi.PathInstallScript, nodeapi.InstallScript(cfg.PublicURL, cfg.NodeReleaseURL))
 
 	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
+	// The subscription providers' models (VendorModels), made here so that adding an account with a key reads its
+	// list at once (issue #1752); its loop starts below.
+	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger).
+		WithFreeModels(subscription.NewOpenCodeFree("").Models)
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions)).
@@ -647,6 +655,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Subscriptions: gatewayAccounts{subs: subscriptions}, CodexBaseURL: cfg.CodexBaseURL,
 		ClaudeBaseURL:      cfg.ClaudeBaseURL,
 		AntigravityBaseURL: cfg.AntigravityBaseURL,
+		Qoder:              cfg.Qoder,
 		Web:                webSearch,
 		Speech:             voice,
 	})
@@ -802,7 +811,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			audioSettings{Service: gateway, speech: voice}).
 		WithBotTools(agents.BotTools).WithToolUnavailability(agents.ToolUnavailability)
 	if cfg.VaultKeys != nil {
-		api.WithTokenAccounts(accountTokens{svc: svc, vault: secrets})
+		api.WithTokenAccounts(accountTokens{
+			svc: svc, vault: secrets, keys: keyReader{subs: subscriptions, models: vendor}, logger: logger,
+		})
 		api.WithPusher(pusher)
 	}
 	if !cfg.BrowserOff {
@@ -902,8 +913,6 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// account's first list of models is read (issue #814); OpenCode Free its free models, with no account (issue
 	// #1706).
 	vendorModelsDone := make(chan struct{})
-	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger).
-		WithFreeModels(subscription.NewOpenCodeFree("").Models)
 
 	subscriptions.OnFirstList(func(string) { vendor.Update(ctx) })
 

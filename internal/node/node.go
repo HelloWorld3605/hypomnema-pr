@@ -314,7 +314,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	all := runners{
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
-			Memory:    memory,
+			Memory: memory, Tagged: runner.TaggedProcesses,
 			Worktrees: worktree.Maker{Root: home, Logger: logger, GitTimeout: timeout, GitGrace: grace},
 		},
 		byRuntime: byRuntime, transcripts: transcripts, skills: skills.Cache{
@@ -340,7 +340,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 			NodeHome: home, Binary: exe,
 			ShimRoot: filepath.Join(home, "run"), Stopped: all.supervisor.CheckStopped,
 			CleanTemp: all.supervisor.CleanTemp, CleanWorktree: all.supervisor.Worktrees.Clean, TrimCaches: caches.Trim,
-			CacheAges: caches.Ages,
+			CacheAges: caches.Ages, Leftovers: all.supervisor.Leftovers,
 		},
 		Reach: ReachHost,
 		// The agent CLIs are the node's own copies, kept by version (issue #919); an Integration's tool is one pin.
@@ -371,7 +371,11 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	transcripts.Send = d.SendItems
 
 	go transcripts.Forward(ctx)
-	go serveCleanup(ctx, cleanupSocket(socketHome), d, logger)
+	// The owner's command on one Dispatch's scope (issue #1705): only a request on the socket runs it, never the daemon.
+	kill := func(ctx context.Context, id string, yes bool) (runner.ScopeKill, error) {
+		return all.supervisor.KillScope(ctx, id, func(id string) bool { return d.Live(ctx, id) }, yes)
+	}
+	go serveCleanup(ctx, cleanupSocket(socketHome), d, kill, logger)
 
 	// The node updates itself only where ending is a restart: under systemd, which sets INVOCATION_ID.
 	updater := Updater{Exe: exe, Version: platform.Version}

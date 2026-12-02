@@ -99,8 +99,21 @@ func (v *VendorModels) Update(ctx context.Context) {
 		v.drops = &drops{misses: map[string]map[string]int{}, reads: map[string]time.Time{}}
 	}
 
-	addVendorModels(ctx, v.subs, v.providers, v.logger, v.drops)
+	addVendorModels(ctx, v.subs, v.providers, v.logger, v.drops, "")
 	setFreeModels(ctx, v.free, v.providers, v.logger)
+}
+
+// UpdateRuntime gives the providers of one runtime's accounts what their vendor serves now, and no other: after an
+// account of it was read again (Service.Reread; issue #1752), no other vendor is asked.
+func (v *VendorModels) UpdateRuntime(ctx context.Context, runtime string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	if v.drops == nil {
+		v.drops = &drops{misses: map[string]map[string]int{}, reads: map[string]time.Time{}}
+	}
+
+	addVendorModels(ctx, v.subs, v.providers, v.logger, v.drops, runtime)
 }
 
 // setFreeModels makes the list of each provider of kind opencode_free OpenCode's free models now, as Go's list is
@@ -250,8 +263,11 @@ func (v *VendorModels) Loop(ctx context.Context) {
 
 // addVendorModels adds to each subscription provider the models its vendor serves that it does not list, as Codex,
 // OpenClaw, omp and Hermes take a subscription's models from its vendor. A vendor that does not answer, or a runtime
-// with no account logged in, leaves the provider as it is: its list is the fallback.
-func addVendorModels(ctx context.Context, subs servedNames, providers providerModels, logger *slog.Logger, d *drops) {
+// with no account logged in, leaves the provider as it is: its list is the fallback. A runtime given limits the update
+// to its providers; "" updates them all.
+func addVendorModels(
+	ctx context.Context, subs servedNames, providers providerModels, logger *slog.Logger, d *drops, only string,
+) {
 	list, err := providers.ListProviders(ctx)
 	if err != nil {
 		logger.WarnContext(ctx, "the providers could not be read for their vendors' models",
@@ -262,7 +278,7 @@ func addVendorModels(ctx context.Context, subs servedNames, providers providerMo
 
 	for _, p := range list {
 		runtime, ok := providerRuntimes[p.Kind]
-		if !ok {
+		if !ok || (only != "" && runtime != only) {
 			continue
 		}
 

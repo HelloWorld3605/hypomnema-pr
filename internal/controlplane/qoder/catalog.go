@@ -66,6 +66,20 @@ var StaticModels = []Model{
 	{Key: "cmodel", DisplayName: "Cantus", Window: 180000, Output: 65536},
 }
 
+// StaticLimits are the window and largest output StaticModels give a model, by its key or a name Qoder knows it by
+// (resolveKey); ok is false for a model they do not name. 9router-go gives a Qoder model these before its
+// connection's own list is read (internal/providers/capabilities.go qoderCapabilities).
+func StaticLimits(model string) (window, output int64, ok bool) {
+	key := resolveKey(nil, model)
+
+	i := slices.IndexFunc(StaticModels, func(m Model) bool { return m.Key == key })
+	if i < 0 {
+		return 0, 0, false
+	}
+
+	return StaticModels[i].Window, StaticModels[i].Output, true
+}
+
 // staticConfigs are the model_config of Sonus and Cantus, which many accounts' lists leave out though chat serves
 // them; a config from the account's list always wins (qoderStaticModelConfigs).
 var staticConfigs = map[string]map[string]any{
@@ -116,7 +130,8 @@ func newCatalogs() *catalogs {
 func catalogKey(creds Creds) string { return creds.UserID + "\x00" + secretKey(creds.AuthToken) }
 
 // Models reads an account's list now, as the provider's list is refreshed: every row with a key, enabled or not, as
-// chat serves both (live_catalog.go), then Sonus and Cantus when the list left them out.
+// chat serves both (live_catalog.go), then Sonus and Cantus when the list left them out. A row's window and output
+// are the list's own, else StaticModels' for its key.
 func (c *Client) Models(ctx context.Context, creds Creds) ([]Model, error) {
 	list, err := c.readCatalog(ctx, creds)
 	if err != nil {
@@ -129,14 +144,22 @@ func (c *Client) Models(ctx context.Context, creds Creds) ([]Model, error) {
 		config := list.configs[key]
 		display, _ := config["display_name"].(string)
 
-		window := tokens(config["max_input_tokens"])
-		if window == 0 {
+		// The list's own window and output, else StaticModels' (issue #1752), else live_catalog.go's default window.
+		window, output := tokens(config["max_input_tokens"]), tokens(config["max_output_tokens"])
+		staticWindow, staticOutput, known := StaticLimits(key)
+
+		switch {
+		case window == 0 && known:
+			window = staticWindow
+		case window == 0:
 			window = defaultWindow
 		}
 
-		models = append(models, Model{
-			Key: key, DisplayName: display, Window: window, Output: tokens(config["max_output_tokens"]),
-		})
+		if output == 0 {
+			output = staticOutput
+		}
+
+		models = append(models, Model{Key: key, DisplayName: display, Window: window, Output: output})
 	}
 
 	for _, key := range []string{"smodel", "cmodel"} {

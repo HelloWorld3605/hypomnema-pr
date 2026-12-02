@@ -53,7 +53,8 @@ func (*Qoder) Begin(context.Context) (*Attempt, error) {
 		"--token -`", ErrUnknownVendor, QoderRuntime)
 }
 
-// Refresh implements Vendor: a PAT has nothing to refresh.
+// Refresh implements Vendor: a PAT has nothing to refresh; `accounts refresh` reads the account again instead
+// (Service.Reread).
 func (*Qoder) Refresh(context.Context, vault.Payload) (vault.Refreshed, error) {
 	return vault.Refreshed{}, errors.New("a Qoder PAT is not refreshed")
 }

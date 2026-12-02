@@ -338,3 +338,99 @@ func TestQoderRefusalsRestTheAccountAsTheyCallFor(t *testing.T) {
 		assert.Empty(t, stand.Chats())
 	})
 }
+
+// windows are the context windows GET /v1/models gives the qoder/ models, by id; a model with none is absent.
+func (g qoderGateway) windows(t *testing.T) map[string]int64 {
+	t.Helper()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer "+g.key)
+
+	rec := httptest.NewRecorder()
+	g.mux.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var list struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength *int64 `json:"context_length"`
+		} `json:"data"`
+	}
+
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+
+	windows := map[string]int64{}
+
+	for _, m := range list.Data {
+		if strings.HasPrefix(m.ID, "qoder/") && m.ContextLength != nil {
+			windows[m.ID] = *m.ContextLength
+		}
+	}
+
+	return windows
+}
+
+// Scenario: issue #1752. Every Qoder model GET /v1/models lists has a context window: before an account's list is
+// read, 9router-go's table's (qoder.StaticModels); once it is, the list's own, as an OpenCode Go model's (#854). A
+// window the model sets still wins.
+func TestEveryQoderModelHasItsWindow(t *testing.T) {
+	t.Parallel()
+
+	stand := qodertest.New(t)
+	g := newQoderGateway(t, stand, &qoderAccounts{accounts: &accounts{}, pat: stand.PAT})
+
+	seeded := g.models(t)
+	require.NotEmpty(t, seeded)
+
+	windows := g.windows(t)
+	for _, name := range seeded {
+		assert.Contains(t, windows, name, "the seed's %s has a window", name)
+	}
+
+	assert.Equal(t, int64(200000), windows["qoder/ultimate"])
+	assert.Equal(t, int64(180000), windows["qoder/smodel"], "Sonus's own")
+
+	vendor := subscription.NewQoder(stand.Endpoints(), platform.SystemClock{})
+
+	served, err := vendor.Models(t.Context(), subscription.Token{AccessToken: stand.PAT})
+	require.NoError(t, err)
+
+	names := make([]string, 0, len(served))
+	limits := map[string][2]int64{}
+
+	for _, m := range served {
+		names = append(names, m.Name)
+		limits[m.Name] = [2]int64{m.Window, m.Output}
+	}
+
+	_, _, err = g.orch.Profiles().SetProviderModels(t.Context(), "qoder", names)
+	require.NoError(t, err)
+
+	var asked []string
+
+	g.svc.WithServedLimits(func(_ context.Context, kind, upstream string) (int64, int64, bool) {
+		asked = append(asked, kind)
+		l, ok := limits[upstream]
+
+		return l[0], l[1], ok
+	})
+
+	assert.Equal(t, map[string]int64{
+		"qoder/cmodel": 180000, "qoder/dfmodel": 128000, "qoder/qmodel_latest": 180000, "qoder/smodel": 180000,
+	}, g.windows(t), "the account's list's own windows")
+	assert.Contains(t, asked, profilestore.ProviderQoder)
+
+	resolved, err := g.svc.Resolve(t.Context(), modelgateway.Model{Name: "qoder/dfmodel",
+		Targets: []modelgateway.Target{{Provider: "qoder", UpstreamModel: "dfmodel"}}})
+	require.NoError(t, err)
+	require.NotNil(t, resolved.MaxOutput.Value)
+	assert.Equal(t, int64(32768), *resolved.MaxOutput.Value)
+	assert.Equal(t, modelgateway.SourceQoder, resolved.ContextWindow.Source)
+
+	own := int64(64000)
+	resolved, err = g.svc.Resolve(t.Context(), modelgateway.Model{Name: "qoder/dfmodel",
+		Attributes: modelgateway.Attributes{ContextWindow: &own},
+		Targets:    []modelgateway.Target{{Provider: "qoder", UpstreamModel: "dfmodel"}}})
+	require.NoError(t, err)
+	assert.Equal(t, own, *resolved.ContextWindow.Value, "a window the model sets wins")
+}

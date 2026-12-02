@@ -10,6 +10,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/prices"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 )
 
 // A model's attributes (issue #367) are what a client needs to know of it:
@@ -56,7 +57,10 @@ const (
 	SourceAntigravity Source = "antigravity"
 	// SourceOpenCodeGo is the window or largest output OpenCode Go's model list gives a Go model (issue #854).
 	SourceOpenCodeGo Source = "opencode_go"
-	SourceUnknown    Source = "unknown"
+	// SourceQoder is the window or largest output of a Qoder model: what the account's own list gives it, else
+	// 9router-go's table of Qoder's models (qoder.StaticModels; issue #1752).
+	SourceQoder   Source = "qoder"
+	SourceUnknown Source = "unknown"
 )
 
 // codexWindows are the context windows Codex itself gives its models, which a
@@ -250,9 +254,10 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 
 	// What Google serves an Antigravity model with comes before the copied table, as omp takes maxTokens and
 	// maxOutputTokens from fetchAvailableModels (issue #587); a value the model sets still wins.
-	// OpenCode Go's list gives each model's window and largest output too (issue #854).
+	// OpenCode Go's list gives each model's window and largest output too (issue #854), and so does a Qoder
+	// account's (issue #1752).
 	source := map[string]Source{
-		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo,
+		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo, qoderKind: SourceQoder,
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {
@@ -300,8 +305,9 @@ func resolveAttributes(name string, set Attributes, kind, upstream string) Resol
 }
 
 // contextWindowOf resolves a model's window as resolve does, but a Codex
-// subscription's model takes Codex's own window before models.dev's, and an
-// Antigravity subscription's one CLIProxyAPI's registry gives.
+// subscription's model takes Codex's own window before models.dev's, an
+// Antigravity subscription's one CLIProxyAPI's registry gives, and a Qoder
+// model the one 9router-go's table gives (issue #1752).
 func contextWindowOf(set, seed *int64, kind, upstream string) Value[int64] {
 	if set != nil {
 		return resolve(set, seed)
@@ -319,17 +325,28 @@ func contextWindowOf(set, seed *int64, kind, upstream string) Value[int64] {
 		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.window, Source: SourceAntigravity, ModelsDev: seed}
 		}
+	case qoderKind:
+		if w, _, ok := qoder.StaticLimits(upstream); ok {
+			return Value[int64]{Value: &w, Source: SourceQoder, ModelsDev: seed}
+		}
 	}
 
 	return resolve(set, seed)
 }
 
 // maxOutputOf resolves a model's largest output as resolve does, but an
-// Antigravity subscription's model takes the one CLIProxyAPI's registry gives.
+// Antigravity subscription's model takes the one CLIProxyAPI's registry gives,
+// and a Qoder model the one 9router-go's table gives (issue #1752).
 func maxOutputOf(set, seed *int64, kind, upstream string) Value[int64] {
 	if set == nil && kind == "antigravity_subscription" {
 		if l, ok := antigravityLimitsOf(upstream); ok {
 			return Value[int64]{Value: &l.output, Source: SourceAntigravity, ModelsDev: seed}
+		}
+	}
+
+	if set == nil && kind == qoderKind {
+		if _, o, ok := qoder.StaticLimits(upstream); ok && o > 0 {
+			return Value[int64]{Value: &o, Source: SourceQoder, ModelsDev: seed}
 		}
 	}
 

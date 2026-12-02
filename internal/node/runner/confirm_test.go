@@ -5,7 +5,6 @@ package runner
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,9 +54,13 @@ type fakeScopes struct {
 	// before, when set, runs as the scope is killed; finding, as the scope is looked up by its name.
 	before  func()
 	finding func()
+	// byID, when set, is each Dispatch's scope as its unit's name finds it; dir for one it does not name.
+	byID map[string]string
 
 	mu    sync.Mutex
 	kills int
+	// killedDirs are the scopes killed, in order.
+	killedDirs []string
 }
 
 func (f *fakeScopes) on() bool { return !f.off }
@@ -89,9 +92,13 @@ func (f *fakeScopes) held(dir string) (string, int) {
 	return f.dir, f.holder
 }
 
-func (f *fakeScopes) named(context.Context, string) (string, error) {
+func (f *fakeScopes) named(_ context.Context, id string) (string, error) {
 	if f.finding != nil {
 		f.finding()
+	}
+
+	if dir, ok := f.byID[id]; ok {
+		return dir, nil
 	}
 
 	return f.dir, nil
@@ -104,6 +111,7 @@ func (f *fakeScopes) kill(dir string) error {
 
 	f.mu.Lock()
 	f.kills++
+	f.killedDirs = append(f.killedDirs, dir)
 	f.mu.Unlock()
 
 	switch {
@@ -577,7 +585,7 @@ func TestAStopConfirmedAfterTheKillsWaitKeepsItsProof(t *testing.T) {
 	require.Equal(t, 1, scopes.killed())
 
 	assert.Equal(t, "scope-emptied", proofIn(dir), "the stop keeps the proof it confirmed")
-	later := &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger, scopes: scopes}
+	later := newTestSupervisor(t, &Supervisor{Home: again.sup.Home, Logger: again.sup.Logger, scopes: scopes})
 	require.NoError(t, later.CleanTemp(t.Context(), "dsp_1"))
 	assert.NoDirExists(t, filepath.Join(dir, "tmp"))
 }
@@ -604,7 +612,7 @@ func (t *pollTurn) Poll(context.Context, *Worker, bool) (bool, string) {
 func TestARealExitWrittenJustBeforeTheShimDiedIsReportedAsIs(t *testing.T) {
 	t.Parallel()
 
-	sup := &Supervisor{Home: t.TempDir(), Logger: slog.New(slog.DiscardHandler)}
+	sup := newTestSupervisor(t, &Supervisor{Home: t.TempDir()})
 	dir := sup.dir("dsp_1")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, shim.PIDFile), []byte(strconv.Itoa(deadPID(t))), 0o600))

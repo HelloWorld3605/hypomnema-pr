@@ -517,11 +517,26 @@ func view(a orchestration.Account, secrets map[string]vault.Secret) Account {
 		secretVersion: sec.Version, secretKind: sec.Kind}
 }
 
-// Refresh replaces an account's tokens now, whatever their age.
+// ErrNothingToRefresh says an account holds a key (HoldsKey), which has no token to refresh: Reread reads it again.
+var ErrNothingToRefresh = errors.New("the account holds a key, which has nothing to refresh")
+
+// HoldsKey says the account's credential is a key the owner pasted (an OpenCode Go or OpenRouter key, a Qoder PAT;
+// accounttokens.go), which no token exchange replaces, rather than a login's token set. A Claude setup token is
+// kept the same way but has its own refusal (ErrSetupToken).
+func (a Account) HoldsKey() bool {
+	return a.secretKind == vault.KindGeneric && !a.claudeSetupToken()
+}
+
+// Refresh replaces an account's tokens now, whatever their age. An account that holds a key is refused with
+// ErrNothingToRefresh, as each key's vendor refuses it (opencode_go.go, openrouter.go, qoder.go Refresh).
 func (s *Service) Refresh(ctx context.Context, id string) (Account, error) {
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Account{}, err
+	}
+
+	if a.HoldsKey() {
+		return Account{}, fmt.Errorf("%w: account %s", ErrNothingToRefresh, id)
 	}
 
 	if err := s.refresh(ctx, a, 0, nil); err != nil {
@@ -995,9 +1010,9 @@ type ServedModel struct {
 	// Free says the vendor's list prices the model 0 in and out (OpenCode Go, issue #1424); a model it gives no
 	// price is not free.
 	Free bool
-	// DisplayName is the model's full name as the vendor's list gives it (Qoder's display_name, issue #1750, as
-	// 9router-go's dashboard names a Qoder model, internal/handlers/dashboard/qoder_catalog.go qoderModelFromEntry);
-	// empty when it gives none.
+	// DisplayName is the model's full name as the vendor's list gives it (Qoder's display_name, issues #1750 and
+	// #1752, as 9router-go's dashboard names a Qoder model, internal/handlers/dashboard/qoder_catalog.go
+	// qoderModelFromEntry); empty when it gives none.
 	DisplayName string
 }
 
