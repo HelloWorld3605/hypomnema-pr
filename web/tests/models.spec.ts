@@ -1839,6 +1839,8 @@ for (const theme of ["light", "dark"] as const) {
     await filter.fill("Cantus")
     await expect(qoder.getByLabel(/^Model qoder\//)).toHaveCount(1)
     await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
+    await filter.scrollIntoViewIfNeeded()
+    await shot(page, `models-1750-qoder-filtered-${theme}`)
     await filter.fill("cmodel")
     await expect(qoder.getByLabel("Model qoder/cmodel")).toBeVisible()
     await filter.fill("")
