@@ -145,7 +145,7 @@ func (c *Client) exchange(ctx context.Context, pat string) (string, time.Duratio
 		"Cosy-Version": cosyVersion, "Cosy-Clienttype": "5",
 	}, body)
 	if err != nil {
-		return "", 0, fmt.Errorf("qoder: exchanging the PAT: %w", err)
+		return "", 0, fmt.Errorf("qoder: exchanging the PAT: %w", withoutSecret(err, pat))
 	}
 
 	return readJobToken(answer)
@@ -201,7 +201,7 @@ func (c *Client) userID(ctx context.Context, token string) (string, error) {
 		"Authorization": "Bearer " + token, "Accept": "application/json", "User-Agent": userAgent,
 	}, nil)
 	if err != nil {
-		return "", fmt.Errorf("qoder: reading whose the token is: %w", err)
+		return "", fmt.Errorf("qoder: reading whose the token is: %w", withoutSecret(err, token))
 	}
 
 	var who struct {
@@ -264,6 +264,21 @@ func (c *Client) call(
 	}
 
 	return answer, nil
+}
+
+// withoutSecret is err with a secret Qoder said back taken out of its words, which are kept as an account's reason.
+func withoutSecret(err error, secret string) error {
+	var refused *RefusedError
+	if errors.As(err, &refused) {
+		refused.Message = strings.ReplaceAll(refused.Message, secret, "[token]")
+	}
+
+	var status *StatusError
+	if errors.As(err, &status) {
+		status.Message = strings.ReplaceAll(status.Message, secret, "[token]")
+	}
+
+	return err
 }
 
 // StatusError is a status other than 2xx, 401 and 403 to a call that is not the chat's stream.

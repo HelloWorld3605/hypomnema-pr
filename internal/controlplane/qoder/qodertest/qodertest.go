@@ -141,7 +141,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if json.Unmarshal(body, &asked) != nil || asked.PAT != s.PAT {
-			http.Error(w, `{"code":"401","message":"invalid personal token"}`, http.StatusUnauthorized)
+			// The token is said back, so a test sees it never goes further.
+			http.Error(w, `{"code":"401","message":"invalid personal token `+asked.PAT+`"}`, http.StatusUnauthorized)
 
 			return
 		}

@@ -332,7 +332,9 @@ func TestQoderRefusalsRestTheAccountAsTheyCallFor(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, status, body)
 		assert.Equal(t, []string{"acc_1"}, subs.refused)
 		assert.Equal(t, modelgateway.CoolingAuth, subs.lastCode())
-		assert.NotContains(t, body, "pt-revoked")
+		assert.NotContains(t, body, "pt-revoked", "Qoder said the PAT back; it goes no further")
+		assert.NotContains(t, subs.lastReason(), "pt-revoked")
+		assert.NotContains(t, g.logs.String(), "pt-revoked")
 		assert.Empty(t, stand.Chats())
 	})
 }
