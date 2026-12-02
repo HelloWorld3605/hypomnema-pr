@@ -3,7 +3,8 @@
 -- decision models with it on POST /v1/systemone as openrouter/<vendor>/<model> (9Router
 -- open-sse/providers/registry/openrouter.js systemoneConfig; OmniRoute open-sse/config/systemOneRegistry.ts). Its
 -- chat models are not switched on: it lists none, and the gateway serves no chat of its kind. A provider the owner
--- already named openrouter is left as it is.
+-- already named openrouter is left as it is, as opencode-zen's seed leaves one: the decision models are then not
+-- served, and each decision says the name is held by a provider of another kind (modelgateway/systemone.go).
 
 -- +goose Up
 INSERT INTO providers (name, kind, source, created_at, updated_at)

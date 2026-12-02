@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -22,17 +24,20 @@ import (
 // open-sse/handlers/systemoneCore.js; 9router-go internal/handlers/media/media_systemone.go; OmniRoute
 // open-sse/handlers/systemOne.ts). What it does is learned from them:
 //
-//   - it checks only that the state is there, that questions (or fields) are a map and that the model is a decision
-//     model; the question's own schema is the upstream's to check (9Router validateSystemonePayload: an unregistered
-//     model takes either map);
+//   - it checks that the state is there, that the model is one of its provider's decision models and that the
+//     request carries the map that model takes, questions or fields; the question's own schema is the upstream's to
+//     check (9Router validateSystemonePayload, a registered model's payloadShape; OmniRoute's route answers 400
+//     "Unknown decisions model" for one its registry cannot place);
 //   - a decision model is "<provider>/<model>", the provider one of a decisions kind (decisionProviders): OpenRouter,
 //     whose models are asked on https://openrouter.ai/api/v1/systemone under the OpenRouter keys the owner added as
 //     accounts (9Router providers/registry/openrouter.js systemoneConfig; OmniRoute config/systemOneRegistry.ts, where
 //     openrouter/<vendor>/<model> picks OpenRouter's decisions and forwards the model verbatim). A decision model is
 //     never chat: the provider lists no chat models and no chat adapter serves its kind (OmniRoute
 //     config/decisionsProviders.ts);
-//   - a request that names no model is asked of decisionOrder in turn, the next when the one before is limited or
-//     fails (the design's decision 8a; OmniRoute answers a request without a model with its default decision model);
+//   - a request that names no model is asked of decisionOrder in turn, the next when the one before is limited, has
+//     no endpoint (404) or fails, a 200 that breaks off or is no answer included, which is read whole before anything
+//     of it is answered; never after a refusal for the provider's safety policy (the design's decision 8a; OmniRoute
+//     answers a request without a model with its default decision model);
 //   - a caller uses its own gateway key, of a kind that may make decisions (EndpointDecisions; OmniRoute
 //     endpointCategories.ts "decisions"), whatever chat models it may use, as an image or a search is asked;
 //   - each request is one usage row, with the tokens and the cost of the answer's own usage, never the text (9Router
@@ -64,23 +69,48 @@ const (
 // design puts OpenCode's free Jev first, once its keyless provider is on main (#1706).
 var decisionOrder = []string{"openrouter/perplexity/pplx-decider-v1.3:free", "openrouter/typesafe/jev-1.13"}
 
+// The map a decision model takes beside the state: a decision model's typed questions, or an extraction model's
+// fields (9Router validateSystemonePayload, payloadShape "questions" or "fields").
+const (
+	shapeQuestions = "questions"
+	shapeFields    = "fields"
+)
+
+// openRouterDecisionModels are the decision models OpenRouter is asked for, each with the map it takes: the
+// decision models of OpenRouter's catalog (GET /api/v1/models?output_modalities=decisions) the design's live check
+// of 2026-12-02 names (issue #1216), Jev as 9Router lists it (open-sse/providers/registry/openrouter.js, kind
+// systemone). OpenRouter's /systemone takes questions (its DecisionsRequest requires them,
+// openrouter.ai/docs/api/api-reference/systemone): none is an extraction model. Any other model of OpenRouter's,
+// such as a chat model, is no decision model and is refused before anything is sent (review round 1 of PR #1713).
+var openRouterDecisionModels = map[string]string{
+	"typesafe/jev-1.13":                        shapeQuestions,
+	"perplexity/pplx-decider-v1.3:free":        shapeQuestions,
+	"perplexity/pplx-decider-flash-v1.3:free":  shapeQuestions,
+	"antdigital/lingdt-decision-fast-1.0:free": shapeQuestions,
+	"respan/span-01-lite:free":                 shapeQuestions,
+}
+
 // decisionProvider is a provider kind whose models are decision models, and where they are asked.
 type decisionProvider struct {
 	runtime string
 	// name is what the provider is called in what the gateway says.
 	name string
+	// models are its decision models, by its own id, each with the map it takes (shapeQuestions, shapeFields).
+	models map[string]string
 }
 
 // decisionProviders are the kinds of provider asked on /v1/systemone.
 var decisionProviders = map[string]decisionProvider{
-	openRouterKind: {runtime: openRouterRuntime, name: "OpenRouter"},
+	openRouterKind: {runtime: openRouterRuntime, name: "OpenRouter", models: openRouterDecisionModels},
 }
 
 // decisionTarget is one decision model as the request names it, and where it is asked.
 type decisionTarget struct {
 	// name is "<provider>/<model>", as the caller names it and its usage is recorded.
 	name, provider, upstream string
-	p                        decisionProvider
+	// shape is the map the model takes (shapeQuestions, shapeFields).
+	shape string
+	p     decisionProvider
 }
 
 // decisionRequest is what the gateway reads of a request; the rest goes upstream as it came.
@@ -101,34 +131,54 @@ type decisionUsage struct {
 	} `json:"usage"`
 }
 
-// checkDecision reads a request and says what is wrong with it: the model it names (empty for none), or an error
-// for the caller to fix.
-func checkDecision(raw []byte) (string, error) {
+// decisionMaps are the maps a request carries beside its state.
+type decisionMaps struct{ questions, fields bool }
+
+// takes says whether a request carries the map a model takes, or why not.
+func (m decisionMaps) takes(t decisionTarget) error {
+	switch {
+	case t.shape == shapeFields && !m.fields:
+		return fmt.Errorf("%w: %s is an extraction model: it takes fields, a map of what to extract", ErrInvalid, t.name)
+	case t.shape != shapeFields && !m.questions:
+		return fmt.Errorf("%w: %s is a decision model: it takes questions, a map of typed questions (fields are an "+
+			"extraction model's)", ErrInvalid, t.name)
+	}
+
+	return nil
+}
+
+// checkDecision reads a request and says what is wrong with it: the model it names (empty for none) and the maps it
+// carries, or an error for the caller to fix.
+func checkDecision(raw []byte) (string, decisionMaps, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return "", errors.New("the body is a JSON object: {\"model\": ..., \"state\": ..., \"questions\": {...}}")
+		return "", decisionMaps{}, errors.New(
+			"the body is a JSON object: {\"model\": ..., \"state\": ..., \"questions\": {...}}")
 	}
 
 	var req decisionRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		return "", fmt.Errorf("the body cannot be read: %w", err)
+		return "", decisionMaps{}, fmt.Errorf("the body cannot be read: %w", err)
 	}
 
 	var model string
 	if len(req.Model) > 0 && string(req.Model) != "null" {
 		if err := json.Unmarshal(req.Model, &model); err != nil {
-			return "", errors.New("model is a string: \"<provider>/<model>\"")
+			return "", decisionMaps{}, errors.New("model is a string: \"<provider>/<model>\"")
 		}
 	}
 
+	maps := decisionMaps{questions: isObject(req.Questions), fields: isObject(req.Fields)}
+
 	switch {
 	case len(req.State) == 0 || string(req.State) == "null":
-		return "", errors.New("missing required field: state")
-	case !isObject(req.Questions) && !isObject(req.Fields):
-		return "", errors.New("missing required field: questions, a map of questions (or fields, for an extraction model)")
+		return "", maps, errors.New("missing required field: state")
+	case !maps.questions && !maps.fields:
+		return "", maps, errors.New(
+			"missing required field: questions, a map of questions (or fields, for an extraction model)")
 	}
 
-	return model, nil
+	return model, maps, nil
 }
 
 // isObject says a JSON value is an object.
@@ -157,11 +207,17 @@ func (s *Server) decisionTargetOf(ctx context.Context, name string) (decisionTar
 
 	dp, ok := decisionProviders[p.Kind]
 	if !ok {
-		return decisionTarget{}, fmt.Errorf("%w: %q is not a decision model: provider %q (%s) serves no decisions",
-			ErrInvalid, name, provider, p.Kind)
+		return decisionTarget{}, fmt.Errorf("%w: %q is not a decision model: provider %q is of kind %s, which serves "+
+			"no decisions", ErrInvalid, name, provider, p.Kind)
 	}
 
-	return decisionTarget{name: name, provider: provider, upstream: upstream, p: dp}, nil
+	shape, ok := dp.models[upstream]
+	if !ok {
+		return decisionTarget{}, fmt.Errorf("%w: %q is not a decision model of %s; its decision models are %s",
+			ErrInvalid, name, dp.name, strings.Join(slices.Sorted(maps.Keys(dp.models)), ", "))
+	}
+
+	return decisionTarget{name: name, provider: provider, upstream: upstream, shape: shape, p: dp}, nil
 }
 
 // decisionTry is what one decision model ended with: an answer or a refusal, or an error before either.
@@ -197,7 +253,7 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	model, err := checkDecision(raw)
+	model, carried, err := checkDecision(raw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error())
 
@@ -206,13 +262,27 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 
 	names := decisionOrder
 	if model != "" {
-		if _, err := s.decisionTargetOf(r.Context(), model); err != nil {
+		names = []string{model}
+	}
+
+	for _, name := range names {
+		target, err := s.decisionTargetOf(r.Context(), name)
+
+		switch {
+		case err != nil && model != "":
 			s.decisionInvalid(w, r, err)
 
 			return
+		case err != nil:
+			// A model of the order whose provider is gone or of another kind is passed over when asked (decide).
+			continue
 		}
 
-		names = []string{model}
+		if err := carried.takes(target); err != nil {
+			writeError(w, http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error())
+
+			return
+		}
 	}
 
 	record := Usage{KeyID: k.ID, started: started}
@@ -238,12 +308,21 @@ func (s *Server) decide(
 ) {
 	ctx := r.Context()
 
-	var last, refused *decisionTry
+	var (
+		last, refused *decisionTry
+		passed        error
+	)
 
 	for i, name := range names {
 		target, err := s.decisionTargetOf(ctx, name)
 		if err != nil {
-			// A model of the order whose provider is gone or renamed is passed over.
+			// A model of the order whose provider is gone, or whose name a provider of another kind holds (one the
+			// owner named openrouter before the built-in provider was seeded), is passed over, and said.
+			passed = err
+			s.logger.WarnContext(ctx, "a decision model of the order cannot be asked",
+				slog.String("event", "modelgateway.decision_model_passed_over"), slog.String("model", name),
+				slog.String("error", err.Error()))
+
 			continue
 		}
 
@@ -281,8 +360,12 @@ func (s *Server) decide(
 	}
 
 	if last == nil {
-		writeError(w, http.StatusServiceUnavailable, typeServer, "no_account",
-			"no decision model can be asked: no provider of the order is there")
+		message := "no decision model can be asked: no provider of the order is there"
+		if passed != nil {
+			message = "no decision model can be asked: " + strings.TrimPrefix(passed.Error(), ErrInvalid.Error()+": ")
+		}
+
+		writeError(w, http.StatusServiceUnavailable, typeServer, "no_account", message)
 
 		return
 	}
@@ -313,7 +396,15 @@ func decisionMovesOn(try *decisionTry) (CoolingCode, bool) {
 
 	switch {
 	case try.err == nil:
-		return targetMovesOn(try.resp)
+		code, moves := targetMovesOn(try.resp)
+		if !moves && try.resp.StatusCode == http.StatusNotFound && !refusedForPolicy(peekBody(try.resp)) {
+			// The provider has no endpoint for the model now ("No endpoints found", the design's live check): the
+			// next model may serve the request. A refusal for the provider's safety policy is the request's and
+			// moves nowhere (issue #1413).
+			return code, true
+		}
+
+		return code, moves
 	case errors.As(try.err, &cooling):
 		return cooling.Code, true
 	case errors.Is(try.err, ErrNoAccount):
@@ -323,6 +414,32 @@ func decisionMovesOn(try *decisionTry) (CoolingCode, bool) {
 	default:
 		return CoolingOverloaded, true
 	}
+}
+
+// readDecisionAnswer reads a 200 whole and checks it is a System One answer, an object whose answers are a map
+// (OpenRouter's DecisionsResponse requires model, answers and usage), before anything of it reaches the caller: an
+// answer that breaks off or is no answer is the model's failure, and the next model of the order is asked (review
+// round 1 of PR #1713).
+func readDecisionAnswer(resp *http.Response, name string) ([]byte, error) {
+	defer resp.Body.Close() //nolint:errcheck // Read whole here; closing adds nothing.
+
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxDecisionAnswer+1))
+
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("reading the decision: %w", err)
+	case len(answer) > maxDecisionAnswer:
+		return nil, fmt.Errorf("the decision's answer is larger than %d bytes", maxDecisionAnswer)
+	}
+
+	var shape struct {
+		Answers json.RawMessage `json:"answers"`
+	}
+	if json.Unmarshal(answer, &shape) != nil || !isObject(shape.Answers) {
+		return nil, fmt.Errorf("%s answered 200 with no System One answer", name)
+	}
+
+	return answer, nil
 }
 
 // decisionInvalid answers a model that is no decision model, or a failure to read its provider.
@@ -366,7 +483,13 @@ func (s *Server) decideUnder(ctx context.Context, target decisionTarget, raw []b
 			return s.decisionRefused(ctx, target, token, resp, free), nil
 		}
 
+		answer, err := readDecisionAnswer(resp, target.p.name)
+		if err != nil {
+			return nil, err
+		}
+
 		s.accountState.served(token.AccountID)
+		resp.Body = io.NopCloser(bytes.NewReader(answer))
 
 		return resp, nil
 	}
@@ -425,6 +548,7 @@ func (s *Server) decisionRefused(
 ) *http.Response {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
+	body = withoutKey(body, token.AccessToken)
 
 	now := s.svc.clock.Now()
 	code := classifyFailure(resp.StatusCode, providerCodes(body), string(body))
@@ -451,6 +575,17 @@ func (s *Server) decisionRefused(
 	}
 
 	return out
+}
+
+// withoutKey is a refusal's body with the key it was asked with taken out, wherever the provider echoed it, before it
+// reaches the caller, the usage row or the account's rest (OmniRoute open-sse/handlers/systemOne.ts
+// redactConnectionSecrets: the whole configured value is always removed; review round 1 of PR #1713).
+func withoutKey(body []byte, key string) []byte {
+	if key == "" {
+		return body
+	}
+
+	return bytes.ReplaceAll(body, []byte(key), []byte("[redacted]"))
 }
 
 // answerDecision answers the request with what its last decision model ended with, and records it.
