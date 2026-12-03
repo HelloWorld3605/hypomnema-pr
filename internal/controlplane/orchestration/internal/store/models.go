@@ -410,6 +410,8 @@ type Connection struct {
 	GitSecretVersionID sql.NullString
 	ConnectTimeoutMs   sql.NullInt64
 	CallTimeoutMs      sql.NullInt64
+	ToolsInclude       sql.NullString
+	ToolsExclude       sql.NullString
 }
 
 type ConnectionRequest struct {
@@ -666,6 +668,7 @@ type GatewayUsage struct {
 	VideoRev           int64
 	CoolingCode        string
 	Refusal            string
+	MovedOnReason      string
 }
 
 type GatewayUsageDaily struct {

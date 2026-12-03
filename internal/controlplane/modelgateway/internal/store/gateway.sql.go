@@ -820,12 +820,12 @@ INSERT INTO gateway_usage (id, key_id, model, provider, upstream_model, stream, 
                            prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, estimated, duration_ms,
                            account_id, error, cache_write_tokens, cache_write_1h_tokens, cost_micros, priced_model,
                            audio_ms, characters, web_searches, images, ttft_ms, video_id, video_rev, cooling_code,
-                           refusal, created_at)
+                           refusal, moved_on_reason, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14, ?15,
         ?16, ?17, ?18, ?19, ?20, ?21,
         ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29,
-        ?30, ?31)
+        ?30, ?31, ?32)
 `
 
 type InsertGatewayUsageParams struct {
@@ -859,6 +859,7 @@ type InsertGatewayUsageParams struct {
 	VideoRev           int64
 	CoolingCode        string
 	Refusal            string
+	MovedOnReason      string
 	Now                int64
 }
 
@@ -894,6 +895,7 @@ func (q *Queries) InsertGatewayUsage(ctx context.Context, arg InsertGatewayUsage
 		arg.VideoRev,
 		arg.CoolingCode,
 		arg.Refusal,
+		arg.MovedOnReason,
 		arg.Now,
 	)
 	return err
@@ -1402,7 +1404,7 @@ func (q *Queries) ListGatewaySearchUsage(ctx context.Context, since string) ([]G
 }
 
 const listGatewayUsage = `-- name: ListGatewayUsage :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?1
 `
 
@@ -1438,6 +1440,7 @@ type ListGatewayUsageRow struct {
 	VideoRev           int64
 	CoolingCode        string
 	Refusal            string
+	MovedOnReason      string
 	KeyName            string
 }
 
@@ -1482,6 +1485,7 @@ func (q *Queries) ListGatewayUsage(ctx context.Context, rowLimit int64) ([]ListG
 			&i.VideoRev,
 			&i.CoolingCode,
 			&i.Refusal,
+			&i.MovedOnReason,
 			&i.KeyName,
 		); err != nil {
 			return nil, err
@@ -1613,7 +1617,7 @@ func (q *Queries) ListPerformanceSamples(ctx context.Context, since int64) ([]Li
 }
 
 const listUsageRequests = `-- name: ListUsageRequests :many
-SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
+SELECT u.id, u.key_id, u.model, u.provider, u.upstream_model, u.stream, u.attempts, u.outcome, u.status, u.prompt_tokens, u.completion_tokens, u.cached_tokens, u.reasoning_tokens, u.estimated, u.duration_ms, u.created_at, u.account_id, u.error, u.cache_write_tokens, u.cost_micros, u.priced_model, u.cache_write_1h_tokens, u.audio_ms, u.characters, u.web_searches, u.images, u.ttft_ms, u.video_id, u.video_rev, u.cooling_code, u.refusal, u.moved_on_reason, k.name AS key_name FROM gateway_usage u JOIN gateway_keys k ON k.id = u.key_id
 WHERE u.created_at >= ?1
   AND (CAST(?2 AS INTEGER) = 0 OR u.outcome IN ('upstream_error', 'transport_error', 'truncated'))
 ORDER BY u.created_at DESC, u.rowid DESC LIMIT ?4 OFFSET ?3
@@ -1658,6 +1662,7 @@ type ListUsageRequestsRow struct {
 	VideoRev           int64
 	CoolingCode        string
 	Refusal            string
+	MovedOnReason      string
 	KeyName            string
 }
 
@@ -1707,6 +1712,7 @@ func (q *Queries) ListUsageRequests(ctx context.Context, arg ListUsageRequestsPa
 			&i.VideoRev,
 			&i.CoolingCode,
 			&i.Refusal,
+			&i.MovedOnReason,
 			&i.KeyName,
 		); err != nil {
 			return nil, err

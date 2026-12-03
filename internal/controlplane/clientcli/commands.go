@@ -382,6 +382,11 @@ var commands = []command{
 				"has, or 60s)")
 			fs.String("chats", "", "on or off: whether your Bots may use the server in chats, as `integrations "+
 				"chats` sets it (default: a new server starts off; one added again keeps its own)")
+			fs.String("include", "", "the server's tools agents are given, comma-separated, and no other; empty "+
+				"gives every tool (default: the ones the name has, or every tool)")
+			fs.String("exclude", "", "the server's tools agents are not given, comma-separated; empty takes none "+
+				"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>, which "+
+				"asks you until `integrations actions set` sets it")
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,

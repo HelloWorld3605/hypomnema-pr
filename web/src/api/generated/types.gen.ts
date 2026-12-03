@@ -2447,6 +2447,14 @@ export type McpServerStatus = {
    * How long one tool call may take.
    */
   call_timeout_seconds: number;
+  /**
+   * The names of the tools agents are given, and no other; empty gives every tool.
+   */
+  tools_include?: Array<string>;
+  /**
+   * The names of the tools agents are not given.
+   */
+  tools_exclude?: Array<string>;
 };
 
 /**
@@ -2503,6 +2511,14 @@ export type NewAccountConnection = {
    * For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
    */
   call_timeout_seconds?: number;
+  /**
+   * For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
+   */
+  tools_include?: Array<string>;
+  /**
+   * For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
+   */
+  tools_exclude?: Array<string>;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -4022,6 +4038,10 @@ export type GatewayRequest = {
    */
   error?: string;
   cooling_code?: CoolingCode;
+  /**
+   * Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+   */
+  moved_on_reason?: string;
   /**
    * The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
    */
@@ -6900,6 +6920,14 @@ export type NewAccountConnectionWritable = {
    * For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
    */
   call_timeout_seconds?: number;
+  /**
+   * For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
+   */
+  tools_include?: Array<string>;
+  /**
+   * For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
+   */
+  tools_exclude?: Array<string>;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */

@@ -73,6 +73,10 @@ type Usage struct {
 	// CoolingCode is why the request last moved on to the next target or the Bot's fallback (issue #1335, row 6);
 	// empty when it did not move on.
 	CoolingCode CoolingCode
+	// MovedOnReason is each failure the request moved on from when it gave no answer to keep, a network failure or a
+	// missed first event (issue #1550), in attempt order joined by "; ", such as `provider of model "primary": no
+	// first event for 2m; provider of model "backup": connection closed`; empty when it moved on from none.
+	MovedOnReason string
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.
 	Refusal string
@@ -103,6 +107,8 @@ type Usage struct {
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
+	// failure is the network failure of the attempt just made, which MovedOnReason keeps if the request moves on.
+	failure string
 }
 
 // firstChunk notes that the first chunk of a streamed answer reached the
@@ -175,7 +181,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			CostMicros: nullable(u.CostMicros), PricedModel: u.PricedModel, AudioMs: u.Audio.Milliseconds(),
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
-			Now: now,
+			MovedOnReason: clip(u.MovedOnReason, maxErrorText), Now: now,
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -271,17 +277,18 @@ func usageOf(r store.ListGatewayUsageRow) Usage {
 			CacheWrite: r.CacheWriteTokens, CacheWrite1h: r.CacheWrite1hTokens, Reasoning: r.ReasoningTokens,
 			Estimated: r.Estimated == 1,
 		},
-		Audio:       time.Duration(r.AudioMs) * time.Millisecond,
-		Characters:  r.Characters,
-		VideoID:     r.VideoID,
-		VideoRev:    int(r.VideoRev),
-		WebSearches: r.WebSearches,
-		Images:      r.Images,
-		Duration:    time.Duration(r.DurationMs) * time.Millisecond,
-		TTFT:        ttftOf(r.TtftMs),
-		CoolingCode: CoolingCode(r.CoolingCode),
-		Refusal:     r.Refusal,
-		CreatedAt:   time.UnixMilli(r.CreatedAt).UTC(),
+		Audio:         time.Duration(r.AudioMs) * time.Millisecond,
+		Characters:    r.Characters,
+		VideoID:       r.VideoID,
+		VideoRev:      int(r.VideoRev),
+		WebSearches:   r.WebSearches,
+		Images:        r.Images,
+		Duration:      time.Duration(r.DurationMs) * time.Millisecond,
+		TTFT:          ttftOf(r.TtftMs),
+		CoolingCode:   CoolingCode(r.CoolingCode),
+		MovedOnReason: r.MovedOnReason,
+		Refusal:       r.Refusal,
+		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }
 

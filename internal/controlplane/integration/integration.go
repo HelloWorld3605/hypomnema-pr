@@ -75,6 +75,8 @@ type Store interface {
 	SetConnectionSignInFailed(ctx context.Context, integration, label string, failed bool) error
 	SetConnectionTimeouts(ctx context.Context, integration, label string, connect, call *time.Duration,
 	) (orchestration.Connection, error)
+	SetConnectionToolFilter(ctx context.Context, integration, label string, include, exclude *[]string,
+	) (orchestration.Connection, error)
 }
 
 // Service signs in and refreshes the Connections of the Integrations it was
@@ -121,6 +123,9 @@ type Service struct {
 	mcpGen     map[string]uint64
 	mcpSeq     uint64
 	mcpWriteMu sync.Mutex
+	// mcpLive is the session and the tools of each server agents use, by label (mcptools.go), guarded by mcpLiveMu.
+	mcpLiveMu sync.Mutex
+	mcpLive   map[string]*mcpLive
 }
 
 // signIn is one sign-in the owner started and has not completed.
@@ -149,7 +154,7 @@ func New(store Store, secrets *vault.Service, clock platform.Clock, newID func(s
 		newID: newID, signIns: map[string]*signIn{}, appTokens: map[string]Token{},
 		accounts: map[string]accountSession{}, accountWays: newAccountWays(), roles: map[string]awsRole{},
 		after: time.After, devices: map[string]messaging.Service{}, held: map[string]messaging.Account{},
-		mcpStatus: map[string]MCPStatus{}, mcpGen: map[string]uint64{},
+		mcpStatus: map[string]MCPStatus{}, mcpGen: map[string]uint64{}, mcpLive: map[string]*mcpLive{},
 	}
 }
 

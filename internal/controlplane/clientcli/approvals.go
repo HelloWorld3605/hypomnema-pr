@@ -142,6 +142,8 @@ func integrationsActions(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, resp.JSON200, func() {
 		switch {
 		case len(resp.JSON200.Data) > 0:
+		case integration == mcpServers:
+			e.printf("%s gives agents no tool: it lists none, or its include and exclude lists leave none\n", fs.Arg(0))
 		case integration == "aws":
 			// AWS's actions are named by the request, so none is listed until the owner answers for one (#331).
 			e.printf("agents may do whatever the role allows; set an action with "+

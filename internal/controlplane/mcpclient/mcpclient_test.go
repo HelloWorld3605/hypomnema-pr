@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -499,5 +500,53 @@ func TestReviewProbeRedactsCompleteHeaderValues(t *testing.T) {
 		require.Equal(t, mcpclient.StateConnected, status.State)
 		assert.Equal(t, []string{"echo", "lookup-[REDACTED]"}, status.ToolNames)
 		assert.Len(t, status.Tools, 2, "the tools themselves keep their names, to be called by")
+	})
+}
+
+// Scenario (issue #1796, cases 1 and 2): what a server repeats of a header it was sent is hidden once, so that a
+// placeholder is never hidden again inside itself, and in the forms the server may have it in: trimmed of the spaces
+// HTTP drops around a value, and percent-escaped in lower-case hex.
+func TestARefusalHidesEachFormOfAHeaderOnce(t *testing.T) {
+	t.Parallel()
+
+	loopback := netip.MustParsePrefix("127.0.0.1/32")
+
+	t.Run("one placeholder", func(t *testing.T) {
+		t.Parallel()
+
+		srv := echoingServer(t, func(r *http.Request) string { return "key " + r.Header.Get("X-Key") })
+		status := clientOf(t, srv, loopback).Check(t.Context(), mcpclient.Server{
+			URL: srv.URL, Headers: map[string]string{"X-Key": "E"},
+		})
+
+		assert.Equal(t, mcpclient.StateError, status.State)
+		assert.Contains(t, status.Reason, "key [REDACTED]")
+		assert.NotContains(t, status.Reason, "[R[REDACTED]", "a placeholder is hidden again inside itself")
+	})
+
+	t.Run("field whitespace", func(t *testing.T) {
+		t.Parallel()
+
+		srv := echoingServer(t, func(r *http.Request) string { return "key <" + r.Header.Get("X-Key") + ">" })
+		status := clientOf(t, srv, loopback).Check(t.Context(), mcpclient.Server{
+			URL: srv.URL, Headers: map[string]string{"X-Key": "  k7Q2\t"},
+		})
+
+		assert.Contains(t, status.Reason, "key <[REDACTED]>")
+		assert.NotContains(t, status.Reason, "k7Q2")
+	})
+
+	t.Run("lowercase escapes", func(t *testing.T) {
+		t.Parallel()
+
+		srv := echoingServer(t, func(r *http.Request) string {
+			return "key " + strings.ReplaceAll(url.QueryEscape(r.Header.Get("X-Key")), "%3F", "%3f")
+		})
+		status := clientOf(t, srv, loopback).Check(t.Context(), mcpclient.Server{
+			URL: srv.URL, Headers: map[string]string{"X-Key": "k7?Q"},
+		})
+
+		assert.Contains(t, status.Reason, "key [REDACTED]")
+		assert.NotContains(t, status.Reason, "k7%3fQ")
 	})
 }

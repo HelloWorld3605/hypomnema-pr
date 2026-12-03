@@ -5570,8 +5570,11 @@ type GatewayRequest struct {
 	KeyName string `json:"key_name"`
 
 	// Model The name the client asked for.
-	Model   string                `json:"model"`
-	Outcome GatewayRequestOutcome `json:"outcome"`
+	Model string `json:"model"`
+
+	// MovedOnReason Each failure the request moved on from when it gave no answer to keep, a network failure or a Bot's attempt cut at its first event deadline, in attempt order joined by "; " and clipped at 500 characters, such as `provider of model "primary": no first event for 2m; provider of model "backup": connection closed` (issue #1550); absent when it moved on from none.
+	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
+	Outcome       GatewayRequestOutcome `json:"outcome"`
 
 	// PricedModel The model the cost was priced as.
 	PricedModel  *string `json:"priced_model,omitempty"`
@@ -6523,6 +6526,12 @@ type McpServerStatus struct {
 
 	// Tools The names of the tools it listed, as it listed them, when connected.
 	Tools []string `json:"tools"`
+
+	// ToolsExclude The names of the tools agents are not given.
+	ToolsExclude *[]string `json:"tools_exclude,omitempty"`
+
+	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
+	ToolsInclude *[]string `json:"tools_include,omitempty"`
 }
 
 // McpServerStatusState defines model for McpServerStatus.State.
@@ -7040,7 +7049,13 @@ type NewAccountConnection struct {
 	// RoleArn The ARN of the role, such as arn:aws:iam::123456789012:role/hypomnema/read.
 	RoleArn         *string `json:"role_arn,omitempty"`
 	SecretAccessKey *string `json:"secret_access_key,omitempty"`
-	Username        *string `json:"username,omitempty"`
+
+	// ToolsExclude For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
+	ToolsExclude *[]string `json:"tools_exclude,omitempty"`
+
+	// ToolsInclude For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
+	ToolsInclude *[]string `json:"tools_include,omitempty"`
+	Username     *string   `json:"username,omitempty"`
 }
 
 // NewAccountImport defines model for NewAccountImport.

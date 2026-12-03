@@ -614,3 +614,88 @@ func TestReviewProbeRestoresVaultAndConnectionTogether(t *testing.T) {
 		})
 	}
 }
+
+// saveFailingStore saves a server's Connection, then answers its save with readBack, once: the request canceled
+// while the save, already committed, read the Connection back.
+type saveFailingStore struct {
+	integration.Store
+
+	mu       sync.Mutex
+	readBack error
+}
+
+func (f *saveFailingStore) SaveServiceConnection(ctx context.Context, c orchestration.Connection, chats *bool,
+) (orchestration.Connection, error) {
+	saved, err := f.Store.SaveServiceConnection(ctx, c, chats)
+
+	f.mu.Lock()
+	fail := f.readBack
+	f.readBack = nil
+	f.mu.Unlock()
+
+	if err == nil && fail != nil {
+		return orchestration.Connection{}, fail
+	}
+
+	return saved, err
+}
+
+// Scenario (issue #1796, case 3): a move of mcp:docs whose save was committed but whose read-back failed, as a cancel
+// at that moment does, puts the Connection back: it keeps the old address, which the vault, never written, keeps.
+func TestAMoveCanceledAtItsReadBackIsPutBack(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	old, moved := newMCPServer(t), newMCPServer(t)
+	store := &saveFailingStore{Store: w.orch}
+	w.svc = integration.New(store, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(old.client(t))
+
+	_, err := w.svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{URL: old.URL})
+	require.NoError(t, err)
+
+	store.mu.Lock()
+	store.readBack = context.Canceled
+	store.mu.Unlock()
+
+	_, err = w.svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{URL: moved.URL})
+	require.ErrorIs(t, err, context.Canceled)
+
+	conn, err := w.orch.ConnectionOf(t.Context(), integration.MCPID, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, old.URL, conn.Address, "the Connection keeps the old address")
+}
+
+// Scenario (issue #1796, case 3): mcp:docs needs a sign-in. A change of it canceled before the vault is written
+// puts the Connection back with its sign-in flag, which its status, still needs_sign_in, says too.
+func TestAChangePutBackKeepsTheSignInFlag(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	m := newMCPServer(t)
+	m.wants("Bearer right")
+
+	store := &failingStore{Store: w.orch}
+	w.svc = integration.New(store, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(m.client(t))
+
+	refused, err := w.svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{
+		URL: m.URL, Headers: map[string]string{"Authorization": "Bearer wrong"},
+	})
+	require.NoError(t, err)
+	require.True(t, refused.SignInRequired)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	store.mu.Lock()
+	store.afterSave = cancel
+	store.mu.Unlock()
+
+	_, err = w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: m.URL, Headers: map[string]string{"Authorization": "Bearer right"},
+	})
+	require.Error(t, err)
+
+	conn, err := w.orch.ConnectionOf(t.Context(), integration.MCPID, "docs")
+	require.NoError(t, err)
+	assert.True(t, conn.SignInFailed, "the Connection still needs a sign-in, as its status says")
+}
