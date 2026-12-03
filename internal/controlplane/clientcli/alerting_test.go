@@ -197,6 +197,9 @@ func TestListingTheAlertingFindingsFromTheCLI(t *testing.T) {
 		}, alertingstore.StateFiring)
 		require.NoError(t, err)
 
+		// Findings that start in one millisecond are ordered by their random ids: each starts in its own.
+		time.Sleep(2 * time.Millisecond)
+
 		return f
 	}
 
