@@ -80,7 +80,8 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
   (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,
   bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
   oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
-  (`packages/model-core/src/category-model-requirements.ts:111-160`).
+  (`packages/model-core/src/category-model-requirements.ts:111-160`;
+  `packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:147`, commit e47b8eef, says when to pick each).
   - `quick` (low): a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
     one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."
   - `narrow` (medium): a planned change with a clear scope: a reproduced bug, review findings, a red CI run, tests
@@ -106,8 +107,7 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 - Never name a `runtime` or `model` unless the owner asks. Report an unavailable entry instead of substituting
   another yourself. While accounts cool, the scheduler walks the remaining chain. A Task with the owner's
   explicit runtime or model waits instead. Report fallbacks from the Dispatch's model and `chain_entry`.
-- A model is always named with its provider, `<provider>/<model>`, such as `opencode-go/deepseek-v4-pro` or
-  `claude-subscription/claude-opus-5-5`; a bare name is refused (issue #1002). Take the name from
+- A model is always named with its provider, `<provider>/<model>`, as `hypomnema models list` prints it; a bare name is refused (issue #1002). Take the name from
   `hypomnema models list` or the Dispatch's model.
 - A started Task and its follow-ups stay on their vendor unless its accounts run out. The next chain entry
   can then take over in the same worktree through the existing handoff. It is not handed off after an approved
