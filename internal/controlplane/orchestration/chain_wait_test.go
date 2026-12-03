@@ -1,0 +1,60 @@
+package orchestration
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+)
+
+// A Task whose whole chain rests says until when each entry rests, its first entry's line first as before (issue
+// #1424); once the second entry is free it is placed there and says no wait.
+func TestATaskWaitingOnItsChainSaysWhenEachEntryRests(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	first, second := t0.Add(time.Hour), t0.Add(30*time.Minute)
+	w.gatewayCooling("/v1/responses", "codex-subscription/gpt-6.2-sol", first)
+	w.gatewayCooling("/v1/messages", "claude-subscription/claude-opus-5-5", second)
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Spec: "work"})[0]
+
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, "no account free for codex-subscription/gpt-6.2-sol until "+first.Format(time.RFC3339)+"\n"+
+		"claude-subscription/claude-opus-5-5: no account free until "+second.Format(time.RFC3339),
+		w.task(task.ID).WaitingReason)
+
+	w.advance(31 * time.Minute)
+	w.alive(w.node)
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	placed := w.dispatchOf(created[0])
+	assert.Equal(t, "claude-subscription/claude-opus-5-5", placed.Model)
+	require.NotNil(t, placed.ChainEntry)
+	assert.Equal(t, 2, *placed.ChainEntry)
+	assert.Empty(t, w.task(task.ID).WaitingReason)
+}
+
+// A review waiting on its chain says which entry the reviewer rule left out: the author's vendor (issue #1424).
+func TestAReviewWaitingOnItsChainSaysTheAuthorsVendorWasSkipped(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+		"    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"+
+			"    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}\n", "", 1)))
+	author := w.tasks(NewTask{Ref: "author", Runtime: "claude", Model: "claude-subscription/claude-opus-5-5",
+		Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	require.NoError(t, w.finish(w.begin(created[0]), success("done")))
+	reset := t0.Add(time.Hour)
+	w.gatewayCooling("/v1/responses", "codex-subscription/gpt-6.2-sol", reset)
+	review := w.tasks(NewTask{Ref: "review", Profile: "reviewer", ReviewOf: author.ID, Spec: "review"})[0]
+
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, "no account free for codex-subscription/gpt-6.2-sol until "+reset.Format(time.RFC3339)+"\n"+
+		"claude-subscription/claude-opus-5-5: skipped, the same vendor as the author (anthropic)",
+		w.task(review.ID).WaitingReason)
+}
