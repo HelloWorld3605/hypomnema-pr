@@ -4,12 +4,16 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
@@ -230,4 +234,109 @@ func TestATriageRunSeesTheOwnersCorrections(t *testing.T) {
 	_, text, failed = sw.use(pi, agenttool.ToolInboxList, `{"owner_changed_since":"yesterday"}`)
 	assert.True(t, failed, text)
 	assert.Contains(t, text, "RFC 3339")
+}
+
+// Scenario: review round 1 of PR #1770 (#1468 step 3): the brief Routine is a full run (deploy/thu-ky/setup.sh:60-65),
+// on its 08:00 and 17:00 schedule, and nobody watches it either. Its Bot's pi may only add to the owner's context, as
+// a read run may (the owner, 2026-12-03: "a run the owner does not watch (the triage and brief read runs) may only
+// add"): a str_replace, delete or rename of a note there is refused and changes nothing, while insert and a new topic
+// note work, and its other notes and tools stay a full run's. Once the owner writes in the run's chat, it is his turn
+// and every command is back, as in a chat of his own.
+func TestReviewScheduledBriefMustOnlyAdd(t *testing.T) {
+	t.Parallel()
+
+	// 07:30 in Hanoi, half an hour before the brief's first time of the day.
+	clock := newHeldClock(time.Date(2026, 12, 3, 0, 30, 0, 0, time.UTC))
+	w := newWorldAt(t, clock)
+	ctx := t.Context()
+
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "Thư ký"})
+	require.NoError(t, err)
+
+	_, err = w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: bot.ID, Name: "brief", Kind: routinestore.RoutinePrompt, Prompt: "Write the owner's brief now.",
+		Cron: "0 8,17 * * *", Timezone: "Asia/Ho_Chi_Minh", Summary: "The owner's brief from his Inbox, on Lark",
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+
+	dir := memorystore.BotDir(bot.ID)
+	topic := "/memories/context/lumen.md"
+	old := "- Lumen invoices go to chị Châu on Zalo at each month's end. (zalo g_lumen, z_c04)"
+	core := "## Recurring processes\n" + old + "\n"
+	lumen := "---\ntitle: Lumen Foods\n---\n- Minh Châu: ops lead (zalo g_lumen, z_c01)"
+
+	for path, text := range map[string]string{memorystore.ContextFile: core, topic: lumen,
+		"/memories/people.md": "Kai: GenAI Fund."} {
+		_, err := w.svc.Memories().WriteNote(ctx, dir, path, text)
+		require.NoError(t, err)
+	}
+
+	clock.Add(time.Hour)
+
+	started, _, err := w.svc.ClaimDueRoutines(ctx, 0)
+	require.NoError(t, err)
+	require.Len(t, started, 1, "the brief is due at 08:00")
+	require.Equal(t, routinestore.StartedBySchedule, started[0].Run.StartedBy)
+	require.Equal(t, routinestore.AccessFull, started[0].Run.Access, "the brief is a full run")
+
+	chat := started[0].Run.ChatID
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+	pi, err := w.svc.AddBotToken(ctx, "pi", chat, bot.ID)
+	require.NoError(t, err)
+
+	mine, err := w.svc.OwnerTurn(ctx, chat)
+	require.NoError(t, err)
+	require.False(t, mine, "a scheduled run is no turn of his")
+
+	use := func(token string, args map[string]any) (string, bool) {
+		t.Helper()
+
+		_, text, failed := w.use(token, agenttool.ToolMemory, memoryArgs(t, args))
+
+		return text, failed
+	}
+
+	for _, args := range []map[string]any{
+		{"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "on Zalo", "new_str": "by mail"},
+		{"command": memorystore.StrReplace, "path": topic, "old_str": "ops lead", "new_str": "ops"},
+		{"command": memorystore.Delete, "path": topic},
+		{"command": memorystore.Delete, "path": memorystore.ContextDir},
+		{"command": memorystore.Rename, "old_path": topic, "new_path": "/memories/lumen.md"},
+		{"command": memorystore.Rename, "old_path": memorystore.ContextDir, "new_path": "/memories/old"},
+	} {
+		text, failed := use(pi, args)
+		assert.True(t, failed, "startedBy=schedule access=full ownerTurn=false refused=%v: %v", failed, args)
+		assert.Contains(t, text, "This run may only add to the owner's context", "%v", args)
+	}
+
+	for path, want := range map[string]string{memorystore.ContextFile: core, topic: lumen} {
+		kept, err := w.svc.Memories().ReadNote(ctx, dir, path)
+		require.NoError(t, err)
+		assert.Equal(t, want, kept.Text, "%s: a refused change changes nothing", path)
+	}
+
+	// What it may still do: add to the owner's context, and anything a full run may do with its other notes.
+	added := "- Changed 2026-12-03: Lumen invoices go to billing@lumen.example. (zalo g_lumen, z_billing)"
+	for _, args := range []map[string]any{
+		{"command": memorystore.Insert, "path": memorystore.ContextFile, "insert_line": 2, "insert_text": added},
+		{"command": memorystore.Create, "path": "/memories/context/kite.md", "file_text": "---\ntitle: Kite\n---\n"},
+		{"command": memorystore.StrReplace, "path": "/memories/people.md", "old_str": "Kai", "new_str": "Kai Yong"},
+		{"command": memorystore.Insert, "path": "/memories/MEMORY.md", "insert_line": 0, "insert_text": "x"},
+	} {
+		text, failed := use(pi, args)
+		assert.False(t, failed, "%v %v: %s", args["command"], args["path"], text)
+	}
+
+	kept, err := w.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Equal(t, core+added, kept.Text, "the old line stays, the new one beside it")
+
+	// The owner answers in the run's chat: his turn, every command.
+	_, err = w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "bỏ dòng cũ về hóa đơn Lumen đi em")
+	require.NoError(t, err)
+
+	text, failed := use(pi, map[string]any{"command": memorystore.StrReplace, "path": memorystore.ContextFile,
+		"old_str": old + "\n", "new_str": ""})
+	require.False(t, failed, "his turn: %s", text)
 }
