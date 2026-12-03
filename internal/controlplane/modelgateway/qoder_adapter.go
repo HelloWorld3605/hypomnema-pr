@@ -132,6 +132,22 @@ func (s *Server) qoderAttempt(ctx context.Context, call chatCall, token AccountT
 			slog.String("error", words))
 	}
 
+	if report, ok := chat.ImageReport(); ok {
+		uploads := strings.Join(report.Uploads, "; ")
+		if creds.AuthToken != "" {
+			uploads = strings.ReplaceAll(uploads, creds.AuthToken, "[token]")
+		}
+
+		// What the chat sent of its images, for a live check (issue #1752): whether each was uploaded and where to,
+		// the user turn's blocks and the payload's image URL fields. No byte of an image, no URL's path, no token.
+		s.logger.DebugContext(ctx, "a Qoder chat with an image",
+			slog.String("event", "modelgateway.qoder_image_request"),
+			slog.String("account_id", token.AccountID), slog.String("model", model),
+			slog.String("uploads", uploads), slog.String("content", report.Content),
+			slog.String("image_urls", report.ImageURLs),
+			slog.String("chat_context_image_urls", report.ContextImageURLs))
+	}
+
 	req, err := s.qoder.ChatRequest(ctx, creds, chat)
 	if err != nil {
 		return nil, fmt.Errorf("building the request to Qoder: %w", err)
