@@ -140,6 +140,7 @@ func TestACoordinatorThatActsWithinTheQuietTimeKeepsTheRunOpen(t *testing.T) {
 	assert.Empty(t, w.sweep(t), "a Task is unfinished")
 
 	w.succeed(next.ID, "done")
+	p.deliver(t)
 	w.advance(autoFinishAfter / 2)
 	assert.Empty(t, w.sweep(t), "the new Task's end started the quiet time again")
 
@@ -341,4 +342,32 @@ func TestTheWaitForTheCIOnTheBaseDoesNotHoldARunForEver(t *testing.T) {
 
 	w.advance(mergedCIHold)
 	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "a base that runs no CI for the commit")
+}
+
+func TestAReopenedPullRequestIsOpenAgainAndFollowedAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	*p.state = githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+	p.follow(t)
+	p.deliver(t)
+
+	r := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	n, err := w.s.ReopenPullRequest(t.Context(), r)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	n, err = w.s.ReopenPullRequest(t.Context(), r)
+	require.NoError(t, err)
+	assert.Zero(t, n, "once")
+	p.deliver(t)
+
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t), "it is open again")
+
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	p.follow(t)
+	p.deliver(t)
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "followed again, it merged")
 }

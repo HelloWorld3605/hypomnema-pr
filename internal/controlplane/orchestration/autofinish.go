@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 )
 
 // A Run finishes by itself (issue #1802, from #904). The coordinator's guide used to ask it to call `runs finish`
@@ -21,7 +23,7 @@ import (
 // removal; a worker's release instead reads a keep-open revision at admission and releases nothing if it changed
 // (1b417757292, f08c2da1aef: worker-terminal-release-attempt.ts, worker-release-proven-exit.ts); and a coordinator
 // bind re-drives pending reports in chunks (6c6a59a5a43). The sweep at startup is that re-drive; the quiet time
-// below is Orca's grace period. src/main/bots/bot-items-cleanup-holds-read.ts holds only read queries for cleanup
+// below is Orca's grace period, and the hold on a merge's CI on the base is bounded by the same hour. src/main/bots/bot-items-cleanup-holds-read.ts holds only read queries for cleanup
 // holds (open items, PRs, dispatches): a hold keeps its worktree, as an open PR keeps a Run here.
 // The finish is the one of `runs finish`, so its event and report are the same.
 //
@@ -39,21 +41,12 @@ const autoFinishAfter = 5 * time.Minute
 const mergedCIHold = time.Hour
 
 // FinishSettledRuns finishes every open Run that meets the conditions and has been quiet for autoFinishAfter, and
-// says which. A Run that does not qualify is left as it is.
+// says which. A Run that does not qualify is left as it is. Every condition is read again inside the transaction
+// that finishes the Run, so a Task, a wake-up or a merge committed meanwhile keeps it open.
 func (s *Service) FinishSettledRuns(ctx context.Context) ([]string, error) {
 	ids, err := s.read().ListOpenRunIDs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing the open runs: %w", err)
-	}
-
-	waits, err := s.OpenMergedCIWaits(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	waiting := map[string]bool{}
-	for _, w := range waits {
-		waiting[w.RunID] = true
 	}
 
 	var (
@@ -62,10 +55,6 @@ func (s *Service) FinishSettledRuns(ctx context.Context) ([]string, error) {
 	)
 
 	for _, id := range ids {
-		if waiting[id] {
-			continue
-		}
-
 		finished, err := s.finishIfSettled(ctx, id)
 		if err != nil {
 			errs = append(errs, err)
@@ -81,13 +70,11 @@ func (s *Service) FinishSettledRuns(ctx context.Context) ([]string, error) {
 	return done, errors.Join(errs...)
 }
 
-// finishIfSettled reads the conditions again inside the transaction that finishes the Run, so a Task created
-// between the read and the finish keeps it open.
 func (s *Service) finishIfSettled(ctx context.Context, id string) (bool, error) {
 	finished := false
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		ok, err := runSettled(ctx, q, now, id)
+		ok, err := s.runSettled(ctx, q, now, id)
 		if err != nil || !ok {
 			return err
 		}
@@ -103,7 +90,7 @@ func (s *Service) finishIfSettled(ctx context.Context, id string) (bool, error) 
 	return finished, nil
 }
 
-func runSettled(ctx context.Context, q *store.Queries, now int64, id string) (bool, error) {
+func (s *Service) runSettled(ctx context.Context, q *store.Queries, now int64, id string) (bool, error) {
 	run, err := q.GetRun(ctx, id)
 	if err != nil {
 		return false, notFound(err, "run", id)
@@ -113,13 +100,9 @@ func runSettled(ctx context.Context, q *store.Queries, now int64, id string) (bo
 		return false, nil
 	}
 
-	last, err := q.LastEventAtOfRun(ctx, nullString(id))
-	if err != nil {
-		return false, fmt.Errorf("reading the last event of run %s: %w", id, err)
-	}
-
-	if now-last < autoFinishAfter.Milliseconds() {
-		return false, nil
+	quiet, err := runQuiet(ctx, q, now, id)
+	if err != nil || !quiet {
+		return false, err
 	}
 
 	tasks, err := q.ListTasksByRun(ctx, id)
@@ -147,9 +130,79 @@ func runSettled(ctx context.Context, q *store.Queries, now int64, id string) (bo
 		return false, err
 	}
 
+	waits, err := q.CountFreshMergedCIWaitsOfRun(ctx, store.CountFreshMergedCIWaitsOfRunParams{
+		RunID: nullString(id), Since: now - mergedCIHold.Milliseconds(),
+	})
+	if err != nil {
+		return false, fmt.Errorf("reading the merges run %s waits on: %w", id, err)
+	}
+
+	if waits > 0 {
+		return false, nil
+	}
+
+	return requestsEnded(ctx, q, now, run, tasks)
+}
+
+// runQuiet reports whether the Run has had no event, and no wake-up written or given to its coordinator, for
+// autoFinishAfter, and no wake-up is still waiting for its coordinator (busy, or queued).
+func runQuiet(ctx context.Context, q *store.Queries, now int64, id string) (bool, error) {
+	last, err := q.LastEventAtOfRun(ctx, nullString(id))
+	if err != nil {
+		return false, fmt.Errorf("reading the last event of run %s: %w", id, err)
+	}
+
+	wake, err := q.LastWakeActivityOfRun(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("reading the last wake-up of run %s: %w", id, err)
+	}
+
+	if now-max(last, wake) < autoFinishAfter.Milliseconds() {
+		return false, nil
+	}
+
+	pending, err := q.CountUndeliveredWakesOfRun(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("counting the wake-ups of run %s not given yet: %w", id, err)
+	}
+
+	return pending == 0, nil
+}
+
+// requestsEnded reports whether every pull request of the Run is merged or closed and none may still turn up: the
+// ones found for any Dispatch of its Tasks (pull_request_lookups) or named by the evidence of one, whichever way
+// its Task ended, so a Task canceled after a follow-up keeps its pull request in sight; and the branch of a
+// succeeded Task not looked up yet (the control plane was down, or the pass has not come).
+func requestsEnded(ctx context.Context, q *store.Queries, now int64, run store.Run, tasks []store.Task) (bool, error) {
+	if run.Repo.String == "" || run.RepoHost.String == "" {
+		return true, nil
+	}
+
+	urls, err := runRequestURLs(ctx, q, run)
+	if err != nil {
+		return false, err
+	}
+
+	for _, url := range urls {
+		state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+			RunID: nullString(run.ID), Url: url,
+		})
+		if err != nil {
+			return false, fmt.Errorf("reading what run %s's pull request %s did: %w", run.ID, url, err)
+		}
+
+		if state != string(PullRequestMerged) && state != string(PullRequestClosed) {
+			return false, nil
+		}
+	}
+
 	for _, t := range tasks {
-		ended, err := requestEnded(ctx, q, now, run, t)
-		if err != nil || !ended {
+		if TaskStatus(t.Status) != TaskSucceeded || reviewerProfile(t.Profile) {
+			continue
+		}
+
+		looked, err := lookupPending(ctx, q, now, run, t)
+		if err != nil || looked {
 			return false, err
 		}
 	}
@@ -157,18 +210,62 @@ func runSettled(ctx context.Context, q *store.Queries, now int64, id string) (bo
 	return true, nil
 }
 
-// requestEnded reports whether the pull request found on a Task's branch, by its last Dispatch, is merged or
-// closed, or there is none to wait for: the Task did not succeed, is a review, has no repository, or its branch
-// had none within the lookup window.
-func requestEnded(ctx context.Context, q *store.Queries, now int64, run store.Run, t store.Task) (bool, error) {
-	if TaskStatus(t.Status) != TaskSucceeded || reviewerProfile(t.Profile) || run.Repo.String == "" ||
-		run.RepoHost.String == "" {
-		return true, nil
+// runRequestURLs lists the pull requests of a Run: found by branch, and named by the evidence of a report.
+func runRequestURLs(ctx context.Context, q *store.Queries, run store.Run) ([]string, error) {
+	found, err := q.PullRequestURLsOfRun(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing the pull requests found for run %s: %w", run.ID, err)
 	}
 
+	seen := map[string]bool{}
+	urls := make([]string, 0, len(found))
+
+	for _, u := range found {
+		seen[strings.ToLower(u)] = true
+		urls = append(urls, u)
+	}
+
+	results, err := q.ListDispatchResultsOfRun(ctx, run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("listing the reports of run %s: %w", run.ID, err)
+	}
+
+	kindOf := registeredKind(ctx, q)
+	repo := githost.Repo{Host: run.RepoHost.String, Path: run.Repo.String}
+
+	for _, r := range results {
+		result, ok := dispatchResult(store.Dispatch{Result: r.Result})
+		if !ok {
+			continue
+		}
+
+		hint := evidenceHint(result, repo, kindOf)
+		if hint == nil {
+			continue
+		}
+
+		host, err := gitHostOf(ctx, q, run.RepoHost.String)
+		if err != nil {
+			continue
+		}
+
+		u := requestURL(host.Kind, *hint)
+		if u != "" && !seen[strings.ToLower(u)] {
+			seen[strings.ToLower(u)] = true
+			urls = append(urls, u)
+		}
+	}
+
+	return urls, nil
+}
+
+// lookupPending reports whether the branch of a succeeded Task may still have a pull request the control plane has
+// not looked up: its last Dispatch has no lookup row yet and no settled report, or its lookup found none within the
+// window that is still running.
+func lookupPending(ctx context.Context, q *store.Queries, now int64, run store.Run, t store.Task) (bool, error) {
 	d, err := q.LastDispatchOfTask(ctx, t.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
+		return false, nil
 	}
 
 	if err != nil {
@@ -179,26 +276,86 @@ func requestEnded(ctx context.Context, q *store.Queries, now int64, run store.Ru
 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		// Not looked up yet: the pass has not read it. Past the window it never will be.
-		return now-t.UpdatedAt > lookUpWindow.Milliseconds(), nil
+		settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
+			TaskID: nullString(t.ID), DispatchID: nullString(d.ID),
+		})
+		if err != nil {
+			return false, fmt.Errorf("reading what task %s's pull request did: %w", t.ID, err)
+		}
+
+		if settled > 0 {
+			return false, nil
+		}
+
+		// Followed only on a host that is registered: else it is never looked up.
+		_, err = gitHostOf(ctx, q, run.RepoHost.String)
+
+		return err == nil, nil
 	case err != nil:
 		return false, fmt.Errorf("reading the pull request found for task %s: %w", t.ID, err)
 	case lookup.Url == "":
-		return now-lookup.Since > lookUpWindow.Milliseconds(), nil
-	}
-
-	states, err := q.PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
-		TaskID: nullString(t.ID), DispatchID: nullString(d.ID),
-	})
-	if err != nil {
-		return false, fmt.Errorf("reading what task %s's pull request did: %w", t.ID, err)
-	}
-
-	for _, st := range states {
-		if PullRequestOutcome(st) == PullRequestMerged || PullRequestOutcome(st) == PullRequestClosed {
-			return true, nil
-		}
+		return now-lookup.Since <= lookUpWindow.Milliseconds(), nil
 	}
 
 	return false, nil
+}
+
+// ReopenPullRequest makes followed again, in the open Runs, the pull request a pull_request event of the GitHub
+// App said reopened (issue #1802): its last settling says closed, so the Run must not count it as ended. A
+// pull_request escalation of state reopened is written on the Dispatch that settled it; the minute's pass reads the
+// current state from the host from then on. It says how many it reopened.
+func (s *Service) ReopenPullRequest(ctx context.Context, r githost.Request) (int, error) {
+	kind, known := registeredKind(ctx, s.read())(r.Repo.Host)
+	if !known {
+		return 0, nil
+	}
+
+	url := requestURL(kind, r)
+	reopened := 0
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		rows, err := q.ListSettledPullRequestDispatches(ctx, url)
+		if err != nil {
+			return fmt.Errorf("listing the dispatches of pull request %s: %w", url, err)
+		}
+
+		for _, row := range rows {
+			settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
+				TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID),
+			})
+			if err != nil {
+				return fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)
+			}
+
+			state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+				RunID: nullString(row.RunID), Url: url,
+			})
+			if err != nil {
+				return fmt.Errorf("reading what run %s's pull request did: %w", row.RunID, err)
+			}
+
+			if settled == 0 || state != string(PullRequestClosed) {
+				continue
+			}
+
+			if err := emit(ctx, q, now, event{
+				kind: EventEscalation, run: row.RunID, task: row.TaskID, dispatch: row.DispatchID,
+				payload: map[string]any{
+					"kind": string(EscalationPullRequest), "state": string(PullRequestReopened), "pull_request": url,
+					"reason": "reopened",
+				},
+			}); err != nil {
+				return err
+			}
+
+			reopened++
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("reopening pull request %s: %w", url, err)
+	}
+
+	return reopened, nil
 }

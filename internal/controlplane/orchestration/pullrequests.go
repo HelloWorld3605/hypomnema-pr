@@ -80,6 +80,8 @@ const (
 	// PullRequestUnfollowed: the control plane cannot read it (no token for its repository); its worker waited
 	// for its checks itself, and the coordinator is told once (review round 2).
 	PullRequestUnfollowed PullRequestOutcome = "unfollowed"
+	// PullRequestReopened: a pull request settled closed is open again and is followed again (issue #1802).
+	PullRequestReopened PullRequestOutcome = "reopened"
 	// PullRequestGone: the Run, the Task or its report moved on while the host was read; nothing was written.
 	PullRequestGone PullRequestOutcome = "gone"
 )
@@ -411,6 +413,9 @@ func pullRequestWakeText(e store.Event, p map[string]any) string {
 			at, e.RunID.String)
 	case PullRequestClosed:
 		return fmt.Sprintf("%s was closed without a merge: hypomnema tasks show %s --json", at, e.TaskID.String)
+	case PullRequestReopened:
+		return fmt.Sprintf("%s was reopened: the control plane follows it again, and the Run stays open until it merges "+
+			"or is closed: hypomnema tasks show %s --json", at, e.TaskID.String)
 	case PullRequestUnfollowed:
 		return fmt.Sprintf("%s is not followed: the control plane holds no token for its repository; its worker "+
 			"waited for its checks. Read it with the host's CLI, then finish the Run "+
