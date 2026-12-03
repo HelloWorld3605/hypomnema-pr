@@ -794,6 +794,22 @@ type ListeningSource struct {
 	StopCause        string
 }
 
+type LiveVaultMaskCandidate struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+}
+
 type MachineProvider struct {
 	ID          string
 	Name        string
@@ -1452,6 +1468,44 @@ type User struct {
 	CreatedAt      int64
 	UpdatedAt      int64
 	ChatBackground string
+}
+
+type VaultMaskReadContext struct {
+	VersionID string
+	SettledAt sql.NullInt64
+}
+
+type VaultMaskVersion struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+}
+
+type VaultVersionsForCrypto struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+	MaskOnly             int64
 }
 
 type Video struct {

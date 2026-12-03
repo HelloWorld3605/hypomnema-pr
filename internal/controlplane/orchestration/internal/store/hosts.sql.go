@@ -763,6 +763,19 @@ func (q *Queries) SSHURLOfRepo(ctx context.Context, arg SSHURLOfRepoParams) (sql
 	return ssh_url, err
 }
 
+const secretReadVersionExists = `-- name: SecretReadVersionExists :one
+SELECT CAST(EXISTS (SELECT 1 FROM secret_versions WHERE id = ?1) AS BOOLEAN)
+`
+
+// A read can race deletion or refresh. Do not release a value unless its version is still in the vault when
+// its audit row commits. A later removal can then retain the sealed version using that same row.
+func (q *Queries) SecretReadVersionExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, secretReadVersionExists, id)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const setConnectionAccess = `-- name: SetConnectionAccess :execrows
 UPDATE connections SET access = ?1 WHERE integration = ?2 AND label = ?3
 `

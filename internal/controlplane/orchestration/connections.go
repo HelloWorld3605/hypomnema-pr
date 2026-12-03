@@ -611,6 +611,17 @@ func (s *Service) RecordSecretRead(ctx context.Context, secret string, by Secret
 	}
 
 	return s.write(ctx, func(q *store.Queries, now int64) error {
+		if by.Tool && by.VersionID != "" {
+			exists, err := q.SecretReadVersionExists(ctx, by.VersionID)
+			if err != nil {
+				return fmt.Errorf("checking the version read: %w", err)
+			}
+
+			if !exists {
+				return fmt.Errorf("%w: the secret version was removed before the read was recorded", ErrNotFound)
+			}
+		}
+
 		return q.InsertSecretRead(ctx, store.InsertSecretReadParams{
 			Secret: secret, TokenID: by.TokenID, Actor: by.Actor, Tool: tool, Bot: by.Bot, ChatID: by.ChatID,
 			DispatchID: by.DispatchID, VersionID: by.VersionID, Now: now,

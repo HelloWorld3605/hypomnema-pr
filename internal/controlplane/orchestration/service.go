@@ -66,6 +66,8 @@ type Service struct {
 	// mask hides the vault's values agents read in the chat messages and events kept here (issue #1785); nil hides
 	// none.
 	mask *secretmask.Masker
+	// destroyUnusedMaskVersions removes vault envelopes after the output records that kept them are gone.
+	destroyUnusedMaskVersions func(context.Context, *sql.Tx, int64) error
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -97,6 +99,11 @@ func WithGatewayKeys(k GatewayKeys) ServiceOption {
 // secrets in its log.
 func WithSecretMask(m *secretmask.Masker) ServiceOption {
 	return func(s *Service) { s.mask = m }
+}
+
+// WithVaultMaskVersionCleanup runs the vault's destruction step in the output retention transaction.
+func WithVaultMaskVersionCleanup(destroy func(context.Context, *sql.Tx, int64) error) ServiceOption {
+	return func(s *Service) { s.destroyUnusedMaskVersions = destroy }
 }
 
 // ShareVault keeps a sealed copy of each share link's token, so the owner can read a link again while only its

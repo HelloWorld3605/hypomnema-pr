@@ -64,12 +64,20 @@ per secret.
   private job file. The control plane redacts the wake saved to chat.
 - A short value is masked everywhere it appears, as the runner masks it: a one-letter value makes chats and logs hard
   to read, which GitHub's documentation warns of (`actions/toolkit docs/commands.md:66`).
-- A value read before its secret was deleted, or a token set's version a refresh pruned, is no longer masked after a
-  restart: the record keeps the version's id, never the value, and the vault no longer has the version. Keeping it
-  needs a retention decision of the owner's.
+- **Retention (owner, 2026-12-03).** Deleting a secret or pruning spent versions in a token refresh retires
+  any version referenced by a surviving output context. Vault KV v2 separates soft deletion from destruction
+  (`path_data.go:227-244,776-802`, `path_destroy.go:77-105`). Hypomnema keeps the same encrypted envelope
+  for startup masking and rewrap. It destroys the retired envelope when no referring chat or Dispatch still
+  holds output or can produce output within the transcript retention window. Durable Dispatch results,
+  questions, effects and activity can outlive raw items. The lifetime rule follows the owner's decision in
+  place of Vault's default maximum of 10 versions (`backend.go:39`). The audit stores the version ID.
+  GitHub Actions' runner supplies the output masking rules.
 
 ## Sources
 
+- [Vault KV v2](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2), and
+  [vault-plugin-secrets-kv at 17e189d6](https://github.com/hashicorp/vault-plugin-secrets-kv/tree/17e189d6f8169d2422ee6af067858d9aff4889ce)
+  for soft delete, versioning and destruction.
 - GitHub Actions: `actions/runner` `src/Sdk/DTLogging/Logging/SecretMasker.cs:78-300` (values, positions merged,
   `***`), `src/Runner.Worker/Worker.cs:150-205` (secrets and each of their lines added before the job),
   `src/Runner.Worker/ActionCommandManager.cs:420-450` (`add-mask`, multi-line), `src/Runner.Common/HostContext.cs:103-113`

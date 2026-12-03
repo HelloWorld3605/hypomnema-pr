@@ -125,6 +125,11 @@ SELECT * FROM connections ORDER BY integration, created_at, label;
 -- name: ListConnectionsOf :many
 SELECT * FROM connections WHERE integration = @integration ORDER BY created_at, label;
 
+-- name: SecretReadVersionExists :one
+-- A read can race deletion or refresh. Do not release a value unless its version is still in the vault when
+-- its audit row commits. A later removal can then retain the sealed version using that same row.
+SELECT CAST(EXISTS (SELECT 1 FROM secret_versions WHERE id = @id) AS BOOLEAN);
+
 -- name: InsertSecretRead :exec
 -- A worker's read names its Dispatch's Run, read from the Dispatch in the same write.
 INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, created_at)

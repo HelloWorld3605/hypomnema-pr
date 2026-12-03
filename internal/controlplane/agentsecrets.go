@@ -71,7 +71,7 @@ func (a agentSecrets) Read(ctx context.Context, name string, by orchestration.Se
 // openRead opens the version a read names, or the secret as it is now for a read recorded without one.
 func openRead(ctx context.Context, secrets *vault.Service, r orchestration.ReadVersion) (vault.Opened, error) {
 	if r.VersionID != "" {
-		return secrets.OpenVersion(ctx, r.VersionID)
+		return secrets.OpenVersionForMask(ctx, r.VersionID)
 	}
 
 	return secrets.Open(ctx, r.Secret)
@@ -80,9 +80,8 @@ func openRead(ctx context.Context, secrets *vault.Service, r orchestration.ReadV
 // maskReadSecrets registers again, as the control plane starts, the values of every secret an agent read through
 // its tool, at the version it read: the masker is memory only, as the runner's and OpenClaw's are
 // (src/logging/secret-redaction-registry.ts), and a worker that read a value before a restart still reports after
-// it. A rotated secret's earlier versions stay in the vault, so a value read before a rotation is masked. A version
-// that cannot be opened now (its secret deleted, a token set's version pruned by a refresh, its root key gone) is
-// skipped and named in the log: no value is kept anywhere else to mask it with.
+// it. The vault keeps retired envelopes while their output contexts survive. A destroyed or unavailable version
+// supplies no value to register.
 func maskReadSecrets(ctx context.Context, svc *orchestration.Service, secrets *vault.Service,
 	mask *secretmask.Masker, logger *slog.Logger,
 ) {

@@ -342,7 +342,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
-		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask))
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask),
+		orchestration.WithVaultMaskVersionCleanup(vault.DestroyUnusedMaskVersionsTx))
 	publishBuiltinSkills(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.

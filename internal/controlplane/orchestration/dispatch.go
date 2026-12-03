@@ -1149,7 +1149,7 @@ func requestStop(ctx context.Context, q *store.Queries, now int64, d store.Dispa
 func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 	out := Reaped{Expired: []string{}, Unknown: []string{}, StopUnknown: []string{}, Escalations: []Escalation{}}
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	err := s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		if err := s.reapQueued(ctx, q, now, &out); err != nil {
 			return err
 		}
@@ -1168,7 +1168,7 @@ func (s *Service) Reap(ctx context.Context) (Reaped, error) {
 			}
 		}
 
-		return reapHousekeeping(ctx, q, now)
+		return s.reapHousekeeping(ctx, tx, q, now)
 	})
 	if err != nil {
 		return Reaped{}, fmt.Errorf("reaping: %w", err)
@@ -1311,7 +1311,7 @@ func reapEscalations(ctx context.Context, q *store.Queries, now int64, out *Reap
 	return nil
 }
 
-func reapHousekeeping(ctx context.Context, q *store.Queries, now int64) error {
+func (s *Service) reapHousekeeping(ctx context.Context, tx *sql.Tx, q *store.Queries, now int64) error {
 	if _, err := q.DeleteExpiredCooldowns(ctx, now); err != nil {
 		return fmt.Errorf("dropping ended cooldowns: %w", err)
 	}
@@ -1324,9 +1324,13 @@ func reapHousekeeping(ctx context.Context, q *store.Queries, now int64) error {
 		return fmt.Errorf("trimming receipts: %w", err)
 	}
 
-	settledBefore := sql.NullInt64{Int64: now - ItemRetention.Milliseconds(), Valid: true}
-	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, settledBefore); err != nil {
+	settledBefore := now - ItemRetention.Milliseconds()
+	if _, err := q.DeleteDispatchItemsSettledBefore(ctx, sql.NullInt64{Int64: settledBefore, Valid: true}); err != nil {
 		return fmt.Errorf("dropping old transcript items: %w", err)
+	}
+
+	if s.destroyUnusedMaskVersions != nil {
+		return s.destroyUnusedMaskVersions(ctx, tx, settledBefore)
 	}
 
 	return nil

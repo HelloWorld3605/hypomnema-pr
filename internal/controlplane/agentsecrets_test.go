@@ -142,6 +142,8 @@ func TestRetiredVaultVersionsMaskUntilTheLastChatIsGone(t *testing.T) {
 		}
 
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			a := newVaultAPI(t)
 			ctx := t.Context()
 			v := a.tokens.vault

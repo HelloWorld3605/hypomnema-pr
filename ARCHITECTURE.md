@@ -4364,11 +4364,14 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   `context` and `tool_call` hooks can use the original from process memory. The originals are dropped when the
   turn settles. If redaction fails, Pi saves a notice in place of the content. Compaction reads the redacted
   messages. Worker-side session files are on their nodes.
-- The masker is memory only. Each read through the tool records the vault's version read (`secret_reads.version_id`,
-  never the value), and at start the masker opens each of those versions again: a rotated generic secret keeps its
-  earlier versions, so a value read before a rotation is still masked after a restart. A version that cannot be
-  opened (a deleted secret, a token set's version a refresh pruned) is named in the log and is not masked after a
-  restart; keeping such versions longer needs a retention decision of the owner's (issue #1785).
+- The masker is memory only. Each tool read records the vault's version ID and verifies it still exists before
+  returning the value. On startup the masker opens that exact version. Deleting a secret or pruning a spent
+  token set preserves a read version's sealed envelope when it has a chat or Dispatch context
+  (`vault_mask_versions`, after Vault KV v2's soft delete and destroy). Only startup masking and vault key
+  rewrapping use these retired envelopes. The scheduler destroys them when no referencing chat, Dispatch
+  output, or Dispatch still able to report within the transcript retention window remains. A result, question,
+  effect or activity line can outlive the transcript and keep the envelope longer. The audit keeps the version
+  ID. Normal reads and provider refreshes still use the live vault.
 - `hypomnema secrets show <name>` on the control plane host prints a value and records the read.
 - A provider names a secret as `vault:<name>` in its `api_key_ref`; the model gateway opens that secret for each request it sends there. Deleting a
   secret is refused while a provider or an account names it.

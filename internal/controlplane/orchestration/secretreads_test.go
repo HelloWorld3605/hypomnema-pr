@@ -3,11 +3,13 @@ package orchestration
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/artifactpack"
 )
 
@@ -223,4 +225,99 @@ func TestAnArtifactKeepsAReadValueMaskedOrIsRefused(t *testing.T) {
 	list, err := w.s.ListChatMessages(ctx, chat.ID, 0, 0)
 	require.NoError(t, err)
 	require.Len(t, list, 1, "neither rejected artifact was published")
+}
+
+// A result outlives the raw transcript. A stopped Dispatch with only raw items releases the sealed version
+// after those items expire. Rewrapping must cover the retired versions in both cases.
+func TestReadVersionRetentionFollowsDispatchOutput(t *testing.T) {
+	t.Parallel()
+
+	for _, keepResult := range []bool{false, true} {
+		name := "raw transcript only"
+		if keepResult {
+			name = "durable result"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			w := newWorld(t)
+			w.s.destroyUnusedMaskVersions = vault.DestroyUnusedMaskVersionsTx
+			key, err := vault.GenerateKey("first")
+			require.NoError(t, err)
+			keys, err := vault.ParseKeyring(key, "first")
+			require.NoError(t, err)
+			v := testVaultWith(w.db, keys)
+			const name = "dispatch-retention"
+
+			_, err = v.Create(ctx, vault.NewSecret{Name: name, Kind: vault.KindGeneric,
+				Payload: vault.Payload{vault.KeyValue: fakeVaultValue}})
+			require.NoError(t, err)
+			opened, err := v.Open(ctx, name)
+			require.NoError(t, err)
+
+			task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "report a result"})[0]
+			d, call := w.start(task.ID)
+			require.NoError(t, w.s.RecordSecretRead(ctx, name, SecretReadBy{
+				Actor: SecretReadByDispatch, Tool: true, DispatchID: d.ID, VersionID: opened.VersionID,
+			}))
+
+			require.NoError(t, v.Delete(ctx, name))
+			_, err = v.OpenVersion(ctx, opened.VersionID)
+			require.ErrorIs(t, err, vault.ErrNotFound, "the live version API never returns a retired version")
+			require.ErrorIs(t, w.s.RecordSecretRead(ctx, name, SecretReadBy{
+				Actor: SecretReadByDispatch, Tool: true, DispatchID: d.ID, VersionID: opened.VersionID,
+			}), ErrNotFound, "a read racing deletion may not commit after its version leaves the live vault")
+
+			next, err := vault.GenerateKey("next")
+			require.NoError(t, err)
+			keys, err = vault.ParseKeyring(key+","+next, "next")
+			require.NoError(t, err)
+			rewrapped, err := testVaultWith(w.db, keys).Rewrap(ctx)
+			require.NoError(t, err)
+			require.Equal(t, 1, rewrapped)
+			keys, err = vault.ParseKeyring(next, "next")
+			require.NoError(t, err)
+			restarted := testVaultWith(w.db, keys)
+
+			w.s.mask = secretmask.New()
+			retired, err := restarted.OpenVersionForMask(ctx, opened.VersionID)
+			require.NoError(t, err, "the retired version opens with only the new root key")
+			w.s.mask.Add(retired.Payload[vault.KeyValue])
+
+			if keepResult {
+				require.NoError(t, w.finish(call, success(fakeVaultValue)))
+			} else {
+				require.NoError(t, w.s.CancelTask(ctx, task.ID))
+				require.NoError(t, w.s.ReportStopped(ctx, w.again(call)))
+			}
+			require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
+
+			_, err = w.s.AddItems(ctx, w.node.ID, d.ID, []Item{{Seq: 1, Kind: ItemNotice, Text: fakeVaultValue}})
+			require.NoError(t, err)
+			before, err := w.s.ListItems(ctx, d.ID, 0, 0, 0)
+			require.NoError(t, err)
+			require.Len(t, before.Items, 1)
+			assert.Equal(t, "***", before.Items[0].Text)
+
+			w.reap()
+			_, err = restarted.OpenVersionForMask(ctx, opened.VersionID)
+			require.NoError(t, err, "the transcript is still present")
+
+			w.advance(ItemRetention + time.Second)
+			w.reap()
+			after, err := w.s.ListItems(ctx, d.ID, 0, 0, 0)
+			require.NoError(t, err)
+			assert.Empty(t, after.Items)
+
+			_, err = restarted.OpenVersionForMask(ctx, opened.VersionID)
+			if keepResult {
+				require.NoError(t, err)
+				assert.Equal(t, "***", w.dispatchOf(d.ID).Result.Summary)
+			} else {
+				require.ErrorIs(t, err, vault.ErrNotFound, "the last retained output was pruned")
+			}
+		})
+	}
 }
