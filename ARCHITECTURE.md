@@ -3448,8 +3448,8 @@ flowchart LR
       [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}` with `address`, `headers`,
       `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp list`, `integrations mcp rm <name>`. The
       headers file is one `Name: value` a line, as curl's `-H @file`; the headers are kept as one JSON object in
-      the vault secret `conn-mcp-<name>` and only their names are ever answered. Without `--headers-file` a name
-      added again keeps its headers. A new server starts off for chats.
+      the vault secret `conn-mcp-<name>` and only their names are ever answered. A name added again keeps the headers
+      and timeouts not given (a timeout of 0 is the default). A new server starts off for chats.
     - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
       `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
       `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server

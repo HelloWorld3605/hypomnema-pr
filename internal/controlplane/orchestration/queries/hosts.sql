@@ -37,13 +37,12 @@ DELETE FROM repos WHERE name = @name;
 -- @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
 -- choice while connecting again is set beside, with SetConnectionChats.
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    chats, connect_timeout_ms, call_timeout_ms, created_at, updated_at)
-VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @chats,
-    @connect_timeout_ms, @call_timeout_ms, @now, @now)
+    chats, created_at, updated_at)
+VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @chats, @now,
+    @now)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
-    connect_timeout_ms = excluded.connect_timeout_ms, call_timeout_ms = excluded.call_timeout_ms,
     sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
     updated_at = excluded.updated_at;
 
@@ -71,6 +70,11 @@ UPDATE connections SET proxy = @proxy, updated_at = @now WHERE integration = @in
 
 -- name: SetConnectionDialAddress :execrows
 UPDATE connections SET dial_address = @dial_address, updated_at = @now
+WHERE integration = @integration AND label = @label;
+
+-- name: SetConnectionTimeouts :execrows
+-- The timeouts of a remote MCP server (issue #1772); NULL is the client's default.
+UPDATE connections SET connect_timeout_ms = @connect_timeout_ms, call_timeout_ms = @call_timeout_ms, updated_at = @now
 WHERE integration = @integration AND label = @label;
 
 -- name: SetConnectionChats :execrows

@@ -210,6 +210,13 @@ func TestCancelledAskEnds(t *testing.T) {
 	c.send(map[string]any{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": map[string]any{
 		"name": "ask", "arguments": map[string]any{"question": "anything?"},
 	}})
+	// The interrupt comes while the question waits: the SDK answers a cancellation that comes before the call
+	// started by itself, and then nothing was asked (issue #1772).
+	require.Eventually(t, func() bool {
+		qs, err := bridge.Questions(c.dir)
+
+		return err == nil && len(qs) == 1
+	}, 5*time.Second, 5*time.Millisecond)
 	//nolint:misspell // the MCP method is spelled this way
 	c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": map[string]any{"requestId": 9}})
 

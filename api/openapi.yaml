@@ -9301,12 +9301,12 @@ components:
           type: integer
           minimum: 0
           maximum: 300
-          description: For an MCP server, how long a connect with its tool listing may take; 0 or absent is 10.
+          description: For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has.
         call_timeout_seconds:
           type: integer
           minimum: 0
           maximum: 300
-          description: For an MCP server, how long one tool call may take; 0 or absent is 60.
+          description: For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
         chats:
           type: boolean
           description: >-

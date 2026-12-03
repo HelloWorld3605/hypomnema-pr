@@ -35,9 +35,10 @@ type MCPServer struct {
 	URL string
 	// Headers are sent with every request; nil keeps a label's own, and an empty map clears them.
 	Headers map[string]string
-	// ConnectTimeout and CallTimeout are the server's own; zero is the client's default (10 s, 60 s).
-	ConnectTimeout time.Duration
-	CallTimeout    time.Duration
+	// ConnectTimeout and CallTimeout are the server's own; nil keeps a label's own, and zero is the client's default
+	// (10 s, 60 s).
+	ConnectTimeout *time.Duration
+	CallTimeout    *time.Duration
 	// Chats is the owner's choice of "Use in chats" (issue #1412); nil keeps a label's own, and a new one starts
 	// off, as every Connection that is not the owner's own account.
 	Chats *bool
@@ -95,8 +96,12 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 		return Connection{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
-	for _, t := range []time.Duration{m.ConnectTimeout, m.CallTimeout} {
-		if err := mcpclient.CheckTimeout(t); err != nil {
+	for _, t := range []*time.Duration{m.ConnectTimeout, m.CallTimeout} {
+		if t == nil {
+			continue
+		}
+
+		if err := mcpclient.CheckTimeout(*t); err != nil {
 			return Connection{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 	}
@@ -114,10 +119,15 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: u.Host, Secret: secret, Address: u.String(),
-		ConnectTimeout: m.ConnectTimeout, CallTimeout: m.CallTimeout,
 	}, m.Chats)
 	if err != nil {
 		return Connection{}, err
+	}
+
+	if m.ConnectTimeout != nil || m.CallTimeout != nil {
+		if saved, err = s.store.SetConnectionTimeouts(ctx, d.ID, label, m.ConnectTimeout, m.CallTimeout); err != nil {
+			return Connection{}, err
+		}
 	}
 
 	s.checkMCP(ctx, d, saved)

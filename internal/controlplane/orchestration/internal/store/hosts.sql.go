@@ -840,6 +840,34 @@ func (q *Queries) SetConnectionSignInFailed(ctx context.Context, arg SetConnecti
 	return result.RowsAffected()
 }
 
+const setConnectionTimeouts = `-- name: SetConnectionTimeouts :execrows
+UPDATE connections SET connect_timeout_ms = ?1, call_timeout_ms = ?2, updated_at = ?3
+WHERE integration = ?4 AND label = ?5
+`
+
+type SetConnectionTimeoutsParams struct {
+	ConnectTimeoutMs sql.NullInt64
+	CallTimeoutMs    sql.NullInt64
+	Now              int64
+	Integration      string
+	Label            string
+}
+
+// The timeouts of a remote MCP server (issue #1772); NULL is the client's default.
+func (q *Queries) SetConnectionTimeouts(ctx context.Context, arg SetConnectionTimeoutsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setConnectionTimeouts,
+		arg.ConnectTimeoutMs,
+		arg.CallTimeoutMs,
+		arg.Now,
+		arg.Integration,
+		arg.Label,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const touchAgentSession = `-- name: TouchAgentSession :exec
 UPDATE agent_sessions SET last_used_at = CAST(?1 AS INTEGER)
 WHERE id = ?2 AND (last_used_at IS NULL OR last_used_at <= CAST(?3 AS INTEGER))
@@ -859,31 +887,28 @@ func (q *Queries) TouchAgentSession(ctx context.Context, arg TouchAgentSessionPa
 
 const upsertConnection = `-- name: UpsertConnection :exec
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    chats, connect_timeout_ms, call_timeout_ms, created_at, updated_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-    ?11, ?12, ?13, ?13)
+    chats, created_at, updated_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+    ?11)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
-    connect_timeout_ms = excluded.connect_timeout_ms, call_timeout_ms = excluded.call_timeout_ms,
     sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
     updated_at = excluded.updated_at
 `
 
 type UpsertConnectionParams struct {
-	Integration      string
-	Label            string
-	Account          sql.NullString
-	Secret           string
-	Services         sql.NullString
-	Address          sql.NullString
-	Version          sql.NullString
-	AppID            sql.NullString
-	AppLabel         sql.NullString
-	Chats            int64
-	ConnectTimeoutMs sql.NullInt64
-	CallTimeoutMs    sql.NullInt64
-	Now              int64
+	Integration string
+	Label       string
+	Account     sql.NullString
+	Secret      string
+	Services    sql.NullString
+	Address     sql.NullString
+	Version     sql.NullString
+	AppID       sql.NullString
+	AppLabel    sql.NullString
+	Chats       int64
+	Now         int64
 }
 
 // @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
@@ -900,8 +925,6 @@ func (q *Queries) UpsertConnection(ctx context.Context, arg UpsertConnectionPara
 		arg.AppID,
 		arg.AppLabel,
 		arg.Chats,
-		arg.ConnectTimeoutMs,
-		arg.CallTimeoutMs,
 		arg.Now,
 	)
 	return err

@@ -144,12 +144,19 @@ func TestTheOwnerAddsAnMCPServerWhoseHeadersStayInTheVault(t *testing.T) {
 	}
 
 	changed, err := w.svc.ConnectMCP(ctx, integration.MCPID, "context7", integration.MCPServer{
-		URL: m.URL + "/mcp", ConnectTimeout: 5 * time.Second, CallTimeout: 2 * time.Minute,
+		URL: m.URL + "/mcp", ConnectTimeout: ptr(5 * time.Second), CallTimeout: ptr(2 * time.Minute),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, mcpclient.StateConnected, changed.MCP.State, "no headers given keeps the key")
 	assert.Equal(t, 5*time.Second, changed.MCP.ConnectTimeout)
 	assert.Equal(t, 2*time.Minute, changed.MCP.CallTimeout)
+
+	again, err := w.svc.ConnectMCP(ctx, integration.MCPID, "context7", integration.MCPServer{
+		URL: m.URL + "/mcp", CallTimeout: ptr(time.Duration(0)),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Second, again.MCP.ConnectTimeout, "a timeout not given is kept")
+	assert.Equal(t, time.Minute, again.MCP.CallTimeout, "zero is the default")
 
 	all, err := w.svc.List(ctx)
 	require.NoError(t, err)
@@ -243,8 +250,8 @@ func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 		"header name":      {URL: m.URL, Headers: map[string]string{"X Key": "v"}},
 		"header value":     {URL: m.URL, Headers: map[string]string{"X-Key": "line\r\nInjected: secret-value"}},
 		"client's header":  {URL: m.URL, Headers: map[string]string{"mcp-session-id": "s"}},
-		"connect too long": {URL: m.URL, ConnectTimeout: 6 * time.Minute},
-		"call too short":   {URL: m.URL, CallTimeout: time.Millisecond},
+		"connect too long": {URL: m.URL, ConnectTimeout: ptr(6 * time.Minute)},
+		"call too short":   {URL: m.URL, CallTimeout: ptr(time.Millisecond)},
 	} {
 		_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", server)
 		require.ErrorIs(t, err, integration.ErrInvalid, name)
@@ -258,3 +265,5 @@ func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, secrets)
 }
+
+func ptr[T any](v T) *T { return &v }

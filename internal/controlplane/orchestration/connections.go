@@ -74,7 +74,7 @@ type Connection struct {
 	GitEmail           string
 	GitSecretVersionID string
 	// ConnectTimeout and CallTimeout bound a connect and a tool call of a remote MCP server (issue #1772, decision
-	// 8); zero is the client's default. Zero for every other Connection.
+	// 8), set with SetConnectionTimeouts; zero is the client's default. Zero for every other Connection.
 	ConnectTimeout time.Duration
 	CallTimeout    time.Duration
 	CreatedAt      time.Time
@@ -196,7 +196,6 @@ func (s *Service) SaveServiceConnection(ctx context.Context, c Connection, chats
 			Integration: c.Integration, Label: c.Label, Account: nullString(c.Account), Secret: c.Secret,
 			Services: nullString(strings.Join(c.Services, ",")), Address: nullString(c.Address),
 			Version: nullString(c.Version), AppID: nullString(c.AppID), AppLabel: nullString(c.AppLabel),
-			ConnectTimeoutMs: nullDuration(c.ConnectTimeout), CallTimeoutMs: nullDuration(c.CallTimeout),
 			Chats: boolInt(chatsAtStart(c, chats)), Now: now,
 		})
 		if err != nil {
@@ -237,6 +236,42 @@ func chooseChats(ctx context.Context, q *store.Queries, integration, label strin
 	})
 
 	return err
+}
+
+// SetConnectionTimeouts sets the timeouts of a remote MCP server's Connection (issue #1772): nil keeps the one it
+// has, and zero is the client's default.
+func (s *Service) SetConnectionTimeouts(ctx context.Context, integration, label string, connect, call *time.Duration,
+) (Connection, error) {
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetConnection(ctx, store.GetConnectionParams{Integration: integration, Label: label})
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: connection %s:%s", ErrNotFound, integration, label)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		connectMs, callMs := row.ConnectTimeoutMs, row.CallTimeoutMs
+		if connect != nil {
+			connectMs = nullDuration(*connect)
+		}
+
+		if call != nil {
+			callMs = nullDuration(*call)
+		}
+
+		_, err = q.SetConnectionTimeouts(ctx, store.SetConnectionTimeoutsParams{
+			ConnectTimeoutMs: connectMs, CallTimeoutMs: callMs, Now: now, Integration: integration, Label: label,
+		})
+
+		return err
+	})
+	if err != nil {
+		return Connection{}, fmt.Errorf("setting the timeouts of %s:%s: %w", integration, label, err)
+	}
+
+	return s.ConnectionOf(ctx, integration, label)
 }
 
 // SetConnectionSignInFailed records whether the service refused a

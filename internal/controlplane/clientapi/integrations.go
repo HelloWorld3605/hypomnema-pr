@@ -302,8 +302,8 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 	switch {
 	case req.Integration == integration.MCPID:
 		server := integration.MCPServer{
-			URL: val(b.Address), ConnectTimeout: time.Duration(val(b.ConnectTimeoutSeconds)) * time.Second,
-			CallTimeout: time.Duration(val(b.CallTimeoutSeconds)) * time.Second, Chats: b.Chats,
+			URL: val(b.Address), ConnectTimeout: seconds(b.ConnectTimeoutSeconds),
+			CallTimeout: seconds(b.CallTimeoutSeconds), Chats: b.Chats,
 		}
 		if b.Headers != nil {
 			server.Headers = *b.Headers
@@ -331,6 +331,17 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 	}
 
 	return openapi.PutIntegrationConnection200JSONResponse(toIntegrationConnection(conn)), nil
+}
+
+// seconds is a number of seconds given as a duration; nil when none was given.
+func seconds(n *int) *time.Duration {
+	if n == nil {
+		return nil
+	}
+
+	d := time.Duration(*n) * time.Second
+
+	return &d
 }
 
 // PatchIntegrationConnection says whether the coordinator may use a

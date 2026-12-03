@@ -73,6 +73,8 @@ type Store interface {
 	SetIntegrationClient(ctx context.Context, integration, clientID, secret string) error
 	IntegrationClientOf(ctx context.Context, integration string) (orchestration.IntegrationClient, error)
 	SetConnectionSignInFailed(ctx context.Context, integration, label string, failed bool) error
+	SetConnectionTimeouts(ctx context.Context, integration, label string, connect, call *time.Duration,
+	) (orchestration.Connection, error)
 }
 
 // Service signs in and refreshes the Connections of the Integrations it was
