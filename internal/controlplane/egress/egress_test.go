@@ -125,6 +125,29 @@ func TestAccountIsBoundAutomaticallySpreadAndSticky(t *testing.T) {
 	assert.Len(t, bound, 3, "three accounts spread over three nodes: %v (%v)", bound, names)
 }
 
+func TestTurningTheSwitchOnBindsExistingAccountsAtOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.addNode("node_a")
+	w.addNode("node_b")
+	one := w.addAccount("one")
+	two := w.addAccount("two")
+
+	w.switchOn("claude-subscription")
+
+	for _, account := range []orchestration.Account{one, two} {
+		binding, err := w.svc.AccountEgress(t.Context(), account.ID)
+		require.NoError(t, err)
+		assert.NotEmpty(t, binding.NodeID, "the owner's one action binds it without a request")
+	}
+
+	history, err := w.svc.AccountEgressHistory(t.Context(), one.ID, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, history)
+	assert.Equal(t, orchestration.EgressBound, history[0].Kind)
+}
+
 func TestOverrideWinsAndSwitchOffSendsEveryAccountDirect(t *testing.T) {
 	t.Parallel()
 

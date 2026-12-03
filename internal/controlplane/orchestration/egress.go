@@ -106,7 +106,7 @@ func (s *Service) EgressEnabled(ctx context.Context, provider string) (bool, err
 // SetEgressEnabled turns a provider's pool on or off. Turning it off sends every account of the provider's runtime
 // direct and writes each account's history.
 func (s *Service) SetEgressEnabled(ctx context.Context, provider, runtime string, enabled bool) error {
-	return s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
+	if err := s.writeTx(ctx, func(tx *sql.Tx, q *store.Queries, now int64) error {
 		if err := q.UpsertEgressProvider(ctx, store.UpsertEgressProviderParams{
 			Provider: provider, Enabled: boolInt(enabled), Now: now,
 		}); err != nil {
@@ -136,7 +136,81 @@ func (s *Service) SetEgressEnabled(ctx context.Context, provider, runtime string
 		}
 
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+
+	if !enabled {
+		return nil
+	}
+
+	return s.BindUnboundEgress(ctx, runtime)
+}
+
+// BindUnboundEgress binds every active account of a runtime that has no node yet, and the provider's pool was just
+// turned on: the owner's one action must not wait for a request (issue #1825). The least loaded in-pool node takes
+// each; with none, nothing is bound and the first request says the pool has no node.
+func (s *Service) BindUnboundEgress(ctx context.Context, runtime string) error {
+	if runtime == "" {
+		return nil
+	}
+
+	nodes, err := s.EgressNodes(ctx)
+	if err != nil {
+		return err
+	}
+
+	inPool := make([]EgressNode, 0, len(nodes))
+	for _, n := range nodes {
+		if n.InPool && n.Active {
+			inPool = append(inPool, n)
+		}
+	}
+
+	if len(inPool) == 0 {
+		return nil
+	}
+
+	accounts, err := s.ListAccounts(ctx)
+	if err != nil {
+		return err
+	}
+
+	counts, err := s.EgressBindings(ctx, runtime)
+	if err != nil {
+		return err
+	}
+
+	bound, err := s.AllAccountEgress(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, a := range accounts {
+		if a.Runtime != runtime || a.Status != AccountActive {
+			continue
+		}
+
+		if _, ok := bound[a.ID]; ok {
+			continue
+		}
+
+		chosen := inPool[0]
+		for _, n := range inPool[1:] {
+			if counts[n.ID] < counts[chosen.ID] ||
+				counts[n.ID] == counts[chosen.ID] && (n.Name < chosen.Name || n.Name == chosen.Name && n.ID < chosen.ID) {
+				chosen = n
+			}
+		}
+
+		if err := s.BindAccountEgress(ctx, a.ID, chosen.ID, false); err != nil {
+			return err
+		}
+
+		counts[chosen.ID]++
+	}
+
+	return nil
 }
 
 // EgressNodes lists every node that still exists, with whether it is in the pool and how many accounts it holds.
