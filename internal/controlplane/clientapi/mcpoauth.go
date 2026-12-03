@@ -129,7 +129,7 @@ var mcpPage = template.Must(template.New("mcp-oauth").Parse(`<!doctype html>
 <h1>MCP sign-in</h1>
 {{if .Problem}}<p class="problem">{{.Problem}}</p>
 {{else}}<p>Signed in{{with .Issuer}} at {{.}}{{end}}: <code>mcp:{{.Label}}</code> is
-{{if eq .State "connected"}}connected{{else}}{{.State}}{{end}}. Every server of this authorization server uses this
+{{if eq .State "connected"}}connected{{else}}{{.State}}{{end}}. Every Bot and worker given this server uses this
 sign-in. You can close this page.</p>{{end}}
 </body></html>
 `))

@@ -39,9 +39,14 @@ import (
 // by the caller (the integration package, in the vault), and given back to a session through Tokens: a refresh is the
 // caller's, one at a time.
 
-// ErrRefreshRefused says the authorization server refused a refresh token for good (invalid_grant, or GitHub's
-// bad_refresh_token, as Coder takes them: coderd/x/chatd/mcpclient/mcpclient.go, IsPermanentRefreshError).
+// ErrRefreshRefused says the authorization server refused a refresh token for good (invalid_grant, invalid_client,
+// or GitHub's bad_refresh_token, as Coder takes them: coderd/x/chatd/mcpclient/mcpclient.go,
+// IsPermanentRefreshError).
 var ErrRefreshRefused = errors.New("the authorization server refused the refresh token")
+
+// ErrServerUnavailable says a server answered that it is down (a 5xx to a discovery request), which is not a sign-in
+// requirement: the owner tries again later, rather than registering a client or signing in.
+var ErrServerUnavailable = errors.New("the server is unavailable")
 
 // errNoSignIn: a server answered a request without a credential, so it asks for no sign-in.
 var errNoSignIn = errors.New("the server does not ask for a sign-in")
@@ -210,11 +215,15 @@ func (c *Client) probe(ctx context.Context, srv Server) (http.Header, error) {
 
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswerBytes))
 
-	if resp.StatusCode != http.StatusUnauthorized {
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return resp.Header.Clone(), nil
+	case resp.StatusCode >= http.StatusInternalServerError:
+		// A server that is down says nothing of how it is signed in to: it is not a sign-in requirement.
+		return nil, fmt.Errorf("%w: it answered %d to a discovery request", ErrServerUnavailable, resp.StatusCode)
+	default:
 		return nil, fmt.Errorf("%w: it answered %d to a request without one", errNoSignIn, resp.StatusCode)
 	}
-
-	return resp.Header.Clone(), nil
 }
 
 // resourceMetadata is the server's protected resource metadata, at the address its challenge names, else at the
@@ -286,6 +295,8 @@ type Grant struct {
 	ExpiresIn time.Duration
 	// Scope is what the authorization server says it granted, when it said.
 	Scope string
+	// Resource is the server the authorization server was asked for (RFC 8707): the tokens are for that server only.
+	Resource string
 }
 
 // SignIn runs the authorization code flow with the SDK's handler. open gives the owner the link and waits for the
@@ -296,6 +307,9 @@ type Grant struct {
 func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client SignInClient,
 	open func(ctx context.Context, link string) (Callback, error),
 ) (Grant, error) {
+	if d.Issuer == "" {
+		return Grant{}, fmt.Errorf("%w: discovery named no authorization server", ErrInvalid)
+	}
 	var (
 		mu  sync.Mutex
 		cfg *oauth2.Config
@@ -311,6 +325,18 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 			got, err := open(ctx, args.URL)
 			if err != nil {
 				return nil, err
+			}
+
+			// The issuer is required and is the one discovery found, whatever the authorization server advertises
+			// (RFC 9207 §2.4): the tokens are kept under it, so a browser sent to another server would sign in to
+			// the wrong one. This is checked before the SDK exchanges the code.
+			if got.Iss == "" {
+				return nil, errors.New("the authorization server sent no issuer back; the sign-in is refused")
+			}
+
+			if !sameIssuer(got.Iss, d.Issuer) {
+				return nil, fmt.Errorf("the browser came back from %s, which does not match the authorization "+
+					"server at %s; the sign-in is refused", got.Iss, d.Issuer)
 			}
 
 			mu.Lock()
@@ -374,12 +400,18 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 		return Grant{}, errors.New("the sign-in went to another authorization server than the server named")
 	}
 
-	return grantOf(d.Issuer, cfg, tok), nil
+	return grantOf(d.Issuer, srv.URL, cfg, tok), nil
 }
 
-func grantOf(issuer string, cfg *oauth2.Config, tok *oauth2.Token) Grant {
+// sameIssuer is two issuer identifiers as RFC 8414 §3.3 compares them: a trailing slash is not part of it.
+func sameIssuer(a, b string) bool {
+	return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")
+}
+
+func grantOf(issuer, resource string, cfg *oauth2.Config, tok *oauth2.Token) Grant {
 	g := Grant{
-		Issuer: issuer, TokenURL: cfg.Endpoint.TokenURL, AuthStyle: int(cfg.Endpoint.AuthStyle), ClientID: cfg.ClientID,
+		Issuer: issuer, Resource: resource, TokenURL: cfg.Endpoint.TokenURL, AuthStyle: int(cfg.Endpoint.AuthStyle),
+		ClientID:    cfg.ClientID,
 		AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken,
 		ExpiresIn: time.Duration(max(tok.ExpiresIn, 0)) * time.Second,
 	}
@@ -442,7 +474,10 @@ func (c *Client) Refresh(ctx context.Context, g Grant, clientSecret string) (Gra
 				status = refused.Response.StatusCode
 			}
 
-			if refused.ErrorCode == "invalid_grant" || refused.ErrorCode == "bad_refresh_token" {
+			// invalid_client is a manual client's secret the authorization server no longer takes: a refresh never
+			// mends it, and trying again only spends the refresh token.
+			if refused.ErrorCode == "invalid_grant" || refused.ErrorCode == "invalid_client" ||
+				refused.ErrorCode == "bad_refresh_token" {
 				return Grant{}, fmt.Errorf("%w (%d, %s)", ErrRefreshRefused, status, refused.ErrorCode)
 			}
 
@@ -457,7 +492,7 @@ func (c *Client) Refresh(ctx context.Context, g Grant, clientSecret string) (Gra
 		}
 	}
 
-	return grantOf(g.Issuer, cfg, tok), nil
+	return grantOf(g.Issuer, g.Resource, cfg, tok), nil
 }
 
 // MetadataDocument is Hypomnema's Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document, MCP

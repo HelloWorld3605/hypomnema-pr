@@ -263,7 +263,7 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 	for _, t := range listing.Tools {
 		// The original name becomes a policy action and appears in approvals and logs.
 		// SEP-986 leaves # out of tool names. The service proxy uses it to identify input approvals.
-		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || srv.Hide(t.Name) != t.Name {
+		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || listing.Hide(t.Name) != t.Name {
 			continue
 		}
 
@@ -274,13 +274,13 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 
 		seen[name] = true
 
-		schema, err := srv.HideJSON(t.InputSchema)
+		schema, err := listing.HideJSON(t.InputSchema)
 		if err != nil || t.InputSchema == nil {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
 
 		out = append(out, MCPTool{
-			Name: name, Tool: t.Name, Title: srv.Hide(t.Title), Description: srv.Hide(t.Description),
+			Name: name, Tool: t.Name, Title: listing.Hide(t.Title), Description: listing.Hide(t.Description),
 			InputSchema: schema,
 		})
 	}

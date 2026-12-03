@@ -69,8 +69,11 @@ type mcpSignIn struct {
 	// state is the state of the link, which the callback must bring back; delivered says a callback came.
 	state     string
 	delivered bool
-	link      chan string
-	callback  chan mcpCallback
+	// config is the server as the sign-in started: its address, headers, auth and issuer, hashed. A completion whose
+	// server is not that one anymore is refused before the code is exchanged.
+	config   string
+	link     chan string
+	callback chan mcpCallback
 	// done is closed when the sign-in ended, with conn or err.
 	done chan struct{}
 	conn Connection
@@ -128,12 +131,35 @@ func (s *Service) MCPClientMetadata() (mcpclient.MetadataDocument, error) {
 // the SDK compares issuers (internal/authutil, IssuersEqual).
 func issuerKey(issuer string) string { return strings.TrimSuffix(issuer, "/") }
 
-// mcpTokensName and mcpClientName are the names of an issuer's tokens and of the client they were issued to.
-func mcpTokensName(issuer string) string { return "mcp-oauth-" + issuerHash(issuer) }
-func mcpClientName(issuer string) string { return "mcp-client-" + issuerHash(issuer) }
+// mcpTokensName is the name of a grant's tokens: one authorization server, one client and one authorized server
+// (RFC 8707's resource). A grant is never sent to another server or by another client, even at the same issuer.
+func mcpTokensName(issuer, clientID, resource string) string {
+	sum := sha256.Sum256([]byte(issuerKey(issuer) + "\x00" + clientID + "\x00" + resource))
+
+	return "mcp-oauth-" + hex.EncodeToString(sum[:16])
+}
+
+// mcpClientName is a grant's client: one authorization server and one client id. Its secret is here for a refresh.
+func mcpClientName(issuer, clientID string) string {
+	sum := sha256.Sum256([]byte(issuerKey(issuer) + "\x00" + clientID))
+
+	return "mcp-client-" + hex.EncodeToString(sum[:16])
+}
+
+// mcpClientLast is the client signed in with last at an issuer, which a later sign-in there takes again when it is
+// given none.
+func mcpClientLast(issuer string) string { return "mcp-client-" + issuerHash(issuer) }
 
 func issuerHash(issuer string) string {
 	sum := sha256.Sum256([]byte(issuerKey(issuer)))
+
+	return hex.EncodeToString(sum[:16])
+}
+
+// mcpConfigKey is a server as a sign-in started it, hashed: a completion can tell its configuration changed.
+func mcpConfigKey(sealed sealedMCP) string {
+	raw, _ := json.Marshal(sealed) //nolint:errchkjson // strings and maps of strings always encode
+	sum := sha256.Sum256(raw)
 
 	return hex.EncodeToString(sum[:16])
 }
@@ -148,8 +174,29 @@ type mcpClientRecord struct {
 	AuthStyle int    `json:"auth_style"`
 }
 
-func (s *Service) mcpClientOf(ctx context.Context, issuer string) (mcpClientRecord, bool, error) {
-	opened, err := s.vault.Open(ctx, mcpClientName(issuer))
+// mcpClientOf is the client a grant at issuer was issued to. A grant kept before its client was scoped (or whose
+// scoped record went) falls back to the client last signed in with there, when it is the same client.
+func (s *Service) mcpClientOf(ctx context.Context, issuer, clientID string) (mcpClientRecord, bool, error) {
+	rec, ok, err := s.mcpClientRecord(ctx, mcpClientName(issuer, clientID))
+	if err != nil || ok {
+		return rec, ok, err
+	}
+
+	last, ok, err := s.mcpClientRecord(ctx, mcpClientLast(issuer))
+	if err != nil || !ok || last.ClientID != clientID {
+		return mcpClientRecord{}, false, err
+	}
+
+	return last, true, nil
+}
+
+// mcpClientLastOf is the client last signed in with at an issuer, which a later sign-in there takes again.
+func (s *Service) mcpClientLastOf(ctx context.Context, issuer string) (mcpClientRecord, bool, error) {
+	return s.mcpClientRecord(ctx, mcpClientLast(issuer))
+}
+
+func (s *Service) mcpClientRecord(ctx context.Context, name string) (mcpClientRecord, bool, error) {
+	opened, err := s.vault.Open(ctx, name)
 	if errors.Is(err, vault.ErrNotFound) {
 		return mcpClientRecord{}, false, nil
 	}
@@ -208,6 +255,8 @@ func (s *Service) BeginMCP(ctx context.Context, label string, client MCPClient) 
 			"integrations mcp add %s --auth oauth`", ErrInvalid, label, label)
 	}
 
+	config := mcpConfigKey(sealed)
+
 	srv := mcpclient.Server{
 		URL: sealed.URL, Headers: sealed.Headers, ConnectTimeout: conn.ConnectTimeout, CallTimeout: conn.CallTimeout,
 		Secrets: []string{client.Secret},
@@ -229,7 +278,7 @@ func (s *Service) BeginMCP(ctx context.Context, label string, client MCPClient) 
 
 	id := s.newID("signin")
 	pending := &signIn{def: d, label: label, started: s.clock.Now(), mcp: &mcpSignIn{
-		link: make(chan string, 1), callback: make(chan mcpCallback, 1), done: make(chan struct{}),
+		config: config, link: make(chan string, 1), callback: make(chan mcpCallback, 1), done: make(chan struct{}),
 	}}
 
 	flowCtx, cancelFlow := context.WithTimeout(context.WithoutCancel(ctx), mcpSignInTimeout)
@@ -265,7 +314,7 @@ func (s *Service) mcpSignInClient(ctx context.Context, found mcpclient.Discovery
 		return out, nil
 	}
 
-	kept, ok, err := s.mcpClientOf(ctx, found.Issuer)
+	kept, ok, err := s.mcpClientLastOf(ctx, found.Issuer)
 	if err != nil {
 		return mcpclient.SignInClient{}, err
 	}
@@ -319,7 +368,7 @@ func (s *Service) runMCPSignIn(ctx context.Context, cancel context.CancelFunc, i
 
 	var conn Connection
 	if err == nil {
-		conn, err = s.keepMCPGrant(ctx, d, label, grant, client)
+		conn, err = s.keepMCPGrant(ctx, d, label, grant, client, pending.mcp.config)
 	}
 
 	if err != nil {
@@ -368,6 +417,14 @@ func (s *Service) CompleteMCPCallback(ctx context.Context, query url.Values) (Co
 			"minutes, or the control plane restarted. Start it again", ErrNotFound, int(mcpSignInTimeout.Minutes()))
 	}
 
+	// The sign-in is the one the server was when it started: a server changed meanwhile would take a grant for
+	// another address, client or auth. Refused before the code is exchanged.
+	if err := s.checkMCPSignInConfig(ctx, pending); err != nil {
+		pending.mcp.callback <- mcpCallback{err: err}
+
+		return Connection{}, err
+	}
+
 	back := mcpCallback{got: mcpclient.Callback{Code: query.Get("code"), State: state, Iss: query.Get("iss")}}
 
 	switch {
@@ -382,6 +439,26 @@ func (s *Service) CompleteMCPCallback(ctx context.Context, query url.Values) (Co
 	pending.mcp.callback <- back
 
 	return waitMCPSignIn(ctx, pending)
+}
+
+// checkMCPSignInConfig says whether the server a sign-in waits for is still the one it started with. A completion of
+// another is refused: its code is for an authorization server and a resource the server no longer has.
+func (s *Service) checkMCPSignInConfig(ctx context.Context, pending *signIn) error {
+	if pending.mcp.config == "" {
+		return nil
+	}
+
+	sealed, existed, err := s.openMCP(ctx, connectionSecretName(pending.def.ID, pending.label))
+	if err != nil {
+		return err
+	}
+
+	if existed && sealed.Auth == MCPAuthOAuth && mcpConfigKey(sealed) == pending.mcp.config {
+		return nil
+	}
+
+	return fmt.Errorf("%w: mcp:%s was changed while it waited for the browser; start the sign-in again",
+		ErrSignInFailed, pending.label)
 }
 
 // oauthErrorCode is an OAuth error code as it may be repeated (RFC 6749 §4.1.2.1): its own words, which the
@@ -423,12 +500,12 @@ func (s *Service) completeMCP(ctx context.Context, id string, pending *signIn) (
 	return conn, err
 }
 
-// keepMCPGrant keeps what a sign-in gave: the client under the issuer, then the tokens under the issuer, then the
-// issuer on the server, which is checked again with them.
+// keepMCPGrant keeps what a sign-in gave: the client, then the grant's tokens, then the issuer and client on the
+// server, which is checked again with them.
 func (s *Service) keepMCPGrant(ctx context.Context, d Definition, label string, g mcpclient.Grant,
-	client mcpclient.SignInClient,
+	client mcpclient.SignInClient, config string,
 ) (Connection, error) {
-	if err := s.keepMCPTokens(ctx, d, label, g, client); err != nil {
+	if err := s.keepMCPTokens(ctx, d, label, g, client, config); err != nil {
 		return Connection{}, err
 	}
 
@@ -447,12 +524,31 @@ func (s *Service) keepMCPGrant(ctx context.Context, d Definition, label string, 
 }
 
 func (s *Service) keepMCPTokens(ctx context.Context, d Definition, label string, g mcpclient.Grant,
-	client mcpclient.SignInClient,
+	client mcpclient.SignInClient, config string,
 ) error {
 	s.mcpWriteMu.Lock()
 	defer s.mcpWriteMu.Unlock()
 
+	if g.ClientID == "" || g.Resource == "" {
+		return errors.New("the sign-in gave no client or server its tokens are for; sign in again")
+	}
+
+	conn, err := s.store.ConnectionOf(ctx, d.ID, label)
+	if err != nil {
+		return err
+	}
+
+	sealed, existed, err := s.openMCP(ctx, conn.Secret)
+	if err != nil {
+		return err
+	}
+
+	if !existed || sealed.Auth != MCPAuthOAuth || sealed.URL != g.Resource || mcpConfigKey(sealed) != config {
+		return fmt.Errorf("%w: mcp:%s was changed during the sign-in; start it again", ErrSignInFailed, label)
+	}
+
 	issuer := issuerKey(g.Issuer)
+	name := mcpTokensName(issuer, g.ClientID, g.Resource)
 
 	rec, err := json.Marshal(mcpClientRecord{ //nolint:gosec // The record is the vault's secret, kept sealed.
 		Issuer: issuer, TokenURL: g.TokenURL, ClientID: g.ClientID, Secret: client.Secret, AuthStyle: g.AuthStyle,
@@ -461,11 +557,15 @@ func (s *Service) keepMCPTokens(ctx context.Context, d Definition, label string,
 		return fmt.Errorf("keeping the client: %w", err)
 	}
 
-	if err := s.putSecret(ctx, mcpClientName(issuer), vault.KindGeneric, vault.Refreshed{
-		Payload: vault.Payload{vault.KeyValue: string(rec)},
-	}, map[string]string{"issuer": issuer, "what": "the OAuth client MCP servers of this issuer are signed in with"},
-	); err != nil {
-		return err
+	for _, name := range []string{mcpClientLast(issuer), mcpClientName(issuer, g.ClientID)} {
+		if err := s.putSecret(ctx, name, vault.KindGeneric, vault.Refreshed{
+			Payload: vault.Payload{vault.KeyValue: string(rec)},
+		}, map[string]string{
+			"issuer": issuer, "client_id": g.ClientID,
+			"what": "the OAuth client a grant of this issuer is refreshed with",
+		}); err != nil {
+			return err
+		}
 	}
 
 	// A server that gives no refresh token gives an access token alone: kept as one value, which expires.
@@ -479,32 +579,20 @@ func (s *Service) keepMCPTokens(ctx context.Context, d Definition, label string,
 		}
 	}
 
-	if err := s.putSecret(ctx, mcpTokensName(issuer), kind, vault.Refreshed{
+	if err := s.putSecret(ctx, name, kind, vault.Refreshed{
 		Payload: payload, AccessTokenExpiresAt: s.expiresAt(g),
-	}, map[string]string{"issuer": issuer, "what": "the tokens of the owner's sign-in at this issuer"}); err != nil {
+	}, map[string]string{
+		"issuer": issuer, "client_id": g.ClientID, "resource": g.Resource,
+		"what": "the tokens of the owner's sign-in at this issuer, for this server",
+	}); err != nil {
 		return err
 	}
 
 	s.mcpMu.Lock()
-	delete(s.mcpRefreshed, issuer)
+	delete(s.mcpRefreshed, name)
 	s.mcpMu.Unlock()
 
-	conn, err := s.store.ConnectionOf(ctx, d.ID, label)
-	if err != nil {
-		return err
-	}
-
-	sealed, existed, err := s.openMCP(ctx, conn.Secret)
-	if err != nil {
-		return err
-	}
-
-	if !existed || sealed.Auth != MCPAuthOAuth {
-		return fmt.Errorf("mcp:%s was changed during the sign-in; the tokens are kept for %s, sign in again", label,
-			issuer)
-	}
-
-	sealed.Issuer = issuer
+	sealed.Issuer, sealed.ClientID = issuer, g.ClientID
 
 	return s.sealMCP(ctx, d, label, conn.Secret, sealed, true)
 }
@@ -548,12 +636,17 @@ func (s *Service) putSecret(ctx context.Context, name string, kind vault.Kind, v
 	return nil
 }
 
-// issuerTokens are the tokens of the owner's sign-in at one issuer, as a session of any server of that issuer sends
-// them (mcpclient.Tokens).
+// issuerTokens are the tokens of one grant—an authorization server, the client they were issued to and the server
+// they are for—as a session of that server sends them (mcpclient.Tokens).
 type issuerTokens struct {
-	s      *Service
-	issuer string
+	s        *Service
+	issuer   string
+	clientID string
+	resource string
 }
+
+// name is the grant's tokens in the vault.
+func (t issuerTokens) name() string { return mcpTokensName(t.issuer, t.clientID, t.resource) }
 
 // signInEnded is the error of an issuer whose tokens cannot be used.
 func (t issuerTokens) signInEnded(why string) error {
@@ -561,7 +654,7 @@ func (t issuerTokens) signInEnded(why string) error {
 }
 
 func (t issuerTokens) open(ctx context.Context) (vault.Opened, error) {
-	opened, err := t.s.vault.Open(ctx, mcpTokensName(t.issuer))
+	opened, err := t.s.vault.Open(ctx, t.name())
 	if errors.Is(err, vault.ErrNotFound) {
 		return vault.Opened{}, fmt.Errorf("%w: nobody signed in at %s", mcpclient.ErrSignInRequired, t.issuer)
 	}
@@ -610,7 +703,7 @@ func (t issuerTokens) Token(ctx context.Context) (string, error) {
 // Refused hears that a server refused sent with a 401: it refreshes the tokens, unless they moved on since, or the
 // token was itself what a refresh after a 401 gave, which then ends the sign-in.
 func (t issuerTokens) Refused(ctx context.Context, sent string) error {
-	name := mcpTokensName(t.issuer)
+	name := t.name()
 
 	opened, err := t.open(ctx)
 	if err != nil {
@@ -622,7 +715,7 @@ func (t issuerTokens) Refused(ctx context.Context, sent string) error {
 	}
 
 	t.s.mcpMu.Lock()
-	refreshedAt, refreshed := t.s.mcpRefreshed[t.issuer]
+	refreshedAt, refreshed := t.s.mcpRefreshed[name]
 	t.s.mcpMu.Unlock()
 
 	if opened.Payload[vault.KeyRefreshToken] == "" || (refreshed && refreshedAt == opened.Version) {
@@ -639,7 +732,7 @@ func (t issuerTokens) Refused(ctx context.Context, sent string) error {
 
 	if again, err := t.s.vault.Open(ctx, name); err == nil {
 		t.s.mcpMu.Lock()
-		t.s.mcpRefreshed[t.issuer] = again.Version
+		t.s.mcpRefreshed[name] = again.Version
 		t.s.mcpMu.Unlock()
 	}
 
@@ -649,10 +742,10 @@ func (t issuerTokens) Refused(ctx context.Context, sent string) error {
 // refresh replaces the tokens through the vault, one refresh at a time; a refresh token the authorization server
 // refuses for good ends the sign-in.
 func (t issuerTokens) refresh(ctx context.Context, stale int) (string, error) {
-	opened, err := t.s.vault.Refresh(ctx, mcpTokensName(t.issuer), stale, func(ctx context.Context,
+	opened, err := t.s.vault.Refresh(ctx, t.name(), stale, func(ctx context.Context,
 		current vault.Payload,
 	) (vault.Refreshed, error) {
-		rec, ok, err := t.s.mcpClientOf(ctx, t.issuer)
+		rec, ok, err := t.s.mcpClientOf(ctx, t.issuer, t.clientID)
 		if err != nil {
 			return vault.Refreshed{}, err
 		}
@@ -661,9 +754,14 @@ func (t issuerTokens) refresh(ctx context.Context, stale int) (string, error) {
 			return vault.Refreshed{}, fmt.Errorf("%w: no client is kept for %s", vault.ErrLoginRejected, t.issuer)
 		}
 
+		if rec.ClientID != t.clientID {
+			return vault.Refreshed{}, fmt.Errorf("%w: the client kept at %s is another; sign in again",
+				vault.ErrLoginRejected, t.issuer)
+		}
+
 		g, err := t.s.mcp.Refresh(ctx, mcpclient.Grant{
-			Issuer: t.issuer, TokenURL: rec.TokenURL, AuthStyle: rec.AuthStyle, ClientID: rec.ClientID,
-			RefreshToken: current[vault.KeyRefreshToken],
+			Issuer: t.issuer, Resource: t.resource, TokenURL: rec.TokenURL, AuthStyle: rec.AuthStyle,
+			ClientID: rec.ClientID, RefreshToken: current[vault.KeyRefreshToken],
 		}, rec.Secret)
 		if errors.Is(err, mcpclient.ErrRefreshRefused) {
 			return vault.Refreshed{}, fmt.Errorf("%w: %w", vault.ErrLoginRejected, err)
@@ -699,7 +797,7 @@ func (t issuerTokens) refresh(ctx context.Context, stale int) (string, error) {
 
 // usable says whether an issuer's tokens may be sent, and why not.
 func (t issuerTokens) usable(ctx context.Context) (bool, string) {
-	got, err := t.s.vault.Get(ctx, mcpTokensName(t.issuer))
+	got, err := t.s.vault.Get(ctx, t.name())
 	if err != nil {
 		return false, "nobody signed in at " + t.issuer
 	}
@@ -715,11 +813,11 @@ func (t issuerTokens) usable(ctx context.Context) (bool, string) {
 func (t issuerTokens) secrets(ctx context.Context) []string {
 	var out []string
 
-	if opened, err := t.s.vault.Open(ctx, mcpTokensName(t.issuer)); err == nil {
+	if opened, err := t.s.vault.Open(ctx, t.name()); err == nil {
 		out = append(out, accessOf(opened), opened.Payload[vault.KeyRefreshToken])
 	}
 
-	if rec, ok, err := t.s.mcpClientOf(ctx, t.issuer); err == nil && ok {
+	if rec, ok, err := t.s.mcpClientOf(ctx, t.issuer, t.clientID); err == nil && ok {
 		out = append(out, rec.Secret)
 	}
 
@@ -737,29 +835,61 @@ func (n noSignIn) err() error {
 func (n noSignIn) Token(context.Context) (string, error) { return "", n.err() }
 func (n noSignIn) Refused(context.Context, string) error { return n.err() }
 
+// mcpSignInClientID is the client a sign-in at found's authorization server would use: Hypomnema's metadata document
+// where it is taken, else the client kept from an earlier sign-in there. Empty when neither is there.
+func (s *Service) mcpSignInClientID(ctx context.Context, found mcpclient.Discovery) (string, error) {
+	if metadata := s.mcpMetadataURL(); metadata != "" && found.MetadataDocument {
+		return metadata, nil
+	}
+
+	kept, ok, err := s.mcpClientLastOf(ctx, found.Issuer)
+	if err != nil {
+		return "", err
+	}
+
+	if ok && kept.ClientID != s.mcpMetadataURL() {
+		return kept.ClientID, nil
+	}
+
+	return "", nil
+}
+
 // adoptIssuer finds the issuer of a server whose auth is oauth and whose issuer is not known yet, and keeps it on
-// the server when someone signed in there already, through another server: one sign-in serves them all (decision 5).
+// the server when a compatible grant already exists, through another server: a sign-in serves every server of its
+// issuer, client and resource (decision 5). A grant of another resource is not taken. It says why the authorization
+// server could not be read, when it could not: an outage is not a sign-in requirement, and the reason is kept as the
+// server's status.
 func (s *Service) adoptIssuer(ctx context.Context, d Definition, conn orchestration.Connection,
 	srv mcpclient.Server,
-) {
+) error {
 	found, err := s.mcp.Discover(ctx, srv)
 	if err != nil {
-		return
+		return err
+	}
+
+	clientID, err := s.mcpSignInClientID(ctx, found)
+	if err != nil || clientID == "" {
+		return err
 	}
 
 	issuer := issuerKey(found.Issuer)
-	if ok, _ := (issuerTokens{s: s, issuer: issuer}).usable(ctx); !ok {
-		return
+	tokens := issuerTokens{s: s, issuer: issuer, clientID: clientID, resource: srv.URL}
+
+	if ok, _ := tokens.usable(ctx); !ok {
+		return nil
 	}
 
 	s.mcpWriteMu.Lock()
 	defer s.mcpWriteMu.Unlock()
 
 	sealed, existed, err := s.openMCP(ctx, conn.Secret)
-	if err != nil || !existed || sealed.Auth != MCPAuthOAuth || sealed.Issuer != "" || sealed.URL != srv.URL {
-		return
+	if err != nil || !existed || sealed.Auth != MCPAuthOAuth || sealed.Issuer != "" || sealed.ClientID != "" ||
+		sealed.URL != srv.URL {
+		return err
 	}
 
-	sealed.Issuer = issuer
+	sealed.Issuer, sealed.ClientID = issuer, clientID
 	_ = s.sealMCP(ctx, d, conn.Label, conn.Secret, sealed, true)
+
+	return nil
 }

@@ -2,6 +2,8 @@ package mcpclient_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"sync"
@@ -131,7 +133,7 @@ func TestASignInWithAClientRegisteredByHand(t *testing.T) {
 	t.Parallel()
 
 	w := newOAuthWorld(t)
-	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"] = "client-secret-never-shown" })
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"], a.Iss = "client-secret-never-shown", true })
 	ctx := t.Context()
 
 	found, err := w.client.Discover(ctx, w.srv)
@@ -173,7 +175,7 @@ func TestASignInRefusesAWrongStateOrIssuerAndAServerWithoutPKCE(t *testing.T) {
 	}{
 		{"another state", func(cb *mcpclient.Callback) { cb.State = "forged" }, "state mismatch"},
 		{"another issuer", func(cb *mcpclient.Callback) { cb.Iss = "https://evil.example" }, "does not match"},
-		{"no issuer", func(cb *mcpclient.Callback) { cb.Iss = "" }, "none was received"},
+		{"no issuer", func(cb *mcpclient.Callback) { cb.Iss = "" }, "sent no issuer back"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -209,7 +211,7 @@ func TestARefreshIsRefusedForGoodWithoutRepeatingItsTokens(t *testing.T) {
 	t.Parallel()
 
 	w := newOAuthWorld(t)
-	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"] = "client-secret-never-shown" })
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"], a.Iss = "client-secret-never-shown", true })
 	ctx := t.Context()
 
 	found, err := w.client.Discover(ctx, w.srv)
@@ -232,6 +234,79 @@ func TestARefreshIsRefusedForGoodWithoutRepeatingItsTokens(t *testing.T) {
 
 	_, err = w.client.Refresh(ctx, next, "client-secret-never-shown")
 	require.ErrorIs(t, err, mcpclient.ErrRefreshRefused)
+	assert.NotContains(t, err.Error(), "never-shown")
+}
+
+// Scenario (#1772, review): the issuer is required before the code is exchanged even from an authorization server
+// that does not advertise RFC 9207's parameter, as the spec says. The code is never sent without it.
+func TestASignInRequiresTheIssuerFromAServerThatDoesNotAdvertiseIt(t *testing.T) {
+	t.Parallel()
+
+	w := newOAuthWorld(t)
+	w.as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, false })
+	ctx := t.Context()
+
+	found, err := w.client.Discover(ctx, w.srv)
+	require.NoError(t, err)
+
+	var links []string
+
+	_, err = w.client.SignIn(ctx, w.srv, found, mcpclient.SignInClient{
+		MetadataDocument: metadataURL, RedirectURL: redirectURL,
+	}, w.browser(t, &links, nil))
+	require.ErrorContains(t, err, "sent no issuer back")
+	assert.Empty(t, w.as.Exchanges(), "the code is never exchanged")
+}
+
+// Scenario (#1772, review): an authorization server that answered a discovery request with a 5xx is down, not asking
+// for a sign-in. Its answer is kept as the diagnostic, with nothing of the headers sent.
+func TestDiscoverTellsAnUnavailableServerFromASignIn(t *testing.T) {
+	t.Parallel()
+
+	const headerValue = "ctx7-key-never-shown"
+
+	down := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+
+	client := clientOf(t, down, netip.MustParsePrefix("127.0.0.1/32"))
+
+	_, err := client.Discover(t.Context(), mcpclient.Server{
+		URL: down.URL, Headers: map[string]string{"X-Key": headerValue},
+	})
+	require.ErrorIs(t, err, mcpclient.ErrServerUnavailable)
+	require.NotErrorIs(t, err, mcpclient.ErrSignInRequired)
+	require.ErrorContains(t, err, "503")
+	assert.NotContains(t, err.Error(), headerValue)
+}
+
+// Scenario (#1772, review): a manual client's secret the authorization server no longer takes is a refusal for good:
+// a refresh never mends it, and the error holds neither the secret nor a token.
+func TestARefreshRefusedForItsClientIsRefusedForGood(t *testing.T) {
+	t.Parallel()
+
+	const secret = "client-secret-never-shown"
+
+	w := newOAuthWorld(t)
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"], a.Iss = secret, true })
+	ctx := t.Context()
+
+	found, err := w.client.Discover(ctx, w.srv)
+	require.NoError(t, err)
+
+	var links []string
+
+	grant, err := w.client.SignIn(ctx, w.srv, found, mcpclient.SignInClient{
+		ID: "hypomnema", Secret: secret, RedirectURL: redirectURL,
+	}, w.browser(t, &links, nil))
+	require.NoError(t, err)
+
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"] = "rotated-secret-never-shown" })
+
+	_, err = w.client.Refresh(ctx, grant, secret)
+	require.ErrorIs(t, err, mcpclient.ErrRefreshRefused)
+	require.ErrorContains(t, err, "invalid_client")
 	assert.NotContains(t, err.Error(), "never-shown")
 }
 
@@ -282,7 +357,7 @@ func TestASessionAsksForANewTokenOnceWhenTheServerRefusesIt(t *testing.T) {
 	t.Parallel()
 
 	w := newOAuthWorld(t)
-	w.as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument = true })
+	w.as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, true })
 	w.res.EchoRefused()
 	ctx := t.Context()
 

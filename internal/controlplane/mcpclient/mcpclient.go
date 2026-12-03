@@ -338,7 +338,19 @@ type Listing struct {
 	// the list is kept until the server says it changed, as the clients of that revision keep it.
 	TTL          time.Duration
 	UntilChanged bool
+	// redactor hides every credential the responses that listed the tools carried, which the session noted as it
+	// sent them: the token a refresh replaced too, not only the one the vault has now.
+	redactor redactor
 }
+
+// Hide is text with what the responses that listed these tools carried of a credential hidden, whatever its length:
+// a tool's name, title or description, shown to an agent. It is the version that answered, so a cached list stays
+// hidden when the vault's token rotates.
+func (l Listing) Hide(text string) string { return l.redactor.hide(text) }
+
+// HideJSON is v as JSON, each text in it hidden as Hide does, but for the fields that say what a part is (its type):
+// a tool's schema, shown to an agent.
+func (l Listing) HideJSON(v any) (json.RawMessage, error) { return hideJSON(l.redactor, v) }
 
 // List reads the server's tools, every page, within the server's connect timeout, with how long they may be kept.
 func (s *Session) List(ctx context.Context) (Listing, error) {
@@ -372,6 +384,8 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 		}
 
 		if res.NextCursor == "" {
+			out.redactor = s.auth.redactor()
+
 			return out, nil
 		}
 
@@ -383,22 +397,12 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 	}
 }
 
-// Hide is text with what it holds of the headers sent to the server hidden, whatever its length: a tool's name or
-// description, shown to an agent.
-func (s Server) Hide(text string) string { return s.redactor().hide(text) }
-
-// redactor hides the values of the server's headers and its other secrets.
-func (s Server) redactor() redactor { return newRedactor(s.Headers, s.Secrets...) }
-
-// HideJSON is v as JSON, each text in it hidden as Hide does, but for the fields that say what a part is (its type):
-// a tool's schema, shown to an agent.
-func (s Server) HideJSON(v any) (json.RawMessage, error) {
+func hideJSON(r redactor, v any) (json.RawMessage, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
 
-	r := s.redactor()
 	if len(r.needles) == 0 {
 		return raw, nil
 	}

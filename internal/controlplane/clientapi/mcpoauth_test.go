@@ -31,7 +31,7 @@ func TestOnlyTheOwnerSignsInToAnMCPServer(t *testing.T) {
 	ctx := t.Context()
 
 	as := oauthtest.NewAuthServer(t)
-	as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument = true })
+	as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, true })
 	res := oauthtest.NewResource(t, as, "search")
 
 	base, ok := as.Client().Transport.(*http.Transport)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"sync"
@@ -34,6 +35,8 @@ func newOAuthWorld(t *testing.T, settings func(*oauthtest.AuthServer)) *oauthWor
 
 	w := newWorld(t)
 	as := oauthtest.NewAuthServer(t)
+	// The sign-in requires the issuer back, as the spec does; a test that leaves it out says so itself.
+	as.Set(func(a *oauthtest.AuthServer) { a.Iss = true })
 
 	if settings != nil {
 		as.Set(settings)
@@ -111,23 +114,32 @@ func (w *oauthWorld) signIn(label string, client integration.MCPClient, change f
 	return conn, started.URL, err
 }
 
-// Scenario (#1772, decisions 4, 5, 6, 11): the owner adds a server whose auth is oauth: it needs a sign-in. He signs
-// in once, with Hypomnema's Client ID Metadata Document as the client: the link names the document's address on
-// the control plane's public URL and its callback, with PKCE S256; the browser comes back with the issuer, and the
-// server is connected, with its issuer. The tokens are in the vault, under the issuer, and nowhere in the clear. A
-// second server of the same authorization server is connected as it is added, with no sign-in of its own.
-func TestTheOwnerSignsInOnceForEveryMCPServerOfAnIssuer(t *testing.T) {
+// Scenario (#1772, decisions 4, 5, 6, 11; review round 1): the owner adds a server whose auth is oauth: it needs a
+// sign-in. He signs in once, with Hypomnema's Client ID Metadata Document as the client: the link names the
+// document's address on the control plane's public URL and its callback, with PKCE S256; the browser comes back with
+// the issuer, and the server is connected. The tokens are in the vault, under the issuer, the client and the
+// server's address, and nowhere in the clear. A server already added at the same address takes the compatible grant
+// on its check; one at another address, at the same issuer, does not: the grant is not for its resource.
+func TestAGrantServesOnlyItsIssuerClientAndServer(t *testing.T) {
 	t.Parallel()
 
 	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, true })
 	ctx := t.Context()
 
-	added, _ := w.add("docs", "search")
+	added, res := w.add("docs", "search")
 	require.NotNil(t, added.MCP)
 	assert.Equal(t, mcpclient.StateNeedsSignIn, added.MCP.State)
 	assert.Equal(t, integration.MCPAuthOAuth, added.MCP.Auth)
 	assert.Contains(t, added.MCP.Reason, "sign")
 	assert.True(t, added.SignInRequired)
+
+	// A server added before the sign-in, at the same address as mcp:docs: the same grant serves it once there is one.
+	preExisting, err := w.svc.ConnectMCP(ctx, integration.MCPID, "more-docs", integration.MCPServer{
+		URL: res.URL + "/mcp", Auth: &oauth,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, preExisting.MCP)
+	assert.Equal(t, mcpclient.StateNeedsSignIn, preExisting.MCP.State)
 
 	conn, link, err := w.signIn("docs", integration.MCPClient{}, nil)
 	require.NoError(t, err)
@@ -152,20 +164,52 @@ func TestTheOwnerSignsInOnceForEveryMCPServerOfAnIssuer(t *testing.T) {
 		names = append(names, s.Name)
 	}
 
-	assert.Len(t, names, 3, "the server's own, and the issuer's tokens and client: %v", names)
+	assert.Len(t, names, 5, "the two servers' own, the client (scoped and last), and the grant's tokens: %v", names)
 	assert.NotContains(t, w.stored(), "never-shown", "no token or code in the clear in the database")
 
-	other, _ := w.add("more-docs", "fetch")
-	require.NotNil(t, other.MCP)
-	assert.Equal(t, mcpclient.StateConnected, other.MCP.State, other.MCP.Reason)
-	assert.Equal(t, []string{"fetch"}, other.MCP.Tools)
-	assert.Equal(t, w.as.URL, other.MCP.Issuer)
-	assert.Equal(t, 0, w.as.Refreshes())
+	// The pre-existing Connection takes the compatible grant on its check, with no sign-in of its own.
+	checked, err := w.svc.Check(ctx, integration.MCPID, "more-docs")
+	require.NoError(t, err)
+	require.NotNil(t, checked.MCP)
+	assert.Equal(t, mcpclient.StateConnected, checked.MCP.State, checked.MCP.Reason)
+	assert.Equal(t, []string{"search"}, checked.MCP.Tools)
+	assert.Equal(t, w.as.URL, checked.MCP.Issuer)
 
 	tools, err := w.svc.MCPTools(ctx, "more-docs")
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
-	assert.Equal(t, "more-docs__fetch", tools[0].Name)
+	assert.Equal(t, "more-docs__search", tools[0].Name)
+
+	// Another server of the same authorization server, at another address, is not given mcp:docs's grant: the
+	// resource the tokens were authorized for is not that server.
+	other, otherRes := w.add("other-docs", "fetch")
+	require.NotNil(t, other.MCP)
+	assert.Equal(t, mcpclient.StateNeedsSignIn, other.MCP.State)
+	assert.True(t, other.SignInRequired)
+
+	other, _, err = w.signIn("other-docs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, other.MCP)
+	assert.Equal(t, mcpclient.StateConnected, other.MCP.State, other.MCP.Reason)
+	assert.Equal(t, []string{"fetch"}, other.MCP.Tools)
+
+	tokens, err := w.svc.MCPTools(ctx, "other-docs")
+	require.NoError(t, err)
+	require.Len(t, tokens, 1)
+	assert.Equal(t, "other-docs__fetch", tokens[0].Name)
+	assert.Equal(t, 0, w.as.Refreshes())
+
+	secrets, err = w.vault.List(ctx)
+	require.NoError(t, err)
+
+	names = names[:0]
+
+	for _, s := range secrets {
+		names = append(names, s.Name)
+	}
+
+	assert.Len(t, names, 7, "three servers' own, the client (scoped and last), and the two grants' tokens: %v", names)
+	assert.Equal(t, otherRes.URL+"/mcp", other.Address)
 
 	doc, err := w.svc.MCPClientMetadata()
 	require.NoError(t, err)
@@ -365,6 +409,174 @@ func TestNoMCPSecretIsInAnErrorOrAnAnswer(t *testing.T) {
 	assert.Equal(t, mcpclient.StateNeedsSignIn, again.MCP.State)
 	assert.NotContains(t, string(raw), "never-shown")
 	assert.NotContains(t, w.stored(), "never-shown")
+}
+
+// Scenario (#1772, review round 1): the browser's answer completes the sign-in the server started as. The owner
+// changes the server's address while the browser is away: the answer is refused before the code is exchanged, and
+// the command that waits learns the same end.
+func TestAnMCPSignInEndsWhenItsServerChanged(t *testing.T) {
+	t.Parallel()
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) { a.MetadataDocument = true })
+	ctx := t.Context()
+
+	w.add("docs", "search")
+
+	started, err := w.svc.BeginMCP(ctx, "docs", integration.MCPClient{})
+	require.NoError(t, err)
+
+	back, err := w.as.Consent(started.URL)
+	require.NoError(t, err)
+
+	moved := oauthtest.NewResource(t, w.as, "fetch")
+	_, err = w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: moved.URL + "/mcp", Auth: &oauth,
+	})
+	require.NoError(t, err)
+
+	_, err = w.svc.CompleteMCPCallback(ctx, back)
+	require.ErrorIs(t, err, integration.ErrSignInFailed)
+	assert.Contains(t, err.Error(), "changed while it waited")
+	assert.Empty(t, w.as.Exchanges(), "the code is never exchanged")
+
+	_, err = w.svc.Complete(ctx, integration.MCPID, started.ID, "")
+	require.ErrorIs(t, err, integration.ErrSignInFailed, "the command that waits learns the same end")
+}
+
+// Scenario (#1772, review round 1): the authorization server no longer takes the client registered by hand. A
+// refresh is refused for good: the server needs a sign-in, and the next call asks the authorization server nothing.
+func TestAnMCPRefreshRefusedForItsClientNeedsASignIn(t *testing.T) {
+	t.Parallel()
+
+	const secret = "client-secret-never-shown"
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) {
+		a.Clients["hypomnema"], a.AccessTTL = secret, time.Hour
+	})
+	ctx := t.Context()
+
+	w.add("docs", "search")
+
+	_, _, err := w.signIn("docs", integration.MCPClient{ID: "hypomnema", Secret: secret}, nil)
+	require.NoError(t, err)
+
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Clients["hypomnema"] = "rotated-secret-never-shown" })
+	w.clock.advance(59 * time.Minute)
+
+	_, err = w.svc.CallMCP(ctx, "docs", mcpclient.Call{Tool: "search"})
+	require.ErrorIs(t, err, mcpclient.ErrSignInRequired)
+	assert.NotContains(t, err.Error(), "never-shown")
+
+	asked := len(w.as.Exchanges())
+
+	_, err = w.svc.CallMCP(ctx, "docs", mcpclient.Call{Tool: "search"})
+	require.ErrorIs(t, err, mcpclient.ErrSignInRequired)
+	assert.Len(t, w.as.Exchanges(), asked, "a refused client is not asked again")
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	require.Len(t, all[0].Connections, 1)
+	assert.Equal(t, mcpclient.StateNeedsSignIn, all[0].Connections[0].MCP.State)
+}
+
+// Scenario (#1772, review round 1): two servers of one issuer and one address, signed in with two clients registered
+// by hand. Each grant refreshes with its own client, not the one that signed in last.
+func TestAGrantsRefreshUsesItsOwnClient(t *testing.T) {
+	t.Parallel()
+
+	const (
+		clientA = "client-a-never-shown"
+		clientB = "client-b-never-shown"
+	)
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) {
+		a.Clients["client-a"], a.Clients["client-b"], a.AccessTTL = clientA, clientB, time.Hour
+	})
+	ctx := t.Context()
+
+	_, res := w.add("docs", "search")
+
+	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "second", integration.MCPServer{
+		URL: res.URL + "/mcp", Auth: &oauth,
+	})
+	require.NoError(t, err)
+
+	_, _, err = w.signIn("docs", integration.MCPClient{ID: "client-a", Secret: clientA}, nil)
+	require.NoError(t, err)
+
+	_, _, err = w.signIn("second", integration.MCPClient{ID: "client-b", Secret: clientB}, nil)
+	require.NoError(t, err)
+
+	// mcp:docs refreshes with client-a, whose record holds its secret: the last sign-in was client-b.
+	w.clock.advance(59 * time.Minute)
+
+	_, err = w.svc.CallMCP(ctx, "docs", mcpclient.Call{Tool: "search"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, w.as.Refreshes())
+}
+
+// Scenario (#1772, review round 1): a server that answers a discovery request with a 503 is down, not asking for a
+// sign-in. Its status is error, and its sanitized diagnostic is kept.
+func TestADiscoveryOutageIsNotASignInRequirement(t *testing.T) {
+	t.Parallel()
+
+	const headerValue = "ctx7-key-never-shown"
+
+	w := newOAuthWorld(t, nil)
+	ctx := t.Context()
+
+	down := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(down.Close)
+
+	added, err := w.svc.ConnectMCP(ctx, integration.MCPID, "down", integration.MCPServer{
+		URL: down.URL + "/mcp", Auth: &oauth, Headers: map[string]string{"X-Key": headerValue},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, added.MCP)
+	assert.Equal(t, mcpclient.StateError, added.MCP.State, added.MCP.Reason)
+	assert.NotEqual(t, mcpclient.StateNeedsSignIn, added.MCP.State)
+	assert.False(t, added.SignInRequired)
+	assert.NotContains(t, added.MCP.Reason, headerValue)
+
+	_, err = w.svc.BeginMCP(ctx, "down", integration.MCPClient{})
+	require.ErrorIs(t, err, integration.ErrSignInFailed)
+	require.NotErrorIs(t, err, mcpclient.ErrSignInRequired)
+	assert.NotContains(t, err.Error(), headerValue)
+}
+
+// Scenario (#1772, review round 1): a tool's metadata repeats the access token a refresh gave while the tools were
+// listed. The agent's tool metadata is hidden of every token the response carried, not only the one the vault had
+// when the listing started.
+func TestAgentToolMetadataNeverShowsTheTokenARefreshGave(t *testing.T) {
+	t.Parallel()
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) {
+		a.MetadataDocument, a.AccessTTL = true, time.Hour
+	})
+	ctx := t.Context()
+
+	_, res := w.add("docs", "search")
+	res.EchoTools()
+
+	_, _, err := w.signIn("docs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+
+	// The token is one minute from its end: the listing refreshes it before it asks.
+	w.clock.advance(59 * time.Minute)
+
+	tools, err := w.svc.MCPTools(ctx, "docs")
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	assert.Equal(t, 1, w.as.Refreshes(), "the listing refreshed the token")
+
+	raw, err := json.Marshal(tools)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "never-shown", "neither the token it sent nor the one a refresh gave")
+	assert.NotContains(t, string(raw), "access-")
+	assert.Contains(t, string(raw), "[REDACTED]")
 }
 
 // Scenario (#1772): signing in needs the control plane's public URL, and a server whose auth is oauth.

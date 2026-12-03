@@ -3577,38 +3577,44 @@ flowchart LR
     - Auth is one of `none`, `headers` or `oauth` (`--auth`, and `auth` of the API; absent keeps the label's, and a
       new server is `headers` when it is given some, else `none`). `none` sends no credential and clears the
       headers; `headers` sends the headers; `oauth` keeps the headers but `Authorization`, which is the token. A
-      change of address or auth forgets the issuer, since the new one may have another authorization server.
+      change of address or auth forgets the issuer and client, since the new one may have another grant.
     - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so pinned at v1.9.0 and
       covered by the tests of `mcpclient` and `integration` against a fake authorization server). Discovery reads
       the server's 401 `WWW-Authenticate`: the `resource_metadata` it names (RFC 9728), else the well-known address
       at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
       metadata the SDK reads (RFC 8414, then OpenID Connect discovery) and which must offer PKCE S256. A server that
-      answers without a credential needs no sign-in. The client is Hypomnema's Client ID Metadata Document when the
+      answers without a credential needs no sign-in; one that answers 5xx is down, and its status is `error` with
+      that answer, not a sign-in requirement. The client is Hypomnema's Client ID Metadata Document when the
       authorization server says `client_id_metadata_document_supported`, else a client the owner registered by hand
       (`--client-id`, its secret `--client-secret-file`); dynamic client registration is never used, deprecated in
       MCP 2026-07-28. The link asks for a code with PKCE S256, a `state` and the `resource` (RFC 8707); the browser
       comes back to `/api/v1/integrations/mcp/oauth/callback`, a page only the owner's web session or owner token
-      opens, whose `state` finds the attempt once (ten minutes at most), and whose `iss` is checked (RFC 9207). A
-      wrong state, a wrong or missing `iss`, or another authorization server than discovery found is refused before
-      the code is exchanged.
+      opens, whose `state` finds the attempt once (ten minutes at most), and whose `iss` is required and must be the
+      authorization server discovery found (RFC 9207). A wrong state, a wrong or missing `iss`, another authorization
+      server, or a server whose address, headers, auth or issuer changed while the browser was away is refused
+      before the code is exchanged.
     - The metadata document is served to anyone, an authorization server fetching it without a sign-in, at
       `/api/v1/integrations/mcp/oauth/client-metadata` on the public URL and cached an hour: its `client_id` is that
       address, its name Hypomnema, its one `redirect_uri` `/api/v1/integrations/mcp/oauth/callback` on the same
       origin, the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
       `none` (a public client). The public URL is `HYPOMNEMA_PUBLIC_URL`; without one, or one that is not https,
       there is no metadata document and the owner registers a client by hand.
-    - The tokens are kept per issuer in the vault: `mcp-oauth-<hash of the issuer>`, a token set when the server gave
-      a refresh token and a bare access token otherwise, and the client they were issued to (`mcp-client-<hash>`,
-      with its secret when it has one). Two servers of one issuer, and every Bot and worker given either, use the
-      one sign-in (decision 5); a server added where someone signed in already takes that issuer with no sign-in of
-      its own. A refresh happens only when needed: the access token is within two minutes of its expiry, or a server
-      refused it with a 401 (one retry with the new token). It is one at a time per issuer through `vault.Refresh`,
-      which lets one caller exchange the refresh token and the others take its answer. A refresh the authorization
-      server refuses for good (`invalid_grant`), or a second refusal after a refresh, marks the tokens as needing a
-      sign-in and no further refresh is tried: the status is `needs_sign_in`, its reason ending `sign in with
-      hypomnema integrations mcp signin <name>`. No token, code, verifier or client secret is in an error, a status,
-      an event or the log: a token endpoint's refusal is repeated by its status and error code only, and the client's
-      redactor hides what was sent.
+    - A grant is the owner's sign-in at one authorization server, with one client, for one server's address (the
+      resource indicator of RFC 8707). Its tokens are kept in the vault as `mcp-oauth-<hash of the issuer, the client
+      id and the address>`—a token set when the server gave a refresh token, a bare access token otherwise—beside the
+      client they were issued to (`mcp-client-<hash of the issuer and client id>`, with its secret when it has one, and
+      the client last signed in with at the issuer for a later sign-in given none). A grant is sent only to its own
+      address and refreshed only with its own client; every Bot and worker given that server use it (decision 5). A
+      server already connected takes an existing grant only when issuer, client and address all match, on its check;
+      one at another address of the same issuer needs its own sign-in. A refresh happens only when needed: the access
+      token is within two minutes of its expiry, or a server refused it with a 401 (one retry with the new token). It
+      is one at a time per grant through `vault.Refresh`, which lets one caller exchange the refresh token and the
+      others take its answer. A refresh the authorization server refuses for good (`invalid_grant`, `invalid_client`,
+      or a second refusal after a refresh) marks the tokens as needing a sign-in and no further refresh is tried: the
+      status is `needs_sign_in`, its reason ending `sign in with hypomnema integrations mcp signin <name>`. No token,
+      code, verifier or client secret is in an error, a status, an event or the log: a token endpoint's refusal is
+      repeated by its status and error code only, and the client's redactor hides what was sent, including a token a
+      refresh replaced, so a cached tool list stays hidden when the vault's token rotates.
     - Every dial goes through Coder's safedial (notice in `third_party/safedial`): https only; loopback, private,
       link-local and the other special-use addresses are refused at the dialer, by name after resolving it and on
       each redirect, which must also stay on its origin.

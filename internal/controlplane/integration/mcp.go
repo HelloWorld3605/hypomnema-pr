@@ -171,6 +171,8 @@ type sealedMCP struct {
 	Headers map[string]string `json:"headers"`
 	Auth    string            `json:"auth,omitempty"`
 	Issuer  string            `json:"issuer,omitempty"`
+	// ClientID is the client the grant at Issuer was issued to; with the address it is what the grant is scoped to.
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // auth is how the server is signed in to.
@@ -228,7 +230,7 @@ func (m sealedMCP) withAuth(before sealedMCP, auth *string, givenHeaders bool) (
 	}
 
 	if m.Auth != MCPAuthOAuth || m.URL != before.URL {
-		m.Issuer = ""
+		m.Issuer, m.ClientID = "", ""
 	}
 
 	return m, nil
@@ -448,11 +450,13 @@ func (s *Service) mcpSealedServer(ctx context.Context, conn orchestration.Connec
 	}
 
 	if sealed.auth() == MCPAuthOAuth {
-		if sealed.Issuer == "" {
+		srv.Issuer = sealed.Issuer
+
+		if sealed.Issuer == "" || sealed.ClientID == "" {
 			srv.OAuth = noSignIn{label: conn.Label}
 		} else {
-			tokens := issuerTokens{s: s, issuer: sealed.Issuer}
-			srv.Issuer, srv.OAuth, srv.Secrets = sealed.Issuer, tokens, tokens.secrets(ctx)
+			tokens := issuerTokens{s: s, issuer: sealed.Issuer, clientID: sealed.ClientID, resource: sealed.URL}
+			srv.OAuth, srv.Secrets = tokens, tokens.secrets(ctx)
 		}
 	}
 
@@ -476,9 +480,11 @@ func (s *Service) checkMCP(ctx context.Context, d Definition, conn orchestration
 
 	srv, sealed, err := s.mcpSealedServer(ctx, conn)
 	if err == nil && sealed.auth() == MCPAuthOAuth && sealed.Issuer == "" {
-		// Someone may have signed in at its authorization server already, through another server.
-		s.adoptIssuer(ctx, d, conn, srv)
-		srv, _, err = s.mcpSealedServer(ctx, conn)
+		// Someone may have signed in at its authorization server already, through another server. Discovery also
+		// tells an authorization server that is down (a 503) from one that asks for a sign-in.
+		if err = s.adoptIssuer(ctx, d, conn, srv); err == nil {
+			srv, _, err = s.mcpSealedServer(ctx, conn)
+		}
 	}
 
 	if err != nil {
@@ -541,13 +547,18 @@ func (s *Service) mcpView(ctx context.Context, d Definition, c orchestration.Con
 		status.Auth, status.Issuer = sealed.auth(), sealed.Issuer
 
 		// A sign-in that ended since the last check (a refused refresh) is said at once, with what starts another.
+		// A server whose last check failed for another cause, such as a 503, keeps that reason: it asks for no
+		// sign-in.
 		if status.Auth == MCPAuthOAuth && status.State != mcpclient.StateFetchingTools {
 			ok, why := false, "nobody signed in"
-			if sealed.Issuer != "" {
-				ok, why = (issuerTokens{s: s, issuer: sealed.Issuer}).usable(ctx)
+			if sealed.Issuer != "" && sealed.ClientID != "" {
+				ok, why = (issuerTokens{
+					s: s, issuer: sealed.Issuer, clientID: sealed.ClientID, resource: sealed.URL,
+				}).usable(ctx)
 			}
 
-			if !ok || status.State == mcpclient.StateNeedsSignIn {
+			ended := sealed.Issuer != "" && !ok
+			if status.State == mcpclient.StateNeedsSignIn || ended || (status.State == mcpclient.StateConnected && !ok) {
 				if ok {
 					why = status.Reason
 				}

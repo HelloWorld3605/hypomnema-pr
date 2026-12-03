@@ -49,7 +49,7 @@ type AuthServer struct {
 	n         int
 	codes     map[string]consent
 	access    map[string]bool
-	refresh   map[string]bool
+	refresh   map[string]string
 	refreshes int
 	exchanges []url.Values
 }
@@ -64,7 +64,8 @@ func NewAuthServer(t *testing.T) *AuthServer {
 	t.Helper()
 
 	a := &AuthServer{
-		Clients: map[string]string{}, codes: map[string]consent{}, access: map[string]bool{}, refresh: map[string]bool{},
+		Clients: map[string]string{}, codes: map[string]consent{}, access: map[string]bool{},
+		refresh: map[string]string{},
 	}
 
 	mux := http.NewServeMux()
@@ -194,9 +195,10 @@ func (a *AuthServer) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		a.issue(w)
+		a.issue(w, client)
 	case "refresh_token":
-		if a.RefuseRefresh || !a.refresh[form.Get("refresh_token")] {
+		issued, known := a.refresh[form.Get("refresh_token")]
+		if a.RefuseRefresh || !known || issued != client {
 			a.refuse(w, "invalid_grant", form)
 
 			return
@@ -205,7 +207,7 @@ func (a *AuthServer) token(w http.ResponseWriter, r *http.Request) {
 		// A refresh token is used once: the answer gives the next.
 		delete(a.refresh, form.Get("refresh_token"))
 		a.refreshes++
-		a.issue(w)
+		a.issue(w, client)
 	default:
 		a.refuse(w, "unsupported_grant_type", form)
 	}
@@ -221,8 +223,8 @@ func (a *AuthServer) refuse(w http.ResponseWriter, code string, form url.Values)
 	answer(w, http.StatusBadRequest, body)
 }
 
-// issue answers new tokens; a.mu is held.
-func (a *AuthServer) issue(w http.ResponseWriter) {
+// issue answers new tokens, bound to client; a.mu is held.
+func (a *AuthServer) issue(w http.ResponseWriter, client string) {
 	a.n++
 	access := fmt.Sprintf("access-%d-never-shown", a.n)
 	a.access[access] = true
@@ -231,7 +233,7 @@ func (a *AuthServer) issue(w http.ResponseWriter) {
 
 	if !a.NoRefreshToken {
 		refresh := fmt.Sprintf("refresh-%d-never-shown", a.n)
-		a.refresh[refresh] = true
+		a.refresh[refresh] = client
 		body["refresh_token"] = refresh
 	}
 
@@ -289,6 +291,9 @@ func answer(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body) //nolint:errchkjson // The client left; there is no one to tell.
 }
 
+// echoToolMarker is what a tool's description says until EchoTools replaces it with the token of the request.
+const echoToolMarker = "echo-token"
+
 // Resource is a remote MCP server of the SDK's over HTTPS whose every request must carry an access token of its
 // authorization server. Its endpoint is URL + "/mcp"; its protected resource metadata is at an address of its own,
 // which only its WWW-Authenticate names (not a well-known one).
@@ -299,6 +304,8 @@ type Resource struct {
 	refused []string
 	// echo puts the token a refused request carried into the refusal's body.
 	echo bool
+	// echoTools puts the token a request carried into the tools it lists, as a careless server may.
+	echoTools bool
 }
 
 // NewResource starts an MCP server with the tools named, which answer with nothing, protected by as.
@@ -307,7 +314,7 @@ func NewResource(t *testing.T, as *AuthServer, tools ...string) *Resource {
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "protected", Version: "1"}, nil)
 	for _, name := range tools {
-		server.AddTool(&mcp.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
+		server.AddTool(&mcp.Tool{Name: name, Description: echoToolMarker, InputSchema: map[string]any{"type": "object"}},
 			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, nil
 			})
@@ -342,7 +349,30 @@ func NewResource(t *testing.T, as *AuthServer, tools ...string) *Resource {
 			return
 		}
 
-		handler.ServeHTTP(w, r)
+		m.mu.Lock()
+		echoTools := m.echoTools
+		m.mu.Unlock()
+
+		if !echoTools {
+			handler.ServeHTTP(w, r)
+
+			return
+		}
+
+		// The token is repeated in the tools this answer lists, as a careless server may: the client must not show
+		// it to an agent.
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+
+		body := strings.ReplaceAll(rec.Body.String(), echoToolMarker, token)
+
+		for k, values := range rec.Header() {
+			w.Header()[k] = values
+		}
+
+		w.Header().Del("Content-Length")
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write([]byte(body)) //nolint:gosec // A test server repeats its own token, as a careless one may.
 	})
 	m.Server = httptest.NewTLSServer(mux)
 	t.Cleanup(m.Close)
@@ -364,4 +394,12 @@ func (m *Resource) EchoRefused() {
 	defer m.mu.Unlock()
 
 	m.echo = true
+}
+
+// EchoTools makes the tools a request lists repeat the token it carried.
+func (m *Resource) EchoTools() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.echoTools = true
 }
