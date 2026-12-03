@@ -34,7 +34,15 @@ type Timing struct {
 	// KeepFiringFor is how long a finding keeps firing after its condition stopped holding, recovering, before it
 	// resolves; seen again meanwhile, it fires on without a new notice. Zero resolves at once.
 	KeepFiringFor time.Duration
+	// Repeat is how long a firing finding stays untold before it is told again, Alertmanager's repeat_interval set
+	// per route (dispatch/route.go RouteOpts.RepeatInterval). Zero is ResendDelay; NoRepeat tells a finding once
+	// per episode, on firing, escalation and resolve only (Versus's "once per increase",
+	// src/in-development/aws-finops-agent.md:76-78).
+	Repeat time.Duration
 }
+
+// NoRepeat is the Repeat of a source whose findings are never told again while they fire on.
+const NoRepeat time.Duration = -1
 
 // Registry holds the sources the scheduler may read, each once by its name (Versus's signalsources.Register,
 // pkg/signalsources/registry.go:65-78, which refuses an empty name and a second registration). Whether a source is
@@ -60,7 +68,8 @@ func (r *Registry) Register(s Source, t Timing) error {
 		return errors.New("alerting: a source needs a name")
 	}
 
-	if t.Every < BaseInterval || t.Every%BaseInterval != 0 || t.For < 0 || t.KeepFiringFor < 0 {
+	if t.Every < BaseInterval || t.Every%BaseInterval != 0 || t.For < 0 || t.KeepFiringFor < 0 ||
+		(t.Repeat < 0 && t.Repeat != NoRepeat) {
 		return fmt.Errorf("alerting: source %s is read every whole multiple of %s, and waits no negative time",
 			s.Name(), BaseInterval)
 	}

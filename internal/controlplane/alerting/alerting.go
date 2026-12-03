@@ -273,7 +273,7 @@ func (a *Alerting) seen(ctx context.Context, timing Timing, f Finding) {
 	}
 
 	if row.State == alertingstore.StateFiring {
-		a.tell(ctx, row)
+		a.tell(ctx, timing, row)
 	}
 }
 
@@ -289,7 +289,7 @@ func (a *Alerting) unseen(ctx context.Context, timing Timing, f alertingstore.Fi
 		}
 
 		if a.move(ctx, f, alertingstore.StateRecovering) {
-			a.tell(ctx, f)
+			a.tell(ctx, timing, f)
 		}
 	case alertingstore.StateRecovering:
 		if time.Since(f.StateChangedAt) >= timing.KeepFiringFor {
@@ -298,7 +298,7 @@ func (a *Alerting) unseen(ctx context.Context, timing Timing, f alertingstore.Fi
 			return
 		}
 
-		a.tell(ctx, f)
+		a.tell(ctx, timing, f)
 	case alertingstore.StateResolved:
 	}
 }
@@ -339,10 +339,15 @@ type Notice struct {
 // tell tells the owner of a firing or recovering finding when it needs telling. Whether it was told is read from the
 // severity of its last notice, which the store keeps, never from times: a finding with none was never told (the
 // first notice), one whose severity is above it is told again (an escalation, Versus's highest notified severity),
-// and only then is the time of the last notice compared with ResendDelay. The notice is recorded before it is sent,
-// as Grafana sets LastSentAt and persists it before sending (state/manager.go:443-454), so a restart never tells it
-// twice; a stop between the two loses that one notice.
-func (a *Alerting) tell(ctx context.Context, f alertingstore.Finding) {
+// and only then is the time of the last notice compared with the source's Repeat, ResendDelay by default, unless it
+// is NoRepeat. The notice is recorded before it is sent, as Grafana sets LastSentAt and persists it before sending
+// (state/manager.go:443-454), so a restart never tells it twice; a stop between the two loses that one notice.
+func (a *Alerting) tell(ctx context.Context, timing Timing, f alertingstore.Finding) {
+	repeat := timing.Repeat
+	if repeat == 0 {
+		repeat = ResendDelay
+	}
+
 	var kind NoticeKind
 
 	switch {
@@ -350,7 +355,7 @@ func (a *Alerting) tell(ctx context.Context, f alertingstore.Finding) {
 		kind = NoticeFiring
 	case rank(f.Severity) > rank(f.NotifiedSeverity):
 		kind = NoticeEscalated
-	case f.NotifiedAt != nil && time.Since(*f.NotifiedAt) >= ResendDelay:
+	case repeat > 0 && f.NotifiedAt != nil && time.Since(*f.NotifiedAt) >= repeat:
 		kind = NoticeRepeat
 	default:
 		return
