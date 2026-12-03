@@ -422,3 +422,41 @@ func TestReviewUsageKeepsDeadlineAfterSuccessfulFallback(t *testing.T) {
 		assert.Equal(t, `provider of model "primary": no first event for 2m`, usage.MovedOnReason)
 	})
 }
+
+// Review round 2 of PR #1760, P1: a Bot with two fallbacks keeps, in its one usage row, what each attempt it moved on
+// from ended on, in order: the primary's missed first event is not lost to the first fallback's failure.
+func TestRoundTwoUsageRetainsPrimaryDeadlineAcrossTwoFallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		backup func(t *testing.T) http.HandlerFunc
+		reason string
+	}{
+		{"backup misses too", func(t *testing.T) http.HandlerFunc {
+			return silentAfter(t, make(chan struct{}))
+		}, `provider of model "backup": no first event for 2m`},
+		{"backup closes the connection", func(*testing.T) http.HandlerFunc {
+			return func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
+		}, `provider of model "backup": connection closed`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var lastCalls atomic.Int32
+				g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
+					"p1": silentAfter(t, make(chan struct{})),
+					"p2": tc.backup(t),
+					"p3": answersAfter(0, &lastCalls),
+				}), primaryTarget, backupTarget, lastTarget)
+
+				status, _, body := g.call(t, key, askPrimaryStream)
+				require.Equal(t, http.StatusOK, status, body)
+				assert.EqualValues(t, 1, lastCalls.Load())
+
+				usage := g.lastUsage(t)
+				assert.Equal(t, "last", usage.Model)
+				assert.Equal(t, 3, usage.Attempts)
+				assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+				assert.Equal(t, `provider of model "primary": no first event for 2m; `+tc.reason, usage.MovedOnReason)
+			})
+		})
+	}
+}
