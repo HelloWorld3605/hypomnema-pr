@@ -366,18 +366,6 @@ func (w *reviewWorld) coordinatorReview(head string) Task {
 		Spec: "Review pull request: " + startedPR + "\nHead: " + head})[0]
 }
 
-// statusOf maps each reviewer Task's head to its status.
-func (w *reviewWorld) reviewStatuses() map[string]TaskStatus {
-	w.t.Helper()
-
-	out := map[string]TaskStatus{}
-	for _, t := range w.reviews() {
-		out[short(reviewHead(t.Spec))+" "+t.ID] = t.Status
-	}
-
-	return out
-}
-
 // reviewEscalations counts the `review` escalations written.
 func (w *reviewWorld) reviewEscalations() int {
 	w.t.Helper()
@@ -406,10 +394,10 @@ func TestAStaleReadNeverOvertakesTheReviewOfANewerHead(t *testing.T) {
 	w.follow()
 	require.Empty(t, w.reviews())
 
-	read := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
 		// GitHub answered the first head; meanwhile the author pushed, CI went green and the App saw it.
 		w.advance(time.Second)
-		_, err := w.s.StartReviewOf(t.Context(), r, func(context.Context) (githost.RequestState, error) {
+		_, err := w.s.StartReviewOf(ctx, r, func(context.Context) (githost.RequestState, error) {
 			return green(secondHead, ""), nil
 		})
 		require.NoError(t, err)
