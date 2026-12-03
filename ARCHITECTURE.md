@@ -4921,6 +4921,23 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     off, so failures at the same time make one) naming the accounts and the gateway keys that used them in the last
     7 days. The Models page shows the workspace's accounts as one group, "Workspace deactivated by OpenAI", with no
     "Add credits" or reset button, their old limits marked with when they were read.
+  - A Claude account Anthropic refused for good (issue #1763, `modelgateway/claude_refused.go`) is no rest either:
+    a 401 whose message starts "OAuth (access) token has been revoked" once the refresh did not bring it back (the
+    fresh token refused too, or `modelgateway.ErrCannotRenew`: the refresh token refused as a dead grant, a 400 or 401
+    `invalid_grant` that is no `account_on_hold` (`subscription.ErrRefreshTokenDead`, Claude Code's
+    `known_dead_refresh_token`), or a setup token, which has no refresh), or a 403 `permission_error`
+    whose code is `organization_disabled` or whose words say "organization has been disabled" (Claude Code's and
+    sub2api's own readings). `RefusedAccounts.TakeAccountOff` takes that one account out of use
+    (`orchestration.TakeAccountOff`: `off_code` `account_refused` with Anthropic's code and short words and
+    `off_at`; an account already off keeps its time and words), only while the refused token set's vault version is
+    still the account's current one, checked in the write itself, so a late 401 after a new sign-in records nothing;
+    its siblings do not change. A refresh that fails for another cause (`invalid_scope`, an account on hold, the
+    endpoint out of reach), another 401 or 403 (such as `oauth_not_allowed_for_organization`) and a 429 rest as
+    before.
+    The owner's enable clears it, and the owner gets one Inbox item (`TellAccount`, keyed by the account and its
+    `off_at`) naming how long it lived. `GET /accounts` gives each account's `created_at`; `accounts list` and the
+    Models page say when each was added and, for an account off, since when and how long it lived (`off_at −
+    created_at`).
   - Why an account rests is one closed set for every adapter (issue #1305, `modelgateway/cooling_code.go`):
     `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
     spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the

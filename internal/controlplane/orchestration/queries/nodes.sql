@@ -220,6 +220,18 @@ WHERE runtime = @runtime AND off_code IS NULL
   AND (id = @id OR (CAST(@external_id AS TEXT) <> '' AND external_id = CAST(@external_id AS TEXT)))
 RETURNING id;
 
+-- name: TakeAccountOff :execrows
+-- The vendor refused one account for good (issue #1763): it alone is taken out of use with why, unless a cause
+-- already took it off, which keeps its time and words. Only while the token set it refused is still the account's
+-- current one: a refusal of a version the owner signed in over records nothing, as the vault marks only the version
+-- that failed (vault.MarkLoginRequired) and a git host Connection keeps an identity only while the secret version it
+-- was read with is current (hosts.sql, SetConnectionGitIdentity).
+UPDATE accounts
+SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @off_reason, off_at = @now
+WHERE accounts.id = @id AND accounts.runtime = @runtime AND accounts.off_code IS NULL
+  AND EXISTS (SELECT 1 FROM secrets JOIN secret_versions v ON v.id = secrets.current_version_id
+              WHERE secrets.name = @secret_name AND v.version_number = @version);
+
 -- name: ListAccountsOff :many
 -- The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
 SELECT id, label, off_at FROM accounts

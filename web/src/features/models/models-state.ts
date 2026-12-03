@@ -76,7 +76,7 @@ export type AccountState = { label: string; tone: Tone; why?: string; action?: s
 const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" })
 
-// until says when a rest ends: the hour today, the day and the hour after that.
+// until says when a rest ends, or any time on the page: the hour today, the day and the hour on another day.
 export function until(iso: string, now = Date.now()) {
   const at = new Date(iso)
   const sameDay = new Date(now).toDateString() === at.toDateString()
@@ -156,6 +156,28 @@ export function workspaceOff(account: Account) {
   return account.off_code === "workspace_deactivated"
 }
 
+// accountRefused reports whether the provider refused the account for good (issue #1763): Anthropic revoked its token
+// or disabled its organization. It is off, alone, until the owner turns it on.
+export function accountRefused(account: Account) {
+  return account.off_code === "account_refused"
+}
+
+// lifetime says how long an account served, from when it was added to when it went off (issue #1763), as the control
+// plane says it (orchestration.Lifetime): "2d 4h", "5h 12m", "45m".
+export function lifetime(from: string, to: string) {
+  const minutes = Math.max(
+    0,
+    Math.floor((new Date(to).getTime() - new Date(from).getTime()) / 60_000),
+  )
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+
+  if (days > 0) return `${days}d ${hours}h`
+  if (hours > 0) return `${hours}h ${minutes % 60}m`
+
+  return `${minutes}m`
+}
+
 // WorkspaceGroup is the accounts of one deactivated workspace, shown together (issue #1414, row 5): they went off
 // together and come back only when the owner turns them on.
 export type WorkspaceGroup = { workspace: string; accounts: Account[]; at?: string }
@@ -203,6 +225,11 @@ export function accountState(account: Account, now = Date.now()): AccountState {
       why: account.off_reason,
       action: workspaceWords.action,
     }
+  }
+
+  // Refused for good by its provider (issue #1763): the provider's words are the title, as a workspace's are.
+  if (accountRefused(account)) {
+    return { label: "Refused for good", tone: "destructive", why: account.off_reason }
   }
 
   if (account.status === "disabled") return { label: "Off", tone: "outline" }
@@ -279,8 +306,10 @@ export function subscriptionState(
 export function needsFix(accounts: Account[], now = Date.now()) {
   return accounts.some(
     (account) =>
-      // A deactivated workspace is off and only the owner brings it back (issue #1414).
+      // A deactivated workspace, or an account refused for good, is off and only the owner brings it back (issues
+      // #1414, #1763).
       workspaceOff(account) ||
+      accountRefused(account) ||
       (account.status === "active" &&
         (account.sign_in === "login_required" ||
           account.sign_in === "no_tokens" ||
