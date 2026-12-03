@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -164,4 +165,54 @@ func TestReviewOwnerMessagesAroundAnAlert(t *testing.T) {
 	require.Len(t, pi.prompts, 2)
 	assert.Contains(t, pi.prompts[1], "A new finding fired in the alerting layer.")
 	assert.False(t, owner(), "pi was given only the wake-up: the turn is not the owner's")
+}
+
+// Scenario (review round 3 of PR #1782): as TestReviewQueuedOwnerBeforeAlert, but the owner queued more messages
+// than any fixed window of recent rows holds. All of them go first, written after the wake-up; then pi is given the
+// wake-up alone, and that turn is not his.
+func TestReviewManyQueuedOwnerMessagesBeforeAlert(t *testing.T) {
+	t.Parallel()
+
+	svc, clock := newStore(t)
+	ctx := t.Context()
+	start := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	clock.set(start)
+
+	chat, _, err := svc.OpenMainChat(ctx, orchestration.DefaultBotID, "", "", orchestration.ChatModel{})
+	require.NoError(t, err)
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "read my unread mail")
+	require.NoError(t, err)
+
+	sup, p, pi := scriptedSupervisor(t, svc, chat.ID)
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+	require.Len(t, pi.prompts, 1)
+
+	clock.set(start.Add(time.Second))
+
+	for i := range 25 {
+		_, queued, err := svc.SendOwnerMessage(ctx, chat.ID,
+			orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: fmt.Sprintf("and item %d", i)}, true)
+		require.NoError(t, err)
+		require.NotNil(t, queued)
+	}
+
+	clock.set(start.Add(2 * time.Second))
+	_, err = svc.WakeMainChat(ctx, orchestration.DefaultBotID, "A new finding fired in the alerting layer.")
+	require.NoError(t, err)
+
+	p.handle(ctx, []byte(`{"type":"agent_settled","aborted":false}`))
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+	require.Len(t, pi.prompts, 2)
+	require.Contains(t, pi.prompts[1], "and item 24", "his queued messages go first, as one turn")
+
+	p.handle(ctx, []byte(`{"type":"agent_settled","aborted":false}`))
+	require.NoError(t, sup.deliver(ctx, chat.ID))
+	require.Len(t, pi.prompts, 3)
+	assert.Contains(t, pi.prompts[2], "A new finding fired in the alerting layer.")
+	assert.NotContains(t, pi.prompts[2], "and item", "the wake-up is a turn of its own")
+
+	mine, err := svc.OwnerTurn(ctx, chat.ID)
+	require.NoError(t, err)
+	assert.False(t, mine, "pi was given only the wake-up: the turn is not the owner's")
 }
