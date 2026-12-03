@@ -176,6 +176,8 @@ or finish it, even after a wait returns its events: a finished Run takes no fix 
 changed, pass the request to that chat with `hypomnema chat --chat <chat_id> --text-file <file>`, or tell the owner
 to write there. A question to the owner stays the owner's, and the owner may still cancel the Run.
 
+Promise the owner a later update only when something will wake you for it: a worker's report, a Task or Run event, a background command, a Routine or a wait you set. Otherwise finish the work now, or say plainly what it waits for and who must act.
+
 A chat with an open Run cannot be deleted, nor its Bot removed with its chats: the answer is a conflict until
 the Run is finished or canceled. Tell the owner which Run holds it; an ended Run lets the chat go as before.
 
