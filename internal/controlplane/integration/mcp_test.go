@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
@@ -267,3 +269,88 @@ func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// pausingStore runs a hook before a Connection is saved: the moment a change of a server is half done.
+type pausingStore struct {
+	integration.Store
+
+	mu         sync.Mutex
+	beforeSave func() error
+}
+
+func (p *pausingStore) SaveServiceConnection(ctx context.Context, c orchestration.Connection, chats *bool,
+) (orchestration.Connection, error) {
+	p.mu.Lock()
+	hook := p.beforeSave
+	p.beforeSave = nil
+	p.mu.Unlock()
+
+	if hook != nil {
+		if err := hook(); err != nil {
+			return orchestration.Connection{}, err
+		}
+	}
+
+	return p.Store.SaveServiceConnection(ctx, c, chats)
+}
+
+// Scenario (review of PR #1784, round 1, and CodeRabbit's major comment): the owner moves mcp:docs to another
+// address with another key while a check of it runs. Whatever moment the check reads, the old address is sent only
+// the old key and the new address only the new one. A move whose save fails leaves the old pair in use.
+func TestReviewStatusCheckKeepsHeadersWithTheirServer(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	old, moved := newMCPServer(t), newMCPServer(t)
+	old.wants("Bearer old-key-0123456789")
+	moved.wants("Bearer new-key-0123456789")
+
+	store := &pausingStore{Store: w.orch}
+	w.svc = integration.New(store, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(old.client(t))
+
+	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: old.URL, Headers: map[string]string{"Authorization": "Bearer old-key-0123456789"},
+	})
+	require.NoError(t, err)
+
+	check := func() error {
+		_, err := w.svc.Check(ctx, integration.MCPID, "docs")
+
+		return err
+	}
+
+	// A move whose save fails: the check in its window, and the one after it, use one pair.
+	store.mu.Lock()
+	store.beforeSave = func() error {
+		require.NoError(t, check())
+
+		return errors.New("the database went away")
+	}
+	store.mu.Unlock()
+
+	_, err = w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: moved.URL, Headers: map[string]string{"Authorization": "Bearer new-key-0123456789"},
+	})
+	require.Error(t, err)
+	require.NoError(t, check())
+
+	// The move that is saved: a check in its window.
+	store.mu.Lock()
+	store.beforeSave = check
+	store.mu.Unlock()
+
+	_, err = w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: moved.URL, Headers: map[string]string{"Authorization": "Bearer new-key-0123456789"},
+	})
+	require.NoError(t, err)
+
+	got, err := w.svc.Check(ctx, integration.MCPID, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, mcpclient.StateConnected, got.MCP.State)
+	assert.Equal(t, moved.URL, got.Address)
+
+	assert.NotContains(t, old.sent(), "Bearer new-key-0123456789", "the old address was sent the new key")
+	assert.NotContains(t, moved.sent(), "Bearer old-key-0123456789", "the new address was sent the old key")
+	assert.Contains(t, moved.sent(), "Bearer new-key-0123456789")
+}

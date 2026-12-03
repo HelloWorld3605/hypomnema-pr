@@ -36,23 +36,6 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 
 	ctx := t.Context()
 
-	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-
-	entry, err := vault.GenerateKey("k1")
-	require.NoError(t, err)
-	keys, err := vault.ParseKeyring(entry, "k1")
-	require.NoError(t, err)
-
-	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
-	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, keys,
-		func(ctx context.Context, ref string) ([]string, error) {
-			name, _ := vault.NameFromRef(ref)
-
-			return svc.ConnectionsUsingSecret(ctx, name)
-		})
-
 	const key = "Bearer ctx7sk-777"
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "context7", Version: "1"}, nil)
@@ -65,7 +48,7 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true})
-	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	w, remote, secrets := mcpCLIWorld(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != key {
 			w.WriteHeader(http.StatusUnauthorized)
 
@@ -74,26 +57,6 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 
 		handler.ServeHTTP(w, r)
 	}))
-	t.Cleanup(remote.Close)
-
-	base, ok := remote.Client().Transport.(*http.Transport)
-	require.True(t, ok)
-
-	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID, integration.MCP()).
-		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
-
-	stop := make(chan struct{})
-	t.Cleanup(func() { close(stop) })
-
-	mux := http.NewServeMux()
-	require.NoError(t, clientapi.New(svc, slog.New(slog.DiscardHandler), stop).WithIntegrations(integrations).
-		Register(mux))
-
-	hs := httptest.NewServer(mux)
-	t.Cleanup(hs.Close)
-
-	w := &world{svc: svc, url: hs.URL, home: filepath.Join(t.TempDir(), "home")}
-	w.login(t, bearertoken.Owner)
 
 	out, err := w.cmdIn(t, "# Context7's key\nAuthorization: "+key+"\n",
 		"integrations", "mcp", "add", "context7", "--url", remote.URL+"/mcp", "--headers-file", "-")
@@ -161,4 +124,85 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 	out, err = w.cmd(t, "integrations", "mcp", "list")
 	require.NoError(t, err)
 	assert.NotContains(t, out, "other")
+}
+
+// mcpCLIWorld is the CLI logged in as the owner to a control plane whose Integrations speak to one remote MCP server,
+// an HTTPS test server answering with handler, which the client trusts and may reach on its loopback address.
+func mcpCLIWorld(t *testing.T, handler http.Handler) (*world, *httptest.Server, *vault.Service) {
+	t.Helper()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	entry, err := vault.GenerateKey("k1")
+	require.NoError(t, err)
+	keys, err := vault.ParseKeyring(entry, "k1")
+	require.NoError(t, err)
+
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, keys,
+		func(ctx context.Context, ref string) ([]string, error) {
+			name, _ := vault.NameFromRef(ref)
+
+			return svc.ConnectionsUsingSecret(ctx, name)
+		})
+
+	remote := httptest.NewTLSServer(handler)
+	t.Cleanup(remote.Close)
+
+	base, ok := remote.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID, integration.MCP()).
+		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
+
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+
+	mux := http.NewServeMux()
+	require.NoError(t, clientapi.New(svc, slog.New(slog.DiscardHandler), stop).WithIntegrations(integrations).
+		Register(mux))
+
+	hs := httptest.NewServer(mux)
+	t.Cleanup(hs.Close)
+
+	w := &world{svc: svc, url: hs.URL, home: filepath.Join(t.TempDir(), "home")}
+	w.login(t, bearertoken.Owner)
+
+	return w, remote, secrets
+}
+
+// Scenario (review of PR #1784, round 1): a server whose JSON-RPC error repeats the request's Authorization
+// header back, with HTTP 400. Neither the status the CLI prints nor its JSON, nor `integrations mcp list`, holds the
+// value the owner gave, whole or as its token.
+func TestReviewReturnedStatusDoesNotPrintHeader(t *testing.T) {
+	t.Parallel()
+
+	const token = "ctx7sk-echoed-secret-0123456789"
+
+	w, remote, _ := mcpCLIWorld(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{
+			"code": -32600, "message": "bad credential " + r.Header.Get("Authorization") + " for " +
+				r.Header.Get("X-Api-Key"),
+		}})
+	}))
+
+	out, err := w.cmdIn(t, "Authorization: Bearer "+token+"\nX-Api-Key: other-key-abcdefgh\n",
+		"integrations", "mcp", "add", "echo", "--url", remote.URL, "--headers-file", "-")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "could not be spoken to", "the server's error is still said")
+
+	raw, err := w.cmd(t, "integrations", "mcp", "list", "--json")
+	require.NoError(t, err)
+
+	listed, err := w.cmd(t, "integrations", "mcp", "list")
+	require.NoError(t, err)
+
+	for _, printed := range []string{out, raw, listed} {
+		assert.NotContains(t, printed, token)
+		assert.NotContains(t, printed, "other-key-abcdefgh")
+	}
 }
