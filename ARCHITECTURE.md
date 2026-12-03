@@ -2552,18 +2552,23 @@ flowchart LR
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
-  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first three
-  PRs and the fourth, the Bot wake-up, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source,
-  AWS cost, registered by `serve`;
-  the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
-  `alerting_sources` switches it on.
+  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1,
+  [research](docs/research/2026-12-02-alerting-detection-core.md)): the detection layer in code. A source looks at
+  one of the owner's systems and returns what is wrong as findings; the core decides, without a model, when a finding
+  fires, recovers and resolves and when the owner is told; a card tells him, and a Bot he named may be woken to
+  explain. One source exists, AWS cost, registered by `serve` and off until the owner switches it on
+  (`hypomnema alerting sources set`). A source is read only while on: a source off, or on without its Connection,
+  reads and pays nothing.
   - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
     whole number of the 10 s tick; `For`; `KeepFiringFor`; `Repeat`, the repeat interval, 4 h by default, `NoRepeat`
     for once per episode). `serve` runs the scheduler: ticks aligned on 10 s; a source registered and switched on in
     `alerting_sources` is read on the ticks of its turn, offset by a hash of its name, and skips a turn while its
     last read runs; the stop waits for the reads. A read is given the source's settings as the tick read them (its
-    `Since` and `Connection`), and the end of a read is recorded only while the source still reads that Connection.
-    A read that fails changes nothing. `Collect` returns every condition that holds in what it covered, and the
+    `Since` and `Connection`), and the end of a read that succeeded is recorded only while the source still reads
+    that Connection. A read that fails changes nothing. A read that got no fresh data but judged its findings over
+    the last good data returns them with `Collected.Failed`: they move as any read's, and the read is not recorded
+    as one that succeeded. Each read's tick, Connection and error are kept in memory as the source's last attempt
+    (Prometheus's last scrape, Grafana's last evaluation), so a restart forgets them. `Collect` returns every condition that holds in what it covered, and the
     `Scope` of that (labels, such as the AWS account): each finding returned is given them, and only the open
     findings carrying them are judged, so a fingerprint within the scope that it leaves out no longer holds, and a
     finding of another scope is left as it is. A finding opens `pending` (with `For`) or `firing`, fires after
@@ -2594,8 +2599,8 @@ flowchart LR
     so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
     the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap and
     counts on the UTC day of its own write, refusing a day earlier than the one counted), the last Bot wake-up
-    (`TakeWake`) and the last read (forgotten when the source is set to another Connection, and recorded only for
-    the Connection the read was of).
+    (`TakeWake`) and the last read that succeeded, `last_collected_at` (forgotten when the source is set to another
+    Connection, and recorded only for the Connection the read was of).
   - **AWS cost** (`alerting/awscost`, source `aws-cost`, read once a day, each finding told once): its Connection
     (`aws:<label>`) gives the account (the role's) and the session (`integration.RoleProvider`). The last complete
     day is two days back in UTC. The first read asks Cost Explorer's `GetCostAndUsage` (us-east-1, no SDK retries)
@@ -2611,7 +2616,26 @@ flowchart LR
     finds nothing (an account still learning). A read that fails or hits the cap stores nothing, marks those 30 days
     stale, finds what the last good read found, however long ago, and is a finding of its own (`read-failed`,
     subject the account) until a read of the account succeeds. A read's scope is its account, so a read of another
-    Connection's account never resolves this account's findings. Without a Connection nothing is asked.
+    Connection's account never resolves this account's findings. Without a Connection nothing is asked. A read
+    that fails or hits the cap is `Failed`, so it is not the source's last read that succeeded.
+  - **Costs and the cap**: Cost Explorer charges $0.01 a request. A read asks only for the days not stored, about one
+    request a day (the first read one for 30 days), each page counted against the cap of 20 a day before it is made
+    (`TakePaidRequest`); a read the cap stops is a failed read. Switching the source on pays nothing at once: its
+    first read comes on its turn of the day.
+  - **Owner commands** (owner's tokens only; a coordinator's, a Bot's or a gateway key is refused): `hypomnema
+    alerting sources` (`GET /alerting/sources`) lists each registered source: on or off, its Connection and Bot, its
+    interval, its last read that succeeded (from the store) apart from its last attempt and that attempt's error
+    (since the server started), the paid requests of today (UTC) against its cap, and its health: `off`; `unknown`,
+    on and not read yet; `failed`, its last attempt failed; `stale`, no read succeeded for two of its intervals
+    (Grafana's `missing_series_evals_to_resolve` of 2), counted from when the owner last set it when it never read;
+    `ok`. `hypomnema alerting sources set <source> --on|--off [--connection <integration>:<label>]
+    [--bot <bot>|--no-bot]` (`PUT /alerting/sources/{source}`) keeps what a flag leaves out; it refuses a source no code registered, a
+    Connection that is not there or not of the source's Integration (`Connected`; the AWS cost source's is `aws`),
+    a source switched on without one, and a Bot that is not there; a Connection left unchanged is checked only when
+    switching on, so a source whose Connection was removed can still be switched off. `hypomnema alerting findings
+    [--open|--all] [--source <source>] [--json]` (`GET /alerting/findings`) lists the open findings, the oldest first,
+    or with `--all` the resolved ones too, the newest first, up to 500: fingerprint, severity, state, title, start
+    and end, and the last notice; `--json` adds labels and blocks. No web page shows findings yet.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups

@@ -174,14 +174,28 @@ func TestAFailedReadIsItsOwnFindingUntilAReadSucceeds(t *testing.T) {
 		s.after(24 * time.Hour)
 		require.Equal(t, []string{rise}, s.open())
 
+		good, err := s.store.GetSource(t.Context(), awscost.Name)
+		require.NoError(t, err)
+		require.NotNil(t, good.LastCollectedAt, "the first read succeeded")
+
 		s.ce.fail(mainAccount, errors.New("connection reset by peer"))
 		s.after(48 * time.Hour)
 		assert.ElementsMatch(t, []string{rise, mainAccount + " read-failed"}, s.open(), "the rise stays open")
 		assert.Contains(t, s.owner.told(), "Warning: AWS cost of account "+mainAccount+" was not read")
 
+		// The failed read is not a read that succeeded (review of PR #1778): the last one stays the first day's.
+		afterFailure, err := s.store.GetSource(t.Context(), awscost.Name)
+		require.NoError(t, err)
+		assert.Equal(t, good.LastCollectedAt, afterFailure.LastCollectedAt, "a failed read is not the last good one")
+
 		s.ce.fail(mainAccount, nil)
 		s.after(72 * time.Hour)
 		assert.Equal(t, []string{rise}, s.open(), "a read that succeeds resolves the failed read")
+
+		recovered, err := s.store.GetSource(t.Context(), awscost.Name)
+		require.NoError(t, err)
+		require.NotNil(t, recovered.LastCollectedAt)
+		assert.True(t, recovered.LastCollectedAt.After(*good.LastCollectedAt), "the read that succeeded is recorded")
 		assert.Contains(t, s.owner.told(), "Resolved (was Warning): AWS cost of account "+mainAccount+" was not read")
 	})
 }
