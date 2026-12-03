@@ -18,8 +18,8 @@ ALTER TABLE accounts RENAME COLUMN off_code_next TO off_code;
 
 -- +goose Down
 -- The schema before has no code for an account refused for good: such an account stays off (status disabled), without
--- why or when, which it cannot keep, as an account the owner turned off by hand (as he did the four Claude accounts
--- Anthropic refused before this change, issue #1763).
+-- why or when, which it cannot keep, as an account the owner turned off by hand (as he did four Claude accounts before
+-- this change, issue #1763).
 UPDATE accounts SET off_code = NULL, off_reason = NULL, off_at = NULL WHERE off_code = 'account_refused';
 ALTER TABLE accounts ADD COLUMN off_code_next TEXT
     CHECK (off_code_next IS NULL OR off_code_next IN ('workspace_deactivated'));

@@ -98,8 +98,8 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
 type RefusedAccounts interface {
 	// TakeAccountOff takes the account out of use while token (its version) is still the account's current token set;
 	// reason is the provider's code and message, which it keeps short and without secrets. An account already off
-	// stays as it is.
-	TakeAccountOff(ctx context.Context, runtime string, token AccountToken, reason string) error
+	// stays as it is. taken says this call took it out of use.
+	TakeAccountOff(ctx context.Context, runtime string, token AccountToken, reason string) (taken bool, err error)
 }
 
 // takeAccountOff takes an account out of use after its vendor refused it for good (issue #1763); false when the
@@ -111,7 +111,8 @@ func (s *Server) takeAccountOff(ctx context.Context, runtime string, token Accou
 		return false
 	}
 
-	if err := refused.TakeAccountOff(context.WithoutCancel(ctx), runtime, token, reason); err != nil {
+	taken, err := refused.TakeAccountOff(context.WithoutCancel(ctx), runtime, token, reason)
+	if err != nil {
 		s.logger.ErrorContext(ctx, "taking an account refused for good out of use",
 			slog.String("event", "modelgateway.account_off_failed"), slog.String("account_id", token.AccountID),
 			slog.String("error", err.Error()))
@@ -119,8 +120,12 @@ func (s *Server) takeAccountOff(ctx context.Context, runtime string, token Accou
 		return false
 	}
 
-	s.logger.WarnContext(ctx, "an account refused for good is out of use",
-		slog.String("event", "modelgateway.account_off"), slog.String("account_id", token.AccountID))
+	// Logged only when this refusal took it off: a late one for a token set signed in over, or an account already off,
+	// changed nothing (review of PR #1768).
+	if taken {
+		s.logger.WarnContext(ctx, "an account refused for good is out of use",
+			slog.String("event", "modelgateway.account_off"), slog.String("account_id", token.AccountID))
+	}
 
 	return true
 }

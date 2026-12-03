@@ -87,13 +87,15 @@ func (a *accounts) workspacesOff() ([]string, []string) {
 }
 
 // TakeAccountOff records an account the vendor refused for good (issue #1763).
-func (a *accounts) TakeAccountOff(_ context.Context, _ string, token modelgateway.AccountToken, reason string) error {
+func (a *accounts) TakeAccountOff(
+	_ context.Context, _ string, token modelgateway.AccountToken, reason string,
+) (bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	a.refused, a.refusedReasons = append(a.refused, token.AccountID), append(a.refusedReasons, reason)
 
-	return nil
+	return true, nil
 }
 
 // accountsRefused are the accounts taken out of use as refused for good, and why, in order.

@@ -1154,22 +1154,24 @@ func (s *Service) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reas
 // TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763), and tells the owner
 // once for each time it goes off (orchestration). version is the vault version of the token set the vendor refused:
 // once the account has another, such as after the owner signed it in again, nothing is recorded. reason is the
-// vendor's code and message; only the account and the notice are logged.
-func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID string, version int, reason string) error {
+// vendor's code and message; only the account and the notice are logged. taken says this call took it out of use.
+func (s *Service) TakeAccountOff(
+	ctx context.Context, runtime, accountID string, version int, reason string,
+) (taken bool, err error) {
 	a, err := s.Get(ctx, accountID)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	name, ok := vault.NameFromRef(a.SecretRef)
 	if !ok {
-		return nil // No token set here to have been refused.
+		return false, nil // No token set here to have been refused.
 	}
 
 	off, err := s.accounts.TakeAccountOff(ctx, runtime, accountID,
 		orchestration.RefusedToken{Secret: name, Version: version}, reason)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if off.Taken {
@@ -1178,7 +1180,7 @@ func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID string,
 			slog.String("notice", off.Notice))
 	}
 
-	return nil
+	return off.Taken, nil
 }
 
 // verificationCode is why an account Google wants verified rests: Google refuses the account until it is (403

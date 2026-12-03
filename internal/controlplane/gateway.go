@@ -184,7 +184,7 @@ func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountI
 // TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763).
 func (g gatewayAccounts) TakeAccountOff(ctx context.Context, runtime string, token modelgateway.AccountToken,
 	reason string,
-) error {
+) (bool, error) {
 	return g.subs.TakeAccountOff(ctx, runtime, token.AccountID, token.Version, reason)
 }
 
