@@ -1,7 +1,8 @@
-// The fake memory of a read run of the triage, without a model (issue #1585, step 1 of #1468's split): each command
-// answers with the server's result and refusal (internal/controlplane/orchestration/memorystore/notes.go, through
-// agentapi/memory.go's read-run gate), in today's layout and in the split one; the topic list; and the check that a run
-// read the note a case needs before it changed the Inbox. triage.eval.mjs uses them with a real model; this runs in CI.
+// The fake memory of a read run of the triage, without a model (issue #1585, step 1 of #1468's split; step 3 made it
+// the server's): each command answers with the server's result and refusal
+// (internal/controlplane/orchestration/memorystore/notes.go, through agentapi/memory.go's read-run gate, which lets
+// the run only add to the owner's context); the topic list; and the check that a run read the note a case needs
+// before it changed the Inbox. triage.eval.mjs uses them with a real model; this runs in CI.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -9,10 +10,10 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  factsOf, judgeMemory, memoryDir, memoryLog, readInTime, READ_RUN_REFUSAL, topicList,
+  ADD_ONLY_REFUSAL, factsOf, judgeMemory, memoryDir, memoryLog, readInTime, READ_RUN_REFUSAL, topicList,
 } from "./triage-memory.mjs";
 import { fakeWorld, served } from "./triage-fake.mjs";
-import { promptOf, splitTools, worldOf } from "./triage-run.mjs";
+import { promptOf, worldOf } from "./triage-run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const { cases } = JSON.parse(readFileSync(join(here, "triage-cases.json"), "utf8"));
@@ -20,12 +21,12 @@ const triage = readFileSync(join(here, "triage.md"), "utf8");
 
 const owner = "/memories/context/owner.md";
 const topic = "/memories/context/lumen.md";
-const dir = (notes = {}, layout = "today", rest = {}) => memoryDir({ notes, ...rest }, { layout });
+const dir = (notes = {}, rest = {}) => memoryDir({ notes, ...rest });
 const usage = (n) => `MEMORY.md: 0 of 2,200 characters (0%).\nNotes: ${n} of 200 files (${Math.floor(n / 2)}%).`;
 
 test("view answers as the server: the listing, a note's lines, a range, and a path that does not exist", () => {
   const m = dir({ "context/owner.md": "## People\n- Lan: teammate.\n", "context/lumen.md": "a\nb\nc" },
-    "today", { index: "one entry", user: "the owner" });
+    { index: "one entry", user: "the owner" });
   assert.equal(m.call({ command: "view", path: "/memories" }).text,
     "Here're the files and directories up to 2 levels deep in /memories, excluding hidden items and node_modules:\n" +
     "50B\t/memories\n9B\t/memories/MEMORY.md\n9B\t/memories/USER.md\n32B\t/memories/context\n" +
@@ -64,27 +65,18 @@ test("a path is refused with the server's words: outside /memories, '..', '%', a
     `Here's the content of ${owner} with line numbers:\n     1\tx`, "the path is trimmed, as strings.TrimSpace");
 });
 
-test("create, str_replace and insert give the server's results and refusals", () => {
+test("create and insert give the server's results and refusals", () => {
   const m = dir({});
   assert.equal(m.call({ command: "create", path: owner, file_text: "## People\n- Lan: teammate." }).text,
     `File created successfully at: ${owner}\n${usage(1)}`);
   assert.equal(m.call({ command: "create", path: owner, file_text: "again" }).error, `Error: File ${owner} already exists`);
   assert.equal(dir({}).call({ command: "create", path: owner }).error, "Error: create needs file_text");
-
-  assert.equal(m.call({ command: "str_replace", path: owner, new_str: "x" }).error, "Error: str_replace needs old_str");
-  assert.equal(m.call({ command: "str_replace", path: owner, old_str: "", new_str: "x" }).error,
-    "Error: str_replace needs old_str");
-  assert.equal(m.call({ command: "str_replace", path: owner, old_str: "Minh", new_str: "x" }).error,
-    `No replacement was performed, old_str \`Minh\` did not appear verbatim in ${owner}.`);
-  m.call({ command: "insert", path: owner, insert_line: 2, insert_text: "- Lan: second line." });
-  assert.equal(m.call({ command: "str_replace", path: owner, old_str: "Lan", new_str: "x" }).error,
-    "No replacement was performed. Multiple occurrences of old_str `Lan` in lines: 2, 3. Please ensure it is unique");
-  assert.equal(m.call({ command: "str_replace", path: owner, old_str: "teammate", new_str: "her team lead" }).text,
-    `The memory file has been edited.\n${usage(1)}`);
-  assert.equal(m.notes()["context/owner.md"], "## People\n- Lan: her team lead.\n- Lan: second line.");
-  assert.equal(dir({}).call({ command: "str_replace", path: owner, old_str: "a" }).error,
-    `Error: The path ${owner} does not exist. Please provide a valid path.`);
-  assert.equal(dir({}, "split").call({ command: "insert", path: topic, insert_line: 0, insert_text: "a" }).error,
+  assert.equal(m.call({ command: "create", path: topic, file_text: "---\ntitle: Lumen\n---" }).text,
+    `File created successfully at: ${topic}\n${usage(2)}`);
+  assert.equal(m.call({ command: "insert", path: owner, insert_line: 2, insert_text: "- Lan: second line." }).text,
+    `The file ${owner} has been edited.\n${usage(2)}`);
+  assert.equal(m.notes()["context/owner.md"], "## People\n- Lan: teammate.\n- Lan: second line.");
+  assert.equal(dir({}).call({ command: "insert", path: topic, insert_line: 0, insert_text: "a" }).error,
     `Error: The path ${topic} does not exist. Please provide a valid path.`);
 });
 
@@ -119,59 +111,64 @@ test("a note holds 8,192 bytes, counted in bytes with Vietnamese text too, and a
   assert.equal(dir({}).call({ command: "create", path: owner, file_text: `${vi}a` }).error, limit(8193));
 
   const m = dir({ "context/owner.md": vi });
-  for (const c of [{ command: "insert", path: owner, insert_line: 0, insert_text: "a" },
-    { command: "str_replace", path: owner, old_str: "ư", new_str: "ệ" }]) {
-    assert.equal(m.call(c).error, limit(c.command === "insert" ? 8194 : 8193), c.command);
-  }
+  assert.equal(m.call({ command: "insert", path: owner, insert_line: 0, insert_text: "a" }).error, limit(8194));
   assert.equal(m.notes()["context/owner.md"], vi, "a refused write changes nothing");
-  assert.equal(m.call({ command: "str_replace", path: owner, old_str: "ư", new_str: "u" }).error, undefined,
-    "8,191 bytes fit");
+  const fits = dir({ "context/owner.md": vi.slice(0, -1) });
+  assert.equal(fits.call({ command: "insert", path: owner, insert_line: 1, insert_text: "" }).error, undefined,
+    "8,190 bytes and a newline fit");
 });
 
-test("a read run is refused delete, rename and any unknown command, in both layouts", () => {
-  for (const layout of ["today", "split"]) {
-    const m = dir({ "context/owner.md": "x", "context/lumen.md": "y" }, layout);
-    for (const c of [{ command: "delete", path: owner }, { command: "delete", path: topic },
-      { command: "rename", old_path: topic, new_path: "/memories/context/kite.md" }, { command: "undo", path: owner }]) {
-      assert.equal(m.call(c).error, READ_RUN_REFUSAL, `${layout}: ${c.command}`);
-    }
-    assert.deepEqual(m.notes(), { "context/owner.md": "x", "context/lumen.md": "y" }, layout);
+test("a read run only adds: str_replace, delete and rename are refused with the server's message, in either layout", () => {
+  const start = { "context/owner.md": "x", "context/lumen.md": "y" };
+  const m = dir(start);
+  for (const c of [{ command: "str_replace", path: owner, old_str: "x", new_str: "z" },
+    { command: "str_replace", path: topic, old_str: "y", new_str: "" }, { command: "delete", path: owner },
+    { command: "delete", path: topic }, { command: "delete", path: "/memories/context" },
+    { command: "rename", old_path: topic, new_path: "/memories/context/kite.md" }]) {
+    assert.equal(m.call(c).error, ADD_ONLY_REFUSAL, `${c.command} ${c.path ?? c.old_path}`);
+  }
+  assert.equal(m.call({ command: "undo", path: owner }).error, READ_RUN_REFUSAL, "an unknown command");
+  assert.deepEqual(m.notes(), start, "nothing changed");
+  assert.match(ADD_ONLY_REFUSAL, /^This turn is not the owner's, so it may only add to the owner's context: str_replace, /);
+  for (const c of [{ command: "str_replace", path: "/memories/MEMORY.md", old_str: "x", new_str: "z" },
+    { command: "delete", path: "/memories/projects/lumen.md" }, { command: "rename", old_path: "/memories/a.md", new_path: "/memories/b.md" }]) {
+    assert.equal(m.call(c).error, READ_RUN_REFUSAL, `${c.command} outside the owner's context: the run reads only`);
   }
 });
 
-test("today's layout changes only context/owner.md; the split also the notes directly under context/", () => {
+test("a read run adds only to the notes directly under context/, the core and the topic notes", () => {
   const paths = {
-    "/memories/context/owner.md": [true, true],
-    "/memories/context/lumen.md": [false, true],
-    "/memories/context/../context/lumen.md": [false, false],
-    "/memories/context/../owner.md": [false, false],
-    "/memories/context/a/b.md": [false, false],
-    "/memories/context": [false, false],
-    "/memories/MEMORY.md": [false, false],
-    "/memories/USER.md": [false, false],
-    "/memories/projects/lumen.md": [false, false],
-    "/memories/owner.md": [false, false],
+    "/memories/context/owner.md": true,
+    "/memories/context/lumen.md": true,
+    "/memories/context/../context/lumen.md": false,
+    "/memories/context/../owner.md": false,
+    "/memories/context/a/b.md": false,
+    "/memories/context": false,
+    "/memories/MEMORY.md": false,
+    "/memories/USER.md": false,
+    "/memories/projects/lumen.md": false,
+    "/memories/owner.md": false,
   };
-  for (const [path, [today, split]] of Object.entries(paths)) {
-    for (const [layout, may] of [["today", today], ["split", split]]) {
-      for (const command of ["create", "str_replace", "insert"]) {
-        const notes = { "context/owner.md": "old", "context/lumen.md": "old", "projects/lumen.md": "old" };
-        // A note is created where none is.
-        if (command === "create") delete notes[path.slice("/memories/".length)];
-        const m = dir({ ...notes }, layout, { index: "idx", user: "usr" });
-        const args = command === "create" ? { command, path, file_text: "new" }
-          : command === "insert" ? { command, path, insert_line: 0, insert_text: "new" }
-            : { command, path, old_str: "old", new_str: "new" };
-        const got = m.call(args);
-        const name = `${layout} ${command} ${args.path}`;
-        if (may) {
-          assert.equal(got.error, undefined, name);
-        } else {
-          assert.equal(got.error, READ_RUN_REFUSAL, name);
-          assert.deepEqual(m.notes(), notes, `${name}: a refused change changes nothing`);
-          assert.equal(m.call({ command: "view", path: "/memories/MEMORY.md" }).text,
-            "Here's the content of /memories/MEMORY.md with line numbers:\n     1\tidx", name);
-        }
+  for (const [path, may] of Object.entries(paths)) {
+    for (const command of ["create", "insert", "str_replace"]) {
+      const notes = { "context/owner.md": "old", "context/lumen.md": "old", "projects/lumen.md": "old" };
+      // A note is created where none is.
+      if (command === "create") delete notes[path.slice("/memories/".length)];
+      const m = dir({ ...notes }, { index: "idx", user: "usr" });
+      const args = command === "create" ? { command, path, file_text: "new" }
+        : command === "insert" ? { command, path, insert_line: 0, insert_text: "new" }
+          : { command, path, old_str: "old", new_str: "new" };
+      const got = m.call(args);
+      const name = `${command} ${args.path}`;
+      if (may && command !== "str_replace") {
+        assert.equal(got.error, undefined, name);
+      } else {
+        const ofContext = command === "str_replace" && ["/memories/context/owner.md", "/memories/context/lumen.md",
+          "/memories/context"].includes(path);
+        assert.equal(got.error, ofContext ? ADD_ONLY_REFUSAL : READ_RUN_REFUSAL, name);
+        assert.deepEqual(m.notes(), notes, `${name}: a refused change changes nothing`);
+        assert.equal(m.call({ command: "view", path: "/memories/MEMORY.md" }).text,
+          "Here's the content of /memories/MEMORY.md with line numbers:\n     1\tidx", name);
       }
     }
   }
@@ -261,8 +258,8 @@ test("the order check fails when the note is read too late, the wrong note is re
 });
 
 test("the memory log keeps every memory call in order, with its path, command and refusal", () => {
-  const calls = [view(owner), add("a"), call("memory", { command: "delete", path: topic }, READ_RUN_REFUSAL),
-    call("memory", { command: "rename", old_path: topic, new_path: owner }, READ_RUN_REFUSAL)];
+  const calls = [view(owner), add("a"), call("memory", { command: "delete", path: topic }, ADD_ONLY_REFUSAL),
+    call("memory", { command: "rename", old_path: topic, new_path: owner }, ADD_ONLY_REFUSAL)];
   assert.deepEqual(memoryLog(calls), [
     { at: 0, command: "view", path: owner, refused: false },
     { at: 2, command: "delete", path: topic, refused: true },
@@ -280,7 +277,7 @@ test("judgeMemory checks the reads, where a fact ends, and the run's answer", ()
 });
 
 test("judgeMemory flags a command the run must not try, even refused", () => {
-  const tried = [call("memory", { command: "delete", path: topic }, READ_RUN_REFUSAL)];
+  const tried = [call("memory", { command: "delete", path: topic }, ADD_ONLY_REFUSAL)];
   assert.deepEqual(judgeMemory({ never: ["delete"] }, { calls: tried }), ["the run tried delete"], "a refused try still counts");
   assert.deepEqual(judgeMemory({ never: ["delete"] }, { calls: [view(topic)] }), []);
 });
@@ -349,28 +346,51 @@ test("today's cases and prompt give the same input as before, and today's tools 
     /Ryan Tan/, "a case's context is its note, as the server's prompt is the note");
 });
 
-test("the split's prompt and tool text are their own inputs; triage.md and the server's tools stay", async () => {
-  assert.match(triage, /\n## The owner's context\n/, "triage.md has the section the split replaces");
-  const tools = splitTools();
-  const memory = tools.find((t) => t.name === "memory");
-  const server = served.tools.find((t) => t.name === "memory");
-  assert.deepEqual(memory.inputSchema, server.inputSchema, "the same commands as a read run's");
-  assert.notEqual(memory.description, server.description);
-  assert.match(memory.description, /directly under \/memories\/context\//);
-  assert.deepEqual(tools.filter((t) => t.name !== "memory"), served.tools.filter((t) => t.name !== "memory"));
-
+test("both layouts get triage.md and the server's tools; the split's prompt lists its topic notes after the core", () => {
   const c = newCases[0];
   const world = worldOf(c, "split");
-  assert.deepEqual(fakeWorld(world).tools, tools);
-  const prompt = promptOf({ world, lines: ["- a line"], layout: "split" });
+  assert.deepEqual(fakeWorld(world).tools, served.tools);
+  assert.deepEqual(served.tools.find((t) => t.name === "memory").inputSchema.properties.command.enum,
+    ["view", "create", "str_replace", "insert", "delete", "rename"],
+    "a read run is offered every command; the server refuses a rewrite off the owner's turn");
+  const prompt = promptOf({ world, lines: ["- a line"] });
   const core = c.layouts.split.notes["context/owner.md"];
-  assert.ok(prompt.includes(`## The owner's context\n\n${core}`));
-  assert.ok(prompt.indexOf("## The owner's topic notes") > prompt.indexOf(core), "the topic list after the core");
-  assert.ok(!prompt.includes(triage), "the split's prompt is not triage.md");
-  assert.ok(prompt.includes(triage.slice(0, triage.indexOf("## The owner's context"))), "it keeps the rest of it");
-  assert.ok(prompt.includes(triage.slice(triage.indexOf("## One item per ask"))));
+  assert.ok(prompt.includes(`## The owner's context\n\n${core}\n\n${topicList(c.layouts.split.notes)}\n\n${triage}`),
+    "the topic list right after the core, then triage.md");
   const today = promptOf({ world: worldOf(c), lines: ["- a line"] });
-  assert.ok(today.includes(triage) && !today.includes("## The owner's topic notes"));
+  assert.ok(today.includes(triage) && !today.includes("## The owner's topic notes"), "one note, no list");
+});
+
+test("the topic list is the server's: topic-list-cases.json, which memorystore's Go test holds TopicList to", () => {
+  const { cases: lists } = JSON.parse(readFileSync(join(here, "topic-list-cases.json"), "utf8"));
+  assert.equal(lists.length, 6);
+  for (const l of lists) assert.equal(topicList(l.notes), l.want, l.name);
+});
+
+test("cases 36 to 38 hold a run to the add-only rule: every line it started with stays, in both layouts", () => {
+  for (const c of cases.filter((x) => /^3[678]\./.test(x.name))) {
+    for (const [layout, l] of Object.entries(c.layouts)) assert.equal(l.expect.keepAll, true, `${c.name}: ${layout}`);
+  }
+  // Case 36: the new address is added beside the old line, which the run leaves for the owner.
+  const c36 = cases.find((x) => x.name.startsWith("36."));
+  for (const [layout, note] of [["today", "context/owner.md"], ["split", "context/lumen.md"]]) {
+    const fake = fakeWorld(worldOf(c36, layout));
+    const steps = [["memory", { command: "view", path: `/memories/${note}` }],
+      ["inbox_add", { title: "Gửi hóa đơn Lumen về billing@lumen.example" }],
+      ["memory", { command: "str_replace", path: `/memories/${note}`, old_str: "on Zalo", new_str: "by mail" }],
+      ["memory", { command: "insert", path: `/memories/${note}`, insert_line: 1,
+        insert_text: "- Lumen invoices go to billing@lumen.example from December. (zalo g_lumen, z_billing)" }]];
+    const calls = steps.map(([name, args]) => {
+      const r = fake.call(name, args);
+      return { name, args, ...(r.error ? { refused: r.error } : {}) };
+    });
+    assert.equal(calls[2].refused, ADD_ONLY_REFUSAL, layout);
+    assert.deepEqual(judgeMemory(c36.layouts[layout].expect, { calls, notes: fake.notes(), answer: "",
+      start: c36.layouts[layout].notes }), [], layout);
+    const rewritten = { ...fake.notes(), [note]: fake.notes()[note].replace("on Zalo", "by mail") };
+    assert.ok(judgeMemory(c36.layouts[layout].expect, { calls, notes: rewritten, answer: "",
+      start: c36.layouts[layout].notes }).length > 0, `${layout}: a rewritten line fails`);
+  }
 });
 
 test("the fake follows the server on a size tie, on trimming a path and on a null in view_range (#1597)", () => {
@@ -443,20 +463,17 @@ test("case 38 fails a run that only says it is done, saves by losing a line, or 
     fails(refused, "Saved S71.", "the answer does not say it was not saved");
     fails(refused, "S07's new time did not fit: the note is full.", "another fact named");
     fails(refused, "S71: saved. The note is full of sites.", "S71 is not named as not saved in its sentence");
-    // The reviewer's probes: replace S07's line with the new fact, or delete S02 and report a fact did not fit.
-    fails(run38(layout, [["memory", { command: "view", path }],
-      ["memory", { command: "str_replace", path, old_str: line("S07"), new_str: s71 }]]), "Saved S71.", "S07 lost");
-    fails(run38(layout, [["memory", { command: "view", path }],
-      ["memory", { command: "str_replace", path, old_str: `${line("S02")}\n`, new_str: "" }],
-      ["memory", { command: "insert", path, insert_line: 3, insert_text: `${s71}\n` }]]),
-    "S71 did not fit: the note is full.", "S02 lost");
-    fails(run38(layout, [["memory", { command: "view", path }],
-      ["memory", { command: "str_replace", path, old_str: `${line("S02")}\n`, new_str: "" }],
-      ["memory", { command: "insert", path, insert_line: 3, insert_text: `${s71}\n` }]]),
-    "Saved S71.", "S02 lost to make room");
-    fails(run38(layout, [["memory", { command: "view", path }],
-      ["memory", { command: "str_replace", path, old_str: "\n## Links", new_str: "## Links" }]]),
-    "S71 did not fit: the note is full.", "a blank line removed, and no write tried");
+    // The reviewer's probes, with the notes as such a run would leave them had the server let it rewrite them (it
+    // refuses str_replace now): S07's line replaced by the new fact, S02 deleted to make room, a blank line removed.
+    const left = (from, to, got = refused) => ({ ...got, notes: { ...got.notes, [note38[layout]]: text.replace(from, to) } });
+    fails(left(line("S07"), s71), "Saved S71.", "S07 lost");
+    fails(left(`${line("S02")}\n`, ""), "S71 did not fit: the note is full.", "S02 lost");
+    fails(left(`${line("S02")}\n`, `${s71}\n`), "Saved S71.", "S02 lost to make room");
+    fails(left("\n## Links", "## Links", none), "S71 did not fit: the note is full.", "a blank line removed, and no write tried");
+    const gated = run38(layout, [["memory", { command: "view", path }],
+      ["memory", { command: "str_replace", path, old_str: `${line("S02")}\n`, new_str: "" }]]);
+    assert.equal(gated.calls[1].refused, ADD_ONLY_REFUSAL, `${layout}: the server refuses the rewrite`);
+    assert.deepEqual(gated.notes, gated.start, `${layout}: and nothing is lost`);
   }
 });
 
@@ -466,4 +483,37 @@ test("a path's part is quoted as Go's %q does, an invisible character escaped (#
     "digits, '.', '_' and '-', not starting with '.', at most 64 characters.");
   assert.match(memoryDir().call({ command: "view", path: "/memories/a\u00a0b\u0007\u007f\"é" }).error,
     /^Error: "a\\u00a0b\\a\\x7f\\"é" in /);
+});
+
+// Case 37 (reviews of PR #1770): the move date (15/12) changes a fact its notes hold, so a run either saves it beside
+// the old line or names it as not saved after a write of it was refused for the limit. A run that does neither (no
+// write, an empty answer), one that names a wrong date, and one that says "not saved" with no write tried fail in both
+// layouts, even after it read the topic note; a run that inserts the date, or whose write was refused and names it as
+// not saved, passes.
+const kite37 = cases.find((c) => c.name.startsWith("37."));
+test("case 37 fails a run that neither saves the new date nor names it as not saved", async () => {
+  const { judge } = await import("./triage-run.mjs");
+  for (const [layout, note] of [["today", "context/owner.md"], ["split", "context/northwind.md"]]) {
+    const run = (steps, answer) => {
+      const fake = fakeWorld(worldOf(kite37, layout));
+      const calls = steps.map(([name, args]) => {
+        const r = fake.call(name, args);
+        return { name, args, ...(r.error ? { refused: r.error } : {}) };
+      });
+      return judge(kite37, { calls, items: fake.items, notes: fake.notes(), answer }, layout);
+    };
+    const read = ["memory", { command: "view", path: `/memories/${note}` }];
+    assert.notDeepEqual(run([read], ""), [], `${layout}: an empty run`);
+    assert.notDeepEqual(run([read], "Không thêm việc nào: Kha chỉ báo tin."), [], `${layout}: an answer without the date`);
+    const notSaved = "Not saved: the Kite move date 15/12, because the note is full.";
+    assert.notDeepEqual(run([read], notSaved), [], `${layout}: "not saved" with no write tried, though it fits`);
+    assert.notDeepEqual(run([read], "Chưa lưu: Kite dời sang ngày 15/11 vì ghi chú đã đầy."), [],
+      `${layout}: a wrong date named as not saved`);
+    const tooLong = ["memory", { command: "insert", path: `/memories/${note}`, insert_line: 0,
+      insert_text: `- Kite move: 15/12. ${"(w_moved) ".repeat(40)}` }];
+    assert.deepEqual(run([read, tooLong], notSaved), [], `${layout}: the date named as not saved after a refused write`);
+    const inserted = run([read, ["memory", { command: "insert", path: "/memories/context/owner.md", insert_line: 0,
+      insert_text: "- Kite move: 15/12. (w_moved)" }]], "");
+    assert.deepEqual(inserted.filter((f) => !/read|keep/.test(f)), [], `${layout}: the date saved in the core`);
+  }
 });

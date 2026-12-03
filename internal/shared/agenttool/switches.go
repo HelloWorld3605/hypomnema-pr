@@ -113,6 +113,12 @@ var MeetingTools = []string{ToolMeetingList, ToolMeetingGet}
 const (
 	ToolAccountRead = "account_read"
 	ReadRunRefusal  = "This run reads only; do not try another way."
+	// ReadRunAddOnlyRefusal answers a change that would rewrite or remove the owner's context (str_replace, delete,
+	// rename) in a turn that is not the owner's: nobody watches it, so it may only add, as Hermes lets an unattended
+	// background review only add (tools/memory_tool.py, _background_delete_gate; issue 105921).
+	ReadRunAddOnlyRefusal = "This turn is not the owner's, so it may only add to the owner's context: str_replace, " +
+		"delete and rename of a note there are refused. Nothing was changed. Add a line with insert, or a new topic " +
+		"note with create; a change or removal you think is needed goes in your answer, for the owner."
 	// OwnerReadOnlyRefusal answers a write or a send through the owner's own accounts by a Bot that only reads them
 	// (issue #1023).
 	OwnerReadOnlyRefusal = "This Bot only reads the owner's own accounts: it never writes or sends as him. It was " +

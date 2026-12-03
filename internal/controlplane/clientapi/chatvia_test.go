@@ -52,8 +52,7 @@ func TestChatViaFollowsTheCredentialThatAuthenticated(t *testing.T) {
 
 			_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "unknown source")
 			require.NoError(t, err)
-			before, err := w.svc.OwnerTurn(ctx, chat.ID)
-			require.NoError(t, err)
+			before := ownerTurnGiven(t, w.svc, chat.ID)
 			require.True(t, before)
 
 			editor := func(_ context.Context, req *http.Request) error {
@@ -68,9 +67,7 @@ func TestChatViaFollowsTheCredentialThatAuthenticated(t *testing.T) {
 			require.Equal(t, http.StatusCreated, resp.StatusCode(), string(resp.Body))
 			assert.NotContains(t, string(resp.Body), `"via"`)
 
-			after, err := w.svc.OwnerTurn(ctx, chat.ID)
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
+			assert.Equal(t, before, ownerTurnGiven(t, w.svc, chat.ID))
 
 			var via string
 			require.NoError(t, db.QueryRowContext(ctx,
@@ -148,4 +145,23 @@ func TestChatViaSurvivesBothQueueMovesAfterReopening(t *testing.T) {
 			"SELECT via FROM chat_messages WHERE chat_id = ? AND seq = ?", chat.ID, m.Seq).Scan(&via))
 		assert.Equal(t, "api", via, m.Text)
 	}
+}
+
+// ownerTurnGiven is whether the chat's turn is the owner's once pi was given what waits in it, as the coordinator
+// records once pi read the prompt (MarkDeliveredSeqs): his message makes the turn his only once pi was given it
+// (LastTurnInput).
+func ownerTurnGiven(t *testing.T, svc *orchestration.Service, chatID string) bool {
+	t.Helper()
+
+	waiting, err := svc.Undelivered(t.Context(), chatID)
+	require.NoError(t, err)
+
+	if len(waiting) > 0 {
+		require.NoError(t, svc.MarkDelivered(t.Context(), chatID, waiting[len(waiting)-1].Seq))
+	}
+
+	mine, err := svc.OwnerTurn(t.Context(), chatID)
+	require.NoError(t, err)
+
+	return mine
 }

@@ -35,6 +35,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
@@ -375,9 +376,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	pusher := webpush.New(webpush.Config{
 		Store: svc, Keys: webpush.NewKeys(secrets), PublicURL: cfg.PublicURL, Logger: logger,
 	})
+	// Remote MCP servers (issue #1772): the control plane is their client, and no request of it reaches an address
+	// inside the network (mcpclient.New, safedial).
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
-		integration.Zalo(), integration.Telegram())
+		integration.Zalo(), integration.Telegram(), integration.MCP()).
+		WithMCP(mcpclient.New(platform.Version, nil))
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
@@ -770,7 +774,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The alerting layer (issue #1757): the sources switched on in its store are read on their intervals, and what
 	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. The AWS cost
 	// source reads Cost Explorer once a day through the AWS Connection the owner names for it; off, or without a
-	// Connection, it reads and pays nothing.
+	// Connection, it reads and pays nothing. A new or escalated finding of a source the owner named a Bot for also
+	// wakes that Bot in its main chat to explain it, at most once an hour a source (alerting.WakeEvery).
 	alertSources := alerting.NewRegistry()
 	if err := awscost.Register(alertSources, awscost.New(awscost.Config{
 		Store: svc.Alerting(), Accounts: awsCostAccounts{svc: svc, roles: awsRoles(integrations)},
@@ -779,7 +784,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	alerts := alerting.New(alerting.Config{
-		Store: svc.Alerting(), Registry: alertSources, Logger: logger,
+		Store: svc.Alerting(), Registry: alertSources, Bots: svc, Logger: logger,
 		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
 	})
 

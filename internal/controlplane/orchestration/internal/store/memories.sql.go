@@ -140,6 +140,46 @@ func (q *Queries) ListMemoryNotes(ctx context.Context, arg ListMemoryNotesParams
 	return items, nil
 }
 
+const listMemoryNotesUnder = `-- name: ListMemoryNotesUnder :many
+SELECT path, text FROM memory_notes WHERE kind = ?1 AND name = ?2 AND path GLOB ?3 ORDER BY path
+`
+
+type ListMemoryNotesUnderParams struct {
+	Kind    string
+	Name    string
+	Pattern string
+}
+
+type ListMemoryNotesUnderRow struct {
+	Path string
+	Text string
+}
+
+// The notes of a memory directory whose path matches a GLOB pattern, with their text: the topic notes of the owner's
+// context (issue #1468), by path.
+func (q *Queries) ListMemoryNotesUnder(ctx context.Context, arg ListMemoryNotesUnderParams) ([]ListMemoryNotesUnderRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMemoryNotesUnder, arg.Kind, arg.Name, arg.Pattern)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMemoryNotesUnderRow{}
+	for rows.Next() {
+		var i ListMemoryNotesUnderRow
+		if err := rows.Scan(&i.Path, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setMemory = `-- name: SetMemory :exec
 INSERT INTO memories (kind, name, memory, updated_at) VALUES (?1, ?2, ?3, ?4)
 ON CONFLICT (kind, name) DO UPDATE SET memory = excluded.memory, updated_at = excluded.updated_at

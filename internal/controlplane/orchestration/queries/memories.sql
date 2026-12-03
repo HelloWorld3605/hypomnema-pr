@@ -10,6 +10,11 @@ ON CONFLICT (kind, name) DO UPDATE SET memory = excluded.memory, updated_at = ex
 SELECT path, length(CAST(text AS BLOB)) AS bytes, updated_at FROM memory_notes
 WHERE kind = @kind AND name = @name ORDER BY path;
 
+-- name: ListMemoryNotesUnder :many
+-- The notes of a memory directory whose path matches a GLOB pattern, with their text: the topic notes of the owner's
+-- context (issue #1468), by path.
+SELECT path, text FROM memory_notes WHERE kind = @kind AND name = @name AND path GLOB @pattern ORDER BY path;
+
 -- name: GetMemoryNote :one
 SELECT * FROM memory_notes WHERE kind = @kind AND name = @name AND path = @path;
 

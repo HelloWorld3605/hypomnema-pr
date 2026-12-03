@@ -258,9 +258,14 @@ func queuedMessage(r store.ChatQueue) QueuedMessage {
 // while pi works, goes ahead of the wake-ups that wait for the turn to settle.
 func (s *Service) MarkDeliveredSeqs(ctx context.Context, chatID string, seqs []int64) error {
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		stamp, err := deliveryStamp(ctx, q, chatID, now)
+		if err != nil {
+			return err
+		}
+
 		for _, seq := range seqs {
 			if err := q.MarkChatMessageDelivered(ctx, store.MarkChatMessageDeliveredParams{
-				ChatID: chatID, Seq: seq, Now: sql.NullInt64{Int64: now, Valid: true},
+				ChatID: chatID, Seq: seq, Now: sql.NullInt64{Int64: stamp, Valid: true},
 			}); err != nil {
 				return err
 			}
@@ -272,4 +277,16 @@ func (s *Service) MarkDeliveredSeqs(ctx context.Context, chatID string, seqs []i
 	}
 
 	return nil
+}
+
+// deliveryStamp is the delivered_at of one delivery to a chat's pi: now, or one above the chat's last stamp, so the
+// order of the chat's deliveries is the order of their stamps, and the input pi was given last is the one with the
+// highest (LastTurnInput; review round 2 of PR #1782).
+func deliveryStamp(ctx context.Context, q *store.Queries, chatID string, now int64) (int64, error) {
+	stamp, err := q.ChatDeliveryStamp(ctx, store.ChatDeliveryStampParams{Now: now, ChatID: chatID})
+	if err != nil {
+		return 0, fmt.Errorf("reading the last delivery of chat %s: %w", chatID, err)
+	}
+
+	return stamp, nil
 }

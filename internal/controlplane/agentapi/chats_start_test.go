@@ -72,6 +72,7 @@ func TestTheOwnersNewOwnAccountStartsOnOnlyForHisTurn(t *testing.T) {
 		require.NoError(t, err)
 		_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what is new in the team group?")
 		require.NoError(t, err)
+		givenToPi(ctx, t, w.svc, chat.ID)
 
 		return key
 	}

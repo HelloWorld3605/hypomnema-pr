@@ -77,6 +77,7 @@ func TestTheCheckReadsWhichChatsTheOwnerSwitchedOffAndABotStillReadsThem(t *test
 	require.NoError(t, err)
 	_, err = sw.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what did the PMO group say?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, sw.svc, chat.ID)
 
 	_, text, failed = sw.use(pi, agenttool.ToolZaloMessages, `{"chat":"g_pmo"}`)
 	require.False(t, failed, text)

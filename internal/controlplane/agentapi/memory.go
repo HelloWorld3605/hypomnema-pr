@@ -69,10 +69,11 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 	}
 
 	text := map[string]any{"type": "string"}
+	// A read run is offered every command, as the Bot's other chats are: whether a rewrite of the owner's context goes
+	// through is the server's to say, by the turn (memoryCall), since the owner may ask for one in that chat. The
+	// schema stays one per kind, so the tools a provider caches do not change from turn to turn (#1468 review 3).
 	commands := memorystore.Commands
-	if a.readRun {
-		commands = []string{memorystore.View, memorystore.Create, memorystore.StrReplace, memorystore.Insert}
-	} else if a.owner {
+	if a.owner {
 		commands = []string{memorystore.View, memorystore.Insert, memorystore.StrReplace}
 	}
 
@@ -99,11 +100,16 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 	if a.readRun {
 		return agenttool.BrowserTool{
 			Name: agenttool.ToolMemory, Description: "Read your memory, the directory /memories, with view. In " +
-				"this run you may change only " + memorystore.ContextFile + ", what you learned of the owner's " +
-				"people, recurring processes, links, projects and teams, each entry with where you read it: " +
-				"create it, or change it with str_replace or insert. Use it to keep what this run taught you; " +
-				"every other file stays as it is. It holds at most " + strconv.Itoa(memorystore.MaxNoteBytes) +
-				" bytes: merge and prune entries rather than only adding. Never write a secret into it.",
+				"this run you may only add to your notes of the owner's context, the notes directly under " +
+				memorystore.ContextDir + "/: " + memorystore.ContextFile + ", the core every run begins with, and " +
+				"the topic notes beside it, each on one subject and starting with a frontmatter of its title, " +
+				"description and other names (aliases). Add lines to a note with insert (insert_text after " +
+				"insert_line; 0 is the top), or create a topic note for a subject no note has. Never change or " +
+				"remove a line on your own: str_replace, delete and rename of them work only when the owner asks " +
+				"for it in this chat, and every other file stays as it is. Each note " +
+				"holds at most " + strconv.Itoa(memorystore.MaxNoteBytes) + " bytes, and a change past it is " +
+				"refused and changes nothing: leave the notes as they are and name in your answer the fact that " +
+				"was not saved. Never write a secret into them.",
 			InputSchema: raw,
 		}, true
 	}
@@ -151,7 +157,32 @@ func (s *Server) memoryCall(w http.ResponseWriter, r *http.Request, a agent, cal
 
 		return
 	}
-	if a.readRun && !memorystore.ReadRunMayChange(c) {
+	// The owner's context is changed or removed only on the owner's turn (issue #1468, reviews of #1770): any other
+	// turn of a Bot's pi, whatever started it (a schedule, Run now, the Bot's own routines run, a background command's
+	// wake-up, a Channel person) and whatever its run, may only add to it. Hermes gates its memory on whether a review
+	// is in the background and unattended (tools/skill_provenance.py:43-44, is_unattended_review;
+	// tools/memory_tool.py:179-219, _background_delete_gate); here the turn says it (OwnerTurn).
+	ownersChange := false
+
+	if a.bot != "" && a.chatID != "" && memorystore.RewritesContext(c) {
+		mine, err := s.store.OwnerTurn(ctx, a.chatID)
+		if err != nil {
+			s.fail(w, r, err)
+
+			return
+		}
+
+		if !mine {
+			answerTool(w, agenttool.ReadRunAddOnlyRefusal, true)
+
+			return
+		}
+
+		// A read run's chat changes nothing but his context, even on his turn.
+		ownersChange = !a.readRun || memorystore.WithinContext(c)
+	}
+
+	if a.readRun && !ownersChange && !memorystore.ReadRunMayChange(c) {
 		answerTool(w, agenttool.ReadRunRefusal, true)
 
 		return

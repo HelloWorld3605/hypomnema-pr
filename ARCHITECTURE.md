@@ -2081,14 +2081,27 @@ sequenceDiagram
     - Every other file is a note (`memory_notes`, migration 00117): at most 200 notes of 8,192 bytes, Coder's
       limits; a path at most two levels below `/memories`, each part letters, digits, `.`, `_` and `-` with no
       leading dot; `..`, `%` and backslashes refused, as Anthropic asks.
-    - A Bot's note `context/owner.md` is the **owner's context** (issue #1119): what the Bot learned of his people,
-      recurring processes, links, projects and teams, each entry with where it was learned. Every prompt run of the
-      Bot's Routines begins with it, as it was when the run's chat opened (`orchestration` `promptNotice`, after
-      the run's notice and before its check's output and prompt; Hermes gives `USER.md` as a frozen snapshot,
-      `tools/memory_tool.py:1-5`), and it is the one part of the memory a Routine's read run changes
-      (`memorystore.ReadRunMayChange`: `create`, `str_replace`, `insert` of that note; Hermes's cron jobs keep their
-      memory tool, `cron/scheduler.py:2471`). It keeps a note's limit. The owner reads and edits it with the Bot's
-      other notes.
+    - A Bot's notes directly under `context/` are the **owner's context** (issues #1119, #1468): what the Bot
+      learned of his people, recurring processes, links, projects and teams, each entry with where it was learned.
+      `context/owner.md` is the core; each other note there is a topic note on one subject, starting with a
+      frontmatter of its `title`, `description` and `aliases`. Every prompt run of the Bot's Routines begins with
+      the core as it was when the run's chat opened, then the list of topic notes by path and frontmatter, at most
+      40 topics or 2,000 characters (`orchestration` `promptNotice`, after the run's notice and before its check's
+      output and prompt; `memorystore.TopicList`, OpenMausBot's topic index `server/memory-topics.ts`; Hermes gives
+      `USER.md` as a frozen snapshot, `tools/memory_tool.py:1-5`). With no topic note there is no list. They are
+      the one part of the memory a Routine's read run changes, and it only adds to them
+      (`memorystore.ReadRunMayChange`: `create` and `insert` of those notes; Hermes's cron jobs keep their memory
+      tool, `cron/scheduler.py:2471`): its `str_replace`, `delete` and `rename` are refused with
+      `agenttool.ReadRunAddOnlyRefusal`, as Hermes refuses an unattended background review's `patch` and `remove`
+      (`tools/memory_tool.py`, `_background_delete_gate`; its issue 105921), and its tool lists only `view`,
+      `create` and `insert`. More widely, a Bot's pi changes or removes those notes only on the owner's turn
+      (`OwnerTurn`): in any other turn, whatever started it (a schedule, Run now, its own `routines run`, a background
+      command's wake-up, a Channel person) and in any chat, `str_replace`, `delete` and `rename` of them are refused
+      (`memorystore.RewritesContext`), as Hermes gates on a review that runs unattended
+      (`is_unattended_review`, `tools/skill_provenance.py:43-44`). On his turn they work, in a read run's chat too,
+      which still changes nothing else. Each keeps a note's limit. The owner reads and edits them with the Bot's other notes;
+      the Bot's Notes say what they are, and a new topic note there can start with its frontmatter
+      (OpenMausBot's `topicTemplate`).
     An edit of `MEMORY.md` or `USER.md` keeps their rule (an entry a line, empty and repeated lines dropped, the
     limit), and a change over a limit is refused and changes nothing. `view` lists a directory two levels deep
     with sizes, or a file's numbered lines (`view_range`), cut at 16,000 characters. Each command reads the
@@ -2201,7 +2214,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than those above (image eviction, background, read run, secret mask) and a Bot's own skills (issues #659 and #366; each needs a design first), a
+  - Not built: tools of remote MCP servers in a Bot's list (the servers are kept, issue #1772), pi extensions other than those above (image eviction, background, read run, secret mask) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -2399,8 +2412,8 @@ flowchart LR
     it is revoked (reviews of #1037). The pi of a read run's chat reads the owner's accounts only while the run is
     live (`agentapi` `readLive`: no `account_read`, no user Connection off his turn once it ended; issue #1071). The wake-up in each run's new chat records the access then; it is still no owner
     turn. The chat remains confined for follow-ups and restarts. Read runs get the catalogued account reads and
-    the allowed messaging, Superset and memory reads, and may write one note of the memory, the owner's context
-    (issue #1119, under Memories). pi disables extension discovery but explicitly loads
+    the allowed messaging, Superset and memory reads, and may only add to the notes of the owner's context
+    (issues #1119, #1468, under Memories). pi disables extension discovery but explicitly loads
     `builtin:mcp` to read the chat's `mcp.json` (issue #963). It has no Bash or project extensions and can read and
     write its private notes, not other files. Nothing asks for approval. Results stay in the run's chat, not in its run
     record, the chat it was made in, or an alert. See the [morning brief](docs/morning-brief.md).
@@ -2540,7 +2553,8 @@ flowchart LR
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
   through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first three
-  PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source, AWS cost, registered by `serve`;
+  PRs and the fourth, the Bot wake-up, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source,
+  AWS cost, registered by `serve`;
   the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
   `alerting_sources` switches it on.
   - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
@@ -2560,6 +2574,17 @@ flowchart LR
   - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
     (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
     the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
+  - **Bot wake-up** (decision 10): when the owner named a Bot for the source, a finding's first notice or its
+    escalation, never a repeat, a recovering notice or a resolve, also starts one turn of that Bot: after the card,
+    `Service.WakeMainChat` writes a wake-up of the control plane in the Bot's main chat (made when it has none), the
+    one a background command's end writes, which is no turn of the owner's. It carries the card's text inside a
+    `<finding>` tag as data, not instructions, and tells the Bot to explain and change nothing. A source wakes its
+    Bot at most once an hour (`alerting.WakeEvery`, through `TakeWake`, kept in the store across restarts, after
+    Versus's hourly AI quota); a wake-up over it (`rate_limit`), of a source with no Bot (`no_bot`, at info: the
+    store keeps no trace of a Bot named and then deleted, whose link the delete clears), or of a Bot deleted between
+    the read and the wake-up (`bot_gone`) is skipped with its reason logged (`alerting.wake_skipped`), and the card
+    goes alone. The closing words of the `<finding>` tag are defused in the title and the text. The wake-up follows
+    the recorded notice, so a restart never wakes twice.
   - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
     rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
     state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
@@ -2871,8 +2896,8 @@ flowchart LR
     - **Registering it** from a manifest (GitHub's "Registering a GitHub App from a manifest"; Omnara's guided
       setup, `docs/integrations/github.mdx:20-75`, `internal/httpapi/github_app_setup_routes.go:88-107`): the page
       `/api/v1/integrations/github/app/setup`, which only the owner's session or token opens, posts the manifest to
-      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues and
-      Contents read and write and Actions, Checks and Commit statuses read; events `check_suite`, `workflow_run`,
+      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues,
+      Contents, Actions read and write and Checks and Commit statuses read; events `check_suite`, `workflow_run`,
       `pull_request`, `issue_comment`, `pull_request_review` and `pull_request_review_comment`; its webhook at
       `<HYPOMNEMA_PUBLIC_URL>/api/v1/integrations/github/events`, its redirect at `…/app/callback` and its setup
       URL at `…/app/installed`. The page needs the public URL to be HTTPS. The state is random, kept in memory for
@@ -2941,6 +2966,31 @@ flowchart LR
       closed never wins so, and a reopen's pending stands;
       `pull_request` `closed` marks it merged or closed and settles a followed pull request (#1053) without reading
       GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest.
+    - **CI on the base after a merge** (issue #1780, `githubapp/mergedci.go`, `orchestration/mergedci.go`): a
+      followed pull request's `pull_request` escalation that says it merged keeps the branch it merged into
+      (`base`) and the commit its merge made there (`merge_commit`), from the delivery's `base.ref` and
+      `merge_commit_sha` or the read's `baseRefName` and `mergeCommit` when the App covers the repository (a
+      repository it does not cover, and GitLab, keep neither, since nothing would tell the end of that CI); its
+      wake-up then tells the coordinator to keep the Run open if what comes next waits for that CI. A run on a push
+      names no pull request, so every `check_suite` or `workflow_run` `completed` is also matched against these waits
+      (open Runs by `runs_open_repo`, an index of open Runs by repository): an open Run of the repository whose Task's
+      merge is on the run's `head_branch`, at that commit or one that contains it (GitHub's
+      `compare/<merge>...<head>` says `ahead` or `identical`). GitHub does not keep the order of its deliveries, so
+      the CI after a merge is also read once when the merge is recorded: by the `pull_request` delivery, or by the
+      minute's pass (`App.ReadMergedCI`, once a waiting Task and merge commit since the control plane started, so a
+      Task that continues another on the same pull request waits on its own). That read takes the merge commit's CI
+      and, when it ended telling nothing (all canceled, or none), the base branch's head if it contains the merge, as
+      a completion on that head would have. A read
+      (`githost.ReadCommit`: the status check rollup and the check suites, every page of each) judges each check by
+      its newest run that was not canceled, and each workflow run that ended badly with no failing check by its
+      workflow's name; an App's suite with no run is not waited for. Once nothing is pending the Task gets one
+      `merged_ci` escalation, which wakes the Run's chat as any escalation does: `failed` when anything failed, else
+      `passed` when anything passed, with the commit, the merge commit and pull request, what failed and what was
+      canceled, and each workflow run's name, conclusion, id and page. A commit all of whose checks were canceled, as
+      a concurrency group cancels a superseded run, wakes nobody and the wait goes on to a later commit. The wait ends
+      with that escalation (one per Task and merge commit, checked in the transaction that writes it, so a
+      redelivery, deliveries out of order or two together wake once) or when the Run is no longer open; nothing is
+      read of GitHub while no Run waits on the repository.
     - **Its calls** (issue #1232, `githubapp/calls.go`, `inboxstore/github.go`; who may call in
       [docs/github-app.md](docs/github-app.md)): an `issue_comment` or `pull_request_review_comment` `created`, or a
       `pull_request_review` `submitted`, whose own body names the App as a word by the slug kept in its credential
@@ -3471,6 +3521,48 @@ flowchart LR
     - **On the web** the Integrations page has an AWS card: add a role (name, ARN, key name, and the access key
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
+  - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
+    step 1 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
+    OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
+    holds a server's credential.
+    - `hypomnema integrations mcp add <name> --url URL [--headers-file FILE|-] [--connect-timeout 10s]
+      [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}` with `address`, `headers`,
+      `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp list`, `integrations mcp rm <name>`. The
+      headers file is one `Name: value` a line, as curl's `-H @file`; a name or value Go's HTTP transport would not
+      send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
+      as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
+      key is never sent to an address it was not given for while the owner moves a server; the Connection keeps the
+      address too, to be shown. A change writes the Connection first and the vault last; when a write after the
+      Connection's fails (or its request is canceled), the Connection is put back, on a context of its own. Only the
+      headers' names are ever answered. A name added again keeps the headers and timeouts not given (a timeout of 0
+      is the default). A new server starts off for chats. A removal deletes the secret after the Connection (the
+      vault keeps a secret a Connection names); when that fails it says so, and the next removal deletes it.
+    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
+      `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
+      `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server
+      answers only that, as the SDK's `Client.Connect` does. A server's request for input (MRTR, `resultType:
+      input_required`) is returned to the caller as `mcpclient.InputRequired`, not answered. No HTTP+SSE, stdio,
+      Roots, Sampling or Logging. A connect with its tool listing has 10 s and a call 60 s unless the server has its
+      own (a connect 1 to 20 s, since the server is checked within the request that adds it and the API ends a
+      request after 30 s; a call 1 s to 5 min; the columns `connect_timeout_ms` and `call_timeout_ms` of `connections`), as Coder's
+      `mcpclient.go`; the connect is given up on from outside, as Coder's `awaitConnect`, since the SDK detaches its
+      requests from their context.
+    - Every dial goes through Coder's safedial (notice in `third_party/safedial`): https only; loopback, private,
+      link-local and the other special-use addresses are refused at the dialer, by name after resolving it and on
+      each redirect, which must also stay on its origin.
+    - A server's status is `connected` (its revision and tools), `needs_sign_in` (it answered 401 or 403; the
+      Connection then needs a sign-in), `fetching_tools` or `error` with its reason, in `integrations mcp list` and
+      the Connection's `mcp` in the API. It is read when the server is added, on `integrations check mcp:<name>`,
+      and in the background the first time it is listed after a restart. Each check takes a generation; one that a
+      later check or a removal superseded keeps nothing. A reason, and a tool's name as shown, hold no value of the
+      headers sent (`mcpclient/redact.go`): every value is hidden whole at any length, percent-encoded and in base64,
+      each run of credential characters in it of 8 bytes or more on its own, and whatever follows `Bearer ` or
+      `Basic `; all are found in the text as the server wrote it and each run becomes one placeholder; the text is
+      cut at 512 bytes. The idea is Coder's (`summaryError`, `newServerRedactor`); the code is written independently.
+    - Not built yet (#1772, steps 2 to 9): the servers' tools in the agent API's list, OAuth, the web page (the
+      Services group leaves the Integration out until then), resources and prompts, skills, events, apps, and
+      Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -3922,9 +4014,15 @@ flowchart LR
       and a Channel person's id and name otherwise, in a direct chat and in a group. The migration gave the rows
       of a direct chat with someone else that person, and the rows of a group's chat a sender not known (`''`).
       `orchestration.OwnerTurn` says a chat is on **the owner's turn** when the last of its messages pi is given
-      as a turn (a person's message, a wake-up, an answered Approval for the coordinator), delivered or not, is
-      the owner's own: another person's message, a Run's event, a Routine's run and an Approval answered after
-      its request each end it (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never an owner turn").
+      as a turn (a person's message, a wake-up, an answered Approval for the coordinator) is the owner's own:
+      another person's message, a Run's event, a Routine's run and an Approval answered after its request each end
+      it as soon as they are written, delivered or not (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never
+      an owner turn"); his own message, or a wake-up marked his, makes it his only once pi was given it. The
+      running turn's input is the one pi was given last, by the order of deliveries, not of rows: the coordinator
+      stamps each delivery once pi read the prompt (`delivered_at`, from `ChatDeliveryStamp`, above every earlier
+      stamp of the chat), so a wake-up given after his queued message, or after his messages written around it, runs
+      as no turn of his (review rounds 1 to 3 of PR #1782). Every input of the chat is read for it, and every row for
+      the stamp, by `chat_id`, with no window of recent rows.
       In an Inbox item's chat, his own words typed in the Inbox (his prompt as he hands the item over, his comment)
       and his own call of the GitHub App (issue #1232) are his turn as his message is, and a wake-up without his words is not (decision 7 of issue #1229); a chat
       that holds **the owner's mark** is his turn while its last input is the hand-off that marked it (the Inbox's
@@ -6986,7 +7084,14 @@ beside the one list (see "A phone, on a node that holds one"). The list follows 
 server declares `tools.listChanged`, and after each `tools/call`, before its answer, lists again and sends
 `notifications/tools/list_changed` when the list differs from the one it last answered (a list that failed to load
 is no change), as the MCP Go SDK notifies only on a real change and Omnigent's bridge on a changed agent; pi lists
-again on it. A turn that calls no tool keeps the list it had.
+again on it. A turn that calls no tool keeps the list it had. The server speaks MCP through the official Go SDK
+(issue #1772): a 2026-07-28 client (Claude Code 2.1.319 is one) gets `server/discover` and its notice on its
+`subscriptions/listen` stream; a 2025-11-25 one (Codex 0.170, pi) gets the `initialize` of its version, or of the
+latest the SDK serves when it asked for an unknown one. A receiving middleware answers `tools/list` and `tools/call`
+from the agent API's list; the input ends only once the requests read were answered (by their ids' values, and
+bytes that came with the end first), the calls still running canceled first, as before the SDK. A session that sent
+`initialize` is told of a changed list on the connection, whatever revision it asked for; one that started with
+`server/discover` on its `subscriptions/listen` stream.
 
 | Tool | Worker | Bot's pi | Owner |
 |---|---|---|---|
@@ -7578,7 +7683,8 @@ The owner's commands:
   its succeeded Task, asked by the coordinator, to fix it, push, turn auto-merge on again and finish; without it
   (a review comes first, the owner merges) nothing is sent. Merged, closed, and a follow-up sent or refused each
   write one `escalation` event of kind `pull_request` on that Dispatch (`state`, `pull_request`, `head`,
-  `reason`, `follow_up` or `follow_up_refused`), which wakes the Run's chat and marks the report settled; a
+  `reason`, `follow_up` or `follow_up_refused`; a merge also `base` and `merge_commit`, which the CI on the base
+  after it is matched with, issue #1780), which wakes the Run's chat and marks the report settled; a
   follow-up's new Dispatch reports again. The follow-up and its escalation are written in one transaction, which
   first reads again that the Run is open, the Task succeeded, its last Dispatch is the one read and the report is
   not settled; GitHub's checks are read page by page, 100 a page, as gh does (`pkg/cmd/pr/checks/checks.go:257-300`).
@@ -9275,7 +9381,8 @@ internal/controlplane/muse  the Muse pool: the owner's Muse accounts, the driver
 internal/controlplane/browser/egress  the gate on what the shared browser may reach: the SOCKS5 server Chrome goes through, the address classes, the owner's allow list
 internal/controlplane/clientapi  the client API: policies, handlers, events and their stream; generated code in openapi/
 internal/controlplane/clientcli  the commands that call the client API, and the skills this binary ships (skills/)
-internal/controlplane/integration  the Integrations whose credential the control plane mints: Google (OAuth), Lark (an app), Superset (an account at an address), AWS (roles), WhatsApp (a linked device)
+internal/controlplane/integration  the Integrations whose credential the control plane mints: Google (OAuth), Lark (an app), Superset (an account at an address), AWS (roles), WhatsApp (a linked device), remote MCP servers (mcp)
+internal/controlplane/mcpclient  the client of remote MCP servers on the MCP Go SDK: discover or initialize, calls, MRTR results, timeouts, status, safedial's guard
 internal/controlplane/messaging  a messaging account the owner linked as himself: the Service that links and opens one, the Account that is its live session
 internal/controlplane/messaging/whatsapp  WhatsApp on whatsmeow: linking by QR, the sessions in whatsapp.db, their states, the mirror of every chat
 internal/controlplane/channels  the Channels' runtime every kind shares: the registry of kinds, connecting and retrying, who may talk, groups and mentions, /new and /stop, the reply relay, questions, files, the owner's settings
