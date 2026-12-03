@@ -2871,8 +2871,8 @@ flowchart LR
     - **Registering it** from a manifest (GitHub's "Registering a GitHub App from a manifest"; Omnara's guided
       setup, `docs/integrations/github.mdx:20-75`, `internal/httpapi/github_app_setup_routes.go:88-107`): the page
       `/api/v1/integrations/github/app/setup`, which only the owner's session or token opens, posts the manifest to
-      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues and
-      Contents read and write and Actions, Checks and Commit statuses read; events `check_suite`, `workflow_run`,
+      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues,
+      Contents, Actions read and write and Checks and Commit statuses read; events `check_suite`, `workflow_run`,
       `pull_request`, `issue_comment`, `pull_request_review` and `pull_request_review_comment`; its webhook at
       `<HYPOMNEMA_PUBLIC_URL>/api/v1/integrations/github/events`, its redirect at `…/app/callback` and its setup
       URL at `…/app/installed`. The page needs the public URL to be HTTPS. The state is random, kept in memory for
