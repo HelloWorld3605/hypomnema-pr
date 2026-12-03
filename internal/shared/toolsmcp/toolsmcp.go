@@ -25,7 +25,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -49,15 +51,16 @@ type Call struct {
 	Progress func(n int, message string)
 }
 
-// legacyRevision is the first revision whose notices go on a subscriptions/listen stream (SEP-2575): a client of
-// an older one is told on the connection itself.
-const legacyRevision = "2026-07-28"
-
 type server struct {
 	cfg Config
 	out *lineWriter
 	// ended is closed once the input ended: the calls still running are canceled then, and answered.
 	ended chan struct{}
+
+	// initialized says the client sent initialize: its session is of 2025-11-25 or older whatever it asked for, since
+	// the SDK answers initialize with no later revision (go-sdk mcp/shared.go:77-96, negotiatedVersion), and it is
+	// told of a changed list on the connection. A 2026-07-28 session starts with server/discover instead.
+	initialized atomic.Bool
 
 	listMu sync.Mutex
 	// listed is the tools/list last answered, encoded; nil until the client lists.
@@ -145,15 +148,42 @@ func (p *pending) saw(lines []byte, read bool) {
 		case read && hasID && m.Method == "subscriptions/listen":
 			// A stream of notices, which lasts as long as the session: nothing answers it before.
 		case read && hasID && m.Method != "":
-			p.ids[string(m.ID)] = true
+			p.ids[idKey(m.ID)] = true
 		case read && m.Method == "notifications/cancelled": //nolint:misspell // the MCP method is spelled this way
-			delete(p.ids, string(m.Params.RequestID))
+			delete(p.ids, idKey(m.Params.RequestID))
 		case !read && hasID && m.Method == "":
-			delete(p.ids, string(m.ID))
+			delete(p.ids, idKey(m.ID))
 		}
 	}
 
 	p.changed.Broadcast()
+}
+
+// idKey is a JSON-RPC id by its value, not its spelling: the SDK answers "\u0061" as "a", and 1.0 as 1. A string
+// and a number stay apart, as JSON-RPC keeps them.
+func idKey(raw json.RawMessage) string {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+
+	var v any
+	if decoder.Decode(&v) != nil {
+		return "raw:" + string(raw)
+	}
+
+	switch id := v.(type) {
+	case string:
+		return "string:" + id
+	case json.Number:
+		if n, err := id.Int64(); err == nil {
+			return "number:" + strconv.FormatInt(n, 10)
+		}
+
+		if f, err := id.Float64(); err == nil {
+			return "number:" + strconv.FormatFloat(f, 'g', -1, 64)
+		}
+	}
+
+	return "raw:" + string(raw)
 }
 
 // wait returns once every request read was answered or canceled, or ctx ended.
@@ -182,9 +212,16 @@ type input struct {
 	pending *pending
 	end     func()
 	partial []byte
+	// ended says the input ended in a read that still gave bytes: they go to the SDK first, and the end with the
+	// next read, once they could be answered.
+	ended bool
 }
 
 func (in *input) Read(b []byte) (int, error) {
+	if in.ended {
+		return 0, in.finish()
+	}
+
 	n, err := in.r.Read(b)
 
 	in.partial = append(in.partial, b[:n]...)
@@ -193,14 +230,27 @@ func (in *input) Read(b []byte) (int, error) {
 		in.partial = append(in.partial[:0], in.partial[i+1:]...)
 	}
 
-	if errors.Is(err, io.EOF) {
-		in.pending.saw(in.partial, true)
-		in.partial = nil
-		in.end()
-		in.pending.wait(in.ctx)
+	if !errors.Is(err, io.EOF) {
+		return n, err
 	}
 
-	return n, err
+	if n > 0 {
+		in.ended = true
+
+		return n, nil
+	}
+
+	return 0, in.finish()
+}
+
+// finish notes the last line, cancels the calls still running, and waits until what was read was answered.
+func (in *input) finish() error {
+	in.pending.saw(in.partial, true)
+	in.partial = nil
+	in.end()
+	in.pending.wait(in.ctx)
+
+	return io.EOF
 }
 
 func (in *input) Close() error { return nil }
@@ -232,6 +282,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error {
 func (s *server) middleware(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 		switch method {
+		case "initialize":
+			s.initialized.Store(true)
+
+			return next(ctx, method, req)
 		case "tools/list":
 			return s.list(ctx)
 		case "tools/call":
@@ -385,7 +439,7 @@ func (s *server) notifyIfChanged(ctx context.Context, session *mcp.ServerSession
 		return
 	}
 
-	if p := session.InitializeParams(); p != nil && p.ProtocolVersion >= legacyRevision {
+	if !s.initialized.Load() {
 		_ = session.NotifyToolListChanged(ctx, nil)
 
 		return

@@ -1,9 +1,12 @@
 package toolsmcp_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -224,4 +227,187 @@ func TestACallRunningWhenTheInputEndsIsCancelledAndAnswered(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not end")
 	}
+}
+
+// changingTools lists memory, and whatsapp_messages too once a call ran.
+func changingTools() toolsmcp.Config {
+	var calls atomic.Int32
+
+	return toolsmcp.Config{
+		Name: "hypomnema",
+		List: func(context.Context) ([]map[string]any, error) {
+			tools := []map[string]any{{"name": "memory", "inputSchema": map[string]any{"type": "object"}}}
+			if calls.Load() > 0 {
+				tools = append(tools, map[string]any{"name": "whatsapp_messages",
+					"inputSchema": map[string]any{"type": "object"}})
+			}
+
+			return tools, nil
+		},
+		Call: func(context.Context, toolsmcp.Call) (any, error) {
+			calls.Add(1)
+
+			return toolsmcp.Text("done", false), nil
+		},
+	}
+}
+
+const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",` +
+	`"capabilities":{},"clientInfo":{"name":"x","version":"1"}}}` + "\n" +
+	`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
+
+// ended says whether Serve returned within ten seconds, and without an error.
+func ended(t *testing.T, done <-chan error) {
+	t.Helper()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server did not end after its input did")
+	}
+}
+
+// Scenario (CodeRabbit on PR #1784): a request whose id is a string spelled with an escape. The server answers it
+// under the id decoded, and still ends once its input ends: the request and its answer are one id.
+func TestAnIDSpelledWithAnEscapeIsAnswered(t *testing.T) {
+	t.Parallel()
+
+	toServer, fromClient := io.Pipe()
+	toClient, fromServer := io.Pipe()
+	done := make(chan error, 1)
+
+	go func() {
+		done <- toolsmcp.Serve(context.WithoutCancel(t.Context()), toServer, fromServer, changingTools())
+		_ = fromServer.Close()
+	}()
+
+	go func() {
+		// The id "a", spelled with an escape: a backslash, then u0061.
+		_, _ = fromClient.Write([]byte(initialize + `{"jsonrpc":"2.0","id":"` + `\` + `u0061","method":"ping"}` + "\n"))
+	}()
+
+	decoder := json.NewDecoder(toClient)
+
+	var answers []map[string]any
+
+	for len(answers) < 2 {
+		var msg map[string]any
+		require.NoError(t, decoder.Decode(&msg))
+		answers = append(answers, msg)
+	}
+
+	assert.Equal(t, "a", answers[1]["id"])
+	require.NoError(t, fromClient.Close())
+
+	go func() { _, _ = io.Copy(io.Discard, toClient) }()
+
+	ended(t, done)
+}
+
+// lastRead gives all its bytes and the end in one Read, as io.Reader allows.
+type lastRead struct{ data []byte }
+
+func (l *lastRead) Read(p []byte) (int, error) {
+	if len(l.data) == 0 {
+		return 0, io.EOF
+	}
+
+	n := copy(p, l.data)
+	l.data = l.data[n:]
+
+	if len(l.data) == 0 {
+		return n, io.EOF
+	}
+
+	return n, nil
+}
+
+// lockedBuffer is a buffer written by one goroutine and read by another.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// Scenario (CodeRabbit on PR #1784): the input's last requests come in the same read as its end. They are answered,
+// and the server ends.
+func TestRequestsThatComeWithTheEndAreAnswered(t *testing.T) {
+	t.Parallel()
+
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+
+	go func() {
+		done <- toolsmcp.Serve(context.WithoutCancel(t.Context()),
+			&lastRead{data: []byte(initialize + `{"jsonrpc":"2.0","id":2,"method":"ping"}` + "\n")}, out, changingTools())
+	}()
+
+	ended(t, done)
+	assert.Contains(t, out.String(), `"id":1,"result"`)
+	assert.Contains(t, out.String(), `"id":2,"result"`)
+}
+
+// Scenario (CodeRabbit on PR #1784): a client asks for a revision no SDK knows and takes the 2025-11-25 it is
+// answered with. Its session is a legacy one, so a changed list is told on the connection, before the call's answer.
+func TestAnUnknownRevisionTakenAsOlderStillHearsOfAChangedList(t *testing.T) {
+	t.Parallel()
+
+	toServer, fromClient := io.Pipe()
+	toClient, fromServer := io.Pipe()
+
+	go func() {
+		_ = toolsmcp.Serve(context.WithoutCancel(t.Context()), toServer, fromServer, changingTools())
+		_ = fromServer.Close()
+	}()
+
+	t.Cleanup(func() { _ = fromClient.Close() })
+
+	go func() {
+		_, _ = fromClient.Write([]byte(strings.Replace(initialize, "2025-11-25", "2099-01-01", 1) +
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n" +
+			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory","arguments":{}}}` + "\n"))
+	}()
+
+	decoder := json.NewDecoder(toClient)
+
+	var notes []string
+
+	for {
+		var msg struct {
+			ID     *int           `json:"id"`
+			Method string         `json:"method"`
+			Result map[string]any `json:"result"`
+		}
+		require.NoError(t, decoder.Decode(&msg))
+
+		if msg.ID == nil {
+			notes = append(notes, msg.Method)
+
+			continue
+		}
+
+		if *msg.ID == 1 {
+			assert.Equal(t, "2025-11-25", msg.Result["protocolVersion"])
+		}
+
+		if *msg.ID == 3 {
+			break
+		}
+	}
+
+	assert.Equal(t, []string{"notifications/tools/list_changed"}, notes)
 }
