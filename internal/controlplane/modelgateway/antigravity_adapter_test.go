@@ -327,8 +327,8 @@ func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	alone := newAntigravityGateway(t, suspended, &googleAccount{})
 
 	status, _, body = alone.call(t, alone.key, askFlash+`}`)
-	assert.Equal(t, http.StatusServiceUnavailable, status)
-	assert.Contains(t, body, "account_suspended")
+	assert.Equal(t, http.StatusTooManyRequests, status, "the only account rests: the gateway's own 429 (#1794)")
+	assert.Contains(t, body, `"cooling_code":"auth"`)
 
 	busy, got := cloudCode(t, plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE",
 	  "message":"No capacity available for model","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`))

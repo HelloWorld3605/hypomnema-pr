@@ -256,8 +256,7 @@ func TestReview826RestingRetryMustReleaseOriginalAccount(t *testing.T) {
 
 	for attempt := range 3 {
 		status, _, body := gateway.call(t, gateway.key, askFlash+`}`)
-		require.Equal(t, http.StatusServiceUnavailable, status, body)
-		assert.Contains(t, body, "account_verification_required")
+		require.Equal(t, http.StatusTooManyRequests, status, body, "the only account rests: the gateway's own 429 (#1794)")
 		require.Equal(t, attempt+1, got.calls())
 
 		account.mu.Lock()

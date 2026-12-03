@@ -216,7 +216,7 @@ func TestARefusedSignInRestsForTheUsageWait(t *testing.T) {
 			g := newClaudeGateway(t, backend, acc)
 
 			status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
-			require.Equal(t, c.status, status, body)
+			require.Equal(t, http.StatusTooManyRequests, status, body)
 			assert.Equal(t, c.code, acc.lastCode())
 			assert.WithinDuration(t, time.Now().Add(time.Hour), acc.cooledUntil(), time.Minute,
 				"rests until %v", acc.cooledUntil())

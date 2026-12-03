@@ -5472,7 +5472,12 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
 - When all usable accounts for a model on a text route are cooling (issue #803), the gateway answers 429
   `account_unavailable` with `resets_at` and `Retry-After` for the first account to become free, and why that
   account rests: `cooling_code`, also in its message ("… for now (usage limit)", issue #1305; LiteLLM's
-  `RouterRateLimitError` names its cause the same way). It writes
+  `RouterRateLimitError` names its cause the same way). The same answer is given when the last account tried refuses
+  with an account-level code (auth, billing, a usage or rate limit, overloaded; `codeMovesOn`), not only a 429, and
+  every other account rests (issue #1794: Claude Code exits on Anthropic's 403 "OAuth authentication is currently not
+  allowed for this organization" and the Dispatch ended `worker_error`; CLIProxyAPI `selector.go:988-1001`). The
+  provider's refusal is kept when no account has a rest end (all taken off for good) and for a refusal of the
+  request itself (`unknown`, issue #1413). It writes
   `gateway_model_cooling`, keyed by route and public model name. Placement reads that fact, not subscription
   account cooldowns. A rate-limited role Task tries its next usable entry in the same worktree or waits for that
   reset and shows the model and reset time as the wait reason. A Codex `response.failed` usage limit also cools
