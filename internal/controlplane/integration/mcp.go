@@ -46,6 +46,10 @@ type MCPServer struct {
 	// Chats is the owner's choice of "Use in chats" (issue #1412); nil keeps a label's own, and a new one starts
 	// off, as every Connection that is not the owner's own account.
 	Chats *bool
+	// ToolsInclude and ToolsExclude are the names of the server's tools agents are given, or are not (decision 9):
+	// nil keeps a label's own, and an empty list clears it.
+	ToolsInclude *[]string
+	ToolsExclude *[]string
 }
 
 // MCPStatus is a server's Connection beside what was last read of it (decision 11).
@@ -64,6 +68,9 @@ type MCPStatus struct {
 	// ConnectTimeout and CallTimeout are the ones in force: the server's own, or the defaults.
 	ConnectTimeout time.Duration
 	CallTimeout    time.Duration
+	// ToolsInclude and ToolsExclude are the names of the tools agents are given, or are not: none is every tool.
+	ToolsInclude []string
+	ToolsExclude []string
 }
 
 // WithMCP sets the client remote MCP servers are spoken to with; without it, none can be added.
@@ -115,6 +122,14 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 	if m.Headers != nil {
 		if err := checkHeaders(m.Headers); err != nil {
 			return Connection{}, err
+		}
+	}
+
+	for _, names := range []*[]string{m.ToolsInclude, m.ToolsExclude} {
+		if names != nil {
+			if err := checkToolFilter(*names); err != nil {
+				return Connection{}, err
+			}
 		}
 	}
 
@@ -180,6 +195,10 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 		saved, err = s.store.SetConnectionTimeouts(ctx, d.ID, label, m.ConnectTimeout, m.CallTimeout)
 	}
 
+	if err == nil && (m.ToolsInclude != nil || m.ToolsExclude != nil) {
+		saved, err = s.store.SetConnectionToolFilter(ctx, d.ID, label, m.ToolsInclude, m.ToolsExclude)
+	}
+
 	if err == nil {
 		err = s.sealMCP(ctx, d, label, secret, sealed, existed)
 	}
@@ -197,7 +216,7 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 const restoreTimeout = 10 * time.Second
 
 // restoreMCP puts a server's Connection back as it was before a change that failed after writing it, or removes it
-// when there was none: its address, timeouts and whether it needs a sign-in, which a save clears and its status,
+// when there was none: its address, timeouts, tool lists and whether it needs a sign-in, which a save clears and its status,
 // unchanged, still says (issue #1796). It runs on a context of its own: the change's may be what ended it. A restore
 // that fails leaves the Connection showing the new address while the vault, never written, keeps the old pair, which
 // checks use; the change already failed and says so.
@@ -220,6 +239,7 @@ func (s *Service) restoreMCP(ctx context.Context, d Definition, label string, pr
 	}
 
 	_, _ = s.store.SetConnectionTimeouts(ctx, d.ID, label, &previous.ConnectTimeout, &previous.CallTimeout)
+	_, _ = s.store.SetConnectionToolFilter(ctx, d.ID, label, &previous.ToolsInclude, &previous.ToolsExclude)
 	_ = s.store.SetConnectionSignInFailed(ctx, d.ID, label, previous.SignInFailed)
 }
 
@@ -394,6 +414,7 @@ func (s *Service) mcpView(ctx context.Context, d Definition, c orchestration.Con
 
 	status.Tools = slices.Clone(status.Tools)
 	status.ConnectTimeout, status.CallTimeout = c.ConnectTimeout, c.CallTimeout
+	status.ToolsInclude, status.ToolsExclude = slices.Clone(c.ToolsInclude), slices.Clone(c.ToolsExclude)
 
 	if status.ConnectTimeout == 0 {
 		status.ConnectTimeout = mcpclient.DefaultConnectTimeout
@@ -421,6 +442,8 @@ func (s *Service) checkMCPAgain(ctx context.Context, d Definition, label string)
 		return Connection{}, err
 	}
 
+	// The agents' list of its tools is read again too.
+	s.listAgain(label)
 	s.checkMCP(ctx, d, conn)
 
 	if conn, err = s.store.ConnectionOf(ctx, d.ID, label); err != nil {
@@ -446,6 +469,7 @@ func (s *Service) forgetMCP(ctx context.Context, d Definition, conn orchestratio
 	delete(s.mcpStatus, key)
 	delete(s.mcpGen, key)
 	s.mcpMu.Unlock()
+	s.forgetLive(conn.Label)
 
 	if err := s.vault.Delete(ctx, conn.Secret); err != nil && !errors.Is(err, vault.ErrNotFound) {
 		return fmt.Errorf("the server is removed, but its headers are still in the vault; remove it again: %w",

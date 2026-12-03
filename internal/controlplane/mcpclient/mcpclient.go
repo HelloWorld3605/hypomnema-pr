@@ -155,7 +155,29 @@ func (c *Client) Connect(ctx context.Context, srv Server) (*Session, error) {
 	defer cancel()
 
 	got := await(ctx, func() connected {
-		s, err := c.connect(ctx, srv)
+		s, err := c.connect(ctx, srv, nil)
+
+		return connected{session: s, err: err}
+	})
+
+	return got.session, got.err
+}
+
+// Watch is Connect for a session kept open, which hears when the server's tools change (issue #1772, decision 10):
+// changed is called when the server says so, on 2026-07-28's subscriptions/listen stream (SEP-2549, which the SDK
+// opens when the server declares tools.listChanged, mcp/client.go:335-358) or a 2025-11-25 server's own stream
+// (notifications/tools/list_changed), as OpenClaw, Hermes, Codex and Gemini CLI list a server's tools again on it.
+// changed must not block: it is called on the SDK's reading of the server.
+func (c *Client) Watch(ctx context.Context, srv Server, changed func()) (*Session, error) {
+	if _, err := CheckURL(srv.URL); err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, srv.connectTimeout())
+	defer cancel()
+
+	got := await(ctx, func() connected {
+		s, err := c.connect(ctx, srv, changed)
 
 		return connected{session: s, err: err}
 	})
@@ -193,7 +215,7 @@ func await(ctx context.Context, connect func() connected) connected {
 	}
 }
 
-func (c *Client) connect(ctx context.Context, srv Server) (*Session, error) {
+func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Session, error) {
 	guarded, ok := c.http.Transport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("connecting: the client's transport is not net/http's")
@@ -208,20 +230,26 @@ func (c *Client) connect(ctx context.Context, srv Server) (*Session, error) {
 	httpClient := *c.http
 	httpClient.Transport = auth
 
-	client := mcp.NewClient(c.impl, &mcp.ClientOptions{
+	opts := &mcp.ClientOptions{
 		// No roots: the SDK's default declares them, which 2026-07-28 deprecates (SEP-2577).
 		Capabilities: &mcp.ClientCapabilities{},
 		// A server's request for input is returned to the caller, not answered by handlers (go-sdk
 		// mcp/mrtr.go:20-30).
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
-	})
+	}
+	if changed != nil {
+		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
+	}
+
+	client := mcp.NewClient(c.impl, opts)
 
 	mcpTransport := &mcp.StreamableClientTransport{
 		Endpoint: srv.URL, HTTPClient: &httpClient,
-		// The standalone GET is a 2025-11-25 server's channel for its own requests and notices, which nothing here
-		// reads yet; Coder's agent turns it off too, since the SDK opens it on a context the connect timeout does
-		// not end (agent/x/agentmcp/manager.go:940-950).
-		DisableStandaloneSSE: true,
+		// The standalone GET is a 2025-11-25 server's channel for its own requests and notices: a session that
+		// watches the server's tools keeps it open for its notices, until it is closed. Any other leaves it off, as
+		// Coder's agent does, since the SDK opens it on a context the connect timeout does not end
+		// (agent/x/agentmcp/manager.go:940-950).
+		DisableStandaloneSSE: changed == nil,
 	}
 
 	cs, err := client.Connect(ctx, mcpTransport, nil)
@@ -281,6 +309,84 @@ func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 	}
 
 	return out, nil
+}
+
+// Listing is a server's tools as listed, and how long the list may be kept (issue #1772, decision 10).
+type Listing struct {
+	Tools []*mcp.Tool
+	// TTL is how long the list is fresh, 2026-07-28's ttlMs (SEP-2549), the least of its pages': zero is stale at
+	// once, as the SDK's own cache takes it (mcp/cache.go). UntilChanged says the revision has no TTL (2025-11-25):
+	// the list is kept until the server says it changed, as the clients of that revision keep it.
+	TTL          time.Duration
+	UntilChanged bool
+}
+
+// List reads the server's tools, every page, within the server's connect timeout, with how long they may be kept.
+func (s *Session) List(ctx context.Context) (Listing, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.server.connectTimeout())
+	defer cancel()
+
+	out := Listing{UntilChanged: s.Protocol() < "2026-07-28"}
+	params := &mcp.ListToolsParams{}
+
+	for page := 0; ; page++ {
+		res, err := s.cs.ListTools(ctx, params)
+		if err != nil {
+			return Listing{}, s.auth.explain("listing the tools", err)
+		}
+
+		ttl := time.Duration(max(res.TTLMs, 0)) * time.Millisecond
+		if page == 0 || ttl < out.TTL {
+			out.TTL = ttl
+		}
+
+		for _, tool := range res.Tools {
+			if tool == nil {
+				return Listing{}, errors.New("listing the tools: the server listed a tool that is null")
+			}
+
+			if len(out.Tools) == maxTools {
+				return Listing{}, fmt.Errorf("listing the tools: the server lists more than %d", maxTools)
+			}
+
+			out.Tools = append(out.Tools, tool)
+		}
+
+		if res.NextCursor == "" {
+			return out, nil
+		}
+
+		if page == maxTools {
+			return Listing{}, fmt.Errorf("listing the tools: the server lists more than %d pages", maxTools)
+		}
+
+		params = &mcp.ListToolsParams{Cursor: res.NextCursor}
+	}
+}
+
+// Hide is text with what it holds of the headers sent to the server hidden, whatever its length: a tool's name or
+// description, shown to an agent.
+func (s Server) Hide(text string) string { return newRedactor(s.Headers).hide(text) }
+
+// HideJSON is v as JSON, each text in it hidden as Hide does, but for the fields that say what a part is (its type):
+// a tool's schema, shown to an agent.
+func (s Server) HideJSON(v any) (json.RawMessage, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+
+	r := newRedactor(s.Headers)
+	if len(r.needles) == 0 {
+		return raw, nil
+	}
+
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, err
+	}
+
+	return json.Marshal(r.walk(tree))
 }
 
 // Call is one tools/call. Answers and State continue a call the server asked input for (MRTR): the answers to its
@@ -345,11 +451,21 @@ func (s *Session) Call(ctx context.Context, call Call) (Result, error) {
 		return Result{}, s.auth.explain("calling "+call.Tool, err)
 	}
 
+	r := newRedactor(s.server.Headers)
+
 	if res.NeedsInput() || len(res.InputRequests) > 0 || res.RequestState != "" {
-		return Result{Input: inputOf(res)}, nil
+		input := inputOf(res)
+		for id, q := range input.Requests {
+			q.Message = r.hide(q.Message)
+			input.Requests[id] = q
+		}
+
+		return Result{Input: input}, nil
 	}
 
-	return Result{Tool: res}, nil
+	// What the tool answers goes to an agent: what it repeats of the headers sent is hidden, as Coder's tool wrapper
+	// redacts a result (coderd/x/chatd/mcpclient/mcpclient.go, mcpToolWrapper.Run).
+	return Result{Tool: r.result(res)}, nil
 }
 
 func inputOf(res *mcp.CallToolResult) *InputRequired {
@@ -408,7 +524,7 @@ func (c *Client) Check(ctx context.Context, srv Server) Status {
 	defer cancel()
 
 	got := await(ctx, func() connected {
-		s, err := c.connect(ctx, srv)
+		s, err := c.connect(ctx, srv, nil)
 		if err != nil {
 			return connected{err: err}
 		}

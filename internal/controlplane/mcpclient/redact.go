@@ -2,11 +2,14 @@ package mcpclient
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // A server's error may repeat what it was sent: the SDK puts a JSON-RPC error's message into the error it returns
@@ -179,3 +182,62 @@ type redactedError struct {
 
 func (e *redactedError) Error() string { return e.text }
 func (e *redactedError) Unwrap() error { return e.err }
+
+// structural are the fields of a tool's result that say what a part is, not what it says: they are kept as they
+// are, so that a short value hidden in them never makes the result unreadable.
+var structural = map[string]bool{"type": true, "mimeType": true, "resultType": true, "data": true, "blob": true}
+
+// result is a tool's result with every text in it hidden as hide does; the bytes of an image, an audio or a blob
+// are kept. A result that cannot be read back says so.
+func (r redactor) result(res *mcp.CallToolResult) *mcp.CallToolResult {
+	if len(r.needles) == 0 {
+		return res
+	}
+
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return unreadable()
+	}
+
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return unreadable()
+	}
+
+	if raw, err = json.Marshal(r.walk(tree)); err != nil {
+		return unreadable()
+	}
+
+	var out mcp.CallToolResult
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return unreadable()
+	}
+
+	return &out
+}
+
+// walk hides the strings of a JSON value, but those of the structural fields.
+func (r redactor) walk(v any) any {
+	switch t := v.(type) {
+	case string:
+		return r.hide(t)
+	case []any:
+		for i := range t {
+			t[i] = r.walk(t[i])
+		}
+	case map[string]any:
+		for k, inner := range t {
+			if !structural[k] {
+				t[k] = r.walk(inner)
+			}
+		}
+	}
+
+	return v
+}
+
+func unreadable() *mcp.CallToolResult {
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: "the tool's result could not be read"}}, IsError: true,
+	}
+}

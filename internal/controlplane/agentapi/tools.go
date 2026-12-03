@@ -46,7 +46,10 @@ import (
 //     video_make takes;
 //   - browser_video_start, browser_video_say, browser_video_stop
 //     (browsertakes.go, issue #1189): an agent with its own tab, beside the
-//     browser's tools.
+//     browser's tools;
+//   - <label>__<tool> (mcp.go, issue #1772): the tools of each remote MCP
+//     server mcp:<label> a worker's Run or a Bot's pi was given, outside a
+//     Routine's read run.
 //
 // The owner gets the installed tools and all Connections without switches.
 // Tools that require a Run or chat (artifacts and Routines) still require one.
@@ -94,6 +97,7 @@ func (s *Server) toolList(ctx context.Context, a agent, relayMentions bool) []ag
 	out = append(out, s.gatewayToolList(ctx, a)...)
 	out = append(out, s.supersetToolList(ctx, a)...)
 	out = append(out, s.messagingToolList(ctx, a, relayMentions)...)
+	out = append(out, s.mcpToolList(ctx, a)...)
 
 	if s.hasNodeTools(a) {
 		out = append(out, nodeToolList()...)
@@ -215,6 +219,9 @@ func (s *Server) callTool(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case isMCPTool(asked.Tool):
+		// A remote MCP server's (issue #1772, mcp.go): its server is read again at each call.
+		s.mcpCall(w, r, a, asked)
 	case asked.Tool == agenttool.ToolAccountRead && a.readLive && s.relay != nil:
 		s.readAccount(w, r, a, asked)
 	case asked.Tool == agenttool.ToolMemory && s.memoryOfferedNow(r.Context(), a):
@@ -299,6 +306,12 @@ func (a agent) allowsTool(switches agenttool.ToolSwitches, tool string) bool {
 
 	if a.ownerReadOnly && slices.Contains(agenttool.OwnerSendTools, tool) {
 		return false
+	}
+
+	if isMCPTool(tool) {
+		// A remote MCP server's tool is given by its Connection and decided by its action (issue #1772, decision 9):
+		// the switches name Hypomnema's own tools only (agenttool.CheckToolSwitches).
+		return true
 	}
 
 	return (tool == agenttool.ToolAccountRead && a.readLive) || switches.Allows(tool)

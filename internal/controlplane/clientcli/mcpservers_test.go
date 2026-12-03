@@ -156,6 +156,8 @@ func mcpCLIWorld(t *testing.T, handler http.Handler) (*world, *httptest.Server, 
 
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID, integration.MCP()).
 		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
+	// Registered after the server's: the sessions its tools were listed in close first.
+	t.Cleanup(integrations.CloseMCP)
 
 	stop := make(chan struct{})
 	t.Cleanup(func() { close(stop) })
@@ -228,4 +230,58 @@ func TestReviewAddWaitsForConfiguredConnectTimeout(t *testing.T) {
 	out, err := w.cmd(t, "integrations", "mcp", "add", "slow", "--url", remote.URL, "--connect-timeout", "20s")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "needs a sign-in")
+}
+
+// Scenario (#1772, decision 9): the owner adds a server whose tool he does not want agents to have, with --exclude.
+// Each tool agents are given is an action of mcp:docs, listed by `integrations actions`, which asks until he sets
+// another answer; he sets one to allow. The tool he excluded is no action, nor is a tool the server does not have;
+// --include gives only its tools, and the list shows both lists.
+func TestTheOwnerSetsWhatEachToolOfAnMCPServerMay(t *testing.T) {
+	t.Parallel()
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, nil)
+	for _, name := range []string{"resolve-library-id", "query-docs", "drop-index"} {
+		server.AddTool(&mcp.Tool{Name: name, Description: "The " + name + " tool.\nMore.",
+			InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+
+	w, remote, _ := mcpCLIWorld(t, mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true}))
+
+	_, err := w.cmd(t, "integrations", "mcp", "add", "docs", "--url", remote.URL, "--exclude", "drop-index")
+	require.NoError(t, err)
+
+	out, err := w.cmd(t, "integrations", "actions", "mcp:docs")
+	require.NoError(t, err)
+	assert.Equal(t, "query-docs         ask    unknown  Tools: query-docs\n"+
+		"resolve-library-id ask    unknown  Tools: resolve-library-id\n", out, "a new tool asks")
+
+	out, err = w.cmd(t, "integrations", "actions", "set", "mcp:docs", "query-docs", "allow")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "query-docs")
+
+	set, err := w.svc.ActionPolicies(t.Context(), integration.MCPID, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"query-docs": "allow"}, set)
+
+	for _, tool := range []string{"drop-index", "no-such-tool", "query-docs#input"} {
+		_, err = w.cmd(t, "integrations", "actions", "set", "mcp:docs", tool, "allow")
+		require.Error(t, err, tool)
+	}
+
+	_, err = w.cmd(t, "integrations", "mcp", "add", "docs", "--url", remote.URL, "--include",
+		"query-docs, drop-index")
+	require.NoError(t, err)
+
+	out, err = w.cmd(t, "integrations", "actions", "mcp:docs")
+	require.NoError(t, err)
+	assert.Equal(t, "query-docs         allow  unknown  Tools: query-docs  (default ask)\n", out,
+		"only what the include list names, less what the exclude list names")
+
+	out, err = w.cmd(t, "integrations", "mcp", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tonly query-docs,drop-index\tnot drop-index")
 }

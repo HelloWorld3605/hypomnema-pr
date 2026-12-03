@@ -6305,6 +6305,12 @@ type McpServerStatus struct {
 
 	// Tools The names of the tools it listed, as it listed them, when connected.
 	Tools []string `json:"tools"`
+
+	// ToolsExclude The names of the tools agents are not given.
+	ToolsExclude *[]string `json:"tools_exclude,omitempty"`
+
+	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
+	ToolsInclude *[]string `json:"tools_include,omitempty"`
 }
 
 // McpServerStatusState defines model for McpServerStatus.State.
@@ -6822,7 +6828,13 @@ type NewAccountConnection struct {
 	// RoleArn The ARN of the role, such as arn:aws:iam::123456789012:role/hypomnema/read.
 	RoleArn         *string `json:"role_arn,omitempty"`
 	SecretAccessKey *string `json:"secret_access_key,omitempty"`
-	Username        *string `json:"username,omitempty"`
+
+	// ToolsExclude For an MCP server: the names of its tools agents are not given, even when tools_include names them. Absent keeps the label's list; an empty list takes none away.
+	ToolsExclude *[]string `json:"tools_exclude,omitempty"`
+
+	// ToolsInclude For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
+	ToolsInclude *[]string `json:"tools_include,omitempty"`
+	Username     *string   `json:"username,omitempty"`
 }
 
 // NewAccountImport defines model for NewAccountImport.
