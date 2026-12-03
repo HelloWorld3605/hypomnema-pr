@@ -2,6 +2,7 @@ package agentapi_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -596,4 +597,87 @@ func TestReview1770ReopenedBriefChatOnlyAdds(t *testing.T) {
 	kept, err := bw.svc.Memories().ReadNote(ctx, bw.dir, memorystore.ContextFile)
 	require.NoError(t, err)
 	assert.Equal(t, bw.core, kept.Text)
+}
+
+// viaPi runs a memory command as pi does: it checks the arguments against the schema the tools list gives the agent
+// (pi's runToolCall refuses a command outside the enum with "Validation failed" before any call), and only then
+// calls the control plane. It says whether the call failed, and why.
+func viaPi(t *testing.T, w *world, token string, args map[string]any) (string, bool) {
+	t.Helper()
+
+	var schema struct {
+		Properties struct {
+			Command struct {
+				Enum []string `json:"enum"`
+			} `json:"command"`
+		} `json:"properties"`
+	}
+
+	for _, tool := range w.tools(token) {
+		if tool.Name == agenttool.ToolMemory {
+			require.NoError(t, json.Unmarshal(tool.InputSchema, &schema))
+		}
+	}
+
+	if command, _ := args["command"].(string); !slices.Contains(schema.Properties.Command.Enum, command) {
+		return "Validation failed: command must be one of " + strings.Join(schema.Properties.Command.Enum, ", "), true
+	}
+
+	_, text, failed := w.use(token, agenttool.ToolMemory, memoryArgs(t, args))
+
+	return text, failed
+}
+
+// Scenario: review round 3 of PR #1770: the owner asks, in the triage's read-run chat, to correct his context. pi
+// checks its calls against the schema it was given, so that schema must offer str_replace, delete and rename, and the
+// server's gate decides by the turn: on his delivered turn the correction reaches the server and goes through; on the
+// run's own turn, and on a background command's wake-up, the server refuses it and says the turn may only add.
+func TestReview1770OwnerCorrectsHisContextThroughPiInTheTriageChat(t *testing.T) {
+	t.Parallel()
+
+	sw := newSecretaryWorld(t)
+	ctx := t.Context()
+	pi, triage := sw.wakeIn()
+	dir := memorystore.BotDir(sw.bot.ID)
+	core := "## People\n- Lan Anh: his lead at Acme. (lark chat oc_1, om_1)\n"
+
+	_, err := sw.svc.Memories().WriteNote(ctx, dir, memorystore.ContextFile, core)
+	require.NoError(t, err)
+
+	fix := map[string]any{"command": memorystore.StrReplace, "path": memorystore.ContextFile,
+		"old_str": "his lead at Acme", "new_str": "his lead at Acme Labs"}
+
+	text, failed := viaPi(t, sw.world, pi, fix)
+	assert.True(t, failed, "the run's own turn")
+	assert.Contains(t, text, "may only add to the owner's context", "the server refuses it, in words that teach")
+
+	asked, err := sw.svc.AddChatMessage(ctx, triage, orchestration.ChatOwner, "sửa: anh Lan Anh là lead ở Acme Labs")
+	require.NoError(t, err)
+	require.NoError(t, sw.svc.MarkDelivered(ctx, triage, asked.Seq), "pi is given his message")
+
+	text, failed = viaPi(t, sw.world, pi, fix)
+	require.False(t, failed, "his turn in the triage chat, through pi's schema: %s", text)
+
+	kept, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Contains(t, kept.Text, "his lead at Acme Labs")
+
+	require.NoError(t, sw.svc.StartBackground(ctx, triage, "pi", "bg_check01"))
+	code := 0
+	_, err = sw.svc.EndBackground(ctx, triage, orchestration.BackgroundEnd{ID: "bg_check01", ExitCode: &code})
+	require.NoError(t, err)
+
+	for _, args := range []map[string]any{
+		{"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "Acme Labs", "new_str": "X"},
+		{"command": memorystore.Delete, "path": memorystore.ContextFile},
+		{"command": memorystore.Rename, "old_path": memorystore.ContextFile, "new_path": "/memories/context/old.md"},
+	} {
+		text, failed := viaPi(t, sw.world, pi, args)
+		assert.True(t, failed, "a wake-up's turn: %v", args)
+		assert.Contains(t, text, "may only add to the owner's context", "the server refuses it: %v", args)
+	}
+
+	after, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Equal(t, kept.Text, after.Text, "refused changes change nothing")
 }
