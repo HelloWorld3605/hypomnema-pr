@@ -131,7 +131,7 @@ func TestReview1771AMovedTaskDoesNotTakeItsOldEntrysRetryTime(t *testing.T) {
 	onOpus := w.dispatchOf(created[0])
 	require.Equal(t, "claude-subscription/claude-opus-5-5", onOpus.Model)
 	require.NoError(t, w.finish(w.begin(onOpus.ID), Outcome{Class: FailureRateLimited}))
-	require.True(t, w.task(task.ID).NotBefore != nil, "Opus's rate limit holds it")
+	require.NotNil(t, w.task(task.ID).NotBefore, "Opus's rate limit holds it")
 
 	// Another Task asks Sonnet first, and has no answer yet.
 	w.tasks(NewTask{Ref: "quick", Kind: "quick", Spec: "other"})

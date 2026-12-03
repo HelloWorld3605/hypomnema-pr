@@ -300,7 +300,8 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				}
 			}
 			if triedChain || len(tried) > 0 {
-				if shown, err = chainWait(ctx, q, task, shown, p.withOwnLine(task, r, held && !stale, shown, tried, earlier)); err != nil {
+				lines := p.withOwnLine(task, r, held && !stale, shown, tried, earlier)
+				if shown, err = chainWait(ctx, q, task, shown, lines); err != nil {
 					return err
 				}
 			}
