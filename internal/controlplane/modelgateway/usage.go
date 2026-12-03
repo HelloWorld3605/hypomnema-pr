@@ -73,9 +73,9 @@ type Usage struct {
 	// CoolingCode is why the request last moved on to the next target or the Bot's fallback (issue #1335, row 6);
 	// empty when it did not move on.
 	CoolingCode CoolingCode
-	// MovedOnReason is the failure the request last moved on from when it gave no answer to keep: a network failure
-	// or a missed first event (issue #1550), such as `provider of model "primary": no first event for 2m`; empty
-	// when it did not move on from one.
+	// MovedOnReason is each failure the request moved on from when it gave no answer to keep, a network failure or a
+	// missed first event (issue #1550), in attempt order joined by "; ", such as `provider of model "primary": no
+	// first event for 2m; provider of model "backup": connection closed`; empty when it moved on from none.
 	MovedOnReason string
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.

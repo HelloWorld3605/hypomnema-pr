@@ -618,11 +618,20 @@ func (u *Usage) movedOn(code CoolingCode) {
 		u.CoolingCode = code
 	}
 
-	// A network failure, a missed first event included, that gave no answer to keep is kept beside it (issue #1550).
+	// A network failure, a missed first event included, that gave no answer to keep is kept beside it, after the
+	// ones moved on from before, in attempt order (issue #1550). The row clips the whole at maxErrorText, so the
+	// earliest stay.
 	if u.failure != "" {
-		u.MovedOnReason = u.failure
+		if u.MovedOnReason != "" {
+			u.MovedOnReason += movedOnSeparator
+		}
+		u.MovedOnReason += u.failure
+		u.failure = ""
 	}
 }
+
+// movedOnSeparator joins the failures a request moved on from, in attempt order (Usage.MovedOnReason).
+const movedOnSeparator = "; "
 
 // restCode is the code a target's resting accounts give (modelCooling.add): why the account free first rests, or
 // none for a target no account can serve.

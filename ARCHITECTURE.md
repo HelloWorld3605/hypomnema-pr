@@ -5454,9 +5454,10 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   provider's message (`error`, at most 500 characters: `error.message` of its body, else the body; a set sentence
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
   Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
-  given as `cooling_code` by `GET /gateway/usage/requests`. Beside it, the network failure it last moved on from, a
-  missed first event included, is kept as `moved_on_reason` (issue #1550, given by the same name), so a row whose
-  fallback answered `ok` still says `provider of model "primary": no first event for 2m`.
+  given as `cooling_code` by `GET /gateway/usage/requests`. Beside it, each network failure it moved on from, a
+  missed first event included, is kept in attempt order, joined by `; ` and clipped at 500 characters, as
+  `moved_on_reason` (issue #1550, given by the same name), so a row whose last fallback answered `ok` still says
+  `provider of model "primary": no first event for 2m; provider of model "backup": connection closed`.
   A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
   `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.
