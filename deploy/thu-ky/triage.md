@@ -55,9 +55,12 @@ Each entry is one line ending with where you learned it (the chat and the messag
    you missed (who, what, the work it meant) and add it to the core, with the item's id as its source. An item read
    in a chat whose department he changed teaches that chat's department: add "<chat> (<its id>): <department>" under
    "Projects and teams" (9) of the note that has that subject. A change you cannot explain teaches nothing: leave it.
-4. **Learn at the end.** Before your last line, add what this run taught you with `memory`: a process only once
-   you have seen it twice, each entry with its source. A detail of a subject goes into the note that already has
-   that subject, its topic note or the core; a new subject's details into a new topic note (`create`
+4. **Learn at the end.** Before your last line, add what this run taught you with `memory`, each entry with its
+   source. A new process only once you have seen it twice. When a fact the notes already hold has changed (a new
+   invoice address, a new sheet, a new contact), `insert` a new line with the change, its date and its source right
+   away, in the note that holds the old one: do not wait to see it a second time, and do not edit the old line,
+   which you propose to the owner (5). A detail of a subject goes into the note that already has that subject, its
+   topic note or the core; a new subject's details into a new topic note (`create`
    `/memories/context/<subject>.md`, with its frontmatter and the four sections; `create` the core the first time,
    with the four sections). Never start a second note on a subject that has one. Nothing else of your memory can
    be changed in this run.
