@@ -1,6 +1,6 @@
 // Package qodertest is a stand-in for Qoder's servers, for tests: it exchanges a PAT, names the user, lists models,
-// reads the quota and answers a chat, checking each call is signed and encoded as qodercli's are. Nothing in it
-// reaches Qoder.
+// reads the quota, answers a chat and, on a host of its own as center.qoder.sh, takes an image upload, checking each
+// call is signed and encoded as qodercli's are. Nothing in it reaches Qoder.
 package qodertest
 
 import (
@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,9 @@ import (
 // Server is the stand-in. Set its fields before the first call; read the counts and the last chat after.
 type Server struct {
 	*httptest.Server
+
+	// center is the image upload's host, as center.qoder.sh is Qoder's (9Router PR #5476, constants.js center).
+	center *httptest.Server
 
 	// PAT is the token the exchange takes, JobToken what it gives, ExpiresIn its expires_in (nil: none), UserID
 	// whose it is.
@@ -43,7 +47,19 @@ type Server struct {
 	counts  map[string]int
 	chats   []map[string]any
 	headers []http.Header
+	uploads []UploadCall
 	errors  []string
+}
+
+// UploadCall is one call to the image upload's path, on either host.
+type UploadCall struct {
+	// Center is whether it reached the center host; the inference host refuses an upload as Qoder does, 403
+	// "Signature invalid" (decolua/9router#5567).
+	Center bool
+	Method string
+	URL    *url.URL
+	Header http.Header
+	Body   []byte
 }
 
 // The paths the stand-in answers.
@@ -77,8 +93,10 @@ func New(t *testing.T) *Server {
 	}
 
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
+	s.center = httptest.NewServer(http.HandlerFunc(s.serveCenter))
 	t.Cleanup(func() {
 		s.Close()
+		s.center.Close()
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -93,7 +111,15 @@ func New(t *testing.T) *Server {
 
 // Endpoints are the stand-in's, for qoder.New.
 func (s *Server) Endpoints() qoder.Endpoints {
-	return qoder.Endpoints{OpenAPI: s.URL, Jobs: s.URL, Devices: s.URL}
+	return qoder.Endpoints{OpenAPI: s.URL, Jobs: s.URL, Devices: s.URL, Center: s.center.URL}
+}
+
+// Uploads are the calls to the image upload's path, on either host, in order.
+func (s *Server) Uploads() []UploadCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]UploadCall(nil), s.uploads...)
 }
 
 // Count is how many times a path was called.
@@ -124,17 +150,57 @@ func (s *Server) fail(format string, args ...any) {
 	s.errors = append(s.errors, fmt.Sprintf(format, args...))
 }
 
-func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+// read reads a call's body and counts it.
+func (s *Server) read(r *http.Request, center bool) []byte {
 	body, _ := io.ReadAll(r.Body)
 
 	s.mu.Lock()
 	s.counts[r.URL.Path]++
 	s.headers = append(s.headers, r.Header.Clone())
+
+	if r.URL.Path == Upload {
+		s.uploads = append(s.uploads, UploadCall{
+			Center: center, Method: r.Method, URL: r.URL, Header: r.Header.Clone(), Body: body,
+		})
+	}
 	s.mu.Unlock()
 
 	if r.Header.Get("User-Agent") != "qodercli/1.0.0" {
 		s.locked(func() { s.fail("%s without qodercli's User-Agent: %q", r.URL.Path, r.Header.Get("User-Agent")) })
 	}
+
+	return body
+}
+
+// serveCenter is center.qoder.sh: the image upload, which qodercli sends there, COSY-signed over the body's length
+// written out, with Cosy-Bodylength the body's real length (9Router PR #5476, attachments.js defaultUploadImage).
+func (s *Server) serveCenter(w http.ResponseWriter, r *http.Request) {
+	body := s.read(r, true)
+	if r.URL.Path != Upload {
+		http.NotFound(w, r)
+
+		return
+	}
+
+	if r.Method != http.MethodPut || !s.signed(w, r, body, []byte(fmt.Sprint(len(body)))) {
+		return
+	}
+
+	s.mu.Lock()
+	refused := s.UploadStatus
+	s.mu.Unlock()
+
+	if refused != 0 {
+		http.Error(w, `{"code":"500","message":"upload refused"}`, refused)
+
+		return
+	}
+
+	writeJSON(w, map[string]any{"result": map[string]any{"imageUrls": []string{UploadedURL}}})
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	body := s.read(r, false)
 
 	switch r.URL.Path {
 	case Exchange:
@@ -168,21 +234,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, s.Quota)
 		}
 	case Upload:
-		if r.Method != http.MethodPut || !s.signed(w, r, body, []byte(fmt.Sprint(len(body)))) {
-			return
-		}
-
-		s.mu.Lock()
-		refused := s.UploadStatus
-		s.mu.Unlock()
-
-		if refused != 0 {
-			http.Error(w, `{"code":"500","message":"upload refused"}`, refused)
-
-			return
-		}
-
-		writeJSON(w, map[string]any{"result": map[string]any{"imageUrls": []string{UploadedURL}}})
+		// The inference host refuses an upload, as Qoder's does (decolua/9router#5567).
+		writeJSON403(w, `{"code":"101","message":"Signature invalid"}`)
 	case ModelList:
 		if !s.signed(w, r, nil, nil) {
 			return
@@ -203,9 +256,9 @@ func (s *Server) locked(f func()) {
 	f()
 }
 
-// signed checks a call's COSY signature over its body, as Qoder would: the user, the body's hash and length, and
-// the MD5 over the payload, the wrapped key, the time, what is signed (the body, or sigBody when given) and the
-// path.
+// signed checks a call's COSY signature over its body, as Qoder would: the user, the hash of what is signed (the
+// body, or sigBody when given), the body's own length, and the MD5 over the payload, the wrapped key, the time, what
+// is signed and the path.
 func (s *Server) signed(w http.ResponseWriter, r *http.Request, body, sigBody []byte) bool {
 	if sigBody == nil {
 		sigBody = body
@@ -218,7 +271,7 @@ func (s *Server) signed(w http.ResponseWriter, r *http.Request, body, sigBody []
 		h.Get("Cosy-Sigpath")
 	sum := md5.Sum([]byte(signedText)) //nolint:gosec // COSY's signature
 
-	bodySum := md5.Sum(body) //nolint:gosec // COSY's body hash
+	bodySum := md5.Sum(sigBody) //nolint:gosec // COSY's body hash
 
 	switch {
 	case !ok || h.Get("Cosy-User") != s.UserID || sig != hex.EncodeToString(sum[:]) ||
@@ -277,6 +330,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request, body []byte) {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v) //nolint:errchkjson // a test's answer
+}
+
+func writeJSON403(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = io.WriteString(w, body)
 }
 
 func writeEnvelope(w http.ResponseWriter, status int, inner string) {

@@ -31,6 +31,9 @@ type Endpoints struct {
 	Jobs string
 	// Devices serves the model service to any other token, a device token (dt-…).
 	Devices string
+	// Center takes the image upload, as qodercli sends it; the model service's hosts answer it 403 "Signature
+	// invalid" (9Router PR #5476, constants.js QODER_REGION_BASES center; decolua/9router#5567).
+	Center string
 }
 
 // International is Qoder's international deployment, the only one reached (issue #1736).
