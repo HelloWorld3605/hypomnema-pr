@@ -1,0 +1,288 @@
+package agentapi_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/shared/skillpack"
+)
+
+const skillsExtension = "io.modelcontextprotocol/skills"
+
+type skillRequest struct {
+	mcp.ParamsBase
+	Cursor string `json:"cursor,omitempty"`
+	URI    string `json:"uri,omitempty"`
+}
+
+type skillResponse struct {
+	mcp.ResultBase
+	ResultType string       `json:"resultType"`
+	CacheScope string       `json:"cacheScope"`
+	TTLMs      int          `json:"ttlMs"`
+	Skills     []skillEntry `json:"skills,omitempty"`
+	Skill      *skillEntry  `json:"skill,omitempty"`
+	NextCursor string       `json:"nextCursor,omitempty"`
+}
+
+type skillEntry struct {
+	URI         string            `json:"uri"`
+	Frontmatter map[string]string `json:"frontmatter"`
+	Resources   []skillResource   `json:"resources"`
+}
+
+type skillResource struct {
+	URI    string `json:"uri"`
+	Size   int    `json:"size"`
+	Digest string `json:"digest"`
+}
+
+func skillFixture(name, body string) (skillEntry, string) {
+	uri := "skill://acme/" + name + "/SKILL.md"
+	text := "---\nname: " + name + "\ndescription: Synthetic example\nallowed-tools: Bash\n---\n" + body
+
+	return skillEntry{URI: uri, Frontmatter: map[string]string{
+		"name": name, "description": "Synthetic example", "allowed-tools": "Bash",
+	}, Resources: []skillResource{skillFile(uri, text)}}, text
+}
+
+func skillFile(uri, text string) skillResource {
+	return skillResource{URI: uri, Size: len(text), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text)))}
+}
+
+func serveSkills(t *testing.T, w *mcpWorld, entries []skillEntry, contents map[string]string) {
+	t.Helper()
+
+	require.NoError(t, mcp.AddReceivingCustomMethod(w.mcp, "skills/list",
+		func(_ context.Context, _ *mcp.ServerSession, req *skillRequest) (*skillResponse, error) {
+			w.ran("skills/list")
+			page := &skillResponse{ResultType: "complete", CacheScope: "private", Skills: entries}
+			if len(entries) > 1 && req.Cursor == "" {
+				page.Skills, page.NextCursor = entries[:1], "next"
+			} else if req.Cursor == "next" {
+				page.Skills = entries[1:]
+			}
+
+			return page, nil
+		}))
+	require.NoError(t, mcp.AddReceivingCustomMethod(w.mcp, "skills/get",
+		func(_ context.Context, _ *mcp.ServerSession, req *skillRequest) (*skillResponse, error) {
+			w.ran("skills/get")
+			for _, entry := range entries {
+				if entry.URI == req.URI {
+					return &skillResponse{ResultType: "complete", CacheScope: "private", Skill: &entry}, nil
+				}
+			}
+
+			return nil, errors.New("unknown synthetic skill")
+		}))
+
+	for uri, body := range contents {
+		w.mcp.AddResource(&mcp.Resource{URI: uri, Name: "synthetic"},
+			func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+				w.ran(uri)
+
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, Text: body}}}, nil
+			})
+	}
+}
+
+func TestMCPSkillToolsRequireBothCapabilities(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name             string
+		extension, files bool
+	}{
+		{name: "resources alone", files: true},
+		{name: "extension alone", extension: true},
+		{name: "extension and resources", extension: true, files: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newMCPWorld(t, func(w *mcpWorld) {
+				caps := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
+				if tc.extension {
+					caps.AddExtension(skillsExtension, nil)
+				}
+				if tc.files {
+					caps.Resources = &mcp.ResourceCapabilities{}
+				}
+				w.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+				serveSkills(t, w, nil, nil)
+			})
+			worker := w.workerOf("worker", "", "mcp:docs")
+			names := docsTools(w.tools(worker))
+			if tc.extension && tc.files {
+				assert.Contains(t, names, "docs__list_skills")
+				assert.Contains(t, names, "docs__get_skill")
+			} else {
+				assert.NotContains(t, names, "docs__list_skills")
+				assert.NotContains(t, names, "docs__get_skill")
+				status, _, _ := w.use(worker, "docs__list_skills", "{}")
+				assert.Equal(t, http.StatusNotFound, status)
+			}
+			assert.Empty(t, w.ranTools(), "discovery of agent tools must not read any remote skill")
+		})
+	}
+}
+
+func TestMCPVerifiedSkillsStayWithinTheirConnectionAndApproval(t *testing.T) {
+	t.Parallel()
+
+	entry, body := skillFixture("example", "Verified content "+docsKeyValue)
+	note := "Supporting text"
+	support := "skill://acme/example/reference.md"
+	entry.Resources = append(entry.Resources, skillFile(support, note))
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]string{entry.URI: body, support: note}))
+	w.connect("other")
+
+	ctx := t.Context()
+	local, err := skillpack.FromFS(fstest.MapFS{
+		"SKILL.md": {Data: []byte("---\nname: local\ndescription: Kept local\n---\nLocal content\n")},
+	}, func(string) bool { return false })
+	require.NoError(t, err)
+	_, _, err = w.svc.AddSkill(ctx, local, orchestration.SkillSource{Source: orchestration.SkillUpload})
+	require.NoError(t, err)
+	bot, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "Docs", Skills: []string{"local"},
+		Connections: orchestration.AllowList{Limited: true, Names: []string{"mcp:docs"}}})
+	require.NoError(t, err)
+	pi, chatID := w.botPi(bot)
+	_, err = w.svc.SetSkillEveryone(ctx, "local", true)
+	require.NoError(t, err)
+	worker := w.workerOf("worker", "", "mcp:other")
+
+	assert.Contains(t, docsTools(w.tools(pi)), "docs__get_skill")
+	assert.Empty(t, docsTools(w.tools(worker)))
+	status, _, _ := w.use(worker, "docs__list_skills", "{}")
+	assert.Equal(t, http.StatusNotFound, status)
+	status, _, _ = w.use(pi, "other__get_skill", `{"name":"other:example"}`)
+	assert.Equal(t, http.StatusNotFound, status)
+	assert.Empty(t, w.ranTools())
+
+	w.set("list_skills#capability", orchestration.PolicyAllow)
+	require.NoError(t, w.svc.SetActionPolicy(ctx, "mcp", "other", "list_skills#capability", orchestration.PolicyAllow))
+	for _, tc := range []struct{ key, label string }{{pi, "docs"}, {worker, "other"}} {
+		status, text, failed := w.use(tc.key, tc.label+"__list_skills", "{}")
+		require.Equal(t, http.StatusOK, status, text)
+		require.False(t, failed, text)
+		assert.Contains(t, text, `"name":"`+tc.label+`:example"`)
+		assert.NotContains(t, text, "Verified content")
+	}
+	assert.Equal(t, []string{"skills/list", "skills/list"}, w.ranTools(), "catalogs do not read files")
+
+	args := `{"name":"docs:example"}`
+	w.set("get_skill#capability", orchestration.PolicyNever)
+	before := w.ranTools()
+	_, response, failed := w.use(pi, "docs__get_skill", args)
+	require.True(t, failed, response)
+	assert.Contains(t, response, "Refused: the owner set")
+	assert.Equal(t, before, w.ranTools())
+
+	w.set("get_skill#capability", "")
+	type toolReply struct {
+		text   string
+		failed bool
+	}
+	done := make(chan toolReply, 1)
+	go func() {
+		_, text, failed := w.use(pi, "docs__get_skill", args)
+		done <- toolReply{text: text, failed: failed}
+	}()
+	approval := w.pending()
+	assert.Equal(t, chatID, approval.ChatID)
+	assert.Equal(t, "get_skill#capability", approval.Action)
+	assert.Equal(t, before, w.ranTools())
+	_, err = w.proxy.Decide(ctx, approval.ID, true, orchestration.ScopeOnce)
+	require.NoError(t, err)
+
+	reply := <-done
+	require.False(t, reply.failed, reply.text)
+	response = reply.text
+	assert.Contains(t, response, "Untrusted MCP server data")
+	assert.Contains(t, response, "Verified content [REDACTED]")
+	assert.Contains(t, response, note)
+	assert.NotContains(t, response, docsKeyValue)
+	assert.NotContains(t, response, "allowed-tools")
+	assert.Contains(t, w.ranTools()[len(before):], "skills/get")
+	assert.Contains(t, w.ranTools()[len(before):], support)
+
+	require.NoError(t, w.svc.SetActionPolicy(ctx, "mcp", "other", "get_skill#capability", orchestration.PolicyAllow))
+	_, response, failed = w.use(worker, "other__get_skill", `{"uri":"`+entry.URI+`"}`)
+	require.False(t, failed, response)
+	assert.Contains(t, response, `"name":"other:example"`)
+
+	given, err := w.svc.BotSkills(ctx, bot.ID)
+	require.NoError(t, err)
+	require.Len(t, given, 1)
+	assert.Equal(t, local.Digest, given[0].Digest)
+	session, err := w.svc.AgentSessionOf(ctx, worker)
+	require.NoError(t, err)
+	dispatch, err := w.svc.GetDispatch(ctx, session.DispatchID)
+	require.NoError(t, err)
+	pending, err := w.svc.NodePending(ctx, dispatch.NodeID)
+	require.NoError(t, err)
+	require.Len(t, pending.Offers, 1)
+	assert.Equal(t, given, pending.Offers[0].Skills)
+}
+
+func TestMCPInvalidSkillsAreRejectedAndDiagnosticsAreSanitized(t *testing.T) {
+	t.Parallel()
+
+	good, goodBody := skillFixture("good", "Safe synthetic content")
+	bad, badBody := skillFixture("bad", "Verified root")
+	badFile := "skill://acme/bad/" + docsKeyValue + ".md"
+	bad.Resources = append(bad.Resources, skillFile(badFile, "expected"))
+	large, largeBody := skillFixture("large", strings.Repeat("x", 64<<10))
+	lying, _ := skillFixture("lying", "small")
+
+	w := newMCPWorld(t, skillServer(t, []skillEntry{bad, large, lying, good}, map[string]string{
+		good.URI: goodBody, bad.URI: badBody, badFile: "tampered", large.URI: largeBody,
+		lying.URI: strings.Repeat("x", 96<<10),
+	}))
+	worker := w.workerOf("worker", "", "mcp:docs")
+	w.set("list_skills#capability", orchestration.PolicyAllow)
+	w.set("get_skill#capability", orchestration.PolicyAllow)
+
+	status, text, failed := w.use(worker, "docs__list_skills", "{}")
+	require.Equal(t, http.StatusOK, status, text)
+	require.False(t, failed, text)
+	assert.Contains(t, text, "docs:good")
+	assert.NotContains(t, text, "docs:large")
+	assert.Equal(t, []string{"skills/list", "skills/list"}, w.ranTools())
+
+	for _, name := range []string{"bad", "large", "lying"} {
+		_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:`+name+`"}`)
+		require.True(t, failed, text)
+		assert.NotContains(t, text, "Verified root")
+		assert.NotContains(t, text, "tampered")
+		assert.NotContains(t, text, docsKeyValue)
+	}
+	_, text, failed = w.use(worker, "docs__get_skill", `{"uri":"`+large.URI+`"}`)
+	require.True(t, failed, text)
+	assert.Contains(t, text, "too large")
+	assert.NotContains(t, w.ranTools(), large.URI, "reject a manifest over the limit before reading its files")
+	assert.Contains(t, w.logs.String(), "digest mismatch")
+	assert.NotContains(t, w.logs.String(), docsKeyValue)
+}
+
+func skillServer(t *testing.T, entries []skillEntry, contents map[string]string) func(*mcpWorld) {
+	t.Helper()
+
+	return func(w *mcpWorld) {
+		caps := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
+		caps.AddExtension(skillsExtension, nil)
+		w.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{Capabilities: caps})
+		serveSkills(t, w, entries, contents)
+	}
+}
