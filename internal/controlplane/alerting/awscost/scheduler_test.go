@@ -66,7 +66,7 @@ func runScheduled(t *testing.T) *scheduled {
 	store := alertingstore.New(db, platform.SystemClock{}, func(prefix string) string {
 		return fmt.Sprintf("%s_%04d", prefix, ids.Add(1))
 	}, func() {})
-	s := &scheduled{t: t, start: time.Now(), store: store, ce: &stubClient{bill: &bill{}}, owner: &owner{}}
+	s := &scheduled{t: t, start: time.Now(), store: store, ce: newStub(), owner: &owner{}}
 
 	registry := alerting.NewRegistry()
 	require.NoError(t, awscost.Register(registry, awscost.New(awscost.Config{
@@ -142,7 +142,7 @@ func TestTheSourceIsReadDailyOnlyWithAConnection(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		s := runScheduled(t)
-		s.ce.bill = risingEC2(s.start)
+		s.ce.setBill(mainAccount, risingEC2(s.start))
 
 		s.set(true, "")
 		s.after(24 * time.Hour)
@@ -166,7 +166,7 @@ func TestAFailedReadIsItsOwnFindingUntilAReadSucceeds(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		s := runScheduled(t)
-		s.ce.bill = risingEC2(s.start)
+		s.ce.setBill(mainAccount, risingEC2(s.start))
 		s.set(true, mainConn)
 
 		rise := mainAccount + "/" + ec2 + " daily-rise"
@@ -174,14 +174,70 @@ func TestAFailedReadIsItsOwnFindingUntilAReadSucceeds(t *testing.T) {
 		s.after(24 * time.Hour)
 		require.Equal(t, []string{rise}, s.open())
 
-		s.ce.set(errors.New("connection reset by peer"))
+		s.ce.fail(mainAccount, errors.New("connection reset by peer"))
 		s.after(48 * time.Hour)
 		assert.ElementsMatch(t, []string{rise, mainAccount + " read-failed"}, s.open(), "the rise stays open")
 		assert.Contains(t, s.owner.told(), "Warning: AWS cost of account "+mainAccount+" was not read")
 
-		s.ce.set(nil)
+		s.ce.fail(mainAccount, nil)
 		s.after(72 * time.Hour)
 		assert.Equal(t, []string{rise}, s.open(), "a read that succeeds resolves the failed read")
 		assert.Contains(t, s.owner.told(), "Resolved (was Warning): AWS cost of account "+mainAccount+" was not read")
+	})
+}
+
+// Scenario: the owner switches the source from account A's Connection to account B's while A is being read. A's
+// read ends after the switch: B is not recorded as read, since nothing of B was (review of #1778).
+func TestASwitchDuringAReadRecordsNothingForTheNewConnection(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		s := runScheduled(t)
+		s.ce.setBill(mainAccount, risingEC2(s.start))
+		release := s.ce.holdRequests()
+		s.set(true, mainConn)
+
+		s.after(24 * time.Hour)
+		require.Equal(t, 1, s.ce.asked(), "A's read is under way")
+
+		s.set(true, otherConn)
+		release()
+		synctest.Wait()
+
+		got, err := s.store.GetSource(t.Context(), awscost.Name)
+		require.NoError(t, err)
+		assert.Equal(t, otherConn, got.Connection)
+		assert.Nil(t, got.LastCollectedAt, "B was never read")
+
+		costs, err := s.store.Costs(t.Context(), "aws-cost:"+otherAccount, "2000-01-01", "2100-01-01")
+		require.NoError(t, err)
+		assert.Empty(t, costs)
+	})
+}
+
+// Scenario: account A's read fails and its finding opens; the owner switches the source to account B, whose read
+// succeeds. A's failed read stays open and is never told as resolved: nothing of A was read (review of #1778).
+func TestAReadOfAnotherAccountResolvesNothingOfTheFirst(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		s := runScheduled(t)
+		s.ce.fail(mainAccount, errors.New("connection reset by peer"))
+		flat := &bill{}
+		today := s.start.UTC().Truncate(24 * time.Hour)
+		flat.daily(s3, 3, today.AddDate(0, 0, -60), today.AddDate(0, 0, 30))
+		s.ce.setBill(otherAccount, flat)
+		s.set(true, mainConn)
+
+		failed := mainAccount + " read-failed"
+
+		s.after(24 * time.Hour)
+		require.Equal(t, []string{failed}, s.open())
+
+		s.set(true, otherConn)
+		s.after(48 * time.Hour)
+		require.Equal(t, 2, s.ce.asked(), "B was read")
+		assert.Equal(t, []string{failed}, s.open(), "A's failed read stays open")
+		assert.NotContains(t, s.owner.told(), "Resolved (was Warning): AWS cost of account "+mainAccount+" was not read")
 	})
 }

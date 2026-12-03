@@ -319,30 +319,61 @@ func (b *bill) answer(req ceRequest, size int) string {
 }
 
 // stubClient is Cost Explorer at the SDK's boundary, for a test in a synctest bubble, where the fake endpoint's
-// network would not wait with the bubble's time: it answers from one bill, or fails.
+// network would not wait with the bubble's time: it answers each account, named by its session's access key, from
+// its bill, or fails; while hold is set, a request waits for it to close.
 type stubClient struct {
-	mu       sync.Mutex
-	bill     *bill
-	failWith error
-	calls    []costexplorer.GetCostAndUsageInput
+	mu    sync.Mutex
+	bills map[string]*bill
+	fails map[string]error
+	hold  chan struct{}
+	calls []string
 }
 
-func (c *stubClient) client(aws.CredentialsProvider) awscost.Client { return c }
+func newStub() *stubClient {
+	return &stubClient{bills: map[string]*bill{}, fails: map[string]error{}}
+}
 
-func (c *stubClient) GetCostAndUsage(
-	_ context.Context, in *costexplorer.GetCostAndUsageInput, _ ...func(*costexplorer.Options),
+// stubAccount is the stub as one account's session sees it.
+type stubAccount struct {
+	stub  *stubClient
+	creds aws.CredentialsProvider
+}
+
+func (c *stubClient) client(creds aws.CredentialsProvider) awscost.Client {
+	return stubAccount{stub: c, creds: creds}
+}
+
+func (a stubAccount) GetCostAndUsage(
+	ctx context.Context, in *costexplorer.GetCostAndUsageInput, _ ...func(*costexplorer.Options),
 ) (*costexplorer.GetCostAndUsageOutput, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	creds, err := a.creds.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
 
-	c.calls = append(c.calls, *in)
-	if c.failWith != nil {
-		return nil, c.failWith
+	account := strings.TrimPrefix(creds.AccessKeyID, "AKID")
+	c := a.stub
+
+	c.mu.Lock()
+	c.calls = append(c.calls, account)
+	hold, fail, b := c.hold, c.fails[account], c.bills[account]
+	c.mu.Unlock()
+
+	if hold != nil {
+		<-hold
+	}
+
+	if fail != nil {
+		return nil, fail
+	}
+
+	if b == nil {
+		b = &bill{}
 	}
 
 	exclude := in.Filter != nil && in.Filter.Not != nil && in.Filter.Not.Dimensions != nil &&
 		in.Filter.Not.Dimensions.Key == types.DimensionRecordType
-	lines, _ := c.bill.page(aws.ToString(in.TimePeriod.Start), aws.ToString(in.TimePeriod.End), "", exclude, 0)
+	lines, _ := b.page(aws.ToString(in.TimePeriod.Start), aws.ToString(in.TimePeriod.End), "", exclude, 0)
 
 	out := &costexplorer.GetCostAndUsageOutput{}
 	for _, l := range lines {
@@ -364,11 +395,35 @@ func (c *stubClient) GetCostAndUsage(
 	return out, nil
 }
 
-func (c *stubClient) set(fail error) {
+func (c *stubClient) setBill(account string, b *bill) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.failWith = fail
+	c.bills[account] = b
+}
+
+// fail makes an account's requests fail with err, or answer again with nil.
+func (c *stubClient) fail(account string, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.fails[account] = err
+}
+
+// holdRequests makes the requests wait until the returned func is called.
+func (c *stubClient) holdRequests() (release func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	hold := make(chan struct{})
+	c.hold = hold
+
+	return func() {
+		c.mu.Lock()
+		c.hold = nil
+		c.mu.Unlock()
+		close(hold)
+	}
 }
 
 func (c *stubClient) asked() int {

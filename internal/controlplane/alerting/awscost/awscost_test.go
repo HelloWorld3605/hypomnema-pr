@@ -471,3 +471,25 @@ func TestNoConnectionReadsNothing(t *testing.T) {
 	assert.Empty(t, w.ce.asked())
 	assert.Zero(t, w.settings().PaidRequests)
 }
+
+// Scenario: Cost Explorer keeps failing for three weeks after a read that found a rise. Every failed read still
+// finds the rise, over the last data, however old it grows, besides its own finding (review of #1778).
+func TestAProlongedFailureKeepsTheLastRise(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	b := w.ce.bill(mainAccount)
+	b.daily(ec2, 10, monthBack, lastDay.AddDate(0, 0, -3))
+	b.daily(ec2, 20, lastDay.AddDate(0, 0, -2), morning.AddDate(0, 0, 30))
+
+	rise := mainAccount + "/" + ec2 + " daily-rise critical"
+	require.Equal(t, []string{rise}, kinds(w.collect()))
+
+	w.ce.fail("LimitExceededException")
+
+	for day := 1; day <= 21; day++ {
+		w.clock.advance(24 * time.Hour)
+		assert.Equal(t, []string{mainAccount + " read-failed warning", rise}, kinds(w.collect()),
+			"day %d of the failure", day)
+	}
+}
