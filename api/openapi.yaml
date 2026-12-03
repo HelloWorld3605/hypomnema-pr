@@ -1394,7 +1394,12 @@ paths:
       description: >-
         Answers with a link the owner opens in a browser on any machine. After
         consent the browser ends on an address that does not load; that
-        address completes the sign-in. A label that exists is signed in again
+        address completes the sign-in. For a remote MCP server whose auth is
+        oauth (the Integration mcp, issue #1772), the link is its
+        authorization server's, the browser comes back to the control plane's
+        page, which only the owner's session opens, and completing waits for
+        that, for ten minutes; `client_id` and `client_secret` name a client
+        registered there by hand. A label that exists is signed in again
         and takes the new services. With `app`, the owner signs in to an app
         Integration (Lark) as himself through the app of that Connection: the
         answer has a `user_code` he enters on the page the link opens, and
@@ -8969,8 +8974,8 @@ components:
             with its own id and secret; account is the service's address, a
             user name and a password; device is the owner's own messaging
             account (WhatsApp), linked by a QR code his phone scans; mcp is a
-            remote MCP server, its address and the headers it is sent with
-            (issue #1772).
+            remote MCP server, its address and the headers it is sent with,
+            or its OAuth sign-in (issue #1772).
         client_id:
           type: string
           description: >-
@@ -9380,9 +9385,19 @@ components:
         Connection's address. connected answered and listed its tools; needs_sign_in refused its credential
         (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken
         to, for the reason given.
-      required: [state, tools, headers, connect_timeout_seconds, call_timeout_seconds]
+      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds]
       properties:
         state: { type: string, enum: [connected, needs_sign_in, fetching_tools, error] }
+        auth:
+          type: string
+          enum: [none, headers, oauth]
+          description: >-
+            How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with
+            the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of
+            its authorization server.
+        issuer:
+          type: string
+          description: For OAuth, the authorization server whose sign-in it uses, once known.
         reason: { type: string, description: "Why it needs a sign-in or failed." }
         protocol: { type: string, description: "The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older." }
         tools:
@@ -9473,6 +9488,14 @@ components:
           description: >-
             For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault.
             Absent keeps the ones the label has; an empty object clears them.
+        auth:
+          type: string
+          enum: [none, headers, oauth]
+          description: >-
+            For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers
+            sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started
+            with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new
+            server is headers when it is given some, else none.
         connect_timeout_seconds:
           type: integer
           minimum: 0
@@ -9838,6 +9861,20 @@ components:
             For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a
             service that also links by phone number (Telegram, issue #1184), asks for the number first, then the
             code sent to it.
+        client_id:
+          type: string
+          maxLength: 1024
+          description: >-
+            For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered
+            by hand at its authorization server, whose redirect URI is the control plane's
+            /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata
+            Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier
+            sign-in there. Kept in the vault under the authorization server's issuer.
+        client_secret:
+          type: string
+          maxLength: 1024
+          writeOnly: true
+          description: With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
         chats:
           type: boolean
           description: >-

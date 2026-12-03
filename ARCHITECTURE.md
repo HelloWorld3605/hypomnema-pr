@@ -3546,13 +3546,15 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    step 1 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 3 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
-    - `hypomnema integrations mcp add <name> --url URL [--headers-file FILE|-] [--connect-timeout 10s]
-      [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}` with `address`, `headers`,
-      `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp list`, `integrations mcp rm <name>`. The
+    - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}`
+      with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
+      signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
+      <name>`. The
       headers file is one `Name: value` a line, as curl's `-H @file`; a name or value Go's HTTP transport would not
       send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
       as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
@@ -3572,6 +3574,41 @@ flowchart LR
       request after 30 s; a call 1 s to 5 min; the columns `connect_timeout_ms` and `call_timeout_ms` of `connections`), as Coder's
       `mcpclient.go`; the connect is given up on from outside, as Coder's `awaitConnect`, since the SDK detaches its
       requests from their context.
+    - Auth is one of `none`, `headers` or `oauth` (`--auth`, and `auth` of the API; absent keeps the label's, and a
+      new server is `headers` when it is given some, else `none`). `none` sends no credential and clears the
+      headers; `headers` sends the headers; `oauth` keeps the headers but `Authorization`, which is the token. A
+      change of address or auth forgets the issuer, since the new one may have another authorization server.
+    - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so pinned at v1.9.0 and
+      covered by the tests of `mcpclient` and `integration` against a fake authorization server). Discovery reads
+      the server's 401 `WWW-Authenticate`: the `resource_metadata` it names (RFC 9728), else the well-known address
+      at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
+      metadata the SDK reads (RFC 8414, then OpenID Connect discovery) and which must offer PKCE S256. A server that
+      answers without a credential needs no sign-in. The client is Hypomnema's Client ID Metadata Document when the
+      authorization server says `client_id_metadata_document_supported`, else a client the owner registered by hand
+      (`--client-id`, its secret `--client-secret-file`); dynamic client registration is never used, deprecated in
+      MCP 2026-07-28. The link asks for a code with PKCE S256, a `state` and the `resource` (RFC 8707); the browser
+      comes back to `/api/v1/integrations/mcp/oauth/callback`, a page only the owner's web session or owner token
+      opens, whose `state` finds the attempt once (ten minutes at most), and whose `iss` is checked (RFC 9207). A
+      wrong state, a wrong or missing `iss`, or another authorization server than discovery found is refused before
+      the code is exchanged.
+    - The metadata document is served to anyone, an authorization server fetching it without a sign-in, at
+      `/api/v1/integrations/mcp/oauth/client-metadata` on the public URL and cached an hour: its `client_id` is that
+      address, its name Hypomnema, its one `redirect_uri` `/api/v1/integrations/mcp/oauth/callback` on the same
+      origin, the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
+      `none` (a public client). The public URL is `HYPOMNEMA_PUBLIC_URL`; without one, or one that is not https,
+      there is no metadata document and the owner registers a client by hand.
+    - The tokens are kept per issuer in the vault: `mcp-oauth-<hash of the issuer>`, a token set when the server gave
+      a refresh token and a bare access token otherwise, and the client they were issued to (`mcp-client-<hash>`,
+      with its secret when it has one). Two servers of one issuer, and every Bot and worker given either, use the
+      one sign-in (decision 5); a server added where someone signed in already takes that issuer with no sign-in of
+      its own. A refresh happens only when needed: the access token is within two minutes of its expiry, or a server
+      refused it with a 401 (one retry with the new token). It is one at a time per issuer through `vault.Refresh`,
+      which lets one caller exchange the refresh token and the others take its answer. A refresh the authorization
+      server refuses for good (`invalid_grant`), or a second refusal after a refresh, marks the tokens as needing a
+      sign-in and no further refresh is tried: the status is `needs_sign_in`, its reason ending `sign in with
+      hypomnema integrations mcp signin <name>`. No token, code, verifier or client secret is in an error, a status,
+      an event or the log: a token endpoint's refusal is repeated by its status and error code only, and the client's
+      redactor hides what was sent.
     - Every dial goes through Coder's safedial (notice in `third_party/safedial`): https only; loopback, private,
       link-local and the other special-use addresses are refused at the dialer, by name after resolving it and on
       each redirect, which must also stay on its origin.
@@ -3616,7 +3653,7 @@ flowchart LR
       one and refreshes the list. `integrations check` also invalidates the list, and removal closes the session.
       Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
       the list it last answered differs after a call.
-    - Not built yet (#1772, steps 3 to 9): OAuth, the web page (the Services group leaves the Integration out until
+    - Not built yet (#1772, steps 4 to 9): the web page (the Services group leaves the Integration out until
       then), resources and prompts, skills, events, apps, and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`

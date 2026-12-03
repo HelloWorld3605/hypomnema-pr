@@ -34,6 +34,14 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	body := openapi.NewAccountConnection{Address: &address, Chats: chats}
 
+	switch auth := str(fs, "auth"); auth {
+	case "":
+	case "none", "headers", "oauth":
+		body.Auth = new(openapi.NewAccountConnectionAuth(auth))
+	default:
+		return errors.New("--auth is none, headers or oauth")
+	}
+
 	for flagName, to := range map[string]**int{
 		"connect-timeout": &body.ConnectTimeoutSeconds, "call-timeout": &body.CallTimeoutSeconds,
 	} {
@@ -75,6 +83,60 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	return e.print(fs, c, func() {
 		e.printf("mcp:%s at %s %s\n", c.Label, val(c.Address), mcpState(c.Mcp))
 		printChats(ctx, e, mcpServers, c.Label, c.Chats)
+	})
+}
+
+// integrationsMCPSignIn signs the owner in to a server whose auth is oauth: it prints the authorization server's
+// link, which a browser signed in to Hypomnema opens, as Coder's and Onyx's pages open theirs, and waits until the
+// browser came back to the control plane. Nothing is opened on this machine.
+func integrationsMCPSignIn(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	name := fs.Arg(0)
+	body := openapi.NewSignIn{Label: name}
+
+	if id := str(fs, "client-id"); id != "" {
+		body.ClientId = &id
+	}
+
+	if file := str(fs, "client-secret-file"); file != "" {
+		if body.ClientId == nil {
+			return errors.New("--client-secret-file is the secret of the client --client-id names")
+		}
+
+		raw, err := e.read(file)
+		if err != nil {
+			return err
+		}
+
+		secret := strings.TrimSpace(raw)
+		body.ClientSecret = &secret
+	}
+
+	begun, err := e.api.BeginIntegrationSignInWithResponse(ctx, mcpServers, body)
+	if err != nil {
+		return fmt.Errorf("starting the sign-in of mcp:%s: %w", name, err)
+	}
+
+	if begun.JSON200 == nil {
+		return apiError("starting the sign-in of mcp:"+name, begun.StatusCode(), begun.JSONDefault)
+	}
+
+	e.printf("Open this link in a browser signed in to Hypomnema, and sign in:\n\n  %s\n\n"+
+		"Waiting for it, for %d minutes...\n", begun.JSON200.Url, max(1, begun.JSON200.ExpiresInSeconds/60))
+
+	done, err := e.api.CompleteIntegrationSignInWithResponse(ctx, mcpServers, begun.JSON200.Id,
+		openapi.SignInCallback{})
+	if err != nil {
+		return fmt.Errorf("completing the sign-in of mcp:%s: %w", name, err)
+	}
+
+	if done.JSON200 == nil {
+		return apiError("completing the sign-in of mcp:"+name, done.StatusCode(), done.JSONDefault)
+	}
+
+	c := done.JSON200
+
+	return e.print(fs, c, func() {
+		e.printf("mcp:%s at %s %s\n", c.Label, val(c.Address), mcpState(c.Mcp))
 	})
 }
 
@@ -172,6 +234,13 @@ func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 				if len(m.Headers) > 0 {
 					line += "\theaders " + strings.Join(m.Headers, ",")
+				}
+
+				if m.Auth == openapi.McpServerStatusAuthOauth {
+					line += "\toauth"
+					if m.Issuer != nil {
+						line += " " + *m.Issuer
+					}
 				}
 
 				if m.ToolsInclude != nil {
