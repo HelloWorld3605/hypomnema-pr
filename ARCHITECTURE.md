@@ -3568,9 +3568,9 @@ flowchart LR
       Connection the way every Connection reaches it: a Bot's pi by its Bot's list with the Connection on for chats, a
       worker by its Run, the owner all; a Routine's read run none. The tool switches name Hypomnema's own tools only,
       so they do not take a server's away. `POST /agent/v1/tools/call` reads the server again and calls the tool from
-      the control plane with the headers the vault keeps (`integration.Service.CallMCP`); what a description, a schema,
-      a result or a question repeats of them is hidden as a reason is, at any length. The log names the agent, the
-      Connection and the tool, never the arguments or the result.
+      the control plane with the headers the vault keeps (`integration.Service.CallMCP`). Credential echoes are
+      masked in the payload, and a tool with an echo in its original name is skipped before it can become an action.
+      The log names the agent, the Connection and the tool. Arguments and results stay out of the log.
     - Which tools: `--include a,b` gives only the tools named, `--exclude c` takes the ones named away, the exclude
       list winning (Coder's aibridge `FilterAllowedTools`); `tools_include` and `tools_exclude` of the API, the JSON
       columns of `connections`, both shown by `integrations mcp list`. Each tool given is an action of its
@@ -3578,8 +3578,9 @@ flowchart LR
       as the server lists them now and `integrations actions set` takes allow, ask or never for one of them. A new
       tool asks, as Omnara asks for MCP tools by default. A call is decided by the service proxy's `Judge`, as a
       send is: ask holds it on the owner's approval card, never refuses it without calling the server. A server's
-      request for input (MRTR) is the action `<tool>#input`, which always asks: approved, the elicitation is
-      accepted with the defaults its form names and the call goes on, up to 10 rounds (go-sdk's
+      request for input (MRTR) uses a separate action `<tool>#input` that goes through the approval card even
+      when the tool itself is set to allow. On approval, the client accepts the elicitation with the form's
+      defaults and continues the call, up to 10 rounds (go-sdk's
       `maxMultiRoundTripRetries`); one the card cannot answer (Sampling, Roots, a required field with no default)
       is refused.
     - The control plane keeps one session a server (`mcpclient.Client.Watch`) that hears when its tools change: the
@@ -3587,8 +3588,9 @@ flowchart LR
       stream of a 2025-11-25 one carries its `notifications/tools/list_changed`. The tools are kept for the server's
       `ttlMs` (the least of its pages'; 0 is stale at once), or, in 2025-11-25, which has none, until the server says
       they changed; then they are read again. A server that cannot be read again keeps the tools it last listed. A
-      changed address, header or timeout opens another session; `integrations check` reads the tools again; a
-      removal closes the session. Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
+      changed address, header or timeout opens another session. When a session ends, the next read opens a new
+      one and refreshes the list. `integrations check` also invalidates the list, and removal closes the session.
+      Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
       the list it last answered differs after a call.
     - Not built yet (#1772, steps 3 to 9): OAuth, the web page (the Services group leaves the Integration out until
       then), resources and prompts, skills, events, apps, and Context7 on zm.
