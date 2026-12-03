@@ -25,7 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
+	"math/big"
 	"sync"
 	"sync/atomic"
 
@@ -174,12 +174,9 @@ func idKey(raw json.RawMessage) string {
 	case string:
 		return "string:" + id
 	case json.Number:
-		if n, err := id.Int64(); err == nil {
-			return "number:" + strconv.FormatInt(n, 10)
-		}
-
-		if f, err := id.Float64(); err == nil {
-			return "number:" + strconv.FormatFloat(f, 'g', -1, 64)
+		// By its exact value: 1000000.0, 1e6 and 1000000 are one id, as the SDK answers each as 1000000.
+		if n, ok := new(big.Rat).SetString(string(id)); ok {
+			return "number:" + n.RatString()
 		}
 	}
 
