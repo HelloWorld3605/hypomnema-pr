@@ -407,22 +407,23 @@ func (c *Client) Check(ctx context.Context, srv Server) Status {
 		return connected{tools: tools, protocol: s.Protocol()}
 	})
 	if got.err != nil {
-		return failed(ctx, got.err)
+		return failed(ctx, got.err, newRedactor(srv.Headers))
 	}
 
 	return Status{State: StateConnected, Protocol: got.protocol, Tools: got.tools}
 }
 
-func failed(ctx context.Context, err error) Status {
+// failed is the status of a check that failed; its reason holds no value of the headers sent.
+func failed(ctx context.Context, err error, r redactor) Status {
 	if errors.Is(err, ErrSignInRequired) {
-		return Status{State: StateNeedsSignIn, Reason: err.Error()}
+		return Status{State: StateNeedsSignIn, Reason: r.text(err.Error())}
 	}
 
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Status{State: StateError, Reason: "the server did not answer within its connect timeout"}
 	}
 
-	return Status{State: StateError, Reason: err.Error()}
+	return Status{State: StateError, Reason: r.text(err.Error())}
 }
 
 // authWatch sends a server's headers with each request and notes when the server refused its credential: the SDK
@@ -449,12 +450,14 @@ func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// explain wraps an error of the SDK's: ErrSignInRequired when the server refused the credential. A header's value
-// never reaches an error: the SDK's errors name the method and the status, and a request's address is the server's.
+// explain wraps an error of the SDK's: ErrSignInRequired when the server refused the credential. Its text holds no
+// value of the headers sent (redact.go): the SDK repeats a server's own error message, which may echo them.
 func (a *authWatch) explain(doing string, err error) error {
 	if a.refused.Load() {
 		return fmt.Errorf("%s: %w", doing, ErrSignInRequired)
 	}
 
-	return fmt.Errorf("%s: %w", doing, err)
+	wrapped := fmt.Errorf("%s: %w", doing, err)
+
+	return &redactedError{text: newRedactor(a.headers).text(wrapped.Error()), err: wrapped}
 }
