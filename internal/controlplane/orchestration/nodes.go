@@ -244,11 +244,13 @@ type Account struct {
 	// Verification is set while Google wants the account verified (issue #822).
 	Verification *AccountVerification
 	// OffCode says the control plane took the account out of use for a cause only the owner ends (issue #1414):
-	// OffWorkspaceDeactivated, while Status is disabled; empty otherwise. OffReason is the provider's code and short
-	// message, OffAt when. EnableAccount clears them.
+	// OffWorkspaceDeactivated or OffAccountRefused (issue #1763), while Status is disabled; empty otherwise.
+	// OffReason is the provider's code and short message, OffAt when. EnableAccount clears them.
 	OffCode   string
 	OffReason string
 	OffAt     *time.Time
+	// CreatedAt is when the account was added (issue #1763); with OffAt, how long it served.
+	CreatedAt time.Time
 }
 
 // NodeToken is one credential of a node. It holds no secret.

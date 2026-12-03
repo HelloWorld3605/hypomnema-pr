@@ -3,10 +3,12 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarDays,
+  CalendarPlus,
   ChevronDown,
   Crown,
   ExternalLink,
   Gift,
+  Hourglass,
   KeyRound,
   Mail,
   MonitorSmartphone,
@@ -79,10 +81,12 @@ import { since } from "@/lib/time"
 
 import { AccountSignInDialog, type SignInRuntime } from "./account-sign-in"
 import {
+  accountRefused,
   accountState,
   apiProvidersOf,
   credentialLine,
   inUse,
+  lifetime,
   limitsWhy,
   needsFix,
   subscriptionState,
@@ -565,8 +569,13 @@ function AccountRow({
               <Fact icon={here ? KeyRound : MonitorSmartphone}>
                 {here ? "Signed in here" : "Signed in on a machine"}
               </Fact>
+              {/* When it was added (issue #1763), as sub2api's account list shows each one's created time. */}
+              <span title={new Date(account.created_at).toLocaleString()}>
+                <Fact icon={CalendarPlus}>Added {until(account.created_at)}</Fact>
+              </span>
             </span>
           </ItemDescription>
+          <OffNote account={account} />
           {state?.action && account.cooling_until && (
             <RestAction action={state.action} until={account.cooling_until} />
           )}
@@ -622,6 +631,25 @@ function AccountRow({
           </ItemActions>
         </div>
       </Item>
+    </div>
+  )
+}
+
+// OffNote is an account taken out of use for a cause only the owner ends (issues #1414, #1763): since when, how long it
+// served from when it was added, and, for one its provider refused for good, the provider's words, which a phone
+// cannot read from the badge's title. The words are the owner's request (issue #1763, row 3).
+function OffNote({ account }: { account: Account }) {
+  if (!account.off_code || !account.off_at) return null
+
+  return (
+    <div className="flex flex-col gap-0.5 text-xs text-muted-foreground" data-testid="account-off">
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-destructive">Off since {until(account.off_at)}</span>
+        <Fact icon={Hourglass}>Lived {lifetime(account.created_at, account.off_at)}</Fact>
+      </p>
+      {accountRefused(account) && account.off_reason && (
+        <p className="break-words">{account.off_reason}</p>
+      )}
     </div>
   )
 }

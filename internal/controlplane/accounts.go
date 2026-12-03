@@ -246,15 +246,26 @@ func (o *owner) accountsList(ctx context.Context) error {
 			}
 		}
 
+		// Taken out of use for a cause only the owner ends (issues #1414, #1763): since when, why, and how long it
+		// served from when it was added.
+		if a.OffCode != "" && a.OffAt != nil {
+			cooling = strings.TrimSpace(fmt.Sprintf("%s off since %s (%s), lived %s", cooling,
+				a.OffAt.UTC().Format(time.RFC3339), strings.TrimSuffix(a.OffCode+": "+a.OffReason, ": "),
+				orchestration.Lifetime(a.OffAt.Sub(a.CreatedAt))))
+		}
+
+		// When it was added, last, so the columns before keep their places (issue #1763).
+		added := "added " + a.CreatedAt.UTC().Format(time.RFC3339)
+
 		// An account whose CLI was logged in on a node has no more to show.
 		if a.State == "" {
-			o.printf("%s\t%s\t%s\t%s\t%s\n", a.ID, a.Runtime, a.Label, a.Status, cooling)
+			o.printf("%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.Runtime, a.Label, a.Status, cooling, added)
 
 			continue
 		}
 
-		o.printf("%s\t%s\t%s\t%s\t%s\t%s\tplan %s\t%s\t%s\n", a.ID, a.Runtime, a.Label, a.Status, cooling,
-			a.State, orDash(a.Plan), tokenEnd(a), refreshNote(a))
+		o.printf("%s\t%s\t%s\t%s\t%s\t%s\tplan %s\t%s\t%s\t%s\n", a.ID, a.Runtime, a.Label, a.Status, cooling,
+			a.State, orDash(a.Plan), tokenEnd(a), refreshNote(a), added)
 	}
 
 	return nil

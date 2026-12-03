@@ -3440,17 +3440,21 @@ export type Account = {
    */
   cooling_reason?: string;
   /**
-   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
    */
-  off_code?: 'workspace_deactivated';
+  off_code?: 'workspace_deactivated' | 'account_refused';
   /**
    * The provider's code and short message for it, without secrets, with off_code.
    */
   off_reason?: string;
   /**
-   * When it was taken out of use, with off_code.
+   * When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
    */
   off_at?: string;
+  /**
+   * When the account was added (issue
+   */
+  created_at: string;
   /**
    * The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
    */

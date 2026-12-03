@@ -67,13 +67,13 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 	resp, err := s.underModelAccounts(
 		ctx, claudeAccountRuntime, unlistedModel(call.upstream.Model), built.Session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
-			resp, err := s.claudeCall(ctx, &token, built)
+			resp, stood, err := s.claudeCall(ctx, &token, built)
 			if err != nil {
 				return nil, err
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				return s.claudeRefused(ctx, token, resp), nil
+				return s.claudeRefused(ctx, token, resp, stood), nil
 			}
 
 			return s.claudeAnswer(ctx, call, token, built, resp)
@@ -97,13 +97,16 @@ func claudeSession(keyID string) string {
 
 // claudeCall sends a built request under an account. A token Anthropic refuses
 // is refreshed once and the request sent again; token is then the new one.
-func (s *Server) claudeCall(ctx context.Context, token *AccountToken, built claude.Request) (*http.Response, error) {
-	resp, err := s.claudePost(ctx, *token, built)
+// stood says a 401 stood after the refresh (retryRefused).
+func (s *Server) claudeCall(
+	ctx context.Context, token *AccountToken, built claude.Request,
+) (resp *http.Response, stood bool, err error) {
+	resp, err = s.claudePost(ctx, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
-		return resp, err
+		return resp, false, err
 	}
 
-	return s.retryRefusedAccount(ctx, resp, token, forModel{}, true, func(fresh AccountToken) (*http.Response, error) {
+	return s.retryRefused(ctx, resp, token, forModel{}, true, func(fresh AccountToken) (*http.Response, error) {
 		return s.claudePost(ctx, fresh, built)
 	})
 }
@@ -147,15 +150,20 @@ func (s *Server) claudeDo(token AccountToken, req *http.Request, client *http.Cl
 }
 
 // claudeRefused passes on a request Anthropic refused: its status and its body.
-// The account cools down for as long as the kind of failure calls for.
-func (s *Server) claudeRefused(ctx context.Context, token AccountToken, resp *http.Response) *http.Response {
+// The account cools down for as long as the kind of failure calls for, or, refused for good, is taken out of use
+// (claudeRefusedForGood; stood says a 401 stood after the refresh).
+func (s *Server) claudeRefused(ctx context.Context, token AccountToken, resp *http.Response, stood bool) *http.Response {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
 
 	failure := claude.ParseFailure(resp.StatusCode, body)
 	code := claudeCode(failure, resp.Header)
 	failure.ResetsAt = claudeResetsAt(resp, body, s.svc.clock.Now(), code)
-	s.claudeCool(ctx, token, failure, code)
+
+	if reason, ok := claudeRefusedForGood(resp.StatusCode, body, stood); !ok ||
+		!s.takeAccountOff(ctx, claudeAccountRuntime, token, reason) {
+		s.claudeCool(ctx, token, failure, code)
+	}
 
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},

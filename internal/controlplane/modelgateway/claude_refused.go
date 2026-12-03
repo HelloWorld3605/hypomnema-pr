@@ -1,0 +1,118 @@
+package modelgateway
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+)
+
+// A Claude account Anthropic refused for good (issue #1763): the one account is taken out of use until the owner
+// turns it on again, with Anthropic's code and short words and when, as sub2api keeps the error of an account refused
+// for good instead of a timed rest (backend/internal/service/ratelimit_service.go:433-583). Only the answers Claude
+// Code itself reads as an account gone are matched, in its words (2.1.322):
+//
+//   - a revoked token: a 401 whose message starts "OAuth access token has been revoked" or "OAuth token has been
+//     revoked" (its serverAuthDenial `^OAuth (?:access )?token has been revoked\b` for an authentication_error or a
+//     permission_error), once the refresh did not bring it back (retryRefused): Claude Code reads such a 401 after a
+//     refresh token known dead as refused_credential_revoked. A refresh that works, or fails for another cause, keeps
+//     the rest it had (sub2api rests an OAuth 401 that a refresh may fix, ratelimit_service.go:483-538);
+//   - a disabled organization: a 403 permission_error whose code is organization_disabled (read where Claude Code
+//     reads it: error.details.error_code, error.error_code, error.code) or whose words say "organization has been
+//     disabled" (Claude Code's isOrganizationDisabled; sub2api ratelimit_service.go:435-439).
+//
+// Everything else rests as before (claudeCool): another 401 or 403, such as an organization's policy refusing OAuth
+// (oauth_not_allowed_for_organization), a 429 and any server error. 9router-go reads every 401 and 403 as one
+// credential failure that rests (internal/errclass/classify.go classifyType, classifyStatus): nothing there tells an
+// account gone, so this stays Claude's.
+
+// claudeRevokedText is how Anthropic's message for a revoked token starts.
+var claudeRevokedText = regexp.MustCompile(`^OAuth (?:access )?token has been revoked\b`)
+
+// claudeOrgDisabledText and claudeOrgDisabledCode say an organization was disabled.
+const (
+	claudeOrgDisabledText = "organization has been disabled"
+	claudeOrgDisabledCode = "organization_disabled"
+)
+
+// claudeRefusedForGood reports whether an answer of Anthropic's refuses its account for good, and its code and short
+// words to keep; stood says a 401 stood after the refresh (retryRefused).
+func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
+	var answer struct {
+		Error struct {
+			Type      string `json:"type"`
+			Message   string `json:"message"`
+			ErrorCode string `json:"error_code"`
+			Code      string `json:"code"`
+			Details   struct {
+				ErrorCode string `json:"error_code"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+
+	if json.Unmarshal(body, &answer) != nil {
+		return "", false
+	}
+
+	e := answer.Error
+	message := strings.TrimSpace(e.Message)
+
+	// The code where Claude Code reads it, the first given.
+	code := e.Details.ErrorCode
+	for _, c := range []string{e.ErrorCode, e.Code} {
+		if code == "" {
+			code = c
+		}
+	}
+
+	reason := strings.TrimSpace(e.Type + " " + code)
+	if message != "" {
+		reason += ": " + message
+	}
+
+	switch status {
+	case http.StatusUnauthorized:
+		auth := e.Type == "authentication_error" || e.Type == "permission_error"
+
+		return reason, stood && auth && claudeRevokedText.MatchString(message)
+	case http.StatusForbidden:
+		disabled := code == claudeOrgDisabledCode || strings.Contains(strings.ToLower(message), claudeOrgDisabledText)
+
+		return reason, e.Type == "permission_error" && disabled
+	default:
+		return "", false
+	}
+}
+
+// RefusedAccounts is Subscriptions that can take one account out of use after its vendor refused it for good, until
+// the owner turns it on again (issue #1763).
+type RefusedAccounts interface {
+	// TakeAccountOff takes the account out of use; reason is the provider's code and message, which it keeps short
+	// and without secrets. An account already off stays as it is.
+	TakeAccountOff(ctx context.Context, runtime, accountID, reason string) error
+}
+
+// takeAccountOff takes an account out of use after its vendor refused it for good (issue #1763); false when the
+// accounts cannot, so the account rests as for any refusal. Only the account is logged: the words are the store's to
+// keep short and clean of secrets.
+func (s *Server) takeAccountOff(ctx context.Context, runtime string, token AccountToken, reason string) bool {
+	refused, ok := s.accounts.(RefusedAccounts)
+	if !ok {
+		return false
+	}
+
+	if err := refused.TakeAccountOff(context.WithoutCancel(ctx), runtime, token.AccountID, reason); err != nil {
+		s.logger.ErrorContext(ctx, "taking an account refused for good out of use",
+			slog.String("event", "modelgateway.account_off_failed"), slog.String("account_id", token.AccountID),
+			slog.String("error", err.Error()))
+
+		return false
+	}
+
+	s.logger.WarnContext(ctx, "an account refused for good is out of use",
+		slog.String("event", "modelgateway.account_off"), slog.String("account_id", token.AccountID))
+
+	return true
+}

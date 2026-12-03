@@ -173,6 +173,7 @@ type Accounts interface {
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
 	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
+	TakeAccountOff(ctx context.Context, runtime, accountID, reason string) (orchestration.AccountOff, error)
 	RecordAccountRefresh(ctx context.Context, id string, r orchestration.AccountRefresh) error
 	RemoveAccountLogin(ctx context.Context, id string) error
 	MarkAccountVerification(
@@ -1143,6 +1144,24 @@ func (s *Service) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reas
 		s.logger.WarnContext(ctx, "a deactivated workspace's accounts are out of use",
 			slog.String("event", "subscription.workspace_off"), slog.String("account_id", accountID),
 			slog.Any("taken", off.Taken), slog.String("notice", off.Notice))
+	}
+
+	return nil
+}
+
+// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763), and tells the owner
+// once for each time it goes off (orchestration). reason is the vendor's code and message; only the account and the
+// notice are logged.
+func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID, reason string) error {
+	off, err := s.accounts.TakeAccountOff(ctx, runtime, accountID, reason)
+	if err != nil {
+		return err
+	}
+
+	if off.Taken {
+		s.logger.WarnContext(ctx, "an account refused for good is out of use",
+			slog.String("event", "subscription.account_off"), slog.String("account_id", accountID),
+			slog.String("notice", off.Notice))
 	}
 
 	return nil

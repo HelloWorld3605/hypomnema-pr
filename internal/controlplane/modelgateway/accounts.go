@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 // Several accounts of one built-in provider (issue #20, §6). Nothing here is
@@ -81,24 +83,41 @@ func (s *Server) retryRefusedAccount(
 	ctx context.Context, resp *http.Response, token *AccountToken, model forModel, keepRefusalOnRefreshError bool,
 	attempt func(AccountToken) (*http.Response, error),
 ) (*http.Response, error) {
+	resp, _, err := s.retryRefused(ctx, resp, token, model, keepRefusalOnRefreshError, attempt)
+
+	return resp, err
+}
+
+// retryRefused is retryRefusedAccount that also says whether the refusal stood after the refresh (issue #1763): the
+// vendor refused the refresh token itself (vault.ErrLoginRejected), or refused the fresh token too, as Claude Code
+// reads a 401 after a refresh token known dead as a credential revoked (2.1.322, refused_credential_revoked). A
+// refresh that failed for another cause, such as a token endpoint out of reach or another process refreshing, says
+// nothing of the account.
+func (s *Server) retryRefused(
+	ctx context.Context, resp *http.Response, token *AccountToken, model forModel, keepRefusalOnRefreshError bool,
+	attempt func(AccountToken) (*http.Response, error),
+) (*http.Response, bool, error) {
 	fresh, err := s.tokenAfterRefusal(ctx, *token, model)
 	// An account whose list no longer has the model keeps its refusal, so the next account is tried (issue #814).
 	if err != nil && ctx.Err() == nil && (errors.Is(err, ErrTokenUnavailable) || errors.Is(err, ErrModelNotServed) ||
 		keepRefusalOnRefreshError && !errors.Is(err, ErrAccountResting)) {
-		return resp, nil
+		return resp, errors.Is(err, vault.ErrLoginRejected), nil
 	}
 
 	drain(resp)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	*token = fresh
 	resp, err = attempt(fresh)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized {
+
+	stood := err == nil && resp.StatusCode == http.StatusUnauthorized
+	if stood {
 		s.markTokenRefused(ctx, fresh)
 	}
-	return resp, err
+
+	return resp, stood, err
 }
 
 func (s *Server) markTokenRefused(ctx context.Context, token AccountToken) {

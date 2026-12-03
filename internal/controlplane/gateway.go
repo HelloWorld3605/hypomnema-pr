@@ -170,6 +170,11 @@ func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountI
 	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
 }
 
+// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763).
+func (g gatewayAccounts) TakeAccountOff(ctx context.Context, runtime, accountID, reason string) error {
+	return g.subs.TakeAccountOff(ctx, runtime, accountID, reason)
+}
+
 // NeedsVerification marks an account Google wants verified (issue #822).
 func (g gatewayAccounts) NeedsVerification(
 	ctx context.Context, token modelgateway.AccountToken, url, message string,

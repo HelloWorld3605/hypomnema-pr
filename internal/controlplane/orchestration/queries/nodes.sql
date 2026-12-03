@@ -220,6 +220,13 @@ WHERE runtime = @runtime AND off_code IS NULL
   AND (id = @id OR (CAST(@external_id AS TEXT) <> '' AND external_id = CAST(@external_id AS TEXT)))
 RETURNING id;
 
+-- name: TakeAccountOff :execrows
+-- The vendor refused one account for good (issue #1763): it alone is taken out of use with why, unless a cause
+-- already took it off, which keeps its time and words.
+UPDATE accounts
+SET updated_at = @now, status = 'disabled', off_code = @off_code, off_reason = @off_reason, off_at = @now
+WHERE id = @id AND runtime = @runtime AND off_code IS NULL;
+
 -- name: ListAccountsOff :many
 -- The accounts of a runtime taken off for a cause with the vendor's id, or the one account when it has none.
 SELECT id, label, off_at FROM accounts
