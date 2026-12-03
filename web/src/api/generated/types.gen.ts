@@ -2111,6 +2111,119 @@ export type LarkChannelList = {
  */
 export type LarkChannelMode = 'owner' | 'allowlist' | 'everyone';
 
+export type AlertingSourceList = {
+  data: Array<AlertingSource>;
+};
+
+export type AlertingSource = {
+  name: string;
+  enabled: boolean;
+  /**
+   * The Connection it reads, such as aws:main-read; empty for none.
+   */
+  connection: string;
+  /**
+   * The Integration its Connection must be of; absent for a source that reads through none.
+   */
+  integration?: string;
+  /**
+   * The id of the Bot a new or escalated finding wakes; empty for none.
+   */
+  bot: string;
+  /**
+   * How often it is read.
+   */
+  every_seconds: number;
+  /**
+   * The tick of its last read that got fresh data through its Connection; absent for none.
+   */
+  last_success_at?: string;
+  /**
+   * The tick of its last read since the server started, whatever its end; absent for none.
+   */
+  last_attempt_at?: string;
+  /**
+   * Why the last attempt failed; absent when it did not.
+   */
+  last_error?: string;
+  /**
+   * The paid requests of today (UTC).
+   */
+  paid_today: number;
+  /**
+   * The paid requests it may make a day; 0 for a source that pays nothing.
+   */
+  paid_cap: number;
+  health: AlertingHealth;
+};
+
+/**
+ * How its reads stand: off; unknown, on and not read yet; ok, its last read succeeded within two of its intervals; stale, no read succeeded for two of its intervals; failed, its last attempt failed.
+ */
+export type AlertingHealth = 'off' | 'unknown' | 'ok' | 'stale' | 'failed';
+
+export type AlertingSourceSettings = {
+  enabled: boolean;
+  /**
+   * Such as aws:main-read; empty for none.
+   */
+  connection?: string;
+  /**
+   * The id of the Bot to wake; empty for none.
+   */
+  bot?: string;
+};
+
+export type AlertingFindingList = {
+  data: Array<AlertingFinding>;
+};
+
+export type AlertingSeverity = 'info' | 'warning' | 'critical';
+
+export type AlertingFinding = {
+  id: string;
+  /**
+   * The source, subject and rule are the finding's fingerprint.
+   */
+  source: string;
+  subject: string;
+  rule: string;
+  title: string;
+  severity: AlertingSeverity;
+  state: 'pending' | 'firing' | 'recovering' | 'resolved';
+  labels: {
+    [key: string]: string;
+  };
+  blocks: Array<AlertingBlock>;
+  /**
+   * When the condition was first seen.
+   */
+  starts_at: string;
+  last_seen_at: string;
+  /**
+   * When it was resolved; absent while it is open.
+   */
+  ends_at?: string;
+  /**
+   * The last notice; absent before the first.
+   */
+  notified_at?: string;
+  notified_severity?: AlertingSeverity;
+};
+
+/**
+ * A part of a finding's body; only its kind's fields are set.
+ */
+export type AlertingBlock = {
+  kind: 'text' | 'table' | 'link' | 'file';
+  text?: string;
+  headers?: Array<string>;
+  rows?: Array<Array<string>>;
+  url?: string;
+  name?: string;
+  content?: string;
+};
+
 export type LarkChannelSettings = {
   /**
    * The id of the Bot the Channel talks to, which must exist; the main Bot for a new Channel that names none. A chat that is open keeps its Bot; the next one is with the new Bot.
@@ -6870,6 +6983,11 @@ export type MeetingId = string;
 export type AccountId = string;
 
 /**
+ * The source's name, such as aws-cost.
+ */
+export type AlertingSourceName = string;
+
+/**
  * The Channel's name.
  */
 export type LarkChannelName = string;
@@ -9380,6 +9498,92 @@ export type ListLarkChannelsResponses = {
 };
 
 export type ListLarkChannelsResponse = ListLarkChannelsResponses[keyof ListLarkChannelsResponses];
+
+export type ListAlertingSourcesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/alerting/sources';
+};
+
+export type ListAlertingSourcesErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListAlertingSourcesError = ListAlertingSourcesErrors[keyof ListAlertingSourcesErrors];
+
+export type ListAlertingSourcesResponses = {
+  /**
+   * The sources.
+   */
+  200: AlertingSourceList;
+};
+
+export type ListAlertingSourcesResponse = ListAlertingSourcesResponses[keyof ListAlertingSourcesResponses];
+
+export type SetAlertingSourceData = {
+  body: AlertingSourceSettings;
+  path: {
+    /**
+     * The source's name, such as aws-cost.
+     */
+    source: string;
+  };
+  query?: never;
+  url: '/alerting/sources/{source}';
+};
+
+export type SetAlertingSourceErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetAlertingSourceError = SetAlertingSourceErrors[keyof SetAlertingSourceErrors];
+
+export type SetAlertingSourceResponses = {
+  /**
+   * The source.
+   */
+  200: AlertingSource;
+};
+
+export type SetAlertingSourceResponse = SetAlertingSourceResponses[keyof SetAlertingSourceResponses];
+
+export type ListAlertingFindingsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    state?: 'open' | 'all';
+    /**
+     * Only this source's findings.
+     */
+    source?: string;
+  };
+  url: '/alerting/findings';
+};
+
+export type ListAlertingFindingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListAlertingFindingsError = ListAlertingFindingsErrors[keyof ListAlertingFindingsErrors];
+
+export type ListAlertingFindingsResponses = {
+  /**
+   * The findings.
+   */
+  200: AlertingFindingList;
+};
+
+export type ListAlertingFindingsResponse = ListAlertingFindingsResponses[keyof ListAlertingFindingsResponses];
 
 export type DeleteLarkChannelData = {
   body?: never;

@@ -141,6 +141,13 @@ func Register(r *alerting.Registry, s *Source) error {
 // Name names the source.
 func (s *Source) Name() string { return Name }
 
+// Integration is the Integration of the source's Connections, integration.AWSID: each Connection of it is a role,
+// such as aws:main-read.
+func (s *Source) Integration() string { return "aws" }
+
+// DailyPaidCap is the cap of paid Cost Explorer requests a day.
+func (s *Source) DailyPaidCap() int { return MaxPaidRequests }
+
 // Collect reads, through the Connection the scheduler gives it, the days its account has not stored up to the last
 // complete day, and returns what the rule finds over the account's last 30 stored days, scoped to the account: a
 // read of one account judges no finding of another. It does not use Since: what is read is decided by the days
@@ -149,8 +156,9 @@ func (s *Source) Name() string { return Name }
 // The rule runs over the 30 days that end on the last day stored, whatever its age, so a read that fails finds what
 // the last good read found (decision 8 of #1757: missing is never zero; Versus keeps the last good data, marked
 // stale, aws-finops-agent.md:235-237). Such a read, or one the day's cap stops, stores nothing of its answer, marks
-// those days stale, and is a finding of its own. An error is returned only when nothing could be judged: there is
-// no Connection, or the account or the stored days could not be read.
+// those days stale, is a finding of its own, and is returned as Failed, so it does not count as a read that
+// succeeded. An error is returned only when nothing could be judged: there is no Connection, or the account or the
+// stored days could not be read.
 func (s *Source) Collect(ctx context.Context, r alerting.Read) (alerting.Collected, error) {
 	if r.Connection == "" {
 		return alerting.Collected{}, ErrNoConnection
@@ -215,7 +223,7 @@ func (s *Source) Collect(ctx context.Context, r alerting.Read) (alerting.Collect
 		found = append(found, readFailed(account.ID, r.Connection, costs, failed))
 	}
 
-	return alerting.Collected{Findings: found, Scope: map[string]string{"account": account.ID}}, nil
+	return alerting.Collected{Findings: found, Scope: map[string]string{"account": account.ID}, Failed: failed}, nil
 }
 
 // latest is the last day stored for an account's costs.
