@@ -1,0 +1,60 @@
+package modelgateway_test
+
+import (
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
+)
+
+const claudeContentRefused = `{"type":"error","error":{"type":"permission_error",` +
+	`"message":"Output blocked by content filtering policy"},"request_id":"req_fake"}`
+
+// Scenario (issue #1794): the account tried last is refused with an account-level answer while every other account
+// rests. The client must get the gateway's own 429 with the first time an account is free, as for a 429, not the
+// provider's refusal: Claude Code exits on a 403 and ends the Dispatch as worker_error, but waits on a 429. A refusal
+// of the request itself (unknown, issue #1413) and a refusal with no rest to name (every account off for good) stay
+// the provider's.
+func TestAnAccountLevelRefusalWithNoAccountLeftIsTheGatewaysOwn429(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		answer claudeAnswer
+		// own says the client gets the gateway's 429 with a Retry-After; otherwise the provider's answer as it is.
+		own bool
+	}{
+		{name: "a 403 that refuses OAuth for the organization", answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed}, own: true},
+		{name: "a 429", answer: claudeAnswer{http.StatusTooManyRequests, claudeRateLimited}, own: true},
+		{name: "every account off for good: no rest end", answer: claudeAnswer{http.StatusForbidden, claudeOrgDisabledWords}},
+		{name: "a refusal of the request's content", answer: claudeAnswer{http.StatusForbidden, claudeContentRefused}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			backend, got := claudeBackend(t, claudeAnswers(tc.answer))
+			acc := &accounts{ids: []string{"acc_1", "acc_2"}}
+			require.NoError(t, acc.CoolDown(t.Context(), "", "acc_2", time.Now().Add(time.Hour),
+				modelgateway.CoolingUsageLimit, "used up"))
+			g := newClaudeGateway(t, backend, acc)
+
+			status, headers, body := g.call(t, g.key, askClaude+`,"stream":true}`)
+
+			assert.Equal(t, 1, got.calls(), "only the account that is not resting is tried")
+
+			if tc.own {
+				assert.Equal(t, http.StatusTooManyRequests, status, body)
+				assert.NotEmpty(t, headers.Get("Retry-After"), "the first time an account is free")
+
+				return
+			}
+
+			assert.Equal(t, tc.answer.status, status, body)
+			assert.JSONEq(t, tc.answer.body, body)
+		})
+	}
+}
