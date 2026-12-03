@@ -4370,12 +4370,15 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from
   CLIProxyAPI's registry at `dbe641f2` (issues #399, #1491). Claude 5.5, Gemini 3.8 Flash and Gemini 4 effort names
   without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name.
+  An OpenCode Go model's window and largest output are the `limit.context` and `limit.output` Go's list gives it, and
+  an OpenCode Free model's those OpenCode's public list gave it at the latest hourly read (`OpenCodeFree.ServedLimits`,
+  issue #1764), both under the source `opencode_go`; a limit the list does not give, or gives as 0, stays unknown.
   Effort levels are only those the gateway gives the first target's provider as
   levels of their own: Codex none to xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is
   low's), Antigravity's Gemini low,
   medium and high and its other models none; an OpenAI-compatible provider gets any. A level set that the provider
   is not given is refused when applied. `GET /gateway/models` answers each model's `attributes`: each value with its
-  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `unknown`) and models.dev's
+  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `qoder`, `unknown`) and models.dev's
   value beside it, and the `price` its usage is counted at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
   `%2F`) sets them in the model's YAML, keeping the rest of it; one left out comes from models.dev again. The Models
   page lists the gateway's models with them, each with an edit form whose empty fields show models.dev's values.

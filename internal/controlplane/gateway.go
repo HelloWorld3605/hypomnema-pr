@@ -242,16 +242,27 @@ type (
 	servedNames interface {
 		ServedDisplayName(ctx context.Context, runtime, model string) (name string, ok bool)
 	}
+	// servedFreeLimits is what OpenCode's public list gives each free model (subscription.OpenCodeFree, issue #1764).
+	servedFreeLimits interface {
+		ServedLimits(ctx context.Context, model string) (window, output int64, ok bool)
+	}
 )
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
 // Qoder PAT (issue #1752) is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
-// issue #814).
+// issue #814), and what OpenCode's public list gives a free model (issue #1764), which no account is needed for; a nil
+// free knows none.
 func gatewayServedLimits(
-	subs servedLimits,
+	subs servedLimits, free servedFreeLimits,
 ) func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 	return func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 		switch kind {
+		case profilestore.ProviderOpenCodeFree:
+			if free == nil {
+				return 0, 0, false
+			}
+
+			return free.ServedLimits(ctx, upstream)
 		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
 			profilestore.ProviderQoder:
 			runtime, _ := subscription.ProviderRuntime(kind)
