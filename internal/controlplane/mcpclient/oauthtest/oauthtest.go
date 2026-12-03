@@ -301,6 +301,7 @@ type Resource struct {
 	*httptest.Server
 
 	mu      sync.Mutex
+	sent    []string
 	refused []string
 	// echo puts the token a refused request carried into the refusal's body.
 	echo bool
@@ -330,6 +331,11 @@ func NewResource(t *testing.T, as *AuthServer, tools ...string) *Resource {
 	})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+
+		m.mu.Lock()
+		m.sent = append(m.sent, token)
+		m.mu.Unlock()
+
 		if !as.Valid(token) {
 			m.mu.Lock()
 			m.refused = append(m.refused, token)
@@ -378,6 +384,18 @@ func NewResource(t *testing.T, as *AuthServer, tools ...string) *Resource {
 	t.Cleanup(m.Close)
 
 	return m
+}
+
+// Last is the access token of the last request it was sent: empty for none.
+func (m *Resource) Last() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if len(m.sent) == 0 {
+		return ""
+	}
+
+	return m.sent[len(m.sent)-1]
 }
 
 // Refused are the tokens of the requests it refused, empty for none.

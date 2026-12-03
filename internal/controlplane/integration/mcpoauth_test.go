@@ -221,6 +221,83 @@ func TestAGrantServesOnlyItsIssuerClientAndServer(t *testing.T) {
 	}, doc)
 }
 
+// Scenario (#1772, decisions 4, 5 and 11; review round 2): the owner changes a server's timeouts, giving the same
+// address and the same auth. The sign-in is kept: the issuer and the client it was made with stay on the server, and
+// its tools are listed without another sign-in.
+func TestAServerEditWithTheSameAddressAndAuthKeepsItsSignIn(t *testing.T) {
+	t.Parallel()
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) { a.MetadataDocument = true })
+	ctx := t.Context()
+
+	_, res := w.add("docs", "search")
+
+	signedIn, _, err := w.signIn("docs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, signedIn.MCP)
+	require.Equal(t, mcpclient.StateConnected, signedIn.MCP.State, signedIn.MCP.Reason)
+	require.Equal(t, w.as.URL, signedIn.MCP.Issuer)
+
+	// The same address, the same auth, a call timeout of its own: what the sign-in is kept for has not changed.
+	callTimeout := time.Minute
+	edited, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: res.URL + "/mcp", Auth: &oauth, CallTimeout: &callTimeout,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, edited.MCP)
+	assert.Equal(t, mcpclient.StateConnected, edited.MCP.State, edited.MCP.Reason)
+	assert.Equal(t, w.as.URL, edited.MCP.Issuer, "the issuer the sign-in was made at is kept")
+	assert.False(t, edited.SignInRequired)
+
+	tools, err := w.svc.MCPTools(ctx, "docs")
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	assert.Equal(t, "docs__search", tools[0].Name)
+	assert.Equal(t, 0, w.as.Refreshes(), "a sign-in kept is not a new one")
+}
+
+// Scenario (#1772, decisions 4, 5 and 11; review round 2): the owner signs in to a server again, at the same
+// address, with another client of the same authorization server. That is another grant, so the next listing opens
+// another session and sends the new grant's token, not the one the session the old client opened kept.
+func TestASignInWithAnotherClientOpensAnotherSession(t *testing.T) {
+	t.Parallel()
+
+	const secret = "client-secret-never-shown"
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) {
+		a.MetadataDocument, a.Clients["hypomnema"] = true, secret
+	})
+	ctx := t.Context()
+
+	_, res := w.add("docs", "search")
+
+	_, _, err := w.signIn("docs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+
+	// The agent's session is opened for the first grant: the metadata document's client.
+	tools, err := w.svc.MCPTools(ctx, "docs")
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+
+	first := res.Last()
+	require.NotEmpty(t, first)
+
+	// The owner signs in again with a client registered by hand at the same issuer and the same address.
+	conn, link, err := w.signIn("docs", integration.MCPClient{ID: "hypomnema", Secret: secret}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, link, "client_id=hypomnema")
+	require.NotNil(t, conn.MCP)
+	require.Equal(t, mcpclient.StateConnected, conn.MCP.State, conn.MCP.Reason)
+
+	second := res.Last()
+	require.NotEqual(t, first, second, "the check of the new grant used its own token")
+
+	tools, err = w.svc.MCPTools(ctx, "docs")
+	require.NoError(t, err)
+	require.Len(t, tools, 1)
+	assert.Equal(t, second, res.Last(), "the listing uses the grant signed in with last, so another session")
+}
+
 // Scenario (#1772, decision 4): the browser's return is the sign-in's only once, by its state. Another state finds
 // no sign-in and the one that waits keeps waiting; the right one completes it; the same return again finds none. A
 // refusal at the consent page ends the sign-in with the server's error code.
