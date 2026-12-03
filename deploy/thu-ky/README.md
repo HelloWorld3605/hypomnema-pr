@@ -227,8 +227,11 @@ frontmatter of its `title`, `description` and `aliases` (issue #1468).
 - Nobody watches a read run, so it may only add to them: `create` a topic note, or `insert` lines. The server refuses
   its `str_replace`, `delete` and `rename` with a message that says so, as Hermes lets an unattended background review
   only add (`tools/memory_tool.py`, `_background_delete_gate`; its issue 105921; owner, 2026-12-03). A change or a
-  removal the run thinks is needed goes in its answer, for the owner. The brief is a full run, not a read run
-  (`setup.sh`), so only its prompt says so.
+  removal the run thinks is needed goes in its answer, for the owner. The brief is a full run (`setup.sh`), but its
+  schedule starts it and nobody watches it either: a run its schedule started, read or full, is refused the same
+  `str_replace`, `delete` and `rename` on these notes until the owner writes in its chat, and keeps everything else a
+  full run may do (Hermes's gate holds while a review is in the background and unattended,
+  `tools/skill_provenance.py:43-44`).
 - Each note holds at most 8,192 bytes, a note's limit: a change past it is refused, and the run leaves the notes as
   they are and names the fact that was not saved in its answer. Moving details from the core to a topic note is the
   owner's, with a chat of the Bot (#1468 step 4).
