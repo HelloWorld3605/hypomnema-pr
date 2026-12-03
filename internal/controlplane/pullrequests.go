@@ -57,6 +57,12 @@ func followPullRequests(ctx context.Context, svc *orchestration.Service, tokens 
 				slog.String("event", "controlplane.pull_requests_failed"), slog.String("error", err.Error()))
 		}
 
+		// A merge this pass recorded may have had its CI on the base end already (issue #1780).
+		if err := tokens.app.ReadMergedCI(ctx); err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "reading the CI after merges",
+				slog.String("event", "controlplane.merged_ci_failed"), slog.String("error", err.Error()))
+		}
+
 		if !found {
 			continue
 		}
@@ -96,6 +102,10 @@ func (c connections) readPullRequest(ctx context.Context, f orchestration.Follow
 	if err != nil {
 		return githost.Request{}, githost.RequestState{}, hideToken(err, token)
 	}
+
+	// Only the GitHub App's deliveries say when the CI on the base ends after a merge (issue #1780): a repository it
+	// does not cover keeps no merge commit, so its coordinator is not told to wait for a wake-up that never comes.
+	st.Base, st.MergeCommit = "", ""
 
 	return r, st, nil
 }

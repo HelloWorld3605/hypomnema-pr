@@ -1305,8 +1305,11 @@ func wakeText(e store.Event) string {
 				e.TaskID.String, e.QuestionID.String, e.QuestionID.String)
 		}
 	case EventEscalation:
-		if str("kind") == string(EscalationPullRequest) {
+		switch EscalationKind(str("kind")) { //nolint:exhaustive // the rest share the line below
+		case EscalationPullRequest:
 			return pullRequestWakeText(e, p)
+		case EscalationMergedCI:
+			return mergedCIWakeText(e, p)
 		}
 
 		return fmt.Sprintf("Escalation (%s) on task %s of run %s: hypomnema tasks show %s --json", str("kind"),
