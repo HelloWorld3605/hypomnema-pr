@@ -39,3 +39,45 @@ per agent; they differ on whose sign-in it is (one per user, one shared, or the 
 Hypomnema's page follows Orca: one card per provider, accounts as rows inside it, every provider always shown. That
 fits a fixed list; every reference with an open-ended list keeps what is connected apart from what can be added and
 has search.
+
+## 2026-12-03: the two open questions of #659, and the full option set
+
+Asked by the owner with Context7 (#724) as the first server: "làm full option giống bên khác". Read in the clones.
+
+**How the agent reaches the tools.** The token stays on the server in 5 of 6: Coder's chat loop is the client
+(`coderd/x/chatd/mcpclient/mcpclient.go:122-175`), Onyx's backend is (`tools/tool_implementations/mcp/mcp_tool.py:242-258`),
+Omnara's is (`internal/toolcatalog/mcp_names.go:11-29`), Omnigent re-exposes each service at `POST /mcp/{service}` and
+adds the bearer itself (`server/routes/mcp_gateway.py:15-52`, `server/mcp_registry.py:306-327`), Onyx Craft gives its
+sandbox only the URL and an egress proxy adds the header (`sandbox/util/mcp_config.py:35-80`, `configs.py:185-196`).
+OpenMausBot, a desktop app, keeps it on the same machine. Hypomnema already has the server side: every agent lists
+and calls tools through `internal/shared/toolsmcp` and the agent API (`agentapi/agentapi.go:217-222`,
+`agentapi/tools.go:134`), and the service proxy holds tokens and asks per action (`serviceproxy/proxy.go`). The
+control plane is the MCP client; remote tools join that list.
+
+**Workers too.** Omnigent mounts its relay into Claude and Codex (`harnesses/codex_native/bridge.py:421-440`), Onyx
+Craft gives opencode the same servers (`sandbox/base.py:277-280`). Hypomnema's workers already read the same tool list
+(`node/claude/runner.go:279-290`, `node/codex/runner.go:103-110`, with `--strict-mcp-config` and
+`--ignore-user-config`), so no runtime config points at a remote URL.
+
+**Options** (Y seen in code):
+
+| Option | Coder | Onyx | Omnigent | OpenMausBot | Omnara | OpenClaw | Hermes | Codex | Gemini CLI |
+|---|---|---|---|---|---|---|---|---|---|
+| No auth, static headers or API key, bearer | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| OAuth: discovery (RFC 9728, 8414), PKCE, refresh | Y | Y | hand-entered URLs | Y | Y | Y | Y | Y | Y |
+| Dynamic client registration | Y | Y | | Y | | | | | |
+| Client ID metadata document | | Y | | | | Y | | | |
+| Streamable HTTP | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| SSE (legacy) | Y | Y | Y | Y | | Y | | | Y |
+| stdio | | | Y | Y | | Y | Y | Y | Y |
+| Connect and call timeouts | 10 s, 60 s | | 1-300 s | | | Y | Y | Y | Y |
+| Tool include and exclude | Y | Y | Y | Y | Y | Y | Y | Y | Y |
+| Per-tool allow, ask, deny; new tools ask | | Y | Y | Y | Y | remembered approvals | | partial | trust flag |
+| `tools/list_changed` | | reload on change | | | | Y | Y | Y | Y |
+| Status (connected, needs sign-in, error) | Y | Y | | Y | | | | | |
+| SSRF guard | Y | Y | HTTPS only | Y | Y | | | | |
+| Resources | | Y | | | | | | | Y |
+
+stdio is offered only where the agent runs on the user's own machine; no reference starts another user's stdio server
+on a shared server. Context7: `https://mcp.context7.com/mcp`, optional `Authorization: Bearer <key>` for higher
+limits, tools `resolve-library-id` and `query-docs` (upstash/context7 README).
