@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 // signedIn stands in for the service that signs accounts in: it adds the
@@ -930,7 +931,15 @@ func TestAClaudeAccountSaysWhenItWasAddedAndWhenItWasRefused(t *testing.T) {
 
 	clock.by.Store(int64(52 * time.Hour))
 
-	_, err := w.svc.TakeAccountOff(ctx, "claude", refused.ID, "permission_error: This organization has been disabled.")
+	secret, err := w.secrets.Create(ctx, vault.NewSecret{
+		Name: "claude-refused", Kind: vault.KindOAuthTokenSet,
+		Payload: vault.Payload{vault.KeyAccessToken: "fake", vault.KeyRefreshToken: "fake"},
+	})
+	require.NoError(t, err)
+
+	_, err = w.svc.TakeAccountOff(ctx, "claude", refused.ID,
+		orchestration.RefusedToken{Secret: "claude-refused", Version: secret.Version},
+		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 
 	w.srv.WithAccounts(&signedIn{svc: w.svc, removed: map[string]bool{}})

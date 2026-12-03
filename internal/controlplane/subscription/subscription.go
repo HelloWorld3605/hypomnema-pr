@@ -173,7 +173,9 @@ type Accounts interface {
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
 	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
-	TakeAccountOff(ctx context.Context, runtime, accountID, reason string) (orchestration.AccountOff, error)
+	TakeAccountOff(
+		ctx context.Context, runtime, accountID string, refused orchestration.RefusedToken, reason string,
+	) (orchestration.AccountOff, error)
 	RecordAccountRefresh(ctx context.Context, id string, r orchestration.AccountRefresh) error
 	RemoveAccountLogin(ctx context.Context, id string) error
 	MarkAccountVerification(
@@ -1150,10 +1152,22 @@ func (s *Service) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reas
 }
 
 // TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763), and tells the owner
-// once for each time it goes off (orchestration). reason is the vendor's code and message; only the account and the
-// notice are logged.
-func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID, reason string) error {
-	off, err := s.accounts.TakeAccountOff(ctx, runtime, accountID, reason)
+// once for each time it goes off (orchestration). version is the vault version of the token set the vendor refused:
+// once the account has another, such as after the owner signed it in again, nothing is recorded. reason is the
+// vendor's code and message; only the account and the notice are logged.
+func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID string, version int, reason string) error {
+	a, err := s.Get(ctx, accountID)
+	if err != nil {
+		return err
+	}
+
+	name, ok := vault.NameFromRef(a.SecretRef)
+	if !ok {
+		return nil // No token set here to have been refused.
+	}
+
+	off, err := s.accounts.TakeAccountOff(ctx, runtime, accountID,
+		orchestration.RefusedToken{Secret: name, Version: version}, reason)
 	if err != nil {
 		return err
 	}

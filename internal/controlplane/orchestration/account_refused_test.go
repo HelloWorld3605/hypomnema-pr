@@ -1,6 +1,8 @@
 package orchestration
 
 import (
+	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -12,15 +14,41 @@ import (
 
 // A Claude account Anthropic refused for good (issue #1763).
 
+// tokenSet keeps a vault secret named for an account at a version, as the vault's tables hold it (the payload is never
+// read here), and returns the token set as a refusal names it.
+func tokenSet(t *testing.T, db *sql.DB, account string, version int) RefusedToken {
+	t.Helper()
+
+	ctx := t.Context()
+	versionID := fmt.Sprintf("secv_%s_%d", account, version)
+
+	if version == 1 {
+		_, err := db.ExecContext(ctx, `INSERT INTO secrets (id, name, kind, current_version_id, created_at, updated_at)
+			VALUES (?, ?, 'oauth_token_set', ?, 1, 1)`, "sec_"+account, account, versionID)
+		require.NoError(t, err)
+	}
+
+	_, err := db.ExecContext(ctx, `INSERT INTO secret_versions (id, secret_id, version_number, payload_keys,
+			encryption_scheme, key_id, encrypted_dek, encrypted_dek_nonce, nonce, ciphertext, created_at)
+		VALUES (?, ?, ?, '[]', 'aes-256-gcm-envelope-v1', 'k1', zeroblob(48), zeroblob(12), zeroblob(12),
+			zeroblob(17), 1)`, versionID, "sec_"+account, version)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE secrets SET current_version_id = ? WHERE id = ?`, versionID, "sec_"+account)
+	require.NoError(t, err)
+
+	return RefusedToken{Secret: account, Version: version}
+}
+
 // Scenario: Anthropic refused a Claude account for good two days and four hours after it was added, with words that
-// hold a token. That one account goes off with why and when, and keeps when it was added; another account of the
-// same organization keeps serving. The owner gets one Inbox item that names the account and how long it lived. A
-// second refusal an hour later changes nothing, the time first recorded included. Turning the account on clears why
-// and when; a refusal after that is a new one.
+// hold a token. A refusal of a token set the owner has since signed in over records nothing. That one account goes
+// off with why and when, and keeps when it was added; another account of the same organization keeps serving. The
+// owner gets one Inbox item that names the account and how long it lived. A second refusal an hour later changes
+// nothing, the time first recorded included. Turning the account on clears why and when; a refusal after that is a
+// new one.
 func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 	t.Parallel()
 
-	s, _, clock := newTestService(t)
+	s, db, clock := newTestService(t)
 	ctx := t.Context()
 
 	login := func(email string) Account {
@@ -39,7 +67,15 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 	clock.now = added.Add(52 * time.Hour)
 	at := clock.Now()
 
-	off, err := s.TakeAccountOff(ctx, "claude", refused.ID,
+	stale := tokenSet(t, db, refused.ID, 1)
+	current := tokenSet(t, db, refused.ID, 2)
+	tokenSet(t, db, sibling.ID, 1)
+
+	late, err := s.TakeAccountOff(ctx, "claude", refused.ID, stale, "authentication_error: OAuth token has been revoked")
+	require.NoError(t, err)
+	assert.Equal(t, AccountOff{}, late, "a refusal of a token set signed in over records nothing")
+
+	off, err := s.TakeAccountOff(ctx, "claude", refused.ID, current,
 		"authentication_error: OAuth access token has been revoked. Authorization: Bearer sk-ant-oat01-abcdef123456")
 	require.NoError(t, err)
 	assert.True(t, off.Taken)
@@ -87,7 +123,8 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 
 	clock.now = at.Add(time.Hour)
 
-	again, err := s.TakeAccountOff(ctx, "claude", refused.ID, "permission_error: This organization has been disabled.")
+	again, err := s.TakeAccountOff(ctx, "claude", refused.ID, current,
+		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 	assert.False(t, again.Taken)
 	assert.False(t, again.Told)
@@ -105,13 +142,14 @@ func TestAClaudeAccountRefusedGoesOffAlone(t *testing.T) {
 	assert.Empty(t, got.OffReason)
 	assert.Nil(t, got.OffAt)
 
-	later, err := s.TakeAccountOff(ctx, "claude", refused.ID, "permission_error: This organization has been disabled.")
+	later, err := s.TakeAccountOff(ctx, "claude", refused.ID, current,
+		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 	assert.True(t, later.Taken)
 	assert.True(t, later.Told, "a refusal after the owner turned it on is told again")
 	assert.NotEqual(t, off.Notice, later.Notice)
 
-	_, err = s.TakeAccountOff(ctx, "codex", sibling.ID, "refused")
+	_, err = s.TakeAccountOff(ctx, "codex", sibling.ID, RefusedToken{Secret: sibling.ID, Version: 1}, "refused")
 	require.ErrorIs(t, err, ErrInvalid, "the runtime named is the account's")
 }
 
@@ -137,7 +175,8 @@ func TestTheAccountRefusedMigrationGoesDownAndUp(t *testing.T) {
 	refused, workspace, serving := login("claude", "org-1", "a@example.com"), login("codex", "ws-1", "b@example.com"),
 		login("claude", "org-2", "c@example.com")
 
-	_, err := s.TakeAccountOff(ctx, "claude", refused.ID, "permission_error: This organization has been disabled.")
+	_, err := s.TakeAccountOff(ctx, "claude", refused.ID, tokenSet(t, db, refused.ID, 1),
+		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 	_, err = s.TakeWorkspaceOff(ctx, "codex", workspace.ID, "deactivated_workspace")
 	require.NoError(t, err)
@@ -184,7 +223,8 @@ func TestTheAccountRefusedMigrationGoesDownAndUp(t *testing.T) {
 
 	assert.Equal(t, "workspace_deactivated", read(workspace.ID).code)
 
-	_, err = s.TakeAccountOff(ctx, "claude", serving.ID, "permission_error: This organization has been disabled.")
+	_, err = s.TakeAccountOff(ctx, "claude", serving.ID, tokenSet(t, db, serving.ID, 1),
+		"permission_error: This organization has been disabled.")
 	require.NoError(t, err)
 	assert.Equal(t, OffAccountRefused, read(serving.ID).code)
 

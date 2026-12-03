@@ -30,10 +30,19 @@ type AccountOff struct {
 	Told   bool
 }
 
+// RefusedToken is the token set of an account its vendor refused: the vault secret it is kept in and its version.
+type RefusedToken struct {
+	Secret  string
+	Version int
+}
+
 // TakeAccountOff takes one account of runtime out of use because its vendor refused it for good, keeping reason (the
-// provider's code and message) short and without secrets. An account already off for a cause stays as it is, its
-// time and words included. The owner is told once for each time it goes off.
-func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID, reason string) (AccountOff, error) {
+// provider's code and message) short and without secrets, but only while refused is still the account's current token
+// set: a refusal of a version the owner has since signed in over records nothing. An account already off for a cause
+// stays as it is, its time and words included. The owner is told once for each time it goes off.
+func (s *Service) TakeAccountOff(
+	ctx context.Context, runtime, accountID string, refused RefusedToken, reason string,
+) (AccountOff, error) {
 	acct, err := s.read().GetAccount(ctx, accountID)
 	if err != nil {
 		return AccountOff{}, notFound(err, "account", accountID)
@@ -50,7 +59,7 @@ func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID, reason
 	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		n, err := q.TakeAccountOff(ctx, store.TakeAccountOffParams{
 			Now: now, OffCode: nullString(OffAccountRefused), OffReason: nullString(reason), ID: accountID,
-			Runtime: runtime,
+			Runtime: runtime, SecretName: refused.Secret, Version: int64(refused.Version),
 		})
 		if err != nil {
 			return fmt.Errorf("taking account %s out of use: %w", accountID, err)
@@ -70,7 +79,9 @@ func (s *Service) TakeAccountOff(ctx context.Context, runtime, accountID, reason
 	}
 
 	if acct.OffCode.String != OffAccountRefused || !acct.OffAt.Valid {
-		return out, nil // The owner turned it on meanwhile, or another cause took it off.
+		// The owner turned it on meanwhile, signed it in again before the refusal was recorded, or another cause took
+		// it off.
+		return out, nil
 	}
 
 	off, added := millis(acct.OffAt.Int64), millis(acct.CreatedAt)

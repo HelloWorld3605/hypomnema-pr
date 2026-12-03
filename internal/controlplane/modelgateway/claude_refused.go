@@ -16,12 +16,19 @@ import (
 //
 //   - a revoked token: a 401 whose message starts "OAuth access token has been revoked" or "OAuth token has been
 //     revoked" (its serverAuthDenial `^OAuth (?:access )?token has been revoked\b` for an authentication_error or a
-//     permission_error), once the refresh did not bring it back (retryRefused): Claude Code reads such a 401 after a
-//     refresh token known dead as refused_credential_revoked. A refresh that works, or fails for another cause, keeps
-//     the rest it had (sub2api rests an OAuth 401 that a refresh may fix, ratelimit_service.go:483-538);
+//     permission_error), once the refresh did not bring it back (retryRefused): the fresh token was refused too, or
+//     the token can never be renewed (ErrCannotRenew), its refresh token refused as a dead grant (Claude Code's
+//     known_dead_refresh_token, subscription.claudeGrantDead) or a setup token, which has none (sub2api errors a
+//     setup-token account on its 401, gateway_rotated_token_test.go:82). Claude Code reads such a 401 after a
+//     refresh token known dead as refused_credential_revoked. A refresh that works, or fails for another cause (an
+//     invalid scope, an account on hold, the endpoint out of reach), keeps the rest it had (sub2api rests an OAuth 401
+//     that a refresh may fix, ratelimit_service.go:483-538);
 //   - a disabled organization: a 403 permission_error whose code is organization_disabled (read where Claude Code
 //     reads it: error.details.error_code, error.error_code, error.code) or whose words say "organization has been
 //     disabled" (Claude Code's isOrganizationDisabled; sub2api ratelimit_service.go:435-439).
+//
+// The account is taken off only while the token set refused is still its current one (orchestration.TakeAccountOff):
+// a 401 that comes back after the owner signed it in again records nothing.
 //
 // Everything else rests as before (claudeCool): another 401 or 403, such as an organization's policy refusing OAuth
 // (oauth_not_allowed_for_organization), a 429 and any server error. 9router-go reads every 401 and 403 as one
@@ -89,9 +96,10 @@ func claudeRefusedForGood(status int, body []byte, stood bool) (string, bool) {
 // RefusedAccounts is Subscriptions that can take one account out of use after its vendor refused it for good, until
 // the owner turns it on again (issue #1763).
 type RefusedAccounts interface {
-	// TakeAccountOff takes the account out of use; reason is the provider's code and message, which it keeps short
-	// and without secrets. An account already off stays as it is.
-	TakeAccountOff(ctx context.Context, runtime, accountID, reason string) error
+	// TakeAccountOff takes the account out of use while token (its version) is still the account's current token set;
+	// reason is the provider's code and message, which it keeps short and without secrets. An account already off
+	// stays as it is.
+	TakeAccountOff(ctx context.Context, runtime string, token AccountToken, reason string) error
 }
 
 // takeAccountOff takes an account out of use after its vendor refused it for good (issue #1763); false when the
@@ -103,7 +111,7 @@ func (s *Server) takeAccountOff(ctx context.Context, runtime string, token Accou
 		return false
 	}
 
-	if err := refused.TakeAccountOff(context.WithoutCancel(ctx), runtime, token.AccountID, reason); err != nil {
+	if err := refused.TakeAccountOff(context.WithoutCancel(ctx), runtime, token, reason); err != nil {
 		s.logger.ErrorContext(ctx, "taking an account refused for good out of use",
 			slog.String("event", "modelgateway.account_off_failed"), slog.String("account_id", token.AccountID),
 			slog.String("error", err.Error()))

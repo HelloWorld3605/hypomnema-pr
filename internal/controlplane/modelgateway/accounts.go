@@ -11,8 +11,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 // Several accounts of one built-in provider (issue #20, §6). Nothing here is
@@ -89,10 +87,10 @@ func (s *Server) retryRefusedAccount(
 }
 
 // retryRefused is retryRefusedAccount that also says whether the refusal stood after the refresh (issue #1763): the
-// vendor refused the refresh token itself (vault.ErrLoginRejected), or refused the fresh token too, as Claude Code
-// reads a 401 after a refresh token known dead as a credential revoked (2.1.322, refused_credential_revoked). A
-// refresh that failed for another cause, such as a token endpoint out of reach or another process refreshing, says
-// nothing of the account.
+// credential can never be renewed (ErrCannotRenew: its refresh token is dead, or it has none), or the fresh token was
+// refused too, as Claude Code reads a 401 after a refresh token known dead as a credential revoked (2.1.322,
+// refused_credential_revoked). A refresh that failed for another cause, such as an invalid scope, an account on
+// hold, a token endpoint out of reach or another process refreshing, says nothing of the account.
 func (s *Server) retryRefused(
 	ctx context.Context, resp *http.Response, token *AccountToken, model forModel, keepRefusalOnRefreshError bool,
 	attempt func(AccountToken) (*http.Response, error),
@@ -101,7 +99,7 @@ func (s *Server) retryRefused(
 	// An account whose list no longer has the model keeps its refusal, so the next account is tried (issue #814).
 	if err != nil && ctx.Err() == nil && (errors.Is(err, ErrTokenUnavailable) || errors.Is(err, ErrModelNotServed) ||
 		keepRefusalOnRefreshError && !errors.Is(err, ErrAccountResting)) {
-		return resp, errors.Is(err, vault.ErrLoginRejected), nil
+		return resp, errors.Is(err, ErrCannotRenew), nil
 	}
 
 	drain(resp)

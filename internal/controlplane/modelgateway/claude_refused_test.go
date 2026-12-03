@@ -71,8 +71,12 @@ type claudeAnswer struct {
 func TestAClaudeAccountRefusedForGoodIsTakenOff(t *testing.T) {
 	t.Parallel()
 
-	rejected := fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable,
-		fmt.Errorf("refreshing account acc_1: %w", fmt.Errorf("%w: invalid_grant", vault.ErrLoginRejected)))
+	// A refresh token refused for good, and a refresh refused for another cause (an invalid scope, an account on
+	// hold), as the control plane gives them to the gateway (gateway.go cannotRenew).
+	dead := fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable, fmt.Errorf("%w: refreshing account acc_1: %w",
+		modelgateway.ErrCannotRenew, fmt.Errorf("%w: invalid_grant", vault.ErrLoginRejected)))
+	refusedOtherwise := fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable,
+		fmt.Errorf("refreshing account acc_1: %w", fmt.Errorf("%w: invalid_scope", vault.ErrLoginRejected)))
 
 	for _, tc := range []struct {
 		name       string
@@ -88,8 +92,12 @@ func TestAClaudeAccountRefusedForGoodIsTakenOff(t *testing.T) {
 		},
 		{
 			name:    "the refresh token is refused",
-			answers: []claudeAnswer{{http.StatusUnauthorized, claudeRevoked401}}, refreshErr: rejected,
+			answers: []claudeAnswer{{http.StatusUnauthorized, claudeRevoked401}}, refreshErr: dead,
 			off: true, reason: "authentication_error: OAuth access token has been revoked.",
+		},
+		{
+			name:    "the refresh is refused for another cause",
+			answers: []claudeAnswer{{http.StatusUnauthorized, claudeRevoked401}}, refreshErr: refusedOtherwise,
 		},
 		{
 			name:    "the organization is disabled, by its code",
