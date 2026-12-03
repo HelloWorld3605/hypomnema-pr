@@ -165,8 +165,9 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 
 	// On the owner's turn they change and go, in the read run's own chat too: he asks there, and only his context
 	// changes, while the rest of the memory stays out of that chat's reach.
-	_, err = sw.svc.AddChatMessage(ctx, triage, orchestration.ChatOwner, "sửa giúp anh dòng VTII")
+	asked, err := sw.svc.AddChatMessage(ctx, triage, orchestration.ChatOwner, "sửa giúp anh dòng VTII")
 	require.NoError(t, err)
+	require.NoError(t, sw.svc.MarkDelivered(ctx, triage, asked.Seq), "pi is given his message as its turn")
 
 	_, text, failed = sw.use(pi, agenttool.ToolMemory, memoryArgs(t, map[string]any{"command": memorystore.StrReplace,
 		"path": memorystore.ContextFile, "old_str": "his lead at VTII;", "new_str": "his lead at VTII (VMAP);"}))
@@ -187,8 +188,9 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 	require.NoError(t, err)
 	own, err := sw.svc.AddBotToken(ctx, "pi", chat.ID, sw.bot.ID)
 	require.NoError(t, err)
-	_, err = sw.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "sửa ghi chú giúp anh")
+	asked, err = sw.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "sửa ghi chú giúp anh")
 	require.NoError(t, err)
+	require.NoError(t, sw.svc.MarkDelivered(ctx, chat.ID, asked.Seq))
 
 	for _, args := range []map[string]any{
 		{"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "his lead at VTII",
@@ -363,8 +365,9 @@ func TestReviewScheduledBriefMustOnlyAdd(t *testing.T) {
 	assert.Equal(t, core+added, kept.Text, "the old line stays, the new one beside it")
 
 	// The owner answers in the run's chat: his turn, every command.
-	_, err = w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "bỏ dòng cũ về hóa đơn Lumen đi em")
+	asked, err := w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "bỏ dòng cũ về hóa đơn Lumen đi em")
 	require.NoError(t, err)
+	require.NoError(t, w.svc.MarkDelivered(ctx, chat, asked.Seq), "pi is given his message as its turn")
 
 	text, failed := use(pi, map[string]any{"command": memorystore.StrReplace, "path": memorystore.ContextFile,
 		"old_str": old + "\n", "new_str": ""})
@@ -510,15 +513,13 @@ func TestReview1770BotStartsBriefInBackground(t *testing.T) {
 	assert.Equal(t, core, kept.Text, "the old line is kept")
 }
 
-// Scenario: review round 2 of PR #1770: the owner asks, in the scheduled brief's chat, to correct his context; pi has
-// his message as its turn, and a background command of the chat ends meanwhile. Its wake-up waits for that turn to
-// end: the turn pi runs is still the owner's, so his correction goes through.
+// Scenario: review round 2 of PR #1770, settled by issue #468 and PR #1782: the owner asks, in the scheduled brief's
+// chat, to correct his context, and pi is given his message as its turn. A background command of the chat ends
+// meanwhile: its wake-up, not given to pi yet, ends his turn at once (#468: an input from anyone else ends it, given or
+// about to be), so a rewrite of his context is refused and changes nothing, and it stays refused while pi runs the
+// wake-up. Once he writes again and pi is given his message alone, the same rewrite goes through.
 func TestReview1770PendingWakeUpKeepsTheOwnersTurn(t *testing.T) {
 	t.Parallel()
-	// Quarantined: it waits for the delivered-turn fix of LastTurnInput / OwnerTurn in PR #1782 (issue #1757 PR 4),
-	// which makes "the owner's turn" the input pi was given, not the newest row; the coordinator removes this skip
-	// once that merges (review round 2 of PR #1770).
-	t.Skip("waits for PR #1782's delivered-turn fix of OwnerTurn (issue #1757 PR 4)")
 
 	bw := newBriefWorld(t)
 	ctx := t.Context()
@@ -528,10 +529,40 @@ func TestReview1770PendingWakeUpKeepsTheOwnersTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, bw.svc.MarkDelivered(ctx, chat, asked.Seq), "pi has his message as its turn")
 
+	text, failed := bw.rewrite(pi)
+	require.False(t, failed, "his turn, nothing waiting: %s", text)
+
+	_, err = bw.svc.Memories().WriteNote(ctx, bw.dir, memorystore.ContextFile, bw.core)
+	require.NoError(t, err)
+
 	bw.backgroundEnds(chat)
 
-	text, failed := bw.rewrite(pi)
-	assert.False(t, failed, "the owner's turn, its wake-up still waiting: %s", text)
+	text, failed = bw.rewrite(pi)
+	assert.True(t, failed, "a wake-up waits undelivered: not his turn (#468): %s", text)
+	assert.Contains(t, text, "may only add to the owner's context")
+
+	msgs, err := bw.svc.ListChatMessages(ctx, chat, asked.Seq, 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, msgs)
+	require.NoError(t, bw.svc.MarkDelivered(ctx, chat, msgs[len(msgs)-1].Seq), "pi is given the wake-up")
+
+	text, failed = bw.rewrite(pi)
+	assert.True(t, failed, "pi runs the wake-up: not his turn: %s", text)
+
+	kept, err := bw.svc.Memories().ReadNote(ctx, bw.dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Equal(t, bw.core, kept.Text, "the refused rewrites changed nothing")
+
+	again, err := bw.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "sửa lại dòng hóa đơn Lumen giúp anh")
+	require.NoError(t, err)
+
+	text, failed = bw.rewrite(pi)
+	assert.True(t, failed, "his message not given yet: %s", text)
+
+	require.NoError(t, bw.svc.MarkDelivered(ctx, chat, again.Seq), "pi is given his message alone")
+
+	text, failed = bw.rewrite(pi)
+	assert.False(t, failed, "his turn again: %s", text)
 }
 
 // Scenario: review round 2 of PR #1770: the brief's chat outlives its run's record, which the control plane removes
