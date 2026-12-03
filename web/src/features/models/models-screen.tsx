@@ -514,7 +514,10 @@ function AccountRow({
   })
 
   return (
-    <div className={account.status === "disabled" ? "opacity-70" : undefined}>
+    // An account the owner turned off is dimmed. One off for a cause only he ends (issues #1414, #1763) is not: its
+    // badge already says so, and its off note, since when, how long it lived and the provider's words, keeps the
+    // contrast small text needs (4.5:1, WCAG 1.4.3), which the card's opacity took away (review of PR #1768).
+    <div className={account.status === "disabled" && !account.off_code ? "opacity-70" : undefined}>
       <Item variant="muted" size="sm" aria-label={`${subscription} account ${account.label}`}>
         <span className="flex items-center gap-0.5 self-start">
           <span

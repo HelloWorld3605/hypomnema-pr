@@ -1572,6 +1572,13 @@ for (const theme of ["light", "dark"] as const) {
     await expect(off).toContainText(`Off since ${when(offAt)}`)
     await expect(off).toContainText("Lived 2d 4h")
     await expect(off).toContainText(reason)
+    // The off note is drawn at full opacity: a dimmed card left its small text below 4.5:1 (review of PR #1768).
+    const opacity = await page.evaluate(`(() => {
+      let element = document.querySelector('[data-testid="account-off"]'), opacity = 1
+      for (; element; element = element.parentElement) opacity *= Number(getComputedStyle(element).opacity)
+      return opacity
+    })()`)
+    expect(opacity).toBe(1)
     expect(await fits(page)).toBe(true)
   })
 }
