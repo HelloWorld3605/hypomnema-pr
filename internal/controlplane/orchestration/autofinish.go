@@ -15,9 +15,15 @@ import (
 // Linear moves an issue to Done when its pull request merges (linear.app/docs/github), the control plane finishes
 // a Run once everything it waits for has ended: every Task, every pull request found for its Tasks
 // (pull_request_lookups), no question to the owner, no review stall, and no CI on a base branch it still waits
-// for (issue #1780). Orca likewise settles by itself what a person left undecided, and re-drives the undecided
-// ones when a coordinator binds (src/main/bots/bot-items-cleanup-holds-read.ts; 6c6a59a5a43), which is the sweep
-// at startup. The finish is the one of `runs finish`, so its event and report are the same.
+// for (issue #1780). Orca, read at 175cc6785d1: its cleanup of finished bot worktrees waits a grace period after
+// the last activity before it removes anything (WORKSPACE_CLEANUP_RULE_GRACE_MS = 1 h,
+// src/shared/workspace-cleanup/workspace-cleanup-evaluation.ts:9, used by 5b5535aa565) and rechecks before each
+// removal; a worker's release instead reads a keep-open revision at admission and releases nothing if it changed
+// (1b417757292, f08c2da1aef: worker-terminal-release-attempt.ts, worker-release-proven-exit.ts); and a coordinator
+// bind re-drives pending reports in chunks (6c6a59a5a43). The sweep at startup is that re-drive; the quiet time
+// below is Orca's grace period. src/main/bots/bot-items-cleanup-holds-read.ts holds only read queries for cleanup
+// holds (open items, PRs, dispatches): a hold keeps its worktree, as an open PR keeps a Run here.
+// The finish is the one of `runs finish`, so its event and report are the same.
 //
 // The race with a coordinator: a Task's end or a pull request's merge wakes the coordinator, which may then add a
 // follow-up or a review Task, and a Run finished in between would refuse it. The Run is finished only after
