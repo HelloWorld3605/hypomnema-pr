@@ -170,6 +170,57 @@ func (q *Queries) ListDispatchResultsOfRun(ctx context.Context, runID string) ([
 	return items, nil
 }
 
+const listEndedTaskPullRequests = `-- name: ListEndedTaskPullRequests :many
+SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND l.url <> ''
+  AND (t.status <> 'succeeded' OR d.id <> (
+    SELECT latest.id FROM dispatches latest WHERE latest.task_id = t.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1))
+ORDER BY l.dispatch_id
+`
+
+type ListEndedTaskPullRequestsRow struct {
+	DispatchID string
+	Url        string
+	TaskID     string
+	RunID      string
+	RepoHost   sql.NullString
+	Repo       sql.NullString
+}
+
+// The pull requests found for Dispatches that no followed Task leads to (issue #1802): its Task ended other than
+// succeeded, or a later Dispatch replaced it. The Run still waits for their merge or close, so they are read and
+// settled on the Dispatch that found them, whichever way its Task ended.
+func (q *Queries) ListEndedTaskPullRequests(ctx context.Context) ([]ListEndedTaskPullRequestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEndedTaskPullRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEndedTaskPullRequestsRow{}
+	for rows.Next() {
+		var i ListEndedTaskPullRequestsRow
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Url,
+			&i.TaskID,
+			&i.RunID,
+			&i.RepoHost,
+			&i.Repo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEvents = `-- name: ListEvents :many
 SELECT seq, kind, run_id, task_id, dispatch_id, question_id, node_id, payload, created_at FROM events
 WHERE seq > ?1
@@ -304,7 +355,7 @@ func (q *Queries) ListOpenRunIDs(ctx context.Context) ([]string, error) {
 const listSettledPullRequestDispatches = `-- name: ListSettledPullRequestDispatches :many
 SELECT d.id AS dispatch_id, d.task_id, t.run_id FROM pull_request_lookups l
 JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
-WHERE l.url = ?1 AND r.status = 'open'
+WHERE lower(l.url) = lower(CAST(?1 AS TEXT)) AND r.status = 'open'
 `
 
 type ListSettledPullRequestDispatchesRow struct {
@@ -314,7 +365,8 @@ type ListSettledPullRequestDispatchesRow struct {
 }
 
 // The Dispatches of open Runs whose pull request, found at url, was last settled closed (issue #1802): the ones a
-// reopening makes followed again.
+// reopening makes followed again. GitHub compares repository names without case, and the App lower-cases them
+// (RepositoryName), while a report's evidence keeps the owner's capitals, so the URLs are compared without case.
 func (q *Queries) ListSettledPullRequestDispatches(ctx context.Context, url string) ([]ListSettledPullRequestDispatchesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSettledPullRequestDispatches, url)
 	if err != nil {

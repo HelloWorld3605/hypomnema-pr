@@ -394,7 +394,12 @@ sequenceDiagram
   reads every condition again: all Tasks ended; no owner question and no review stall; every pull request of the
   Run (`pull_request_lookups` of any Dispatch of any Task, and the evidence of any non-review report) has a last
   `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
-  `ReopenPullRequest`, makes it open and followed again); no succeeded Task whose branch was not looked up yet
+  `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
+  repository's name, which the App lower-cases and a report keeps as the owner writes it); a pull request found for
+  a Dispatch no followed Task leads to any more (its Task ended other than succeeded, or a later Dispatch replaced
+  it) is still read and settled on that Dispatch, by the minute's pass
+  (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
+  canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
   (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
   whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
   runs no CI would hold the Run for ever); and the Run is quiet for 5 minutes (no event, no wake-up written or

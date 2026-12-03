@@ -154,7 +154,19 @@ WHERE r.id = @run_id AND m.event_seq IN (SELECT seq FROM events WHERE run_id = @
 
 -- name: ListSettledPullRequestDispatches :many
 -- The Dispatches of open Runs whose pull request, found at url, was last settled closed (issue #1802): the ones a
--- reopening makes followed again.
+-- reopening makes followed again. GitHub compares repository names without case, and the App lower-cases them
+-- (RepositoryName), while a report's evidence keeps the owner's capitals, so the URLs are compared without case.
 SELECT d.id AS dispatch_id, d.task_id, t.run_id FROM pull_request_lookups l
 JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
-WHERE l.url = @url AND r.status = 'open';
+WHERE lower(l.url) = lower(CAST(@url AS TEXT)) AND r.status = 'open';
+
+-- name: ListEndedTaskPullRequests :many
+-- The pull requests found for Dispatches that no followed Task leads to (issue #1802): its Task ended other than
+-- succeeded, or a later Dispatch replaced it. The Run still waits for their merge or close, so they are read and
+-- settled on the Dispatch that found them, whichever way its Task ended.
+SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND l.url <> ''
+  AND (t.status <> 'succeeded' OR d.id <> (
+    SELECT latest.id FROM dispatches latest WHERE latest.task_id = t.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1))
+ORDER BY l.dispatch_id;
