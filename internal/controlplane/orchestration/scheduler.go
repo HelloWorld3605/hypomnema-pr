@@ -264,7 +264,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// The other lines are made again each pass, so an entry the chain no longer has is not named.
 			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
 			first = or(first, ReasonAccountsCooling)
-			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, first, tried, earlier))
+			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
 			if err != nil || !task.WaitingReason.Valid && shown == first {
 				return err
 			}
@@ -300,7 +300,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				}
 			}
 			if triedChain || len(tried) > 0 {
-				if shown, err = chainWait(ctx, q, task, shown, p.withOwnLine(task, r, shown, tried, earlier)); err != nil {
+				if shown, err = chainWait(ctx, q, task, shown, p.withOwnLine(task, r, held && !stale, shown, tried, earlier)); err != nil {
 					return err
 				}
 			}

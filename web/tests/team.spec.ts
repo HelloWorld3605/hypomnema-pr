@@ -149,6 +149,16 @@ const held1424 = task("tsk_5", "run_1", "Review the /health handler", {
     "opencode-go/hy4-flash-free: waits for the first answer to another Task's request",
 })
 
+// A Task pinned to Codex, limited with no wait the gateway stored for its model: it says the generic accounts_cooling,
+// then when Codex is tried again (issue #1424, review of PR #1771). Made-up time.
+const retry1424 = task("tsk_6", "run_1", "Fix the flaky /health test", {
+  runtime: "codex",
+  kind: "narrow",
+  status: "ready",
+  waiting_reason:
+    "accounts_cooling\ncodex-subscription/gpt-6.2-sol: tried again at 2026-11-07T09:01:00Z",
+})
+
 const asked = {
   id: "qst_1",
   dispatch_id: "dsp_3",
@@ -297,7 +307,11 @@ async function fakeServer(
 
         return json({ ...held, status: "approved", scope: "session" })
       case "/tasks":
-        return json({ data: start.waiting ? [...tasks, held1424] : tasks, runs, after: 5 })
+        return json({
+          data: start.waiting ? [...tasks, held1424, retry1424] : tasks,
+          runs,
+          after: 5,
+        })
       case "/questions":
         return json({ data: sent.answers.length ? [] : [asked] })
       case `/questions/${asked.id}/answer`:
@@ -517,6 +531,28 @@ test("a Task held on its chain says why each model cannot run", async ({ page })
   expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
     true,
   )
+})
+
+// Scenario: a Task pinned to Codex met its limit while the gateway knew no reset (issue #1424, review of PR #1771).
+// Its panel says every account of its agent waits, as before, then when Codex is tried again, on a line of its own.
+test("a Task pinned to Codex says when Codex is tried again", async ({ page }) => {
+  await fakeServer(page, { waiting: true })
+  await page.goto("/team?task=tsk_6")
+
+  const panel = page.getByRole("dialog")
+  await expect(panel.getByRole("heading", { name: "Fix the flaky /health test" })).toBeVisible()
+  await page.waitForTimeout(300)
+  await shot(page, "task-codex-retry")
+  await expect(panel).toContainText(
+    "Waiting: every account of its agent waits for its limit to reset",
+  )
+
+  const lines = panel.getByRole("list").filter({ hasText: "codex-subscription/gpt-6.2-sol" })
+  await expect(lines.getByRole("listitem")).toHaveText([
+    "codex-subscription/gpt-6.2-sol: tried again at 2026-11-07T09:01:00Z",
+  ])
+  await expect(lines.getByRole("listitem")).toBeInViewport({ ratio: 1 })
+  await expect(panel.getByRole("heading", { name: "Models of its chain" })).toBeVisible()
 })
 
 // Scenario: a Bot opens its main chat, though another of its chats waits for the owner (issue #471); a Bot with no

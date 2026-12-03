@@ -154,13 +154,16 @@ func restingLine(name string, until int64) string {
 
 // withOwnLine is the other entries' lines with, at its place in the chain, one for the Task's own entry when its first
 // line is the generic accounts_cooling: when the scheduler tries that entry again, as this pass found it, the later of
-// its model's or accounts' rest (roleCoolingUntil, with its last rate-limited Dispatch's reset) and its not_before.
-func (p *placement) withOwnLine(task store.Task, r resolved, first string, tried []string, at int) []string {
+// its model's or accounts' rest (roleCoolingUntil, with its last rate-limited Dispatch's reset) and its not_before when
+// that still holds it (holds: heldByRateLimit found it held and not stale). A not_before set on an entry the routing
+// moved it from is not the new entry's time.
+func (p *placement) withOwnLine(task store.Task, r resolved, holds bool, first string, tried []string, at int,
+) []string {
 	if first != ReasonAccountsCooling || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
 		return tried
 	}
 	until := p.roleCoolingUntil(r)
-	if task.NotBefore.Int64 > p.now {
+	if holds && task.NotBefore.Int64 > p.now {
 		until = max(until, task.NotBefore.Int64)
 	}
 	if until == 0 {

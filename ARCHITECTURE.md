@@ -2751,10 +2751,10 @@ flowchart LR
   cooling), `skipped, it already answered this Task`, `skipped, the same vendor as the author (<vendor>)`, waiting for
   the first answer to another Task's request, or `no node or account fits`. Under the generic `accounts_cooling`,
   the Task's own entry gets a line too, `<provider>/<model>: tried again at <time>`, the later of its rest and its
-  `not_before`. The lines are made again each pass, so an entry the routing dropped is no longer named. Only the
-  text is kept; which entry is
-  placed does not change. The CLI prints the other lines indented under the first, and the Task's panel lists them
-  under "Other models of its chain". The API's Node has `max_dispatches` (left out for none), `reserved`,
+  `not_before` while that still holds it (not one set on an entry the routing moved it from). The lines are made
+  again each pass, so an entry the routing dropped is no longer named. Only the text is kept; which entry is placed
+  does not change. The CLI prints the other lines indented under the first, and the Task's panel lists them
+  under "Models of its chain". The API's Node has `max_dispatches` (left out for none), `reserved`,
   `allocatable` and `requested`; the Machines page shows the cap beside the running count and what is requested of
   the allocatable on a machine's card (a column the table hides until shown). A profile's builder edits its requests.
   Requests only place work; the node makes its allocatable memory the ceiling of all its workers together

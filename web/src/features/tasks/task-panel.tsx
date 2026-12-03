@@ -142,10 +142,10 @@ function PanelBody({ taskId }: { taskId: string }) {
             )}
           </div>
 
-          {/* Why each other model of its chain cannot run either (issue #1424), one wrapped line each, so a long
-              model name or time is read whole on a phone. */}
+          {/* Why each model of its chain cannot run now, the one it waits on included (issue #1424), one wrapped line
+              each, so a long model name or time is read whole on a phone. */}
           {chain.length > 0 && (
-            <Section title="Other models of its chain">
+            <Section title="Models of its chain">
               <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
                 {chain.map((line) => (
                   <li key={line} className="[overflow-wrap:anywhere]">
