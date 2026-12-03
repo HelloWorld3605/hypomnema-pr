@@ -72,7 +72,7 @@ func TestAStoredClaudeWeekKeepsItsAccountOutAcrossARestart(t *testing.T) {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	keyring := keygen(t, "test")
 	model := "name: sol\ntargets:\n  - {provider: claude-subscription, model: claude-sonnet-5-5}\n"
-	first := startLimitRestartWorld(t, clock, path, keyring, "claude", model, backend.URL, true, "")
+	first := startLimitRestartWorld(t, clock, path, keyring, "claude", model, backend.URL, true, "", "")
 	t.Cleanup(first.close)
 
 	status, _, body := first.ask(t)
@@ -101,7 +101,7 @@ func TestAStoredClaudeWeekKeepsItsAccountOutAcrossARestart(t *testing.T) {
 	assert.EqualValues(t, 1, calls.Load(), "before the restart no request reaches Anthropic")
 
 	first.close()
-	second := startLimitRestartWorld(t, clock, path, keyring, "claude", model, backend.URL, false, first.key)
+	second := startLimitRestartWorld(t, clock, path, keyring, "claude", model, backend.URL, false, first.key, "")
 	t.Cleanup(second.close)
 
 	status, _, body = second.ask(t)
@@ -142,7 +142,7 @@ func TestAStoredCodexWeekKeepsItsAccountOutAcrossARestart(t *testing.T) {
 	path := sqlitetest.Migrated(t, orchestration.Migrate)
 	keyring := keygen(t, "test")
 	model := "name: sol\ntargets:\n  - {provider: codex-subscription, model: gpt-6.1-sol}\n"
-	first := startLimitRestartWorld(t, clock, path, keyring, "codex", model, backend.URL, true, "")
+	first := startLimitRestartWorld(t, clock, path, keyring, "codex", model, backend.URL, true, "", "")
 	t.Cleanup(first.close)
 
 	status, _, body := first.ask(t)
@@ -167,7 +167,7 @@ func TestAStoredCodexWeekKeepsItsAccountOutAcrossARestart(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond)
 
 	first.close()
-	second := startLimitRestartWorld(t, clock, path, keyring, "codex", model, backend.URL, false, first.key)
+	second := startLimitRestartWorld(t, clock, path, keyring, "codex", model, backend.URL, false, first.key, "")
 	t.Cleanup(second.close)
 
 	status, _, body = second.ask(t)
@@ -181,21 +181,120 @@ func TestAStoredCodexWeekKeepsItsAccountOutAcrossARestart(t *testing.T) {
 	assert.EqualValues(t, 2, calls.Load(), "at the week's reset the account serves again")
 }
 
+// Scenario (issue #1826, second review of PR #1829, P1): the same used-up Claude week is named twice. An answer's
+// header gives its reset as a whole Unix second; the limits endpoint, read 750 ms later, gives it to the
+// millisecond. The history keeps the finer reset, so at the rounded second the account is still out, before and
+// after a restart over the same store, and it serves at the vendor's own reset. On the reviewed head the stored
+// week was the rounded one: the restarted process sent the request at the rounded second and rested the account an
+// extra hour after the vendor's refusal.
+func TestAClaudeWeekResetKeepsVendorPrecisionAcrossARestart(t *testing.T) {
+	t.Parallel()
+
+	t0 := time.Now().UTC().Truncate(time.Second)
+	roundedReset := t0.Add(4 * 24 * time.Hour)
+	preciseReset := roundedReset.Add(750 * time.Millisecond)
+
+	var calls atomic.Int32
+
+	usage := fmt.Sprintf(`{"five_hour":{"utilization":20,"resets_at":%d},`+
+		`"seven_day":{"utilization":100,"resets_at":%s}}`,
+		t0.Add(2*time.Hour).Unix(), strconv.FormatFloat(float64(preciseReset.UnixMilli())/1000, 'f', 3, 64))
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/oauth/usage" {
+			_, _ = fmt.Fprint(w, usage)
+
+			return
+		}
+
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.2")
+		w.Header().Set("Anthropic-Ratelimit-Unified-5h-Reset", strconv.FormatInt(t0.Add(2*time.Hour).Unix(), 10))
+		w.Header().Set("Anthropic-Ratelimit-Unified-7d-Utilization", "1")
+		w.Header().Set("Anthropic-Ratelimit-Unified-7d-Reset", strconv.FormatInt(roundedReset.Unix(), 10))
+		_, _ = fmt.Fprint(w, claudeRestartAnswer)
+	}))
+	t.Cleanup(backend.Close)
+
+	clock := &restartClock{now: t0}
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	keyring := keygen(t, "test")
+	model := "name: sol\ntargets:\n  - {provider: claude-subscription, model: claude-sonnet-5-5}\n"
+	first := startLimitRestartWorld(t, clock, path, keyring, "claude", model, backend.URL, true, "", backend.URL)
+	t.Cleanup(first.close)
+
+	status, _, body := first.ask(t)
+	require.Equal(t, http.StatusOK, status, body)
+	require.EqualValues(t, 1, calls.Load())
+
+	// The finer reading of the same used-up week, 750 ms after the answer's header named it in whole seconds.
+	first.clock.advance(750 * time.Millisecond)
+	_, err := first.subs.Limits(t.Context(), first.accountID, true)
+	require.NoError(t, err)
+
+	status, _, body = first.ask(t)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.EqualValues(t, 1, calls.Load(), "the finer reset already keeps the account out")
+
+	clock.advance(roundedReset.Sub(clock.Now()))
+
+	status, _, body = first.ask(t)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.EqualValues(t, 1, calls.Load(), "before the restart no request reaches Anthropic at the rounded second")
+
+	first.close()
+	second := startLimitRestartWorld(t, clock, path, keyring, "claude", model, backend.URL, false, first.key, "")
+	t.Cleanup(second.close)
+
+	status, _, body = second.ask(t)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.EqualValues(t, 1, calls.Load(), "after the restart the finer reset still keeps a request off Anthropic")
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		readings, err := second.gateway.StoredLimitReadings(t.Context())
+		if !assert.NoError(c, err) {
+			return
+		}
+
+		var kept bool
+
+		for _, r := range readings {
+			if r.WindowName == subscription.WindowWeek && r.UsedPercent == 100 && r.ResetsAt.Equal(preciseReset) {
+				kept = true
+			}
+		}
+
+		assert.True(c, kept, "the week keeps the vendor's finer reset, not the header's whole second")
+	}, 2*time.Second, 10*time.Millisecond)
+
+	clock.advance(750 * time.Millisecond)
+
+	status, _, body = second.ask(t)
+	require.Equal(t, http.StatusOK, status, body)
+	assert.EqualValues(t, 2, calls.Load(), "at the vendor's reset the account serves again")
+}
+
 // limitRestartWorld is one control plane process over a SQLite file: its subscription service, gateway and key.
 type limitRestartWorld struct {
-	clock   *restartClock
-	closeDB func() error
-	gateway *modelgateway.Service
-	mux     *http.ServeMux
-	key     string
-	stop    context.CancelFunc
-	history <-chan struct{}
+	clock     *restartClock
+	closeDB   func() error
+	gateway   *modelgateway.Service
+	subs      *subscription.Service
+	accountID string
+	mux       *http.ServeMux
+	key       string
+	stop      context.CancelFunc
+	history   <-chan struct{}
 }
 
 // startLimitRestartWorld builds a control plane process over path as Run does: the subscription service, the
 // gateway, the recorder of the limit history, and the readings the history stored kept before the first request.
+// claudeProfileBase is where the Claude vendor reads an account's limits, the fake backend in a test; empty is the
+// vendor's own host.
 func startLimitRestartWorld(
 	t *testing.T, clock *restartClock, path, keyring, runtime, model, backendURL string, seed bool, key string,
+	claudeProfileBase string,
 ) *limitRestartWorld {
 	t.Helper()
 
@@ -218,16 +317,20 @@ func startLimitRestartWorld(
 	if runtime == "codex" {
 		vendor = codexRestartVendor{Codex: subscription.NewCodex(backendURL, clock), model: "gpt-6.1-sol"}
 	} else {
-		vendor = subscription.NewClaude(subscription.ClaudeOptions{}, clock)
+		vendor = subscription.NewClaude(subscription.ClaudeOptions{ProfileBase: claudeProfileBase}, clock)
 	}
 
 	subs := subscription.New(orch, secrets, clock, logger, vendor)
 
+	var accountID string
+
 	if seed {
-		_, err = orch.SaveAccountLogin(ctx, orchestration.AccountLogin{
+		account, err := orch.SaveAccountLogin(ctx, orchestration.AccountLogin{
 			Runtime: runtime, ExternalID: "ext-" + runtime, Label: runtime + "-a",
 		}, func(string) string { return vault.Ref(runtime + "-a") })
 		require.NoError(t, err)
+
+		accountID = account.ID
 
 		_, err = secrets.Create(ctx, vault.NewSecret{
 			Name: runtime + "-a", Kind: vault.KindOAuthTokenSet,
@@ -256,7 +359,8 @@ func startLimitRestartWorld(
 	restoreLimitHistory(recording, subs, gateway, logger)
 
 	return &limitRestartWorld{
-		clock: clock, closeDB: db.Close, gateway: gateway, mux: mux, key: key, stop: stop, history: history,
+		clock: clock, closeDB: db.Close, gateway: gateway, subs: subs, accountID: accountID,
+		mux: mux, key: key, stop: stop, history: history,
 	}
 }
 
