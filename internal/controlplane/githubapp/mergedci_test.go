@@ -43,9 +43,22 @@ type mainWorld struct {
 	chat string
 	run  string
 	task string
+	// merged are the wake-ups that came with the merge's, after it.
+	merged []string
 }
 
 func newMainWorld(t *testing.T) *mainWorld {
+	t.Helper()
+
+	w := newMainApp(t)
+	w.chat, w.run, w.task = w.succeededTask(1777)
+	w.merge(1777)
+
+	return w
+}
+
+// newMainApp is the App, registered and installed, over a control plane with no Run yet, and main's commits.
+func newMainApp(t *testing.T) *mainWorld {
 	t.Helper()
 
 	ctx := t.Context()
@@ -75,15 +88,33 @@ func newMainWorld(t *testing.T) *mainWorld {
 	w.gh.MainCommit(mergeSHA, beforeSHA)
 	w.gh.MainCommit(laterSHA, mergeSHA)
 
-	w.chat, w.run, w.task = w.mergedTask(1777)
-
 	return w
 }
 
-// mergedTask makes an open Run in a chat of its own whose Task's worker reported pull request number and succeeded;
-// the control plane finds it, then the App is told it merged into main at mergeSHA. It returns the chat, the Run
-// and the Task, the wake-ups so far delivered.
-func (w *mainWorld) mergedTask(number int) (string, string, string) {
+// merge delivers that pull request number merged into main at mergeSHA, as GitHub sends it, and checks the
+// coordinator is told it merged and waits for the CI on main.
+func (w *mainWorld) merge(number int) {
+	w.t.Helper()
+
+	pr := fmt.Sprintf("https://github.com/kl3inIT/hypomnema/pull/%d", number)
+
+	require.Equal(w.t, http.StatusAccepted, w.deliver("pull_request", fmt.Sprintf("merged-%d", number),
+		[]byte(fmt.Sprintf(`{"action":"closed","installation":{"id":77},"repository":{"full_name":"kl3inIT/hypomnema"},
+		"pull_request":{"number":%d,"state":"closed","merged":true,"merge_commit_sha":%q,
+		"head":{"sha":%q,"ref":"hyp/%s"},"base":{"ref":"main"}}}`, number, mergeSHA, githubapptest.Head, w.task))))
+
+	merged := w.wakes(w.chat)
+	require.NotEmpty(w.t, merged)
+	require.Contains(w.t, merged[0], "Pull request "+pr+" of task "+w.task+" (run "+w.run+") merged into main at "+
+		mergeSHA[:12]+". If what comes next waits for the CI on main, keep the Run open")
+
+	w.merged = merged[1:]
+}
+
+// succeededTask makes an open Run in a chat of its own whose Task's worker reported pull request number and
+// succeeded; the control plane finds it open. It returns the chat, the Run and the Task, the wake-ups so far
+// delivered.
+func (w *mainWorld) succeededTask(number int) (string, string, string) {
 	w.t.Helper()
 
 	ctx := w.t.Context()
@@ -142,15 +173,8 @@ func (w *mainWorld) mergedTask(number int) (string, string, string) {
 	}
 	require.NoError(w.t, w.svc.FollowPullRequests(ctx, open, true))
 
-	require.Equal(w.t, http.StatusAccepted, w.deliver("pull_request", fmt.Sprintf("merged-%d", number),
-		[]byte(fmt.Sprintf(`{"action":"closed","installation":{"id":77},"repository":{"full_name":"kl3inIT/hypomnema"},
-		"pull_request":{"number":%d,"state":"closed","merged":true,"merge_commit_sha":%q,
-		"head":{"sha":%q,"ref":"hyp/%s"},"base":{"ref":"main"}}}`, number, mergeSHA, githubapptest.Head, task.ID))))
-
-	merged := w.wakes(chat.ID)
-	require.Len(w.t, merged, 2, "the Task's end and its merge")
-	require.Contains(w.t, merged[1], "Pull request "+pr+" of task "+task.ID+" (run "+run.ID+") merged into main at "+
-		mergeSHA[:12]+". If what comes next waits for the CI on main, keep the Run open")
+	ended := w.wakes(chat.ID)
+	require.Len(w.t, ended, 1, "the Task's end")
 
 	return chat.ID, run.ID, task.ID
 }
@@ -316,4 +340,51 @@ func TestAFinishedRunIsNotWokenByCIOnMain(t *testing.T) {
 
 	reads, compares := w.gh.CommitReads()
 	assert.Zero(t, reads+compares, "no Run waits: GitHub is not read")
+}
+
+// Scenario (review round 1 of PR #1783): GitHub does not keep the order of its deliveries ("Webhook deliveries are
+// out of order", docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/troubleshooting-webhooks). Main's
+// CI on the merge commit completes, and both its deliveries come, before the pull_request delivery that says the
+// pull request merged. Once the merge is recorded the merge commit's CI, already ended, wakes the Run exactly once;
+// the completion sent again after it wakes nobody again.
+func TestReviewCompletionBeforeMergeDelivery(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.chat, w.run, w.task = w.succeededTask(1777)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 47048733681, Conclusion: "SUCCESS"})
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-ci",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 47048733681, "success")))
+	require.Equal(t, http.StatusAccepted, w.deliver("check_suite", "push-suite",
+		githubapptest.PushCheckSuiteCompleted(mergeSHA, beforeSHA, "success")))
+	assert.Empty(t, w.wakes(w.chat), "nothing merged yet")
+
+	w.merge(1777)
+	require.Len(t, w.merged, 1, "the merge commit's CI had ended: one wake-up with the merge's")
+	assert.Contains(t, w.merged[0], "CI on main passed at "+mergeSHA[:12]+", the merge of pull request "+
+		"https://github.com/kl3inIT/hypomnema/pull/1777 of task "+w.task)
+
+	assert.Equal(t, http.StatusOK, w.deliver("workflow_run", "push-ci",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 47048733681, "success")), "handled before")
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-ci-again",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 47048733681, "success")))
+	assert.Empty(t, w.wakes(w.chat), "never two")
+}
+
+// Scenario (review round 1 of PR #1783): main's CI passed on the merge commit while a side workflow's run was
+// canceled. A canceled run does not hide the green one: the Run is woken, with passed.
+func TestReviewMixedCancelAndSuccess(t *testing.T) {
+	t.Parallel()
+
+	w := newMainWorld(t)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 20, Conclusion: "SUCCESS"},
+		githubapptest.Run{Name: "Docs", ID: 21, Conclusion: "CANCELLED"}) //nolint:misspell // GitHub's value
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-ci",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 20, "success")))
+
+	got := w.wakes(w.chat)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "CI on main passed at "+mergeSHA[:12])
 }

@@ -74,3 +74,25 @@ func TestCommitContains(t *testing.T) {
 	_, err = CommitContains(t.Context(), &http.Client{Transport: host}, repo, "c124f205", "../../x", "the-token")
 	require.Error(t, err)
 }
+
+// Scenario (review round 1 of PR #1783): the push's run of the check Required failed, and a later run of a check of the
+// same name, from workflow_dispatch, was canceled. The cancel does not hide the failure.
+func TestReviewCanceledCheckDoesNotMaskFailureWithSameName(t *testing.T) {
+	t.Parallel()
+
+	//nolint:misspell // GitHub's value
+	host := &answering{body: `{"data":{"repository":{"object":{
+		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
+		{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"FAILURE",
+		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:20:00Z",
+		 "checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
+		{"__typename":"CheckRun","name":"Required","status":"COMPLETED","conclusion":"CANCELLED",
+		 "startedAt":"2026-12-03T06:30:00Z","completedAt":"2026-12-03T06:31:00Z",
+		 "checkSuite":{"workflowRun":{"event":"workflow_dispatch","workflow":{"name":"CI"}}}}]}},
+		"checkSuites":{"nodes":[]}}}}}`}
+
+	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"},
+		"c124f205", "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Required"}, got.Failing)
+}
