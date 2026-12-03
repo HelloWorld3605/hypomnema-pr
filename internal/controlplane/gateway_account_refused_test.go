@@ -268,7 +268,14 @@ func TestARevokedSetupTokenIsOffForGood(t *testing.T) {
 				return http.StatusUnauthorized, tc.answer
 			}, http.StatusOK, renewed)
 
-			assert.Equal(t, http.StatusUnauthorized, w.count(t))
+			// A revoked token taken off for good has no rest end, so Anthropic's 401 reaches the client; another 401
+			// rests the only account, and the client gets the gateway's own 429 (issue #1794).
+			want := http.StatusTooManyRequests
+			if tc.off {
+				want = http.StatusUnauthorized
+			}
+
+			assert.Equal(t, want, w.count(t))
 			assert.Zero(t, w.refreshes.Load(), "a setup token is never refreshed")
 
 			a := w.off(t)
