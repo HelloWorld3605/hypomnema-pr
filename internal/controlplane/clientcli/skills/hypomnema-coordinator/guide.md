@@ -77,7 +77,7 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 - `implementer` investigates and edits in one Task. Set `kind` on every Task and say in one line how open the
   work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
   Effort follows the kind; planner and reviewer use high. The rubric is learned from Gemini CLI's classifier
-  (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: Flash for work that is "highly specific,
+  (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,
   bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
   oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
   (`packages/model-core/src/category-model-requirements.ts:111-160`).
