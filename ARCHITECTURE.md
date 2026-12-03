@@ -3546,7 +3546,7 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 4 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 5 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
@@ -3667,8 +3667,15 @@ flowchart LR
       removal closes the session.
       Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
       the list it last answered differs after a call.
-    - Not built yet (#1772, steps 4 to 9): the web page (the Services group leaves the Integration out until
-      then), resources and prompts, skills, events, apps, and Context7 on zm.
+    - A server advertising resources offers `<label>__list_resources` and `<label>__read_resource`. A server
+      advertising prompts offers `<label>__list_prompts` and `<label>__get_prompt`. Native tools keep their
+      names on a collision. Each capability tool uses its own action and filter ID, such as
+      `read_resource#capability`, and asks by default. Calls use the Connection's MCP session, credentials and
+      call timeout. A resource URI is sent back to that server as an identifier. List calls follow the server's
+      pages within the same item bound as the tool inventory. Results are credential-redacted JSON in a tool
+      text block marked as untrusted, limited to 64 KiB of JSON. Prompt roles stay inside that data. Protocol
+      metadata is dropped and binary bodies are omitted.
+    - Not built yet (#1772, steps 6 to 9): skills, events, apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token

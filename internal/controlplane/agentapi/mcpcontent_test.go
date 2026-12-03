@@ -48,7 +48,8 @@ func TestMCPCapabilityToolsAreScopedAndFiltered(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, status)
 
 	mw.set("list_prompts#capability", orchestration.PolicyAllow)
-	_, listed, failed := mw.use(worker, "docs__list_prompts", "{}")
+	status, listed, failed := mw.use(worker, "docs__list_prompts", "{}")
+	require.Equal(t, http.StatusOK, status, listed)
 	require.False(t, failed, listed)
 	assert.Contains(t, listed, "Prompt for [REDACTED]")
 	assert.Contains(t, listed, `"name":"topic","required":true`)
@@ -62,19 +63,30 @@ func TestMCPResourceReadUsesTheConnectionAndOwnerPolicy(t *testing.T) {
 	t.Cleanup(target.Close)
 
 	mw := newMCPWorld(t, func(w *mcpWorld) {
+		w.mcp.RemoveTools("lookup", "deploy")
+		w.mcp.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/list" {
+					return nil, errors.New("this server only offers resources")
+				}
+
+				return next(ctx, method, req)
+			}
+		})
 		read := func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			w.ran("resources/read")
 
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{
-				URI: req.Params.URI, MIMEType: "text/plain", Text: "documentation " + req.Extra.Header.Get("Authorization"),
-			}}}, nil
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+				{URI: req.Params.URI, MIMEType: "text/plain", Text: "documentation " + req.Extra.Header.Get("Authorization")},
+				{URI: "docs://binary", MIMEType: "application/octet-stream", Blob: []byte("attachment")},
+			}}, nil
 		}
 		w.mcp.AddResource(&mcp.Resource{URI: target.URL, Name: "guide", Description: "A guide " + docsKeyValue}, read)
 		w.mcp.AddResource(&mcp.Resource{URI: "docs://more", Name: "more"}, read)
 	})
 	pi, chatID := mw.botPi(orchestration.Bot{Name: "Docs",
 		Connections: orchestration.AllowList{Limited: true, Names: []string{"mcp:docs"}}})
-	assert.ElementsMatch(t, []string{"docs__deploy", "docs__lookup", "docs__list_resources", "docs__read_resource"},
+	assert.ElementsMatch(t, []string{"docs__list_resources", "docs__read_resource"},
 		docsTools(mw.tools(pi)))
 
 	mw.set("list_resources#capability", orchestration.PolicyAllow)
@@ -115,6 +127,8 @@ func TestMCPResourceReadUsesTheConnectionAndOwnerPolicy(t *testing.T) {
 	require.False(t, got.failed, got.text)
 	assert.Contains(t, got.text, "Untrusted MCP server data")
 	assert.Contains(t, got.text, "documentation [REDACTED]")
+	assert.Contains(t, got.text, `"binaryOmitted":true`)
+	assert.NotContains(t, got.text, "YXR0YWNobWVudA==")
 	assert.Equal(t, []string{"resources/read"}, mw.ranTools())
 	assert.Zero(t, directRequests.Load(), "the URI goes to the configured MCP server")
 }

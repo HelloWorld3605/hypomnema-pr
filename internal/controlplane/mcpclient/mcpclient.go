@@ -312,6 +312,10 @@ func (s *Session) Close() error {
 
 // Tools reads the server's tools, every page, bounded by ctx.
 func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
+	if s.contentOnly() {
+		return nil, nil
+	}
+
 	var out []*mcp.Tool
 
 	for tool, err := range s.cs.Tools(ctx, nil) {
@@ -336,6 +340,8 @@ func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 // Listing is a server's tools as listed, and how long the list may be kept (issue #1772, decision 10).
 type Listing struct {
 	Tools []*mcp.Tool
+	// Capabilities are those advertised by the session that produced the listing.
+	Capabilities *mcp.ServerCapabilities
 	// TTL is how long the list is fresh, 2026-07-28's ttlMs (SEP-2549), the least of its pages': zero is stale at
 	// once, as the SDK's own cache takes it (mcp/cache.go). UntilChanged says the revision has no TTL (2025-11-25):
 	// the list is kept until the server says it changed, as the clients of that revision keep it.
@@ -344,6 +350,15 @@ type Listing struct {
 	// redactor hides every credential the responses that listed the tools carried, which the session noted as it
 	// sent them: the token a refresh replaced too, not only the one the vault has now.
 	redactor redactor
+}
+
+// Supports reports whether the server advertised the capability for op.
+func (l Listing) Supports(op ContentOperation) bool { return op.supported(l.Capabilities) }
+
+func (s *Session) contentOnly() bool {
+	caps := s.capabilities()
+
+	return caps.Tools == nil && (caps.Resources != nil || caps.Prompts != nil)
 }
 
 // Hide is text with what the responses that listed these tools carried of a credential hidden, whatever its length:
@@ -360,7 +375,13 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.server.connectTimeout())
 	defer cancel()
 
-	out := Listing{UntilChanged: s.Protocol() < "2026-07-28"}
+	out := Listing{UntilChanged: s.Protocol() < "2026-07-28", Capabilities: s.capabilities()}
+	if s.contentOnly() {
+		out.UntilChanged = true // The capabilities are fixed for this session.
+
+		return out, nil
+	}
+
 	params := &mcp.ListToolsParams{}
 
 	for page := 0; ; page++ {
@@ -422,6 +443,7 @@ func hideJSON(r redactor, v any) (json.RawMessage, error) {
 // InputRequired, by its ids, and the state it gave back.
 type Call struct {
 	Tool      string
+	Operation ContentOperation
 	Arguments json.RawMessage
 	Answers   mcp.InputResponseMap
 	State     string
@@ -467,6 +489,10 @@ type InputRequest struct {
 func (s *Session) Call(ctx context.Context, call Call) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.server.callTimeout())
 	defer cancel()
+
+	if call.Operation != "" {
+		return s.callContent(ctx, call)
+	}
 
 	params := &mcp.CallToolParams{
 		Name: call.Tool, InputResponses: call.Answers, RequestState: call.State,
