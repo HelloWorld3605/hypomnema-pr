@@ -37,11 +37,13 @@ func (a *Alerting) wake(ctx context.Context, bot string, n Notice) {
 	log := a.logger.With(slog.String("source", source), slog.String("rule", n.Finding.Rule),
 		slog.String("subject", n.Finding.Subject), slog.String("bot", bot), slog.String("notice", string(n.Kind)))
 
-	// The store keeps no trace of a Bot that was named and then deleted (its bot_id is set to NULL with it), so an empty
-	// Bot is logged the same whether none was ever named, the default, or the one named was deleted: at debug, since
-	// it is every finding of a source with no Bot (review round 1 of PR #1782).
+	// The store keeps no trace of a Bot that was named and then deleted: the delete sets the source's bot_id to NULL
+	// (migration 00228, ON DELETE SET NULL), so "never named" and "named, then deleted" read the same, and telling
+	// them apart would take a column this change does not add. Both are logged, at info, the server's default level
+	// (review round 2 of PR #1782): only a new or escalated finding comes here, a few a day for a daily cost source, so
+	// a source with no Bot adds one line to each such card, never one a read.
 	if bot == "" {
-		log.DebugContext(ctx, "a finding woke no Bot: its source names none, or the one it named was deleted, so only "+
+		log.InfoContext(ctx, "a finding woke no Bot: its source names none, or the one it named was deleted, so only "+
 			"the card went", slog.String("event", "alerting.wake_skipped"), slog.String("reason", "no_bot"))
 
 		return

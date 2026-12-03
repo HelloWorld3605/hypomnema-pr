@@ -130,20 +130,25 @@ VALUES (@chat_id, @role, @kind, @text, @parts, @attachments, @event_seq, @sender
 RETURNING seq;
 
 -- name: LastTurnInput :one
--- The chat's last message of those pi is given as a turn (UndeliveredChatMessages says which): a person's message,
--- a wake-up or an answered Approval. Whether it is delivered yet does not matter: what came after the owner's
--- message, given to pi or about to be, ends his turn (issue #468). The line that wakes pi to continue a turn a
--- restart cut is no input of its own: the continued turn is the cut one's (issue #716). wake_by and wake_todo are who
--- an Inbox item's wake-up comes from and the item it is for (issue #1229); owner_only says no turn input ever came in
--- the chat but the owner's own words (his message without a sender, his words typed in the Inbox), a hand-off on his
--- line, a Run's events and his answer to an Approval: anything else (a Channel person's message, a hand-off not on
--- his line, the owner giving the item without a word, a background command's end, any other wake-up) and a Routine's
--- run clear a mark there for good, as OpenMausBot's handedInUnproven clears forOwner and its conversation gate
--- refuses a conversation with anyone else's line (server/host/cloud-lending-turns.ts, server/cloud-lending.ts).
--- An input that would make the turn his (his own message, a wake-up marked his) counts only once pi was given it,
--- delivered_at set by the coordinator once pi read the prompt it was in (MarkDeliveredSeqs): until then the running
--- turn is another input's, such as a wake-up given before it, which the coordinator gives as a turn of its own
--- (review round 1 of PR #1782). Any other input ends his turn as soon as it is written, given to pi or not.
+-- The input of the chat's running turn, of those pi is given as a turn (UndeliveredChatMessages says which): a
+-- person's message, a wake-up or an answered Approval. The line that wakes pi to continue a turn a restart cut is no
+-- input of its own: the continued turn is the cut one's (issue #716). wake_by and wake_todo are who an Inbox item's
+-- wake-up comes from and the item it is for (issue #1229); owner_only says no turn input ever came in the chat but
+-- the owner's own words (his message without a sender, his words typed in the Inbox), a hand-off on his line, a Run's
+-- events and his answer to an Approval: anything else (a Channel person's message, a hand-off not on his line, the
+-- owner giving the item without a word, a background command's end, any other wake-up) and a Routine's run clear a
+-- mark there for good, as OpenMausBot's handedInUnproven clears forOwner and its conversation gate refuses a
+-- conversation with anyone else's line (server/host/cloud-lending-turns.ts, server/cloud-lending.ts).
+--
+-- Which input that is goes by the order pi was given them, not by seq (review rounds 1 and 2 of PR #1782): a queued
+-- owner message moved into the chat, or owner messages given ahead of an older wake-up, can have a higher seq than
+-- the wake-up pi runs now. The coordinator stamps each delivery with ChatDeliveryStamp once pi read the prompt
+-- (MarkDeliveredSeqs), a stamp above every earlier one of the chat, so the row with the highest stamp is the one pi
+-- was given last, the highest seq of its delivery breaking the tie. An input not given yet counts only to end his
+-- turn, at once (issue #468): any other person's message or wake-up not given wins over every given row; his own
+-- message, or a wake-up marked his, makes the turn his only once given. Only the chat's last 20 inputs are read,
+-- through chat_messages_chat: the input pi was given last is among them unless more than 20 owner messages were
+-- given while one older input waited.
 SELECT role, sender_id, wake_by, wake_todo,
        CAST(NOT EXISTS (SELECT 1 FROM chat_messages o WHERE o.chat_id = @chat_id
                           AND (o.role = 'owner' OR o.event_seq IS NOT NULL OR o.to_coordinator = 1)
@@ -151,12 +156,26 @@ SELECT role, sender_id, wake_by, wake_todo,
                           AND NOT (o.role = 'owner' AND o.sender_id IS NULL)
                           AND coalesce(o.wake_by, '') NOT IN ('owner', 'bot_for_owner'))
             AND NOT EXISTS (SELECT 1 FROM routine_runs r WHERE r.chat_id = @chat_id) AS INTEGER) AS owner_only
-FROM chat_messages
-WHERE chat_id = @chat_id AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1) AND kind <> 'continued'
-  AND NOT (delivered_at IS NULL AND ((role = 'owner' AND sender_id IS NULL)
+FROM (SELECT seq, role, sender_id, wake_by, wake_todo, delivered_at FROM chat_messages
+      WHERE chat_id = @chat_id AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
+        AND kind <> 'continued'
+      ORDER BY seq DESC
+      LIMIT 20) recent
+WHERE NOT (delivered_at IS NULL AND ((role = 'owner' AND sender_id IS NULL)
                                      OR coalesce(wake_by, '') IN ('owner', 'bot_for_owner')))
-ORDER BY seq DESC
+ORDER BY delivered_at IS NULL DESC, delivered_at DESC, seq DESC
 LIMIT 1;
+
+-- name: ChatDeliveryStamp :one
+-- The delivered_at of a delivery to the chat's pi: now, or one above the chat's last stamp when that is not below
+-- now (a delivery in the same millisecond, a clock stepped back), so the order of deliveries is the order of their
+-- stamps (LastTurnInput). The last stamp is read among the same 20 inputs LastTurnInput reads.
+SELECT CAST(max(sqlc.arg(now), coalesce(max(delivered_at), 0) + 1) AS INTEGER) AS stamp
+FROM (SELECT delivered_at FROM chat_messages
+      WHERE chat_id = sqlc.arg(chat_id) AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
+        AND kind <> 'continued'
+      ORDER BY seq DESC
+      LIMIT 20);
 
 -- name: IsReadRun :one
 SELECT EXISTS (SELECT 1 FROM chat_messages WHERE chat_id = chats.id AND read_run = 1)
