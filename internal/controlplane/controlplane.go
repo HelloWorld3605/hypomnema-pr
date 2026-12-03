@@ -430,11 +430,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
 	// The subscription providers' models (VendorModels), made here so that adding an account with a key reads its
 	// list at once (issue #1752); its loop starts below.
-	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger).
-		WithFreeModels(subscription.NewOpenCodeFree("").Models)
+	vendor, servedLimits := gatewayVendorModels(subscriptions, svc, logger, "")
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
-		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions)).
+		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)

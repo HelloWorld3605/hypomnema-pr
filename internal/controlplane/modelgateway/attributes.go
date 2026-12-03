@@ -55,7 +55,8 @@ const (
 	// subscription's model: what Google serves it with (issue #587), else
 	// CLIProxyAPI's registry of them.
 	SourceAntigravity Source = "antigravity"
-	// SourceOpenCodeGo is the window or largest output OpenCode Go's model list gives a Go model (issue #854).
+	// SourceOpenCodeGo is the window or largest output OpenCode's model list gives a model: Go's list a Go model (issue
+	// #854), OpenCode's public list a free one (issue #1764).
 	SourceOpenCodeGo Source = "opencode_go"
 	// SourceQoder is the window or largest output of a Qoder model: what the account's own list gives it, else
 	// 9router-go's table of Qoder's models (qoder.StaticModels; issue #1752).
@@ -254,10 +255,11 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 
 	// What Google serves an Antigravity model with comes before the copied table, as omp takes maxTokens and
 	// maxOutputTokens from fetchAvailableModels (issue #587); a value the model sets still wins.
-	// OpenCode Go's list gives each model's window and largest output too (issue #854), and so does a Qoder
-	// account's (issue #1752).
+	// OpenCode Go's list gives each model's window and largest output too (issue #854), as OpenCode's public list
+	// gives a free model's, in the same rows (issue #1764), and so does a Qoder account's (issue #1752).
 	source := map[string]Source{
-		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo, qoderKind: SourceQoder,
+		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo,
+		openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {

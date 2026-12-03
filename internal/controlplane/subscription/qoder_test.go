@@ -194,7 +194,7 @@ func TestRereadingAQoderAccountReplacesTheSeed(t *testing.T) {
 	assert.Equal(t, [2]int64{200000, 65536}, [2]int64{window, output})
 
 	vendorModels := subscription.NewVendorModels(subs, orch.Profiles(), slog.New(slog.DiscardHandler)).
-		WithFreeModels(func(context.Context) ([]string, error) {
+		WithFreeModels(func(context.Context) ([]subscription.ServedModel, error) {
 			t.Error("another vendor was asked")
 
 			return nil, nil

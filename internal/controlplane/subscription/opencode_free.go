@@ -3,8 +3,8 @@ package subscription
 import (
 	"context"
 	"net/http"
-	"slices"
 	"strings"
+	"sync"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -22,6 +22,11 @@ type OpenCodeFree struct {
 	// base is OpenCode's origin; a test names its own.
 	base   string
 	client *http.Client
+
+	mu sync.Mutex
+	// limits are the window and largest output the latest list read gives each free model it gives any (issue
+	// #1764), as Service keeps what an OpenCode Go key's list gives (ServedLimits).
+	limits map[string][2]int64
 }
 
 // NewOpenCodeFree returns the reader of OpenCode's free models; base is OpenCode's origin, empty for opencode.ai.
@@ -33,8 +38,9 @@ func NewOpenCodeFree(base string) *OpenCodeFree {
 	return &OpenCodeFree{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: limitsTimeout}}
 }
 
-// Models is every free chat model OpenCode's public list names, by name.
-func (f *OpenCodeFree) Models(ctx context.Context) ([]string, error) {
+// Models is every free chat model OpenCode's public list names, with the window and largest output the list gives it
+// (issue #1764), as OpenCode Go's Models gives a Go model's; it keeps them for ServedLimits.
+func (f *OpenCodeFree) Models(ctx context.Context) ([]ServedModel, error) {
 	var answer struct {
 		Data []openCodeModel `json:"data"`
 	}
@@ -47,17 +53,39 @@ func (f *OpenCodeFree) Models(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 
-	var names []string
+	models := []ServedModel{}
+	limits := map[string][2]int64{}
 
 	for _, m := range answer.Data {
-		if freeChat(m) {
-			names = append(names, m.ID)
+		if !freeChat(m) {
+			continue
+		}
+
+		models = append(models, ServedModel{
+			Name: m.ID, Remaining: -1, Window: m.Limit.Context, Output: m.Limit.Output, Wire: WireChat, Free: true,
+		})
+
+		if m.Limit.Context > 0 || m.Limit.Output > 0 {
+			limits[m.ID] = [2]int64{m.Limit.Context, m.Limit.Output}
 		}
 	}
 
-	slices.Sort(names)
+	f.mu.Lock()
+	f.limits = limits
+	f.mu.Unlock()
 
-	return slices.Compact(names), nil
+	return sortedModels(models), nil
+}
+
+// ServedLimits is the window and largest output the latest list read gives a free model; ok is false when it gave
+// none, or no list was read yet. A value of 0 is one the list does not give.
+func (f *OpenCodeFree) ServedLimits(_ context.Context, model string) (window, output int64, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	l, ok := f.limits[model]
+
+	return l[0], l[1], ok
 }
 
 // freeChat says a model of the list is one the relay serves: a chat model on the chat completions wire, priced 0
