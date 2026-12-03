@@ -78,7 +78,7 @@ func toTask(t orchestration.Task) openapi.Task {
 func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestration.FollowUp) openapi.TaskDetail {
 	b := toTask(t)
 	out := openapi.TaskDetail{
-		Id: b.Id, RunId: b.RunId, Position: b.Position, Profile: b.Profile, Spec: b.Spec, Runtime: b.Runtime,
+		Id: b.Id, RunId: b.RunId, Position: b.Position, Profile: b.Profile, Spec: b.Spec, Kind: b.Kind, Runtime: b.Runtime,
 		Model: b.Model, Effort: b.Effort, Status: b.Status, BlockedReason: b.BlockedReason,
 		FailureCount: b.FailureCount, Result: b.Result, CreatedAt: b.CreatedAt, UpdatedAt: b.UpdatedAt,
 		FinishedAt: b.FinishedAt, NotBefore: b.NotBefore, CancelRequestedAt: b.CancelRequestedAt,

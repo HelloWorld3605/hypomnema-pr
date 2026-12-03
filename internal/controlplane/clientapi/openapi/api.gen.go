@@ -1286,6 +1286,7 @@ const (
 	IntegrationKindAccount IntegrationKind = "account"
 	IntegrationKindApp     IntegrationKind = "app"
 	IntegrationKindDevice  IntegrationKind = "device"
+	IntegrationKindMcp     IntegrationKind = "mcp"
 	IntegrationKindOauth   IntegrationKind = "oauth"
 	IntegrationKindRole    IntegrationKind = "role"
 )
@@ -1298,6 +1299,8 @@ func (e IntegrationKind) Valid() bool {
 	case IntegrationKindApp:
 		return true
 	case IntegrationKindDevice:
+		return true
+	case IntegrationKindMcp:
 		return true
 	case IntegrationKindOauth:
 		return true
@@ -1401,6 +1404,30 @@ const (
 func (e MachineProviderKind) Valid() bool {
 	switch e {
 	case Aws:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for McpServerStatusState.
+const (
+	McpServerStatusStateConnected     McpServerStatusState = "connected"
+	McpServerStatusStateError         McpServerStatusState = "error"
+	McpServerStatusStateFetchingTools McpServerStatusState = "fetching_tools"
+	McpServerStatusStateNeedsSignIn   McpServerStatusState = "needs_sign_in"
+)
+
+// Valid indicates whether the value is a known member of the McpServerStatusState enum.
+func (e McpServerStatusState) Valid() bool {
+	switch e {
+	case McpServerStatusStateConnected:
+		return true
+	case McpServerStatusStateError:
+		return true
+	case McpServerStatusStateFetchingTools:
+		return true
+	case McpServerStatusStateNeedsSignIn:
 		return true
 	default:
 		return false
@@ -5856,7 +5883,7 @@ type Integration struct {
 	Connections []IntegrationConnection `json:"connections"`
 	Id          string                  `json:"id"`
 
-	// Kind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans.
+	// Kind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
 	Kind IntegrationKind `json:"kind"`
 	Name string          `json:"name"`
 
@@ -5867,7 +5894,7 @@ type Integration struct {
 	Unready *string `json:"unready,omitempty"`
 }
 
-// IntegrationKind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans.
+// IntegrationKind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
 type IntegrationKind string
 
 // IntegrationConnection One account of an Integration the owner signed in, under a label.
@@ -5901,6 +5928,9 @@ type IntegrationConnection struct {
 	// Key The name of the key the role is assumed with, for an Integration of kind role. Not secret.
 	Key   *string `json:"key,omitempty"`
 	Label string  `json:"label"`
+
+	// Mcp A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
+	Mcp *McpServerStatus `json:"mcp,omitempty"`
 
 	// Proxy The proxy its requests to its service go through (issue #850), such as socks5://127.0.0.1:1055: a service in a private network, reached through a local proxy. Absent when they go direct.
 	Proxy *string `json:"proxy,omitempty"`
@@ -6251,6 +6281,34 @@ type MainChatRequest struct {
 	Provider *string `json:"provider,omitempty"`
 	Title    *string `json:"title,omitempty"`
 }
+
+// McpServerStatus A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
+type McpServerStatus struct {
+	// CallTimeoutSeconds How long one tool call may take.
+	CallTimeoutSeconds int `json:"call_timeout_seconds"`
+
+	// CheckedAt When it was last read; absent while it is.
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+
+	// ConnectTimeoutSeconds How long a connect with its tool listing may take.
+	ConnectTimeoutSeconds int `json:"connect_timeout_seconds"`
+
+	// Headers The names of the headers it is sent with, such as Authorization. Their values are never answered.
+	Headers []string `json:"headers"`
+
+	// Protocol The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older.
+	Protocol *string `json:"protocol,omitempty"`
+
+	// Reason Why it needs a sign-in or failed.
+	Reason *string              `json:"reason,omitempty"`
+	State  McpServerStatusState `json:"state"`
+
+	// Tools The names of the tools it listed, as it listed them, when connected.
+	Tools []string `json:"tools"`
+}
+
+// McpServerStatusState defines model for McpServerStatus.State.
+type McpServerStatusState string
 
 // Me defines model for Me.
 type Me struct {
@@ -6728,7 +6786,7 @@ type MuseSwitch struct {
 	On bool `json:"on"`
 }
 
-// NewAccountConnection An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), or a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced).
+// NewAccountConnection An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced), or a remote MCP server (address, headers and its timeouts).
 type NewAccountConnection struct {
 	AccessKeyId *string `json:"access_key_id,omitempty"`
 
@@ -6739,11 +6797,20 @@ type NewAccountConnection struct {
 	AppId     *string `json:"app_id,omitempty"`
 	AppSecret *string `json:"app_secret,omitempty"`
 
+	// CallTimeoutSeconds For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
+	CallTimeoutSeconds *int `json:"call_timeout_seconds,omitempty"`
+
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
 
+	// ConnectTimeoutSeconds For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
+	ConnectTimeoutSeconds *int `json:"connect_timeout_seconds,omitempty"`
+
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.
 	DialAddress *string `json:"dial_address,omitempty"`
+
+	// Headers For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault. Absent keeps the ones the label has; an empty object clears them.
+	Headers *map[string]string `json:"headers,omitempty"`
 
 	// Key The name the key that assumes the role is kept under, such as main.
 	Key      *string `json:"key,omitempty"`
@@ -13334,18 +13401,18 @@ type ClientInterface interface {
 	// Corresponds with PATCH /integrations/{integration}/connections/{label} (the `PatchIntegrationConnection` operationId).
 	PatchIntegrationConnection(ctx context.Context, integration IntegrationID, label string, body PatchIntegrationConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutIntegrationConnectionWithBody Connect an Integration of kind app or account, as a Connection under a label; only the owner
+	// PutIntegrationConnectionWithBody Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 	//
-	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /integrations/{integration}/connections/{label} (the `PutIntegrationConnection` operationId).
 	PutIntegrationConnectionWithBody(ctx context.Context, integration IntegrationID, label string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PutIntegrationConnection Connect an Integration of kind app or account, as a Connection under a label; only the owner
+	// PutIntegrationConnection Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 	//
-	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -19567,9 +19634,9 @@ func (c *Client) PatchIntegrationConnection(ctx context.Context, integration Int
 	return c.Client.Do(req)
 }
 
-// PutIntegrationConnectionWithBody Connect an Integration of kind app or account, as a Connection under a label; only the owner
+// PutIntegrationConnectionWithBody Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 //
-// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 //
 // Takes any type of body and a specified content type.
 //
@@ -19586,9 +19653,9 @@ func (c *Client) PutIntegrationConnectionWithBody(ctx context.Context, integrati
 	return c.Client.Do(req)
 }
 
-// PutIntegrationConnection Connect an Integration of kind app or account, as a Connection under a label; only the owner
+// PutIntegrationConnection Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 //
-// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -41024,18 +41091,18 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /integrations/{integration}/connections/{label} (the `PatchIntegrationConnection` operationId).
 	PatchIntegrationConnectionWithResponse(ctx context.Context, integration IntegrationID, label string, body PatchIntegrationConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchIntegrationConnectionResponse, error)
 
-	// PutIntegrationConnectionWithBodyWithResponse Connect an Integration of kind app or account, as a Connection under a label; only the owner
+	// PutIntegrationConnectionWithBodyWithResponse Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 	//
-	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /integrations/{integration}/connections/{label} (the `PutIntegrationConnection` operationId).
 	PutIntegrationConnectionWithBodyWithResponse(ctx context.Context, integration IntegrationID, label string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutIntegrationConnectionResponse, error)
 
-	// PutIntegrationConnectionWithResponse Connect an Integration of kind app or account, as a Connection under a label; only the owner
+	// PutIntegrationConnectionWithResponse Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 	//
-	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+	// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -62701,9 +62768,9 @@ func (c *ClientWithResponses) PatchIntegrationConnectionWithResponse(ctx context
 	return ParsePatchIntegrationConnectionResponse(rsp)
 }
 
-// PutIntegrationConnectionWithBodyWithResponse Connect an Integration of kind app or account, as a Connection under a label; only the owner
+// PutIntegrationConnectionWithBodyWithResponse Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 //
-// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -62716,9 +62783,9 @@ func (c *ClientWithResponses) PutIntegrationConnectionWithBodyWithResponse(ctx c
 	return ParsePutIntegrationConnectionResponse(rsp)
 }
 
-// PutIntegrationConnectionWithResponse Connect an Integration of kind app or account, as a Connection under a label; only the owner
+// PutIntegrationConnectionWithResponse Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 //
-// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in.
+// For an app the body is the app's id and secret, each Connection being an app of its own: there is no sign-in, the control plane asks the service for a token with them, reads the app's name with it, keeps the secret in the vault and records the Connection. Without them a label that exists is checked again with its own app. For an account the body is the service's address, a user name and a password: the control plane signs in there once, which shows that they work, keeps the password in the vault and records the Connection with the version the service says it runs. A sign-in that is refused stores nothing. A label that exists is checked again and takes what was given. An Integration that signs an account in with OAuth is refused: it starts a sign-in. For a remote MCP server (the Integration mcp, issue #1772) the body is its https address, the headers it is sent with and its timeouts: the headers go to the vault, the server is spoken to once, and the Connection is kept with the status that gave, a server that refused or did not answer included.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -77238,7 +77305,7 @@ type ServerInterface interface {
 	// PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	// (PATCH /integrations/{integration}/connections/{label})
 	PatchIntegrationConnection(w http.ResponseWriter, r *http.Request, integration IntegrationID, label string)
-	// PutIntegrationConnection Connect an Integration of kind app or account, as a Connection under a label; only the owner
+	// PutIntegrationConnection Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 	// (PUT /integrations/{integration}/connections/{label})
 	PutIntegrationConnection(w http.ResponseWriter, r *http.Request, integration IntegrationID, label string)
 	// ListConnectionActions What agents may do with a Connection, action by action; only the owner
@@ -102984,7 +103051,7 @@ type StrictServerInterface interface {
 	// PatchIntegrationConnection Say whether the coordinator may use a Connection in chats, or set its proxy; only the owner
 	// (PATCH /integrations/{integration}/connections/{label})
 	PatchIntegrationConnection(ctx context.Context, request PatchIntegrationConnectionRequestObject) (PatchIntegrationConnectionResponseObject, error)
-	// PutIntegrationConnection Connect an Integration of kind app or account, as a Connection under a label; only the owner
+	// PutIntegrationConnection Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
 	// (PUT /integrations/{integration}/connections/{label})
 	PutIntegrationConnection(ctx context.Context, request PutIntegrationConnectionRequestObject) (PutIntegrationConnectionResponseObject, error)
 	// ListConnectionActions What agents may do with a Connection, action by action; only the owner

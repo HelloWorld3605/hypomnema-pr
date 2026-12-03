@@ -1,6 +1,0 @@
-{
- "about": "Issue #1585, step 1 of #1468's plan: the memory tool's text proposed for the split of the owner's context, a test input only. A run of the split layout gets it in place of the server's description (triage-tools.json), with the same commands. The server's text does not change until step 3 is approved.",
- "memory": {
-  "description": "Read your memory, the directory /memories, with view. In this run you may change only your notes of the owner's context, the notes directly under /memories/context/: /memories/context/owner.md, the core every run begins with, and the topic notes beside it, each on one subject, starting with a frontmatter of its title, description and other names (aliases). Create a topic note, or change a note with str_replace or insert; every other file stays as it is, and no note is deleted or renamed. Each note holds at most 8192 bytes: merge and prune entries rather than only adding. Never write a secret into them."
- }
-}

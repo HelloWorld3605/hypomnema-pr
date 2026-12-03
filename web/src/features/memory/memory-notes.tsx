@@ -62,6 +62,13 @@ export function MemoryNotes({ of }: { of: MemoryOf }) {
         Longer notes, read only when their subject comes up. The memory above gives each one a line;
         the list is given with it at the start of every chat or task.
       </p>
+      {"bot" in of && (
+        <p className="text-xs text-muted-foreground">
+          The notes in /memories/context/ are what it learned of you. Every Routine run starts with
+          owner.md and a list of the others by their title, description and aliases. A run you do
+          not watch only adds to them; a change it thinks they need is in its answer.
+        </p>
+      )}
       <ErrorAlert error={notes.error} />
       {notes.data && notes.data.data.length === 0 && (
         <p className="text-sm text-muted-foreground">No notes yet.</p>
@@ -84,6 +91,18 @@ export function MemoryNotes({ of }: { of: MemoryOf }) {
     </section>
   )
 }
+
+// contextTopic is the file name of a topic note of the owner's context that a path names: a note directly under
+// /memories/context/ but the core, owner.md (issue #1468).
+const contextTopic = (path: string) => {
+  const name = /^\/memories\/context\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,63})$/.exec(path)?.[1]
+  return name === "owner.md" ? undefined : name
+}
+
+// topicTemplate is the frontmatter a topic note starts with, which the list of topic notes reads: OpenMausBot's
+// (src/components/bot-settings/MemorySection.tsx, topicTemplate, Apache-2.0), with the note's name as its title.
+const topicTemplate = (name: string) =>
+  `---\ntitle: ${name.replace(/\.md$/, "")}\ndescription: \naliases: []\n---\n\n`
 
 // humanSize is a size as the memory tool's view writes it: 512B, 1.5K.
 const humanSize = (bytes: number) => (bytes < 1024 ? `${bytes}B` : `${(bytes / 1024).toFixed(1)}K`)
@@ -176,6 +195,8 @@ function NoteForm({
   const [draft, setDraft] = useState(text)
   const bytes = new TextEncoder().encode(draft).length
   const target = path ?? newPath.trim()
+  // A new topic note of a Bot's owner's context can start with its frontmatter, as OpenMausBot's "New topic" does.
+  const topic = path === undefined && "bot" in of ? contextTopic(target) : undefined
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: listMemoryNotesQueryKey({ query: of }) })
   const put = useMutation({
@@ -235,6 +256,21 @@ function NoteForm({
                 {bytes.toLocaleString("en-US")} of {maxBytes.toLocaleString("en-US")} bytes
               </span>
             </FieldDescription>
+            {topic !== undefined && !draft.startsWith("---") && (
+              <span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    put.reset()
+                    setDraft(topicTemplate(topic) + draft)
+                  }}
+                >
+                  Start with a title, description and aliases
+                </Button>
+              </span>
+            )}
           </Field>
           <ErrorAlert error={put.error} />
         </div>

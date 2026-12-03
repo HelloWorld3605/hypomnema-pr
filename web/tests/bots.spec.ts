@@ -649,6 +649,65 @@ test("a Bot's notes are listed, opened, written and removed", async ({ page }) =
   expect(calls[0]!.body).toEqual({ text: "DAU counts guests.\nTotal users: 3,600.\n" })
 })
 
+// Scenario: issue #1468 step 3: the owner's context is the Bot's notes in /memories/context/, the core owner.md and
+// a topic note for each subject. Under its notes the Bot's page says what they are: every Routine run starts with the
+// core and the list of the others by their frontmatter, and a run he does not watch only adds to them. A new topic
+// note there can start with its frontmatter, as OpenMausBot's "New topic" does (MemorySection.tsx topicTemplate); the
+// core and a note elsewhere do not offer it. UI_THEME picks the theme of the pictures UI_CHECK keeps.
+test("a Bot's notes of the owner's context say what they are, and a topic note starts with its frontmatter", async ({
+  page,
+}) => {
+  if (process.env.UI_THEME) {
+    await page.addInitScript(`localStorage.theme = ${JSON.stringify(process.env.UI_THEME)}`)
+  }
+  const calls = await fakeServer(page, [coordinator], {
+    notes: {
+      "/memories/context/owner.md":
+        "## People\n- Lan Anh: his lead at Acme. (lark chat oc_1, om_1)\n",
+      "/memories/context/lumen.md":
+        "---\ntitle: Lumen Foods\ndescription: the catering account\naliases: [Lumen]\n---\n\n## People\n",
+    },
+  })
+  await page.goto("/bots/coordinator")
+
+  const notes = page.getByRole("region", { name: "Notes" })
+  await expect(notes).toContainText("2 of 200 notes")
+  await notes.scrollIntoViewIfNeeded()
+  await shot(page, "bot-context-notes")
+
+  const dialog = page.locator('[data-slot="dialog-content"]')
+  await notes.getByRole("button", { name: "New note" }).click()
+  await dialog.getByRole("textbox", { name: "Path" }).fill("/memories/context/kite.md")
+  await shot(page, "bot-context-topic-new")
+
+  const start = dialog.getByRole("button", { name: "Start with a title, description and aliases" })
+  const text = dialog.getByRole("textbox", { name: "Text" })
+  await text.fill("## People\n")
+  await start.click()
+  await expect(text).toHaveValue("---\ntitle: kite\ndescription: \naliases: []\n---\n\n## People\n")
+  await expect(start).toBeHidden()
+  await shot(page, "bot-context-topic-frontmatter")
+
+  for (const path of [
+    "/memories/context/owner.md",
+    "/memories/kite.md",
+    "/memories/projects/kite.md",
+  ]) {
+    await dialog.getByRole("textbox", { name: "Path" }).fill(path)
+    await text.fill("")
+    await expect(start, path).toBeHidden()
+  }
+  await dialog.getByRole("textbox", { name: "Path" }).fill("/memories/context/kite.md")
+  await expect(start).toBeVisible()
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(notes).toContainText(
+    "The notes in /memories/context/ are what it learned of you. Every Routine run starts with owner.md and a list " +
+      "of the others by their title, description and aliases. A run you do not watch only adds to them; a change " +
+      "it thinks they need is in its answer.",
+  )
+  expect(calls).toEqual([])
+})
+
 // Scenario: the owner opens the first Bot, reads what it keeps, and rewrites its instructions. The save carries the
 // model with the instructions. Removing it is refused, and the question stays open with the server's reason.
 test("a Bot shows its memory, takes new instructions and refuses to be removed", async ({

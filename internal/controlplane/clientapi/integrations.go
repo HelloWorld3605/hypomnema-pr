@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
@@ -41,6 +42,8 @@ type Integrations interface {
 	ConnectAccount(ctx context.Context, id, label string, a integration.Account) (integration.Connection, error)
 	// ConnectRole connects an Integration of kind role: a role of an AWS account and the key that assumes it.
 	ConnectRole(ctx context.Context, id, label string, r integration.Role) (integration.Connection, error)
+	// ConnectMCP adds a remote MCP server (issue #1772): its address, its headers and its timeouts.
+	ConnectMCP(ctx context.Context, id, label string, m integration.MCPServer) (integration.Connection, error)
 	Disconnect(ctx context.Context, id, label string) (revoked bool, err error)
 	// SetChats says whether the coordinator may use a Connection in chats.
 	SetChats(ctx context.Context, id, label string, allowed bool) (integration.Connection, error)
@@ -87,6 +90,17 @@ func toIntegrationConnection(c integration.Connection) openapi.IntegrationConnec
 		}
 		if !st.Until.IsZero() {
 			out.Session.Until = &st.Until
+		}
+	}
+
+	if m := c.MCP; m != nil {
+		out.Mcp = &openapi.McpServerStatus{
+			State: openapi.McpServerStatusState(m.State), Reason: opt(m.Reason), Protocol: opt(m.Protocol),
+			Tools: append([]string{}, m.Tools...), Headers: append([]string{}, m.Headers...),
+			ConnectTimeoutSeconds: int(m.ConnectTimeout.Seconds()), CallTimeoutSeconds: int(m.CallTimeout.Seconds()),
+		}
+		if !m.CheckedAt.IsZero() {
+			out.Mcp.CheckedAt = &m.CheckedAt
 		}
 	}
 
@@ -266,9 +280,9 @@ func (s *Server) CompleteIntegrationSignIn(ctx context.Context, req openapi.Comp
 }
 
 // PutIntegrationConnection connects an Integration of kind app under a
-// label with the app's id and secret, or one of kind account when the body
-// gives its address, user name and password. Neither secret is logged or in
-// the answer.
+// label with the app's id and secret, one of kind account when the body
+// gives its address, user name and password, and a remote MCP server with its
+// address, headers and timeouts. No secret is logged or in the answer.
 func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIntegrationConnectionRequestObject,
 ) (openapi.PutIntegrationConnectionResponseObject, error) {
 	if s.integrations == nil {
@@ -286,6 +300,16 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 	}
 
 	switch {
+	case req.Integration == integration.MCPID:
+		server := integration.MCPServer{
+			URL: val(b.Address), ConnectTimeout: seconds(b.ConnectTimeoutSeconds),
+			CallTimeout: seconds(b.CallTimeoutSeconds), Chats: b.Chats,
+		}
+		if b.Headers != nil {
+			server.Headers = *b.Headers
+		}
+
+		conn, err = s.integrations.ConnectMCP(ctx, req.Integration, req.Label, server)
 	case val(b.RoleArn) != "" || val(b.Key) != "":
 		conn, err = s.integrations.ConnectRole(ctx, req.Integration, req.Label, integration.Role{
 			ARN: val(b.RoleArn), Key: val(b.Key), AccessKeyID: val(b.AccessKeyId),
@@ -307,6 +331,17 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 	}
 
 	return openapi.PutIntegrationConnection200JSONResponse(toIntegrationConnection(conn)), nil
+}
+
+// seconds is a number of seconds given as a duration; nil when none was given.
+func seconds(n *int) *time.Duration {
+	if n == nil {
+		return nil
+	}
+
+	d := time.Duration(*n) * time.Second
+
+	return &d
 }
 
 // PatchIntegrationConnection says whether the coordinator may use a

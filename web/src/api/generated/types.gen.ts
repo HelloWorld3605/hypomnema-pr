@@ -2007,9 +2007,9 @@ export type Integration = {
   id: string;
   name: string;
   /**
-   * How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans.
+   * How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
    */
-  kind: 'oauth' | 'app' | 'account' | 'role' | 'device';
+  kind: 'oauth' | 'app' | 'account' | 'role' | 'device' | 'mcp';
   /**
    * The id of the OAuth client it signs in with; absent until one is set, and for an app, whose Connections each have their own. Not secret.
    */
@@ -2208,6 +2208,7 @@ export type IntegrationConnection = {
    */
   dial_address?: string;
   session?: DeviceSession;
+  mcp?: McpServerStatus;
   /**
    * The actions the account cannot do at the service, as last read, in the order they are listed. A request for one is refused before it is sent. Empty when it can do all, or nothing was read.
    */
@@ -2301,6 +2302,41 @@ export type DeviceSession = {
 };
 
 /**
+ * A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
+ */
+export type McpServerStatus = {
+  state: 'connected' | 'needs_sign_in' | 'fetching_tools' | 'error';
+  /**
+   * Why it needs a sign-in or failed.
+   */
+  reason?: string;
+  /**
+   * The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older.
+   */
+  protocol?: string;
+  /**
+   * The names of the tools it listed, as it listed them, when connected.
+   */
+  tools: Array<string>;
+  /**
+   * When it was last read; absent while it is.
+   */
+  checked_at?: string;
+  /**
+   * The names of the headers it is sent with, such as Authorization. Their values are never answered.
+   */
+  headers: Array<string>;
+  /**
+   * How long a connect with its tool listing may take.
+   */
+  connect_timeout_seconds: number;
+  /**
+   * How long one tool call may take.
+   */
+  call_timeout_seconds: number;
+};
+
+/**
  * One action a Connection's account cannot do at the service, and why.
  */
 export type ConnectionCannot = {
@@ -2317,7 +2353,7 @@ export type ConnectionCannot = {
 };
 
 /**
- * An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), or a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced).
+ * An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced), or a remote MCP server (address, headers and its timeouts).
  */
 export type NewAccountConnection = {
   /**
@@ -2346,6 +2382,14 @@ export type NewAccountConnection = {
    */
   key?: string;
   access_key_id?: string;
+  /**
+   * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
+   */
+  connect_timeout_seconds?: number;
+  /**
+   * For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
+   */
+  call_timeout_seconds?: number;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -6697,7 +6741,7 @@ export type LarkChannelSettingsWritable = {
 };
 
 /**
- * An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), or a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced).
+ * An account of a service at an address of its own (address, username, password), an app of a service (app_id, app_secret), a role of an AWS account (role_arn, key, and access_key_id with secret_access_key when the key is new or replaced), or a remote MCP server (address, headers and its timeouts).
  */
 export type NewAccountConnectionWritable = {
   /**
@@ -6729,6 +6773,20 @@ export type NewAccountConnectionWritable = {
   key?: string;
   access_key_id?: string;
   secret_access_key?: string;
+  /**
+   * For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault. Absent keeps the ones the label has; an empty object clears them.
+   */
+  headers?: {
+    [key: string]: string;
+  };
+  /**
+   * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
+   */
+  connect_timeout_seconds?: number;
+  /**
+   * For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
+   */
+  call_timeout_seconds?: number;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
