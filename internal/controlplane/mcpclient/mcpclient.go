@@ -280,6 +280,9 @@ func (s *Session) ServerName() string {
 	return ""
 }
 
+// Wait blocks until the session ends.
+func (s *Session) Wait() { _ = s.cs.Wait() }
+
 // Close ends the session and its connections.
 func (s *Session) Close() error {
 	err := s.cs.Close()
@@ -386,7 +389,7 @@ func (s Server) HideJSON(v any) (json.RawMessage, error) {
 		return nil, err
 	}
 
-	return json.Marshal(r.walk(tree))
+	return json.Marshal(r.walk(tree, true))
 }
 
 // Call is one tools/call. Answers and State continue a call the server asked input for (MRTR): the answers to its
@@ -456,7 +459,8 @@ func (s *Session) Call(ctx context.Context, call Call) (Result, error) {
 	if res.NeedsInput() || len(res.InputRequests) > 0 || res.RequestState != "" {
 		input := inputOf(res)
 		for id, q := range input.Requests {
-			q.Message = r.hide(q.Message)
+			q.Message = r.text(q.Message)
+			q.URL = r.hide(q.URL)
 			input.Requests[id] = q
 		}
 
@@ -594,7 +598,7 @@ func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 // value of the headers sent (redact.go): the SDK repeats a server's own error message, which may echo them.
 func (a *authWatch) explain(doing string, err error) error {
 	if a.refused.Load() {
-		return fmt.Errorf("%s: %w", doing, ErrSignInRequired)
+		err = ErrSignInRequired
 	}
 
 	wrapped := fmt.Errorf("%s: %w", doing, err)

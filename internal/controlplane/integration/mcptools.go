@@ -59,8 +59,10 @@ type mcpLive struct {
 	// mu orders the connects and listings of the server: one at a time.
 	mu sync.Mutex
 	// key says which address, headers and timeouts the session was opened with: another opens another.
-	key      string
-	session  *mcpclient.Session
+	key     string
+	session *mcpclient.Session
+	// ended is closed when session ends.
+	ended    chan struct{}
 	listing  mcpclient.Listing
 	listedAt time.Time
 	listed   bool
@@ -142,7 +144,7 @@ func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpcli
 		l.key = key
 	}
 
-	if l.session != nil {
+	if l.session != nil && !isClosed(l.ended) {
 		return l.session, nil
 	}
 
@@ -151,14 +153,31 @@ func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpcli
 		return nil, err
 	}
 
-	l.session = session
+	ended := make(chan struct{})
+	l.session, l.ended = session, ended
+
+	// A session that ends hears no more notices: the tools kept until a notice are read again, in a new session.
+	go func() {
+		session.Wait()
+		close(ended)
+	}()
 
 	return session, nil
 }
 
+// isClosed says whether c is closed.
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
 // fresh says the tools listed may still be given: within the server's ttlMs, or until it says they changed.
 func (l *mcpLive) fresh(now time.Time) bool {
-	if !l.listed || l.changed.Load() {
+	if !l.listed || l.session == nil || isClosed(l.ended) || l.changed.Load() {
 		return false
 	}
 
@@ -241,11 +260,12 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 	seen := map[string]bool{}
 
 	for _, t := range listing.Tools {
-		if !toolIncluded(conn, t.Name) {
+		// The original name becomes a policy action and appears in approvals and logs.
+		if !toolIncluded(conn, t.Name) || srv.Hide(t.Name) != t.Name {
 			continue
 		}
 
-		name := agentToolName(label, srv.Hide(t.Name))
+		name := agentToolName(label, t.Name)
 		if seen[name] {
 			continue
 		}

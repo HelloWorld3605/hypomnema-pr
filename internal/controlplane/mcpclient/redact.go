@@ -1,6 +1,7 @@
 package mcpclient
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
@@ -51,7 +52,7 @@ func newRedactor(headers map[string]string) redactor {
 
 	add := func(s string) {
 		if s != "" {
-			needles = append(needles, s)
+			needles = append(needles, s, upperEscapes(s))
 		}
 	}
 
@@ -134,7 +135,7 @@ func (r redactor) hide(s string) string {
 		}
 	}
 
-	return cut(out.String())
+	return out.String()
 }
 
 // upperEscapes is s with the hex digits of each percent-escape in upper case; the same length as s.
@@ -183,12 +184,8 @@ type redactedError struct {
 func (e *redactedError) Error() string { return e.text }
 func (e *redactedError) Unwrap() error { return e.err }
 
-// structural are the fields of a tool's result that say what a part is, not what it says: they are kept as they
-// are, so that a short value hidden in them never makes the result unreadable.
-var structural = map[string]bool{"type": true, "mimeType": true, "resultType": true, "data": true, "blob": true}
-
-// result is a tool's result with every text in it hidden as hide does; the bytes of an image, an audio or a blob
-// are kept. A result that cannot be read back says so.
+// result hides echoes in a tool's payload while preserving the MCP envelope. If redaction changes the encoding
+// of a binary payload, the SDK rejects it and the result is replaced by an error.
 func (r redactor) result(res *mcp.CallToolResult) *mcp.CallToolResult {
 	if len(r.needles) == 0 {
 		return res
@@ -199,12 +196,30 @@ func (r redactor) result(res *mcp.CallToolResult) *mcp.CallToolResult {
 		return unreadable()
 	}
 
-	var tree any
-	if err := json.Unmarshal(raw, &tree); err != nil {
+	var tree struct {
+		Content           []map[string]any `json:"content"`
+		StructuredContent any              `json:"structuredContent,omitempty"`
+		Meta              any              `json:"_meta,omitempty"`
+		IsError           bool             `json:"isError,omitempty"`
+		ResultType        string           `json:"resultType,omitempty"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&tree); err != nil {
 		return unreadable()
 	}
 
-	if raw, err = json.Marshal(r.walk(tree)); err != nil {
+	for _, part := range tree.Content {
+		for k, v := range part {
+			if k != "type" {
+				part[k] = r.walk(v, false)
+			}
+		}
+	}
+	tree.StructuredContent = r.walk(tree.StructuredContent, false)
+	tree.Meta = r.walk(tree.Meta, false)
+
+	if raw, err = json.Marshal(tree); err != nil {
 		return unreadable()
 	}
 
@@ -216,20 +231,28 @@ func (r redactor) result(res *mcp.CallToolResult) *mcp.CallToolResult {
 	return &out
 }
 
-// walk hides the strings of a JSON value, but those of the structural fields.
-func (r redactor) walk(v any) any {
+// walk hides echoes in server-controlled JSON. Keys containing a credential are removed. A schema keeps its
+// type declarations so that redaction of a short header value does not change the declared JSON types.
+func (r redactor) walk(v any, schema bool) any {
 	switch t := v.(type) {
 	case string:
 		return r.hide(t)
 	case []any:
 		for i := range t {
-			t[i] = r.walk(t[i])
+			t[i] = r.walk(t[i], schema)
 		}
 	case map[string]any:
 		for k, inner := range t {
-			if !structural[k] {
-				t[k] = r.walk(inner)
+			if schema && k == "type" {
+				continue
 			}
+			if r.hide(k) != k {
+				delete(t, k)
+
+				continue
+			}
+
+			t[k] = r.walk(inner, schema)
 		}
 	}
 
