@@ -23,12 +23,15 @@ import (
 
 // Defines values for AccountOffCode.
 const (
+	AccountOffCodeAccountRefused       AccountOffCode = "account_refused"
 	AccountOffCodeWorkspaceDeactivated AccountOffCode = "workspace_deactivated"
 )
 
 // Valid indicates whether the value is a known member of the AccountOffCode enum.
 func (e AccountOffCode) Valid() bool {
 	switch e {
+	case AccountOffCodeAccountRefused:
+		return true
 	case AccountOffCodeWorkspaceDeactivated:
 		return true
 	default:
@@ -3449,14 +3452,17 @@ type Account struct {
 	// CoolingReason The provider's own words for why it rests, while it rests; rate_limited for an account a node's run cooled after a limit.
 	CoolingReason *string    `json:"cooling_reason,omitempty"`
 	CoolingUntil  *time.Time `json:"cooling_until,omitempty"`
-	Email         *string    `json:"email,omitempty"`
-	Id            string     `json:"id"`
-	Label         string     `json:"label"`
 
-	// OffAt When it was taken out of use, with off_code.
+	// CreatedAt When the account was added (issue
+	CreatedAt time.Time `json:"created_at"`
+	Email     *string   `json:"email,omitempty"`
+	Id        string    `json:"id"`
+	Label     string    `json:"label"`
+
+	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
 
-	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
 	OffCode *AccountOffCode `json:"off_code,omitempty"`
 
 	// OffReason The provider's code and short message for it, without secrets, with off_code.
@@ -3479,7 +3485,7 @@ type Account struct {
 	Workspace *string `json:"workspace,omitempty"`
 }
 
-// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
 type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.

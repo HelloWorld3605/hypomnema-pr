@@ -7,6 +7,8 @@ import type { Account } from "../src/api/generated/types.gen.js"
 
 const now = Date.now()
 const iso = (ms: number) => new Date(ms).toISOString()
+// added is when the fake accounts were added, a month ago (issue #1763).
+const added = iso(now - 30 * 86_400_000)
 
 const provider = (name: string, kind: string, models: string[], more: object = {}) => ({
   name,
@@ -225,6 +227,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       label: "work",
       status: "active",
       position: 1,
+      created_at: added,
       email: "owner@example.com",
       plan: "max",
       sign_in: "active",
@@ -235,6 +238,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       label: "spare",
       status: "active",
       position: 2,
+      created_at: added,
       email: "second@example.com",
       plan: "pro",
       sign_in: "active",
@@ -247,6 +251,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       label: "main",
       status: "active",
       position: 1,
+      created_at: added,
       email: "owner@example.com",
       plan: "pro",
       sign_in: "active",
@@ -257,17 +262,26 @@ async function fakeServer(page: Page, start?: Account[]) {
       label: "old",
       status: "active",
       position: 2,
+      created_at: added,
       email: "a-rather-long-address-of-an-old-account@example.com",
       plan: "plus",
       sign_in: "login_required",
     },
-    { id: "acc_node", runtime: "codex", label: "example-laptop", status: "active", position: 3 },
+    {
+      id: "acc_node",
+      runtime: "codex",
+      label: "example-laptop",
+      status: "active",
+      position: 3,
+      created_at: added,
+    },
     {
       id: "acc_kept",
       runtime: "claude",
       label: "kept",
       status: "active",
       position: 3,
+      created_at: added,
       email: "third@example.com",
       sign_in: "active",
     },
@@ -278,6 +292,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       label: "owner@example.com",
       status: "disabled",
       position: 1,
+      created_at: added,
       email: "owner@example.com",
       sign_in: "active",
     },
@@ -287,6 +302,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       label: "second@gmail.example",
       status: "active",
       position: 2,
+      created_at: added,
       email: "second@gmail.example",
       plan: "g1-ultra-tier",
       sign_in: "active",
@@ -353,6 +369,7 @@ async function fakeServer(page: Page, start?: Account[]) {
         label: pending?.label ?? "new",
         status: "active",
         position: 9,
+        created_at: added,
         email: "new@example.com",
         sign_in: "active",
       }
@@ -372,6 +389,7 @@ async function fakeServer(page: Page, start?: Account[]) {
         label: body.label,
         status: "active",
         position: 9,
+        created_at: added,
         sign_in: "active",
       }
       accounts = [...accounts, made]
@@ -395,6 +413,7 @@ async function fakeServer(page: Page, start?: Account[]) {
         label: body.label ?? "laptop@example.com",
         status: "active",
         position: 9,
+        created_at: added,
         email: "laptop@example.com",
         sign_in: "active",
       }
@@ -647,6 +666,7 @@ for (const theme of ["light", "dark"] as const) {
       label,
       status: "active",
       position: i + 1,
+      created_at: added,
       sign_in: "active",
       cooling_until: resets.toISOString(),
       cooling_code: code,
@@ -691,6 +711,7 @@ test("an account that only the owner can bring back says what to do", async ({ p
       label: "refused",
       status: "active",
       position: 1,
+      created_at: added,
       email: "owner@example.com",
       sign_in: "active",
       cooling_until: resets,
@@ -703,6 +724,7 @@ test("an account that only the owner can bring back says what to do", async ({ p
       label: "spent",
       status: "active",
       position: 2,
+      created_at: added,
       sign_in: "active",
       cooling_until: resets,
       cooling_code: "billing",
@@ -714,6 +736,7 @@ test("an account that only the owner can bring back says what to do", async ({ p
       label: "throttled",
       status: "active",
       position: 3,
+      created_at: added,
       sign_in: "active",
       cooling_until: resets,
       cooling_code: "rate_limit",
@@ -758,6 +781,7 @@ test("the owner uses an account again whose quota came back at the vendor", asyn
     label,
     status: "active",
     position,
+    created_at: added,
     email: `${label}@example.com`,
     plan: "pro",
     sign_in: "active",
@@ -1387,6 +1411,7 @@ test("a deactivated workspace's accounts are one group without Add credits or a 
     label,
     status: "disabled",
     position,
+    created_at: added,
     email: `${label}@example.com`,
     plan: "team",
     sign_in: "active",
@@ -1410,6 +1435,7 @@ test("a deactivated workspace's accounts are one group without Add credits or a 
       label: "solo",
       status: "active",
       position: 3,
+      created_at: added,
       sign_in: "active",
     },
     {
@@ -1418,6 +1444,7 @@ test("a deactivated workspace's accounts are one group without Add credits or a 
       label: "paid",
       status: "active",
       position: 1,
+      created_at: added,
       sign_in: "active",
       cooling_until: iso(now + 3600_000),
       cooling_code: "billing",
@@ -1453,6 +1480,8 @@ test("a deactivated workspace's accounts are one group without Add credits or a 
   expect(await fits(page)).toBe(true)
   await group.scrollIntoViewIfNeeded()
   await shot(page, "models-workspace-deactivated")
+  // Since when each is off and how long it lived, from when it was added (issue #1763).
+  await expect(first.getByTestId("account-off")).toContainText("Lived 29d 23h")
 
   await group.getByRole("button", { name: "Check again" }).click()
   await expect(group.getByTestId("workspace-check")).toHaveText(
@@ -1476,6 +1505,83 @@ test("a deactivated workspace's accounts are one group without Add credits or a 
   await (await card(page, "Codex")).getByLabel("Codex account team-a").getByRole("switch").click()
   await expect.poll(() => calls).toContain("POST /accounts/acc_team_a/enable")
 })
+
+// Scenario (issue #1763): two Claude accounts, added on different days; Anthropic refused one for good two days and
+// four hours after it was added. Each card says when it was added; the refused one says so in its badge, with
+// Anthropic's words, since when it is off and how long it lived, from when it was added to when it went off. The
+// pictures are taken before the checks, so the same scenario shows the page before the change.
+for (const theme of ["light", "dark"] as const) {
+  test(`a Claude account refused for good says when it was added and how long it lived in ${theme}`, async ({
+    page,
+  }) => {
+    const minute = (ms: number) => Math.floor(ms / 60_000) * 60_000
+    const addedDead = minute(now - 3 * 86_400_000)
+    const offAt = addedDead + 52 * 3600_000
+    const addedLive = minute(now - 5 * 86_400_000 - 3600_000)
+    const reason = "permission_error: This organization has been disabled."
+    const when = (ms: number) => {
+      const at = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(
+        ms,
+      )
+      return new Date(now).toDateString() === new Date(ms).toDateString()
+        ? at
+        : `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(ms)}, ${at}`
+    }
+
+    await fakeServer(page, [
+      {
+        id: "acc_live",
+        runtime: "claude",
+        label: "live@example.com",
+        status: "active",
+        position: 1,
+        sign_in: "active",
+        plan: "max",
+        created_at: iso(addedLive),
+      },
+      {
+        id: "acc_dead",
+        runtime: "claude",
+        label: "dead@example.com",
+        status: "disabled",
+        position: 2,
+        sign_in: "active",
+        plan: "max",
+        created_at: iso(addedDead),
+        off_code: "account_refused",
+        off_reason: reason,
+        off_at: iso(offAt),
+      },
+    ])
+    await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)
+    await page.goto("/settings/models")
+
+    const claude = await card(page, "Claude")
+    const dead = claude.getByLabel("Claude account dead@example.com")
+    const live = claude.getByLabel("Claude account live@example.com")
+    await expect(dead).toBeVisible()
+    await claude.scrollIntoViewIfNeeded()
+    await shot(page, `models-account-refused-${theme}`)
+
+    await expect(live).toContainText(`Added ${when(addedLive)}`)
+    await expect(live.getByTestId("account-off")).toHaveCount(0)
+
+    await expect(dead.getByTitle(reason)).toHaveText("Refused for good")
+    await expect(dead).toContainText(`Added ${when(addedDead)}`)
+    const off = dead.getByTestId("account-off")
+    await expect(off).toContainText(`Off since ${when(offAt)}`)
+    await expect(off).toContainText("Lived 2d 4h")
+    await expect(off).toContainText(reason)
+    // The off note is drawn at full opacity: a dimmed card left its small text below 4.5:1 (review of PR #1768).
+    const opacity = await page.evaluate(`(() => {
+      let element = document.querySelector('[data-testid="account-off"]'), opacity = 1
+      for (; element; element = element.parentElement) opacity *= Number(getComputedStyle(element).opacity)
+      return opacity
+    })()`)
+    expect(opacity).toBe(1)
+    expect(await fits(page)).toBe(true)
+  })
+}
 
 // Scenario (issue #1401): the page opens with one short row per provider. Closed, a row names its account or how
 // many, its number of models and one status; the rows whose credential needs the owner, Codex's refused sign-in and
@@ -1708,6 +1814,7 @@ for (const theme of ["light", "dark"] as const) {
       label: "pro",
       status: "active",
       position: 1,
+      created_at: added,
       sign_in: "active",
     }
     const calls = await fakeServer(page, [qoderAccount])
@@ -1764,8 +1871,22 @@ for (const theme of ["light", "dark"] as const) {
     page,
   }) => {
     const accounts: Account[] = [
-      { id: "acc_qoder", runtime: "qoder", label: "pro", status: "active", position: 1 },
-      { id: "acc_router", runtime: "openrouter", label: "main", status: "active", position: 1 },
+      {
+        id: "acc_qoder",
+        runtime: "qoder",
+        label: "pro",
+        status: "active",
+        position: 1,
+        created_at: added,
+      },
+      {
+        id: "acc_router",
+        runtime: "openrouter",
+        label: "main",
+        status: "active",
+        position: 1,
+        created_at: added,
+      },
     ]
     await fakeServer(page, accounts)
     await page.addInitScript((theme) => localStorage.setItem("theme", theme), theme)

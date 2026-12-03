@@ -2546,6 +2546,32 @@ flowchart LR
     commands stay for the owner.
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
+- Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
+  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first two
+  PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): no source exists yet, so nothing is read and
+  no row is written at runtime.
+  - **Core**: a source (`Name`, `Collect(ctx, since)`) is registered in a `Registry` with its timing (`Every`, a
+    whole number of the 10 s tick; `For`; `KeepFiringFor`). `serve` runs the scheduler: ticks aligned on 10 s; a
+    source registered and switched on in `alerting_sources` is read on the ticks of its turn, offset by a hash of its
+    name, and skips a turn while its last read runs; the stop waits for the reads. A read that fails changes nothing.
+    `Collect` returns every condition that holds; a fingerprint it leaves out no longer holds. A finding opens
+    `pending` (with `For`) or `firing`, fires after `For`, recovers for `KeepFiringFor` and resolves (Grafana's
+    states). The owner is told when a finding fires (no notified severity yet), when its severity rises above the
+    one he was last told (escalation), again after 4 h firing (Alertmanager's repeat interval), and once when a told
+    finding resolves: the winner of the guarded resolve tells it. A notice is recorded before it is sent, so a
+    restart tells nothing twice.
+  - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
+    (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
+    the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
+  - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
+    rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
+    state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
+    at most one open row per fingerprint, and a resolved row stays as history (Versus's `vs_detection_episodes`,
+    Grafana's alert state). `Observe` opens one or updates the open one in one transaction; `SetState` is a guarded
+    move, `Resolve` ends it. `alerting_costs` keeps a cost source's answers by (source, day, service) with a stale mark,
+    so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
+    the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap), the
+    last Bot wake-up (`TakeWake`) and the last read.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
@@ -4378,12 +4404,15 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   account whose list has the model and gives them, read once an hour (issue #587, as omp reads them), else from
   CLIProxyAPI's registry at `dbe641f2` (issues #399, #1491). Claude 5.5, Gemini 3.8 Flash and Gemini 4 effort names
   without their own registry row take their family's limits, including Gemini 4 Hydrogen's Sonar name.
+  An OpenCode Go model's window and largest output are the `limit.context` and `limit.output` Go's list gives it, and
+  an OpenCode Free model's those OpenCode's public list gave it at the latest hourly read (`OpenCodeFree.ServedLimits`,
+  issue #1764), both under the source `opencode_go`; a limit the list does not give, or gives as 0, stays unknown.
   Effort levels are only those the gateway gives the first target's provider as
   levels of their own: Codex none to xhigh (max is sent as xhigh), Claude none, low to max (minimal's budget is
   low's), Antigravity's Gemini low,
   medium and high and its other models none; an OpenAI-compatible provider gets any. A level set that the provider
   is not given is refused when applied. `GET /gateway/models` answers each model's `attributes`: each value with its
-  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `unknown`) and models.dev's
+  `source` (`set`, `models_dev`, `codex`, `antigravity`, `opencode_go`, `qoder`, `unknown`) and models.dev's
   value beside it, and the `price` its usage is counted at, in dollars per million tokens. `PUT /gateway/models/{model}/attributes` (the owner's; a slash in the name as
   `%2F`) sets them in the model's YAML, keeping the rest of it; one left out comes from models.dev again. The Models
   page lists the gateway's models with them, each with an edit form whose empty fields show models.dev's values.
@@ -4900,6 +4929,23 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     off, so failures at the same time make one) naming the accounts and the gateway keys that used them in the last
     7 days. The Models page shows the workspace's accounts as one group, "Workspace deactivated by OpenAI", with no
     "Add credits" or reset button, their old limits marked with when they were read.
+  - A Claude account Anthropic refused for good (issue #1763, `modelgateway/claude_refused.go`) is no rest either:
+    a 401 whose message starts "OAuth (access) token has been revoked" once the refresh did not bring it back (the
+    fresh token refused too, or `modelgateway.ErrCannotRenew`: the refresh token refused as a dead grant, a 400 or 401
+    `invalid_grant` that is no `account_on_hold` (`subscription.ErrRefreshTokenDead`, Claude Code's
+    `known_dead_refresh_token`), or a setup token, which has no refresh), or a 403 `permission_error`
+    whose code is `organization_disabled` or whose words say "organization has been disabled" (Claude Code's and
+    sub2api's own readings). `RefusedAccounts.TakeAccountOff` takes that one account out of use
+    (`orchestration.TakeAccountOff`: `off_code` `account_refused` with Anthropic's code and short words and
+    `off_at`; an account already off keeps its time and words), only while the refused token set's vault version is
+    still the account's current one, checked in the write itself, so a late 401 after a new sign-in records nothing;
+    its siblings do not change. A refresh that fails for another cause (`invalid_scope`, an account on hold, the
+    endpoint out of reach), another 401 or 403 (such as `oauth_not_allowed_for_organization`) and a 429 rest as
+    before.
+    The owner's enable clears it, and the owner gets one Inbox item (`TellAccount`, keyed by the account and its
+    `off_at`) naming how long it lived. `GET /accounts` gives each account's `created_at`; `accounts list` and the
+    Models page say when each was added and, for an account off, since when and how long it lived (`off_at −
+    created_at`).
   - Why an account rests is one closed set for every adapter (issue #1305, `modelgateway/cooling_code.go`):
     `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
     spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the
@@ -5217,10 +5263,17 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   - The chat request becomes Qoder's own payload (`agent_chat_generation`): system and developer messages hoisted
     into `system` (Claude Code's and Kimi Code's identity lines and a capitalized agent name rewritten as 9router-go
     does, so Qoder's queue does not park the request), content flattened but for images, which are uploaded to
-    Qoder's file API when inlined (a small one is kept inline when the upload fails, and the gateway logs
-    `modelgateway.qoder_image_upload_failed`), tools, tool calls and tool
+    Qoder's file API when inlined, as qodercli 1.1.86 uploads them (9Router PR #5476 at `19a7d87`, issue #1752): a
+    `PUT` to `center.qoder.sh/algo/api/v2/image/upload?request_id=<32 hex>`, multipart with the one field `file` and
+    a `----qodercli-<hex>` boundary, COSY-signed over the body's length written out with `Cosy-Bodylength` the real
+    length (a small one is kept inline when the upload fails, and the gateway logs
+    `modelgateway.qoder_image_upload_failed`; at debug level, `modelgateway.qoder_image_request` says what a chat
+    with an image sent: each upload and its URL's host, the user turn's blocks, the payload's `image_urls` and
+    `chat_context.imageUrls`, and `model_config.source`, no image bytes, URL path or token), tools, tool calls and tool
     results as the client wrote them, `max_tokens` within the model's largest output, the `model_config` without its
-    `source`, and a larger window from its `context_config` when the prompt (about four characters, or one CJK
+    `source` for a chat of text (it sends the chat to the lane that answers 10605 when busy) and with the list's
+    `source`, or `system`, for a chat with an image, which Qoder reads only then (decolua/9router#5567), and a larger
+    window from its `context_config` when the prompt (about four characters, or one CJK
     character, a token, 15 % headroom) outgrows the selected one. It is JSON-encoded, then encoded for Qoder's WAF
     (base64, thirds reordered, Qoder's alphabet; `Encode=1`), then COSY-signed: the user and the job token AES-128-CBC
     encrypted under a fresh key wrapped with Qoder's RSA key, an MD5 over the payload, the wrapped key, the time, the

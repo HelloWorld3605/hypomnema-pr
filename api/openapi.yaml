@@ -10386,7 +10386,7 @@ components:
         version: { type: string }
     Account:
       type: object
-      required: [id, runtime, label, status, position]
+      required: [id, runtime, label, status, position, created_at]
       properties:
         id: { type: string }
         runtime: { type: string }
@@ -10406,18 +10406,26 @@ components:
             cooled after a limit.
         off_code:
           type: string
-          enum: [workspace_deactivated]
+          enum: [workspace_deactivated, account_refused]
           description: >-
             Why the control plane took the account out of use (status disabled) for a cause only the owner ends
             (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and
-            every account of the workspace is off. Enabling it clears this; nothing else does.
+            every account of the workspace is off; account_refused, Anthropic refused this one Claude account for
+            good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling
+            it clears this; nothing else does.
         off_reason:
           type: string
           description: The provider's code and short message for it, without secrets, with off_code.
         off_at:
           type: string
           format: date-time
-          description: When it was taken out of use, with off_code.
+          description: >-
+            When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the
+            account served.
+        created_at:
+          type: string
+          format: date-time
+          description: When the account was added (issue #1763).
         workspace:
           type: string
           description: >-

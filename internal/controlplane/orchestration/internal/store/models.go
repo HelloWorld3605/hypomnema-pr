@@ -31,9 +31,9 @@ type Account struct {
 	VerifyRetryAt      sql.NullInt64
 	VerifyLoginVersion int64
 	FreedAt            sql.NullInt64
-	OffCode            sql.NullString
 	OffReason          sql.NullString
 	OffAt              sql.NullInt64
+	OffCode            sql.NullString
 }
 
 type AccountCooldown struct {
@@ -86,6 +86,47 @@ type AgentSession struct {
 	RevokedAt    sql.NullInt64
 	RevokeReason sql.NullString
 	LastUsedAt   sql.NullInt64
+}
+
+type AlertingCost struct {
+	Source  string
+	Day     string
+	Service string
+	Amount  float64
+	Unit    string
+	ReadAt  int64
+	Stale   int64
+}
+
+type AlertingFinding struct {
+	ID               string
+	Source           string
+	Subject          string
+	Rule             string
+	Title            string
+	Severity         string
+	Labels           string
+	Blocks           string
+	State            string
+	StartsAt         int64
+	LastSeenAt       int64
+	EndsAt           sql.NullInt64
+	StateChangedAt   int64
+	NotifiedAt       sql.NullInt64
+	NotifiedSeverity sql.NullString
+}
+
+type AlertingSource struct {
+	Name            string
+	Enabled         int64
+	Connection      string
+	BotID           sql.NullString
+	PaidRequests    int64
+	PaidDay         string
+	LastWokeAt      sql.NullInt64
+	LastCollectedAt sql.NullInt64
+	CreatedAt       int64
+	UpdatedAt       int64
 }
 
 type AntigravityPromptRewrite struct {

@@ -264,6 +264,11 @@ func (c *Claude) refreshTokens(ctx context.Context, refreshToken string) (claude
 		"refresh_token": refreshToken,
 	}, &answer, &status)
 	if err != nil {
+		var answered *answerError
+		if errors.As(err, &answered) && claudeGrantDead(answered.status, answered.body) {
+			return claudeTokens{}, fmt.Errorf("%w: %w: %w", vault.ErrLoginRejected, ErrRefreshTokenDead, err)
+		}
+
 		if status == http.StatusBadRequest || status == http.StatusUnauthorized || status == http.StatusForbidden {
 			return claudeTokens{}, fmt.Errorf("%w: %w", vault.ErrLoginRejected, err)
 		}
@@ -326,7 +331,7 @@ func (c *Claude) postJSON(
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return statusError(doing, resp.StatusCode, answer)
+		return &answerError{err: statusError(doing, resp.StatusCode, answer), status: resp.StatusCode, body: answer}
 	}
 
 	if err := json.Unmarshal(answer, out); err != nil {
@@ -356,4 +361,56 @@ func (c *Claude) getJSON(ctx context.Context, endpoint, token string, out any) e
 	}
 
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// answerError is a refusal of Anthropic's OAuth endpoints, with its status and body for a caller that reads them
+// (claudeGrantDead); its words are statusError's.
+type answerError struct {
+	err    error
+	status int
+	body   []byte
+}
+
+func (e *answerError) Error() string { return e.err.Error() }
+
+func (e *answerError) Unwrap() error { return e.err }
+
+// claudeAccountOnHold is the error_description Anthropic gives a refresh of an account on hold.
+const claudeAccountOnHold = "account_on_hold"
+
+// claudeGrantDead reports whether Anthropic refused a refresh because the refresh token itself is dead (issue #1763),
+// as Claude Code 2.1.322 reads it (its sY, at byte 286687903 of the bundled claude.exe): a 400 or 401 whose OAuth
+// error, a string or an object's type, is invalid_grant, and that is not an account on hold (its jqn: invalid_grant
+// or access_denied with error_description account_on_hold). That alone is its known_dead_refresh_token; an
+// invalid_scope (a0s) is retried with other scopes, an account on hold (hCo, on 400, 401 or 403) is told apart, and
+// any other refusal is refresh_failed (the outcomes at byte 286952983). Claude Code reads an account on hold only
+// behind a flag; here it is never a dead grant, which keeps the account in use.
+func claudeGrantDead(status int, body []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusUnauthorized {
+		return false
+	}
+
+	var answer struct {
+		Error       json.RawMessage `json:"error"`
+		Description string          `json:"error_description"`
+	}
+
+	if json.Unmarshal(body, &answer) != nil {
+		return false
+	}
+
+	var code string
+	if json.Unmarshal(answer.Error, &code) != nil {
+		var object struct {
+			Type string `json:"type"`
+		}
+
+		if json.Unmarshal(answer.Error, &object) != nil {
+			return false
+		}
+
+		code = object.Type
+	}
+
+	return code == "invalid_grant" && answer.Description != claudeAccountOnHold
 }

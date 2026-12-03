@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -144,12 +145,22 @@ func (g gatewayAccounts) TokenAfterRefusalFor(
 	return accountToken(g.subs.TokenAfterRefusalFor(ctx, subsToken(refused), model))
 }
 
+// cannotRenew says a credential can never be renewed in the gateway's words (issue #1763): its refresh token was
+// refused for good, or it is a Claude setup token, which has none.
+func cannotRenew(err error) error {
+	if errors.Is(err, subscription.ErrRefreshTokenDead) || errors.Is(err, subscription.ErrSetupToken) {
+		return fmt.Errorf("%w: %w", modelgateway.ErrCannotRenew, err)
+	}
+
+	return err
+}
+
 func (g gatewayAccounts) TokenAfterRefusal(
 	ctx context.Context, refused modelgateway.AccountToken,
 ) (modelgateway.AccountToken, error) {
 	token, err := g.subs.TokenAfterRefusal(ctx, subsToken(refused))
 	if errors.Is(err, subscription.ErrTokenUnavailable) || errors.Is(err, subscription.ErrSetupToken) {
-		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable, err)
+		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable, cannotRenew(err))
 	}
 	return accountToken(token, err)
 }
@@ -168,6 +179,13 @@ func (g gatewayAccounts) CoolDown(
 // was deactivated (issue #1414).
 func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
 	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
+}
+
+// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763).
+func (g gatewayAccounts) TakeAccountOff(ctx context.Context, runtime string, token modelgateway.AccountToken,
+	reason string,
+) (bool, error) {
+	return g.subs.TakeAccountOff(ctx, runtime, token.AccountID, token.Version, reason)
 }
 
 // NeedsVerification marks an account Google wants verified (issue #822).
@@ -242,16 +260,47 @@ type (
 	servedNames interface {
 		ServedDisplayName(ctx context.Context, runtime, model string) (name string, ok bool)
 	}
+	// servedFreeLimits is what OpenCode's public list gives each free model (subscription.OpenCodeFree, issue #1764).
+	servedFreeLimits interface {
+		ServedLimits(ctx context.Context, model string) (window, output int64, ok bool)
+	}
 )
+
+// subscriptionsServed is what the subscriptions say of the models their vendors serve, for the gateway and the
+// providers' lists (subscription.Service).
+type subscriptionsServed interface {
+	servedLimits
+	ServedList(ctx context.Context, runtime string) ([]string, time.Time, bool)
+}
+
+// gatewayVendorModels makes the subscription providers' models (VendorModels) and the window and largest output the
+// gateway serves each model with, sharing one reader of OpenCode's free models: the hourly update reads its list, and
+// the gateway answers a free model's limits from what it read (issues #1706, #1764). freeBase is OpenCode's origin,
+// empty for opencode.ai.
+func gatewayVendorModels(
+	subs subscriptionsServed, svc *orchestration.Service, logger *slog.Logger, freeBase string,
+) (*subscription.VendorModels, func(ctx context.Context, kind, upstream string) (int64, int64, bool)) {
+	free := subscription.NewOpenCodeFree(freeBase)
+
+	return subscription.NewVendorModels(subs, svc.Profiles(), logger).WithFreeModels(free.Models),
+		gatewayServedLimits(subs, free)
+}
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
 // Qoder PAT (issue #1752) is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
-// issue #814).
+// issue #814), and what OpenCode's public list gives a free model (issue #1764), which no account is needed for; a nil
+// free knows none.
 func gatewayServedLimits(
-	subs servedLimits,
+	subs servedLimits, free servedFreeLimits,
 ) func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 	return func(ctx context.Context, kind, upstream string) (int64, int64, bool) {
 		switch kind {
+		case profilestore.ProviderOpenCodeFree:
+			if free == nil {
+				return 0, 0, false
+			}
+
+			return free.ServedLimits(ctx, upstream)
 		case profilestore.ProviderAntigravitySubscription, profilestore.ProviderOpenCodeGo,
 			profilestore.ProviderQoder:
 			runtime, _ := subscription.ProviderRuntime(kind)

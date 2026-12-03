@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 )
 
 // signedIn stands in for the service that signs accounts in: it adds the
@@ -902,6 +903,78 @@ func TestTheOwnerImportsAClaudeSessionFromItsCredentialsFile(t *testing.T) {
 	assert.Equal(t, "laptop", done.JSON201.Label)
 	assert.Equal(t, "claude", done.JSON201.Runtime)
 	assert.NotContains(t, string(done.Body), "sk-ant-", "the credentials are never answered")
+}
+
+// Scenario (issue #1763): the owner added two Claude accounts; Anthropic refused one for good two days later. The
+// list says when each was added, and for the refused one why and when it went off, from which its card counts how
+// long it lived; the other says nothing of being off. Enabling it clears why and when, not when it was added.
+func TestAClaudeAccountSaysWhenItWasAddedAndWhenItWasRefused(t *testing.T) {
+	t.Parallel()
+
+	clock := &movedClock{}
+	w := newWorldAt(t, clock)
+	ctx := t.Context()
+
+	login := func(email string) orchestration.Account {
+		t.Helper()
+
+		a, err := w.svc.SaveAccountLogin(ctx, orchestration.AccountLogin{
+			Runtime: "claude", ExternalID: "org-" + email, Email: email,
+		}, func(id string) string { return "vault:" + id })
+		require.NoError(t, err)
+
+		return a
+	}
+
+	before := clock.Now().Truncate(time.Millisecond)
+	refused, serving := login("a@example.com"), login("b@example.com")
+
+	clock.by.Store(int64(52 * time.Hour))
+
+	secret, err := w.secrets.Create(ctx, vault.NewSecret{
+		Name: "claude-refused", Kind: vault.KindOAuthTokenSet,
+		Payload: vault.Payload{vault.KeyAccessToken: "fake", vault.KeyRefreshToken: "fake"},
+	})
+	require.NoError(t, err)
+
+	_, err = w.svc.TakeAccountOff(ctx, "claude", refused.ID,
+		orchestration.RefusedToken{Secret: "claude-refused", Version: secret.Version},
+		"permission_error: This organization has been disabled.")
+	require.NoError(t, err)
+
+	w.srv.WithAccounts(&signedIn{svc: w.svc, removed: map[string]bool{}})
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	listed, err := owner.ListAccountsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
+
+	byID := map[string]openapi.Account{}
+	for _, a := range listed.JSON200.Data {
+		byID[a.Id] = a
+	}
+
+	for _, a := range byID {
+		assert.False(t, a.CreatedAt.Before(before), "when it was added")
+		assert.Less(t, a.CreatedAt.Sub(before), time.Hour, "not when it went off")
+	}
+
+	off := byID[refused.ID]
+	assert.Equal(t, openapi.AccountStatusDisabled, off.Status)
+	assert.Equal(t, openapi.AccountOffCodeAccountRefused, val(off.OffCode))
+	assert.Equal(t, "permission_error: This organization has been disabled.", val(off.OffReason))
+	require.NotNil(t, off.OffAt)
+	assert.InDelta(t, 52*time.Hour, off.OffAt.Sub(off.CreatedAt), float64(time.Minute), "how long it lived")
+
+	assert.Nil(t, byID[serving.ID].OffCode)
+	assert.Nil(t, byID[serving.ID].OffAt)
+
+	on, err := owner.EnableAccountWithResponse(ctx, refused.ID)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, on.StatusCode(), string(on.Body))
+	assert.Nil(t, on.JSON200.OffCode)
+	assert.Nil(t, on.JSON200.OffAt)
+	assert.Equal(t, off.CreatedAt, on.JSON200.CreatedAt)
 }
 
 // Scenario (issue #1414): ChatGPT deactivated a workspace and its two accounts are off. The list says why, with when,

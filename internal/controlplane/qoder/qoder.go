@@ -7,8 +7,9 @@
 // It is ported from 9router-go (https://github.com/luqman-v1/9router-go at 1ff84c8b, MIT),
 // internal/proxy/executor/qoder*.go, with the job token's cache of 9Router (https://github.com/decolua/9router at
 // 5ae63d2, MIT; open-sse/services/qoderModels.js) and OmniRoute (https://github.com/diegosouzapw/OmniRoute at
-// fbeedfab0f, MIT; open-sse/services/qoderCli.ts), and OmniRoute's mapping of the 10605 envelope
-// (open-sse/executors/qoder.ts unwrapQoderEnvelope, #3510). See third_party/9router-go/NOTICE,
+// fbeedfab0f, MIT; open-sse/services/qoderCli.ts), OmniRoute's mapping of the 10605 envelope
+// (open-sse/executors/qoder.ts unwrapQoderEnvelope, #3510), and the image upload's shape and the image chat's
+// model_config source of 9Router's pull request #5476 (at 19a7d87, open; decolua/9router#5567). See third_party/9router-go/NOTICE,
 // third_party/9router/NOTICE and third_party/omniroute/NOTICE for the files and their notices.
 //
 // Only Qoder's international deployment (qoder.sh) is reached; the CN region, the OAuth device login and the daily
@@ -31,6 +32,9 @@ type Endpoints struct {
 	Jobs string
 	// Devices serves the model service to any other token, a device token (dt-…).
 	Devices string
+	// Center takes the image upload, as qodercli sends it; the model service's hosts answer it 403 "Signature
+	// invalid" (9Router PR #5476, constants.js QODER_REGION_BASES center; decolua/9router#5567).
+	Center string
 }
 
 // International is Qoder's international deployment, the only one reached (issue #1736).
@@ -38,10 +42,11 @@ var International = Endpoints{
 	OpenAPI: "https://openapi.qoder.sh",
 	Jobs:    "https://api2.qoder.sh",
 	Devices: "https://api3.qoder.sh",
+	Center:  "https://center.qoder.sh",
 }
 
 // The paths, under their origins (qoder_endpoints.go; 9router-go internal/handlers/dashboard/usage_providers.go:1239
-// for the quota).
+// for the quota; 9Router PR #5476 constants.js for the image upload).
 const (
 	exchangePath  = "/api/v1/jobToken/exchange"
 	userInfoPath  = "/api/v1/userinfo"
@@ -49,7 +54,8 @@ const (
 	modelListPath = "/algo/api/v2/model/list"
 	// ChatSigPath is the COSY-signed inference path, under /algo (QoderChatSigPath).
 	ChatSigPath = "/api/v2/service/pro/sse/agent_chat_generation"
-	// imageUploadSigPath is the COSY-signed image upload path, under /algo (QoderImageUploadSigPath).
+	// imageUploadSigPath is the COSY-signed image upload path, under /algo on the center host
+	// (QODER_IMAGE_UPLOAD_SIG_PATH).
 	imageUploadSigPath = "/api/v2/image/upload"
 	// chatQuery is the query the chat endpoint is called with: Encode=1 tells it the body is encoded
 	// (qoder.go qoderChatURL).
@@ -94,8 +100,11 @@ func New(client *http.Client, endpoints Endpoints, now func() time.Time) *Client
 
 	return &Client{
 		http: client, now: now,
-		endpoints: Endpoints{OpenAPI: trim(endpoints.OpenAPI), Jobs: trim(endpoints.Jobs), Devices: trim(endpoints.Devices)},
-		jobs:      newJobTokens(), catalogs: newCatalogs(),
+		endpoints: Endpoints{
+			OpenAPI: trim(endpoints.OpenAPI), Jobs: trim(endpoints.Jobs), Devices: trim(endpoints.Devices),
+			Center: trim(endpoints.Center),
+		},
+		jobs: newJobTokens(), catalogs: newCatalogs(),
 	}
 }
 
