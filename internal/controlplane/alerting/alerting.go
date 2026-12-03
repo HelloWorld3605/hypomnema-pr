@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -32,7 +33,7 @@ type Store interface {
 	GetFinding(ctx context.Context, id string) (alertingstore.Finding, error)
 	ListOpen(ctx context.Context, source string) ([]alertingstore.Finding, error)
 	ListSources(ctx context.Context) ([]alertingstore.Source, error)
-	RecordCollected(ctx context.Context, name string, at time.Time) error
+	RecordCollected(ctx context.Context, name, connection string, at time.Time) error
 }
 
 // Config is what the alerting layer is built from.
@@ -181,16 +182,18 @@ func (a *Alerting) release(name string) {
 	delete(a.running, name)
 }
 
-// collect reads one source and moves its findings. A read that failed changes nothing, not even its since.
+// collect reads one source and moves its findings. A read that failed changes nothing, not even its since. What the
+// read covered is recorded only for the Connection it read: after the owner switched the source to another one
+// meanwhile, the store records nothing (the store's RecordCollected).
 func (a *Alerting) collect(ctx context.Context, r registered, settings alertingstore.Source, at time.Time) {
 	name := r.source.Name()
 
-	var since time.Time
+	read := Read{Connection: settings.Connection}
 	if settings.LastCollectedAt != nil {
-		since = *settings.LastCollectedAt
+		read.Since = *settings.LastCollectedAt
 	}
 
-	found, err := r.source.Collect(ctx, since)
+	got, err := r.source.Collect(ctx, read)
 	if err != nil {
 		a.logger.WarnContext(ctx, "an alerting source was not read", slog.String("event", "alerting.collect_failed"),
 			slog.String("source", name), slog.Any("error", err))
@@ -198,9 +201,9 @@ func (a *Alerting) collect(ctx context.Context, r registered, settings alertings
 		return
 	}
 
-	a.evaluate(ctx, r, found)
+	a.evaluate(ctx, r, got)
 
-	if err := a.store.RecordCollected(ctx, name, at); err != nil {
+	if err := a.store.RecordCollected(ctx, name, settings.Connection, at); err != nil {
 		a.logger.WarnContext(ctx, "an alerting source's read was not recorded",
 			slog.String("event", "alerting.collected_failed"), slog.String("source", name), slog.Any("error", err))
 	}
@@ -214,13 +217,15 @@ func (a *Alerting) collect(ctx context.Context, r registered, settings alertings
 //   - Not seen, a pending finding resolves untold; a firing one recovers when the rule has a KeepFiringFor, else
 //     resolves; a recovering one resolves once it has recovered for KeepFiringFor (resultNormal, state.go:348-406).
 //
-// What is told is decided by tell and resolve.
-func (a *Alerting) evaluate(ctx context.Context, r registered, found []Finding) {
+// Only the open findings within the read's Scope are judged, and each finding the read returns is given the Scope's
+// labels. What is told is decided by tell and resolve.
+func (a *Alerting) evaluate(ctx context.Context, r registered, got Collected) {
 	name := r.source.Name()
 	seen := map[Fingerprint]bool{}
 
-	for _, f := range found {
+	for _, f := range got.Findings {
 		f.Source = name
+		f.Labels = withScope(f.Labels, got.Scope)
 		if f.Status == StatusResolved || seen[f.Fingerprint] {
 			continue
 		}
@@ -239,10 +244,23 @@ func (a *Alerting) evaluate(ctx context.Context, r registered, found []Finding) 
 	}
 
 	for _, f := range open {
-		if !seen[f.Fingerprint] {
+		if !seen[f.Fingerprint] && matches(got.Scope, f.Labels) {
 			a.unseen(ctx, r.timing, f)
 		}
 	}
+}
+
+// withScope is labels with the scope's labels, a new map.
+func withScope(labels, scope map[string]string) map[string]string {
+	if len(scope) == 0 {
+		return labels
+	}
+
+	out := make(map[string]string, len(labels)+len(scope))
+	maps.Copy(out, labels)
+	maps.Copy(out, scope)
+
+	return out
 }
 
 func (a *Alerting) seen(ctx context.Context, timing Timing, f Finding) {

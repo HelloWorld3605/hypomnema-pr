@@ -161,6 +161,47 @@ func TestAFailedReadChangesNothing(t *testing.T) {
 	})
 }
 
+// Scenario: a source reads one account at a time, and says so in each read's Scope. Account A's finding fires; the
+// source then reads account B and finds nothing there. A's finding is left firing and is never told as resolved,
+// while B's reads judge B's findings only; B's finding resolves when B's read stops finding it.
+func TestAReadJudgesOnlyTheFindingsOfItsScope(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		cost := &fakeSource{name: "aws-cost"}
+		inA := ec2(alerting.SeverityWarning)
+		inA.Subject = "A/Amazon EC2"
+		cost.covers(map[string]string{"account": "A"})
+		cost.set(inA)
+		w.switchOn(cost.name)
+
+		stop := w.runToOwner(registration{cost, every10s(alerting.Timing{})})
+		defer stop()
+
+		w.at(15 * time.Second)
+		open := w.open(cost.name)
+		require.Len(t, open, 1)
+		assert.Equal(t, "A", open[0].Labels["account"], "a finding is given its read's scope")
+
+		inB := ec2(alerting.SeverityWarning)
+		inB.Subject = "B/Amazon EC2"
+		cost.covers(map[string]string{"account": "B"})
+		cost.set(inB)
+		w.at(25 * time.Second)
+		require.Len(t, w.open(cost.name), 2, "B's read leaves A's finding open")
+
+		cost.set()
+		w.at(35 * time.Second)
+		open = w.open(cost.name)
+		require.Len(t, open, 1)
+		assert.Equal(t, "A/Amazon EC2", open[0].Subject, "B's empty read resolves B's finding only")
+		assert.Equal(t, []string{
+			"Warning: Amazon EC2 costs more", "Warning: Amazon EC2 costs more", "Resolved (was Warning): Amazon EC2 costs more",
+		}, w.owner.titles())
+	})
+}
+
 // Scenario: the owner's card is set for the findings labeled team=infra, and a second card for team=data. An infra
 // finding fires: the infra card sends one card, through the main Bot's Channels in no chat, with its text written by
 // the template from the finding; the data card sends none.

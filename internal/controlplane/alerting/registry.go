@@ -16,11 +16,32 @@ type Source interface {
 	// Name names the source; it is the Source of its findings' fingerprints and its row in the store, so it stays
 	// the same across restarts.
 	Name() string
-	// Collect returns every condition that holds now. A fingerprint of the source that it leaves out, or returns
-	// resolved, no longer holds, as a series missing from a Grafana evaluation. since is the start of its last read
-	// that succeeded, zero before the first, for a source that reads only what is new. An error leaves every finding
-	// of the source as it is: missing data is never "nothing is wrong" (decision 8 of #1757).
-	Collect(ctx context.Context, since time.Time) ([]Finding, error)
+	// Collect returns every condition that holds now in what the read covered. A fingerprint of the source within
+	// the read's Scope that it leaves out, or returns resolved, no longer holds, as a series missing from a Grafana
+	// evaluation. An error leaves every finding of the source as it is: missing data is never "nothing is wrong"
+	// (decision 8 of #1757).
+	Collect(ctx context.Context, r Read) (Collected, error)
+}
+
+// Read is what the scheduler gives one read: the source's settings as it read them on the tick, so the read, and
+// what is recorded of it, are about the Connection that was set then, even if the owner switches it meanwhile.
+type Read struct {
+	// Since is the start of the source's last read that succeeded through Connection, zero before the first, for a
+	// source that reads only what is new (Versus's Pull since).
+	Since time.Time
+	// Connection is the Connection the source reads, such as "aws:main-read"; empty when the owner named none.
+	Connection string
+}
+
+// Collected is what one read found.
+type Collected struct {
+	Findings []Finding
+	// Scope is the labels of the part of what the source watches that the read covered, such as the AWS account of
+	// its Connection. Only the source's open findings that carry every one of them are judged by the read, and each
+	// finding it returns is given them; a finding of another part, such as the account of a Connection set before,
+	// is left as it is. Grafana resolves a missing series only among the states of the rule it evaluated
+	// (pkg/services/ngalert/state/manager.go:580-584). Empty covers every finding of the source.
+	Scope map[string]string
 }
 
 // Timing is when a source is read and how its findings move, Grafana's rule interval, For and KeepFiringFor

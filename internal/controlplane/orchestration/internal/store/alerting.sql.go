@@ -128,6 +128,18 @@ func (q *Queries) InsertAlertingFinding(ctx context.Context, arg InsertAlertingF
 	return err
 }
 
+const latestAlertingCostDay = `-- name: LatestAlertingCostDay :one
+SELECT CAST(COALESCE(MAX(day), '') AS TEXT) AS day FROM alerting_costs WHERE source = ?1
+`
+
+// The last day stored for a source; an empty day for none.
+func (q *Queries) LatestAlertingCostDay(ctx context.Context, source string) (string, error) {
+	row := q.db.QueryRowContext(ctx, latestAlertingCostDay, source)
+	var day string
+	err := row.Scan(&day)
+	return day, err
+}
+
 const listAlertingCosts = `-- name: ListAlertingCosts :many
 SELECT source, day, service, amount, unit, read_at, stale FROM alerting_costs
 WHERE source = ?1 AND day >= ?2 AND day <= ?3
@@ -328,16 +340,18 @@ func (q *Queries) MarkAlertingCostsStale(ctx context.Context, arg MarkAlertingCo
 }
 
 const recordAlertingCollected = `-- name: RecordAlertingCollected :execrows
-UPDATE alerting_sources SET last_collected_at = CAST(?1 AS INTEGER) WHERE name = ?2
+UPDATE alerting_sources SET last_collected_at = CAST(?1 AS INTEGER) WHERE name = ?2 AND connection = ?3
 `
 
 type RecordAlertingCollectedParams struct {
-	At   int64
-	Name string
+	At         int64
+	Name       string
+	Connection string
 }
 
+// Only while the source still reads the Connection the read was of.
 func (q *Queries) RecordAlertingCollected(ctx context.Context, arg RecordAlertingCollectedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordAlertingCollected, arg.At, arg.Name)
+	result, err := q.db.ExecContext(ctx, recordAlertingCollected, arg.At, arg.Name, arg.Connection)
 	if err != nil {
 		return 0, err
 	}

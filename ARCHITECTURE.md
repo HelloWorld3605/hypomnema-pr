@@ -2543,17 +2543,20 @@ flowchart LR
   PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source, AWS cost, registered by `serve`;
   the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
   `alerting_sources` switches it on.
-  - **Core**: a source (`Name`, `Collect(ctx, since)`) is registered in a `Registry` with its timing (`Every`, a
+  - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
     whole number of the 10 s tick; `For`; `KeepFiringFor`; `Repeat`, the repeat interval, 4 h by default, `NoRepeat`
-    for once per episode). `serve` runs the scheduler: ticks aligned on 10 s; a
-    source registered and switched on in `alerting_sources` is read on the ticks of its turn, offset by a hash of its
-    name, and skips a turn while its last read runs; the stop waits for the reads. A read that fails changes nothing.
-    `Collect` returns every condition that holds; a fingerprint it leaves out no longer holds. A finding opens
-    `pending` (with `For`) or `firing`, fires after `For`, recovers for `KeepFiringFor` and resolves (Grafana's
-    states). The owner is told when a finding fires (no notified severity yet), when its severity rises above the
-    one he was last told (escalation), again after its source's `Repeat` firing (Alertmanager's repeat interval),
-    and once when a told finding resolves: the winner of the guarded resolve tells it. A notice is recorded before it is sent, so a
-    restart tells nothing twice.
+    for once per episode). `serve` runs the scheduler: ticks aligned on 10 s; a source registered and switched on in
+    `alerting_sources` is read on the ticks of its turn, offset by a hash of its name, and skips a turn while its
+    last read runs; the stop waits for the reads. A read is given the source's settings as the tick read them (its
+    `Since` and `Connection`), and the end of a read is recorded only while the source still reads that Connection.
+    A read that fails changes nothing. `Collect` returns every condition that holds in what it covered, and the
+    `Scope` of that (labels, such as the AWS account): each finding returned is given them, and only the open
+    findings carrying them are judged, so a fingerprint within the scope that it leaves out no longer holds, and a
+    finding of another scope is left as it is. A finding opens `pending` (with `For`) or `firing`, fires after
+    `For`, recovers for `KeepFiringFor` and resolves (Grafana's states). The owner is told when a finding fires (no
+    notified severity yet), when its severity rises above the one he was last told (escalation), again after its
+    source's `Repeat` firing (Alertmanager's repeat interval), and once when a told finding resolves: the winner of
+    the guarded resolve tells it. A notice is recorded before it is sent, so a restart tells nothing twice.
   - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
     (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
     the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
@@ -2566,7 +2569,8 @@ flowchart LR
     so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
     the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap and
     counts on the UTC day of its own write, refusing a day earlier than the one counted), the last Bot wake-up
-    (`TakeWake`) and the last read (forgotten when the source is set to another Connection).
+    (`TakeWake`) and the last read (forgotten when the source is set to another Connection, and recorded only for
+    the Connection the read was of).
   - **AWS cost** (`alerting/awscost`, source `aws-cost`, read once a day, each finding told once): its Connection
     (`aws:<label>`) gives the account (the role's) and the session (`integration.RoleProvider`). The last complete
     day is two days back in UTC. The first read asks Cost Explorer's `GetCostAndUsage` (us-east-1, no SDK retries)
@@ -2575,13 +2579,14 @@ flowchart LR
     is never asked again. Each page is a paid request taken from a cap of 20 a day; only a whole answer is stored,
     in `alerting_costs` under `aws-cost:<account>`, so another Connection's account never reads as this one's.
     Usage (`Usage`, `DiscountedUsage`, `SavingsPlanCoveredUsage`) is summed under the service; every other record
-    type (fees, recurring fees, tax, discounts) is a row of its own, `<type>: <service>`, that no rule reads. Over
-    the last stored day, rule `daily-rise` fires a service above its 14-day average on each of the last 3 days by at
-    least $100 a month (critical from $200); `new-service` fires a service of $1 or more with no row in the 14 days
-    before. A rule whose days are not all stored finds nothing (an account still learning). A read that fails or
-    hits the cap stores nothing, marks the stored 30 days stale, keeps the rules over the last data, and is a
-    finding of its own (`read-failed`, subject the account) until a read succeeds. Without a Connection nothing is
-    asked.
+    type (fees, recurring fees, tax, discounts) is a row of its own, `<type>: <service>`, that no rule reads. The
+    rules run over the 30 days that end on the last day stored, whatever its age: `daily-rise` fires a service above
+    its 14-day average on each of its last 3 days by at least $100 a month (critical from $200); `new-service` fires
+    a service of $1 or more on its last day with no row in the 14 days before. A rule whose days are not all stored
+    finds nothing (an account still learning). A read that fails or hits the cap stores nothing, marks those 30 days
+    stale, finds what the last good read found, however long ago, and is a finding of its own (`read-failed`,
+    subject the account) until a read of the account succeeds. A read's scope is its account, so a read of another
+    Connection's account never resolves this account's findings. Without a Connection nothing is asked.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups

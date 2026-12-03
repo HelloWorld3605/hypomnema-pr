@@ -54,6 +54,10 @@ SELECT * FROM alerting_costs
 WHERE source = @source AND day >= @first_day AND day <= @last_day
 ORDER BY day, service;
 
+-- name: LatestAlertingCostDay :one
+-- The last day stored for a source; an empty day for none.
+SELECT CAST(COALESCE(MAX(day), '') AS TEXT) AS day FROM alerting_costs WHERE source = @source;
+
 -- name: MarkAlertingCostsStale :execrows
 UPDATE alerting_costs SET stale = 1
 WHERE source = @source AND day >= @first_day AND day <= @last_day AND stale = 0;
@@ -88,4 +92,5 @@ UPDATE alerting_sources SET last_woke_at = CAST(@now AS INTEGER)
 WHERE name = @name AND (last_woke_at IS NULL OR last_woke_at <= CAST(@not_after AS INTEGER));
 
 -- name: RecordAlertingCollected :execrows
-UPDATE alerting_sources SET last_collected_at = CAST(@at AS INTEGER) WHERE name = @name;
+-- Only while the source still reads the Connection the read was of.
+UPDATE alerting_sources SET last_collected_at = CAST(@at AS INTEGER) WHERE name = @name AND connection = @connection;

@@ -377,8 +377,8 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 	assert.True(t, woke, "after the interval")
 
 	collected := f.clock.Now().Add(-time.Minute)
-	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", collected))
-	require.ErrorIs(t, f.store.RecordCollected(ctx, "nope", collected), storeerr.ErrNotFound)
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", set.Connection, collected))
+	require.ErrorIs(t, f.store.RecordCollected(ctx, "nope", set.Connection, collected), storeerr.ErrNotFound)
 
 	set.Enabled = false
 	set.Bot = ""
@@ -509,7 +509,8 @@ func TestThePaidRequestDayNeverGoesBack(t *testing.T) {
 }
 
 // Scenario: the end of a source's last read belongs to the Connection it read: switching the source to another
-// Connection forgets it, while setting the same Connection again keeps it (review of #1765).
+// Connection forgets it, while setting the same Connection again keeps it (review of #1765), and a read of the
+// Connection set before that ends after the switch records nothing (review of #1778).
 func TestAnotherConnectionForgetsTheLastRead(t *testing.T) {
 	t.Parallel()
 
@@ -518,7 +519,7 @@ func TestAnotherConnectionForgetsTheLastRead(t *testing.T) {
 
 	set := alertingstore.SourceSettings{Name: "aws-cost", Enabled: true, Connection: "aws:main-read"}
 	require.NoError(t, f.store.SetSource(ctx, set))
-	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", f.clock.Now()))
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", set.Connection, f.clock.Now()))
 
 	set.Enabled = false
 	require.NoError(t, f.store.SetSource(ctx, set))
@@ -533,4 +534,11 @@ func TestAnotherConnectionForgetsTheLastRead(t *testing.T) {
 	got, err = f.store.GetSource(ctx, "aws-cost")
 	require.NoError(t, err)
 	assert.Nil(t, got.LastCollectedAt, "another Connection starts with no read")
+
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", "aws:main-read", f.clock.Now()),
+		"a read of the Connection set before ends after the switch")
+
+	got, err = f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Nil(t, got.LastCollectedAt, "it records nothing for the new Connection")
 }

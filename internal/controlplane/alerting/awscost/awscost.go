@@ -63,7 +63,7 @@ var errCap = fmt.Errorf("the cap of %d paid Cost Explorer requests a day was rea
 
 // Store is what the source keeps: orchestration/alertingstore's Store.
 type Store interface {
-	GetSource(ctx context.Context, name string) (alertingstore.Source, error)
+	LatestCostDay(ctx context.Context, source string) (string, bool, error)
 	Costs(ctx context.Context, source, first, last string) ([]alertingstore.Cost, error)
 	UpsertCosts(ctx context.Context, source string, costs []alertingstore.Cost) error
 	MarkCostsStale(ctx context.Context, source, first, last string) (int, error)
@@ -141,44 +141,40 @@ func Register(r *alerting.Registry, s *Source) error {
 // Name names the source.
 func (s *Source) Name() string { return Name }
 
-// Collect reads the days the source has not stored, up to the last complete day, and returns what the rule finds
-// over the stored days. It does not use since: what is read is decided by the days stored for the account, so
-// another Connection's account starts from its own.
+// Collect reads, through the Connection the scheduler gives it, the days its account has not stored up to the last
+// complete day, and returns what the rule finds over the account's last 30 stored days, scoped to the account: a
+// read of one account judges no finding of another. It does not use Since: what is read is decided by the days
+// stored for the account, so another Connection's account starts from its own.
 //
-// A read that fails, or that the day's cap stops, stores nothing of its answer, marks the stored days stale, and is
-// a finding of its own; the rule still runs over the last data, so what it found stays open (decision 8 of #1757:
-// missing is never zero). An error is returned only when nothing could be judged: the settings, the account or the
-// stored days could not be read, or there is no Connection.
-func (s *Source) Collect(ctx context.Context, _ time.Time) ([]alerting.Finding, error) {
-	settings, err := s.store.GetSource(ctx, Name)
-	if err != nil {
-		return nil, fmt.Errorf("awscost: reading the source's settings: %w", err)
+// The rule runs over the 30 days that end on the last day stored, whatever its age, so a read that fails finds what
+// the last good read found (decision 8 of #1757: missing is never zero; Versus keeps the last good data, marked
+// stale, aws-finops-agent.md:235-237). Such a read, or one the day's cap stops, stores nothing of its answer, marks
+// those days stale, and is a finding of its own. An error is returned only when nothing could be judged: there is
+// no Connection, or the account or the stored days could not be read.
+func (s *Source) Collect(ctx context.Context, r alerting.Read) (alerting.Collected, error) {
+	if r.Connection == "" {
+		return alerting.Collected{}, ErrNoConnection
 	}
 
-	if settings.Connection == "" {
-		return nil, ErrNoConnection
-	}
-
-	account, err := s.accounts.Account(ctx, settings.Connection)
+	account, err := s.accounts.Account(ctx, r.Connection)
 	if err != nil {
-		return nil, fmt.Errorf("awscost: finding the account of %s: %w", settings.Connection, err)
+		return alerting.Collected{}, fmt.Errorf("awscost: finding the account of %s: %w", r.Connection, err)
 	}
 
 	if account.ID == "" {
-		return nil, fmt.Errorf("awscost: Connection %s names no account", settings.Connection)
+		return alerting.Collected{}, fmt.Errorf("awscost: Connection %s names no account", r.Connection)
 	}
 
 	key := costKey(account.ID)
 	last := lastComplete(s.clock.Now())
-	first := last.AddDate(0, 0, -(firstDays - 1))
+	start := last.AddDate(0, 0, -(firstDays - 1))
 
-	stored, err := s.store.Costs(ctx, key, day(first), day(last))
+	latest, stored, err := s.latest(ctx, key)
 	if err != nil {
-		return nil, fmt.Errorf("awscost: reading the stored costs: %w", err)
+		return alerting.Collected{}, err
 	}
 
-	start := first
-	if latest, ok := latestDay(stored); ok {
+	if stored && !latest.Before(start) {
 		start = latest.AddDate(0, 0, 1)
 	}
 
@@ -189,26 +185,53 @@ func (s *Source) Collect(ctx context.Context, _ time.Time) ([]alerting.Finding, 
 		if err != nil {
 			failed = err
 		} else if err := s.store.UpsertCosts(ctx, key, costs); err != nil {
-			return nil, fmt.Errorf("awscost: storing the costs: %w", err)
+			return alerting.Collected{}, fmt.Errorf("awscost: storing the costs: %w", err)
 		}
 	}
 
-	if failed != nil {
-		if _, err := s.store.MarkCostsStale(ctx, key, day(first), day(last)); err != nil {
-			return nil, fmt.Errorf("awscost: marking the costs stale after a failed read (%w): %w", failed, err)
+	if latest, stored, err = s.latest(ctx, key); err != nil {
+		return alerting.Collected{}, err
+	}
+
+	var costs []alertingstore.Cost
+
+	if stored {
+		first := latest.AddDate(0, 0, -(firstDays - 1))
+
+		if failed != nil {
+			if _, err := s.store.MarkCostsStale(ctx, key, day(first), day(latest)); err != nil {
+				return alerting.Collected{}, fmt.Errorf("awscost: marking the costs stale after a failed read (%w): %w",
+					failed, err)
+			}
+		}
+
+		if costs, err = s.store.Costs(ctx, key, day(first), day(latest)); err != nil {
+			return alerting.Collected{}, fmt.Errorf("awscost: reading the stored costs: %w", err)
 		}
 	}
 
-	if stored, err = s.store.Costs(ctx, key, day(first), day(last)); err != nil {
-		return nil, fmt.Errorf("awscost: reading the stored costs: %w", err)
-	}
-
-	found := evaluate(account.ID, stored)
+	found := evaluate(account.ID, costs)
 	if failed != nil {
-		found = append(found, readFailed(account.ID, settings.Connection, stored, failed))
+		found = append(found, readFailed(account.ID, r.Connection, costs, failed))
 	}
 
-	return found, nil
+	return alerting.Collected{Findings: found, Scope: map[string]string{"account": account.ID}}, nil
+}
+
+// latest is the last day stored for an account's costs.
+func (s *Source) latest(ctx context.Context, key string) (time.Time, bool, error) {
+	d, ok, err := s.store.LatestCostDay(ctx, key)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("awscost: reading the stored costs: %w", err)
+	}
+
+	if !ok {
+		return time.Time{}, false, nil
+	}
+
+	t, ok := parseDay(d)
+
+	return t, ok, nil
 }
 
 // read asks Cost Explorer for the days from first to last, both included, page after page as Komiser and Steampipe

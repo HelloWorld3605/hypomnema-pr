@@ -59,6 +59,8 @@ type world struct {
 	store  *alertingstore.Store
 	ce     *endpoint
 	source *awscost.Source
+	// connection is the Connection the source is set to, as the scheduler gives it to a read.
+	connection string
 }
 
 func newWorld(t *testing.T) *world {
@@ -88,6 +90,8 @@ func newWorld(t *testing.T) *world {
 func (w *world) connect(connection string) {
 	w.t.Helper()
 
+	w.connection = connection
+
 	require.NoError(w.t, w.store.SetSource(w.t.Context(), alertingstore.SourceSettings{
 		Name: awscost.Name, Enabled: true, Connection: connection,
 	}))
@@ -96,10 +100,14 @@ func (w *world) connect(connection string) {
 func (w *world) collect() []alerting.Finding {
 	w.t.Helper()
 
-	found, err := w.source.Collect(w.t.Context(), time.Time{})
+	got, err := w.source.Collect(w.t.Context(), alerting.Read{Connection: w.connection})
 	require.NoError(w.t, err)
 
-	return found
+	for _, f := range got.Findings {
+		assert.Equal(w.t, got.Scope["account"], f.Labels["account"], "a finding is of the account read")
+	}
+
+	return got.Findings
 }
 
 // costs returns an account's stored costs of the days from first to last.
@@ -466,7 +474,7 @@ func TestNoConnectionReadsNothing(t *testing.T) {
 	w := newWorld(t)
 	w.connect("")
 
-	_, err := w.source.Collect(t.Context(), time.Time{})
+	_, err := w.source.Collect(t.Context(), alerting.Read{})
 	require.ErrorIs(t, err, awscost.ErrNoConnection)
 	assert.Empty(t, w.ce.asked())
 	assert.Zero(t, w.settings().PaidRequests)
