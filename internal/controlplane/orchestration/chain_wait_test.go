@@ -111,3 +111,37 @@ func TestReview1771ClearsReasonForRemovedEarlierEntry(t *testing.T) {
 	assert.Equal(t, first+"\nclaude-subscription/claude-opus-5-5: tried again at "+claude.Format(time.RFC3339),
 		w.task(task.ID).WaitingReason)
 }
+
+// Review of PR #1771, round 2: a Task held after a rate limit on Opus is moved by the routing to Sonnet, just added,
+// whose first request from another Task has no answer yet. The scheduler holds it no more for Opus's not_before
+// (heldByRateLimit says stale), so Sonnet's line does not carry that time.
+func TestReview1771AMovedTaskDoesNotTakeItsOldEntrysRetryTime(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	opus := "    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}\n"
+	codex := "    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n"
+	sonnet := "    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}\n"
+	broad := "  broad: &opus_first\n" + opus + codex
+	require.Contains(t, profilestore.DefaultRoleRouting, broad)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+		broad, "  broad: &opus_first\n"+opus, 1)))
+	task := w.tasks(NewTask{Ref: "role", Kind: "broad", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	onOpus := w.dispatchOf(created[0])
+	require.Equal(t, "claude-subscription/claude-opus-5-5", onOpus.Model)
+	require.NoError(t, w.finish(w.begin(onOpus.ID), Outcome{Class: FailureRateLimited}))
+	require.True(t, w.task(task.ID).NotBefore != nil, "Opus's rate limit holds it")
+
+	// Another Task asks Sonnet first, and has no answer yet.
+	w.tasks(NewTask{Ref: "quick", Kind: "quick", Spec: "other"})
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	require.Equal(t, "claude-subscription/claude-sonnet-5-5", w.dispatchOf(created[0]).Model)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+		broad, "  broad: &opus_first\n"+sonnet, 1)))
+
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created, "it waits for Sonnet's first answer, as before")
+	assert.Equal(t, ReasonAccountsCooling, w.task(task.ID).WaitingReason)
+}
