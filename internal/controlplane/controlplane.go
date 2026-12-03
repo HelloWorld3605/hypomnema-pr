@@ -21,6 +21,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -760,6 +761,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
 
+	// The alerting layer (issue #1757): the sources switched on in its store are read on their intervals, and what
+	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. No source is
+	// registered yet, so it only waits for the stop.
+	alerts := alerting.New(alerting.Config{
+		Store: svc.Alerting(), Registry: alerting.NewRegistry(), Logger: logger,
+		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
+	})
+
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
@@ -972,6 +981,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		listen.Run(ctx, listeningSettings{svc: listen, web: webSearch}.search)
 	}()
 
+	alertingDone := make(chan struct{})
+
+	go func() {
+		defer close(alertingDone)
+
+		alerts.Run(ctx)
+	}()
+
 	routinesDone := make(chan struct{})
 
 	go func() {
@@ -1053,6 +1070,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	<-pprofDone
 	<-browserDone
 	<-meetingsDone
+	<-alertingDone
 	<-routinesDone
 	<-listeningDone
 	<-channelsDone
