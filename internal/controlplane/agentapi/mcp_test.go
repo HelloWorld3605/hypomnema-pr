@@ -52,7 +52,7 @@ type mcpWorld struct {
 
 // newMCPWorld adds the server's tools: lookup (answers with the header it was sent, which the agent must not see),
 // deploy (asks the owner before it runs, MRTR) and the tools named.
-func newMCPWorld(t *testing.T) *mcpWorld {
+func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 	t.Helper()
 
 	mw := &mcpWorld{}
@@ -62,6 +62,7 @@ func newMCPWorld(t *testing.T) *mcpWorld {
 	mw.world = newWorldWith(t, 0, func(a *agentapi.Server) { api = a })
 
 	mw.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
+		PageSize: 1,
 		SetCacheable: func(_ context.Context, _ mcp.Request, cache *mcp.Cacheable) {
 			cache.TTLMs = int(time.Hour.Milliseconds())
 		},
@@ -90,6 +91,10 @@ func newMCPWorld(t *testing.T) *mcpWorld {
 				RequestState:  "round-1",
 			}, nil
 		})
+
+	for _, f := range configure {
+		f(mw)
+	}
 
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mw.mcp },
 		&mcp.StreamableHTTPOptions{Stateless: true})
