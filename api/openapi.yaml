@@ -1570,6 +1570,67 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LarkChannelList" }
         default: { $ref: "#/components/responses/Error" }
+  /alerting/sources:
+    get:
+      operationId: ListAlertingSources
+      summary: The alerting layer's sources, by name; only the owner
+      description: >-
+        Each source the control plane registered (issue #1757): whether it is on, the Connection it reads and the Bot
+        a new or escalated finding wakes, its last read that succeeded apart from its last attempt, the paid
+        requests of today (UTC) against its cap, and its health. The last attempt and its error are kept in memory
+        since the server started; the last read that succeeded is kept in the store.
+      responses:
+        "200":
+          description: The sources.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertingSourceList" }
+        default: { $ref: "#/components/responses/Error" }
+  /alerting/sources/{source}:
+    parameters:
+      - $ref: "#/components/parameters/AlertingSourceName"
+    put:
+      operationId: SetAlertingSource
+      summary: Switch an alerting source on or off and name its Connection and Bot; only the owner
+      description: >-
+        A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of
+        the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read),
+        and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and
+        pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that
+        succeeded.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertingSourceSettings" }
+      responses:
+        "200":
+          description: The source.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertingSource" }
+        default: { $ref: "#/components/responses/Error" }
+  /alerting/findings:
+    get:
+      operationId: ListAlertingFindings
+      summary: The alerting layer's findings; only the owner
+      description: >-
+        The open findings, the oldest first; with state all, the resolved ones too, the newest first, up to 500.
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, all], default: open }
+        - name: source
+          in: query
+          description: Only this source's findings.
+          schema: { type: string, pattern: "^[a-z][a-z0-9-]{0,62}$" }
+      responses:
+        "200":
+          description: The findings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertingFindingList" }
+        default: { $ref: "#/components/responses/Error" }
   /channels/lark/{channel}:
     parameters:
       - $ref: "#/components/parameters/LarkChannelName"
@@ -6552,6 +6613,12 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: "^acc_[a-z0-9]{1,40}$" }
+    AlertingSourceName:
+      name: source
+      in: path
+      required: true
+      description: The source's name, such as aws-cost.
+      schema: { type: string, pattern: "^[a-z][a-z0-9-]{0,62}$" }
     LarkChannelName:
       name: channel
       in: path
@@ -8999,6 +9066,103 @@ components:
         mode. In a group that is on, the same choice applies to each member
         who mentions the bot, and there everyone is every member of the
         group.
+    AlertingSourceList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AlertingSource" }
+    AlertingSource:
+      type: object
+      required: [name, enabled, connection, bot, every_seconds, paid_today, paid_cap, health]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean }
+        connection: { type: string, description: "The Connection it reads, such as aws:main-read; empty for none." }
+        integration:
+          type: string
+          description: The Integration its Connection must be of; absent for a source that reads through none.
+        bot: { type: string, description: The id of the Bot a new or escalated finding wakes; empty for none. }
+        every_seconds: { type: integer, format: int64, description: How often it is read. }
+        last_success_at:
+          type: string
+          format: date-time
+          description: The tick of its last read that got fresh data through its Connection; absent for none.
+        last_attempt_at:
+          type: string
+          format: date-time
+          description: The tick of its last read since the server started, whatever its end; absent for none.
+        last_error: { type: string, description: Why the last attempt failed; absent when it did not. }
+        paid_today: { type: integer, description: The paid requests of today (UTC). }
+        paid_cap: { type: integer, description: The paid requests it may make a day; 0 for a source that pays nothing. }
+        health: { $ref: "#/components/schemas/AlertingHealth" }
+    AlertingHealth:
+      type: string
+      enum: [off, unknown, ok, stale, failed]
+      description: >-
+        How its reads stand: off; unknown, on and not read yet; ok, its last read succeeded within two of its
+        intervals; stale, no read succeeded for two of its intervals; failed, its last attempt failed.
+    AlertingSourceSettings:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        connection: { type: string, maxLength: 128, description: "Such as aws:main-read; empty for none." }
+        bot: { type: string, maxLength: 63, description: The id of the Bot to wake; empty for none. }
+    AlertingFindingList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/AlertingFinding" }
+    AlertingSeverity:
+      type: string
+      enum: [info, warning, critical]
+    AlertingFinding:
+      type: object
+      required: [id, source, subject, rule, title, severity, state, labels, blocks, starts_at, last_seen_at]
+      properties:
+        id: { type: string }
+        source: { type: string, description: "The source, subject and rule are the finding's fingerprint." }
+        subject: { type: string }
+        rule: { type: string }
+        title: { type: string }
+        severity: { $ref: "#/components/schemas/AlertingSeverity" }
+        state: { type: string, enum: [pending, firing, recovering, resolved] }
+        labels:
+          type: object
+          additionalProperties: { type: string }
+        blocks:
+          type: array
+          items: { $ref: "#/components/schemas/AlertingBlock" }
+        starts_at: { type: string, format: date-time, description: When the condition was first seen. }
+        last_seen_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time, description: When it was resolved; absent while it is open. }
+        notified_at: { type: string, format: date-time, description: The last notice; absent before the first. }
+        notified_severity:
+          $ref: "#/components/schemas/AlertingSeverity"
+          description: The severity of the last notice.
+    AlertingBlock:
+      type: object
+      required: [kind]
+      description: "A part of a finding's body; only its kind's fields are set."
+      properties:
+        kind: { type: string, enum: [text, table, link, file] }
+        text: { type: string }
+        headers:
+          type: array
+          items: { type: string }
+        rows:
+          type: array
+          items:
+            type: array
+            items: { type: string }
+        url: { type: string }
+        name: { type: string }
+        content: { type: string }
     LarkChannelSettings:
       type: object
       additionalProperties: false

@@ -213,6 +213,102 @@ func (e AgentCLIName) Valid() bool {
 	}
 }
 
+// Defines values for AlertingBlockKind.
+const (
+	AlertingBlockKindFile  AlertingBlockKind = "file"
+	AlertingBlockKindLink  AlertingBlockKind = "link"
+	AlertingBlockKindTable AlertingBlockKind = "table"
+	AlertingBlockKindText  AlertingBlockKind = "text"
+)
+
+// Valid indicates whether the value is a known member of the AlertingBlockKind enum.
+func (e AlertingBlockKind) Valid() bool {
+	switch e {
+	case AlertingBlockKindFile:
+		return true
+	case AlertingBlockKindLink:
+		return true
+	case AlertingBlockKindTable:
+		return true
+	case AlertingBlockKindText:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertingFindingState.
+const (
+	AlertingFindingStateFiring     AlertingFindingState = "firing"
+	AlertingFindingStatePending    AlertingFindingState = "pending"
+	AlertingFindingStateRecovering AlertingFindingState = "recovering"
+	AlertingFindingStateResolved   AlertingFindingState = "resolved"
+)
+
+// Valid indicates whether the value is a known member of the AlertingFindingState enum.
+func (e AlertingFindingState) Valid() bool {
+	switch e {
+	case AlertingFindingStateFiring:
+		return true
+	case AlertingFindingStatePending:
+		return true
+	case AlertingFindingStateRecovering:
+		return true
+	case AlertingFindingStateResolved:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertingHealth.
+const (
+	AlertingHealthFailed  AlertingHealth = "failed"
+	AlertingHealthOff     AlertingHealth = "off"
+	AlertingHealthOk      AlertingHealth = "ok"
+	AlertingHealthStale   AlertingHealth = "stale"
+	AlertingHealthUnknown AlertingHealth = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the AlertingHealth enum.
+func (e AlertingHealth) Valid() bool {
+	switch e {
+	case AlertingHealthFailed:
+		return true
+	case AlertingHealthOff:
+		return true
+	case AlertingHealthOk:
+		return true
+	case AlertingHealthStale:
+		return true
+	case AlertingHealthUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AlertingSeverity.
+const (
+	AlertingSeverityCritical AlertingSeverity = "critical"
+	AlertingSeverityInfo     AlertingSeverity = "info"
+	AlertingSeverityWarning  AlertingSeverity = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AlertingSeverity enum.
+func (e AlertingSeverity) Valid() bool {
+	switch e {
+	case AlertingSeverityCritical:
+		return true
+	case AlertingSeverityInfo:
+		return true
+	case AlertingSeverityWarning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalScope.
 const (
 	ApprovalScopeOnce    ApprovalScope = "once"
@@ -1097,28 +1193,28 @@ func (e GatewayModelSource) Valid() bool {
 
 // Defines values for GatewayRequestOutcome.
 const (
-	ClientGone       GatewayRequestOutcome = "client_gone"
-	GatewayNoAccount GatewayRequestOutcome = "no_account"
-	Ok               GatewayRequestOutcome = "ok"
-	TransportError   GatewayRequestOutcome = "transport_error"
-	Truncated        GatewayRequestOutcome = "truncated"
-	UpstreamError    GatewayRequestOutcome = "upstream_error"
+	GatewayRequestOutcomeClientGone       GatewayRequestOutcome = "client_gone"
+	GatewayRequestOutcomeGatewayNoAccount GatewayRequestOutcome = "no_account"
+	GatewayRequestOutcomeOk               GatewayRequestOutcome = "ok"
+	GatewayRequestOutcomeTransportError   GatewayRequestOutcome = "transport_error"
+	GatewayRequestOutcomeTruncated        GatewayRequestOutcome = "truncated"
+	GatewayRequestOutcomeUpstreamError    GatewayRequestOutcome = "upstream_error"
 )
 
 // Valid indicates whether the value is a known member of the GatewayRequestOutcome enum.
 func (e GatewayRequestOutcome) Valid() bool {
 	switch e {
-	case ClientGone:
+	case GatewayRequestOutcomeClientGone:
 		return true
-	case GatewayNoAccount:
+	case GatewayRequestOutcomeGatewayNoAccount:
 		return true
-	case Ok:
+	case GatewayRequestOutcomeOk:
 		return true
-	case TransportError:
+	case GatewayRequestOutcomeTransportError:
 		return true
-	case Truncated:
+	case GatewayRequestOutcomeTruncated:
 		return true
-	case UpstreamError:
+	case GatewayRequestOutcomeUpstreamError:
 		return true
 	default:
 		return false
@@ -3285,6 +3381,24 @@ func (e WorkspaceEntryType) Valid() bool {
 	}
 }
 
+// Defines values for ListAlertingFindingsParamsState.
+const (
+	ListAlertingFindingsParamsStateAll  ListAlertingFindingsParamsState = "all"
+	ListAlertingFindingsParamsStateOpen ListAlertingFindingsParamsState = "open"
+)
+
+// Valid indicates whether the value is a known member of the ListAlertingFindingsParamsState enum.
+func (e ListAlertingFindingsParamsState) Valid() bool {
+	switch e {
+	case ListAlertingFindingsParamsStateAll:
+		return true
+	case ListAlertingFindingsParamsStateOpen:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GetGatewayUsageParamsPeriod.
 const (
 	GetGatewayUsageParamsPeriodN12m GetGatewayUsageParamsPeriod = "12m"
@@ -3719,6 +3833,110 @@ type AgentSpec struct {
 
 	// ToolsOff The Hypomnema tools the agent never gets, each a name or a family; it wins over tools.
 	ToolsOff []string `json:"tools_off"`
+}
+
+// AlertingBlock A part of a finding's body; only its kind's fields are set.
+type AlertingBlock struct {
+	Content *string           `json:"content,omitempty"`
+	Headers *[]string         `json:"headers,omitempty"`
+	Kind    AlertingBlockKind `json:"kind"`
+	Name    *string           `json:"name,omitempty"`
+	Rows    *[][]string       `json:"rows,omitempty"`
+	Text    *string           `json:"text,omitempty"`
+	Url     *string           `json:"url,omitempty"`
+}
+
+// AlertingBlockKind defines model for AlertingBlock.Kind.
+type AlertingBlockKind string
+
+// AlertingFinding defines model for AlertingFinding.
+type AlertingFinding struct {
+	Blocks []AlertingBlock `json:"blocks"`
+
+	// EndsAt When it was resolved; absent while it is open.
+	EndsAt     *time.Time        `json:"ends_at,omitempty"`
+	Id         string            `json:"id"`
+	Labels     map[string]string `json:"labels"`
+	LastSeenAt time.Time         `json:"last_seen_at"`
+
+	// NotifiedAt The last notice; absent before the first.
+	NotifiedAt       *time.Time        `json:"notified_at,omitempty"`
+	NotifiedSeverity *AlertingSeverity `json:"notified_severity,omitempty"`
+	Rule             string            `json:"rule"`
+	Severity         AlertingSeverity  `json:"severity"`
+
+	// Source The source, subject and rule are the finding's fingerprint.
+	Source string `json:"source"`
+
+	// StartsAt When the condition was first seen.
+	StartsAt time.Time            `json:"starts_at"`
+	State    AlertingFindingState `json:"state"`
+	Subject  string               `json:"subject"`
+	Title    string               `json:"title"`
+}
+
+// AlertingFindingState defines model for AlertingFinding.State.
+type AlertingFindingState string
+
+// AlertingFindingList defines model for AlertingFindingList.
+type AlertingFindingList struct {
+	Data []AlertingFinding `json:"data"`
+}
+
+// AlertingHealth How its reads stand: off; unknown, on and not read yet; ok, its last read succeeded within two of its intervals; stale, no read succeeded for two of its intervals; failed, its last attempt failed.
+type AlertingHealth string
+
+// AlertingSeverity defines model for AlertingSeverity.
+type AlertingSeverity string
+
+// AlertingSource defines model for AlertingSource.
+type AlertingSource struct {
+	// Bot The id of the Bot a new or escalated finding wakes; empty for none.
+	Bot string `json:"bot"`
+
+	// Connection The Connection it reads, such as aws:main-read; empty for none.
+	Connection string `json:"connection"`
+	Enabled    bool   `json:"enabled"`
+
+	// EverySeconds How often it is read.
+	EverySeconds int64 `json:"every_seconds"`
+
+	// Health How its reads stand: off; unknown, on and not read yet; ok, its last read succeeded within two of its intervals; stale, no read succeeded for two of its intervals; failed, its last attempt failed.
+	Health AlertingHealth `json:"health"`
+
+	// Integration The Integration its Connection must be of; absent for a source that reads through none.
+	Integration *string `json:"integration,omitempty"`
+
+	// LastAttemptAt The tick of its last read since the server started, whatever its end; absent for none.
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+
+	// LastError Why the last attempt failed; absent when it did not.
+	LastError *string `json:"last_error,omitempty"`
+
+	// LastSuccessAt The tick of its last read that got fresh data through its Connection; absent for none.
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+	Name          string     `json:"name"`
+
+	// PaidCap The paid requests it may make a day; 0 for a source that pays nothing.
+	PaidCap int `json:"paid_cap"`
+
+	// PaidToday The paid requests of today (UTC).
+	PaidToday int `json:"paid_today"`
+}
+
+// AlertingSourceList defines model for AlertingSourceList.
+type AlertingSourceList struct {
+	Data []AlertingSource `json:"data"`
+}
+
+// AlertingSourceSettings defines model for AlertingSourceSettings.
+type AlertingSourceSettings struct {
+	// Bot The id of the Bot to wake; empty for none.
+	Bot *string `json:"bot,omitempty"`
+
+	// Connection Such as aws:main-read; empty for none.
+	Connection *string `json:"connection,omitempty"`
+	Enabled    bool    `json:"enabled"`
 }
 
 // AllowList What a Bot may use. Not limited, it may use every one; limited, only those named, and none when no name is.
@@ -9845,6 +10063,9 @@ type AccountID = string
 // After defines model for After.
 type After = int64
 
+// AlertingSourceName defines model for AlertingSourceName.
+type AlertingSourceName = string
+
 // ArtifactID defines model for ArtifactID.
 type ArtifactID = string
 
@@ -9949,6 +10170,17 @@ type GetAccountLimitsParams struct {
 	// Fresh Ask the vendor now instead of giving a reading of the last minute.
 	Fresh *bool `form:"fresh,omitempty" json:"fresh,omitempty"`
 }
+
+// ListAlertingFindingsParams defines parameters for ListAlertingFindings.
+type ListAlertingFindingsParams struct {
+	State *ListAlertingFindingsParamsState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Source Only this source's findings.
+	Source *string `form:"source,omitempty" json:"source,omitempty"`
+}
+
+// ListAlertingFindingsParamsState defines parameters for ListAlertingFindings.
+type ListAlertingFindingsParamsState string
 
 // ListApprovalsParams defines parameters for ListApprovals.
 type ListApprovalsParams struct {
@@ -10599,6 +10831,9 @@ type SetAgentCLIUpdatesJSONRequestBody = AgentCLIUpdates
 
 // ChooseAgentCLIJSONRequestBody defines body for ChooseAgentCLI for application/json ContentType.
 type ChooseAgentCLIJSONRequestBody = AgentCLIChoice
+
+// SetAlertingSourceJSONRequestBody defines body for SetAlertingSource for application/json ContentType.
+type SetAlertingSourceJSONRequestBody = AlertingSourceSettings
 
 // DecideApprovalJSONRequestBody defines body for DecideApproval for application/json ContentType.
 type DecideApprovalJSONRequestBody = ApprovalDecision
@@ -11443,6 +11678,38 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
 	RetryAgentCLI(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAlertingFindings The alerting layer's findings; only the owner
+	//
+	// The open findings, the oldest first; with state all, the resolved ones too, the newest first, up to 500.
+	//
+	// Corresponds with GET /alerting/findings (the `ListAlertingFindings` operationId).
+	ListAlertingFindings(ctx context.Context, params *ListAlertingFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAlertingSources The alerting layer's sources, by name; only the owner
+	//
+	// Each source the control plane registered (issue #1757): whether it is on, the Connection it reads and the Bot a new or escalated finding wakes, its last read that succeeded apart from its last attempt, the paid requests of today (UTC) against its cap, and its health. The last attempt and its error are kept in memory since the server started; the last read that succeeded is kept in the store.
+	//
+	// Corresponds with GET /alerting/sources (the `ListAlertingSources` operationId).
+	ListAlertingSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAlertingSourceWithBody Switch an alerting source on or off and name its Connection and Bot; only the owner
+	//
+	// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+	SetAlertingSourceWithBody(ctx context.Context, source AlertingSourceName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAlertingSource Switch an alerting source on or off and name its Connection and Bot; only the owner
+	//
+	// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+	SetAlertingSource(ctx context.Context, source AlertingSourceName, body SetAlertingSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
@@ -15187,6 +15454,78 @@ func (c *Client) ChooseAgentCLI(ctx context.Context, name string, body ChooseAge
 // Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
 func (c *Client) RetryAgentCLI(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRetryAgentCLIRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAlertingFindings The alerting layer's findings; only the owner
+//
+// The open findings, the oldest first; with state all, the resolved ones too, the newest first, up to 500.
+//
+// Corresponds with GET /alerting/findings (the `ListAlertingFindings` operationId).
+func (c *Client) ListAlertingFindings(ctx context.Context, params *ListAlertingFindingsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAlertingFindingsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAlertingSources The alerting layer's sources, by name; only the owner
+//
+// Each source the control plane registered (issue #1757): whether it is on, the Connection it reads and the Bot a new or escalated finding wakes, its last read that succeeded apart from its last attempt, the paid requests of today (UTC) against its cap, and its health. The last attempt and its error are kept in memory since the server started; the last read that succeeded is kept in the store.
+//
+// Corresponds with GET /alerting/sources (the `ListAlertingSources` operationId).
+func (c *Client) ListAlertingSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAlertingSourcesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAlertingSourceWithBody Switch an alerting source on or off and name its Connection and Bot; only the owner
+//
+// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+func (c *Client) SetAlertingSourceWithBody(ctx context.Context, source AlertingSourceName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAlertingSourceRequestWithBody(c.Server, source, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAlertingSource Switch an alerting source on or off and name its Connection and Bot; only the owner
+//
+// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+func (c *Client) SetAlertingSource(ctx context.Context, source AlertingSourceName, body SetAlertingSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAlertingSourceRequest(c.Server, source, body)
 	if err != nil {
 		return nil, err
 	}
@@ -23639,6 +23978,146 @@ func NewRetryAgentCLIRequest(server string, name string) (*http.Request, error) 
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListAlertingFindingsRequest constructs an http.Request for the ListAlertingFindings method
+func NewListAlertingFindingsRequest(server string, params *ListAlertingFindingsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/alerting/findings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.State != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "state", *params.State, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Source != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "source", *params.Source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListAlertingSourcesRequest constructs an http.Request for the ListAlertingSources method
+func NewListAlertingSourcesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/alerting/sources")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetAlertingSourceRequest calls the generic SetAlertingSource builder with application/json body
+func NewSetAlertingSourceRequest(server string, source AlertingSourceName, body SetAlertingSourceJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetAlertingSourceRequestWithBody(server, source, "application/json", bodyReader)
+}
+
+// NewSetAlertingSourceRequestWithBody constructs an http.Request for the SetAlertingSource method, with any body, and a specified content type
+func NewSetAlertingSourceRequestWithBody(server string, source AlertingSourceName, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "source", source, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/alerting/sources/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -38948,6 +39427,42 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /agent-clis/{name}/retry (the `RetryAgentCLI` operationId).
 	RetryAgentCLIWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RetryAgentCLIResponse, error)
 
+	// ListAlertingFindingsWithResponse The alerting layer's findings; only the owner
+	//
+	// The open findings, the oldest first; with state all, the resolved ones too, the newest first, up to 500.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /alerting/findings (the `ListAlertingFindings` operationId).
+	ListAlertingFindingsWithResponse(ctx context.Context, params *ListAlertingFindingsParams, reqEditors ...RequestEditorFn) (*ListAlertingFindingsResponse, error)
+
+	// ListAlertingSourcesWithResponse The alerting layer's sources, by name; only the owner
+	//
+	// Each source the control plane registered (issue #1757): whether it is on, the Connection it reads and the Bot a new or escalated finding wakes, its last read that succeeded apart from its last attempt, the paid requests of today (UTC) against its cap, and its health. The last attempt and its error are kept in memory since the server started; the last read that succeeded is kept in the store.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /alerting/sources (the `ListAlertingSources` operationId).
+	ListAlertingSourcesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAlertingSourcesResponse, error)
+
+	// SetAlertingSourceWithBodyWithResponse Switch an alerting source on or off and name its Connection and Bot; only the owner
+	//
+	// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+	SetAlertingSourceWithBodyWithResponse(ctx context.Context, source AlertingSourceName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAlertingSourceResponse, error)
+
+	// SetAlertingSourceWithResponse Switch an alerting source on or off and name its Connection and Bot; only the owner
+	//
+	// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+	SetAlertingSourceWithResponse(ctx context.Context, source AlertingSourceName, body SetAlertingSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAlertingSourceResponse, error)
+
 	// ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -43457,6 +43972,150 @@ func (r RetryAgentCLIResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RetryAgentCLIResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAlertingFindingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AlertingFindingList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAlertingFindingsResponse) GetJSON200() *AlertingFindingList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListAlertingFindingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAlertingFindingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAlertingFindingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAlertingFindingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAlertingFindingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAlertingSourcesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AlertingSourceList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAlertingSourcesResponse) GetJSON200() *AlertingSourceList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListAlertingSourcesResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAlertingSourcesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAlertingSourcesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAlertingSourcesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAlertingSourcesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetAlertingSourceResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AlertingSource
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetAlertingSourceResponse) GetJSON200() *AlertingSource {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetAlertingSourceResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetAlertingSourceResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetAlertingSourceResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetAlertingSourceResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetAlertingSourceResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -59137,6 +59796,66 @@ func (c *ClientWithResponses) RetryAgentCLIWithResponse(ctx context.Context, nam
 	return ParseRetryAgentCLIResponse(rsp)
 }
 
+// ListAlertingFindingsWithResponse The alerting layer's findings; only the owner
+//
+// The open findings, the oldest first; with state all, the resolved ones too, the newest first, up to 500.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /alerting/findings (the `ListAlertingFindings` operationId).
+func (c *ClientWithResponses) ListAlertingFindingsWithResponse(ctx context.Context, params *ListAlertingFindingsParams, reqEditors ...RequestEditorFn) (*ListAlertingFindingsResponse, error) {
+	rsp, err := c.ListAlertingFindings(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAlertingFindingsResponse(rsp)
+}
+
+// ListAlertingSourcesWithResponse The alerting layer's sources, by name; only the owner
+//
+// Each source the control plane registered (issue #1757): whether it is on, the Connection it reads and the Bot a new or escalated finding wakes, its last read that succeeded apart from its last attempt, the paid requests of today (UTC) against its cap, and its health. The last attempt and its error are kept in memory since the server started; the last read that succeeded is kept in the store.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /alerting/sources (the `ListAlertingSources` operationId).
+func (c *ClientWithResponses) ListAlertingSourcesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAlertingSourcesResponse, error) {
+	rsp, err := c.ListAlertingSources(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAlertingSourcesResponse(rsp)
+}
+
+// SetAlertingSourceWithBodyWithResponse Switch an alerting source on or off and name its Connection and Bot; only the owner
+//
+// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+func (c *ClientWithResponses) SetAlertingSourceWithBodyWithResponse(ctx context.Context, source AlertingSourceName, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAlertingSourceResponse, error) {
+	rsp, err := c.SetAlertingSourceWithBody(ctx, source, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAlertingSourceResponse(rsp)
+}
+
+// SetAlertingSourceWithResponse Switch an alerting source on or off and name its Connection and Bot; only the owner
+//
+// A field left out keeps what the source has; an empty bot names none. The Connection must exist and be of the source's Integration (the AWS cost source reads a role of the AWS Integration, such as aws:main-read), and a source that reads through one is on only with one; the Bot must exist. Switching a source on reads and pays nothing at once: its first read comes on its schedule. Another Connection starts with no read that succeeded.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /alerting/sources/{source} (the `SetAlertingSource` operationId).
+func (c *ClientWithResponses) SetAlertingSourceWithResponse(ctx context.Context, source AlertingSourceName, body SetAlertingSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAlertingSourceResponse, error) {
+	rsp, err := c.SetAlertingSource(ctx, source, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAlertingSourceResponse(rsp)
+}
+
 // ListApprovalsWithResponse The requests agents made that wait for, or had, the owner's answer; only the owner
 //
 // Returns a wrapper object for the known response body format(s).
@@ -66064,6 +66783,105 @@ func ParseRetryAgentCLIResponse(rsp *http.Response) (*RetryAgentCLIResponse, err
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest AgentCLIs
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAlertingFindingsResponse parses an HTTP response from a ListAlertingFindingsWithResponse call
+func ParseListAlertingFindingsResponse(rsp *http.Response) (*ListAlertingFindingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAlertingFindingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AlertingFindingList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAlertingSourcesResponse parses an HTTP response from a ListAlertingSourcesWithResponse call
+func ParseListAlertingSourcesResponse(rsp *http.Response) (*ListAlertingSourcesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAlertingSourcesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AlertingSourceList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetAlertingSourceResponse parses an HTTP response from a SetAlertingSourceWithResponse call
+func ParseSetAlertingSourceResponse(rsp *http.Response) (*SetAlertingSourceResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetAlertingSourceResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AlertingSource
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -76725,6 +77543,15 @@ type ServerInterface interface {
 	// RetryAgentCLI Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
 	// (POST /agent-clis/{name}/retry)
 	RetryAgentCLI(w http.ResponseWriter, r *http.Request, name string)
+	// ListAlertingFindings The alerting layer's findings; only the owner
+	// (GET /alerting/findings)
+	ListAlertingFindings(w http.ResponseWriter, r *http.Request, params ListAlertingFindingsParams)
+	// ListAlertingSources The alerting layer's sources, by name; only the owner
+	// (GET /alerting/sources)
+	ListAlertingSources(w http.ResponseWriter, r *http.Request)
+	// SetAlertingSource Switch an alerting source on or off and name its Connection and Bot; only the owner
+	// (PUT /alerting/sources/{source})
+	SetAlertingSource(w http.ResponseWriter, r *http.Request, source AlertingSourceName)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
@@ -78085,6 +78912,92 @@ func (siw *ServerInterfaceWrapper) RetryAgentCLI(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RetryAgentCLI(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAlertingFindings operation middleware
+func (siw *ServerInterfaceWrapper) ListAlertingFindings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAlertingFindingsParams
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "source", r.URL.Query(), &params.Source, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "source"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAlertingFindings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAlertingSources operation middleware
+func (siw *ServerInterfaceWrapper) ListAlertingSources(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAlertingSources(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAlertingSource operation middleware
+func (siw *ServerInterfaceWrapper) SetAlertingSource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "source" -------------
+	var source AlertingSourceName
+
+	err = runtime.BindStyledParameterWithOptions("simple", "source", r.PathValue("source"), &source, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "source", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAlertingSource(w, r, source)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -88520,6 +89433,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/integrations/{integration}/connections/{label}", wrapper.PatchIntegrationConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/integrations/{integration}/connections/{label}", wrapper.PutIntegrationConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/lark", wrapper.ListLarkChannels)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/alerting/sources", wrapper.ListAlertingSources)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/alerting/sources/{source}", wrapper.SetAlertingSource)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/alerting/findings", wrapper.ListAlertingFindings)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/lark/{channel}", wrapper.DeleteLarkChannel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels/lark/{channel}", wrapper.GetLarkChannel)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/channels/lark/{channel}", wrapper.PutLarkChannel)
@@ -89431,6 +90347,123 @@ type RetryAgentCLIdefaultJSONResponse struct {
 }
 
 func (response RetryAgentCLIdefaultJSONResponse) VisitRetryAgentCLIResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertingFindingsRequestObject struct {
+	Params ListAlertingFindingsParams
+}
+
+type ListAlertingFindingsResponseObject interface {
+	VisitListAlertingFindingsResponse(w http.ResponseWriter) error
+}
+
+type ListAlertingFindings200JSONResponse AlertingFindingList
+
+func (response ListAlertingFindings200JSONResponse) VisitListAlertingFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertingFindingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListAlertingFindingsdefaultJSONResponse) VisitListAlertingFindingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertingSourcesRequestObject struct {
+}
+
+type ListAlertingSourcesResponseObject interface {
+	VisitListAlertingSourcesResponse(w http.ResponseWriter) error
+}
+
+type ListAlertingSources200JSONResponse AlertingSourceList
+
+func (response ListAlertingSources200JSONResponse) VisitListAlertingSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlertingSourcesdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListAlertingSourcesdefaultJSONResponse) VisitListAlertingSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAlertingSourceRequestObject struct {
+	Source AlertingSourceName `json:"source"`
+	Body   *SetAlertingSourceJSONRequestBody
+}
+
+type SetAlertingSourceResponseObject interface {
+	VisitSetAlertingSourceResponse(w http.ResponseWriter) error
+}
+
+type SetAlertingSource200JSONResponse AlertingSource
+
+func (response SetAlertingSource200JSONResponse) VisitSetAlertingSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAlertingSourcedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetAlertingSourcedefaultJSONResponse) VisitSetAlertingSourceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -102471,6 +103504,15 @@ type StrictServerInterface interface {
 	// RetryAgentCLI Ask every node to try an agent CLI's release again, also one it gave up on; only the owner
 	// (POST /agent-clis/{name}/retry)
 	RetryAgentCLI(ctx context.Context, request RetryAgentCLIRequestObject) (RetryAgentCLIResponseObject, error)
+	// ListAlertingFindings The alerting layer's findings; only the owner
+	// (GET /alerting/findings)
+	ListAlertingFindings(ctx context.Context, request ListAlertingFindingsRequestObject) (ListAlertingFindingsResponseObject, error)
+	// ListAlertingSources The alerting layer's sources, by name; only the owner
+	// (GET /alerting/sources)
+	ListAlertingSources(ctx context.Context, request ListAlertingSourcesRequestObject) (ListAlertingSourcesResponseObject, error)
+	// SetAlertingSource Switch an alerting source on or off and name its Connection and Bot; only the owner
+	// (PUT /alerting/sources/{source})
+	SetAlertingSource(ctx context.Context, request SetAlertingSourceRequestObject) (SetAlertingSourceResponseObject, error)
 	// ListApprovals The requests agents made that wait for, or had, the owner's answer; only the owner
 	// (GET /approvals)
 	ListApprovals(ctx context.Context, request ListApprovalsRequestObject) (ListApprovalsResponseObject, error)
@@ -103964,6 +105006,89 @@ func (sh *strictHandler) RetryAgentCLI(w http.ResponseWriter, r *http.Request, n
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RetryAgentCLIResponseObject); ok {
 		if err := validResponse.VisitRetryAgentCLIResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAlertingFindings operation middleware
+func (sh *strictHandler) ListAlertingFindings(w http.ResponseWriter, r *http.Request, params ListAlertingFindingsParams) {
+	var request ListAlertingFindingsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAlertingFindings(ctx, request.(ListAlertingFindingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAlertingFindings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAlertingFindingsResponseObject); ok {
+		if err := validResponse.VisitListAlertingFindingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAlertingSources operation middleware
+func (sh *strictHandler) ListAlertingSources(w http.ResponseWriter, r *http.Request) {
+	var request ListAlertingSourcesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAlertingSources(ctx, request.(ListAlertingSourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAlertingSources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAlertingSourcesResponseObject); ok {
+		if err := validResponse.VisitListAlertingSourcesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetAlertingSource operation middleware
+func (sh *strictHandler) SetAlertingSource(w http.ResponseWriter, r *http.Request, source AlertingSourceName) {
+	var request SetAlertingSourceRequestObject
+
+	request.Source = source
+
+	var body SetAlertingSourceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetAlertingSource(ctx, request.(SetAlertingSourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetAlertingSource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetAlertingSourceResponseObject); ok {
+		if err := validResponse.VisitSetAlertingSourceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
