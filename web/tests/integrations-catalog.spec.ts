@@ -39,9 +39,13 @@ async function ownerApi(page: Page, seed: IntegrationConnection[] = []) {
   const saves: NewAccountConnectionWritable[] = []
   const signIns: unknown[] = []
   let finished = false
+  let finishSignIn = () => {}
+  const consentGranted = new Promise<void>((resolve) => {
+    finishSignIn = resolve
+  })
   let hostAdded = false
 
-  await page.route("**/api/v1/**", (route) => {
+  await page.route("**/api/v1/**", async (route) => {
     const req = route.request()
     const path = decodeURIComponent(new URL(req.url()).pathname.replace("/api/v1", ""))
     const method = req.method()
@@ -50,6 +54,10 @@ async function ownerApi(page: Page, seed: IntegrationConnection[] = []) {
     switch (`${method} ${path}`) {
       case "GET /me":
         return reply({ id: "fixture", name: "Owner", kind: "owner" })
+      case "GET /tasks":
+        return reply({ data: [], runs: [], after: 0 })
+      case "GET /events/stream":
+        return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
       case "GET /integrations":
         return reply({
           data: [
@@ -122,6 +130,7 @@ async function ownerApi(page: Page, seed: IntegrationConnection[] = []) {
           expires_in_seconds: 600,
         })
       case "POST /integrations/mcp/sign-ins/test-attempt": {
+        await consentGranted
         finished = true
         const signedIn = server("research", "connected")
         signedIn.mcp!.auth = "oauth"
@@ -180,12 +189,25 @@ async function ownerApi(page: Page, seed: IntegrationConnection[] = []) {
     return reply(name ? actions.find((entry) => entry.id === name) : { data: actions })
   })
 
-  return { saves, signIns, completed: () => finished }
+  return {
+    saves,
+    signIns,
+    finishSignIn,
+    completed: () => finished,
+    finishDiscovery: (label: string) => servers.set(label, server(label, "connected")),
+  }
 }
 
 const catalog = (page: Page) => page.getByRole("dialog", { name: "Add integration" })
 const card = (page: Page, name: string) =>
   page.getByTestId("integration-card").filter({ has: page.getByText(name, { exact: true }) })
+
+async function waitForNotice(page: Page, title: string) {
+  const notice = page.getByText(title, { exact: true })
+  await expect(notice).toBeVisible()
+  await page.mouse.move(0, 0)
+  await expect(notice).toBeHidden({ timeout: 10_000 })
+}
 
 async function openCatalog(page: Page) {
   await page.getByRole("button", { name: "Add integration" }).click()
@@ -199,6 +221,8 @@ test("searches the grouped catalog and reaches the existing service and Git host
   await page.goto("/settings/integrations")
   await expect(card(page, "Google")).toBeVisible()
   await shot(page, "page")
+  await page.getByText("No MCP servers added.").scrollIntoViewIfNeeded()
+  await shot(page, "mcp-empty")
   await openCatalog(page)
   const dialog = catalog(page)
   for (const group of ["Services", "MCP servers", "Git hosts"]) {
@@ -253,8 +277,10 @@ test("creates and edits an MCP server, keeps headers write-only, and applies exi
   await expect(add).toBeHidden()
   await catalog(page).getByRole("button", { name: "Close", exact: true }).click()
 
+  await waitForNotice(page, "docs was added")
   const docs = card(page, "docs")
   await expect(docs.getByText("Connected", { exact: true })).toBeVisible()
+  await docs.getByText("2 tools", { exact: true }).click()
   await expect(docs.getByText("publish_docs", { exact: true })).toBeVisible()
   expect(api.saves[0]?.headers).toEqual({ "X-Api-Key": "synthetic-write-only" })
   await docs.scrollIntoViewIfNeeded()
@@ -263,17 +289,27 @@ test("creates and edits an MCP server, keeps headers write-only, and applies exi
   const edit = page.getByRole("dialog", { name: "Edit docs" })
   await expect(edit.getByLabel("Header value")).toHaveValue("")
   await expect(edit.getByLabel("Header name")).toHaveValue("")
+  const url = edit.getByLabel("URL", { exact: true })
+  await url.fill("https://other.example/mcp")
+  await edit.getByRole("button", { name: "Save changes" }).click()
+  await expect(edit.getByRole("alert")).toContainText("Enter the headers for this endpoint.")
+  expect(api.saves).toHaveLength(1)
+  await shot(page, "mcp-edit-headers-needed")
+  await url.fill("https://tools.example/mcp")
   await edit.getByLabel("Include tools").fill("search_docs, publish_docs")
   await edit.getByLabel("Exclude tools").fill("publish_docs")
   await shot(page, "mcp-edit")
   await edit.getByRole("button", { name: "Save changes" }).click()
   await expect(edit).toBeHidden()
+  await waitForNotice(page, "docs was updated")
   expect(api.saves[1]).toMatchObject({
     tools_include: ["search_docs", "publish_docs"],
     tools_exclude: ["publish_docs"],
   })
   expect(api.saves[1]).not.toHaveProperty("headers")
   await expect(docs).not.toContainText(/X-Api-Key|synthetic-write-only/)
+  await expect(docs.getByText("search_docs, publish_docs", { exact: true })).toBeVisible()
+  await shot(page, "mcp-filtered")
   await docs.getByRole("button", { name: "What agents may do with docs" }).click()
   const policy = page.getByRole("group", { name: "search_docs" })
   await expect(page.getByRole("group", { name: "publish_docs" })).toHaveCount(0)
@@ -289,17 +325,35 @@ test("creates and edits an MCP server, keeps headers write-only, and applies exi
     "true",
   )
   await shot(page, "mcp-policies")
+  await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click()
+  await docs.getByRole("button", { name: "Disconnect" }).click()
+  const disconnect = page.getByRole("alertdialog", { name: "Disconnect docs?" })
+  await expect(disconnect).toBeVisible()
+  await shot(page, "mcp-disconnect")
+  await disconnect.getByRole("button", { name: "Disconnect" }).click()
+  await expect(docs).toHaveCount(0)
 })
 
 test("shows each server's state, checks failures, and uses the existing OAuth callback flow", async ({
   page,
 }) => {
-  const api = await ownerApi(page, [
-    server("research", "needs_sign_in"),
-    server("archive", "error"),
-    server("notes", "fetching_tools"),
-  ])
+  const api = await ownerApi(page, [server("archive", "error"), server("notes", "fetching_tools")])
   await page.goto("/settings/integrations")
+
+  await openCatalog(page)
+  await catalog(page)
+    .getByRole("button", { name: /^MCP server/ })
+    .click()
+  const add = page.getByRole("dialog", { name: "Add MCP server" })
+  await add.getByLabel("Name", { exact: true }).fill("research")
+  await add.getByLabel("URL", { exact: true }).fill("https://tools.example/mcp")
+  await choose(page, add.getByRole("combobox", { name: "Authentication" }), "OAuth")
+  await shot(page, "mcp-create-oauth")
+  await add.getByRole("button", { name: "Add server" }).click()
+  await expect(add).toBeHidden()
+  await catalog(page).getByRole("button", { name: "Close", exact: true }).click()
+  await waitForNotice(page, "research was added")
+  expect(api.saves[0]).toMatchObject({ auth: "oauth", address: "https://tools.example/mcp" })
 
   const research = card(page, "research")
   const archive = card(page, "archive")
@@ -314,6 +368,8 @@ test("shows each server's state, checks failures, and uses the existing OAuth ca
     await entry.scrollIntoViewIfNeeded()
     await shot(page, `mcp-${name}`)
   }
+  api.finishDiscovery("notes")
+  await expect(card(page, "notes").getByText("Connected", { exact: true })).toBeVisible()
   await archive.getByRole("button", { name: "Check again" }).click()
   await expect(archive.getByText("Connected", { exact: true })).toBeVisible()
 
@@ -336,6 +392,12 @@ test("shows each server's state, checks failures, and uses the existing OAuth ca
     .context()
     .route("https://consent.example/**", (route) => route.fulfill({ body: "Fixture" }))
   await consent.click()
+  await expect(signIn.getByText("Waiting for sign-in…")).toBeVisible()
+  await shot(page, "mcp-awaiting-consent")
+  api.finishSignIn()
   await expect(research.getByText("Connected", { exact: true })).toBeVisible()
   expect(api.completed()).toBe(true)
+  await expect(page.getByText("Signed in to research")).toBeVisible()
+  await research.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-signed-in")
 })

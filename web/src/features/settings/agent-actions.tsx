@@ -82,7 +82,8 @@ export function AgentActions({
 }) {
   const actions = useConnectionActions(service.id, connection.label)
 
-  if (!actions.data?.length) return null
+  const mcp = service.kind === "mcp"
+  if (!actions.data?.length) return mcp ? <ErrorAlert error={actions.error} /> : null
 
   const services = [...new Set(actions.data.map((a) => a.service))]
 
@@ -114,11 +115,14 @@ export function AgentActions({
             {service.name} · {connection.label}
           </SheetTitle>
           <SheetDescription>
-            What pi and workers may do with this account. On its own runs at once. Ask waits for
-            your approval, in the chat or in the Task. Never is refused.
+            {mcp
+              ? "What pi and workers may do with these tools."
+              : "What pi and workers may do with this account."}{" "}
+            On its own runs at once. Ask waits for your approval, in the chat or in the Task. Never
+            is refused.
           </SheetDescription>
         </SheetHeader>
-        <CheckAgain service={service} connection={connection} />
+        {!mcp && <CheckAgain service={service} connection={connection} />}
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 pb-6">
           {services.map((name) => (
             <section key={name} aria-label={name} className="flex flex-col gap-2">
@@ -137,10 +141,12 @@ export function AgentActions({
               </ItemGroup>
             </section>
           ))}
-          <p className="text-xs text-muted-foreground">
-            A request to {service.name} that is none of these always asks. Every request is recorded
-            with who made it.
-          </p>
+          {!mcp && (
+            <p className="text-xs text-muted-foreground">
+              A request to {service.name} that is none of these always asks. Every request is
+              recorded with who made it.
+            </p>
+          )}
         </div>
       </SheetContent>
     </Sheet>
