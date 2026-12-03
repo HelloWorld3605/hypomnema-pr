@@ -419,26 +419,6 @@ func TestAStaleReadNeverOvertakesTheReviewOfANewerHead(t *testing.T) {
 	assert.Len(t, w.reviews(), 1)
 }
 
-// Scenario (review round 1 of PR #1809, P1 1): a canceled reviewer Task does not count as the head's review.
-func TestACanceledReviewIsNotTheHeadsReview(t *testing.T) {
-	t.Parallel()
-
-	w := newReviewWorld(t)
-	w.author("narrow", "Fix it.")
-	w.pr = green(firstHead, "")
-	w.follow()
-	require.Len(t, w.reviews(), 1)
-	require.NoError(t, w.s.CancelTask(t.Context(), w.reviews()[0].ID))
-
-	w.advance(time.Minute)
-	w.follow()
-
-	reviews := w.reviews()
-	require.Len(t, reviews, 2)
-	assert.Equal(t, TaskReady, reviews[1].Status)
-	assert.Contains(t, reviews[1].Spec, "Head: "+firstHead)
-}
-
 // Scenario (review round 1 of PR #1809, P1 1): the head moved while the older head's review has not run. Whether the
 // new head's CI still runs, or the coordinator already made its review, the older head's review is superseded.
 func TestANewHeadPendingOrCoveredSupersedesTheOlderReview(t *testing.T) {
@@ -597,4 +577,126 @@ func TestAReviewNoReviewerCanRunIsToldOnce(t *testing.T) {
 	}
 	assert.Contains(t, wake, "The review Task "+review.ID+" of pull request "+startedPR+" at head "+firstHead[:12]+
 		" waits")
+}
+
+// Scenario (review round 2 of PR #1809, P1 1): the GitHub App read the second head while its CI ran and superseded
+// the first head's review; the minute's read was made before that read and still answers the first head, green. The
+// stale read must not create the first head's review again, even though the second head's review cannot start yet.
+func TestAStaleReadCannotRecreateTheOldHeadsReview(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	superseded := w.reviews()[0]
+
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		w.advance(time.Second)
+		pending := green(secondHead, "")
+		pending.Pending = []string{"Required"}
+		_, err := w.s.StartReviewOf(ctx, r, func(context.Context) (githost.RequestState, error) {
+			return pending, nil
+		})
+		require.NoError(t, err)
+		w.advance(time.Second)
+		r.Repo = f.Repo
+
+		return r, green(firstHead, ""), nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	assert.Len(t, w.reviews(), 1, "the stale read creates no review of the old head")
+	assert.Equal(t, TaskCanceled, w.task(superseded.ID).Status, "the newer head superseded it")
+
+	// The second head's own green read starts its review; the first head's stays canceled.
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 2)
+	assert.Equal(t, TaskReady, reviews[1].Status)
+	assert.Contains(t, reviews[1].Spec, "Head: "+secondHead)
+}
+
+// Scenario (review round 2 of PR #1809, P1 1, the `continues` path): a Task that continues the author's branch is
+// still running, so the new head's review waits for that Task's own read. The older head's review is superseded
+// anyway, never left able to run.
+func TestARunningContinuationStillSupersedesTheOlderReview(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	author := w.author("narrow", "Fix it.")
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	old := w.reviews()[0]
+
+	w.advance(time.Minute)
+	more := w.tasks(NewTask{Ref: "more", Profile: "implementer", Kind: "narrow", Continues: author.ID,
+		Spec: "Fix the rest."})[0]
+	w.start(more.ID)
+
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	assert.Equal(t, TaskCanceled, w.task(old.ID).Status, "the newer head supersedes the older review")
+	assert.Len(t, w.reviews(), 1, "the continuation's own read starts its review")
+}
+
+// Scenario (review round 2 of PR #1809, P1 2): the owner pressed Cancel Task on a green head's review. No pass
+// starts it again for that head. A review the control plane itself superseded is not the owner's cancel: the head
+// it named gets its review when it is the newest the host answers again.
+func TestAnOwnerCanceledReviewIsNotStartedAgain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("owner", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		w.author("narrow", "Fix it.")
+		w.pr = green(firstHead, "")
+		w.follow()
+		require.Len(t, w.reviews(), 1)
+		require.NoError(t, w.s.CancelTask(t.Context(), w.reviews()[0].ID))
+
+		w.advance(time.Minute)
+		w.follow()
+		w.follow()
+		assert.Len(t, w.reviews(), 1, "the owner canceled this head's review")
+	})
+
+	t.Run("superseded", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		w.author("narrow", "Fix it.")
+		w.pr = green(firstHead, "")
+		w.follow()
+		require.Len(t, w.reviews(), 1)
+		first := w.reviews()[0]
+
+		w.advance(time.Minute)
+		w.pr = green(secondHead, "")
+		w.follow()
+		require.Len(t, w.reviews(), 2)
+		require.Equal(t, TaskCanceled, w.task(first.ID).Status)
+
+		w.advance(time.Minute)
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		reviews := w.reviews()
+		require.Len(t, reviews, 3, "the superseded head gets its review back")
+		assert.Equal(t, TaskReady, reviews[2].Status)
+		assert.Contains(t, reviews[2].Spec, "Head: "+firstHead)
+	})
 }
