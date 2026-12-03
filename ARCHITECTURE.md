@@ -2201,7 +2201,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
+  - Not built: tools of remote MCP servers in a Bot's list (the servers are kept, issue #1772), pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -3439,6 +3439,36 @@ flowchart LR
     - **On the web** the Integrations page has an AWS card: add a role (name, ARN, key name, and the access key
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
+  - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
+    step 1 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
+    OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
+    holds a server's credential.
+    - `hypomnema integrations mcp add <name> --url URL [--headers-file FILE|-] [--connect-timeout 10s]
+      [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}` with `address`, `headers`,
+      `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp list`, `integrations mcp rm <name>`. The
+      headers file is one `Name: value` a line, as curl's `-H @file`; the headers are kept as one JSON object in
+      the vault secret `conn-mcp-<name>` and only their names are ever answered. Without `--headers-file` a name
+      added again keeps its headers. A new server starts off for chats.
+    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
+      `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
+      `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server
+      answers only that, as the SDK's `Client.Connect` does. A server's request for input (MRTR, `resultType:
+      input_required`) is returned to the caller as `mcpclient.InputRequired`, not answered. No HTTP+SSE, stdio,
+      Roots, Sampling or Logging. A connect with its tool listing has 10 s and a call 60 s unless the server has its
+      own (1 s to 5 min, the columns `connect_timeout_ms` and `call_timeout_ms` of `connections`), as Coder's
+      `mcpclient.go`; the connect is given up on from outside, as Coder's `awaitConnect`, since the SDK detaches its
+      requests from their context.
+    - Every dial goes through Coder's safedial (notice in `third_party/safedial`): https only; loopback, private,
+      link-local and the other special-use addresses are refused at the dialer, by name after resolving it and on
+      each redirect, which must also stay on its origin.
+    - A server's status is `connected` (its revision and tools), `needs_sign_in` (it answered 401 or 403; the
+      Connection then needs a sign-in), `fetching_tools` or `error` with its reason, in `integrations mcp list` and
+      the Connection's `mcp` in the API. It is read when the server is added, on `integrations check mcp:<name>`,
+      and in the background the first time it is listed after a restart.
+    - Not built yet (#1772, steps 2 to 9): the servers' tools in the agent API's list, OAuth, the web page (the
+      Services group leaves the Integration out until then), resources and prompts, skills, events, apps, and
+      Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -6892,7 +6922,12 @@ beside the one list (see "A phone, on a node that holds one"). The list follows 
 server declares `tools.listChanged`, and after each `tools/call`, before its answer, lists again and sends
 `notifications/tools/list_changed` when the list differs from the one it last answered (a list that failed to load
 is no change), as the MCP Go SDK notifies only on a real change and Omnigent's bridge on a changed agent; pi lists
-again on it. A turn that calls no tool keeps the list it had.
+again on it. A turn that calls no tool keeps the list it had. The server speaks MCP through the official Go SDK
+(issue #1772): a 2026-07-28 client (Claude Code 2.1.319 is one) gets `server/discover` and its notice on its
+`subscriptions/listen` stream; a 2025-11-25 one (Codex 0.170, pi) gets the `initialize` of its version, or of the
+latest the SDK serves when it asked for an unknown one. A receiving middleware answers `tools/list` and `tools/call`
+from the agent API's list; the input ends only once the requests read were answered, the calls still running
+cancelled first, as before the SDK.
 
 | Tool | Worker | Bot's pi | Owner |
 |---|---|---|---|
@@ -9180,7 +9215,8 @@ internal/controlplane/muse  the Muse pool: the owner's Muse accounts, the driver
 internal/controlplane/browser/egress  the gate on what the shared browser may reach: the SOCKS5 server Chrome goes through, the address classes, the owner's allow list
 internal/controlplane/clientapi  the client API: policies, handlers, events and their stream; generated code in openapi/
 internal/controlplane/clientcli  the commands that call the client API, and the skills this binary ships (skills/)
-internal/controlplane/integration  the Integrations whose credential the control plane mints: Google (OAuth), Lark (an app), Superset (an account at an address), AWS (roles), WhatsApp (a linked device)
+internal/controlplane/integration  the Integrations whose credential the control plane mints: Google (OAuth), Lark (an app), Superset (an account at an address), AWS (roles), WhatsApp (a linked device), remote MCP servers (mcp)
+internal/controlplane/mcpclient  the client of remote MCP servers on the MCP Go SDK: discover or initialize, calls, MRTR results, timeouts, status, safedial's guard
 internal/controlplane/messaging  a messaging account the owner linked as himself: the Service that links and opens one, the Account that is its live session
 internal/controlplane/messaging/whatsapp  WhatsApp on whatsmeow: linking by QR, the sessions in whatsapp.db, their states, the mirror of every chat
 internal/controlplane/channels  the Channels' runtime every kind shares: the registry of kinds, connecting and retrying, who may talk, groups and mentions, /new and /stop, the reply relay, questions, files, the owner's settings

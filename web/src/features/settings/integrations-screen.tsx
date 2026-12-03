@@ -80,9 +80,13 @@ export function IntegrationsScreen() {
           </p>
         </div>
         <ErrorAlert error={services.error} />
-        {services.data?.map((service) => (
-          <ServiceCard key={service.id} service={service} />
-        ))}
+        {/* Remote MCP servers get a section of their own (issue #1772, PR 4); until then they are added with
+            `hypomnema integrations mcp add`, and a services card would offer them a sign-in they do not have. */}
+        {services.data
+          ?.filter((service) => service.kind !== "mcp")
+          .map((service) => (
+            <ServiceCard key={service.id} service={service} />
+          ))}
       </section>
       <section aria-labelledby="git-hosts" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
