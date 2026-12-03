@@ -1715,7 +1715,18 @@ func TestTasksShowWhyATaskWaits(t *testing.T) {
 
 func TestDiskWaitUsesPlainLanguage(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "no suitable node has enough measured free disk space", waitingLine(orchestration.ReasonNodesLowDisk))
+	assert.Equal(t, "no suitable node has enough measured free disk space",
+		waitingLine(orchestration.ReasonNodesLowDisk, "  "))
+}
+
+// A reason with a line for each other entry of the Task's chain (issue #1424) keeps its first line's sentence, and
+// each other line follows on a line of its own.
+func TestAChainWaitListsEachEntryOnItsOwnLine(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "no account can run its agent\n  b/two: no account free until 2026-12-03T15:05:14Z\n"+
+		"  c/three: skipped, it already answered this Task",
+		waitingLine("no_account\nb/two: no account free until 2026-12-03T15:05:14Z\n"+
+			"c/three: skipped, it already answered this Task", "  "))
 }
 
 // Scenario: issue #1334. The owner gives a project Bot its repository with `bots set --repos`, and `repos list` names

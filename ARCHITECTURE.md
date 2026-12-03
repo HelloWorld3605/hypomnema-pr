@@ -2794,7 +2794,16 @@ flowchart LR
   resolve by themselves and are never escalated (`bot_at_limit:<bot id>` went with the Bot limit, 2026-11-17). The
   API's Task has it as `waiting_reason` while the Task is ready; `hypomnema tasks show` and `runs show` print it as
   a sentence, and the web says it under a queued Task in a chat's docked Run and on the Task's panel ("Waiting:
-  every machine that can run it is busy"). The API's Node has `max_dispatches` (left out for none), `reserved`,
+  every machine that can run it is busy"). A Task that waits after its chain of models was tried (issue #1424) keeps
+  that first line as it was, its own entry's, and has after it a line for each other entry of the chain, as that
+  pass's placement found it: `<provider>/<model>: no account free until <time>` (a gateway model wait or an account
+  cooling), `skipped, it already answered this Task`, `skipped, the same vendor as the author (<vendor>)`, waiting for
+  the first answer to another Task's request, or `no node or account fits`. Under the generic `accounts_cooling`,
+  the Task's own entry gets a line too, `<provider>/<model>: tried again at <time>`, the later of its rest and its
+  `not_before` while that still holds it (not one set on an entry the routing moved it from). The lines are made
+  again each pass, so an entry the routing dropped is no longer named. Only the text is kept; which entry is placed
+  does not change. The CLI prints the other lines indented under the first, and the Task's panel lists them
+  under "Models of its chain". The API's Node has `max_dispatches` (left out for none), `reserved`,
   `allocatable` and `requested`; the Machines page shows the cap beside the running count and what is requested of
   the allocatable on a machine's card (a column the table hides until shown). A profile's builder edits its requests.
   Requests only place work; the node makes its allocatable memory the ceiling of all its workers together
@@ -2862,8 +2871,8 @@ flowchart LR
     - **Registering it** from a manifest (GitHub's "Registering a GitHub App from a manifest"; Omnara's guided
       setup, `docs/integrations/github.mdx:20-75`, `internal/httpapi/github_app_setup_routes.go:88-107`): the page
       `/api/v1/integrations/github/app/setup`, which only the owner's session or token opens, posts the manifest to
-      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues and
-      Contents read and write and Actions, Checks and Commit statuses read; events `check_suite`, `workflow_run`,
+      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues,
+      Contents, Actions read and write and Checks and Commit statuses read; events `check_suite`, `workflow_run`,
       `pull_request`, `issue_comment`, `pull_request_review` and `pull_request_review_comment`; its webhook at
       `<HYPOMNEMA_PUBLIC_URL>/api/v1/integrations/github/events`, its redirect at `…/app/callback` and its setup
       URL at `…/app/installed`. The page needs the public URL to be HTTPS. The state is random, kept in memory for

@@ -125,7 +125,7 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			t.FailureCount, t.Spec)
 
 		if w := val(t.WaitingReason); w != "" {
-			e.printf("waiting: %s\n", waitingLine(w))
+			e.printf("waiting: %s\n", waitingLine(w, "  "))
 		}
 
 		if t.Usage != nil {

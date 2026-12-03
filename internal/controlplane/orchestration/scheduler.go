@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
@@ -235,11 +236,13 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		return err
 	}
 
-	// A Task held on a later entry of its chain goes back to an earlier one that is free again (issue #1424).
+	// A Task held on a later entry of its chain goes back to an earlier one that is free again (issue #1424). tried
+	// is why each other entry of the chain could not run, as placement found it, for the waiting reason.
 	var spec *DispatchSpec
+	var tried []string
 	if r.chainIndex > 0 && (held || p.roleCoolingUntil(r) != 0) {
 		var back resolved
-		spec, back, err = placeEarlierEntry(ctx, q, p, task, r, host, recentExpiries)
+		spec, back, err = placeEarlierEntry(ctx, q, p, task, r, host, recentExpiries, &tried)
 		if err != nil {
 			return err
 		}
@@ -247,16 +250,25 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			r = back
 		}
 	}
+	earlier := len(tried) // the lines of the entries before its own, which go before its own line
 	// Held on its entry, it goes down the chain as it is now when that has an entry for it its chain did not have
 	// when the wait was set (issue #1446).
 	if spec == nil && held && !stale {
 		var down resolved
-		spec, down, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "")
+		spec, down, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "", &tried)
 		if err != nil {
 			return err
 		}
 		if spec == nil {
-			return nil // its not_before holds it; why it waits was said when it was set
+			// Its not_before holds it; why it waits on its entry was said when it was set, and stays the first line.
+			// The other lines are made again each pass, so an entry the chain no longer has is not named.
+			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
+			first = or(first, ReasonAccountsCooling)
+			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
+			if err != nil || !task.WaitingReason.Valid && shown == first {
+				return err
+			}
+			return recordTaskWait(ctx, q, task, shown)
 		}
 		r = down
 	}
@@ -270,22 +282,33 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 		// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
 		// (issue #1336).
-		if spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount) {
-			spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason)
+		triedChain := spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount)
+		if triedChain {
+			spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason, &tried)
 			if err != nil {
 				return err
 			}
 		}
 
 		if spec == nil {
-			if p.gatewayCoolingUntil(r) != 0 {
-				shown := ReasonAccountsCooling
+			cooling := p.gatewayCoolingUntil(r) != 0
+			shown := or(reason, ReasonAccountsCooling)
+			if cooling {
+				shown = ReasonAccountsCooling
 				if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
 					shown = gatewayCoolingReason(r.model, wait.until)
 				}
+			}
+			if triedChain || len(tried) > 0 {
+				lines := p.withOwnLine(task, r, held && !stale, shown, tried, earlier)
+				if shown, err = chainWait(ctx, q, task, shown, lines); err != nil {
+					return err
+				}
+			}
+			if cooling {
 				return recordTaskWait(ctx, q, task, shown)
 			}
-			return s.wait(ctx, q, now, task, reason, out)
+			return s.waitShowing(ctx, q, now, task, reason, shown, out)
 		}
 	}
 
@@ -624,7 +647,15 @@ func hostOf(run store.Run, task store.Task) where {
 func (s *Service) wait(ctx context.Context, q *store.Queries, now int64, task store.Task, reason string,
 	out *Scheduled,
 ) error {
-	if err := recordTaskWait(ctx, q, task, or(reason, ReasonAccountsCooling)); err != nil {
+	return s.waitShowing(ctx, q, now, task, reason, or(reason, ReasonAccountsCooling), out)
+}
+
+// waitShowing is wait with the text the Task shows: the reason, with a line for each other entry of its chain when it
+// was tried (chainWait).
+func (s *Service) waitShowing(ctx context.Context, q *store.Queries, now int64, task store.Task, reason, shown string,
+	out *Scheduled,
+) error {
+	if err := recordTaskWait(ctx, q, task, shown); err != nil {
 		return err
 	}
 
@@ -765,7 +796,7 @@ func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task s
 // service approved for the Task keeps it where it is (mayHandOff). That a Task goes back up its chain is inference: no
 // reference has a chain held across attempts.
 func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved, host where,
-	recentExpiries map[string]bool,
+	recentExpiries map[string]bool, tried *[]string,
 ) (*DispatchSpec, resolved, error) {
 	if r.chainIndex == 0 || task.Runtime.Valid || task.Model.Valid {
 		return nil, r, nil
@@ -801,24 +832,29 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		return nil, r, notFound(err, "profile version", r.versionID)
 	}
 	for index := range r.chainIndex {
+		name := entryName(r.chain[index])
 		earlier, err := resolveRoleEntry(ctx, q, version, task, r.chain, index)
 		if errors.Is(err, profilestore.ErrRoleEntry) {
+			*tried = append(*tried, err.Error())
 			continue
 		}
 		if err != nil {
 			return nil, r, err
 		}
 		earlier.stored, earlier.fresh = r.stored, len(r.stored) > 0 && entryIndex(r.stored, r.chain[index]) < 0
-		if p.roleCoolingUntil(earlier) != 0 {
+		if rests := p.roleCoolingUntil(earlier); rests != 0 {
+			*tried = append(*tried, restingLine(name, rests))
 			continue
 		}
 		var spec *DispatchSpec
+		var wait string
 		if open {
-			spec, _ = placeHandoff(p, conv, earlier, host.asking(earlier))
+			spec, wait = placeHandoff(p, conv, earlier, host.asking(earlier))
 		} else {
-			spec, _ = placeNew(p, task, earlier, host.asking(earlier), recentExpiries)
+			spec, wait = placeNew(p, task, earlier, host.asking(earlier), recentExpiries)
 		}
 		if spec == nil {
+			*tried = append(*tried, p.unplacedLine(name, earlier, wait))
 			continue
 		}
 		earlier.handoff = open && last.Handoff == 1
