@@ -146,9 +146,9 @@ RETURNING seq;
 -- (MarkDeliveredSeqs), a stamp above every earlier one of the chat, so the row with the highest stamp is the one pi
 -- was given last, the highest seq of its delivery breaking the tie. An input not given yet counts only to end his
 -- turn, at once (issue #468): any other person's message or wake-up not given wins over every given row; his own
--- message, or a wake-up marked his, makes the turn his only once given. Only the chat's last 20 inputs are read,
--- through chat_messages_chat: the input pi was given last is among them unless more than 20 owner messages were
--- given while one older input waited.
+-- message, or a wake-up marked his, makes the turn his only once given. Every input of the chat is read, through
+-- chat_messages_chat, as owner_only already reads every row of the chat when it holds none but his: no window of
+-- recent rows, since any number of his messages can be given after an older input (review round 3 of PR #1782).
 SELECT role, sender_id, wake_by, wake_todo,
        CAST(NOT EXISTS (SELECT 1 FROM chat_messages o WHERE o.chat_id = @chat_id
                           AND (o.role = 'owner' OR o.event_seq IS NOT NULL OR o.to_coordinator = 1)
@@ -156,12 +156,9 @@ SELECT role, sender_id, wake_by, wake_todo,
                           AND NOT (o.role = 'owner' AND o.sender_id IS NULL)
                           AND coalesce(o.wake_by, '') NOT IN ('owner', 'bot_for_owner'))
             AND NOT EXISTS (SELECT 1 FROM routine_runs r WHERE r.chat_id = @chat_id) AS INTEGER) AS owner_only
-FROM (SELECT seq, role, sender_id, wake_by, wake_todo, delivered_at FROM chat_messages
-      WHERE chat_id = @chat_id AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
-        AND kind <> 'continued'
-      ORDER BY seq DESC
-      LIMIT 20) recent
-WHERE NOT (delivered_at IS NULL AND ((role = 'owner' AND sender_id IS NULL)
+FROM chat_messages
+WHERE chat_id = @chat_id AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1) AND kind <> 'continued'
+  AND NOT (delivered_at IS NULL AND ((role = 'owner' AND sender_id IS NULL)
                                      OR coalesce(wake_by, '') IN ('owner', 'bot_for_owner')))
 ORDER BY delivered_at IS NULL DESC, delivered_at DESC, seq DESC
 LIMIT 1;
@@ -169,13 +166,11 @@ LIMIT 1;
 -- name: ChatDeliveryStamp :one
 -- The delivered_at of a delivery to the chat's pi: now, or one above the chat's last stamp when that is not below
 -- now (a delivery in the same millisecond, a clock stepped back), so the order of deliveries is the order of their
--- stamps (LastTurnInput). The last stamp is read among the same 20 inputs LastTurnInput reads.
+-- stamps (LastTurnInput). The last stamp is read over every row of the chat, however many newer rows wait
+-- (review round 3 of PR #1782).
 SELECT CAST(max(sqlc.arg(now), coalesce(max(delivered_at), 0) + 1) AS INTEGER) AS stamp
-FROM (SELECT delivered_at FROM chat_messages
-      WHERE chat_id = sqlc.arg(chat_id) AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1)
-        AND kind <> 'continued'
-      ORDER BY seq DESC
-      LIMIT 20);
+FROM chat_messages
+WHERE chat_id = sqlc.arg(chat_id);
 
 -- name: IsReadRun :one
 SELECT EXISTS (SELECT 1 FROM chat_messages WHERE chat_id = chats.id AND read_run = 1)

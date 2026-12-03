@@ -3932,7 +3932,8 @@ flowchart LR
       running turn's input is the one pi was given last, by the order of deliveries, not of rows: the coordinator
       stamps each delivery once pi read the prompt (`delivered_at`, from `ChatDeliveryStamp`, above every earlier
       stamp of the chat), so a wake-up given after his queued message, or after his messages written around it, runs
-      as no turn of his (review rounds 1 and 2 of PR #1782). Only the chat's last 20 inputs are read.
+      as no turn of his (review rounds 1 to 3 of PR #1782). Every input of the chat is read for it, and every row for
+      the stamp, by `chat_id`, with no window of recent rows.
       In an Inbox item's chat, his own words typed in the Inbox (his prompt as he hands the item over, his comment)
       and his own call of the GitHub App (issue #1232) are his turn as his message is, and a wake-up without his words is not (decision 7 of issue #1229); a chat
       that holds **the owner's mark** is his turn while its last input is the hand-off that marked it (the Inbox's
