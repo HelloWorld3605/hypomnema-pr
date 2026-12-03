@@ -239,6 +239,7 @@ func TestADeclinedRequestLeavesTheBotAsItWasAndWakesPiOnce(t *testing.T) {
 	require.NoError(t, w.s.SettleChatTurn(ctx, w.main.ID, "pi-2"))
 	_, err = w.s.AddChatMessage(ctx, w.main.ID, ChatOwner, "try again, I'll allow it")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.s, w.main.ID)
 	require.NoError(t, w.s.MarkChatTurn(ctx, w.main.ID, "pi-3"))
 
 	fresh := w.request(t, "google:team")

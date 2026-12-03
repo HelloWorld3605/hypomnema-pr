@@ -1197,11 +1197,16 @@ func (s *Service) ChatsWithUndelivered(ctx context.Context) ([]string, error) {
 }
 
 // MarkDelivered records that pi got a chat's owner messages and wake-ups up
-// to seq.
+// to seq, in one delivery (deliveryStamp).
 func (s *Service) MarkDelivered(ctx context.Context, chatID string, upto int64) error {
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		stamp, err := deliveryStamp(ctx, q, chatID, now)
+		if err != nil {
+			return err
+		}
+
 		return q.MarkChatMessagesDelivered(ctx, store.MarkChatMessagesDeliveredParams{
-			ChatID: chatID, Upto: upto, Now: sql.NullInt64{Int64: now, Valid: true},
+			ChatID: chatID, Upto: upto, Now: sql.NullInt64{Int64: stamp, Valid: true},
 		})
 	}); err != nil {
 		return fmt.Errorf("marking the messages of chat %s delivered: %w", chatID, err)

@@ -2540,7 +2540,8 @@ flowchart LR
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
   through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first three
-  PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source, AWS cost, registered by `serve`;
+  PRs and the fourth, the Bot wake-up, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source,
+  AWS cost, registered by `serve`;
   the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
   `alerting_sources` switches it on.
   - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
@@ -2560,6 +2561,17 @@ flowchart LR
   - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
     (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
     the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
+  - **Bot wake-up** (decision 10): when the owner named a Bot for the source, a finding's first notice or its
+    escalation, never a repeat, a recovering notice or a resolve, also starts one turn of that Bot: after the card,
+    `Service.WakeMainChat` writes a wake-up of the control plane in the Bot's main chat (made when it has none), the
+    one a background command's end writes, which is no turn of the owner's. It carries the card's text inside a
+    `<finding>` tag as data, not instructions, and tells the Bot to explain and change nothing. A source wakes its
+    Bot at most once an hour (`alerting.WakeEvery`, through `TakeWake`, kept in the store across restarts, after
+    Versus's hourly AI quota); a wake-up over it (`rate_limit`), of a source with no Bot (`no_bot`, at info: the
+    store keeps no trace of a Bot named and then deleted, whose link the delete clears), or of a Bot deleted between
+    the read and the wake-up (`bot_gone`) is skipped with its reason logged (`alerting.wake_skipped`), and the card
+    goes alone. The closing words of the `<finding>` tag are defused in the title and the text. The wake-up follows
+    the recorded notice, so a restart never wakes twice.
   - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
     rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
     state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
@@ -3947,9 +3959,15 @@ flowchart LR
       and a Channel person's id and name otherwise, in a direct chat and in a group. The migration gave the rows
       of a direct chat with someone else that person, and the rows of a group's chat a sender not known (`''`).
       `orchestration.OwnerTurn` says a chat is on **the owner's turn** when the last of its messages pi is given
-      as a turn (a person's message, a wake-up, an answered Approval for the coordinator), delivered or not, is
-      the owner's own: another person's message, a Run's event, a Routine's run and an Approval answered after
-      its request each end it (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never an owner turn").
+      as a turn (a person's message, a wake-up, an answered Approval for the coordinator) is the owner's own:
+      another person's message, a Run's event, a Routine's run and an Approval answered after its request each end
+      it as soon as they are written, delivered or not (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never
+      an owner turn"); his own message, or a wake-up marked his, makes it his only once pi was given it. The
+      running turn's input is the one pi was given last, by the order of deliveries, not of rows: the coordinator
+      stamps each delivery once pi read the prompt (`delivered_at`, from `ChatDeliveryStamp`, above every earlier
+      stamp of the chat), so a wake-up given after his queued message, or after his messages written around it, runs
+      as no turn of his (review rounds 1 to 3 of PR #1782). Every input of the chat is read for it, and every row for
+      the stamp, by `chat_id`, with no window of recent rows.
       In an Inbox item's chat, his own words typed in the Inbox (his prompt as he hands the item over, his comment)
       and his own call of the GitHub App (issue #1232) are his turn as his message is, and a wake-up without his words is not (decision 7 of issue #1229); a chat
       that holds **the owner's mark** is his turn while its last input is the hand-off that marked it (the Inbox's

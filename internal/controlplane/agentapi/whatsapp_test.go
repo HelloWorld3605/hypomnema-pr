@@ -126,6 +126,7 @@ func TestTheOwnersWhatsAppIsABotsOnHisTurn(t *testing.T) {
 
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what is new in the PMO group?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	assert.Subset(t, toolNames(w.tools(pi)), []string{
 		agenttool.ToolWhatsAppChats, agenttool.ToolWhatsAppMessages, agenttool.ToolWhatsAppMedia,
@@ -187,6 +188,7 @@ func TestABotSendsAsTheOwnerOnlyAfterHisApproval(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "tell the PMO group the quote is ready")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	call := `{"chat":"120363@g.us","text":"Báo giá đã sẵn sàng"}`
 
@@ -239,6 +241,7 @@ func TestABotTagsAMemberOfAGroupAsTheOwnerApproves(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "tag Lan in PMO: the quote is ready")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	legacy, err := json.Marshal(w.tools(pi))
 	require.NoError(t, err)
@@ -321,6 +324,7 @@ func TestASendTheOwnerApprovesSlowlyStillAnswers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "send the test message")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	_, text, isError := w.use(pi, agenttool.ToolWhatsAppSend, `{"chat":"120363@g.us","text":"test"}`)
 	require.False(t, isError, text)
@@ -356,6 +360,7 @@ func TestTheOwnersZaloIsReadAndWrittenAsHisWhatsAppIs(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "tell the PMO group the quote is ready")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	names := toolNames(w.tools(pi))
 	assert.Subset(t, names, []string{
@@ -411,6 +416,7 @@ func TestASendApprovedAfterItsTurnEndedIsSentOnce(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "tell the PMO group the quote is ready")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	// On his turn the send was asked; the fake judge keeps its digest, which the real approval is asked with.
 	w.judge.approved = false
@@ -459,6 +465,7 @@ func TestASendApprovedAfterItsTurnEndedIsSentOnce(t *testing.T) {
 
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "now read the group")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	_, text, isError = w.use(pi, agenttool.ToolWhatsAppMessages, `{"chat":"120363@g.us"}`)
 	require.False(t, isError, text)
@@ -503,6 +510,7 @@ func TestAnImageIsGivenByItsBytesAndOneAModelCannotViewIsNot(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what are these photos?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	open := func(id string) (images []string, text string) {
 		status, body := w.call(http.MethodPost, agenttool.PathToolsCall, pi, agenttool.BrowserCall{

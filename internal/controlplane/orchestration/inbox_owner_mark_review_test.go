@@ -13,6 +13,9 @@ import (
 func (w passWorld) botAdds(by, chat, to string) inboxstore.Todo {
 	w.t.Helper()
 
+	// The Bot adds it from a turn pi was given.
+	givenToPi(w.t.Context(), w.t, w.s, chat)
+
 	td, err := w.s.Inbox().Create(w.t.Context(), asBot(by), inboxstore.NewTodo{
 		Title: "Read the group for Kai", State: inboxstore.Open, Chat: chat,
 		Source:   inboxstore.Source{Kind: inboxstore.FromChat, ID: chat},
@@ -104,6 +107,7 @@ func TestReviewOwnerMarkMakesNoNewConnectionCardAfterADecline(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.s.AddChatMessage(ctx, mainChat.ID, ChatOwner, "ask hr to check the team's calendar")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.s, mainChat.ID)
 
 	td, err := w.s.Inbox().Create(ctx, asBot(DefaultBotID), inboxstore.NewTodo{
 		Title: "Check the team's calendar", State: inboxstore.Open, Chat: mainChat.ID,
@@ -144,6 +148,7 @@ func TestReviewOwnerMarkMakesNoNewConnectionCardAfterADecline(t *testing.T) {
 	require.NoError(t, w.s.SettleChatTurn(ctx, td.Chat, "pi-2"))
 	_, err = w.s.AddChatMessage(ctx, td.Chat, ChatOwner, "try again, I'll allow it")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.s, td.Chat)
 	require.NoError(t, w.s.MarkChatTurn(ctx, td.Chat, "pi-3"))
 
 	fresh := w.request(t, "google:team")
@@ -190,6 +195,9 @@ func TestReviewOwnerMarkTakesNoChatWokenWithoutProofBefore(t *testing.T) {
 	require.NoError(t, err)
 
 	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
+
+	_, err = db.ExecContext(ctx, `UPDATE chat_messages SET delivered_at = 3`)
+	require.NoError(t, err)
 
 	mine, err := s.OwnerTurn(ctx, "cht_item")
 	require.NoError(t, err)

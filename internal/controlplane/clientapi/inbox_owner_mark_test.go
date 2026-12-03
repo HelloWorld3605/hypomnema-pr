@@ -28,7 +28,5 @@ func TestReviewOwnerMarkFromTheClientAPI(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, td.Chat)
 
-	mine, err := w.svc.OwnerTurn(ctx, td.Chat)
-	require.NoError(t, err)
-	assert.True(t, mine)
+	assert.True(t, ownerTurnGiven(t, w.svc, td.Chat))
 }
