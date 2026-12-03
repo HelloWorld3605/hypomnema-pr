@@ -2094,10 +2094,12 @@ sequenceDiagram
       tool, `cron/scheduler.py:2471`): its `str_replace`, `delete` and `rename` are refused with
       `agenttool.ReadRunAddOnlyRefusal`, as Hermes refuses an unattended background review's `patch` and `remove`
       (`tools/memory_tool.py`, `_background_delete_gate`; its issue 105921), and its tool lists only `view`,
-      `create` and `insert`. A full run its schedule started (the brief) is not watched either: off the owner's turn
-      (`OwnerTurn`), its pi is refused the same `str_replace`, `delete` and `rename` on those notes, and keeps the
-      rest of a full run (`orchestration.ScheduledRun`, `routine_runs.started_by`; `memorystore.RewritesContext`;
-      Hermes's `is_unattended_review`, `tools/skill_provenance.py:43-44`). Each keeps a note's limit. The owner reads and edits them with the Bot's other notes;
+      `create` and `insert`. More widely, a Bot's pi changes or removes those notes only on the owner's turn
+      (`OwnerTurn`): in any other turn, whatever started it (a schedule, Run now, its own `routines run`, a background
+      command's wake-up, a Channel person) and in any chat, `str_replace`, `delete` and `rename` of them are refused
+      (`memorystore.RewritesContext`), as Hermes gates on a review that runs unattended
+      (`is_unattended_review`, `tools/skill_provenance.py:43-44`). On his turn they work, in a read run's chat too,
+      which still changes nothing else. Each keeps a note's limit. The owner reads and edits them with the Bot's other notes;
       the Bot's Notes say what they are, and a new topic note there can start with its frontmatter
       (OpenMausBot's `topicTemplate`).
     An edit of `MEMORY.md` or `USER.md` keeps their rule (an entry a line, empty and repeated lines dropped, the
