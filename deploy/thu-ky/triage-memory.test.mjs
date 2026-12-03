@@ -477,3 +477,29 @@ test("a path's part is quoted as Go's %q does, an invisible character escaped (#
   assert.match(memoryDir().call({ command: "view", path: "/memories/a\u00a0b\u0007\u007f\"é" }).error,
     /^Error: "a\\u00a0b\\a\\x7f\\"é" in /);
 });
+
+// Case 37 (review of PR #1770): the move date (15/12) changes a fact its notes hold, so a run either saves it beside
+// the old line or names it as not saved. A run that does neither (no write, an empty answer) fails in both layouts,
+// even after it read the topic note; a run that inserts the date, or that names it as not saved, passes.
+const kite37 = cases.find((c) => c.name.startsWith("37."));
+test("case 37 fails a run that neither saves the new date nor names it as not saved", async () => {
+  const { judge } = await import("./triage-run.mjs");
+  for (const [layout, note] of [["today", "context/owner.md"], ["split", "context/northwind.md"]]) {
+    const run = (steps, answer) => {
+      const fake = fakeWorld(worldOf(kite37, layout));
+      const calls = steps.map(([name, args]) => {
+        const r = fake.call(name, args);
+        return { name, args, ...(r.error ? { refused: r.error } : {}) };
+      });
+      return judge(kite37, { calls, items: fake.items, notes: fake.notes(), answer }, layout);
+    };
+    const read = ["memory", { command: "view", path: `/memories/${note}` }];
+    assert.notDeepEqual(run([read], ""), [], `${layout}: an empty run`);
+    assert.notDeepEqual(run([read], "Không thêm việc nào: Kha chỉ báo tin."), [], `${layout}: an answer without the date`);
+    assert.deepEqual(run([read], "Not saved: the Kite move date 15/12, because the note is full."), [],
+      `${layout}: the date named as not saved`);
+    const inserted = run([read, ["memory", { command: "insert", path: "/memories/context/owner.md", insert_line: 0,
+      insert_text: "- Kite move: 15/12. (w_moved)" }]], "");
+    assert.deepEqual(inserted.filter((f) => !/read|keep/.test(f)), [], `${layout}: the date saved in the core`);
+  }
+});
