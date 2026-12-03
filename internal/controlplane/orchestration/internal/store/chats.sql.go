@@ -722,6 +722,8 @@ SELECT role, sender_id, wake_by, wake_todo,
             AND NOT EXISTS (SELECT 1 FROM routine_runs r WHERE r.chat_id = ?1) AS INTEGER) AS owner_only
 FROM chat_messages
 WHERE chat_id = ?1 AND (role = 'owner' OR event_seq IS NOT NULL OR to_coordinator = 1) AND kind <> 'continued'
+  AND NOT (delivered_at IS NULL AND ((role = 'owner' AND sender_id IS NULL)
+                                     OR coalesce(wake_by, '') IN ('owner', 'bot_for_owner')))
 ORDER BY seq DESC
 LIMIT 1
 `
@@ -744,6 +746,10 @@ type LastTurnInputRow struct {
 // his line, the owner giving the item without a word, a background command's end, any other wake-up) and a Routine's
 // run clear a mark there for good, as OpenMausBot's handedInUnproven clears forOwner and its conversation gate
 // refuses a conversation with anyone else's line (server/host/cloud-lending-turns.ts, server/cloud-lending.ts).
+// An input that would make the turn his (his own message, a wake-up marked his) counts only once pi was given it,
+// delivered_at set by the coordinator once pi read the prompt it was in (MarkDeliveredSeqs): until then the running
+// turn is another input's, such as a wake-up given before it, which the coordinator gives as a turn of its own
+// (review round 1 of PR #1782). Any other input ends his turn as soon as it is written, given to pi or not.
 func (q *Queries) LastTurnInput(ctx context.Context, chatID string) (LastTurnInputRow, error) {
 	row := q.db.QueryRowContext(ctx, lastTurnInput, chatID)
 	var i LastTurnInputRow

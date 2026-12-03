@@ -369,7 +369,7 @@ type Notice struct {
 // (state/manager.go:443-454), so a restart never tells it twice; a stop between the two loses that one notice.
 //
 // A first notice or an escalation then wakes bot, when one is named, under the source's rate limit (wake); a repeat
-// never does, nor does a resolve. The wake-up follows the recorded notice, so a restart never wakes twice either.
+// never does, nor does a resolve, and a recovering finding's notice is told with no Bot. The wake-up follows the recorded notice, so a restart never wakes twice either.
 func (a *Alerting) tell(ctx context.Context, timing Timing, bot string, f alertingstore.Finding) {
 	repeat := timing.Repeat
 	if repeat == 0 {
@@ -398,7 +398,7 @@ func (a *Alerting) tell(ctx context.Context, timing Timing, bot string, f alerti
 	n := Notice{Kind: kind, Finding: findingOf(f)}
 	a.send(ctx, n)
 
-	if bot != "" && (kind == NoticeFiring || kind == NoticeEscalated) {
+	if kind == NoticeFiring || kind == NoticeEscalated {
 		a.wake(ctx, bot, n)
 	}
 }

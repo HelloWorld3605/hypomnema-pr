@@ -111,6 +111,7 @@ func TestEveryListedToolIsReachedOnTheCurrentRoutes(t *testing.T) {
 	// the owner's-turn gate and reach their handlers with what they need (review round 2 of PR #1236).
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what did the PMO group say?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	note := filepath.Join(t.TempDir(), "quote.txt")
 	require.NoError(t, os.WriteFile(note, []byte("the quote"), 0o600))

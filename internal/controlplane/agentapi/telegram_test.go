@@ -45,6 +45,7 @@ func TestTheOwnersTelegramIsReadAndWrittenAsHisWhatsAppIs(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what did Minh Anh say on Telegram today?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 
 	names := toolNames(w.tools(pi))
 	assert.Subset(t, names, []string{

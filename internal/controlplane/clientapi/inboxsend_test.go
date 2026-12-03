@@ -265,21 +265,26 @@ func TestInboxFilesReachTheOwnersTurn(t *testing.T) {
 	require.Equal(t, http.StatusOK, hand.StatusCode(), string(hand.Body))
 	require.Equal(t, ptr(chat), hand.JSON200.ChatId)
 
-	owner, err := w.svc.OwnerTurn(ctx, chat)
-	require.NoError(t, err)
-	require.True(t, owner, "the Hand with only files is the owner's own turn")
+	require.True(t, ownerTurnGiven(t, w.svc, chat), "the Hand with only files is the owner's own turn")
 
 	resp, err := w.owner.CommentTodoWithBodyWithResponse(ctx, item.Id, "application/json", strings.NewReader(
 		`{"text":"","attachments":`+file(chat, "screenshot.png", "image/png")+`}`))
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
 
-	owner, err = w.svc.OwnerTurn(ctx, chat)
-	require.NoError(t, err)
-	assert.True(t, owner, "the comment with only files is the owner's own turn")
+	assert.True(t, ownerTurnGiven(t, w.svc, chat), "the comment with only files is the owner's own turn")
 
-	wakes, err := w.svc.Undelivered(ctx, chat)
+	all, err := w.svc.ListChatMessages(ctx, chat, 0, 0)
 	require.NoError(t, err)
+
+	var wakes []orchestration.ChatMessage
+
+	for _, m := range all {
+		if m.Kind == orchestration.ChatWake {
+			wakes = append(wakes, m)
+		}
+	}
+
 	require.Len(t, wakes, 2)
 	for i, name := range []string{"brief.pdf", "screenshot.png"} {
 		assert.Equal(t, orchestration.ChatWake, wakes[i].Kind)

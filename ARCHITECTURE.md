@@ -2567,9 +2567,11 @@ flowchart LR
     one a background command's end writes, which is no turn of the owner's. It carries the card's text inside a
     `<finding>` tag as data, not instructions, and tells the Bot to explain and change nothing. A source wakes its
     Bot at most once an hour (`alerting.WakeEvery`, through `TakeWake`, kept in the store across restarts, after
-    Versus's hourly AI quota); a wake-up over it, of a source with no Bot, or of a Bot deleted meanwhile is skipped
-    with its reason logged (`alerting.wake_skipped`), and the card goes alone. The wake-up follows the recorded
-    notice, so a restart never wakes twice.
+    Versus's hourly AI quota); a wake-up over it (`rate_limit`), of a source with no Bot (`no_bot`, at debug: the
+    store keeps no trace of a Bot named and then deleted, whose link the delete clears), or of a Bot deleted between
+    the read and the wake-up (`bot_gone`) is skipped with its reason logged (`alerting.wake_skipped`), and the card
+    goes alone. The closing words of the `<finding>` tag are defused in the title and the text. The wake-up follows
+    the recorded notice, so a restart never wakes twice.
   - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
     rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
     state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
@@ -3923,9 +3925,12 @@ flowchart LR
       and a Channel person's id and name otherwise, in a direct chat and in a group. The migration gave the rows
       of a direct chat with someone else that person, and the rows of a group's chat a sender not known (`''`).
       `orchestration.OwnerTurn` says a chat is on **the owner's turn** when the last of its messages pi is given
-      as a turn (a person's message, a wake-up, an answered Approval for the coordinator), delivered or not, is
-      the owner's own: another person's message, a Run's event, a Routine's run and an Approval answered after
-      its request each end it (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never an owner turn").
+      as a turn (a person's message, a wake-up, an answered Approval for the coordinator) is the owner's own:
+      another person's message, a Run's event, a Routine's run and an Approval answered after its request each end
+      it as soon as they are written, delivered or not (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never
+      an owner turn"); his own message, or a wake-up marked his, makes it his only once pi was given it
+      (`delivered_at`, which the coordinator sets once pi read the prompt), so a wake-up given before his waiting
+      message runs as no turn of his (review round 1 of PR #1782).
       In an Inbox item's chat, his own words typed in the Inbox (his prompt as he hands the item over, his comment)
       and his own call of the GitHub App (issue #1232) are his turn as his message is, and a wake-up without his words is not (decision 7 of issue #1229); a chat
       that holds **the owner's mark** is his turn while its last input is the hand-off that marked it (the Inbox's
