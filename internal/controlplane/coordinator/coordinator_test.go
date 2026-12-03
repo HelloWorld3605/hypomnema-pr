@@ -1024,6 +1024,8 @@ func TestWatchersSeeAReadValueMasked(t *testing.T) {
 
 	timeout := time.After(10 * time.Second)
 
+	var text strings.Builder
+
 	for {
 		select {
 		case f := <-frames:
@@ -1031,8 +1033,14 @@ func TestWatchersSeeAReadValueMasked(t *testing.T) {
 			require.NoError(t, err)
 			require.NotContains(t, string(data), "sk-fake-live-0123")
 
-			if f.Event == FrameDelta && strings.Contains(string(data), `"kind":"text"`) {
-				assert.Contains(t, string(data), `"delta":"echo: ***"`)
+			var m map[string]any
+			_ = json.Unmarshal(data, &m)
+
+			switch {
+			case f.Event == FrameDelta && m["kind"] == "text":
+				text.WriteString(fmt.Sprint(m["delta"]))
+			case f.Event == FrameState && m["working"] == false:
+				assert.Equal(t, "echo: ***", text.String())
 
 				return
 			}
@@ -1105,8 +1113,9 @@ func TestAValueSplitAcrossDeltasOrCutByTheCapStaysMasked(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, m := range msgs {
-		assert.False(t, strings.Contains(string(m.Parts), splitKey[:5]), "message %d keeps a piece of the value", m.Seq)
-		assert.False(t, strings.Contains(m.Text, splitKey), "message %d keeps the value", m.Seq)
+		if strings.Contains(string(m.Parts), splitKey[:5]) || strings.Contains(m.Text, splitKey) {
+			assert.Failf(t, "a value is kept", "message %d keeps the value or a piece of it", m.Seq)
+		}
 	}
 }
 

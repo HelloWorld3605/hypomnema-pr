@@ -24,6 +24,7 @@ bwrap=/usr/bin/bwrap
 images=/usr/local/lib/hypomnema/pi-image-eviction.mts
 read_files=/usr/local/lib/hypomnema/pi-read-run.mts
 background=/usr/local/lib/hypomnema/pi-background.mts
+secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts
 
 home="$user_home/.hypomnema-coordinator"
 
@@ -181,6 +182,12 @@ fi
 # many screenshots would fail every call once its history is too large, so pi does not start.
 [ -r "$images" ] || fail "pi's image extension $images is not installed (setup-coordinator.sh installs it)"
 set -- "$@" --extension "$images"
+
+# pi's extension that keeps the vault's values this chat read out of its session file (issue #1785): each message is
+# kept with a placeholder for each value, and the values are put back only in the request to the model and in a
+# tool's arguments. Without it a key a Bot read would stay in the session file, so pi does not start.
+[ -r "$secrets" ] || fail "pi's secret extension $secrets is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$secrets"
 
 # pi's models.json is written as pi starts (issue #204): the providers that are the model gateway and their models,
 # as the control plane lists them now, so a Bot given another model needs nothing changed on this machine. Omnigent

@@ -483,6 +483,9 @@ func (s *Service) RecordEffect(ctx context.Context, call NodeCall, e Effect) err
 			return err
 		}
 
+		// Masked after the receipt's hash was taken from the effect as sent (secretmasking.go).
+		e.Ref, e.Payload = s.mask.String(e.Ref), string(s.mask.JSON([]byte(e.Payload)))
+
 		if DispatchStatus(d.Status).settled() {
 			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
 		}
@@ -606,6 +609,17 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 	return nodeVoid(ctx, s, call, "finished", o, func(q *store.Queries, now int64, d store.Dispatch) error {
 		if err := checkEpoch(d, call); err != nil {
 			return err
+		}
+
+		// Masked after the receipt's hash was taken from the outcome as sent (secretmasking.go).
+		o.Result = s.maskResult(o.Result)
+		if o.Gate != nil {
+			gate := s.maskAsk(*o.Gate)
+			o.Gate = &gate
+		}
+
+		if result, err = json.Marshal(o.Result); err != nil {
+			return fmt.Errorf("encoding the result: %w", err)
 		}
 
 		// The gateway's record of a typed refusal outlives the CLI's words for it (review round 1 of PR #1423).

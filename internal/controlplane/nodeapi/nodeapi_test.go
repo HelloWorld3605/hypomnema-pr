@@ -70,14 +70,14 @@ func newPlane(t *testing.T) *plane {
 }
 
 // newLoggedPlane is a plane whose node API writes its log to logger.
-func newLoggedPlane(t *testing.T, logger *slog.Logger) *plane {
+func newLoggedPlane(t *testing.T, logger *slog.Logger, opts ...orchestration.ServiceOption) *plane {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID, opts...)
 
 	// A Claude Code worker runs through the model gateway (issue #381).
 	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
@@ -1816,9 +1816,8 @@ func TestAWorkersReportsKeepAReadValueMasked(t *testing.T) {
 
 	const fakeKey = "sk-fake-worker-0123456789"
 
-	p := newPlane(t)
 	mask := secretmask.New()
-	p.api.WithSecretMask(mask)
+	p := newLoggedPlane(t, slog.New(slog.DiscardHandler), orchestration.WithSecretMask(mask))
 	mask.Add(fakeKey)
 
 	conn := p.connect()
@@ -1883,4 +1882,42 @@ func TestAWorkersReportsKeepAReadValueMasked(t *testing.T) {
 	for _, e := range events.Events {
 		assert.NotContains(t, string(e.Payload), fakeKey, e.Kind)
 	}
+}
+
+// Scenario (review round 1 of PR #1789): a value an agent read may be any string, even a word of the node protocol
+// ("started") or one byte. Only a report's content is masked, never its kind, ids or keys, so the reports still
+// apply. A report whose acknowledgement was lost is sent again after a new value was registered that its content
+// holds; it gets the receipt of the first, not a refusal.
+func TestReportsApplyWhateverValuesAreMasked(t *testing.T) {
+	t.Parallel()
+
+	mask := secretmask.New()
+	p := newLoggedPlane(t, slog.New(slog.DiscardHandler), orchestration.WithSecretMask(mask))
+	mask.Add("started")
+	mask.Add("d")
+
+	conn := p.connect()
+	p.task()
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	require.Equal(t, nodeproto.AckCommitted,
+		p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+	ack := p.report(conn, nodeproto.Report{
+		Kind: nodeproto.ReportStarted, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
+	})
+	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+	ask := nodeproto.Report{
+		ReportID: "rep_ask", Kind: nodeproto.ReportQuestion, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Ask{Text: "use key sk-fake-later-0123?", To: "owner"}),
+	}
+	first := p.report(conn, ask)
+	require.Equal(t, nodeproto.AckCommitted, first.Status, first.Error)
+
+	mask.Add("sk-fake-later-0123")
+
+	again := p.report(conn, ask)
+	assert.Equal(t, first, again, "the report sent again gets its receipt")
 }

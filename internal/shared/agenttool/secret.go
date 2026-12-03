@@ -34,6 +34,22 @@ const (
 	ToolSecretRead = "secret_read"
 )
 
+// PathSecretMask gives a Bot's pi the strings its session file keeps out, each with the placeholder kept in its
+// place: every form of every value read through the secret tool in its chat (pi-secret-mask.mts, issue #1785). Only
+// a pi's own token, bound to its chat, gets an answer.
+const PathSecretMask = "/agent/v1/secrets/mask"
+
+// SecretMask answers PathSecretMask, the longest text first.
+type SecretMask struct {
+	Forms []SecretMaskForm `json:"forms"`
+}
+
+// SecretMaskForm is one string a session file keeps out, and what it keeps in its place.
+type SecretMaskForm struct {
+	Placeholder string `json:"placeholder"`
+	Text        string `json:"text"`
+}
+
 // SecretTools are the secrets' tools.
 var SecretTools = []string{ToolSecretList, ToolSecretRead}
 

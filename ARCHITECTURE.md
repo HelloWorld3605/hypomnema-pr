@@ -2201,7 +2201,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: other MCP servers, pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
+  - Not built: other MCP servers, pi extensions other than those above (image eviction, background, read run, secret mask) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -4221,15 +4221,35 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   scripts). The control plane's wiring (`internal/controlplane/agentsecrets.go`) opens the secret, records the read,
   registers its values with the masker, then answers. Telegram's application credentials stay write-only.
 - A value an agent read is masked as `***` (`internal/controlplane/secretmask`, after GitHub Actions' runner's
-  `SecretMasker`): the whole value and each of its lines, trimmed, with their JSON and URL forms, overlapping
-  matches as one mask; a value or line shorter than 4 characters is not masked (Hermes's floor for a known
-  credential). It is masked in the chat messages kept (text and parts, so a Bot's tool results) and the owner's
-  queued messages (orchestration), the live frames of a Bot's turn (coordinator), every report and transcript batch
-  a node sends before it is applied (nodeapi: items, questions, results, and the events made from them), the memory
-  tool's writes and every tool's answer but `secret_read`'s own (agentapi), and every line of the control plane's
-  log. The masker is memory only; at start it registers again the values of every secret an agent read
-  (`secret_reads.tool`). A token set's `scope` is not masked. What a worker's CLI or pi keeps on its own machine is
-  not the control plane's and is not masked.
+  `SecretMasker`): any non-empty value and each non-empty line of it, trimmed, however short, with their JSON and
+  URL forms, overlapping matches as one mask. In a JSON document only string values are masked, never keys, numbers
+  or structure. A token set's `scope` is not masked. Where it is masked:
+  - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages (orchestration); a
+    background command's wake-up, its output's start masked as the end of a cut text (`Tail`); an artifact's title
+    and text files, and a file that is not text and holds a value is refused, as it cannot be filtered;
+  - a node's reports, in orchestration's write of each and after its receipt's hash was taken from the report as
+    sent, so a report sent again gets its receipt whatever was registered meanwhile: transcript items (text and tool
+    input strings, a piece of a value before the node's cut note masked with `Head`), questions, results, effects and
+    the events made from them;
+  - the live frames of a Bot's turn (coordinator): each text and thinking block goes through a `Stream`, which holds
+    back what may still become a value, so a value pi writes across two deltas is never sent whole; a tool's output
+    is masked before it is cut at 16 KiB;
+  - the memory tool's writes and every tool's answer but `secret_read`'s own (agentapi), and every line of the
+    control plane's log, a list or a struct written as text included.
+- A Bot's pi keeps the values its chat read out of its session file with the extension `pi-secret-mask.mts`
+  (`deploy/coordinator`, given by `hypomnema-pi` to every chat's pi, a read run's too): on `message_end`, whose
+  replacement pi writes to the file, each value becomes a placeholder `«secret <name> v<version>»`; on `context`,
+  which changes only the request, and on `tool_call`, whose input is pi's own copy of the arguments, the placeholders
+  become the values again, so the model and the commands it writes still get them. The values come from
+  `GET /agent/v1/secrets/mask` with pi's token: those read through the tool in its chat, at the version read, which it
+  read already, so the answer is not recorded as a read. A message is kept as a line saying it was not checked when
+  the list cannot be had. A compaction's summary is written from the kept messages. What a worker's CLI keeps on its
+  own machine is not the control plane's and is not masked.
+- The masker is memory only. Each read through the tool records the vault's version read (`secret_reads.version_id`,
+  never the value), and at start the masker opens each of those versions again: a rotated generic secret keeps its
+  earlier versions, so a value read before a rotation is still masked after a restart. A version that cannot be
+  opened (a deleted secret, a token set's version a refresh pruned) is named in the log and is not masked after a
+  restart; keeping such versions longer needs a retention decision of the owner's (issue #1785).
 - `hypomnema secrets show <name>` on the control plane host prints a value and records the read.
 - A provider names a secret as `vault:<name>` in its `api_key_ref`; the model gateway opens that secret for each request it sends there. Deleting a
   secret is refused while a provider or an account names it.

@@ -2,6 +2,7 @@ package agentapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -63,6 +64,26 @@ func (v vaultOf) Read(ctx context.Context, name string, by orchestration.SecretR
 	}
 
 	return values, nil
+}
+
+// ChatForms gives the forms of the values read through the tool in a chat, as the wiring does.
+func (v vaultOf) ChatForms(ctx context.Context, chatID string) ([]agentapi.MaskForm, error) {
+	reads, err := v.svc.SecretsReadInChat(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []agentapi.MaskForm
+
+	for _, r := range reads {
+		for _, value := range v.secrets[r.Secret] {
+			for _, f := range secretmask.Forms(value) {
+				out = append(out, agentapi.MaskForm{Placeholder: "«secret " + r.Secret + "»", Text: f.Text})
+			}
+		}
+	}
+
+	return out, nil
 }
 
 func newSecretsWorld(t *testing.T) (*world, *secretmask.Masker) {
@@ -187,4 +208,42 @@ func TestAReadValueIsMaskedInTheOtherToolsAnswersAndInMemory(t *testing.T) {
 	note, err := w.svc.Memories().ReadNote(t.Context(), dir, "/memories/after.md")
 	require.NoError(t, err)
 	assert.Equal(t, "the key is ***", strings.TrimSpace(note.Text), "a note written after the read keeps ***")
+}
+
+// Scenario (review round 1 of PR #1789): a Bot's pi asks which strings its session file keeps out. It gets the values
+// read in its own chat, and only those; a chat that read nothing gets none, and a worker, which keeps no session on
+// the control plane, is refused.
+func TestABotsPiIsToldTheValuesItsChatRead(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newSecretsWorld(t)
+
+	pi, _ := w.botPi(orchestration.Bot{Name: "vmap"})
+	worker := w.workerOf("node_a", "")
+
+	otherBot, err := w.svc.PutBot(t.Context(), orchestration.Bot{Name: "other"})
+	require.NoError(t, err)
+	otherChat, err := w.svc.CreateChat(t.Context(), otherBot.ID, "")
+	require.NoError(t, err)
+	other, err := w.svc.AddBotToken(t.Context(), "pi", otherChat.ID, otherBot.ID)
+	require.NoError(t, err)
+
+	_, _, isError := w.use(pi, agenttool.ToolSecretRead, `{"name":"vmap-llm-nonprod"}`)
+	require.False(t, isError)
+
+	status, body := w.call(http.MethodGet, agenttool.PathSecretMask, pi, nil)
+	require.Equal(t, http.StatusOK, status, string(body))
+
+	var mask agenttool.SecretMask
+	require.NoError(t, json.Unmarshal(body, &mask))
+	require.NotEmpty(t, mask.Forms)
+	assert.Equal(t, fakeAPIKey, mask.Forms[0].Text)
+	assert.Equal(t, "«secret vmap-llm-nonprod»", mask.Forms[0].Placeholder)
+
+	status, body = w.call(http.MethodGet, agenttool.PathSecretMask, other, nil)
+	require.Equal(t, http.StatusOK, status)
+	assert.JSONEq(t, `{"forms":[]}`, string(body), "another chat read nothing")
+
+	status, _ = w.call(http.MethodGet, agenttool.PathSecretMask, worker, nil)
+	assert.Equal(t, http.StatusNotFound, status)
 }

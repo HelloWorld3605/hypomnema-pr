@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging/telegram"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
@@ -128,4 +129,10 @@ func TestARotatedSecretsReadValueIsStillMaskedAfterARestart(t *testing.T) {
 	restarted := secretmask.New()
 	maskReadSecrets(ctx, a.svc, a.tokens.vault, restarted, slog.New(slog.DiscardHandler))
 	assert.Equal(t, "***", restarted.String("sk-fake-old-0123456789"), "the value read is masked")
+
+	forms, err := secrets.ChatForms(ctx, "c")
+	require.NoError(t, err)
+	require.NotEmpty(t, forms)
+	assert.Equal(t, agentapi.MaskForm{Placeholder: "«secret rotating-key v1»", Text: "sk-fake-old-0123456789"}, forms[0],
+		"the chat's pi keeps out the value it read, not the new one")
 }

@@ -457,7 +457,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithModelKeys(workerKeys.Key).
 		WithModelSizes(workerKeys.Sizes).
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
-		WithReleaseURL(cfg.NodeReleaseURL).WithSecretMask(mask)
+		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {

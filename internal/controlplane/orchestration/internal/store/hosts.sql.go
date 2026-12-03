@@ -256,10 +256,10 @@ func (q *Queries) InsertAgentSession(ctx context.Context, arg InsertAgentSession
 }
 
 const insertSecretRead = `-- name: InsertSecretRead :exec
-INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, created_at)
+INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6,
         COALESCE((SELECT t.run_id FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.id = ?7), ''),
-        ?7, ?8)
+        ?7, ?8, ?9)
 `
 
 type InsertSecretReadParams struct {
@@ -270,6 +270,7 @@ type InsertSecretReadParams struct {
 	Bot        string
 	ChatID     string
 	DispatchID string
+	VersionID  string
 	Now        int64
 }
 
@@ -283,6 +284,7 @@ func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadPara
 		arg.Bot,
 		arg.ChatID,
 		arg.DispatchID,
+		arg.VersionID,
 		arg.Now,
 	)
 	return err
@@ -611,23 +613,62 @@ func (q *Queries) ListSecretReads(ctx context.Context, arg ListSecretReadsParams
 }
 
 const listSecretsReadByTool = `-- name: ListSecretsReadByTool :many
-SELECT DISTINCT secret FROM secret_reads WHERE tool = 1 ORDER BY secret
+SELECT DISTINCT secret, version_id FROM secret_reads WHERE tool = 1 ORDER BY secret, version_id
 `
 
-// The secrets an agent read through its tool, whose values are masked.
-func (q *Queries) ListSecretsReadByTool(ctx context.Context) ([]string, error) {
+type ListSecretsReadByToolRow struct {
+	Secret    string
+	VersionID string
+}
+
+// The secrets, and the versions of them, an agent read through its tool, whose values are masked.
+func (q *Queries) ListSecretsReadByTool(ctx context.Context) ([]ListSecretsReadByToolRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSecretsReadByTool)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListSecretsReadByToolRow{}
 	for rows.Next() {
-		var secret string
-		if err := rows.Scan(&secret); err != nil {
+		var i ListSecretsReadByToolRow
+		if err := rows.Scan(&i.Secret, &i.VersionID); err != nil {
 			return nil, err
 		}
-		items = append(items, secret)
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSecretsReadInChat = `-- name: ListSecretsReadInChat :many
+SELECT DISTINCT secret, version_id FROM secret_reads WHERE tool = 1 AND chat_id = ?1
+ORDER BY secret, version_id
+`
+
+type ListSecretsReadInChatRow struct {
+	Secret    string
+	VersionID string
+}
+
+// The secrets, and the versions of them, read through the secret tool in a chat.
+func (q *Queries) ListSecretsReadInChat(ctx context.Context, chatID string) ([]ListSecretsReadInChatRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSecretsReadInChat, chatID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSecretsReadInChatRow{}
+	for rows.Next() {
+		var i ListSecretsReadInChatRow
+		if err := rows.Scan(&i.Secret, &i.VersionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

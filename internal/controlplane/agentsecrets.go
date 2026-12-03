@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -56,6 +58,9 @@ func (a agentSecrets) Read(ctx context.Context, name string, by orchestration.Se
 		return nil, secretError(err)
 	}
 
+	// The version read is recorded, not its value: the masker opens it again when the control plane starts.
+	by.VersionID = opened.VersionID
+
 	if err := a.svc.RecordSecretRead(ctx, name, by); err != nil {
 		return nil, err
 	}
@@ -65,14 +70,77 @@ func (a agentSecrets) Read(ctx context.Context, name string, by orchestration.Se
 	return maps.Clone(opened.Payload), nil
 }
 
+// ChatForms are the strings a chat's pi keeps out of its session file (issue #1785, pi-secret-mask.mts): every form
+// of every value read through the secret tool in that chat, at the version read, each with the placeholder the file
+// keeps in its place. They are values the chat read already, so giving them again is no new read and is not
+// recorded. A version that cannot be opened now (its secret deleted) is left out.
+func (a agentSecrets) ChatForms(ctx context.Context, chatID string) ([]agentapi.MaskForm, error) {
+	reads, err := a.svc.SecretsReadInChat(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []agentapi.MaskForm
+
+	seen := map[string]bool{}
+
+	for _, r := range reads {
+		opened, err := openRead(ctx, a.vault, r)
+		if err != nil {
+			continue
+		}
+
+		for _, key := range slices.Sorted(maps.Keys(opened.Payload)) {
+			if key == vault.KeyScope {
+				continue
+			}
+
+			label := r.Secret + " v" + strconv.Itoa(opened.Version)
+			if key != vault.KeyValue {
+				label += " " + key
+			}
+
+			for _, f := range secretmask.Forms(opened.Payload[key]) {
+				if seen[f.Text] {
+					continue
+				}
+
+				seen[f.Text] = true
+
+				of := strings.TrimSpace(strings.TrimPrefix(f.Of, "value"))
+				if of != "" {
+					of = " " + of
+				}
+
+				out = append(out, agentapi.MaskForm{Placeholder: "«secret " + label + of + "»", Text: f.Text})
+			}
+		}
+	}
+
+	slices.SortStableFunc(out, func(x, y agentapi.MaskForm) int { return len(y.Text) - len(x.Text) })
+
+	return out, nil
+}
+
+// openRead opens the version a read names, or the secret as it is now for a read recorded without one.
+func openRead(ctx context.Context, secrets *vault.Service, r orchestration.ReadVersion) (vault.Opened, error) {
+	if r.VersionID != "" {
+		return secrets.OpenVersion(ctx, r.VersionID)
+	}
+
+	return secrets.Open(ctx, r.Secret)
+}
+
 // maskReadSecrets registers again, as the control plane starts, the values of every secret an agent read through
-// its tool: the masker is memory only, as the runner's and OpenClaw's are (src/logging/secret-redaction-registry.ts),
-// and a worker that read a value before a restart still reports after it. A secret that cannot be opened now
-// (deleted, or its root key gone) is skipped and named in the log.
+// its tool, at the version it read: the masker is memory only, as the runner's and OpenClaw's are
+// (src/logging/secret-redaction-registry.ts), and a worker that read a value before a restart still reports after
+// it. A rotated secret's earlier versions stay in the vault, so a value read before a rotation is masked. A version
+// that cannot be opened now (its secret deleted, a token set's version pruned by a refresh, its root key gone) is
+// skipped and named in the log: no value is kept anywhere else to mask it with.
 func maskReadSecrets(ctx context.Context, svc *orchestration.Service, secrets *vault.Service,
 	mask *secretmask.Masker, logger *slog.Logger,
 ) {
-	names, err := svc.SecretsReadByTool(ctx)
+	reads, err := svc.SecretsReadByTool(ctx)
 	if err != nil {
 		logger.WarnContext(ctx, "the secrets agents read could not be listed to mask them",
 			slog.String("event", "controlplane.secret_mask_failed"), slog.String("error", err.Error()))
@@ -80,11 +148,11 @@ func maskReadSecrets(ctx context.Context, svc *orchestration.Service, secrets *v
 		return
 	}
 
-	for _, name := range names {
-		opened, err := secrets.Open(ctx, name)
+	for _, r := range reads {
+		opened, err := openRead(ctx, secrets, r)
 		if err != nil {
 			logger.InfoContext(ctx, "a secret agents read is not masked: it cannot be opened now",
-				slog.String("event", "controlplane.secret_mask_skipped"), slog.String("secret", name),
+				slog.String("event", "controlplane.secret_mask_skipped"), slog.String("secret", r.Secret),
 				slog.String("error", err.Error()))
 
 			continue

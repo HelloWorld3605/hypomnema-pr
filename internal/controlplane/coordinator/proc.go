@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 )
 
 // proc is one running pi in RPC mode for one chat.
@@ -42,6 +43,9 @@ type proc struct {
 	stderr     []string
 	// calls holds the arguments of running tool calls by id, until they end.
 	calls map[string]json.RawMessage
+	// streams mask the live text and thinking of the reply being written, one a block, so that a value an agent
+	// read that pi writes across two deltas is never sent whole (issue #1785); reset at each reply.
+	streams map[string]*secretmask.Stream
 	// stopAsked says the owner stopped the turn that runs (Abort), and
 	// stopKept that its stopped row is kept; both clear when the turn settles.
 	stopAsked bool

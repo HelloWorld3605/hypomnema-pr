@@ -543,6 +543,8 @@ type SecretReadBy struct {
 	Bot        string
 	ChatID     string
 	DispatchID string
+	// VersionID is the vault's version that was read, which the masker opens again at start; empty when unknown.
+	VersionID string
 }
 
 // SecretRead is one time a secret's value was read: by whom, where and when. The value is never part of it.
@@ -571,7 +573,7 @@ func (s *Service) RecordSecretRead(ctx context.Context, secret string, by Secret
 	return s.write(ctx, func(q *store.Queries, now int64) error {
 		return q.InsertSecretRead(ctx, store.InsertSecretReadParams{
 			Secret: secret, TokenID: by.TokenID, Actor: by.Actor, Tool: tool, Bot: by.Bot, ChatID: by.ChatID,
-			DispatchID: by.DispatchID, Now: now,
+			DispatchID: by.DispatchID, VersionID: by.VersionID, Now: now,
 		})
 	})
 }
@@ -597,15 +599,43 @@ func (s *Service) SecretReads(ctx context.Context, secret string, limit int) ([]
 	return out, nil
 }
 
-// SecretsReadByTool names the secrets an agent read through its secret tool, whose values the control plane masks
-// in what it keeps (issue #1785); it masks them again from these when it starts.
-func (s *Service) SecretsReadByTool(ctx context.Context) ([]string, error) {
-	names, err := s.read().ListSecretsReadByTool(ctx)
+// ReadVersion is a secret read through the secret tool, and the vault's version of it that was read; VersionID is
+// empty for a read recorded without one.
+type ReadVersion struct {
+	Secret    string
+	VersionID string
+}
+
+// SecretsReadByTool names the secrets, and their versions, an agent read through its secret tool, whose values the
+// control plane masks in what it keeps (issue #1785); it masks them again from these when it starts.
+func (s *Service) SecretsReadByTool(ctx context.Context) ([]ReadVersion, error) {
+	rows, err := s.read().ListSecretsReadByTool(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing the secrets agents read: %w", err)
 	}
 
-	return names, nil
+	out := make([]ReadVersion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ReadVersion{Secret: r.Secret, VersionID: r.VersionID})
+	}
+
+	return out, nil
+}
+
+// SecretsReadInChat names the secrets, and their versions, read through the secret tool in a chat: what its pi's
+// session keeps out of its file (issue #1785).
+func (s *Service) SecretsReadInChat(ctx context.Context, chatID string) ([]ReadVersion, error) {
+	rows, err := s.read().ListSecretsReadInChat(ctx, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("listing the secrets read in chat %s: %w", chatID, err)
+	}
+
+	out := make([]ReadVersion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ReadVersion{Secret: r.Secret, VersionID: r.VersionID})
+	}
+
+	return out, nil
 }
 
 func connectionFromRow(r store.Connection) Connection {

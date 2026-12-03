@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -110,4 +111,52 @@ func TestALogLineNeverHoldsAReadValue(t *testing.T) {
 	assert.NotContains(t, buf.String(), fakeKey)
 	assert.Contains(t, buf.String(), `"msg":"calling with ***"`)
 	assert.Contains(t, buf.String(), `"n":3`)
+}
+
+// A value streamed across pieces is masked whole, whatever the cuts; what is held back comes with the next piece or
+// the flush, and the joined output is the masked text.
+func TestAStreamMasksAValueSplitAcrossPieces(t *testing.T) {
+	m := secretmask.New()
+	m.Add(fakeKey)
+	m.Add("ab")
+
+	text := "say " + fakeKey + " and ab, then " + fakeKey + "!"
+
+	for size := 1; size <= len(text); size++ {
+		st := m.Stream()
+
+		var out strings.Builder
+
+		for i := 0; i < len(text); i += size {
+			piece := st.Write(text[i:min(i+size, len(text))])
+			assert.NotContains(t, out.String()+piece, fakeKey)
+			out.WriteString(piece)
+		}
+
+		out.WriteString(st.Flush())
+		assert.Equal(t, "say *** and ***, then ***!", out.String(), "pieces of %d bytes", size)
+	}
+}
+
+// A text cut at its end hides the start of a value the cut left; a text cut at its start hides the end of one.
+func TestACutTextHidesThePieceOfAValueAtTheCut(t *testing.T) {
+	m := secretmask.New()
+	m.Add(fakeKey)
+
+	assert.Equal(t, "line ***", m.Head("line "+fakeKey[:7]))
+	assert.Equal(t, "*** rest", m.Tail(fakeKey[5:]+" rest"))
+	assert.Equal(t, "plain text", m.Head("plain text"))
+	assert.True(t, m.Found([]byte("x"+fakeKey)))
+	assert.False(t, m.Found([]byte("x")))
+}
+
+// A log attribute that is a list (Superset's filters) holds no read value.
+func TestALoggedListHoldsNoReadValue(t *testing.T) {
+	var buf bytes.Buffer
+
+	m := secretmask.New()
+	m.Add(fakeKey)
+	slog.New(m.Handler(slog.NewJSONHandler(&buf, nil))).Info("filters", slog.Any("values", []string{"a", fakeKey}))
+
+	assert.NotContains(t, buf.String(), fakeKey)
 }

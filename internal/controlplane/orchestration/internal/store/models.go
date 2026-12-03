@@ -1245,6 +1245,7 @@ type SecretRead struct {
 	ChatID     string
 	RunID      string
 	DispatchID string
+	VersionID  string
 }
 
 type SecretRefreshLease struct {
