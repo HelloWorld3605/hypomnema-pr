@@ -213,8 +213,18 @@ func TestAnArtifactKeepsAReadValueMaskedOrIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "<p>key ***</p>", string(f.Data))
 
-	binary := append([]byte{0x89, 'P', 'N', 'G', 0, 0}, []byte(fakeVaultValue)...)
+	// An opaque file cannot be scanned reliably, even when the raw bytes have no literal match.
+	binary := []byte{0x89, 'P', 'N', 'G', 0, 0}
 	_, _, err = w.s.ShowArtifact(ctx, pi, ShowArtifact{Title: "Chart",
 		Pack: page(t, "<img src=a.png>", artifactpack.File{Path: "a.png", Data: binary})})
 	require.ErrorIs(t, err, ErrInvalid)
+
+	_, _, err = w.s.ShowArtifact(ctx, pi, ShowArtifact{Title: "Unsafe path",
+		Pack: page(t, "<p>hello</p>", artifactpack.File{Path: fakeVaultValue + ".txt", Data: []byte("notes")})})
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.NotContains(t, err.Error(), fakeVaultValue)
+
+	list, err := w.s.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "neither rejected artifact was published")
 }

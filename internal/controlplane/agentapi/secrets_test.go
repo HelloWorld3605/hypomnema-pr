@@ -2,7 +2,6 @@ package agentapi_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -210,40 +209,26 @@ func TestAReadValueIsMaskedInTheOtherToolsAnswersAndInMemory(t *testing.T) {
 	assert.Equal(t, "the key is ***", strings.TrimSpace(note.Text), "a note written after the read keeps ***")
 }
 
-// Scenario (review round 1 of PR #1789): a Bot's pi asks which strings its session file keeps out. It gets the values
-// read in its own chat, and only those; a chat that read nothing gets none, and a worker, which keeps no session on
-// the control plane, is refused.
-func TestABotsPiIsToldTheValuesItsChatRead(t *testing.T) {
+// Pi can submit content to redact, without a route that returns stored vault values.
+func TestPiSessionMaskReturnsOnlyRedactedInput(t *testing.T) {
 	t.Parallel()
 
 	w, _ := newSecretsWorld(t)
-
 	pi, _ := w.botPi(orchestration.Bot{Name: "vmap"})
 	worker := w.workerOf("node_a", "")
-
-	otherBot, err := w.svc.PutBot(t.Context(), orchestration.Bot{Name: "other"})
-	require.NoError(t, err)
-	otherChat, err := w.svc.CreateChat(t.Context(), otherBot.ID, "")
-	require.NoError(t, err)
-	other, err := w.svc.AddBotToken(t.Context(), "pi", otherChat.ID, otherBot.ID)
-	require.NoError(t, err)
 
 	_, _, isError := w.use(pi, agenttool.ToolSecretRead, `{"name":"vmap-llm-nonprod"}`)
 	require.False(t, isError)
 
-	status, body := w.call(http.MethodGet, agenttool.PathSecretMask, pi, nil)
+	status, body := w.call(http.MethodPost, agenttool.PathSecretMask, pi,
+		map[string][]string{"text": {"key=" + fakeAPIKey, "ordinary content"}})
 	require.Equal(t, http.StatusOK, status, string(body))
+	assert.JSONEq(t, `{"text":["key=***","ordinary content"]}`, string(body))
 
-	var mask agenttool.SecretMask
-	require.NoError(t, json.Unmarshal(body, &mask))
-	require.NotEmpty(t, mask.Forms)
-	assert.Equal(t, fakeAPIKey, mask.Forms[0].Text)
-	assert.Equal(t, "«secret vmap-llm-nonprod»", mask.Forms[0].Placeholder)
+	status, body = w.call(http.MethodGet, agenttool.PathSecretMask, pi, nil)
+	assert.Equal(t, http.StatusMethodNotAllowed, status)
+	assert.NotContains(t, string(body), fakeAPIKey)
 
-	status, body = w.call(http.MethodGet, agenttool.PathSecretMask, other, nil)
-	require.Equal(t, http.StatusOK, status)
-	assert.JSONEq(t, `{"forms":[]}`, string(body), "another chat read nothing")
-
-	status, _ = w.call(http.MethodGet, agenttool.PathSecretMask, worker, nil)
+	status, _ = w.call(http.MethodPost, agenttool.PathSecretMask, worker, map[string][]string{"text": {"ordinary"}})
 	assert.Equal(t, http.StatusNotFound, status)
 }

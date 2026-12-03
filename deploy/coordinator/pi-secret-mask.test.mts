@@ -129,3 +129,19 @@ test("the values are asked with pi's own token; a control plane without the rout
   missing = true;
   assert.deepEqual(await fetchForms(), []);
 });
+
+test("short matches in session content leave Pi's protocol fields usable", async () => {
+  const pi = fakePi();
+  secretMask(pi as any, async () => FORMS.slice(1));
+  const message = {
+    role: "assistant",
+    stopReason: "toolUse",
+    content: [{ type: "toolCall", id: "cs", name: "bash", arguments: { command: "s" } }],
+  };
+  const kept = (await pi.emit("message_end", { message })).message;
+  assert.equal(kept.role, message.role);
+  assert.equal(kept.stopReason, message.stopReason);
+  assert.equal(kept.content[0].id, message.content[0].id);
+  assert.equal(kept.content[0].name, message.content[0].name);
+  assert.notEqual(kept.content[0].arguments.command, "s");
+});
