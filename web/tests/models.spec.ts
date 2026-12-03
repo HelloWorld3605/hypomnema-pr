@@ -660,22 +660,25 @@ for (const theme of ["light", "dark"] as const) {
 
 // Scenario (issue #1825): a subscription's card carries the egress-pool switch, and each account says the node its
 // requests leave through, with a test that answers the address a provider would see.
-test("the egress pool is on the provider card and each account", async ({ page }) => {
-  await fakeServer(page)
-  await page.goto("/settings/models")
+for (const theme of ["light", "dark"] as const) {
+  test(`the egress pool is on the provider card and each account in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    await fakeServer(page)
+    await page.goto("/settings/models")
 
-  const claude = await card(page, "Claude")
-  await expect(claude.getByTestId("egress-control")).toBeVisible()
-  const work = claude.getByLabel("Claude account work")
-  await expect(work.getByTestId("account-egress")).toContainText("workstation")
+    const claude = await card(page, "Claude")
+    await expect(claude.getByTestId("egress-control")).toBeVisible()
+    const work = claude.getByLabel("Claude account work")
+    await expect(work.getByTestId("account-egress")).toContainText("workstation")
 
-  await work.getByRole("button", { name: "Test egress" }).click()
-  await expect(work.getByText("IP 203.0.113.7")).toBeVisible()
+    await work.getByRole("button", { name: "Test egress" }).click()
+    await expect(work.getByText("IP 203.0.113.7")).toBeVisible()
 
-  expect(await fits(page)).toBe(true)
-  await work.scrollIntoViewIfNeeded()
-  await shot(page, "models-egress")
-})
+    expect(await fits(page)).toBe(true)
+    await work.scrollIntoViewIfNeeded()
+    await shot(page, `models-egress-${theme}`)
+  })
+}
 
 // Scenario (issue #1305, row 6): the OpenCode Go keys rest, each for its own reason. Each card says why in words,
 // with when it ends, and keeps the provider's own words as the badge's title: a 5-hour limit used up is a usage
