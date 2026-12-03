@@ -3576,8 +3576,10 @@ flowchart LR
       requests from their context.
     - Auth is one of `none`, `headers` or `oauth` (`--auth`, and `auth` of the API; absent keeps the label's, and a
       new server is `headers` when it is given some, else `none`). `none` sends no credential and clears the
-      headers; `headers` sends the headers; `oauth` keeps the headers but `Authorization`, which is the token. A
-      change of address or auth forgets the issuer and client, since the new one may have another grant.
+      headers; `headers` sends the headers; `oauth` keeps the headers but `Authorization`, which is the token. An
+      edit that keeps a server's address and auth keeps its issuer and the client its sign-in was made with, so its
+      sign-in; a change of address or auth forgets them, since the new one may have another authorization server and
+      another grant.
     - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so pinned at v1.9.0 and
       covered by the tests of `mcpclient` and `integration` against a fake authorization server). Discovery reads
       the server's 401 `WWW-Authenticate`: the `resource_metadata` it names (RFC 9728), else the well-known address
@@ -3655,8 +3657,9 @@ flowchart LR
       stream of a 2025-11-25 one carries its `notifications/tools/list_changed`. The tools are kept for the server's
       `ttlMs` (the least of its pages'; 0 is stale at once), or, in 2025-11-25, which has none, until the server says
       they changed; then they are read again. A server that cannot be read again keeps the tools it last listed. A
-      changed address, header or timeout opens another session. When a session ends, the next read opens a new
-      one and refreshes the list. `integrations check` also invalidates the list, and removal closes the session.
+      changed address, header, timeout or OAuth grant (its issuer or client) opens another session. When a session
+      ends, the next read opens a new one and refreshes the list. `integrations check` also invalidates the list, and
+      removal closes the session.
       Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
       the list it last answered differs after a call.
     - Not built yet (#1772, steps 4 to 9): the web page (the Services group leaves the Integration out until

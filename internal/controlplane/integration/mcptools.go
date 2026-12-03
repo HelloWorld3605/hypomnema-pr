@@ -118,7 +118,8 @@ func (s *Service) listAgain(label string) {
 	s.liveOf(label).changed.Store(true)
 }
 
-// keyOf names the address, headers and timeouts a session is opened with, without keeping a header's value.
+// keyOf names the address, headers, timeouts and OAuth grant a session is opened with, without keeping a header's
+// value or a token: another address, header, timeout or client opens another session.
 func keyOf(srv mcpclient.Server) string {
 	raw, _ := json.Marshal(srv) //nolint:errchkjson // strings, a map of strings and durations always encode
 	sum := sha256.Sum256(raw)
@@ -135,8 +136,8 @@ func (l *mcpLive) close() {
 	l.session, l.listed, l.key = nil, false, ""
 }
 
-// open is the server's session, opened when there is none or when it was opened with another address, headers or
-// timeouts; l.mu is held.
+// open is the server's session, opened when there is none or when it was opened with another address, headers,
+// timeouts or OAuth grant; l.mu is held.
 func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server) (*mcpclient.Session,
 	error,
 ) {

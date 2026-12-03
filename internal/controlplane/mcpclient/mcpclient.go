@@ -61,6 +61,9 @@ type Server struct {
 	Headers map[string]string
 	// Issuer names the authorization server whose sign-in OAuth gives the access token of; empty without OAuth.
 	Issuer string
+	// OAuthClient is the client the OAuth grant was issued to, without its secret: with Issuer and URL it names the
+	// grant, so another client at the same address and issuer opens another session. Empty without a grant.
+	OAuthClient string `json:"oauth_client,omitempty"`
 	// OAuth gives the access token sent as Authorization: Bearer, for a server signed in to with OAuth (oauth.go).
 	OAuth Tokens `json:"-"`
 	// Secrets are more values no text shown may hold: the access token in use, a client's secret.

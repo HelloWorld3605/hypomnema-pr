@@ -187,11 +187,12 @@ func (m sealedMCP) auth() string {
 	}
 }
 
-// withAuth is what a change makes of a server's auth: its headers, its auth and its issuer, which a new address or
-// another auth forgets, since the new one may have another authorization server.
+// withAuth is what a change makes of a server's auth: its headers, its auth, its issuer and the client its sign-in
+// was made with, which a new address or another auth forgets, since the new one may have another authorization
+// server and another grant. A change that keeps both keeps them, so its sign-in stays.
 // givenHeaders says the change gave headers of its own.
 func (m sealedMCP) withAuth(before sealedMCP, auth *string, givenHeaders bool) (sealedMCP, error) {
-	m.Auth, m.Issuer = before.Auth, before.Issuer
+	m.Auth, m.Issuer, m.ClientID = before.Auth, before.Issuer, before.ClientID
 
 	if auth != nil {
 		switch *auth {
@@ -450,7 +451,7 @@ func (s *Service) mcpSealedServer(ctx context.Context, conn orchestration.Connec
 	}
 
 	if sealed.auth() == MCPAuthOAuth {
-		srv.Issuer = sealed.Issuer
+		srv.Issuer, srv.OAuthClient = sealed.Issuer, sealed.ClientID
 
 		if sealed.Issuer == "" || sealed.ClientID == "" {
 			srv.OAuth = noSignIn{label: conn.Label}
