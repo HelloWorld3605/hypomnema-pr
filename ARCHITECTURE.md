@@ -2552,22 +2552,39 @@ flowchart LR
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
-  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first two
-  PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): no source exists yet, so nothing is read and
-  no row is written at runtime.
-  - **Core**: a source (`Name`, `Collect(ctx, since)`) is registered in a `Registry` with its timing (`Every`, a
-    whole number of the 10 s tick; `For`; `KeepFiringFor`). `serve` runs the scheduler: ticks aligned on 10 s; a
-    source registered and switched on in `alerting_sources` is read on the ticks of its turn, offset by a hash of its
-    name, and skips a turn while its last read runs; the stop waits for the reads. A read that fails changes nothing.
-    `Collect` returns every condition that holds; a fingerprint it leaves out no longer holds. A finding opens
-    `pending` (with `For`) or `firing`, fires after `For`, recovers for `KeepFiringFor` and resolves (Grafana's
-    states). The owner is told when a finding fires (no notified severity yet), when its severity rises above the
-    one he was last told (escalation), again after 4 h firing (Alertmanager's repeat interval), and once when a told
-    finding resolves: the winner of the guarded resolve tells it. A notice is recorded before it is sent, so a
-    restart tells nothing twice.
+  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first three
+  PRs and the fourth, the Bot wake-up, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source,
+  AWS cost, registered by `serve`;
+  the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
+  `alerting_sources` switches it on.
+  - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
+    whole number of the 10 s tick; `For`; `KeepFiringFor`; `Repeat`, the repeat interval, 4 h by default, `NoRepeat`
+    for once per episode). `serve` runs the scheduler: ticks aligned on 10 s; a source registered and switched on in
+    `alerting_sources` is read on the ticks of its turn, offset by a hash of its name, and skips a turn while its
+    last read runs; the stop waits for the reads. A read is given the source's settings as the tick read them (its
+    `Since` and `Connection`), and the end of a read is recorded only while the source still reads that Connection.
+    A read that fails changes nothing. `Collect` returns every condition that holds in what it covered, and the
+    `Scope` of that (labels, such as the AWS account): each finding returned is given them, and only the open
+    findings carrying them are judged, so a fingerprint within the scope that it leaves out no longer holds, and a
+    finding of another scope is left as it is. A finding opens `pending` (with `For`) or `firing`, fires after
+    `For`, recovers for `KeepFiringFor` and resolves (Grafana's states). The owner is told when a finding fires (no
+    notified severity yet), when its severity rises above the one he was last told (escalation), again after its
+    source's `Repeat` firing (Alertmanager's repeat interval), and once when a told finding resolves: the winner of
+    the guarded resolve tells it. A notice is recorded before it is sent, so a restart tells nothing twice.
   - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
     (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
     the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
+  - **Bot wake-up** (decision 10): when the owner named a Bot for the source, a finding's first notice or its
+    escalation, never a repeat, a recovering notice or a resolve, also starts one turn of that Bot: after the card,
+    `Service.WakeMainChat` writes a wake-up of the control plane in the Bot's main chat (made when it has none), the
+    one a background command's end writes, which is no turn of the owner's. It carries the card's text inside a
+    `<finding>` tag as data, not instructions, and tells the Bot to explain and change nothing. A source wakes its
+    Bot at most once an hour (`alerting.WakeEvery`, through `TakeWake`, kept in the store across restarts, after
+    Versus's hourly AI quota); a wake-up over it (`rate_limit`), of a source with no Bot (`no_bot`, at info: the
+    store keeps no trace of a Bot named and then deleted, whose link the delete clears), or of a Bot deleted between
+    the read and the wake-up (`bot_gone`) is skipped with its reason logged (`alerting.wake_skipped`), and the card
+    goes alone. The closing words of the `<finding>` tag are defused in the title and the text. The wake-up follows
+    the recorded notice, so a restart never wakes twice.
   - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
     rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
     state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
@@ -2575,8 +2592,26 @@ flowchart LR
     Grafana's alert state). `Observe` opens one or updates the open one in one transaction; `SetState` is a guarded
     move, `Resolve` ends it. `alerting_costs` keeps a cost source's answers by (source, day, service) with a stale mark,
     so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
-    the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap), the
-    last Bot wake-up (`TakeWake`) and the last read.
+    the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap and
+    counts on the UTC day of its own write, refusing a day earlier than the one counted), the last Bot wake-up
+    (`TakeWake`) and the last read (forgotten when the source is set to another Connection, and recorded only for
+    the Connection the read was of).
+  - **AWS cost** (`alerting/awscost`, source `aws-cost`, read once a day, each finding told once): its Connection
+    (`aws:<label>`) gives the account (the role's) and the session (`integration.RoleProvider`). The last complete
+    day is two days back in UTC. The first read asks Cost Explorer's `GetCostAndUsage` (us-east-1, no SDK retries)
+    for the last 30 complete days in one request, daily, `UnblendedCost`, grouped by service and record type,
+    credits and refunds filtered out; later reads ask only for the days after the last one stored, so a stored day
+    is never asked again. Each page is a paid request taken from a cap of 20 a day; only a whole answer is stored,
+    in `alerting_costs` under `aws-cost:<account>`, so another Connection's account never reads as this one's.
+    Usage (`Usage`, `DiscountedUsage`, `SavingsPlanCoveredUsage`) is summed under the service; every other record
+    type (fees, recurring fees, tax, discounts) is a row of its own, `<type>: <service>`, that no rule reads. The
+    rules run over the 30 days that end on the last day stored, whatever its age: `daily-rise` fires a service above
+    its 14-day average on each of its last 3 days by at least $100 a month (critical from $200); `new-service` fires
+    a service of $1 or more on its last day with no row in the 14 days before. A rule whose days are not all stored
+    finds nothing (an account still learning). A read that fails or hits the cap stores nothing, marks those 30 days
+    stale, finds what the last good read found, however long ago, and is a finding of its own (`read-failed`,
+    subject the account) until a read of the account succeeds. A read's scope is its account, so a read of another
+    Connection's account never resolves this account's findings. Without a Connection nothing is asked.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
@@ -2784,7 +2819,16 @@ flowchart LR
   resolve by themselves and are never escalated (`bot_at_limit:<bot id>` went with the Bot limit, 2026-11-17). The
   API's Task has it as `waiting_reason` while the Task is ready; `hypomnema tasks show` and `runs show` print it as
   a sentence, and the web says it under a queued Task in a chat's docked Run and on the Task's panel ("Waiting:
-  every machine that can run it is busy"). The API's Node has `max_dispatches` (left out for none), `reserved`,
+  every machine that can run it is busy"). A Task that waits after its chain of models was tried (issue #1424) keeps
+  that first line as it was, its own entry's, and has after it a line for each other entry of the chain, as that
+  pass's placement found it: `<provider>/<model>: no account free until <time>` (a gateway model wait or an account
+  cooling), `skipped, it already answered this Task`, `skipped, the same vendor as the author (<vendor>)`, waiting for
+  the first answer to another Task's request, or `no node or account fits`. Under the generic `accounts_cooling`,
+  the Task's own entry gets a line too, `<provider>/<model>: tried again at <time>`, the later of its rest and its
+  `not_before` while that still holds it (not one set on an entry the routing moved it from). The lines are made
+  again each pass, so an entry the routing dropped is no longer named. Only the text is kept; which entry is placed
+  does not change. The CLI prints the other lines indented under the first, and the Task's panel lists them
+  under "Models of its chain". The API's Node has `max_dispatches` (left out for none), `reserved`,
   `allocatable` and `requested`; the Machines page shows the cap beside the running count and what is requested of
   the allocatable on a machine's card (a column the table hides until shown). A profile's builder edits its requests.
   Requests only place work; the node makes its allocatable memory the ceiling of all its workers together
@@ -2852,8 +2896,8 @@ flowchart LR
     - **Registering it** from a manifest (GitHub's "Registering a GitHub App from a manifest"; Omnara's guided
       setup, `docs/integrations/github.mdx:20-75`, `internal/httpapi/github_app_setup_routes.go:88-107`): the page
       `/api/v1/integrations/github/app/setup`, which only the owner's session or token opens, posts the manifest to
-      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues and
-      Contents read and write and Actions, Checks and Commit statuses read; events `check_suite`, `workflow_run`,
+      `https://github.com/settings/apps/new?state=…`: a private App on his account with Pull requests, Issues,
+      Contents, Actions read and write and Checks and Commit statuses read; events `check_suite`, `workflow_run`,
       `pull_request`, `issue_comment`, `pull_request_review` and `pull_request_review_comment`; its webhook at
       `<HYPOMNEMA_PUBLIC_URL>/api/v1/integrations/github/events`, its redirect at `…/app/callback` and its setup
       URL at `…/app/installed`. The page needs the public URL to be HTTPS. The state is random, kept in memory for
@@ -2922,6 +2966,31 @@ flowchart LR
       closed never wins so, and a reopen's pending stands;
       `pull_request` `closed` marks it merged or closed and settles a followed pull request (#1053) without reading
       GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest.
+    - **CI on the base after a merge** (issue #1780, `githubapp/mergedci.go`, `orchestration/mergedci.go`): a
+      followed pull request's `pull_request` escalation that says it merged keeps the branch it merged into
+      (`base`) and the commit its merge made there (`merge_commit`), from the delivery's `base.ref` and
+      `merge_commit_sha` or the read's `baseRefName` and `mergeCommit` when the App covers the repository (a
+      repository it does not cover, and GitLab, keep neither, since nothing would tell the end of that CI); its
+      wake-up then tells the coordinator to keep the Run open if what comes next waits for that CI. A run on a push
+      names no pull request, so every `check_suite` or `workflow_run` `completed` is also matched against these waits
+      (open Runs by `runs_open_repo`, an index of open Runs by repository): an open Run of the repository whose Task's
+      merge is on the run's `head_branch`, at that commit or one that contains it (GitHub's
+      `compare/<merge>...<head>` says `ahead` or `identical`). GitHub does not keep the order of its deliveries, so
+      the CI after a merge is also read once when the merge is recorded: by the `pull_request` delivery, or by the
+      minute's pass (`App.ReadMergedCI`, once a waiting Task and merge commit since the control plane started, so a
+      Task that continues another on the same pull request waits on its own). That read takes the merge commit's CI
+      and, when it ended telling nothing (all canceled, or none), the base branch's head if it contains the merge, as
+      a completion on that head would have. A read
+      (`githost.ReadCommit`: the status check rollup and the check suites, every page of each) judges each check by
+      its newest run that was not canceled, and each workflow run that ended badly with no failing check by its
+      workflow's name; an App's suite with no run is not waited for. Once nothing is pending the Task gets one
+      `merged_ci` escalation, which wakes the Run's chat as any escalation does: `failed` when anything failed, else
+      `passed` when anything passed, with the commit, the merge commit and pull request, what failed and what was
+      canceled, and each workflow run's name, conclusion, id and page. A commit all of whose checks were canceled, as
+      a concurrency group cancels a superseded run, wakes nobody and the wait goes on to a later commit. The wait ends
+      with that escalation (one per Task and merge commit, checked in the transaction that writes it, so a
+      redelivery, deliveries out of order or two together wake once) or when the Run is no longer open; nothing is
+      read of GitHub while no Run waits on the repository.
     - **Its calls** (issue #1232, `githubapp/calls.go`, `inboxstore/github.go`; who may call in
       [docs/github-app.md](docs/github-app.md)): an `issue_comment` or `pull_request_review_comment` `created`, or a
       `pull_request_review` `submitted`, whose own body names the App as a word by the slug kept in its credential
@@ -3903,9 +3972,15 @@ flowchart LR
       and a Channel person's id and name otherwise, in a direct chat and in a group. The migration gave the rows
       of a direct chat with someone else that person, and the rows of a group's chat a sender not known (`''`).
       `orchestration.OwnerTurn` says a chat is on **the owner's turn** when the last of its messages pi is given
-      as a turn (a person's message, a wake-up, an answered Approval for the coordinator), delivered or not, is
-      the owner's own: another person's message, a Run's event, a Routine's run and an Approval answered after
-      its request each end it (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never an owner turn").
+      as a turn (a person's message, a wake-up, an answered Approval for the coordinator) is the owner's own:
+      another person's message, a Run's event, a Routine's run and an Approval answered after its request each end
+      it as soon as they are written, delivered or not (OpenMausBot `outside-lineage.ts`, OpenClaw "a wake is never
+      an owner turn"); his own message, or a wake-up marked his, makes it his only once pi was given it. The
+      running turn's input is the one pi was given last, by the order of deliveries, not of rows: the coordinator
+      stamps each delivery once pi read the prompt (`delivered_at`, from `ChatDeliveryStamp`, above every earlier
+      stamp of the chat), so a wake-up given after his queued message, or after his messages written around it, runs
+      as no turn of his (review rounds 1 to 3 of PR #1782). Every input of the chat is read for it, and every row for
+      the stamp, by `chat_id`, with no window of recent rows.
       In an Inbox item's chat, his own words typed in the Inbox (his prompt as he hands the item over, his comment)
       and his own call of the GitHub App (issue #1232) are his turn as his message is, and a wake-up without his words is not (decision 7 of issue #1229); a chat
       that holds **the owner's mark** is his turn while its last input is the hand-off that marked it (the Inbox's
@@ -7513,7 +7588,8 @@ The owner's commands:
   its succeeded Task, asked by the coordinator, to fix it, push, turn auto-merge on again and finish; without it
   (a review comes first, the owner merges) nothing is sent. Merged, closed, and a follow-up sent or refused each
   write one `escalation` event of kind `pull_request` on that Dispatch (`state`, `pull_request`, `head`,
-  `reason`, `follow_up` or `follow_up_refused`), which wakes the Run's chat and marks the report settled; a
+  `reason`, `follow_up` or `follow_up_refused`; a merge also `base` and `merge_commit`, which the CI on the base
+  after it is matched with, issue #1780), which wakes the Run's chat and marks the report settled; a
   follow-up's new Dispatch reports again. The follow-up and its escalation are written in one transaction, which
   first reads again that the Run is open, the Task succeeded, its last Dispatch is the one read and the report is
   not settled; GitHub's checks are read page by page, 100 a page, as gh does (`pkg/cmd/pr/checks/checks.go:257-300`).

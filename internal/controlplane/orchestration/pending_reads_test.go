@@ -628,8 +628,9 @@ func TestPendingReadsUseTheirIndexes(t *testing.T) {
 
 			assert.NotContains(t, lines("ready"), "SCAN t", plans["ready"])
 
-			// The open Runs first, then each one's succeeded Tasks.
-			assert.Equal(t, "SCAN r", lines("succeeded")[0], plans["succeeded"])
+			// The open Runs first, read from the index that holds only them (runs_open_repo, issue #1780), then each
+			// one's succeeded Tasks.
+			assert.Equal(t, "SCAN r USING INDEX runs_open_repo", lines("succeeded")[0], plans["succeeded"])
 			assert.Contains(t, plans["succeeded"], "SEARCH t USING INDEX tasks_run_status (run_id=? AND status=?)",
 				plans["succeeded"])
 

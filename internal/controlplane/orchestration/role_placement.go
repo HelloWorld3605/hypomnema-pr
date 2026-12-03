@@ -3,6 +3,10 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
@@ -37,7 +41,7 @@ func (p *placement) asksAlone(r resolved) bool {
 }
 
 func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task store.Task, current resolved, host where,
-	recentExpiries map[string]bool, reason string,
+	recentExpiries map[string]bool, reason string, tried *[]string,
 ) (*DispatchSpec, resolved, string, error) {
 	if task.Runtime.Valid || task.Model.Valid || current.routingAt+1 >= len(current.routing) {
 		return nil, current, reason, nil
@@ -74,21 +78,27 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
 	// as omp moves to each fallback once.
 	for index := current.routingAt + 1; index < len(current.routing); index++ {
+		name := entryName(current.routing[index])
 		backup, err := resolveRoleEntry(ctx, q, version, task, current.routing, index)
 		if errors.Is(err, profilestore.ErrRoleEntry) {
 			reason = err.Error()
+			*tried = append(*tried, err.Error())
 			continue
 		}
 		if err != nil {
 			return nil, current, reason, err
 		}
-		if worked[[2]string{backup.runtime, backup.model}] ||
-			backup.runtime == current.runtime && backup.model == current.model {
+		if worked[[2]string{backup.runtime, backup.model}] {
+			*tried = append(*tried, name+": skipped, it already answered this Task")
+			continue
+		}
+		if backup.runtime == current.runtime && backup.model == current.model {
 			continue
 		}
 		backup.stored = current.stored
 		backup.fresh = len(current.stored) > 0 && entryIndex(current.stored, current.routing[index]) < 0
-		if p.roleCoolingUntil(backup) != 0 {
+		if rests := p.roleCoolingUntil(backup); rests != 0 {
+			*tried = append(*tried, restingLine(name, rests))
 			continue
 		}
 		var spec *DispatchSpec
@@ -96,10 +106,12 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			var wait string
 			spec, wait = placeHandoff(p, conv, backup, host.asking(backup))
 			if wait != "" {
+				*tried = append(*tried, p.unplacedLine(name, backup, wait))
 				return nil, current, wait, nil
 			}
 			if spec == nil {
 				reason = "role handoff unavailable: " + backup.runtime + "/" + backup.model
+				*tried = append(*tried, p.unplacedLine(name, backup, ""))
 				continue
 			}
 		} else {
@@ -107,6 +119,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 			spec, wait = placeNew(p, task, backup, host.asking(backup), recentExpiries)
 			if spec == nil {
 				reason = wait
+				*tried = append(*tried, p.unplacedLine(name, backup, wait))
 				continue
 			}
 		}
@@ -114,4 +127,105 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 		return spec, backup, "", nil
 	}
 	return nil, current, reason, nil
+}
+
+// A Task that waits after its chain was tried says why each entry cannot run now (issue #1424): its first line is the
+// one it has always had, the entry it is on, so a reader of that line still works; each other entry follows on a line
+// of its own, as placement found it in that pass: resting until when (a gateway model wait or an account cooling),
+// skipped because it already answered the Task or is of the author's vendor (the reviewer rule), or no node or account
+// fits. Asked for by the owner (owner, 2026-11-29 and 2026-12-03): no reference was found that says why each fallback
+// cannot run. Nothing but the text is kept, and which entry is placed does not change.
+
+// entryName names a chain entry as gatewayCoolingReason names a model: <provider>/<model>.
+func entryName(entry profilestore.RoleEntry) string {
+	switch {
+	case entry.Model == "":
+		return entry.Runtime
+	case entry.Provider == "":
+		return entry.Runtime + " " + entry.Model
+	default:
+		return entry.Provider + "/" + entry.Model
+	}
+}
+
+func restingLine(name string, until int64) string {
+	return fmt.Sprintf("%s: no account free until %s", name, millis(until).Format(time.RFC3339))
+}
+
+// withOwnLine is the other entries' lines with, at its place in the chain, one for the Task's own entry when its first
+// line is the generic accounts_cooling: when the scheduler tries that entry again, as this pass found it, the later of
+// its model's or accounts' rest (roleCoolingUntil, with its last rate-limited Dispatch's reset) and its not_before when
+// that still holds it (holds: heldByRateLimit found it held and not stale). A not_before set on an entry the routing
+// moved it from is not the new entry's time.
+func (p *placement) withOwnLine(task store.Task, r resolved, holds bool, first string, tried []string, at int,
+) []string {
+	if first != ReasonAccountsCooling || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
+		return tried
+	}
+	until := p.roleCoolingUntil(r)
+	if holds && task.NotBefore.Int64 > p.now {
+		until = max(until, task.NotBefore.Int64)
+	}
+	if until == 0 {
+		return tried
+	}
+	line := fmt.Sprintf("%s: tried again at %s", entryName(r.chain[r.chainIndex]), millis(until).Format(time.RFC3339))
+	at = min(at, len(tried))
+	return slices.Concat(tried[:at:at], []string{line}, tried[at:])
+}
+
+// unplacedLine is an entry that is not resting and still found no place: its model waits for another Task's first
+// request to be answered (asksAlone), or no node or account fits, with the scheduler's reason when it has one.
+func (p *placement) unplacedLine(name string, r resolved, wait string) string {
+	switch {
+	case wait == "" && p.asksAlone(r):
+		return name + ": waits for the first answer to another Task's request"
+	case wait == "":
+		return name + ": no node or account fits"
+	default:
+		return name + ": no node or account fits (" + wait + ")"
+	}
+}
+
+// authorVendorSkips are the entries of a review's role chain the reviewer rule left out, the author's vendor's, as
+// chosenRoleChain leaves them out, and the role's whole chain, by which the lines are put in the chain's order.
+func authorVendorSkips(ctx context.Context, q *store.Queries, task store.Task) ([]string, []string, error) {
+	if task.Profile != "reviewer" || task.AuthorVendor == "" || task.Model.Valid {
+		return nil, nil, nil
+	}
+	chain, err := profilestore.RoleChainTx(ctx, q, task.Profile, task.Kind)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lines, names []string
+	for _, entry := range chain {
+		names = append(names, entryName(entry))
+		if profilestore.ModelVendor(entry.Runtime, entry.Model) == task.AuthorVendor &&
+			(!task.Runtime.Valid || entry.Runtime == task.Runtime.String) {
+			lines = append(lines, entryName(entry)+": skipped, the same vendor as the author ("+task.AuthorVendor+")")
+		}
+	}
+	return lines, names, nil
+}
+
+// chainWait is the waiting reason of a Task whose chain was tried: first, the line shown before, then a line for each
+// other entry, each once, in the chain's order.
+func chainWait(ctx context.Context, q *store.Queries, task store.Task, first string, tried []string) (string, error) {
+	skips, names, err := authorVendorSkips(ctx, q, task)
+	if err != nil {
+		return "", err
+	}
+	var rest []string
+	for _, line := range append(tried, skips...) {
+		if line != first && !slices.Contains(rest, line) {
+			rest = append(rest, line)
+		}
+	}
+	at := func(line string) int {
+		return slices.IndexFunc(names, func(name string) bool { return strings.Contains(line, name+":") })
+	}
+	if len(skips) > 0 {
+		slices.SortStableFunc(rest, func(a, b string) int { return at(a) - at(b) })
+	}
+	return strings.Join(append([]string{first}, rest...), "\n"), nil
 }

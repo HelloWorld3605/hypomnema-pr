@@ -1,0 +1,28 @@
+{
+  "GroupDefinitions": [
+    {"Type": "DIMENSION", "Key": "SERVICE"},
+    {"Type": "DIMENSION", "Key": "RECORD_TYPE"}
+  ],
+  "ResultsByTime": [
+    {
+      "TimePeriod": {"Start": "2026-11-30", "End": "2026-12-01"},
+      "Total": {},
+      "Groups": [
+        {"Keys": ["Amazon Elastic Compute Cloud - Compute", "SavingsPlanCoveredUsage"], "Metrics": {"UnblendedCost": {"Amount": "12.5000000000", "Unit": "USD"}}},
+        {"Keys": ["Amazon Simple Storage Service", "Usage"], "Metrics": {"UnblendedCost": {"Amount": "1.2600000000", "Unit": "USD"}}}
+      ],
+      "Estimated": false
+    },
+    {
+      "TimePeriod": {"Start": "2026-12-01", "End": "2026-12-02"},
+      "Total": {},
+      "Groups": [
+        {"Keys": ["AWS Support (Business)", "Fee"], "Metrics": {"UnblendedCost": {"Amount": "100.0000000000", "Unit": "USD"}}},
+        {"Keys": ["Amazon Elastic Compute Cloud - Compute", "Usage"], "Metrics": {"UnblendedCost": {"Amount": "42.7500000000", "Unit": "USD"}}},
+        {"Keys": ["Savings Plans for AWS Compute usage", "SavingsPlanRecurringFee"], "Metrics": {"UnblendedCost": {"Amount": "360.0000000000", "Unit": "USD"}}}
+      ],
+      "Estimated": true
+    }
+  ],
+  "DimensionValueAttributes": []
+}

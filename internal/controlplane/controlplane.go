@@ -22,6 +22,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting/awscost"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -761,10 +762,19 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	tellListening = tellListeningBroken(svc, runtime, logger)
 
 	// The alerting layer (issue #1757): the sources switched on in its store are read on their intervals, and what
-	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. No source is
-	// registered yet, so it only waits for the stop.
+	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. The AWS cost
+	// source reads Cost Explorer once a day through the AWS Connection the owner names for it; off, or without a
+	// Connection, it reads and pays nothing. A new or escalated finding of a source the owner named a Bot for also
+	// wakes that Bot in its main chat to explain it, at most once an hour a source (alerting.WakeEvery).
+	alertSources := alerting.NewRegistry()
+	if err := awscost.Register(alertSources, awscost.New(awscost.Config{
+		Store: svc.Alerting(), Accounts: awsCostAccounts{svc: svc, roles: awsRoles(integrations)},
+	})); err != nil {
+		return fmt.Errorf("registering the alerting sources: %w", err)
+	}
+
 	alerts := alerting.New(alerting.Config{
-		Store: svc.Alerting(), Registry: alerting.NewRegistry(), Logger: logger,
+		Store: svc.Alerting(), Registry: alertSources, Bots: svc, Logger: logger,
 		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
 	})
 

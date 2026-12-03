@@ -314,6 +314,9 @@ const (
 	// EscalationPullRequest: the pull request a succeeded Task left with auto-merge on merged, was closed,
 	// conflicts or failed a required check (issue #1053, pullrequests.go).
 	EscalationPullRequest EscalationKind = "pull_request"
+	// EscalationMergedCI: the CI on the base of a Task's merged pull request ended, at its merge commit or a later
+	// commit that contains it (issue #1780, mergedci.go).
+	EscalationMergedCI EscalationKind = "merged_ci"
 )
 
 // Reasons a Task is unplaceable.

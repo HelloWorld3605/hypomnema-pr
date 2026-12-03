@@ -110,6 +110,7 @@ func TestATelegramSendForAnItemIsRecordedOnIt(t *testing.T) {
 	pi, chat := w.inboxPi(bot)
 	_, err = w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "tell the events group the list is ready")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat)
 
 	send := toolNamed(t, w.tools(pi), agenttool.ToolTelegramSend)
 	assert.Contains(t, string(send.InputSchema), `"todo"`, "telegram_send names the item it is sent for")

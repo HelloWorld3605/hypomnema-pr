@@ -243,6 +243,7 @@ func TestASendForAnItemCarriesItsAttempt(t *testing.T) {
 	pi, chat := w.inboxPi(bot)
 	_, err = w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "tell the PMO group the quote is ready")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat)
 
 	td, err := w.svc.Inbox().Create(ctx, inboxstore.Actor{Kind: inboxstore.Owner}, inboxstore.NewTodo{
 		Title: "Tell the PMO group", State: inboxstore.Open, Source: inboxstore.Source{Kind: inboxstore.ByHand},
@@ -656,6 +657,7 @@ func TestASourceNamedByTheAccountsIDKeepsItsLabel(t *testing.T) {
 
 	_, err = w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "what is new on Zalo?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat)
 
 	for _, tool := range []string{agenttool.ToolZaloChats, agenttool.ToolWhatsAppMessages} {
 		_, text, failed := w.use(pi, tool, `{"chat":"g_laura"}`)

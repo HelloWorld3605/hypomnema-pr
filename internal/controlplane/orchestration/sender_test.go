@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +26,8 @@ func TestItIsTheOwnersTurnOnlyWhileHisMessageIsTheLastOneGivenToPi(t *testing.T)
 
 	turn := func() bool {
 		t.Helper()
+
+		givenToPi(ctx, t, w.s, chat.ID)
 
 		mine, err := w.s.OwnerTurn(ctx, chat.ID)
 		require.NoError(t, err)
@@ -129,6 +132,10 @@ func TestMigrationRecordsWhoWroteTheLarkMessagesOfBefore(t *testing.T) {
 	require.NoError(t, Migrate(ctx, db))
 	require.NoError(t, CheckSchema(ctx, db))
 
+	// Each of those messages was given to pi then.
+	_, err = db.ExecContext(ctx, `UPDATE chat_messages SET delivered_at = 3`)
+	require.NoError(t, err)
+
 	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_new" })
 
 	for chat, want := range map[string]bool{"cht_owner": true, "cht_linh": false, "cht_group": false} {
@@ -144,8 +151,22 @@ func TestMigrationRecordsWhoWroteTheLarkMessagesOfBefore(t *testing.T) {
 
 	_, err = s.AddChatMessages(ctx, "cht_group", NewChatMessage{Role: ChatOwner, Text: "[Owner]: now me"})
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, s, "cht_group")
 
 	mine, err := s.OwnerTurn(ctx, "cht_group")
 	require.NoError(t, err)
 	assert.True(t, mine, "the owner's next message in the group is his")
+}
+
+// givenToPi records that pi was given everything a chat has waiting for it, as the coordinator does once pi read the
+// prompt (MarkDeliveredSeqs): an input makes the turn the owner's only once given (LastTurnInput).
+func givenToPi(ctx context.Context, t *testing.T, s *Service, chatID string) {
+	t.Helper()
+
+	waiting, err := s.Undelivered(ctx, chatID)
+	require.NoError(t, err)
+
+	if len(waiting) > 0 {
+		require.NoError(t, s.MarkDelivered(ctx, chatID, waiting[len(waiting)-1].Seq))
+	}
 }

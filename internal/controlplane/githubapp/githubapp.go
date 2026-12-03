@@ -56,10 +56,12 @@ var Events = []string{
 }
 
 // Permissions are the App's repository permissions (the comment's step 1): what workers do with gh and git, and what
-// reading CI needs (Omnara's manual setup, docs/integrations/github.mdx:62-69).
+// reading CI needs (Omnara's manual setup, docs/integrations/github.mdx:62-69). Actions is write so that a Bot can run
+// workflow_dispatch (for example a deploy); that write goes through Hypomnema's approval card like every other GitHub
+// write (serviceproxy.Proxy.decide, internal/controlplane/serviceproxy/proxy.go:510; issue #1786).
 var Permissions = map[string]string{
 	"pull_requests": "write", "issues": "write", "contents": "write",
-	"actions": "read", "checks": "read", "statuses": "read",
+	"actions": "write", "checks": "read", "statuses": "read",
 }
 
 // Manifest is the App's manifest for a control plane served at publicURL (https, without a trailing slash): its

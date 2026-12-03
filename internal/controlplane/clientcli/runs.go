@@ -189,7 +189,7 @@ func runsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			e.printf("  %s\t%s\t%s\n", t.Id, taskState(t.Status, t.BlockedReason), firstLine(t.Spec))
 
 			if w := val(t.WaitingReason); w != "" {
-				e.printf("    waiting: %s\n", waitingLine(w))
+				e.printf("    waiting: %s\n", waitingLine(w, "      "))
 			}
 
 			if t.Usage != nil && t.Usage.Dispatches > 0 {
@@ -391,8 +391,18 @@ func taskState(s openapi.TaskStatus, reason *openapi.BlockedReason) string {
 }
 
 // waitingLine says why a ready Task waits (issue #660), from its reason code (dispatch_types.go), as
-// OpenMausBot's queued reason says it in one sentence (server/host/queued-reason.ts).
-func waitingLine(code string) string {
+// OpenMausBot's queued reason says it in one sentence (server/host/queued-reason.ts). A reason with a line for each
+// other entry of the Task's chain (issue #1424) has its first line said so, and the others follow as they are, each on
+// a line of its own after indent.
+func waitingLine(reason, indent string) string {
+	code, rest, more := strings.Cut(reason, "\n")
+	if !more {
+		return waitingCode(code)
+	}
+	return waitingCode(code) + "\n" + indent + strings.ReplaceAll(rest, "\n", "\n"+indent)
+}
+
+func waitingCode(code string) string {
 	kind, arg, _ := strings.Cut(code, ":")
 
 	switch kind {

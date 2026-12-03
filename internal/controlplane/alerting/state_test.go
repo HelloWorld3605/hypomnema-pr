@@ -143,6 +143,30 @@ func TestAFiringFindingIsToldAgainAfterTheResendDelay(t *testing.T) {
 	})
 }
 
+// Scenario: a source whose rule is told once per episode (Versus's "once per increase") keeps a finding firing for a
+// day without telling it again; its escalation is still told at once.
+func TestAFindingToldOncePerEpisodeIsNotRepeated(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		cost := &fakeSource{name: "aws-cost"}
+		cost.set(ec2(alerting.SeverityWarning))
+		w.switchOn(cost.name)
+
+		stop := w.runToOwner(registration{cost, alerting.Timing{Every: 10 * time.Minute, Repeat: alerting.NoRepeat}})
+		defer stop()
+
+		w.at(24 * time.Hour)
+		assert.Equal(t, []string{"Warning: Amazon EC2 costs more"}, w.owner.titles(), "told once in a day")
+
+		cost.set(ec2(alerting.SeverityCritical))
+		w.at(24*time.Hour + 10*time.Minute)
+		assert.Equal(t, []string{"Warning: Amazon EC2 costs more", "Now Critical: Amazon EC2 costs more"},
+			w.owner.titles())
+	})
+}
+
 // Scenario: a firing warning becomes critical and the owner is told at once, without waiting for the resend delay.
 // Back to a warning, and critical again, it tells nothing more: the highest severity he was told is critical.
 func TestAnEscalationIsToldAgain(t *testing.T) {
