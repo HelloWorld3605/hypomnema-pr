@@ -1,8 +1,10 @@
 package alerting_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -33,6 +35,8 @@ type world struct {
 	store *alertingstore.Store
 	owner *channelsSink
 	bots  *botsSink
+	// logs is what the layer logged, from debug up, as JSON lines.
+	logs *syncBuffer
 }
 
 func newWorld(t *testing.T) *world {
@@ -48,7 +52,9 @@ func newWorld(t *testing.T) *world {
 		return fmt.Sprintf("%s_%04d", prefix, ids.Add(1))
 	})
 
-	return &world{t: t, start: time.Now(), svc: svc, store: svc.Alerting(), owner: &channelsSink{}, bots: &botsSink{}}
+	return &world{t: t, start: time.Now(), svc: svc, store: svc.Alerting(), owner: &channelsSink{}, bots: &botsSink{},
+		logs: &syncBuffer{},
+	}
 }
 
 // switchOn switches a source on in the store, as the owner will.
@@ -67,7 +73,9 @@ func (w *world) run(destinations []alerting.Destination, sources ...registration
 		require.NoError(w.t, registry.Register(s.source, s.timing))
 	}
 
-	a := alerting.New(alerting.Config{Store: w.store, Registry: registry, Destinations: destinations, Bots: w.bots})
+	a := alerting.New(alerting.Config{Store: w.store, Registry: registry, Destinations: destinations, Bots: w.bots,
+		Logger: slog.New(slog.NewJSONHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
 
 	ctx, cancel := context.WithCancel(w.t.Context())
 	done := make(chan struct{})
@@ -275,4 +283,24 @@ func (b *botsSink) woken() []sentWake {
 	defer b.mu.Unlock()
 
 	return append([]sentWake(nil), b.wakes...)
+}
+
+// syncBuffer is a buffer the layer's goroutines write to and the test reads.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
 }
