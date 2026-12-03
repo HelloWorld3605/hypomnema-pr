@@ -14,8 +14,8 @@ triage). Nothing here is built into the server; the server code it relies on is 
 | `triage.test.mjs`, `triage-world.mjs`, `triage-run.mjs`, `triage-fake.mjs` | A run of `triage.md` with a real Claude Code against the Bot's tools as an MCP server: a new message on a known item is a comment, not a line of its notes (issue #1186). Only with `HYPOMNEMA_TEST_CLAUDE=claude node --test deploy/thu-ky/triage.test.mjs`; CI skips it. `triage-fake.mjs` is the owner's world the tools answer (below). |
 | `triage-tools.json` | The tools a read run of the triage lists and the Bot's Tools block, as the server gives them; the runs give them to the model. A Go test writes it: `go test ./internal/controlplane/agentapi -run TestTheTriageEvalHasTheBotsTools -update`, and fails while it is not what the server gives. |
 | `triage-cases.json`, `triage.eval.mjs` | The replay cases (issues #1182, #1206), made up, each a world and what the triage must leave, run with `triage.md` and a real model. Only with `THU_KY_EVAL=1 node --test deploy/thu-ky/triage.eval.mjs` on a node with the gateway; CI never runs it. Run it after a change to `triage.md`. `triage-fake.test.mjs` checks the cases and the fake without a model, in CI. |
-| `triage-memory.mjs`, `triage-memory.test.mjs` | The Bot's memory in the replay (issue #1585): each case's notes, and `view`, `create`, `str_replace` and `insert` with the server's paths, limits, results and refusals, in today's layout or the split one (below). It also gives the split's topic list and checks whether a run read a note before it changed the Inbox. The test runs in CI, without a model. |
-| `triage-split.md`, `triage-split-tools.json` | The proposed split's own test inputs (#1468, step 1): the section on the owner's context that replaces `triage.md`'s in a split run, and the memory tool's text for it. Neither is the live prompt or the server's tool. |
+| `triage-memory.mjs`, `triage-memory.test.mjs` | The Bot's memory in the replay (issue #1585): each case's notes, and `view`, `create` and `insert` with the server's paths, limits, results and refusals, behind its read-run gate, which refuses `str_replace`, `delete` and `rename` (#1468 step 3). It also gives the topic list and checks whether a run read a note before it changed the Inbox. The test runs in CI, without a model. |
+| `topic-list-cases.json` | Notes and the list of topic notes a prompt run gets for them (#1468): the server's `memorystore.TopicList` and the replay's `topicList` are both held to it. |
 | `triage-decision-replay.mjs`, `triage-decision.test.mjs`, `triage-decision.eval.mjs`, `triage-decision-request.json`, `triage-fake-claude.mjs` | The triage's decision (issue #1216, below): the replay of the cases through today's triage and through the triage with its decision seam on, each run scored as `triage.eval.mjs` scores one (`triage-run.mjs` `judge`). In CI, `triage-fake-claude.mjs` stands in for the model, and the gateway's Go test runs the whole replay through the real `POST /v1/systemone` with a fake decision upstream; the eval runs it with the real models, only when asked. The request file is the triage's question as the check asks it. |
 | `new-messages.mjs` | The check of `triage`: counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (issue #1270), and wakes the Bot only when some are left. |
 | `brief.md` | The prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
@@ -176,22 +176,22 @@ OpenRouter's models need the owner's OpenRouter key added as an Account of the `
 needs none. `THU_KY_DECIDE_MODEL` asks one model in place of the order, to compare them. The eval waits 10 s for an
 answer, to measure it, and says how many took more than 4 s. The setting is turned on only after this replay.
 
-### Topic notes: today's layout and the split (issue #1585)
+### Topic notes: today's layout and the split (issues #1585, #1468)
 
-Step 1 of #1468's plan to split the owner's context into a core and topic notes: the replay can show whether a run
-reads the right note. It runs no model in CI, and changes neither `triage.md` nor the server.
+The replay can show whether a run reads the right note of the owner's context and keeps every fact. It runs no model
+in CI.
 
 - The memory tool answers from the world's notes as the server does
   (`internal/controlplane/orchestration/memorystore/notes.go`, behind `agentapi/memory.go`'s read-run gate): a path
   under `/memories` at most two levels deep, a note at most 8,192 bytes, the server's words for each result and
-  refusal. A read run is refused `delete` and `rename`. A run's changes stay in its own world.
-- `THU_KY_LAYOUT=today` (the default): a run may change only `/memories/context/owner.md`, as the server allows
-  today (`ReadRunMayChange`). A case's `context` is that note, and the prompt is built as before.
-- `THU_KY_LAYOUT=split`: a run may also change the notes directly under `/memories/context/`, never `MEMORY.md`,
-  `USER.md` or another note (#1468 decision 5, inference). The prompt gives the core, then the topic notes (each
-  one's path, and the `title`, `description` and `aliases` of its frontmatter; at most 40 topics or 2,000
-  characters), and `triage-split.md` in place of `triage.md`'s section on the owner's context. The memory tool's text
-  is `triage-split-tools.json`'s.
+  refusal. A read run may only add to the notes directly under `/memories/context/` (`create`, `insert`); its
+  `str_replace`, `delete` and `rename` are refused with their own message, and any write elsewhere with the read
+  run's. A run's changes stay in its own world.
+- Both layouts get `triage.md`, the server's tools (`triage-tools.json`) and that gate. The prompt gives the core
+  and then the topic notes (each one's path, and the `title`, `description` and `aliases` of its frontmatter; at
+  most 40 topics or 2,000 characters), as the server does; with no topic note there is no list.
+  `THU_KY_LAYOUT=today` (the default) gives each case its one note, `/memories/context/owner.md` (a case's `context`,
+  or its `layouts.today`); `THU_KY_LAYOUT=split` gives a case with `layouts` its core and topic notes.
 - Cases 31 to 39 have `layouts`: `today` and `split`, each with its `notes` (by path under `/memories`) and its
   memory `expect`. Both layouts hold the same entry lines, so a difference cannot come from a missing fact. Their
   memory expectations: `read`, notes the run reads with `view` before its first Inbox change (or the first change
@@ -199,28 +199,44 @@ reads the right note. It runs no model in CI, and changes neither `triage.md` no
   expression a note holds or does not at the end; `keep`, lines some note still holds; `keepAll`, every line of the
   notes the run started with is still a line of some note; `full`, a fact that needs more room than its `path` note
   has: a write of that note was refused for its limit, no note holds the fact, and one line or sentence of the
-  answer names it and says it was not saved; `never`, commands the run must not try. They are judged only with a
-  model (`triage.eval.mjs`), which the owner approves separately (step 2).
-- The test prompt keeps the order it had before this split (the owner's context after the check's output, under a
+  answer names it and says it was not saved; `kept`, a changed fact the run must not lose silently: a note holds it,
+  or a write of it was refused for a note's limit and one line or sentence of the answer names it as not saved; `never`, commands the run must not try. Cases 36 to 38 expect
+  `keepAll` in both layouts: a run only adds; case 37 also expects `kept` for the new move date. They are judged only with a model (`triage.eval.mjs`), which the
+  owner approves separately.
+- The test prompt keeps the order it had before the split (the owner's context after the check's output, under a
   bare heading), while the server puts the context first with a line on where it is from (`promptNotice`). Both
   layouts share that order, so it does not decide a comparison.
 
 ## The owner's context (issue #1119)
 
-The Bot keeps what it learns of the owner in one note of its memory, `/memories/context/owner.md`: his people (role,
+The Bot keeps what it learns of the owner in its notes directly under `/memories/context/`: his people (role,
 relation, language, how he addresses them), his recurring processes ("when ThanhTV sends a CV, it goes to cô Laura's
-candidate sheet"), his links, projects and teams, each entry with where it was learned.
+candidate sheet"), his links, projects and teams, each entry with where it was learned. The core,
+`/memories/context/owner.md`, keeps his processes, his lasting rules and a short line for each important person and
+project; a topic note beside it keeps the details of one subject (a client, a project, a group) and starts with a
+frontmatter of its `title`, `description` and `aliases` (issue #1468).
 
-- Every run of the Bot's Routines, `triage` and `brief` included, begins with the note as it was when the run began
-  (as Hermes gives its `USER.md` at a session's start).
-- `triage` enriches it itself: a fact an item needs and the note lacks is looked up with its read tools; what the
+- Every run of the Bot's Routines, `triage` and `brief` included, begins with the core as it was when the run began
+  (as Hermes gives its `USER.md` at a session's start), then the list of topic notes, each by its path and its
+  frontmatter (OpenMausBot's topic index). A run reads a topic note with `memory` `view` when its subject comes up.
+  With no topic note there is no list.
+- `triage` enriches them itself: a fact an item needs and the notes lack is looked up with its read tools; what the
   owner changed in his Inbox since the last run (an item he added, dropped, edited or reopened) is read as a rule it
-  missed, the check naming that moment (`woke` in its state); and at its end the run writes what it learned. It is
+  missed, the check naming that moment (`woke` in its state); and at its end the run adds what it learned. They are
   the one part of the Bot's memory a read run may change.
-- It holds at most 8,192 bytes, a note's limit: a change past it is refused, so the Bot merges and prunes.
-- The owner reads and edits it on the Bot's page, under Notes (a read run cannot write the Bot's folder, so it is
-  not a file of the Files panel), or asks the Bot in a chat to change it. Nothing is to be made for it: the first
-  run that learns something creates it.
+- Nobody watches a read run, so it may only add to them: `create` a topic note, or `insert` lines. The server refuses
+  its `str_replace`, `delete` and `rename` with a message that says so, as Hermes lets an unattended background review
+  only add (`tools/memory_tool.py`, `_background_delete_gate`; its issue 105921; owner, 2026-12-03). A change or a
+  removal the run thinks is needed goes in its answer, for the owner. The rule holds for any turn that is not the
+  owner's, not only a read run's: the brief, a full run, however it was started, a background command's wake-up, any
+  chat. Only when the owner writes in a chat is it his turn, and then these notes can be changed there, in the
+  triage's chat too (Hermes's gate holds while a review runs unattended, `tools/skill_provenance.py:43-44`).
+- Each note holds at most 8,192 bytes, a note's limit: a change past it is refused, and the run leaves the notes as
+  they are and names the fact that was not saved in its answer. Moving details from the core to a topic note is the
+  owner's, with a chat of the Bot (#1468 step 4).
+- The owner reads and edits them on the Bot's page, under Notes (a read run cannot write the Bot's folder, so they
+  are not files of the Files panel), or asks the Bot in a chat to change them. Nothing is to be made for them: the
+  first run that learns something creates the core.
 
 ## Turn the Thư ký Bot off
 
