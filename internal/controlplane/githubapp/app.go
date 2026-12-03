@@ -499,13 +499,15 @@ func (a *App) reviewIfGreen(ctx context.Context, ev Event, number int) error {
 		return err
 	}
 
-	st, err := githost.ReadRequest(ctx, a.client.HTTP, githost.GitHub, r, token.Value)
-	if err != nil {
-		// What GitHub answers may repeat the token: it never reaches a log.
-		return errors.New(strings.ReplaceAll(err.Error(), token.Value, "[token]"))
-	}
+	_, err = a.svc.StartReviewOf(ctx, r, func(ctx context.Context) (githost.RequestState, error) {
+		st, err := githost.ReadRequest(ctx, a.client.HTTP, githost.GitHub, r, token.Value)
+		if err != nil {
+			// What GitHub answers may repeat the token: it never reaches a log.
+			return st, errors.New(strings.ReplaceAll(err.Error(), token.Value, "[token]"))
+		}
 
-	_, err = a.svc.StartReviewOf(ctx, r, st)
+		return st, nil
+	})
 
 	return err
 }

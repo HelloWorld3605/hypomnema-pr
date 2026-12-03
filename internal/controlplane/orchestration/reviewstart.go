@@ -316,7 +316,14 @@ func reviewRefusedWakeText(e store.Event, p map[string]any) string {
 // StartReviewOf starts the review of a pull request a check suite or a workflow run of the GitHub App said ended
 // on, from st, the state read of it then (issue #1801): of each succeeded Task the follower finds it on, as the
 // minute's pass would on its next read. It says how many reviewer Tasks it created.
-func (s *Service) StartReviewOf(ctx context.Context, r githost.Request, st githost.RequestState) (int, error) {
+func (s *Service) StartReviewOf(ctx context.Context, r githost.Request,
+	read func(context.Context) (githost.RequestState, error),
+) (int, error) {
+	st, err := read(ctx)
+	if err != nil {
+		return 0, err
+	}
+
 	if reviewDue(st, s.clock.Now()) != reviewDueNow {
 		return 0, nil
 	}
