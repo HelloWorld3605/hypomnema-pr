@@ -77,3 +77,39 @@ func TestAnAccountLevelRefusalWithNoAccountLeftIsTheGatewaysOwn429(t *testing.T)
 		})
 	}
 }
+
+// Scenario (issue #1794, review of PR #1818): Anthropic's 529 overloaded is account-level too (classifyFailure reads
+// it as overloaded), so once no account is left it is the gateway's 429 with the first free time, on the Messages
+// route (the other account resting) and on count_tokens (the one account, which the refusal rests).
+func TestAnAnthropic529WithNoAccountLeftIsTheGatewaysOwn429(t *testing.T) {
+	t.Parallel()
+
+	const overloaded = `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`
+
+	for _, tc := range []struct {
+		route string
+		ids   []string
+		rest  bool
+	}{
+		{"/v1/messages", []string{"acc_1", "acc_2"}, true},
+		{"/v1/messages/count_tokens", nil, false},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			t.Parallel()
+
+			backend, _, _ := anthropicBackend(t, claudeAnswers(claudeAnswer{529, overloaded}))
+			acc := &accounts{ids: tc.ids}
+			until := time.Now().Add(time.Hour).Truncate(time.Second)
+			if tc.rest {
+				require.NoError(t, acc.CoolDown(t.Context(), "", "acc_2", until, modelgateway.CoolingUsageLimit, "used up"))
+			}
+			g := newClaudeGateway(t, backend, acc)
+
+			status, headers, body := g.send(t, tc.route, claudeCodeAsk, "Authorization", "Bearer "+g.key)
+
+			require.Equal(t, http.StatusTooManyRequests, status, body)
+			assert.NotEmpty(t, headers.Get("Retry-After"))
+			assert.Contains(t, body, "account_unavailable")
+		})
+	}
+}
