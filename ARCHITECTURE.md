@@ -4892,6 +4892,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     off, so failures at the same time make one) naming the accounts and the gateway keys that used them in the last
     7 days. The Models page shows the workspace's accounts as one group, "Workspace deactivated by OpenAI", with no
     "Add credits" or reset button, their old limits marked with when they were read.
+  - A Claude account Anthropic refused for good (issue #1763, `modelgateway/claude_refused.go`) is no rest either:
+    a 401 whose message starts "OAuth (access) token has been revoked" once the refresh did not bring it back (the
+    fresh token refused too, or the refresh token refused, `vault.ErrLoginRejected`), or a 403 `permission_error`
+    whose code is `organization_disabled` or whose words say "organization has been disabled" (Claude Code's and
+    sub2api's own readings). `RefusedAccounts.TakeAccountOff` takes that one account out of use
+    (`orchestration.TakeAccountOff`: `off_code` `account_refused` with Anthropic's code and short words and
+    `off_at`; an account already off keeps its time and words); its siblings do not change. A refresh that fails
+    for another cause, another 401 or 403 (such as `oauth_not_allowed_for_organization`) and a 429 rest as before.
+    The owner's enable clears it, and the owner gets one Inbox item (`TellAccount`, keyed by the account and its
+    `off_at`) naming how long it lived. `GET /accounts` gives each account's `created_at`; `accounts list` and the
+    Models page say when each was added and, for an account off, since when and how long it lived (`off_at −
+    created_at`).
   - Why an account rests is one closed set for every adapter (issue #1305, `modelgateway/cooling_code.go`):
     `usage_limit` (a plan's window or allowance used up), `rate_limit`, `billing` (credits, a balance or a budget
     spent), `auth` (the key or sign-in refused), `overloaded`, `unknown`. One classifier reads every refusal, the
