@@ -16,4 +16,14 @@ to the caller and logged, as 9Router warns "image upload failed" (issue #1752,
 internal/controlplane/qoder/attachments.go and internal/controlplane/modelgateway/qoder_adapter.go;
 open-sse/shared/qoder/attachments.js uploadImageData).
 
+What is followed from its pull request #5476 (https://github.com/decolua/9router/pull/5476, open, ported as it stands
+at its head 19a7d87d12dc46e9cf506a56d6c04a0902c0a020; issue #1752, decolua/9router#5567): the image upload's shape as
+qodercli 1.1.86 sends it, to the center host, its request id, multipart field and boundary, and its COSY signature
+over the body's length with Cosy-Bodylength the real length (open-sse/shared/qoder/attachments.js
+defaultUploadImage, buildMultipartFile; open-sse/shared/qoder/constants.js QODER_REGION_BASES), in
+internal/controlplane/qoder/attachments.go, cosy.go and qoder.go; model_config's source kept, or "system" given, only
+for a chat with an image (open-sse/executors/qoder.js buildQoderRequestBody; constants.js qoderChatModelConfig), in
+internal/controlplane/qoder/request.go; and the cases of its tests tests/unit/qoder-image-upload-shape.test.js,
+qoder-vision-source-gate.test.js and qoder-model-config-source.test.js, in internal/controlplane/qoder/client_test.go.
+
 Files changed by Hypomnema are Hypomnema's; the notice above says what each was adapted from.

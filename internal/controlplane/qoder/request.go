@@ -100,7 +100,7 @@ func (c *Client) BuildChat(ctx context.Context, body []byte, key string, config 
 			},
 			"features": []any{}, "text": lastUser,
 		},
-		"model_config": withoutSource(config),
+		"model_config": chatModelConfig(config, hasImageBlock(messages)),
 		"business": map[string]any{
 			"product": "cli", "version": "1.0.0", "type": "agent", "stage": "start", "id": businessID,
 			"name": truncate(lastUser, 30), "begin_at": c.now().UnixMilli(),
@@ -162,13 +162,45 @@ func chatHeaders(h http.Header, chat Chat) {
 	h.Set("Accept-Encoding", "identity")
 }
 
-// withoutSource is the model_config echoed in the chat: the list's, without its source, which sends the chat to a
-// managed lane that answers 10605 whenever it is busy (qoderChatModelConfig).
-func withoutSource(config map[string]any) map[string]any {
+// chatModelConfig is the model_config echoed in the chat (9Router PR #5476 at 19a7d87, executors/qoder.js
+// buildQoderRequestBody and constants.js qoderChatModelConfig). A chat of text gets the list's without its source,
+// which sends the chat to a managed lane that answers 10605 whenever it is busy. A chat with an image keeps the
+// list's source, or is given "system" when the list has none: without it Qoder reads none of the image parts and
+// answers as if there were no image (decolua/9router#5567).
+func chatModelConfig(config map[string]any, hasImage bool) map[string]any {
 	out := maps.Clone(config)
-	delete(out, "source")
+	if out == nil {
+		out = map[string]any{}
+	}
+
+	if !hasImage {
+		delete(out, "source")
+
+		return out
+	}
+
+	if source, _ := out["source"].(string); source == "" {
+		out["source"] = "system"
+	}
 
 	return out
+}
+
+// hasImageBlock reports whether a normalized message carries an image_url block, the only shape an image has once
+// normalized (qoder.js buildQoderRequestBody hasImages).
+func hasImageBlock(messages []any) bool {
+	for _, item := range messages {
+		msg, _ := item.(map[string]any)
+		blocks, _ := msg["content"].([]any)
+
+		for _, b := range blocks {
+			if block, ok := b.(map[string]any); ok && block["type"] == blockImageURL {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 const (

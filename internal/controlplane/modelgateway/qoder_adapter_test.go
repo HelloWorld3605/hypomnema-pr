@@ -282,7 +282,18 @@ func TestAQueuedModelOnEveryAccountIsBusy(t *testing.T) {
 	assert.Contains(t, body, `"code":"upstream_busy"`)
 	assert.Equal(t, "20", header.Get("Retry-After"))
 	assert.True(t, subs.cooledUntil().IsZero())
-	assert.Len(t, stand.Chats(), 1)
+
+	// A chat of text still goes without model_config's source, which sends it to the lane that queues it, while
+	// X-Model-Source says the list's (issue #1752; 9Router PR #5476, qoder-model-config-source.test.js).
+	chats := stand.Chats()
+	require.Len(t, chats, 1)
+	assert.NotContains(t, chats[0]["model_config"], "source")
+	config, ok := chats[0]["model_config"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "qmodel_latest", config["key"])
+
+	headers := stand.Headers()
+	assert.Equal(t, "system", headers[len(headers)-1].Get("X-Model-Source"))
 }
 
 // Scenario: Qoder's billing block (code 110 in its envelope) is a 429 qoder_billing_block that rests the account as a
@@ -477,6 +488,15 @@ func TestAnImageReachesQoderAsAnUploadedURL(t *testing.T) {
 	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
 		`{"type":"image_url","image_url":{"url":"`+qodertest.UploadedURL+`"}}]}]`, sentMessages(0))
 
+	// Uploaded to the center host, and the chat keeps model_config's source, without which Qoder reads no image
+	// (decolua/9router#5567).
+	uploads := stand.Uploads()
+	require.Len(t, uploads, 1)
+	assert.True(t, uploads[0].Center)
+	config, ok := stand.Chats()[0]["model_config"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "system", config["source"])
+
 	status, _, body = g.call(t, g.key, askQoderImage("https://images.example/red.png"))
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Equal(t, 1, stand.Count(qodertest.Upload), "an https image is not uploaded")
@@ -495,6 +515,7 @@ func TestAnImageReachesQoderAsAnUploadedURL(t *testing.T) {
 	assert.NotContains(t, sent[1], "ok ", "an https image is not uploaded")
 
 	for _, line := range sent {
+		assert.Contains(t, line, `"model_config_source":"system"`)
 		assert.Contains(t, line, `"image_urls":"null"`)
 		assert.Contains(t, line, `"chat_context_image_urls":"null"`)
 		assert.NotContains(t, line, redPNG[:16], "no byte of the image")
