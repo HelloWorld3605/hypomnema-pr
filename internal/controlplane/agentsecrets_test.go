@@ -102,3 +102,30 @@ func TestAgentsReadTheVaultRecordedAndMasked(t *testing.T) {
 	maskReadSecrets(ctx, a.svc, a.tokens.vault, again, slog.New(slog.DiscardHandler))
 	assert.Equal(t, "*** ***", again.String(fakeNonprodKey+" "+fakeSudo), "a restart masks what agents read before")
 }
+
+// Scenario (review round 1 of PR #1789): a Bot reads a secret, the owner rotates it, and the control plane starts
+// again. The value the Bot read, the old one, is still masked: the record names the version read, and the vault
+// keeps a rotated secret's earlier versions. No value is written anywhere new.
+func TestARotatedSecretsReadValueIsStillMaskedAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	a := newVaultAPI(t)
+	ctx := t.Context()
+
+	_, err := a.tokens.vault.Create(ctx, vault.NewSecret{Name: "rotating-key", Kind: vault.KindGeneric,
+		Payload: vault.Payload{vault.KeyValue: "sk-fake-old-0123456789"}})
+	require.NoError(t, err)
+
+	secrets := agentSecrets{vault: a.tokens.vault, svc: a.svc, mask: secretmask.New()}
+	_, err = secrets.Read(ctx, "rotating-key", orchestration.SecretReadBy{ //nolint:gosec // G101: no credential
+		TokenID: "bot b in chat c", Actor: orchestration.SecretReadByBot, Tool: true, Bot: "b", ChatID: "c",
+	})
+	require.NoError(t, err)
+
+	_, err = a.tokens.vault.Rotate(ctx, "rotating-key", vault.Payload{vault.KeyValue: "sk-fake-new-0123456789"})
+	require.NoError(t, err)
+
+	restarted := secretmask.New()
+	maskReadSecrets(ctx, a.svc, a.tokens.vault, restarted, slog.New(slog.DiscardHandler))
+	assert.Equal(t, "***", restarted.String("sk-fake-old-0123456789"), "the value read is masked")
+}

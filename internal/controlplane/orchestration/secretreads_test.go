@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
+	"github.com/kl3inIT/hypomnema/internal/shared/artifactpack"
 )
 
 // fakeVaultValue is a made-up key, no real credential.
@@ -111,4 +112,103 @@ func TestAReadValueIsKeptMaskedInAChat(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, queued, 1)
 	assert.Equal(t, "again ***", queued[0].Text)
+}
+
+// Scenario (review round 1 of PR #1789): a 3-byte value, and a 3-byte line of a multi-line value, are masked in a
+// chat as GitHub Actions' runner masks any non-empty value and each line of one (SecretMasker.cs:78-110,
+// Worker.cs:159-172). Made-up values only.
+func TestShortValuesAndShortLinesAreMaskedInAChat(t *testing.T) {
+	t.Parallel()
+
+	s, _, _ := newTestService(t)
+	mask := secretmask.New()
+	s.mask = mask
+	ctx := t.Context()
+
+	chat, err := s.CreateChat(ctx, DefaultBotID, "")
+	require.NoError(t, err)
+
+	mask.Add("q7z")
+	mask.Add("first-fake-line\nk9w\nlast-fake-line")
+
+	_, err = s.AddChatMessages(ctx, chat.ID, NewChatMessage{Role: ChatCoordinator, Text: "pin q7z, line k9w"})
+	require.NoError(t, err)
+
+	msgs, err := s.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "pin ***, line ***", msgs[0].Text)
+}
+
+// Scenario (review round 1 of PR #1789): a background command printed a value an agent read; its wake-up keeps
+// ***. Its output is the end of a longer output, so a value cut at the start of that end is masked too.
+func TestABackgroundCommandsWakeKeepsAReadValueMasked(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	mask := secretmask.New()
+	w.s.mask = mask
+	ctx := t.Context()
+
+	mask.Add(fakeVaultValue)
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	require.NoError(t, w.s.StartBackground(ctx, chat.ID, "pi-1", "bg_aaaaaa"))
+	require.NoError(t, w.s.StartBackground(ctx, chat.ID, "pi-1", "bg_bbbbbb"))
+
+	code := 0
+	_, err = w.s.EndBackground(ctx, chat.ID, BackgroundEnd{ID: "bg_aaaaaa", ExitCode: &code,
+		Output: "token=" + fakeVaultValue})
+	require.NoError(t, err)
+
+	// The tail begins inside the value: its last 9 bytes, then more output.
+	_, err = w.s.EndBackground(ctx, chat.ID, BackgroundEnd{ID: "bg_bbbbbb", ExitCode: &code,
+		Output: fakeVaultValue[len(fakeVaultValue)-9:] + " done", OutputBytes: 9000, OutputFile: "/x/bg.log"})
+	require.NoError(t, err)
+
+	waiting, err := w.s.Undelivered(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Len(t, waiting, 2)
+	assert.Contains(t, waiting[0].Text, "token=***")
+	assert.NotContains(t, waiting[0].Text, fakeVaultValue)
+	assert.Contains(t, waiting[1].Text, "*** done"[:3]+" done")
+	assert.NotContains(t, waiting[1].Text, fakeVaultValue[len(fakeVaultValue)-9:])
+}
+
+// Scenario (review round 1 of PR #1789): an artifact shown after a read keeps *** in its title, its chat message
+// and its HTML; a file that is not text and holds the value is refused, as it cannot be filtered.
+func TestAnArtifactKeepsAReadValueMaskedOrIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	mask := secretmask.New()
+	w.s.mask = mask
+	ctx := t.Context()
+
+	mask.Add(fakeVaultValue)
+
+	chat, err := w.s.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	pi := ArtifactMaker{Bot: chat.Bot, Chat: chat.ID}
+
+	a, _, err := w.s.ShowArtifact(ctx, pi, ShowArtifact{Title: "Key " + fakeVaultValue,
+		Pack: page(t, "<p>key "+fakeVaultValue+"</p>")})
+	require.NoError(t, err)
+	assert.Equal(t, "Key ***", a.Title)
+
+	msgs, err := w.s.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "Key ***", msgs[0].Text)
+
+	f, err := w.s.ReadArtifactFile(ctx, a.ID, a.Revision, "index.html")
+	require.NoError(t, err)
+	assert.Equal(t, "<p>key ***</p>", string(f.Data))
+
+	binary := append([]byte{0x89, 'P', 'N', 'G', 0, 0}, []byte(fakeVaultValue)...)
+	_, _, err = w.s.ShowArtifact(ctx, pi, ShowArtifact{Title: "Chart",
+		Pack: page(t, "<img src=a.png>", artifactpack.File{Path: "a.png", Data: binary})})
+	require.ErrorIs(t, err, ErrInvalid)
 }

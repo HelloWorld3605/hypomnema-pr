@@ -198,6 +198,14 @@ func fakePi() int {
 			continue
 		}
 
+		if strings.Contains(text, "split the key") {
+			for _, rec := range splitTurn() {
+				emit(out, rec)
+			}
+
+			continue
+		}
+
 		if strings.Contains(text, "fail") {
 			for _, rec := range []map[string]any{
 				{"type": "agent_start"},
@@ -268,6 +276,41 @@ func turn(reply string) []map[string]any {
 		{"type": "message_end", "message": map[string]any{
 			"role": "assistant", "stopReason": "stop",
 			"content": []map[string]any{{"type": "text", "text": reply}},
+		}},
+		{"type": "turn_end"},
+		{"type": "agent_settled", "aborted": false},
+	}
+}
+
+// splitKey is a made-up value an agent read, no credential.
+const splitKey = "sk-fake-split-0123456789"
+
+// splitTurn is a turn that prints splitKey: its reply streams the value across two deltas, and its tool's output
+// holds it where the chat's cap of a tool's output cuts it.
+func splitTurn() []map[string]any {
+	output := strings.Repeat("x", MaxToolOutput-5) + splitKey + " tail"
+
+	return []map[string]any{
+		{"type": "agent_start"},
+		{"type": "message_start", "message": map[string]any{"role": "assistant"}},
+		{"type": "message_end", "message": map[string]any{
+			"role": "assistant", "stopReason": "toolUse",
+			"content": []map[string]any{{"type": "toolCall", "id": "call_k", "name": "bash", "arguments": map[string]any{}}},
+		}},
+		{"type": "tool_execution_start", "toolCallId": "call_k", "toolName": "bash",
+			"args": map[string]any{"command": "cat key"}},
+		{"type": "tool_execution_end", "toolCallId": "call_k", "toolName": "bash", "isError": false, "durationMs": 1,
+			"result": map[string]any{"content": []map[string]any{{"type": "text", "text": output}}}},
+		{"type": "message_start", "message": map[string]any{"role": "assistant"}},
+		{"type": "message_update", "assistantMessageEvent": map[string]any{
+			"type": "text_delta", "contentIndex": 0, "delta": "the key is " + splitKey[:9],
+		}},
+		{"type": "message_update", "assistantMessageEvent": map[string]any{
+			"type": "text_delta", "contentIndex": 0, "delta": splitKey[9:] + ", done",
+		}},
+		{"type": "message_end", "message": map[string]any{
+			"role": "assistant", "stopReason": "stop",
+			"content": []map[string]any{{"type": "text", "text": "the key is " + splitKey + ", done"}},
 		}},
 		{"type": "turn_end"},
 		{"type": "agent_settled", "aborted": false},
@@ -996,6 +1039,74 @@ func TestWatchersSeeAReadValueMasked(t *testing.T) {
 		case <-timeout:
 			require.FailNow(t, "pi never answered")
 		}
+	}
+}
+
+// Scenario (review round 1 of PR #1789): pi streams a value an agent read across two deltas, which the web joins,
+// and a tool prints it where the chat's 16 KiB cap of a tool's output cuts it. No live frame, joined or not, and no
+// kept tool output holds the value or a piece of it: the stream holds back what may begin a value, and the output is
+// masked before it is cut.
+func TestAValueSplitAcrossDeltasOrCutByTheCapStaysMasked(t *testing.T) {
+	t.Parallel()
+
+	mask := secretmask.New()
+	mask.Add(splitKey)
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	// The service masks what it keeps, as Serve wires it.
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID, orchestration.WithSecretMask(mask))
+	sup, _ := runSupervisor(t, svc, Config{Mask: mask})
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	frames, stop := sup.Watch(chat.ID)
+	defer stop()
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "split the key")
+	require.NoError(t, err)
+
+	var text strings.Builder
+
+	timeout := time.After(10 * time.Second)
+
+	for done := false; !done; {
+		select {
+		case f := <-frames:
+			data, err := json.Marshal(f.Data)
+			require.NoError(t, err)
+
+			var m map[string]any
+			_ = json.Unmarshal(data, &m)
+
+			switch {
+			case f.Event == FrameReset:
+				text.Reset()
+			case f.Event == FrameDelta && m["kind"] == "text":
+				text.WriteString(fmt.Sprint(m["delta"]))
+			case f.Event == FrameState && m["working"] == false:
+				done = true
+			}
+		case <-timeout:
+			require.FailNow(t, "pi never went idle")
+		}
+	}
+
+	assert.NotContains(t, text.String(), splitKey, "the joined deltas never hold the value")
+	assert.Contains(t, text.String(), "the key is ***")
+
+	waitFor(t, svc, chat.ID, orchestration.ChatCoordinator, "the key is")
+
+	msgs, err := svc.ListChatMessages(ctx, chat.ID, 0, 0)
+	require.NoError(t, err)
+
+	for _, m := range msgs {
+		assert.False(t, strings.Contains(string(m.Parts), splitKey[:5]), "message %d keeps a piece of the value", m.Seq)
+		assert.False(t, strings.Contains(m.Text, splitKey), "message %d keeps the value", m.Seq)
 	}
 }
 

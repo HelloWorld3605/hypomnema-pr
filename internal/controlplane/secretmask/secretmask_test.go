@@ -41,12 +41,27 @@ func TestAMultiLineValueIsMaskedWholeAndLineByLine(t *testing.T) {
 	assert.Equal(t, "***\n***", m.String("AAAAfakekeyline1\nBBBBfakekeyline2"))
 }
 
-func TestAValueShorterThanTheFloorIsNotMasked(t *testing.T) {
+// GitHub Actions' runner masks any non-empty value and each non-empty line of one, however short
+// (SecretMasker.cs:78-84, Worker.cs:159-172); its documentation only warns against short ones (toolkit
+// docs/commands.md:66). Review round 1 of PR #1789 found a 3-byte value and a 3-byte line kept whole.
+func TestShortValuesAndShortLinesAreMaskedAsTheRunnerMasksThem(t *testing.T) {
 	m := secretmask.New()
 	m.Add("abc")
 	m.Add("x\nlonger-line")
 
-	assert.Equal(t, "abc x ***", m.String("abc x longer-line"))
+	assert.Equal(t, "*** *** ***", m.String("abc x longer-line"))
+}
+
+// A JSON document keeps its keys and structure whatever is masked: only its string values are, so a short value
+// that is also a key or a word of the protocol (review round 1 of PR #1789: a value "started") breaks nothing.
+func TestJSONMasksOnlyStringValues(t *testing.T) {
+	m := secretmask.New()
+	m.Add("kind")
+	m.Add("1")
+
+	out := m.JSON([]byte(`{"kind":"kind of 1","n":1}`))
+	require.True(t, json.Valid(out), string(out))
+	assert.JSONEq(t, `{"kind":"*** of ***","n":1}`, string(out))
 }
 
 func TestJSONStaysValidAndHidesTheEscapedForm(t *testing.T) {
