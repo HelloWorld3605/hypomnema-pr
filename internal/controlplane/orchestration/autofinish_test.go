@@ -140,6 +140,7 @@ func TestACoordinatorThatActsWithinTheQuietTimeKeepsTheRunOpen(t *testing.T) {
 	assert.Empty(t, w.sweep(t), "a Task is unfinished")
 
 	w.succeed(next.ID, "done")
+	p.follow(t)
 	p.deliver(t)
 	w.advance(autoFinishAfter / 2)
 	assert.Empty(t, w.sweep(t), "the new Task's end started the quiet time again")
@@ -333,7 +334,9 @@ func TestTheWaitForTheCIOnTheBaseDoesNotHoldARunForEver(t *testing.T) {
 
 	w := newWorld(t)
 	p := newPRRun(t, w)
-	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1", Base: "main", MergeCommit: "ABC123def"}
+	*p.state = githost.RequestState{
+		Status: githost.RequestMerged, Head: "0c0ffee1", Base: "main", MergeCommit: "ABC123def",
+	}
 	p.follow(t)
 	p.deliver(t)
 
