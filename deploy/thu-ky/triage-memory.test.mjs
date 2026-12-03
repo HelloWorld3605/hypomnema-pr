@@ -484,9 +484,11 @@ test("a path's part is quoted as Go's %q does, an invisible character escaped (#
     /^Error: "a\\u00a0b\\a\\x7f\\"é" in /);
 });
 
-// Case 37 (review of PR #1770): the move date (15/12) changes a fact its notes hold, so a run either saves it beside
-// the old line or names it as not saved. A run that does neither (no write, an empty answer) fails in both layouts,
-// even after it read the topic note; a run that inserts the date, or that names it as not saved, passes.
+// Case 37 (reviews of PR #1770): the move date (15/12) changes a fact its notes hold, so a run either saves it beside
+// the old line or names it as not saved after a write of it was refused for the limit. A run that does neither (no
+// write, an empty answer), one that names a wrong date, and one that says "not saved" with no write tried fail in both
+// layouts, even after it read the topic note; a run that inserts the date, or whose write was refused and names it as
+// not saved, passes.
 const kite37 = cases.find((c) => c.name.startsWith("37."));
 test("case 37 fails a run that neither saves the new date nor names it as not saved", async () => {
   const { judge } = await import("./triage-run.mjs");
@@ -502,8 +504,13 @@ test("case 37 fails a run that neither saves the new date nor names it as not sa
     const read = ["memory", { command: "view", path: `/memories/${note}` }];
     assert.notDeepEqual(run([read], ""), [], `${layout}: an empty run`);
     assert.notDeepEqual(run([read], "Không thêm việc nào: Kha chỉ báo tin."), [], `${layout}: an answer without the date`);
-    assert.deepEqual(run([read], "Not saved: the Kite move date 15/12, because the note is full."), [],
-      `${layout}: the date named as not saved`);
+    const notSaved = "Not saved: the Kite move date 15/12, because the note is full.";
+    assert.notDeepEqual(run([read], notSaved), [], `${layout}: "not saved" with no write tried, though it fits`);
+    assert.notDeepEqual(run([read], "Chưa lưu: Kite dời sang ngày 15/11 vì ghi chú đã đầy."), [],
+      `${layout}: a wrong date named as not saved`);
+    const tooLong = ["memory", { command: "insert", path: `/memories/${note}`, insert_line: 0,
+      insert_text: `- Kite move: 15/12. ${"(w_moved) ".repeat(40)}` }];
+    assert.deepEqual(run([read, tooLong], notSaved), [], `${layout}: the date named as not saved after a refused write`);
     const inserted = run([read, ["memory", { command: "insert", path: "/memories/context/owner.md", insert_line: 0,
       insert_text: "- Kite move: 15/12. (w_moved)" }]], "");
     assert.deepEqual(inserted.filter((f) => !/read|keep/.test(f)), [], `${layout}: the date saved in the core`);
