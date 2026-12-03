@@ -140,7 +140,7 @@ func names(tools []integration.MCPTool) []string {
 func TestAServersToolsAreNamedForAgentsAndFiltered(t *testing.T) {
 	t.Parallel()
 
-	ts := newToolServer(t, nil, time.Hour, "resolve-library-id", "query-docs", "internal.debug")
+	ts := newToolServer(t, nil, time.Hour, "resolve-library-id", "query-docs", "internal.debug", "query-docs#input")
 	svc := toolWorld(t, ts, integration.MCPServer{ToolsExclude: &[]string{"query-docs"}})
 	ctx := t.Context()
 
