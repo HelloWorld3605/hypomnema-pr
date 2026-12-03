@@ -111,7 +111,7 @@ func (r redactor) text(s string) string {
 
 	var out strings.Builder
 
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		switch {
 		case !hide[i]:
 			out.WriteByte(s[i])
