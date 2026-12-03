@@ -160,11 +160,20 @@ func (s *Server) claudeRefused(
 
 	failure := claude.ParseFailure(resp.StatusCode, body)
 	code := claudeCode(failure, resp.Header)
-	failure.ResetsAt = claudeResetsAt(resp, body, s.svc.clock.Now(), code)
+	var windowReset bool
+	failure.ResetsAt, windowReset = claudeResetsAt(resp, body, failure, s.svc.clock.Now(), code)
 
 	if reason, ok := claudeRefusedForGood(resp.StatusCode, body, stood); !ok ||
 		!s.takeAccountOff(ctx, claudeAccountRuntime, token, reason) {
-		s.claudeCool(ctx, token, failure, code)
+		s.claudeCool(ctx, token, failure, code, windowReset)
+
+		// A used-up window that names no reset is read now, throttled, so the
+		// next request is not spent on an account still out (issue #1826):
+		// 9router-go refreshes the Codex quota from wham/usage when the 429
+		// carries no reset (internal/handlers/chat/fallback.go:1624-1626).
+		if code == CoolingUsageLimit && !windowReset {
+			s.refreshLimits(ctx, token.AccountID)
+		}
 	}
 
 	out := &http.Response{
@@ -181,17 +190,34 @@ func (s *Server) claudeRefused(
 
 // claudeCool rests an account by why Anthropic refused it (issue #1335, row 3): a used-up window (usage_limit) until
 // its reset, or the usage wait when none is named; a throttle (rate_limit) for the short doubling wait, or the
-// Retry-After it names; anything else as every account rests (cool). It was every 429 resting as a used-up window,
-// an hour when no reset was named. opencode's classifyProviderFailure, which #1305 follows, and OmniRoute's
-// isClaudeUsageWall (open-sse/services/claudeLowPriority.ts:241-246) tell the two apart the same way.
-func (s *Server) claudeCool(ctx context.Context, token AccountToken, failure *claude.Failure, code CoolingCode) {
+// Retry-After it names; anything else as every account rests (cool). A used-up window whose reset Anthropic itself
+// gave rests until exactly then, past the two hours other named waits are held to (issue #1826), as 9router-go keeps
+// a named quota end (internal/handlers/chat/codex_quota.go:88-95; retry_after.go:50-67: clamping a real reset
+// "defeats the purpose of reporting it"). It was every 429 resting as a used-up window, an hour when no reset was
+// named. opencode's classifyProviderFailure, which #1305 follows, and OmniRoute's isClaudeUsageWall
+// (open-sse/services/claudeLowPriority.ts:241-246) tell the two apart the same way.
+func (s *Server) claudeCool(
+	ctx context.Context, token AccountToken, failure *claude.Failure, code CoolingCode, windowReset bool,
+) {
 	usageLimit := code == CoolingUsageLimit
+	if usageLimit && windowReset && failure.ResetsAt.After(s.svc.clock.Now()) {
+		s.park(ctx, claudeAccountRuntime, token, failure.ResetsAt, code, failure.Message)
+
+		return
+	}
+
 	s.cool(ctx, claudeAccountRuntime, token, failure.Status, usageLimit, failure.ResetsAt, code, failure.Message)
 }
 
 // claudeWindowText is a Claude refusal naming one of its subscription's windows: the 5-hour or the weekly limit.
 var claudeWindowText = regexp.MustCompile(
 	`(?i)\b(?:5-hour|five[- ]hour|weekly|7-day|seven[- ]day)\s+(?:usage\s+)?limit`)
+
+// The same windows named on their own, to tell which reset a refusal means.
+var (
+	claudeFiveHourText = regexp.MustCompile(`(?i)\b(?:5-hour|five[- ]hour)\b`)
+	claudeWeeklyText   = regexp.MustCompile(`(?i)\b(?:weekly|7-day|seven[- ]day)\b`)
+)
 
 // claudeCode is why an Anthropic refusal rests the account: its 5-hour or weekly window used up when the 429 says
 // `anthropic-ratelimit-unified-status: rejected` (OmniRoute open-sse/services/claudeLowPriority.ts:241-246
@@ -233,7 +259,7 @@ func (s *Server) claudeAnswer(
 			}
 
 			if rest {
-				s.claudeCool(ctx, token, failure, claudeCode(failure, nil))
+				s.claudeCool(ctx, token, failure, claudeCode(failure, nil), false)
 			}
 
 			return claudeRefusal(failure, now)
@@ -263,18 +289,57 @@ func claudeRefusal(failure *claude.Failure, now time.Time) *http.Response {
 	return resp
 }
 
-// claudeResetsAt reads when a refusal ends: for a used-up window (usage_limit), Anthropic's unified reset (a Unix
-// second); else the reset the other headers or the words name, as every adapter reads one (providerReset).
-// Anthropic names the window's reset on every answer, so a throttle reading it would rest to the window's end
-// (issue #1335, row 3).
-func claudeResetsAt(resp *http.Response, body []byte, now time.Time, code CoolingCode) time.Time {
-	if reset := resp.Header.Get("Anthropic-Ratelimit-Unified-Reset"); reset != "" && code == CoolingUsageLimit {
-		if secs, ok := claude.RetrySeconds(reset); ok && int64(secs) > now.Unix() {
-			return time.Unix(int64(secs), 0)
+// claudeResetsAt reads when a refusal ends: for a used-up window (usage_limit), the end of the window Anthropic names,
+// and windowReset says so; else the reset the other headers or the words name, as every adapter reads one
+// (providerReset). Anthropic names the window's reset on every answer, so a throttle reading it would rest to the
+// window's end (issue #1335, row 3).
+func claudeResetsAt(
+	resp *http.Response, body []byte, failure *claude.Failure, now time.Time, code CoolingCode,
+) (time.Time, bool) {
+	if code == CoolingUsageLimit {
+		if at, ok := claudeWindowReset(resp.Header, failure.Message, now); ok {
+			return at, true
 		}
 	}
 
-	return providerReset(resp.Header, body, now)
+	return providerReset(resp.Header, body, now), false
+}
+
+// claudeWindowReset is the end of the used-up window, from the unified reset
+// and the 5-hour and weekly windows' own resets (Unix seconds, as
+// LimitsInHeaders reads them). The latest of them is kept: when both windows
+// are spent the account stays out until the later one starts again, which is
+// the weekly reset (issue #1826). A window counts when its utilization is
+// 100 % or when the refusal names it, so a weekly refusal with the unified
+// reset naming the sooner 5-hour window still rests to the week; zero when
+// Anthropic names none.
+func claudeWindowReset(h http.Header, message string, now time.Time) (time.Time, bool) {
+	var at time.Time
+
+	consider := func(value string) {
+		if secs, ok := claude.RetrySeconds(value); ok {
+			if reset := time.Unix(int64(secs), 0); reset.After(now) && reset.After(at) {
+				at = reset
+			}
+		}
+	}
+
+	consider(h.Get("Anthropic-Ratelimit-Unified-Reset"))
+
+	for _, window := range []struct {
+		prefix string
+		text   *regexp.Regexp
+	}{
+		{"Anthropic-Ratelimit-Unified-5h-", claudeFiveHourText},
+		{"Anthropic-Ratelimit-Unified-7d-", claudeWeeklyText},
+	} {
+		used, err := strconv.ParseFloat(strings.TrimSpace(h.Get(window.prefix+"Utilization")), 64)
+		if (err == nil && used >= 1) || window.text.MatchString(message) {
+			consider(h.Get(window.prefix + "Reset"))
+		}
+	}
+
+	return at, !at.IsZero()
 }
 
 func claudeRetryAfter(failure *claude.Failure, now time.Time) string {

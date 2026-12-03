@@ -27,6 +27,10 @@ type Failure struct {
 	// ResetsAt is when the account may serve again: a usage limit's end, or
 	// the Retry-After the error carries; zero when the backend did not say.
 	ResetsAt time.Time
+	// WindowReset says ResetsAt is the end of the used-up 5-hour or weekly
+	// window the backend itself named (resets_at or resets_in_seconds), not a
+	// Retry-After hint (issue #1826).
+	WindowReset bool
 	// Moderation is the prompt's moderation flags the backend sent before the
 	// error (ModerationFlags), if any.
 	Moderation string
@@ -533,9 +537,9 @@ func failureAt(raw json.RawMessage, now time.Time) *Failure {
 	}
 
 	if at, err := parsed.ResetsAt.Int64(); err == nil && at > 0 {
-		f.ResetsAt = time.Unix(at, 0)
+		f.ResetsAt, f.WindowReset = time.Unix(at, 0), true
 	} else if in, err := parsed.ResetsInSeconds.Float64(); err == nil && in > 0 {
-		f.ResetsAt = now.Add(time.Duration(in * float64(time.Second)))
+		f.ResetsAt, f.WindowReset = now.Add(time.Duration(in*float64(time.Second))), true
 	}
 
 	switch {

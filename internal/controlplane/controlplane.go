@@ -444,6 +444,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
+	restoreLimitHistory(ctx, subscriptions, gateway, logger)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.

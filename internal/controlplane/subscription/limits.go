@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -455,6 +456,53 @@ func (c *Claude) LimitsInHeaders(h http.Header) []Window {
 	return windows
 }
 
+// exhaustedWindow is the used-up 5-hour or weekly window of an account's
+// latest reading whose reset is still ahead, the later window when both are;
+// zero when neither blocks. The reading is not required to be fresh: a window
+// at 100 % with a reset in the future is the vendor's own end of the window,
+// as 9router-go keeps its Codex and Antigravity quota caches until the reset
+// (internal/handlers/chat/codex_quota.go:88-95 `IsCodexConnectionExhausted`,
+// antigravity_quota.go:352-356 `quotaEntryExhausted`: remaining zero with a
+// reset still in the future). A window that is absent, names no reset, or
+// has passed its reset is not exhausted and blocks nothing (9router-go's
+// `HasSession`/`HasWeekly`, codex_quota.go:60-80).
+func (s *Service) exhaustedWindow(id string, now time.Time) (Window, bool) {
+	latest := s.latestLimits(id)
+
+	var (
+		window Window
+		found  bool
+	)
+
+	for _, w := range latest.Windows {
+		if w.Name != WindowFiveHours && w.Name != WindowWeek {
+			continue
+		}
+
+		if w.UsedPercent < 100 || !w.ResetsAt.After(now) {
+			continue
+		}
+
+		if !found || w.ResetsAt.After(window.ResetsAt) {
+			window, found = w, true
+		}
+	}
+
+	return window, found
+}
+
+// RefreshLimits reads an account's limits after a refusal that named no
+// window reset, so a used-up window is known before the next request is spent
+// on the account (issue #1826). It is the ordinary read, no fresher than
+// limitsKept and rested after the limits endpoint's own 429, as 9router-go's
+// RefreshCodexQuota is throttled by MinCodexQuotaRefreshInterval
+// (internal/handlers/chat/codex_quota.go:77-82, 191-230).
+func (s *Service) RefreshLimits(ctx context.Context, id string) error {
+	_, err := s.Limits(ctx, id, false)
+
+	return err
+}
+
 // usableToken is an account's access token, refreshed first when it is about
 // to end.
 func (s *Service) usableToken(ctx context.Context, a Account) (Token, error) {
@@ -767,11 +815,14 @@ func resetTime(raw json.RawMessage) time.Time {
 			return time.Time{}
 		}
 
+		// A reset given to the millisecond keeps it: the same window can be named as a whole Unix second in an
+		// answer's header and finer by the limits endpoint, and account selection rests until the finer one
+		// (issue #1826).
 		if n > 1e10 {
-			return time.UnixMilli(int64(n)).UTC()
+			return time.UnixMilli(int64(math.Round(n))).UTC()
 		}
 
-		return time.Unix(int64(n), 0).UTC()
+		return time.UnixMilli(int64(math.Round(n * 1000))).UTC()
 	}
 
 	at, err := time.Parse(time.RFC3339, text)
