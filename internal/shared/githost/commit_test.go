@@ -162,3 +162,21 @@ func TestReadCommitPagesTheSuitesAndJudgesEachRun(t *testing.T) {
 	assert.Equal(t, "s1", host.asked[1]["suitesAfter"])
 	assert.Nil(t, host.asked[0]["suitesAfter"])
 }
+
+// Scenario (review round 2 of PR #1783): the commit a branch is at is GitHub's answer for the branch; an answer
+// without a commit is an error.
+func TestBranchHead(t *testing.T) {
+	t.Parallel()
+
+	repo := Repo{Host: "github.company.example", Path: "team/api"}
+	host := &answering{body: `{"name":"main","commit":{"sha":"d7e1c0de5aee11223344"}}`}
+
+	got, err := BranchHead(t.Context(), &http.Client{Transport: host}, repo, "main", "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, "d7e1c0de5aee11223344", got)
+	assert.Equal(t, "https://github.company.example/api/v3/repos/team/api/branches/main", host.asked.URL.String())
+
+	host = &answering{body: `{"name":"main"}`}
+	_, err = BranchHead(t.Context(), &http.Client{Transport: host}, repo, "main", "the-token")
+	require.Error(t, err)
+}

@@ -2942,8 +2942,11 @@ flowchart LR
       (open Runs by `runs_open_repo`, an index of open Runs by repository): an open Run of the repository whose Task's
       merge is on the run's `head_branch`, at that commit or one that contains it (GitHub's
       `compare/<merge>...<head>` says `ahead` or `identical`). GitHub does not keep the order of its deliveries, so
-      the merge commit's CI is also read once when the merge is recorded: by the `pull_request` delivery, or by the
-      minute's pass (`App.ReadMergedCI`, once a merge commit since the control plane started). A read
+      the CI after a merge is also read once when the merge is recorded: by the `pull_request` delivery, or by the
+      minute's pass (`App.ReadMergedCI`, once a waiting Task and merge commit since the control plane started, so a
+      Task that continues another on the same pull request waits on its own). That read takes the merge commit's CI
+      and, when it ended telling nothing (all canceled, or none), the base branch's head if it contains the merge, as
+      a completion on that head would have. A read
       (`githost.ReadCommit`: the status check rollup and the check suites, every page of each) judges each check by
       its newest run that was not canceled, and each workflow run that ended badly with no failing check by its
       workflow's name; an App's suite with no run is not waited for. Once nothing is pending the Task gets one

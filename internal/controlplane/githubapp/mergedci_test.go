@@ -87,6 +87,7 @@ func newMainApp(t *testing.T) *mainWorld {
 	w.gh.MainCommit(beforeSHA, "")
 	w.gh.MainCommit(mergeSHA, beforeSHA)
 	w.gh.MainCommit(laterSHA, mergeSHA)
+	w.gh.MainHead(mergeSHA)
 
 	return w
 }

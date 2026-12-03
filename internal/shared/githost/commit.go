@@ -381,6 +381,49 @@ func CommitContains(ctx context.Context, client *http.Client, repo Repo, base, h
 	return compared.Status == "identical" || compared.Status == "ahead", nil
 }
 
+// BranchHead is the commit branch of repo is at, read on GitHub with token (GET /repos/{owner}/{repo}/branches/
+// {branch}, its commit.sha).
+func BranchHead(ctx context.Context, client *http.Client, repo Repo, branch, token string) (string, error) {
+	if token == "" {
+		return "", fmt.Errorf("reading %s: there is no token", repo.Host)
+	}
+
+	if branch == "" || strings.Contains(branch, "..") {
+		return "", fmt.Errorf("%q is not a branch", branch)
+	}
+
+	u := &url.URL{Scheme: "https", Host: "api.github.com", Path: "/repos/" + repo.Path + "/branches/" + branch}
+	if repo.Host != GitHubHost {
+		u = &url.URL{Scheme: "https", Host: repo.Host, Path: "/api/v3/repos/" + repo.Path + "/branches/" + branch}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("asking %s for a branch: %w", repo.Host, err)
+	}
+
+	body, err := ask(client, req, token, repo.Host)
+	if err != nil {
+		return "", err
+	}
+
+	var got struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+
+	if err := json.Unmarshal(body, &got); err != nil {
+		return "", fmt.Errorf("reading %s's branch: %w", repo.Host, err)
+	}
+
+	if !commitID(got.Commit.SHA) {
+		return "", fmt.Errorf("%s answered branch %s without its commit", repo.Host, branch)
+	}
+
+	return got.Commit.SHA, nil
+}
+
 // commitID says whether s can be a commit's id: 7 to 64 hex digits.
 func commitID(s string) bool {
 	return len(s) >= 7 && len(s) <= 64 && !strings.ContainsFunc(s, func(r rune) bool {

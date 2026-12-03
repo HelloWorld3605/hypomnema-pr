@@ -58,8 +58,8 @@ type App struct {
 	botLookup sync.Mutex
 	// waiters are the waits for the CI of a pull request, by its key, each woken when its CI changes.
 	waiters map[string]map[chan struct{}]struct{}
-	// mergeReads are the merge commits Runs wait on whose CI was read once since the control plane started
-	// (ReadMergedCI), by repository and commit.
+	// mergeReads are the waits on the CI after a merge read once since the control plane started (ReadMergedCI),
+	// by the waiting Task and its merge commit.
 	mergeReads map[string]bool
 }
 

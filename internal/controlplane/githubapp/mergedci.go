@@ -73,17 +73,17 @@ func (a *App) mergedCIEnded(ctx context.Context, ev Event, suite *Suite) error {
 	}
 
 	if len(waiting) > 0 {
-		errs = append(errs, a.tellMergedCI(ctx, at, sha, token.Value, waiting))
+		_, err := a.tellMergedCI(ctx, at, sha, token.Value, waiting)
+		errs = append(errs, err)
 	}
 
 	return errors.Join(errs...)
 }
 
-// mergeRecorded reads, once, the CI of the commit a pull request's merge made, right after the merge was recorded
-// (review round 1 of PR #1783): GitHub does not keep the order of its deliveries ("Webhook deliveries are out of
-// order", docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/troubleshooting-webhooks), so that CI may
-// have ended, and its deliveries come and gone, before the one that said the pull request merged. When it has ended,
-// the Runs that wait on it are told as a completion would tell them; the transaction that tells them tells each once.
+// mergeRecorded reads, once, the CI after a pull request's merge, right after the merge was recorded (review round 1
+// of PR #1783): GitHub does not keep the order of its deliveries ("Webhook deliveries are out of order",
+// docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/troubleshooting-webhooks), so that CI may have ended,
+// and its deliveries come and gone, before the one that said the pull request merged (catchUp).
 func (a *App) mergeRecorded(ctx context.Context, repo, mergeCommit string) error {
 	mergeCommit = strings.ToLower(mergeCommit)
 	at := githost.Repo{Host: githost.GitHubHost, Path: repo}
@@ -110,17 +110,19 @@ func (a *App) mergeRecorded(ctx context.Context, repo, mergeCommit string) error
 		return err
 	}
 
-	err = a.tellMergedCI(ctx, at, mergeCommit, token.Value, waits)
+	err = a.catchUp(ctx, at, token.Value, waits)
 	if err == nil {
-		a.noteMergeRead(mergedReadKey(repo, mergeCommit))
+		a.noteMergeReads(waits)
 	}
 
 	return err
 }
 
-// ReadMergedCI reads once the CI of each merge commit an open Run waits on that was not read since the control plane
-// started, for a merge the minute's pass of the followed pull requests recorded rather than an event of the App's
-// (mergeRecorded). A repository the App does not cover is left. What is no longer waited on is forgotten.
+// ReadMergedCI reads once the CI after each merge an open Run waits on that was not read for its Task since the
+// control plane started (catchUp), for a merge the minute's pass of the followed pull requests recorded rather than an
+// event of the App's (mergeRecorded). It is kept by the waiting Task, not by the commit: a Task that continues another
+// on the same branch and pull request (issue #690) waits on the same merge commit on its own (review round 2 of PR
+// #1783). A repository the App does not cover is left. What is no longer waited on is forgotten.
 func (a *App) ReadMergedCI(ctx context.Context) error {
 	if a == nil {
 		return nil
@@ -131,17 +133,20 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 		return err
 	}
 
+	a.keepMergeReads(all)
+
+	// The waits not read yet, by repository and merge commit, each read once.
 	groups := map[string][]orchestration.MergedCIWait{}
 
 	var keys []string
 
 	for _, w := range all {
 		repo, ok := RepositoryName(w.Repo.Path)
-		if !ok || !strings.EqualFold(w.Repo.Host, Host) {
+		if !ok || !strings.EqualFold(w.Repo.Host, Host) || a.mergeRead(w) {
 			continue
 		}
 
-		k := mergedReadKey(repo, w.MergeCommit)
+		k := repo + "@" + w.MergeCommit
 		if groups[k] == nil {
 			keys = append(keys, k)
 		}
@@ -149,15 +154,9 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 		groups[k] = append(groups[k], w)
 	}
 
-	a.keepMergeReads(groups)
-
 	var errs []error
 
 	for _, k := range keys {
-		if a.mergeRead(k) {
-			continue
-		}
-
 		waits := groups[k]
 		repo, _ := RepositoryName(waits[0].Repo.Path)
 
@@ -169,14 +168,13 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 		}
 
 		if !ok {
-			a.noteMergeRead(k)
+			a.noteMergeReads(waits)
 
 			continue
 		}
 
 		readCtx, cancel := context.WithTimeout(ctx, gitHubRead)
-		err = a.tellMergedCI(readCtx, githost.Repo{Host: githost.GitHubHost, Path: repo}, waits[0].MergeCommit,
-			token.Value, waits)
+		err = a.catchUp(readCtx, githost.Repo{Host: githost.GitHubHost, Path: repo}, token.Value, waits)
 
 		cancel()
 
@@ -186,24 +184,73 @@ func (a *App) ReadMergedCI(ctx context.Context) error {
 			continue
 		}
 
-		a.noteMergeRead(k)
+		a.noteMergeReads(waits)
 	}
 
 	return errors.Join(errs...)
 }
 
-// tellMergedCI reads the CI of commit sha of repo once and, when it has ended (mergedCIOf), tells each of waits.
-func (a *App) tellMergedCI(ctx context.Context, repo githost.Repo, sha, token string,
-	waits []orchestration.MergedCIWait,
-) error {
-	ci, err := githost.ReadCommit(ctx, a.client.HTTP, repo, sha, token)
+// catchUp reads the CI after a merge once for waits, which wait on one merge commit of one branch: the merge commit's
+// own, and, when that tells nothing (every check canceled, or none), the branch's head when it contains the merge,
+// as a completion on that head would have read it (mergedCIEnded's ancestry step; review round 2 of PR #1783): a
+// concurrency group cancels the merge commit's run when the next commit lands, and that commit's completions may have
+// come before the merge was recorded. While the merge commit's CI still runs its completion will tell, so the head is
+// not read. Whatever tells them, WakeMergedCI tells each Task once.
+func (a *App) catchUp(ctx context.Context, repo githost.Repo, token string, waits []orchestration.MergedCIWait) error {
+	merge, base := waits[0].MergeCommit, waits[0].Base
+
+	told, err := a.tellMergedCI(ctx, repo, merge, token, waits)
+	if err != nil || told != ciSilent {
+		return err
+	}
+
+	head, err := githost.BranchHead(ctx, a.client.HTTP, repo, base, token)
 	if err != nil {
 		return hideToken(err, token)
 	}
 
+	if head = strings.ToLower(head); head == merge {
+		return nil
+	}
+
+	in, err := githost.CommitContains(ctx, a.client.HTTP, repo, merge, head, token)
+	if err != nil || !in {
+		return hideToken(err, token)
+	}
+
+	_, err = a.tellMergedCI(ctx, repo, head, token, waits)
+
+	return err
+}
+
+// What a read of a commit's CI did for the Runs that wait on it.
+type ciTold int
+
+const (
+	// ciRunning: a check or a workflow run still goes; its completion will tell.
+	ciRunning ciTold = iota
+	// ciSilent: it ended telling nothing, every check canceled or none there.
+	ciSilent
+	// ciEnded: it ended, and the waits were told.
+	ciEnded
+)
+
+// tellMergedCI reads the CI of commit sha of repo once and, when it has ended (mergedCIOf), tells each of waits.
+func (a *App) tellMergedCI(ctx context.Context, repo githost.Repo, sha, token string,
+	waits []orchestration.MergedCIWait,
+) (ciTold, error) {
+	ci, err := githost.ReadCommit(ctx, a.client.HTTP, repo, sha, token)
+	if err != nil {
+		return ciRunning, hideToken(err, token)
+	}
+
+	if len(ci.Pending) > 0 {
+		return ciRunning, nil
+	}
+
 	ended, ok := mergedCIOf(sha, ci)
 	if !ok {
-		return nil
+		return ciSilent, nil
 	}
 
 	var errs []error
@@ -214,7 +261,7 @@ func (a *App) tellMergedCI(ctx context.Context, repo githost.Repo, sha, token st
 		}
 	}
 
-	return errors.Join(errs...)
+	return ciEnded, errors.Join(errs...)
 }
 
 // mergedCIOf is what a commit's CI tells a Run that waits on it, and false while it tells nothing: while a check or a
@@ -239,32 +286,38 @@ func mergedCIOf(sha string, ci githost.CommitCI) (orchestration.MergedCI, bool) 
 	return ended, true
 }
 
-func mergedReadKey(repo, mergeCommit string) string {
-	return strings.ToLower(repo) + "@" + strings.ToLower(mergeCommit)
-}
+// mergeReadKey keys the read memory by the waiting Task and its merge commit.
+func mergeReadKey(w orchestration.MergedCIWait) string { return w.TaskID + "@" + w.MergeCommit }
 
-// mergeRead says the CI of a merge commit was read once since the control plane started.
-func (a *App) mergeRead(key string) bool {
+// mergeRead says the CI after w's merge was read once for its Task since the control plane started.
+func (a *App) mergeRead(w orchestration.MergedCIWait) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	return a.mergeReads[key]
+	return a.mergeReads[mergeReadKey(w)]
 }
 
-func (a *App) noteMergeRead(key string) {
+func (a *App) noteMergeReads(waits []orchestration.MergedCIWait) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	a.mergeReads[key] = true
+	for _, w := range waits {
+		a.mergeReads[mergeReadKey(w)] = true
+	}
 }
 
-// keepMergeReads forgets the merge commits no Run waits on any more.
-func (a *App) keepMergeReads(waited map[string][]orchestration.MergedCIWait) {
+// keepMergeReads forgets the waits that ended.
+func (a *App) keepMergeReads(waits []orchestration.MergedCIWait) {
+	waited := make(map[string]bool, len(waits))
+	for _, w := range waits {
+		waited[mergeReadKey(w)] = true
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	for k := range a.mergeReads {
-		if waited[k] == nil {
+		if !waited[k] {
 			delete(a.mergeReads, k)
 		}
 	}
