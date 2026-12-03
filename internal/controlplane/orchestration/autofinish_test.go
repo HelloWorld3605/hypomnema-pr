@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,7 @@ import (
 // prRun is a Run of a repository whose one Task succeeded and whose pull request the pass found; read answers
 // with the state that the test sets.
 type prRun struct {
+	chat  string
 	w     *world
 	task  Task
 	state *githost.RequestState
@@ -42,7 +44,7 @@ func newPRRun(t *testing.T, w *world) prRun {
 	state := &githost.RequestState{Status: githost.RequestOpen, Head: "b5abccde5aee", AutoMerge: true}
 	found := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
 
-	return prRun{w: w, task: task, state: state, read: func(context.Context, FollowedRequest) (
+	return prRun{chat: chat.ID, w: w, task: task, state: state, read: func(context.Context, FollowedRequest) (
 		githost.Request, githost.RequestState, error,
 	) {
 		return found, *state, nil
@@ -53,6 +55,15 @@ func newPRRun(t *testing.T, w *world) prRun {
 func (p prRun) follow(t *testing.T) {
 	t.Helper()
 	require.NoError(t, p.w.s.FollowPullRequests(t.Context(), p.read, true))
+}
+
+// deliver wakes the Run's chat and gives pi everything, as a coordinator that is idle does.
+func (p prRun) deliver(t *testing.T) {
+	t.Helper()
+
+	_, err := p.w.s.WakeChats(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, p.w.s.MarkDelivered(t.Context(), p.chat, 1<<40))
 }
 
 func (w *world) sweep(t *testing.T) []string {
@@ -100,6 +111,7 @@ func TestARunFinishesWhenItsLastPullRequestMergesOrCloses(t *testing.T) {
 
 			*p.state = githost.RequestState{Status: status, Head: "0c0ffee1"}
 			p.follow(t)
+			p.deliver(t)
 			assert.Empty(t, w.sweep(t), "the coordinator was just woken: the Run is not quiet yet")
 
 			w.advance(autoFinishAfter)
@@ -120,6 +132,7 @@ func TestACoordinatorThatActsWithinTheQuietTimeKeepsTheRunOpen(t *testing.T) {
 	p := newPRRun(t, w)
 	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
 	p.follow(t)
+	p.deliver(t)
 
 	w.advance(autoFinishAfter / 2)
 	next := w.tasks(NewTask{Ref: "next", Profile: "implementer", Spec: "the follow-up"})[0]
@@ -229,4 +242,103 @@ func TestAManualFinishOrCancelStillWorksAndTheSweepDoesNotDoubleTheEvent(t *test
 	w.advance(10 * autoFinishAfter)
 	assert.Empty(t, w.sweep(t))
 	assert.Equal(t, RunCanceled, w.runStatus(t, canceled.ID))
+}
+
+// Review round 1 of PR #1810: a Run never finishes while work may still come.
+
+func TestARunStaysOpenWhileAWakeOfTheCoordinatorIsNotDelivered(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	p.follow(t)
+
+	_, err := w.s.WakeChats(t.Context())
+	require.NoError(t, err)
+	w.advance(10 * autoFinishAfter)
+	assert.Empty(t, w.sweep(t), "the Bot is busy: the wake waits in its queue, and its next Task must be accepted")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+
+	require.NoError(t, w.s.MarkDelivered(t.Context(), p.chat, 1<<40))
+	assert.Empty(t, w.sweep(t), "the turn it starts is quiet time that starts now")
+
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+}
+
+func TestASweepAfterAStopBeforeTheFirstLookupLeavesTheRunOpen(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+
+	w.advance(time.Hour)
+	assert.Empty(t, w.sweep(t), "the branch's pull request was not looked up yet")
+
+	p.follow(t)
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	p.follow(t)
+	p.deliver(t)
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+}
+
+func TestAPullRequestNamedByEvidenceThatIsNotFollowedKeepsTheRunOpen(t *testing.T) {
+	t.Parallel()
+
+	const pr = "https://github.com/kl3inIT/hypomnema/pull/1802"
+
+	w := newWorld(t)
+	ctx := t.Context()
+	chat, err := w.s.CreateChat(ctx, "", "Ship")
+	require.NoError(t, err)
+	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Ship", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+	task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Spec: "fix"})[0]
+	_, c := w.start(task.ID)
+	require.NoError(t, w.finish(c, withPR(success("Waited for the checks."), pr)))
+
+	noToken := func(context.Context, FollowedRequest) (githost.Request, githost.RequestState, error) {
+		return githost.Request{}, githost.RequestState{}, ErrCannotFollow
+	}
+	require.NoError(t, w.s.FollowPullRequests(ctx, noToken, true))
+	_, err = w.s.WakeChats(ctx)
+	require.NoError(t, err)
+	require.NoError(t, w.s.MarkDelivered(ctx, chat.ID, 1<<40))
+
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t), "the control plane could not read it: the coordinator or the owner finishes the Run")
+}
+
+func TestACanceledFollowUpDoesNotHideTheOpenPullRequestOfItsSucceededDispatch(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	p.state.Failed = []string{"Required"}
+	p.follow(t)
+	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
+	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID))
+	p.deliver(t)
+
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t), "its pull request is still open")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+}
+
+func TestTheWaitForTheCIOnTheBaseDoesNotHoldARunForEver(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1", Base: "main", MergeCommit: "ABC123def"}
+	p.follow(t)
+	p.deliver(t)
+
+	w.advance(mergedCIHold / 2)
+	assert.Empty(t, w.sweep(t), "the base's CI may still tell")
+
+	w.advance(mergedCIHold)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "a base that runs no CI for the commit")
 }

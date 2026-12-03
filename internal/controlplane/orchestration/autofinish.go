@@ -35,6 +35,9 @@ import (
 // autoFinishAfter is how long a Run that meets the conditions has been quiet when it is finished.
 const autoFinishAfter = 5 * time.Minute
 
+// mergedCIHold is how long a merge whose CI on the base has not told holds a Run.
+const mergedCIHold = time.Hour
+
 // FinishSettledRuns finishes every open Run that meets the conditions and has been quiet for autoFinishAfter, and
 // says which. A Run that does not qualify is left as it is.
 func (s *Service) FinishSettledRuns(ctx context.Context) ([]string, error) {
