@@ -1,8 +1,8 @@
 import { useForm } from "@tanstack/react-form"
 import { Link } from "@tanstack/react-router"
 import { useMutation } from "@tanstack/react-query"
-import { ArrowRight, ExternalLink, Plus } from "lucide-react"
-import { useId, useState, type ReactNode } from "react"
+import { ArrowRight, ChevronRight, ExternalLink, Plus, Search } from "lucide-react"
+import { useId, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { z } from "zod"
 
 import "@/api/client"
@@ -12,7 +12,7 @@ import {
   putGitHost,
   putGitHostConnection,
 } from "@/api/generated/sdk.gen"
-import type { GitHost, GitHostKind, Repo } from "@/api/generated/types.gen"
+import type { GitHost, GitHostKind, Integration, Repo } from "@/api/generated/types.gen"
 import { GitHubIcon, GitLabIcon } from "@/components/icons/brand-icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -36,10 +36,13 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog"
 import { FieldGroup } from "@/components/ui/field"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Item, ItemActions, ItemContent, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 
-import { ServiceCard } from "./service-cards"
+import { ConnectService, IntegrationMark, ServiceCard } from "./service-cards"
+import { McpServerCard } from "./mcp-server-card"
+import { McpServerDialog } from "./mcp-server-dialog"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorAlert } from "@/components/error-alert"
 import { TextField } from "@/components/text-field"
@@ -56,19 +59,26 @@ import {
   useServices,
 } from "./use-integrations"
 
-// IntegrationsScreen is where the owner connects the services Hypomnema works with. The page's header has no
-// action: each group carries its own, as Orca's groups and cards do. Today those are the git hosts
-// workers push to and open pull requests on; a task tracker would be a second group, as Orca's Integrations pane
-// has "Review providers" and "Task providers" (src/renderer/src/components/settings/integrations/IntegrationsPane.tsx).
 export function IntegrationsScreen() {
   const hosts = useHosts()
-  const services = useServices()
+  const services = useServices(true)
+  const mcp = services.data?.find((service) => service.kind === "mcp")
+  const providers = services.data?.filter((service) => service.kind !== "mcp") ?? []
   const repos = useRepos()
 
   return (
     <SettingsPage
       title="Integrations"
       description="The services Hypomnema works with, and the access it has to each."
+      actions={
+        <IntegrationCatalog
+          services={providers}
+          mcp={mcp}
+          hosts={hosts.data ?? []}
+          loading={services.isPending || hosts.isPending}
+          error={services.error ?? hosts.error}
+        />
+      }
     >
       <section aria-labelledby="services" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
@@ -80,14 +90,23 @@ export function IntegrationsScreen() {
           </p>
         </div>
         <ErrorAlert error={services.error} />
-        {/* Remote MCP servers get a section of their own (issue #1772, PR 4); until then they are added with
-            `hypomnema integrations mcp add`, and a services card would offer them a sign-in they do not have. */}
-        {services.data
-          ?.filter((service) => service.kind !== "mcp")
-          .map((service) => (
-            <ServiceCard key={service.id} service={service} />
-          ))}
+        {providers.map((service) => (
+          <ServiceCard key={service.id} service={service} />
+        ))}
       </section>
+      {mcp && (
+        <section aria-labelledby="mcp-servers" className="flex flex-col gap-3">
+          <h2 id="mcp-servers" className="text-sm font-semibold text-foreground">
+            MCP servers
+          </h2>
+          {mcp.connections.length === 0 && (
+            <p className="text-sm text-muted-foreground">No MCP servers added.</p>
+          )}
+          {mcp.connections.map((connection) => (
+            <McpServerCard key={connection.label} service={mcp} connection={connection} />
+          ))}
+        </section>
+      )}
       <section aria-labelledby="git-hosts" className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h2 id="git-hosts" className="text-sm font-semibold text-foreground">
@@ -126,6 +145,174 @@ const products: { kind: GitHostKind; name: string; server: string; public: strin
 ]
 
 type Product = (typeof products)[number]
+
+function IntegrationCatalog({
+  services,
+  mcp,
+  hosts,
+  loading,
+  error,
+}: {
+  services: Integration[]
+  mcp?: Integration
+  hosts: GitHost[]
+  loading: boolean
+  error: unknown
+}) {
+  const [search, setSearch] = useState("")
+  const searchRef = useRef<HTMLInputElement>(null)
+  const matches = (text: string) => text.toLowerCase().includes(search.trim().toLowerCase())
+  const matchingServices = services.filter((service) =>
+    matches(`${service.name} ${service.id} ${service.services.join(" ")}`),
+  )
+  const matchingHosts = products.filter((product) =>
+    matches(`${product.name} ${product.server} ${product.public}`),
+  )
+  const showMcp = mcp && matches("MCP server custom remote tools")
+  const empty = !showMcp && matchingServices.length === 0 && matchingHosts.length === 0
+
+  return (
+    <Dialog
+      onOpenChange={(open) => {
+        if (!open) setSearch("")
+      }}
+    >
+      <DialogTrigger
+        render={
+          <Button>
+            <Plus data-icon="inline-start" />
+            Add integration
+          </Button>
+        }
+      />
+      <DialogContent size="lg" initialFocus={searchRef}>
+        <DialogHeader>
+          <DialogTitle>Add integration</DialogTitle>
+          <DialogDescription>Connect an account, an MCP server or a Git host.</DialogDescription>
+        </DialogHeader>
+        <InputGroup>
+          <InputGroupAddon>
+            <Search aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
+            ref={searchRef}
+            type="search"
+            aria-label="Search integrations"
+            placeholder="Search integrations"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </InputGroup>
+        <DialogPanel>
+          <ErrorAlert error={error} />
+          {loading && (
+            <output className="flex items-center gap-2 text-muted-foreground">
+              <Spinner />
+              Loading integrations…
+            </output>
+          )}
+          {matchingServices.length > 0 && (
+            <CatalogGroup title="Services">
+              {matchingServices.map((service) => (
+                <ConnectService
+                  key={service.id}
+                  service={service}
+                  trigger={
+                    <CatalogEntry
+                      title={service.name}
+                      id={service.id}
+                      count={service.connections.length}
+                      unit="account"
+                    />
+                  }
+                />
+              ))}
+            </CatalogGroup>
+          )}
+          {showMcp && (
+            <CatalogGroup title="MCP servers">
+              <McpServerDialog
+                service={mcp}
+                trigger={
+                  <CatalogEntry
+                    title="MCP server"
+                    id={mcp.id}
+                    count={mcp.connections.length}
+                    unit="server"
+                  />
+                }
+              />
+            </CatalogGroup>
+          )}
+          {!loading && !error && matchingHosts.length > 0 && (
+            <CatalogGroup title="Git hosts">
+              {matchingHosts.map((product) => (
+                <AddHost
+                  key={product.kind}
+                  product={product}
+                  trigger={
+                    <CatalogEntry
+                      title={product.name}
+                      id={product.kind}
+                      kind={product.kind}
+                      count={hosts.filter((host) => host.kind === product.kind).length}
+                      unit="host"
+                    />
+                  }
+                />
+              ))}
+            </CatalogGroup>
+          )}
+          {!loading && !error && empty && (
+            <output className="py-3 text-muted-foreground">No integrations found</output>
+          )}
+        </DialogPanel>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function CatalogGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-1">
+      <h3 className="px-2.5 text-xs font-medium text-muted-foreground">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+function CatalogEntry({
+  title,
+  id,
+  kind,
+  count,
+  unit,
+  ...button
+}: {
+  title: string
+  id: string
+  kind?: GitHostKind
+  count: number
+  unit: string
+} & Omit<React.ComponentProps<"button">, "title">) {
+  return (
+    <button
+      type="button"
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+      {...button}
+    >
+      <IntegrationMark id={id} kind={kind} className="size-5 shrink-0" />
+      <span className="flex-1 font-medium">{title}</span>
+      {count > 0 && (
+        <span className="text-xs text-muted-foreground">
+          {count} {unit}
+          {count === 1 ? "" : "s"}
+        </span>
+      )}
+      <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+    </button>
+  )
+}
 
 function HelpLink({ href }: { href: string }) {
   return (
@@ -427,7 +614,7 @@ const hostSchema = z.object({
 
 // AddHost declares a company's git server in the card of the product it runs, as each Services card carries its
 // own add action: its address, and its token if the owner has it at hand. What it runs is the card's.
-function AddHost({ product }: { product: Product }) {
+function AddHost({ product, trigger }: { product: Product; trigger?: ReactElement }) {
   const refresh = useRefreshHosts()
   const [open, setOpen] = useState(false)
 
@@ -477,10 +664,12 @@ function AddHost({ product }: { product: Product }) {
       trigger={
         <DialogTrigger
           render={
-            <Button variant="outline" size="sm">
-              <Plus data-icon="inline-start" />
-              Add server
-            </Button>
+            trigger ?? (
+              <Button variant="outline" size="sm">
+                <Plus data-icon="inline-start" />
+                Add server
+              </Button>
+            )
           }
         />
       }

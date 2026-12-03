@@ -3546,7 +3546,7 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 3 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 4 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
@@ -3564,6 +3564,11 @@ flowchart LR
       headers' names are ever answered. A name added again keeps the headers and timeouts not given (a timeout of 0
       is the default). A new server starts off for chats. A removal deletes the secret after the Connection (the
       vault keeps a secret a Connection names); when that fails it says so, and the next removal deletes it.
+    - In Settings → Integrations, **Add integration** searches Services, MCP servers and Git hosts and opens
+      their existing connection forms or the remote server form. Each MCP card shows the last check, discovered
+      tool names and the include/exclude filter. Edit keeps the label and leaves the stored header values
+      write-only. The card uses the existing owner actions API and approval choices. OAuth opens the server's
+      authorization page and waits for the existing callback.
     - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
       `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
       `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server

@@ -685,8 +685,7 @@ const google = (over: Partial<Integration> = {}): Integration => ({
   ...over,
 })
 
-// Scenario (issue #1772): a remote MCP server is a Connection of the Integration mcp, added from the terminal until
-// its section comes. The Services group shows Google and no card for it.
+// The MCP kind has its own group (issue #1772). Services must not offer its generic account flow.
 test("the MCP servers are not a card of the services", async () => {
   server({
     services: [
@@ -696,8 +695,9 @@ test("the MCP servers are not a card of the services", async () => {
   })
   await open(IntegrationsScreen, "Integrations")
 
-  expect(await screen.findByText("Google")).toBeInTheDocument()
-  expect(screen.queryByText("MCP servers")).not.toBeInTheDocument()
+  const services = within(screen.getByRole("region", { name: "Services" }))
+  expect(await services.findByText("Google")).toBeInTheDocument()
+  expect(services.queryByText("MCP servers")).not.toBeInTheDocument()
 })
 
 // Scenario: Google has its OAuth client and no account yet. The owner adds his work account: he names it, lets
