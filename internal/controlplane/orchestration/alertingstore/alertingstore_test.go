@@ -454,3 +454,62 @@ func seedFindings(t *testing.T, db *sql.DB, n int) {
 
 	require.NoError(t, tx.Commit())
 }
+
+// Scenario: a paid request that waited past midnight and comes after one of the next day never sets the count back
+// to the older day, which would let the new day count past the cap (review of #1765).
+func TestThePaidRequestDayNeverGoesBack(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+
+	require.NoError(t, f.store.SetSource(ctx, alertingstore.SourceSettings{Name: "aws-cost", Enabled: true}))
+
+	const limit = 2
+
+	for range limit {
+		ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-04", limit)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+
+	late, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-03", limit)
+	require.NoError(t, err)
+	assert.False(t, late, "an older day is refused")
+
+	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-04", limit)
+	require.NoError(t, err)
+	assert.False(t, ok, "the new day's count stays at the cap")
+
+	got, err := f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-04", got.PaidDay)
+	assert.Equal(t, limit, got.PaidRequests)
+}
+
+// Scenario: the end of a source's last read belongs to the Connection it read: switching the source to another
+// Connection forgets it, while setting the same Connection again keeps it (review of #1765).
+func TestAnotherConnectionForgetsTheLastRead(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+
+	set := alertingstore.SourceSettings{Name: "aws-cost", Enabled: true, Connection: "aws:main-read"}
+	require.NoError(t, f.store.SetSource(ctx, set))
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", f.clock.Now()))
+
+	set.Enabled = false
+	require.NoError(t, f.store.SetSource(ctx, set))
+
+	got, err := f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	require.NotNil(t, got.LastCollectedAt, "the same Connection keeps its last read")
+
+	set.Connection = "aws:other-read"
+	require.NoError(t, f.store.SetSource(ctx, set))
+
+	got, err = f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Nil(t, got.LastCollectedAt, "another Connection starts with no read")
+}
