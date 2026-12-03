@@ -14,9 +14,9 @@
 // HYPOMNEMA_TEST_CLAUDE_MODEL its model (its default when unset). Each case is a world: the check's lines are what
 // new-messages.mjs prints for it, and what the run added, changed and closed, and the Inbox it left, are compared
 // with what the case expects (README.md, "The replay cases"). THU_KY_LAYOUT (issue #1585) runs the cases in today's
-// layout of the owner's context, the default, or in #1468's proposed split; a case with layouts is also checked for
-// what its layout expects of the memory (triage-memory.mjs judgeMemory): the notes read before the Inbox changed, where
-// the facts ended, and the run's answer.
+// layout of the owner's context, one note and the default, or in #1468's split, a core beside topic notes; a case
+// with layouts is also checked for what its layout expects of the memory (triage-memory.mjs judgeMemory): the notes
+// read before the Inbox changed, where the facts ended, and the run's answer.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

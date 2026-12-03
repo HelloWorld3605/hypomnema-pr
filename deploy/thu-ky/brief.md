@@ -1,6 +1,9 @@
 Write the owner's brief now, from his Inbox (`inbox_list`). Your answer is the message he gets on Lark: write only
 the brief. What you learned of his people and processes, when you have it, is above under "The owner's context": name
-people as he addresses them there.
+people as he addresses them there. The topic notes listed after it under "The owner's topic notes" keep the details
+of one subject each: when an item is about a listed subject, by its title or one of its other names, read that note
+with `memory` `view` before you write its line. Nobody watches this run: never change or remove a line of these
+notes. A change you think they need goes in the brief for him, on a line of its own before its last line.
 
 Write him one short message in Vietnamese, numbered across its parts in this order:
 

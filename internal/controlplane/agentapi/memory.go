@@ -71,7 +71,7 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 	text := map[string]any{"type": "string"}
 	commands := memorystore.Commands
 	if a.readRun {
-		commands = []string{memorystore.View, memorystore.Create, memorystore.StrReplace, memorystore.Insert}
+		commands = []string{memorystore.View, memorystore.Create, memorystore.Insert}
 	} else if a.owner {
 		commands = []string{memorystore.View, memorystore.Insert, memorystore.StrReplace}
 	}
@@ -99,11 +99,15 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 	if a.readRun {
 		return agenttool.BrowserTool{
 			Name: agenttool.ToolMemory, Description: "Read your memory, the directory /memories, with view. In " +
-				"this run you may change only " + memorystore.ContextFile + ", what you learned of the owner's " +
-				"people, recurring processes, links, projects and teams, each entry with where you read it: " +
-				"create it, or change it with str_replace or insert. Use it to keep what this run taught you; " +
-				"every other file stays as it is. It holds at most " + strconv.Itoa(memorystore.MaxNoteBytes) +
-				" bytes: merge and prune entries rather than only adding. Never write a secret into it.",
+				"this run you may only add to your notes of the owner's context, the notes directly under " +
+				memorystore.ContextDir + "/: " + memorystore.ContextFile + ", the core every run begins with, and " +
+				"the topic notes beside it, each on one subject and starting with a frontmatter of its title, " +
+				"description and other names (aliases). Add lines to a note with insert (insert_text after " +
+				"insert_line; 0 is the top), or create a topic note for a subject no note has. Never change or " +
+				"remove a line: str_replace, delete and rename are refused, and so is every other file. Each note " +
+				"holds at most " + strconv.Itoa(memorystore.MaxNoteBytes) + " bytes, and a change past it is " +
+				"refused and changes nothing: leave the notes as they are and name in your answer the fact that " +
+				"was not saved. Never write a secret into them.",
 			InputSchema: raw,
 		}, true
 	}
@@ -152,7 +156,12 @@ func (s *Server) memoryCall(w http.ResponseWriter, r *http.Request, a agent, cal
 		return
 	}
 	if a.readRun && !memorystore.ReadRunMayChange(c) {
-		answerTool(w, agenttool.ReadRunRefusal, true)
+		refusal := agenttool.ReadRunRefusal
+		if memorystore.Rewrites(c) {
+			refusal = agenttool.ReadRunAddOnlyRefusal
+		}
+
+		answerTool(w, refusal, true)
 
 		return
 	}

@@ -45,29 +45,50 @@ const (
 // ContextFile is a Bot's note of the owner's context (issue #1119): his people, recurring processes, links,
 // projects and teams, as the Bot learned them, each entry with where it was learned. Every prompt run of the Bot's
 // Routines begins with it (orchestration's promptNotice), a frozen snapshot as Hermes gives USER.md
-// (tools/memory_tool.py:1-5), and it is the one note a Routine's read run may change (ReadRunMayChange): what the
-// triage learns at its end. It keeps a note's limit, MaxNoteBytes. Asked for as "a profile" in the issue; Profile
-// is a worker's recipe (docs/glossary.md).
+// (tools/memory_tool.py:1-5). It is the core of the owner's context (issue #1468): the topic notes beside it,
+// directly under ContextDir, keep the details of one subject each and are listed after it by their frontmatter
+// (TopicList). A Routine's read run may add to these notes and to no other (ReadRunMayChange): what the triage learns
+// at its end. Each keeps a note's limit, MaxNoteBytes. Asked for as "a profile" in issue #1119; Profile is a worker's
+// recipe (docs/glossary.md).
 const (
 	ContextFile = Root + "/" + contextNote
-	contextNote = "context/owner.md"
+	ContextDir  = Root + "/" + contextDir
+	contextDir  = "context"
+	contextNote = contextDir + "/owner.md"
 )
 
-// ReadRunMayChange says whether a Routine's read run, which otherwise only views its memory, may run a command: it
-// writes its Bot's context note (create, str_replace, insert), and nothing else. MEMORY.md, which is in every chat's
-// prompt, USER.md and the other notes stay as they are, and the note is not removed or moved (issue #1119; Hermes's
-// cron jobs keep their memory tool, cron/scheduler.py:2471 skip_memory=False).
+// isContextNote says whether a path relative to /memories is a note of the owner's context: the core or a topic note
+// directly under context/. A path is at most two levels deep (relPath), so nothing is deeper.
+func isContextNote(rel string) bool {
+	name, ok := strings.CutPrefix(rel, contextDir+"/")
+
+	return ok && name != "" && !strings.Contains(name, "/")
+}
+
+// ReadRunMayChange says whether a Routine's read run, which otherwise only views its memory, may run a command. Nobody
+// watches the run, so it may only add to the notes of the owner's context (isContextNote): create a note there, or
+// insert lines into one. MEMORY.md, which is in every chat's prompt, USER.md and the other notes stay as they are,
+// and no note's text is replaced, nor a note removed or moved (issue #1119; Hermes's cron jobs keep their memory
+// tool, cron/scheduler.py:2471 skip_memory=False). A command that would rewrite or remove text (Rewrites) is refused
+// whatever it names, as Hermes's unattended background review keeps `add` and is refused `patch` and `remove`,
+// fail-closed by operation (tools/memory_tool.py, _background_delete_gate; issue 105921; #1468, owner, 2026-12-03).
 func ReadRunMayChange(c Command) bool {
 	switch c.Command {
 	case View:
 		return true
-	case Create, StrReplace, Insert:
+	case Create, Insert:
 		rel, err := relPath(c.Path)
 
-		return err == nil && rel == contextNote
+		return err == nil && isContextNote(rel)
 	default:
 		return false
 	}
+}
+
+// Rewrites says whether a command would rewrite or remove text a memory holds: str_replace, delete and rename, the
+// commands a read run is refused for that reason (ReadRunMayChange).
+func Rewrites(c Command) bool {
+	return c.Command == StrReplace || c.Command == Delete || c.Command == Rename
 }
 
 // BotContextTx is a Bot's context note, empty when it has none, with the caller's queries: what a prompt run of its

@@ -2081,14 +2081,22 @@ sequenceDiagram
     - Every other file is a note (`memory_notes`, migration 00117): at most 200 notes of 8,192 bytes, Coder's
       limits; a path at most two levels below `/memories`, each part letters, digits, `.`, `_` and `-` with no
       leading dot; `..`, `%` and backslashes refused, as Anthropic asks.
-    - A Bot's note `context/owner.md` is the **owner's context** (issue #1119): what the Bot learned of his people,
-      recurring processes, links, projects and teams, each entry with where it was learned. Every prompt run of the
-      Bot's Routines begins with it, as it was when the run's chat opened (`orchestration` `promptNotice`, after
-      the run's notice and before its check's output and prompt; Hermes gives `USER.md` as a frozen snapshot,
-      `tools/memory_tool.py:1-5`), and it is the one part of the memory a Routine's read run changes
-      (`memorystore.ReadRunMayChange`: `create`, `str_replace`, `insert` of that note; Hermes's cron jobs keep their
-      memory tool, `cron/scheduler.py:2471`). It keeps a note's limit. The owner reads and edits it with the Bot's
-      other notes.
+    - A Bot's notes directly under `context/` are the **owner's context** (issues #1119, #1468): what the Bot
+      learned of his people, recurring processes, links, projects and teams, each entry with where it was learned.
+      `context/owner.md` is the core; each other note there is a topic note on one subject, starting with a
+      frontmatter of its `title`, `description` and `aliases`. Every prompt run of the Bot's Routines begins with
+      the core as it was when the run's chat opened, then the list of topic notes by path and frontmatter, at most
+      40 topics or 2,000 characters (`orchestration` `promptNotice`, after the run's notice and before its check's
+      output and prompt; `memorystore.TopicList`, OpenMausBot's topic index `server/memory-topics.ts`; Hermes gives
+      `USER.md` as a frozen snapshot, `tools/memory_tool.py:1-5`). With no topic note there is no list. They are
+      the one part of the memory a Routine's read run changes, and it only adds to them
+      (`memorystore.ReadRunMayChange`: `create` and `insert` of those notes; Hermes's cron jobs keep their memory
+      tool, `cron/scheduler.py:2471`): its `str_replace`, `delete` and `rename` are refused with
+      `agenttool.ReadRunAddOnlyRefusal`, as Hermes refuses an unattended background review's `patch` and `remove`
+      (`tools/memory_tool.py`, `_background_delete_gate`; its issue 105921), and its tool lists only `view`,
+      `create` and `insert`. Each keeps a note's limit. The owner reads and edits them with the Bot's other notes;
+      the Bot's Notes say what they are, and a new topic note there can start with its frontmatter
+      (OpenMausBot's `topicTemplate`).
     An edit of `MEMORY.md` or `USER.md` keeps their rule (an entry a line, empty and repeated lines dropped, the
     limit), and a change over a limit is refused and changes nothing. `view` lists a directory two levels deep
     with sizes, or a file's numbered lines (`view_range`), cut at 16,000 characters. Each command reads the
@@ -2399,8 +2407,8 @@ flowchart LR
     it is revoked (reviews of #1037). The pi of a read run's chat reads the owner's accounts only while the run is
     live (`agentapi` `readLive`: no `account_read`, no user Connection off his turn once it ended; issue #1071). The wake-up in each run's new chat records the access then; it is still no owner
     turn. The chat remains confined for follow-ups and restarts. Read runs get the catalogued account reads and
-    the allowed messaging, Superset and memory reads, and may write one note of the memory, the owner's context
-    (issue #1119, under Memories). pi disables extension discovery but explicitly loads
+    the allowed messaging, Superset and memory reads, and may only add to the notes of the owner's context
+    (issues #1119, #1468, under Memories). pi disables extension discovery but explicitly loads
     `builtin:mcp` to read the chat's `mcp.json` (issue #963). It has no Bash or project extensions and can read and
     write its private notes, not other files. Nothing asks for approval. Results stay in the run's chat, not in its run
     record, the chat it was made in, or an alert. See the [morning brief](docs/morning-brief.md).
