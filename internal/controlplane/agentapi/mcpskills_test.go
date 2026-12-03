@@ -110,6 +110,8 @@ func TestMCPSkillToolsRequireBothCapabilities(t *testing.T) {
 		{name: "extension and resources", extension: true, files: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			w := newMCPWorld(t, func(w *mcpWorld) {
 				caps := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
 				if tc.extension {

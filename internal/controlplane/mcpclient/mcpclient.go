@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/coder/safedial"
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -253,11 +254,15 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 		// mcp/mrtr.go:20-30).
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 	}
+	opts.Capabilities.AddExtension(skills.ExtensionID, nil)
 	if changed != nil {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}
 
 	client := mcp.NewClient(c.impl, opts)
+	if err := skills.AddMethods(client); err != nil {
+		return nil, err
+	}
 
 	mcpTransport := &mcp.StreamableClientTransport{
 		Endpoint: srv.URL, HTTPClient: &httpClient,
@@ -447,6 +452,8 @@ type Call struct {
 	Arguments json.RawMessage
 	Answers   mcp.InputResponseMap
 	State     string
+	// ConnectionLabel is the host-assigned origin of a skill.
+	ConnectionLabel string
 }
 
 // Result is what a call gave: the tool's result, or the input the server asks for before it runs.
@@ -455,6 +462,8 @@ type Result struct {
 	Tool *mcp.CallToolResult
 	// Input is what the server asks for (resultType input_required); nil when the tool ran.
 	Input *InputRequired
+	// SkillDiagnostics counts dropped entries by fixed reason. It contains no remote text.
+	SkillDiagnostics map[string]int
 }
 
 // InputRequired is a server's request for input before a call can go on (SEP-2322, MRTR): what it asks, by the
@@ -662,11 +671,19 @@ func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	resp, err := a.base.RoundTrip(req)
-	if err == nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+	if err != nil {
+		return nil, err
+	}
+
+	if req.Context().Value(skillResponseLimitKey{}) != nil {
+		resp.Body = http.MaxBytesReader(nil, resp.Body, maxSkillResponseBytes)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		a.refused.Store(true)
 	}
 
-	return resp, err
+	return resp, nil
 }
 
 // explain wraps an error of the SDK's: ErrSignInRequired when the server refused the credential. Its text holds no

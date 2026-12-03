@@ -350,6 +350,7 @@ func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call
 		return mcpclient.Result{}, err
 	}
 
+	call.ConnectionLabel = label
 	res, err := session.Call(ctx, call)
 	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 		l.mu.Lock()
