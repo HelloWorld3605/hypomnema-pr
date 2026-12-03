@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -47,7 +48,8 @@ var credential = regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-
 // redactor hides the values of the headers a server was sent.
 type redactor struct{ needles []string }
 
-func newRedactor(headers map[string]string) redactor {
+// newRedactor hides the values of headers and the other secrets given.
+func newRedactor(headers map[string]string, secrets ...string) redactor {
 	var needles []string
 
 	add := func(s string) {
@@ -56,7 +58,7 @@ func newRedactor(headers map[string]string) redactor {
 		}
 	}
 
-	for _, sent := range headers {
+	for _, sent := range slices.Concat(slices.Collect(maps.Values(headers)), secrets) {
 		for _, value := range []string{sent, strings.Trim(sent, " \t")} {
 			add(value)
 			add(url.QueryEscape(value))

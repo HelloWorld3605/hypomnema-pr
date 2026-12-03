@@ -1506,6 +1506,27 @@ func (e MachineProviderKind) Valid() bool {
 	}
 }
 
+// Defines values for McpServerStatusAuth.
+const (
+	McpServerStatusAuthHeaders McpServerStatusAuth = "headers"
+	McpServerStatusAuthNone    McpServerStatusAuth = "none"
+	McpServerStatusAuthOauth   McpServerStatusAuth = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the McpServerStatusAuth enum.
+func (e McpServerStatusAuth) Valid() bool {
+	switch e {
+	case McpServerStatusAuthHeaders:
+		return true
+	case McpServerStatusAuthNone:
+		return true
+	case McpServerStatusAuthOauth:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpServerStatusState.
 const (
 	McpServerStatusStateConnected     McpServerStatusState = "connected"
@@ -1758,6 +1779,27 @@ func (e MessagingMessageMediaType) Valid() bool {
 	case MessagingMessageMediaTypeSticker:
 		return true
 	case MessagingMessageMediaTypeVideo:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NewAccountConnectionAuth.
+const (
+	NewAccountConnectionAuthHeaders NewAccountConnectionAuth = "headers"
+	NewAccountConnectionAuthNone    NewAccountConnectionAuth = "none"
+	NewAccountConnectionAuthOauth   NewAccountConnectionAuth = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the NewAccountConnectionAuth enum.
+func (e NewAccountConnectionAuth) Valid() bool {
+	switch e {
+	case NewAccountConnectionAuthHeaders:
+		return true
+	case NewAccountConnectionAuthNone:
+		return true
+	case NewAccountConnectionAuthOauth:
 		return true
 	default:
 		return false
@@ -6104,7 +6146,7 @@ type Integration struct {
 	Connections []IntegrationConnection `json:"connections"`
 	Id          string                  `json:"id"`
 
-	// Kind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
+	// Kind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with, or its OAuth sign-in (issue #1772).
 	Kind IntegrationKind `json:"kind"`
 	Name string          `json:"name"`
 
@@ -6115,7 +6157,7 @@ type Integration struct {
 	Unready *string `json:"unready,omitempty"`
 }
 
-// IntegrationKind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
+// IntegrationKind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with, or its OAuth sign-in (issue #1772).
 type IntegrationKind string
 
 // IntegrationConnection One account of an Integration the owner signed in, under a label.
@@ -6505,6 +6547,9 @@ type MainChatRequest struct {
 
 // McpServerStatus A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
 type McpServerStatus struct {
+	// Auth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
+	Auth McpServerStatusAuth `json:"auth"`
+
 	// CallTimeoutSeconds How long one tool call may take.
 	CallTimeoutSeconds int `json:"call_timeout_seconds"`
 
@@ -6516,6 +6561,9 @@ type McpServerStatus struct {
 
 	// Headers The names of the headers it is sent with, such as Authorization. Their values are never answered.
 	Headers []string `json:"headers"`
+
+	// Issuer For OAuth, the authorization server whose sign-in it uses, once known.
+	Issuer *string `json:"issuer,omitempty"`
 
 	// Protocol The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older.
 	Protocol *string `json:"protocol,omitempty"`
@@ -6533,6 +6581,9 @@ type McpServerStatus struct {
 	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 }
+
+// McpServerStatusAuth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
+type McpServerStatusAuth string
 
 // McpServerStatusState defines model for McpServerStatus.State.
 type McpServerStatusState string
@@ -7024,6 +7075,9 @@ type NewAccountConnection struct {
 	AppId     *string `json:"app_id,omitempty"`
 	AppSecret *string `json:"app_secret,omitempty"`
 
+	// Auth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+	Auth *NewAccountConnectionAuth `json:"auth,omitempty"`
+
 	// CallTimeoutSeconds For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
 	CallTimeoutSeconds *int `json:"call_timeout_seconds,omitempty"`
 
@@ -7057,6 +7111,9 @@ type NewAccountConnection struct {
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 	Username     *string   `json:"username,omitempty"`
 }
+
+// NewAccountConnectionAuth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+type NewAccountConnectionAuth string
 
 // NewAccountImport defines model for NewAccountImport.
 type NewAccountImport struct {
@@ -7276,6 +7333,12 @@ type NewSignIn struct {
 
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
+
+	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+	ClientId *string `json:"client_id,omitempty"`
+
+	// ClientSecret With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
+	ClientSecret *string `json:"client_secret,omitempty"`
 
 	// Flow For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
 	Flow  *NewSignInFlow `json:"flow,omitempty"`
@@ -13781,7 +13844,7 @@ type ClientInterface interface {
 
 	// BeginIntegrationSignInWithBody Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13790,7 +13853,7 @@ type ClientInterface interface {
 
 	// BeginIntegrationSignIn Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -20206,7 +20269,7 @@ func (c *Client) SyncMessagingFromPhone(ctx context.Context, integration Integra
 
 // BeginIntegrationSignInWithBody Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes any type of body and a specified content type.
 //
@@ -20225,7 +20288,7 @@ func (c *Client) BeginIntegrationSignInWithBody(ctx context.Context, integration
 
 // BeginIntegrationSignIn Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -41731,7 +41794,7 @@ type ClientWithResponsesInterface interface {
 
 	// BeginIntegrationSignInWithBodyWithResponse Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -41740,7 +41803,7 @@ type ClientWithResponsesInterface interface {
 
 	// BeginIntegrationSignInWithResponse Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -63684,7 +63747,7 @@ func (c *ClientWithResponses) SyncMessagingFromPhoneWithResponse(ctx context.Con
 
 // BeginIntegrationSignInWithBodyWithResponse Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -63699,7 +63762,7 @@ func (c *ClientWithResponses) BeginIntegrationSignInWithBodyWithResponse(ctx con
 
 // BeginIntegrationSignInWithResponse Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

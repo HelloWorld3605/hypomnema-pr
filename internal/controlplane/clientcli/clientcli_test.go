@@ -1874,6 +1874,10 @@ func (s *signIns) ConnectMCP(context.Context, string, string, integration.MCPSer
 	return integration.Connection{}, integration.ErrInvalid
 }
 
+func (s *signIns) BeginMCP(context.Context, string, integration.MCPClient) (integration.SignIn, error) {
+	return integration.SignIn{}, integration.ErrInvalid
+}
+
 func (s *signIns) MCPTools(context.Context, string) ([]integration.MCPTool, error) {
 	return nil, integration.ErrNotFound
 }

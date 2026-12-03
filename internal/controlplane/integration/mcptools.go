@@ -118,7 +118,8 @@ func (s *Service) listAgain(label string) {
 	s.liveOf(label).changed.Store(true)
 }
 
-// keyOf names the address, headers and timeouts a session is opened with, without keeping a header's value.
+// keyOf names the address, headers, timeouts and OAuth grant a session is opened with, without keeping a header's
+// value or a token: another address, header, timeout or client opens another session.
 func keyOf(srv mcpclient.Server) string {
 	raw, _ := json.Marshal(srv) //nolint:errchkjson // strings, a map of strings and durations always encode
 	sum := sha256.Sum256(raw)
@@ -135,8 +136,8 @@ func (l *mcpLive) close() {
 	l.session, l.listed, l.key = nil, false, ""
 }
 
-// open is the server's session, opened when there is none or when it was opened with another address, headers or
-// timeouts; l.mu is held.
+// open is the server's session, opened when there is none or when it was opened with another address, headers,
+// timeouts or OAuth grant; l.mu is held.
 func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server) (*mcpclient.Session,
 	error,
 ) {
@@ -263,7 +264,7 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 	for _, t := range listing.Tools {
 		// The original name becomes a policy action and appears in approvals and logs.
 		// SEP-986 leaves # out of tool names. The service proxy uses it to identify input approvals.
-		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || srv.Hide(t.Name) != t.Name {
+		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || listing.Hide(t.Name) != t.Name {
 			continue
 		}
 
@@ -274,13 +275,13 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 
 		seen[name] = true
 
-		schema, err := srv.HideJSON(t.InputSchema)
+		schema, err := listing.HideJSON(t.InputSchema)
 		if err != nil || t.InputSchema == nil {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
 
 		out = append(out, MCPTool{
-			Name: name, Tool: t.Name, Title: srv.Hide(t.Title), Description: srv.Hide(t.Description),
+			Name: name, Tool: t.Name, Title: listing.Hide(t.Title), Description: listing.Hide(t.Description),
 			InputSchema: schema,
 		})
 	}

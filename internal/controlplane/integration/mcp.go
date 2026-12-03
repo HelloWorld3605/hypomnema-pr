@@ -39,6 +39,10 @@ type MCPServer struct {
 	URL string
 	// Headers are sent with every request; nil keeps a label's own, and an empty map clears them.
 	Headers map[string]string
+	// Auth is how the server is signed in to (MCPAuthNone, MCPAuthHeaders or MCPAuthOAuth); nil keeps a label's
+	// own, and a new one is headers when it has some, else none. none clears the headers; oauth keeps them, but
+	// for Authorization, which OAuth sends.
+	Auth *string
 	// ConnectTimeout and CallTimeout are the server's own; nil keeps a label's own, and zero is the client's default
 	// (10 s, 60 s).
 	ConnectTimeout *time.Duration
@@ -65,6 +69,10 @@ type MCPStatus struct {
 	CheckedAt time.Time
 	// Headers are the names of the headers it is sent with: Authorization. Their values never leave the vault.
 	Headers []string
+	// Auth is how it is signed in to: none, headers or oauth. Issuer is, for oauth, the authorization server whose
+	// sign-in it uses, once known.
+	Auth   string
+	Issuer string
 	// ConnectTimeout and CallTimeout are the ones in force: the server's own, or the defaults.
 	ConnectTimeout time.Duration
 	CallTimeout    time.Duration
@@ -125,6 +133,14 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 		}
 	}
 
+	if m.Auth != nil {
+		switch *m.Auth {
+		case MCPAuthNone, MCPAuthHeaders, MCPAuthOAuth:
+		default:
+			return Connection{}, fmt.Errorf("%w: a server's auth is none, headers or oauth", ErrInvalid)
+		}
+	}
+
 	for _, names := range []*[]string{m.ToolsInclude, m.ToolsExclude} {
 		if names != nil {
 			if err := checkToolFilter(*names); err != nil {
@@ -147,10 +163,78 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 	return s.view(ctx, d, saved), nil
 }
 
-// sealedMCP is what the vault holds of a server: the address its headers are sent to, and the headers.
+// sealedMCP is what the vault holds of a server: the address its headers are sent to, and the headers; for a server
+// signed in to with OAuth, its auth and the issuer whose sign-in it uses, once known. The tokens are the issuer's,
+// kept apart (mcpoauth.go).
 type sealedMCP struct {
 	URL     string            `json:"url"`
 	Headers map[string]string `json:"headers"`
+	Auth    string            `json:"auth,omitempty"`
+	Issuer  string            `json:"issuer,omitempty"`
+	// ClientID is the client the grant at Issuer was issued to; with the address it is what the grant is scoped to.
+	ClientID string `json:"client_id,omitempty"`
+}
+
+// auth is how the server is signed in to.
+func (m sealedMCP) auth() string {
+	switch {
+	case m.Auth == MCPAuthOAuth:
+		return MCPAuthOAuth
+	case len(m.Headers) > 0:
+		return MCPAuthHeaders
+	default:
+		return MCPAuthNone
+	}
+}
+
+// withAuth is what a change makes of a server's auth: its headers, its auth, its issuer and the client its sign-in
+// was made with, which a new address or another auth forgets, since the new one may have another authorization
+// server and another grant. A change that keeps both keeps them, so its sign-in stays.
+// givenHeaders says the change gave headers of its own.
+func (m sealedMCP) withAuth(before sealedMCP, auth *string, givenHeaders bool) (sealedMCP, error) {
+	m.Auth, m.Issuer, m.ClientID = before.Auth, before.Issuer, before.ClientID
+
+	if auth != nil {
+		switch *auth {
+		case MCPAuthNone:
+			if givenHeaders {
+				return sealedMCP{}, fmt.Errorf("%w: auth none sends no header; give headers with auth headers",
+					ErrInvalid)
+			}
+
+			m.Headers, m.Auth = map[string]string{}, ""
+		case MCPAuthHeaders:
+			m.Auth = ""
+		case MCPAuthOAuth:
+			m.Auth = MCPAuthOAuth
+		}
+	}
+
+	if auth != nil && *auth == MCPAuthHeaders && len(m.Headers) == 0 {
+		return sealedMCP{}, fmt.Errorf("%w: auth headers needs the headers the server is sent with", ErrInvalid)
+	}
+
+	if m.Auth == MCPAuthOAuth {
+		kept := map[string]string{}
+
+		for name, value := range m.Headers {
+			if http.CanonicalHeaderKey(name) != "Authorization" {
+				kept[name] = value
+			} else if givenHeaders {
+				return sealedMCP{}, fmt.Errorf("%w: a server signed in to with OAuth is sent its token as "+
+					"Authorization; give it no Authorization header", ErrInvalid)
+			}
+		}
+
+		// The headers it kept from before OAuth lose their Authorization.
+		m.Headers = kept
+	}
+
+	if m.Auth != MCPAuthOAuth || m.URL != before.URL {
+		m.Issuer, m.ClientID = "", ""
+	}
+
+	return m, nil
 }
 
 // saveMCP keeps a server's Connection, then seals its address with its headers. One change at a time: the headers a
@@ -184,6 +268,10 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 
 	if sealed.Headers == nil {
 		sealed.Headers = map[string]string{}
+	}
+
+	if sealed, err = sealed.withAuth(before, m.Auth, len(m.Headers) > 0); err != nil {
+		return orchestration.Connection{}, err
 	}
 
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
@@ -338,20 +426,42 @@ func headerNames(headers map[string]string) []string {
 }
 
 // mcpServer is a server as the client speaks to it: its address and headers from one version of its secret, never
-// the address of the Connection, which a change may have saved before or after them.
+// the address of the Connection, which a change may have saved before or after them; for a server signed in to
+// with OAuth, the tokens of its issuer, or none while its issuer is not known.
 func (s *Service) mcpServer(ctx context.Context, conn orchestration.Connection) (mcpclient.Server, error) {
+	srv, _, err := s.mcpSealedServer(ctx, conn)
+
+	return srv, err
+}
+
+func (s *Service) mcpSealedServer(ctx context.Context, conn orchestration.Connection) (mcpclient.Server, sealedMCP,
+	error,
+) {
 	sealed, existed, err := s.openMCP(ctx, conn.Secret)
 	if err != nil {
-		return mcpclient.Server{}, err
+		return mcpclient.Server{}, sealedMCP{}, err
 	}
 
 	if !existed {
-		return mcpclient.Server{}, errors.New("nothing is kept of this server's headers; add it again")
+		return mcpclient.Server{}, sealedMCP{}, errors.New("nothing is kept of this server's headers; add it again")
 	}
 
-	return mcpclient.Server{
+	srv := mcpclient.Server{
 		URL: sealed.URL, Headers: sealed.Headers, ConnectTimeout: conn.ConnectTimeout, CallTimeout: conn.CallTimeout,
-	}, nil
+	}
+
+	if sealed.auth() == MCPAuthOAuth {
+		srv.Issuer, srv.OAuthClient = sealed.Issuer, sealed.ClientID
+
+		if sealed.Issuer == "" || sealed.ClientID == "" {
+			srv.OAuth = noSignIn{label: conn.Label}
+		} else {
+			tokens := issuerTokens{s: s, issuer: sealed.Issuer, clientID: sealed.ClientID, resource: sealed.URL}
+			srv.OAuth, srv.Secrets = tokens, tokens.secrets(ctx)
+		}
+	}
+
+	return srv, sealed, nil
 }
 
 // checkMCP reads a server's status and keeps it: a server that asks for a sign-in marks its Connection as needing
@@ -369,7 +479,16 @@ func (s *Service) checkMCP(ctx context.Context, d Definition, conn orchestration
 
 	var got mcpclient.Status
 
-	if srv, err := s.mcpServer(ctx, conn); err != nil {
+	srv, sealed, err := s.mcpSealedServer(ctx, conn)
+	if err == nil && sealed.auth() == MCPAuthOAuth && sealed.Issuer == "" {
+		// Someone may have signed in at its authorization server already, through another server. Discovery also
+		// tells an authorization server that is down (a 503) from one that asks for a sign-in.
+		if err = s.adoptIssuer(ctx, d, conn, srv); err == nil {
+			srv, _, err = s.mcpSealedServer(ctx, conn)
+		}
+	}
+
+	if err != nil {
 		got = mcpclient.Status{State: mcpclient.StateError, Reason: err.Error()}
 	} else {
 		got = s.mcp.Check(ctx, srv)
@@ -424,8 +543,31 @@ func (s *Service) mcpView(ctx context.Context, d Definition, c orchestration.Con
 		status.CallTimeout = mcpclient.DefaultCallTimeout
 	}
 
-	if srv, err := s.mcpServer(ctx, c); err == nil {
-		status.Headers = headerNames(srv.Headers)
+	if sealed, existed, err := s.openMCP(ctx, c.Secret); err == nil && existed {
+		status.Headers = headerNames(sealed.Headers)
+		status.Auth, status.Issuer = sealed.auth(), sealed.Issuer
+
+		// A sign-in that ended since the last check (a refused refresh) is said at once, with what starts another.
+		// A server whose last check failed for another cause, such as a 503, keeps that reason: it asks for no
+		// sign-in.
+		if status.Auth == MCPAuthOAuth && status.State != mcpclient.StateFetchingTools {
+			ok, why := false, "nobody signed in"
+			if sealed.Issuer != "" && sealed.ClientID != "" {
+				ok, why = (issuerTokens{
+					s: s, issuer: sealed.Issuer, clientID: sealed.ClientID, resource: sealed.URL,
+				}).usable(ctx)
+			}
+
+			ended := sealed.Issuer != "" && !ok
+			if status.State == mcpclient.StateNeedsSignIn || ended || (status.State == mcpclient.StateConnected && !ok) {
+				if ok {
+					why = status.Reason
+				}
+
+				status.State, status.Protocol, status.Tools = mcpclient.StateNeedsSignIn, "", []string{}
+				status.Reason = fmt.Sprintf("%s; sign in with `hypomnema integrations mcp signin %s`", why, c.Label)
+			}
+		}
 	}
 
 	return &status
