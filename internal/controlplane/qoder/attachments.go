@@ -466,15 +466,18 @@ func stripDataURIs(messages []any) {
 	}
 }
 
-// uploadImage PUTs an image to Qoder's file API, multipart and COSY-signed over its length, and returns its URL
-// (defaultQoderUploadImage).
+// uploadImage PUTs an image to Qoder's file API as qodercli 1.1.86 does, and returns its URL (9Router PR #5476 at
+// 19a7d87, attachments.js defaultUploadImage; decolua/9router#5567): on the center host, not the model service's,
+// which answers 403 "Signature invalid"; with a request id of 32 hex in the query and as X-Request-Id; multipart, its
+// one field "file"; COSY-signed over the body's length written out, not its bytes, while Cosy-Bodylength is the
+// body's real length.
 func (c *Client) uploadImage(ctx context.Context, creds Creds, data []byte, mime string) (string, error) {
-	id, err := newUUID()
+	id, err := newHexID()
 	if err != nil {
 		return "", err
 	}
 
-	address := c.inference(creds.AuthToken) + "/algo" + imageUploadSigPath + "?request_id=" + id
+	address := c.endpoints.Center + "/algo" + imageUploadSigPath + "?request_id=" + id
 
 	boundary, body, err := multipartFile(data, "image."+mimeExt(mime), mime)
 	if err != nil {
@@ -491,6 +494,7 @@ func (c *Client) uploadImage(ctx context.Context, creds Creds, data []byte, mime
 	headers["Ai-Client-Timestamp"] = strconv.FormatInt(c.now().Unix(), 10)
 	headers["Accept-Encoding"] = "identity"
 	headers["User-Agent"] = userAgent
+	headers["X-Request-Id"] = id
 
 	answer, err := c.call(ctx, http.MethodPut, address, headers, body)
 	if err != nil {
@@ -520,14 +524,15 @@ func mimeExt(mime string) string {
 	return "bin"
 }
 
-// multipartFile is one file in a multipart body (qoderBuildMultipartFile).
+// multipartFile is one file in a multipart body, its field "file" and its boundary qodercli's own,
+// "----qodercli-<hex>" (attachments.js buildMultipartFile).
 func multipartFile(data []byte, name, mime string) (string, []byte, error) {
-	id, err := newUUID()
+	id, err := newHexID()
 	if err != nil {
 		return "", nil, err
 	}
 
-	boundary := "----HypomnemaQoder" + strings.ReplaceAll(id, "-", "")
+	boundary := "----qodercli-" + id
 
 	var buf bytes.Buffer
 

@@ -18,6 +18,9 @@ type ImageReport struct {
 	// ImageURLs and ContextImageURLs are the payload's image_urls and chat_context.imageUrls: "null", or how many
 	// URLs and their hosts.
 	ImageURLs, ContextImageURLs string
+	// ModelConfigSource is the payload's model_config.source, "none" when it has none: Qoder reads an image only
+	// with one (decolua/9router#5567).
+	ModelConfigSource string
 }
 
 // ImageReport reports the chat's images; false when it has none, uploaded or in its last user turn.
@@ -47,6 +50,13 @@ func (c Chat) ImageReport() (ImageReport, bool) {
 	chatContext, _ := c.Payload["chat_context"].(map[string]any)
 	report.ImageURLs = urlsShape(c.Payload["image_urls"])
 	report.ContextImageURLs = urlsShape(chatContext["imageUrls"])
+
+	report.ModelConfigSource = "none"
+	if config, ok := c.Payload["model_config"].(map[string]any); ok {
+		if source, ok := config["source"].(string); ok && source != "" {
+			report.ModelConfigSource = source
+		}
+	}
 
 	return report, hasImage || len(report.Uploads) > 0 || report.ImageURLs != "null" ||
 		report.ContextImageURLs != "null"

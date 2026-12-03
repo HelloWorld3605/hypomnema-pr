@@ -5221,12 +5221,17 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   - The chat request becomes Qoder's own payload (`agent_chat_generation`): system and developer messages hoisted
     into `system` (Claude Code's and Kimi Code's identity lines and a capitalized agent name rewritten as 9router-go
     does, so Qoder's queue does not park the request), content flattened but for images, which are uploaded to
-    Qoder's file API when inlined (a small one is kept inline when the upload fails, and the gateway logs
+    Qoder's file API when inlined, as qodercli 1.1.86 uploads them (9Router PR #5476 at `19a7d87`, issue #1752): a
+    `PUT` to `center.qoder.sh/algo/api/v2/image/upload?request_id=<32 hex>`, multipart with the one field `file` and
+    a `----qodercli-<hex>` boundary, COSY-signed over the body's length written out with `Cosy-Bodylength` the real
+    length (a small one is kept inline when the upload fails, and the gateway logs
     `modelgateway.qoder_image_upload_failed`; at debug level, `modelgateway.qoder_image_request` says what a chat
-    with an image sent: each upload and its URL's host, the user turn's blocks, and the payload's `image_urls` and
-    `chat_context.imageUrls`, no image bytes, URL path or token), tools, tool calls and tool
+    with an image sent: each upload and its URL's host, the user turn's blocks, the payload's `image_urls` and
+    `chat_context.imageUrls`, and `model_config.source`, no image bytes, URL path or token), tools, tool calls and tool
     results as the client wrote them, `max_tokens` within the model's largest output, the `model_config` without its
-    `source`, and a larger window from its `context_config` when the prompt (about four characters, or one CJK
+    `source` for a chat of text (it sends the chat to the lane that answers 10605 when busy) and with the list's
+    `source`, or `system`, for a chat with an image, which Qoder reads only then (decolua/9router#5567), and a larger
+    window from its `context_config` when the prompt (about four characters, or one CJK
     character, a token, 15 % headroom) outgrows the selected one. It is JSON-encoded, then encoded for Qoder's WAF
     (base64, thirds reordered, Qoder's alphabet; `Encode=1`), then COSY-signed: the user and the job token AES-128-CBC
     encrypted under a fresh key wrapped with Qoder's RSA key, an MD5 over the payload, the wrapped key, the time, the
