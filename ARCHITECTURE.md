@@ -2613,11 +2613,7 @@ flowchart LR
     subject the account) until a read of the account succeeds. A read's scope is its account, so a read of another
     Connection's account never resolves this account's findings. Without a Connection nothing is asked.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
-  model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`; the coordinator guide says `narrow` when
-  unsure). The built-in mapping (`profilestore/role_routing.yaml`, issue #1792) is the owner's of 2026-12-03:
-  implementer `broad` and planner Opus 5.5, Codex `gpt-6.2-sol`, DeepSeek V4.1 Flash; implementer `narrow` Sonnet 5.5,
-  DeepSeek; implementer `quick` and explorer Sonnet 5.5, DeepSeek, GLM 5.3 Flash; reviewer Codex, Opus, DeepSeek. The
-  scheduler selects a role/kind chain,
+  model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
   keep their entry; cooling accounts can trigger a handoff to a later entry on the same node and worktree.
   A Task whose open Conversation no model answered (`keepsItsModel`, the test of issue #1424), and for which no

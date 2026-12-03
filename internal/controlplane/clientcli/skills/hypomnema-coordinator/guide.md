@@ -78,8 +78,8 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
   work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
   Effort follows the kind; planner and reviewer use high. The rubric is learned from Gemini CLI's classifier
   (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: Flash for work that is "highly specific,
-  bounded" with 1-3 tool calls, Pro for 4+ dependent steps, design or deep debugging) and oh-my-opencode's
-  `unspecified-low` (contained work, Sonnet) and `unspecified-high` (multi-module work, Opus)
+  bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
+  oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
   (`packages/model-core/src/category-model-requirements.ts:111-160`).
   - `quick` (low): a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
     one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."

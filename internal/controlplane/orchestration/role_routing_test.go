@@ -12,16 +12,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
-// roleWorld is a world with the built-in mapping, except that the implementer's narrow kind is the older Codex-first
-// chains of testRouting; defaultRoleWorld keeps the built-in mapping as it is.
 func roleWorld(t *testing.T) *world {
-	t.Helper()
-	w := defaultRoleWorld(t)
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), testRouting))
-	return w
-}
-
-func defaultRoleWorld(t *testing.T) *world {
 	t.Helper()
 	w := newSeedWorld(t)
 	ctx := t.Context()
@@ -44,7 +35,7 @@ func defaultRoleWorld(t *testing.T) *world {
 
 func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	t.Parallel()
-	w := defaultRoleWorld(t)
+	w := roleWorld(t)
 	ctx := t.Context()
 	source, err := w.s.Profiles().RoleRouting(ctx)
 	require.NoError(t, err)
@@ -68,7 +59,7 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	)
 	want := [][2]string{
 		{"claude-subscription/claude-opus-5-5", "high"},
-		{"claude-subscription/claude-sonnet-5-5", "medium"},
+		{"codex-subscription/gpt-6.2-sol", "medium"},
 		{"claude-subscription/claude-sonnet-5-5", "low"},
 		{"claude-subscription/claude-opus-5-5", "high"},
 		{"claude-subscription/claude-sonnet-5-5", "medium"},
@@ -93,7 +84,7 @@ func TestRoleMatrixRoutesKindsAndValidatesAtomically(t *testing.T) {
 	for index, task := range reviews {
 		dispatch, err := w.s.LatestDispatch(ctx, task.ID)
 		require.NoError(t, err)
-		assert.Equal(t, "codex-subscription/gpt-6.2-sol", dispatch.Model, "claude authored it, so Codex leads: %d", index)
+		assert.Equal(t, want[1-index][0], dispatch.Model)
 		assert.Equal(t, "high", dispatch.Effort)
 	}
 }
@@ -201,7 +192,7 @@ func TestRoleRoutingWaitsForPinsAndReportsMissingModels(t *testing.T) {
 	assert.False(t, dispatch.Handoff)
 
 	require.NoError(t, w.s.write(ctx, func(q *store.Queries, _ int64) error {
-		return q.SetRoleRouting(ctx, strings.ReplaceAll(testRouting, "gpt-6.2-sol", "missing-model"))
+		return q.SetRoleRouting(ctx, strings.ReplaceAll(profilestore.DefaultRoleRouting, "gpt-6.2-sol", "missing-model"))
 	}))
 	missing := w.tasks(NewTask{Ref: "missing", Kind: "narrow", Spec: "do not substitute"})[0]
 	assert.Empty(t, w.schedule().Created)

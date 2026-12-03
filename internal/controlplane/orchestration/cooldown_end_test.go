@@ -70,7 +70,7 @@ func TestAnEndedUsageLimitLetsTheWorkItHeldGoOn(t *testing.T) {
 	backoff = w.task(backoff.ID)
 	require.NotNil(t, backoff.NotBefore)
 
-	codex := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "broad", Runtime: "codex", Spec: "work"},
+	codex := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "narrow", Runtime: "codex", Spec: "work"},
 		"/v1/responses", codexModel, until)
 	require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, until, CoolingUsageLimit, "used up"))
 	w.gatewayCooling("/v1/chat/completions", codexModel, until)
@@ -160,7 +160,7 @@ func TestALimitMetMeanwhileKeepsTheAccountOutOfUse(t *testing.T) {
 	w := roleWorld(t)
 	ctx := t.Context()
 	until := t0.Add(3 * time.Hour)
-	task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "broad", Runtime: "codex", Spec: "work"},
+	task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "narrow", Runtime: "codex", Spec: "work"},
 		"/v1/responses", codexModel, until)
 	require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, until, CoolingUsageLimit, "used up"))
 
@@ -208,7 +208,7 @@ func TestOnlyAUsageLimitAndItsOwnWaitsEnd(t *testing.T) {
 		w := roleWorld(t)
 		ctx := t.Context()
 		until := t0.Add(3 * time.Hour)
-		task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "broad", Runtime: "codex", Spec: "work"},
+		task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "narrow", Runtime: "codex", Spec: "work"},
 			"/v1/responses", codexModel, until)
 		require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, until, CoolingUsageLimit, "used up"))
 		seen, _, err := w.s.AccountCooldown(ctx, "codex", codexRef)
@@ -227,7 +227,7 @@ func TestOnlyAUsageLimitAndItsOwnWaitsEnd(t *testing.T) {
 		w := roleWorld(t)
 		ctx := t.Context()
 		other := t0.Add(time.Hour)
-		task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "broad", Runtime: "codex", Spec: "work"},
+		task := w.waitOnTheGateway(NewTask{Ref: "codex", Kind: "narrow", Runtime: "codex", Spec: "work"},
 			"/v1/responses", codexModel, other)
 		require.NoError(t, w.s.CoolAccount(ctx, "codex", codexRef, t0.Add(3*time.Hour), CoolingUsageLimit, "used up"))
 		seen, _, err := w.s.AccountCooldown(ctx, "codex", codexRef)

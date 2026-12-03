@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // Issue #1424, problem 1: a wait stored for a model (the gateway's gateway_model_cooling, a rate-limited Dispatch's
@@ -93,7 +95,7 @@ func TestAnAccountThatCanServeEndsTheWaitOfItsModel(t *testing.T) {
 			id := event.before(w)
 			w.advance(time.Second)
 			w.codexWaits(t0.Add(2 * time.Hour))
-			task := w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})[0]
+			task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 			require.Empty(t, w.schedule().Created)
 			w.advance(time.Minute)
 			w.alive(w.node)
@@ -116,7 +118,7 @@ func TestAnAddedAccountEndsEveryStoredWaitOfARateLimitedTask(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	reset := t0.Add(2 * time.Hour)
-	task := w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -176,7 +178,7 @@ func TestAnAccountThatCannotServeLeavesTheWait(t *testing.T) {
 		t.Parallel()
 		w := roleWorld(t)
 		w.codexWaits(t0.Add(2 * time.Hour))
-		task := w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})[0]
+		task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 		require.Empty(t, w.schedule().Created)
 		w.advance(time.Minute)
 		id := w.signIn("codex", "tired")
@@ -189,7 +191,7 @@ func TestAnAccountThatCannotServeLeavesTheWait(t *testing.T) {
 		t.Parallel()
 		w := roleWorld(t)
 		w.codexWaits(t0.Add(2 * time.Hour))
-		w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})
+		w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})
 		require.Empty(t, w.schedule().Created)
 		w.advance(time.Minute)
 		w.signIn("claude", "other")
@@ -199,7 +201,7 @@ func TestAnAccountThatCannotServeLeavesTheWait(t *testing.T) {
 	t.Run("a back-off after a failure", func(t *testing.T) {
 		t.Parallel()
 		w := roleWorld(t)
-		task := w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})[0]
+		task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 		created := w.schedule().Created
 		require.Len(t, created, 1)
 		require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureWorkerError}))
@@ -225,7 +227,7 @@ func TestAddedAccountsLetOneTaskAskAtATime(t *testing.T) {
 	w.codexWaits(t0.Add(2 * time.Hour))
 	var tasks []Task
 	for i := range 3 {
-		tasks = append(tasks, w.tasks(NewTask{Ref: fmt.Sprint("role", i), Kind: "broad", Runtime: "codex",
+		tasks = append(tasks, w.tasks(NewTask{Ref: fmt.Sprint("role", i), Kind: "narrow", Runtime: "codex",
 			Spec: "work"})[0])
 	}
 	require.Empty(t, w.schedule().Created)
@@ -280,9 +282,9 @@ func reviewHeldOnTheLastEntry(t *testing.T, w *world, codexUntil, goUntil time.T
 	// The reviewer chain as it was live (v0.9.148): DeepSeek last. Main's default has gained entries since (Hy4 flash
 	// Free, #1437), which would hand DeepSeek's 429 off rather than hold the review by its not_before.
 	const hy4 = "    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}\n"
-	require.Contains(t, testRouting, hy4)
+	require.Contains(t, profilestore.DefaultRoleRouting, hy4)
 	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(),
-		strings.Replace(testRouting, hy4, "", 1)))
+		strings.Replace(profilestore.DefaultRoleRouting, hy4, "", 1)))
 	author := w.tasks(NewTask{Ref: "author", Runtime: "claude", Model: "claude-subscription/claude-opus-5-5",
 		Spec: "work"})[0]
 	created := w.schedule().Created
@@ -515,7 +517,7 @@ func TestARestEndedEarlyMakesTheOtherWaitsOfItsModelStale(t *testing.T) {
 	require.NoError(t, w.s.CoolAccount(t.Context(), "codex", "acc_gateway_codex", rest, CoolingUsageLimit, "used"))
 	w.advance(time.Second)
 	w.codexWaits(t0.Add(2 * time.Hour))
-	task := w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})[0]
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
 	require.Empty(t, w.schedule().Created)
 	w.advance(time.Minute)
 

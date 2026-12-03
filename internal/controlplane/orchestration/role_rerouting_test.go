@@ -36,30 +36,11 @@ const (
 func (w *world) routeReviews(entries ...string) {
 	w.t.Helper()
 	const head, tail = "reviewer:\n  broad: &independent\n", "  narrow: *independent\n"
-	source := testRouting
+	source := profilestore.DefaultRoleRouting
 	start, end := strings.Index(source, head), strings.Index(source, tail)
 	require.True(w.t, start >= 0 && end > start, "the default reviewer chain moved")
 	require.NoError(w.t, w.s.Profiles().ApplyRoleRouting(w.t.Context(),
 		source[:start+len(head)]+strings.Join(entries, "")+source[end:]))
-}
-
-// testRouting is the built-in mapping with the chains the routing tests were written against: the implementer's
-// narrow kind runs Codex, then Opus (as until 2026-12-03), and the reviewer's chain ends with Hy4 flash Free (as until
-// 2026-12-01), so a Task can be put on Codex or Hy4 without pinning its runtime. The built-in mapping's own chains are
-// pinned by TestRoleMatrixRoutesKindsAndValidatesAtomically.
-var testRouting = legacyChains(profilestore.DefaultRoleRouting)
-
-func legacyChains(source string) string {
-	const narrow = "  narrow:\n    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}\n" +
-		"    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"
-	const old = "  narrow:\n    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n" +
-		"    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}\n"
-	const reviewer = "  narrow: *independent\n"
-	if !strings.Contains(source, narrow) || !strings.Contains(source, reviewer) {
-		panic("the default chains moved")
-	}
-	source = strings.Replace(source, narrow, old, 1)
-	return strings.Replace(source, reviewer, hy4Entry+reviewer, 1)
 }
 
 // chainModels is the chain a Dispatch recorded, by model.
@@ -478,8 +459,8 @@ func TestARemovedOrMovedEntryIsNeitherRunTwiceNorSkipped(t *testing.T) {
 		const flash = "    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}\n" +
 			"    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n" +
 			"    - {runtime: omp, provider: opencode-go, model: glm-5.3-flash}\n"
-		require.Contains(t, testRouting, flash)
-		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(testRouting,
+		require.Contains(t, profilestore.DefaultRoleRouting, flash)
+		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
 			flash, "    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}\n"+
 				"    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n", 1)))
 		w.advance(2 * time.Hour)
@@ -488,7 +469,7 @@ func TestARemovedOrMovedEntryIsNeitherRunTwiceNorSkipped(t *testing.T) {
 		assert.Equal(t, TaskReady, w.task(task.ID).Status)
 		assert.Contains(t, w.task(task.ID).WaitingReason, "no entry")
 
-		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), testRouting))
+		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), profilestore.DefaultRoleRouting))
 		w.alive(w.node)
 		created = w.schedule().Created
 		require.Len(t, created, 1)
@@ -547,7 +528,7 @@ func TestAnApprovedRequestKeepsAWaitingTaskWhereItIs(t *testing.T) {
 		w.gatewayCooling(ompRoute, deepseekModel, t0.Add(time.Hour))
 		w.answered(first.ID, "no_account", 0)
 		require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
-		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(testRouting,
+		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
 			"    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"+
 				"    - {runtime: omp, provider: opencode-go, model: glm-5.3-flash}\n",
 			"    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n", 1)))
