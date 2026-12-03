@@ -65,8 +65,9 @@ type signing struct {
 }
 
 // Sign returns the COSY headers of a call to requestURL whose body is body (the encoded bytes for the chat), as
-// 9router-go's buildQoderCosyHeaders makes them, at now. sigBody, when not nil, is what the signature covers in the
-// body's place (the image upload signs its length).
+// 9router-go's buildQoderCosyHeaders makes them, at now. sigBody, when not nil, is what the signature and
+// Cosy-Bodyhash cover in the body's place, while Cosy-Bodylength stays the body's length: the image upload signs its
+// length written out (9Router PR #5476, attachments.js defaultUploadImage).
 func Sign(body []byte, requestURL string, creds Creds, now time.Time, sigBody []byte) (map[string]string, error) {
 	// The AES key is drawn first, then the RSA padding, then the request id: the order 9router-go draws them in, so a
 	// test that fixes crypto/rand's stream gets its bytes (testing/cryptotest).
@@ -153,7 +154,7 @@ func signWith(body []byte, requestURL string, creds Creds, sigBody []byte, s sig
 		"Cosy-Machineos":         "x86_64_windows",
 		"Cosy-Clienttype":        "5",
 		"Cosy-Clientip":          "127.0.0.1",
-		"Cosy-Bodyhash":          md5Hex(body),
+		"Cosy-Bodyhash":          md5Hex(sigBody),
 		"Cosy-Bodylength":        strconv.Itoa(len(body)),
 		"Cosy-Sigpath":           path,
 		"Cosy-Data-Policy":       "disagree",
@@ -239,6 +240,13 @@ func md5Hex(data []byte) string {
 	sum := md5.Sum(data) //nolint:gosec // COSY's hashes are MD5 (qoder.go md5Hex)
 
 	return hex.EncodeToString(sum[:])
+}
+
+// newHexID is a random UUID's 32 hex digits, without its dashes (attachments.js uuidv4().replace(/-/g, "")).
+func newHexID() (string, error) {
+	id, err := newUUID()
+
+	return strings.ReplaceAll(id, "-", ""), err
 }
 
 // newUUID is a random version 4 UUID, drawn as github.com/google/uuid's New draws one (16 bytes of crypto/rand).

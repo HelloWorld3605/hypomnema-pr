@@ -3,8 +3,16 @@ package qoder_test
 import (
 	"bufio"
 	"bytes"
+	"crypto/md5" //nolint:gosec // COSY's body hash, as the test checks it
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"io"
+	"maps"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -248,7 +256,9 @@ func TestAChatGoesOutSignedAndComesBackAsChunks(t *testing.T) {
 	sent := chats[0]
 	assert.Equal(t, "Be brief.", sent["system"])
 	assert.Len(t, sent["tools"], 1)
-	assert.NotContains(t, sent["model_config"], "source")
+	sentConfig, ok := sent["model_config"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "system", sentConfig["source"], "an image keeps source")
 	assert.Equal(t, "qmodel_latest", req.Header.Get("X-Model-Key"))
 	assert.Equal(t, "system", req.Header.Get("X-Model-Source"))
 
@@ -337,5 +347,149 @@ func TestALongChatAsksForALargerWindow(t *testing.T) {
 
 		assert.Equal(t, c2.window, sent.ModelConfig["max_input_tokens"])
 		assert.Equal(t, map[string]any{"max_input_tokens": c2.window}, sent.ChatContext.Extra["ideModelConfigOverride"])
+	}
+}
+
+// onePixelPNG is the image of 9Router's qoder-image-upload-shape.test.js.
+const onePixelPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
+
+// Scenario: issue #1752, decolua/9router#5567. An inlined image is uploaded as qodercli 1.1.86 uploads it, which
+// Qoder answers with an OSS URL: a PUT to center.qoder.sh, not to the model service's host (which answers 403
+// "Signature invalid"), at /algo/api/v2/image/upload?request_id=<32 hex>, a multipart body whose one field is
+// "file" with qodercli's boundary, COSY-signed over the body's length written out, with Cosy-Bodylength the body's
+// real length and X-Request-Id the query's id. Ported from 9Router PR #5476 at 19a7d87,
+// tests/unit/qoder-image-upload-shape.test.js.
+func TestAnImageIsUploadedAsQodercliUploadsIt(t *testing.T) {
+	assert.Equal(t, "https://center.qoder.sh", qoder.International.Center)
+
+	for _, host := range []string{"api2.qoder.sh", "api3.qoder.sh", "openapi.qoder.sh"} {
+		assert.NotContains(t, qoder.International.Center, host, "never the inference or openapi hosts")
+	}
+
+	stand := qodertest.New(t)
+	c := client(stand, newClock())
+	creds := qoder.Creds{UserID: stand.UserID, AuthToken: stand.JobToken}
+
+	request := []byte(`{"model":"qoder/qmodel_latest","messages":[{"role":"user","content":[` +
+		`{"type":"text","text":"what is this?"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + onePixelPNG + `"}}]}]}`)
+
+	chat, err := c.BuildChat(t.Context(), request, "qmodel_latest", map[string]any{"key": "qmodel_latest"}, creds)
+	require.NoError(t, err)
+	require.Empty(t, chat.UploadFailures)
+
+	uploads := stand.Uploads()
+	require.Len(t, uploads, 1)
+
+	up := uploads[0]
+	assert.True(t, up.Center, "uploaded to the center host")
+	assert.Equal(t, http.MethodPut, up.Method)
+	assert.Equal(t, "/algo/api/v2/image/upload", up.URL.Path)
+	assert.Regexp(t, `^request_id=[0-9a-f]{32}$`, up.URL.RawQuery)
+
+	requestID := up.URL.Query().Get("request_id")
+	assert.Equal(t, requestID, up.Header.Get("X-Request-ID"))
+
+	contentType := up.Header.Get("Content-Type")
+	assert.Regexp(t, `^multipart/form-data; boundary=----qodercli-[0-9a-f]+$`, contentType)
+	assert.Equal(t, strconv.Itoa(len(up.Body)), up.Header.Get("Content-Length"))
+
+	length := strconv.Itoa(len(up.Body))
+	lengthSum := md5.Sum([]byte(length)) //nolint:gosec // COSY's body hash
+
+	assert.Equal(t, length, up.Header.Get("Cosy-Bodylength"), "the body's real length")
+	assert.Equal(t, hex.EncodeToString(lengthSum[:]), up.Header.Get("Cosy-Bodyhash"), "the hash of the length")
+	assert.Equal(t, "/api/v2/image/upload", up.Header.Get("Cosy-Sigpath"))
+	assert.Regexp(t, `^Bearer COSY\.[A-Za-z0-9+/=]+\.[0-9a-f]{32}$`, up.Header.Get("Authorization"))
+
+	head := string(up.Body[:min(200, len(up.Body))])
+	assert.Contains(t, head, `name="file"`)
+	assert.Contains(t, head, `filename="image.png"`)
+	assert.Contains(t, head, "Content-Type: image/png")
+
+	_, params, err := mime.ParseMediaType(contentType)
+	require.NoError(t, err)
+
+	form := multipart.NewReader(bytes.NewReader(up.Body), params["boundary"])
+	part, err := form.NextPart()
+	require.NoError(t, err)
+	assert.Equal(t, "file", part.FormName())
+
+	sent, err := io.ReadAll(part)
+	require.NoError(t, err)
+
+	want, err := base64.StdEncoding.DecodeString(onePixelPNG)
+	require.NoError(t, err)
+	assert.Equal(t, want, sent, "the image's bytes")
+
+	_, err = form.NextPart()
+	require.ErrorIs(t, err, io.EOF, "one field")
+
+	raw, err := json.Marshal(chat.Payload["messages"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"what is this?"},`+
+		`{"type":"image_url","image_url":{"url":"`+qodertest.UploadedURL+`"}}]}]`, string(raw))
+}
+
+// Scenario: issue #1752, decolua/9router#5567. Qoder reads a chat's image parts only when its model_config carries
+// source, so a chat with an image keeps the list's source or is given "system", whether its image came as an OpenAI
+// image_url or as a Claude image block; a chat of text drops it still, since source sends it to the lane that answers
+// 10605 when busy. The list's own row is never changed. Ported from 9Router PR #5476 at 19a7d87,
+// tests/unit/qoder-vision-source-gate.test.js and qoder-model-config-source.test.js.
+func TestModelConfigKeepsSourceOnlyForAnImage(t *testing.T) {
+	stand := qodertest.New(t)
+	c := client(stand, newClock())
+	creds := qoder.Creds{UserID: stand.UserID, AuthToken: stand.JobToken}
+
+	const kmodel = "kmodel_latest"
+
+	listed := map[string]any{"key": kmodel, "is_vl": true, "is_reasoning": false,
+		"max_input_tokens": float64(200000)}
+	withSource := map[string]any{"key": "dfmodel", "display_name": "DeepSeek-V4-Flash", "source": "system",
+		"is_vl": false, "max_input_tokens": float64(180000)}
+	otherSource := map[string]any{"key": kmodel, "source": "user"}
+
+	for _, tc := range []struct {
+		name    string
+		content string
+		config  map[string]any
+		source  any
+	}{
+		{"an image_url and a row without source", `[{"type":"text","text":"what color?"},` +
+			`{"type":"image_url","image_url":{"url":"https://oss.example/a.png"}}]`, listed, "system"},
+		{"a Claude image block", `[{"type":"text","text":"what color?"},{"type":"image","source":` +
+			`{"type":"base64","media_type":"image/png","data":"` + onePixelPNG + `"}}]`, listed, "system"},
+		{"an image and the row's own source", `[{"type":"image_url","image_url":{"url":"https://oss.example/a.png"}}]`,
+			otherSource, "user"},
+		{"text only, the row with source", `[{"type":"text","text":"hello"}]`, withSource, nil},
+		{"text only, the row without", `"hello"`, listed, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := maps.Clone(tc.config)
+			body := []byte(`{"model":"qoder/x","messages":[{"role":"user","content":` + tc.content + `}]}`)
+
+			key, _ := tc.config["key"].(string)
+
+			chat, err := c.BuildChat(t.Context(), body, key, tc.config, creds)
+			require.NoError(t, err)
+			assert.Equal(t, before, tc.config, "the list's row is not changed")
+
+			sent, ok := chat.Payload["model_config"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tc.config["key"], sent["key"])
+
+			if tc.source == nil {
+				assert.NotContains(t, sent, "source")
+
+				want := maps.Clone(tc.config)
+				delete(want, "source")
+				assert.Equal(t, want, sent, "every other field kept")
+
+				return
+			}
+
+			assert.Equal(t, tc.source, sent["source"])
+			assert.Equal(t, tc.config["is_vl"], sent["is_vl"])
+		})
 	}
 }

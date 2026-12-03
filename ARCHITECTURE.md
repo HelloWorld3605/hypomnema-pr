@@ -2538,6 +2538,32 @@ flowchart LR
     commands stay for the owner.
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
+- Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
+  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first two
+  PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): no source exists yet, so nothing is read and
+  no row is written at runtime.
+  - **Core**: a source (`Name`, `Collect(ctx, since)`) is registered in a `Registry` with its timing (`Every`, a
+    whole number of the 10 s tick; `For`; `KeepFiringFor`). `serve` runs the scheduler: ticks aligned on 10 s; a
+    source registered and switched on in `alerting_sources` is read on the ticks of its turn, offset by a hash of its
+    name, and skips a turn while its last read runs; the stop waits for the reads. A read that fails changes nothing.
+    `Collect` returns every condition that holds; a fingerprint it leaves out no longer holds. A finding opens
+    `pending` (with `For`) or `firing`, fires after `For`, recovers for `KeepFiringFor` and resolves (Grafana's
+    states). The owner is told when a finding fires (no notified severity yet), when its severity rises above the
+    one he was last told (escalation), again after 4 h firing (Alertmanager's repeat interval), and once when a told
+    finding resolves: the winner of the guarded resolve tells it. A notice is recorded before it is sent, so a
+    restart tells nothing twice.
+  - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
+    (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
+    the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
+  - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
+    rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
+    state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
+    at most one open row per fingerprint, and a resolved row stays as history (Versus's `vs_detection_episodes`,
+    Grafana's alert state). `Observe` opens one or updates the open one in one transaction; `SetState` is a guarded
+    move, `Resolve` ends it. `alerting_costs` keeps a cost source's answers by (source, day, service) with a stale mark,
+    so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
+    the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap), the
+    last Bot wake-up (`TakeWake`) and the last read.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
@@ -5212,10 +5238,17 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   - The chat request becomes Qoder's own payload (`agent_chat_generation`): system and developer messages hoisted
     into `system` (Claude Code's and Kimi Code's identity lines and a capitalized agent name rewritten as 9router-go
     does, so Qoder's queue does not park the request), content flattened but for images, which are uploaded to
-    Qoder's file API when inlined (a small one is kept inline when the upload fails, and the gateway logs
-    `modelgateway.qoder_image_upload_failed`), tools, tool calls and tool
+    Qoder's file API when inlined, as qodercli 1.1.86 uploads them (9Router PR #5476 at `19a7d87`, issue #1752): a
+    `PUT` to `center.qoder.sh/algo/api/v2/image/upload?request_id=<32 hex>`, multipart with the one field `file` and
+    a `----qodercli-<hex>` boundary, COSY-signed over the body's length written out with `Cosy-Bodylength` the real
+    length (a small one is kept inline when the upload fails, and the gateway logs
+    `modelgateway.qoder_image_upload_failed`; at debug level, `modelgateway.qoder_image_request` says what a chat
+    with an image sent: each upload and its URL's host, the user turn's blocks, the payload's `image_urls` and
+    `chat_context.imageUrls`, and `model_config.source`, no image bytes, URL path or token), tools, tool calls and tool
     results as the client wrote them, `max_tokens` within the model's largest output, the `model_config` without its
-    `source`, and a larger window from its `context_config` when the prompt (about four characters, or one CJK
+    `source` for a chat of text (it sends the chat to the lane that answers 10605 when busy) and with the list's
+    `source`, or `system`, for a chat with an image, which Qoder reads only then (decolua/9router#5567), and a larger
+    window from its `context_config` when the prompt (about four characters, or one CJK
     character, a token, 15 % headroom) outgrows the selected one. It is JSON-encoded, then encoded for Qoder's WAF
     (base64, thirds reordered, Qoder's alphabet; `Encode=1`), then COSY-signed: the user and the job token AES-128-CBC
     encrypted under a fresh key wrapped with Qoder's RSA key, an MD5 over the payload, the wrapped key, the time, the
