@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -517,4 +518,99 @@ func TestARemovalWhoseHeadersStayCanBeDoneAgain(t *testing.T) {
 
 	_, err = svc.Disconnect(ctx, integration.MCPID, "docs")
 	require.ErrorIs(t, err, integration.ErrNotFound, "nothing is left to remove")
+}
+
+// failingStore fails a change of a server half way: afterSave runs once the Connection was saved, and timeoutsErr
+// is what saving its timeouts answers.
+type failingStore struct {
+	integration.Store
+
+	mu          sync.Mutex
+	afterSave   func()
+	timeoutsErr error
+}
+
+func (f *failingStore) SaveServiceConnection(ctx context.Context, c orchestration.Connection, chats *bool,
+) (orchestration.Connection, error) {
+	saved, err := f.Store.SaveServiceConnection(ctx, c, chats)
+
+	f.mu.Lock()
+	hook := f.afterSave
+	f.afterSave = nil
+	f.mu.Unlock()
+
+	if hook != nil {
+		hook()
+	}
+
+	return saved, err
+}
+
+func (f *failingStore) SetConnectionTimeouts(ctx context.Context, integration, label string, connect,
+	call *time.Duration,
+) (orchestration.Connection, error) {
+	f.mu.Lock()
+	err := f.timeoutsErr
+	f.timeoutsErr = nil
+	f.mu.Unlock()
+
+	if err != nil {
+		return orchestration.Connection{}, err
+	}
+
+	return f.Store.SetConnectionTimeouts(ctx, integration, label, connect, call)
+}
+
+// Scenario (review of PR #1784, round 2): a move of mcp:docs to another address fails half way: its request is
+// canceled once the Connection was saved, or the write after it fails. Either way the Connection and the vault both
+// keep the old address, never one each.
+func TestReviewProbeRestoresVaultAndConnectionTogether(t *testing.T) {
+	t.Parallel()
+
+	for name, fail := range map[string]func(*failingStore, context.CancelFunc){
+		"canceled":           func(f *failingStore, cancel context.CancelFunc) { f.afterSave = cancel },
+		"second write fails": func(f *failingStore, _ context.CancelFunc) { f.timeoutsErr = errors.New("disk full") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			old, moved := newMCPServer(t), newMCPServer(t)
+			store := &failingStore{Store: w.orch}
+			w.svc = integration.New(store, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(old.client(t))
+
+			_, err := w.svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{
+				URL: old.URL, Headers: map[string]string{"Authorization": "Bearer old-key-0123456789"},
+			})
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			store.mu.Lock()
+			fail(store, cancel)
+			store.mu.Unlock()
+
+			_, err = w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+				URL: moved.URL, Headers: map[string]string{"Authorization": "Bearer new-key-0123456789"},
+				CallTimeout: ptr(2 * time.Minute),
+			})
+			require.Error(t, err)
+
+			conn, err := w.orch.ConnectionOf(t.Context(), integration.MCPID, "docs")
+			require.NoError(t, err)
+			assert.Equal(t, old.URL, conn.Address, "the Connection keeps the old address")
+
+			opened, err := w.vault.Open(t.Context(), "conn-mcp-docs")
+			require.NoError(t, err)
+
+			var sealed struct {
+				URL     string            `json:"url"`
+				Headers map[string]string `json:"headers"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(opened.Payload[vault.KeyValue]), &sealed))
+			assert.Equal(t, old.URL, sealed.URL, "the vault keeps the old address")
+			assert.Equal(t, "Bearer old-key-0123456789", sealed.Headers["Authorization"])
+		})
+	}
 }

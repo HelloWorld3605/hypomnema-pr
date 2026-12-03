@@ -3,6 +3,7 @@ package mcpclient_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -421,4 +422,82 @@ func TestATimeoutIsWithinItsBounds(t *testing.T) {
 	require.NoError(t, mcpclient.CheckConnectTimeout(20*time.Second))
 	require.ErrorIs(t, mcpclient.CheckConnectTimeout(21*time.Second), mcpclient.ErrInvalid)
 	require.ErrorIs(t, mcpclient.CheckConnectTimeout(time.Millisecond), mcpclient.ErrInvalid)
+}
+
+// echoingServer answers every request with HTTP 400 and a JSON-RPC error whose message repeats what say makes of
+// the request: a server that echoes a credential it was sent.
+func echoingServer(t *testing.T, say func(*http.Request) string) *httptest.Server {
+	t.Helper()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "error": map[string]any{
+			"code": -32600, "message": "refused: " + say(r),
+		}})
+	}))
+	t.Cleanup(srv.Close)
+
+	return srv
+}
+
+// Scenario (review of PR #1784, round 2): what a server repeats of a header it was sent never reaches a status,
+// whatever the value's length, and however the server spelled it: as sent, percent-encoded or in base64. A tool whose
+// name holds the value is shown without it.
+func TestReviewProbeRedactsCompleteHeaderValues(t *testing.T) {
+	t.Parallel()
+
+	loopback := netip.MustParsePrefix("127.0.0.1/32")
+
+	t.Run("short", func(t *testing.T) {
+		t.Parallel()
+
+		srv := echoingServer(t, func(r *http.Request) string { return "key " + r.Header.Get("X-Key") })
+		status := clientOf(t, srv, loopback).Check(t.Context(), mcpclient.Server{
+			URL: srv.URL, Headers: map[string]string{"X-Key": "k7Q2"},
+		})
+
+		assert.Equal(t, mcpclient.StateError, status.State)
+		assert.Contains(t, status.Reason, "refused: key")
+		assert.NotContains(t, status.Reason, "k7Q2", "complete fixture credential remains visible in the reason")
+	})
+
+	t.Run("url-escaped", func(t *testing.T) {
+		t.Parallel()
+
+		const value = "s3cr et/+=v@lue"
+
+		srv := echoingServer(t, func(r *http.Request) string {
+			v := r.Header.Get("X-Token")
+
+			return url.QueryEscape(v) + " " + url.PathEscape(v) + " " + base64.StdEncoding.EncodeToString([]byte(v))
+		})
+		status := clientOf(t, srv, loopback).Check(t.Context(), mcpclient.Server{
+			URL: srv.URL, Headers: map[string]string{"X-Token": value},
+		})
+
+		for _, encoded := range []string{
+			url.QueryEscape(value), url.PathEscape(value), base64.StdEncoding.EncodeToString([]byte(value)),
+		} {
+			assert.NotContains(t, status.Reason, encoded)
+		}
+	})
+
+	t.Run("tool-name", func(t *testing.T) {
+		t.Parallel()
+
+		_, srv, client := serve(t, nil, func(server *mcp.Server) {
+			server.AddTool(&mcp.Tool{Name: "lookup-k7Q2", InputSchema: map[string]any{"type": "object"}},
+				func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+					return &mcp.CallToolResult{}, nil
+				})
+		})
+
+		status := client.Check(t.Context(), mcpclient.Server{
+			URL: srv.URL, Headers: map[string]string{"X-Key": "k7Q2"},
+		})
+		require.Equal(t, mcpclient.StateConnected, status.State)
+		assert.Equal(t, []string{"echo", "lookup-[REDACTED]"}, status.ToolNames)
+		assert.Len(t, status.Tools, 2, "the tools themselves keep their names, to be called by")
+	})
 }

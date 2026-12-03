@@ -393,6 +393,8 @@ type Status struct {
 	// Protocol is the revision it spoke, and Tools what it listed, when connected.
 	Protocol string
 	Tools    []*mcp.Tool
+	// ToolNames are the tools' names as they may be shown: without a value of the headers sent.
+	ToolNames []string
 }
 
 // Check connects to a server and lists its tools, in one connect timeout as Coder's connectOne

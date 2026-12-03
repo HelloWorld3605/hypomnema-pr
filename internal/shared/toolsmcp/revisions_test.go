@@ -411,3 +411,20 @@ func TestAnUnknownRevisionTakenAsOlderStillHearsOfAChangedList(t *testing.T) {
 
 	assert.Equal(t, []string{"notifications/tools/list_changed"}, notes)
 }
+
+// Scenario (review of PR #1784, round 2): a request whose id is the integer one million written as 1000000.0. The
+// SDK answers it as 1000000; the server takes it for answered and ends once its input ends.
+func TestReviewProbeIntegralIDMatchesSDKReply(t *testing.T) {
+	t.Parallel()
+
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+
+	go func() {
+		done <- toolsmcp.Serve(context.WithoutCancel(t.Context()), &lastRead{data: []byte(initialize +
+			`{"jsonrpc":"2.0","id":1000000.0,"method":"ping"}` + "\n")}, out, changingTools())
+	}()
+
+	ended(t, done)
+	assert.Contains(t, out.String(), `"id":1000000,"result"`)
+}
