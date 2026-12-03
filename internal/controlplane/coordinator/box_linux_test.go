@@ -266,8 +266,8 @@ func TestPiRunsInItsBoxWithItsOwnToken(t *testing.T) {
 		"--append-system-prompt "+filepath.Join(w.home, "run", "cht_mine", "prompt.md")+
 		" --skill "+filepath.Join(w.home, "run", "cht_mine", "skills")+
 		" --extension "+filepath.Join(w.root, "lib", "pi-background.mts")+
-		" --extension "+filepath.Join(w.root, "lib", "pi-image-eviction.mts")+
-		" --extension "+filepath.Join(w.root, "lib", "pi-secret-mask.mts"), seen["args"])
+		" --extension "+filepath.Join(w.root, "lib", "pi-secret-mask.mts")+
+		" --extension "+filepath.Join(w.root, "lib", "pi-image-eviction.mts"), seen["args"])
 	assert.Equal(t, "persona of "+orchestration.DefaultBotID, seen["prompt"])
 	assert.Equal(t, work, seen["cwd"], "the main Bot works where pi always worked, the path its sessions record")
 

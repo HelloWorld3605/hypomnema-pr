@@ -176,18 +176,16 @@ else
   set -- "$@" --extension "$background"
 fi
 
+# Redact messages before pi saves them. Its request-only copy is restored before image eviction runs.
+[ -r "$secrets" ] || fail "pi's secret extension $secrets is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$secrets"
+
 # pi's extension that keeps a chat full of images under the model gateway's request limit (issue #675): before each
 # call it sends the oldest tool images as a line of text once the images are over 24 MB, as Hermes does, and leaves
 # the session as it was. Installed root-owned under /usr, which the box binds read-only. Without it a Bot that reads
 # many screenshots would fail every call once its history is too large, so pi does not start.
 [ -r "$images" ] || fail "pi's image extension $images is not installed (setup-coordinator.sh installs it)"
 set -- "$@" --extension "$images"
-
-# pi's extension that keeps the vault's values this chat read out of its session file (issue #1785): each message is
-# kept with a placeholder for each value, and the values are put back only in the request to the model and in a
-# tool's arguments. Without it a key a Bot read would stay in the session file, so pi does not start.
-[ -r "$secrets" ] || fail "pi's secret extension $secrets is not installed (setup-coordinator.sh installs it)"
-set -- "$@" --extension "$secrets"
 
 # pi's models.json is written as pi starts (issue #204): the providers that are the model gateway and their models,
 # as the control plane lists them now, so a Bot given another model needs nothing changed on this machine. Omnigent

@@ -4324,7 +4324,7 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   or structure. A token set's `scope` is not masked. Where it is masked:
   - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages (orchestration); a
     background command's wake-up, its output's start masked as the end of a cut text (`Tail`); an artifact's title
-    and text files, and a file that is not text and holds a value is refused, as it cannot be filtered;
+    and text files, with opaque files and paths containing a read value refused while the masker is active;
   - a node's reports, in orchestration's write of each and after its receipt's hash was taken from the report as
     sent, so a report sent again gets its receipt whatever was registered meanwhile: transcript items (text and tool
     input strings, a piece of a value before the node's cut note masked with `Head`), questions, results, effects and
@@ -4334,15 +4334,12 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
     is masked before it is cut at 16 KiB;
   - the memory tool's writes and every tool's answer but `secret_read`'s own (agentapi), and every line of the
     control plane's log, a list or a struct written as text included.
-- A Bot's pi keeps the values its chat read out of its session file with the extension `pi-secret-mask.mts`
-  (`deploy/coordinator`, given by `hypomnema-pi` to every chat's pi, a read run's too): on `message_end`, whose
-  replacement pi writes to the file, each value becomes a placeholder `«secret <name> v<version>»`; on `context`,
-  which changes only the request, and on `tool_call`, whose input is pi's own copy of the arguments, the placeholders
-  become the values again, so the model and the commands it writes still get them. The values come from
-  `GET /agent/v1/secrets/mask` with pi's token: those read through the tool in its chat, at the version read, which it
-  read already, so the answer is not recorded as a read. A message is kept as a line saying it was not checked when
-  the list cannot be had. A compaction's summary is written from the kept messages. What a worker's CLI keeps on its
-  own machine is not the control plane's and is not masked.
+- The extension `pi-secret-mask.mts` (`deploy/coordinator`) sends session content to
+  `POST /agent/v1/secrets/mask` with Pi's token. It receives only its redacted input. Pi saves the redacted message
+  from `message_end`, keeping protocol fields such as role and tool call ID. For the current turn, Pi's
+  `context` and `tool_call` hooks can use the original from process memory. The originals are dropped when the
+  turn settles. If redaction fails, Pi saves a notice in place of the content. Compaction reads the redacted
+  messages. Worker-side session files are on their nodes.
 - The masker is memory only. Each read through the tool records the vault's version read (`secret_reads.version_id`,
   never the value), and at start the masker opens each of those versions again: a rotated generic secret keeps its
   earlier versions, so a value read before a rotation is still masked after a restart. A version that cannot be

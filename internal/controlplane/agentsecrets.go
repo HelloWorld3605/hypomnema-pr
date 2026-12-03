@@ -5,8 +5,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
@@ -68,58 +66,6 @@ func (a agentSecrets) Read(ctx context.Context, name string, by orchestration.Se
 	maskPayload(a.mask, opened.Payload)
 
 	return maps.Clone(opened.Payload), nil
-}
-
-// ChatForms are the strings a chat's pi keeps out of its session file (issue #1785, pi-secret-mask.mts): every form
-// of every value read through the secret tool in that chat, at the version read, each with the placeholder the file
-// keeps in its place. They are values the chat read already, so giving them again is no new read and is not
-// recorded. A version that cannot be opened now (its secret deleted) is left out.
-func (a agentSecrets) ChatForms(ctx context.Context, chatID string) ([]agentapi.MaskForm, error) {
-	reads, err := a.svc.SecretsReadInChat(ctx, chatID)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []agentapi.MaskForm
-
-	seen := map[string]bool{}
-
-	for _, r := range reads {
-		opened, err := openRead(ctx, a.vault, r)
-		if err != nil {
-			continue
-		}
-
-		for _, key := range slices.Sorted(maps.Keys(opened.Payload)) {
-			if key == vault.KeyScope {
-				continue
-			}
-
-			label := r.Secret + " v" + strconv.Itoa(opened.Version)
-			if key != vault.KeyValue {
-				label += " " + key
-			}
-
-			for _, f := range secretmask.Forms(opened.Payload[key]) {
-				if seen[f.Text] {
-					continue
-				}
-
-				seen[f.Text] = true
-
-				of := strings.TrimSpace(strings.TrimPrefix(f.Of, "value"))
-				if of != "" {
-					of = " " + of
-				}
-
-				out = append(out, agentapi.MaskForm{Placeholder: "«secret " + label + of + "»", Text: f.Text})
-			}
-		}
-	}
-
-	slices.SortStableFunc(out, func(x, y agentapi.MaskForm) int { return len(y.Text) - len(x.Text) })
-
-	return out, nil
 }
 
 // openRead opens the version a read names, or the secret as it is now for a read recorded without one.

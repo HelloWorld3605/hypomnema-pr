@@ -30,15 +30,6 @@ type Secrets interface {
 	// Read opens one secret, records the read by whom it names, and registers its values to be masked, before it
 	// returns them.
 	Read(ctx context.Context, name string, by orchestration.SecretReadBy) (map[string]string, error)
-	// ChatForms are the strings a chat's pi keeps out of its session file: every form of every value read through
-	// the secret tool in that chat, with its placeholder, the longest first.
-	ChatForms(ctx context.Context, chatID string) ([]MaskForm, error)
-}
-
-// MaskForm is one string a pi's session file keeps out, and what it keeps in its place.
-type MaskForm struct {
-	Placeholder string
-	Text        string
 }
 
 // SecretName is a secret as secret_list names it.
@@ -179,8 +170,7 @@ func (s *Server) secretFailed(w http.ResponseWriter, r *http.Request, err error)
 	s.fail(w, r, err)
 }
 
-// secretMask answers a Bot's pi which strings its session file keeps out (agenttool.PathSecretMask): the values
-// read in its chat, which it read already. Any other agent has no session file on the control plane.
+// secretMask redacts session content sent by Pi. It never returns vault values.
 func (s *Server) secretMask(w http.ResponseWriter, r *http.Request) {
 	a, err := s.authenticate(r)
 	if err != nil {
@@ -189,26 +179,26 @@ func (s *Server) secretMask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.secrets == nil || !a.isBotPi() {
+	if s.mask == nil || !a.isBotPi() {
 		refuse(w, http.StatusNotFound, "only a Bot's pi keeps a session here")
 
 		return
 	}
 
-	forms, err := s.secrets.ChatForms(r.Context(), a.chatID)
-	if err != nil {
-		s.fail(w, r, err)
+	var input agenttool.SecretMask
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, agenttool.MaxCallBytes)).Decode(&input); err != nil ||
+		input.Text == nil {
+		refuse(w, http.StatusBadRequest, "expected a list of session strings")
 
 		return
 	}
 
-	out := agenttool.SecretMask{Forms: make([]agenttool.SecretMaskForm, 0, len(forms))}
-	for _, f := range forms {
-		out.Forms = append(out.Forms, agenttool.SecretMaskForm{Placeholder: f.Placeholder, Text: f.Text})
+	for i, value := range input.Text {
+		input.Text[i] = s.mask.String(value)
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
-	answer(w, out)
+	answer(w, input)
 }
 
 // secretReader is who reads a secret, as the record names them.

@@ -67,10 +67,6 @@ func TestEachSecretReadIsKeptWithWhoReadItAndWhere(t *testing.T) {
 	// Secret names, no credential.
 	sudo, model := ReadVersion{Secret: "sudo-zm"}, ReadVersion{Secret: "vmap-llm-nonprod"} //nolint:gosec // G101
 	assert.Equal(t, []ReadVersion{sudo, model}, byTool)
-
-	inChat, err := s.SecretsReadInChat(ctx, "cht_1")
-	require.NoError(t, err)
-	assert.Equal(t, []ReadVersion{model}, inChat, "only the chat's own reads")
 }
 
 // Scenario (issue #1785): once an agent read a value, the chat keeps it as ***: a Bot's reply, its tool call's

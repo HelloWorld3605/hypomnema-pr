@@ -662,22 +662,6 @@ func (s *Service) SecretsReadByTool(ctx context.Context) ([]ReadVersion, error) 
 	return out, nil
 }
 
-// SecretsReadInChat names the secrets, and their versions, read through the secret tool in a chat: what its pi's
-// session keeps out of its file (issue #1785).
-func (s *Service) SecretsReadInChat(ctx context.Context, chatID string) ([]ReadVersion, error) {
-	rows, err := s.read().ListSecretsReadInChat(ctx, chatID)
-	if err != nil {
-		return nil, fmt.Errorf("listing the secrets read in chat %s: %w", chatID, err)
-	}
-
-	out := make([]ReadVersion, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, ReadVersion{Secret: r.Secret, VersionID: r.VersionID})
-	}
-
-	return out, nil
-}
-
 func connectionFromRow(r store.Connection) Connection {
 	var services []string
 	if r.Services.String != "" {

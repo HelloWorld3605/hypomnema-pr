@@ -230,7 +230,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+agenttool.PathGitHubPRCreateToken, s.githubToken)
 	mux.HandleFunc("GET "+agenttool.PathCIWait, s.ciWait)
 	mux.HandleFunc("POST "+agenttool.PathBackground, s.background)
-	mux.HandleFunc("GET "+agenttool.PathSecretMask, s.secretMask)
+	mux.HandleFunc("POST "+agenttool.PathSecretMask, s.secretMask)
 }
 
 // agent is who asks: what it is called in the log, and which Connections of

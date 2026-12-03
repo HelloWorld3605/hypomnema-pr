@@ -65,26 +65,6 @@ func (v vaultOf) Read(ctx context.Context, name string, by orchestration.SecretR
 	return values, nil
 }
 
-// ChatForms gives the forms of the values read through the tool in a chat, as the wiring does.
-func (v vaultOf) ChatForms(ctx context.Context, chatID string) ([]agentapi.MaskForm, error) {
-	reads, err := v.svc.SecretsReadInChat(ctx, chatID)
-	if err != nil {
-		return nil, err
-	}
-
-	var out []agentapi.MaskForm
-
-	for _, r := range reads {
-		for _, value := range v.secrets[r.Secret] {
-			for _, f := range secretmask.Forms(value) {
-				out = append(out, agentapi.MaskForm{Placeholder: "«secret " + r.Secret + "»", Text: f.Text})
-			}
-		}
-	}
-
-	return out, nil
-}
-
 func newSecretsWorld(t *testing.T) (*world, *secretmask.Masker) {
 	t.Helper()
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -147,9 +148,8 @@ func (s *Service) ShowArtifact(ctx context.Context, by ArtifactMaker, in ShowArt
 }
 
 // maskArtifact keeps a value an agent read from the vault out of an artifact (issue #1785): its title and its text
-// files are masked; a file that is not text and holds a value cannot be filtered, so the artifact is refused (fail
-// closed). A value encoded or compressed inside a file (base64, a PDF's streams) is not found, as GitHub Actions'
-// masker finds no transformed value either.
+// files are masked. Reject opaque files and paths that would need rewriting, since rewriting a path would break
+// links to the file. The exact-value masking follows GitHub Actions' runner.
 func (s *Service) maskArtifact(title string, p artifactpack.Pack) (string, artifactpack.Pack, error) {
 	if s.mask.Len() == 0 {
 		return title, p, nil
@@ -161,17 +161,19 @@ func (s *Service) maskArtifact(title string, p artifactpack.Pack) (string, artif
 	changed := false
 
 	for i, f := range files {
-		if !s.mask.Found(f.Data) {
-			continue
+		if s.mask.Found([]byte(f.Path)) {
+			return "", artifactpack.Pack{}, fmt.Errorf("%w: an artifact path contains a vault value", ErrInvalid)
 		}
 
-		if !utf8.Valid(f.Data) || bytes.IndexByte(f.Data, 0) >= 0 {
-			return "", artifactpack.Pack{}, fmt.Errorf("%w: %s holds a value read from the vault and is not text, so it "+
-				"cannot be masked; take the value out and show the artifact again", ErrInvalid, f.Path)
+		if artifactpack.PageDownload(f.Path) || http.DetectContentType(f.Data) == "application/pdf" ||
+			!utf8.Valid(f.Data) || bytes.IndexByte(f.Data, 0) >= 0 {
+			return "", artifactpack.Pack{}, fmt.Errorf("%w: artifact file %s cannot be filtered as text", ErrInvalid, f.Path)
 		}
 
-		files[i].Data = []byte(s.mask.String(string(f.Data)))
-		changed = true
+		if s.mask.Found(f.Data) {
+			files[i].Data = []byte(s.mask.String(string(f.Data)))
+			changed = true
+		}
 	}
 
 	if !changed {

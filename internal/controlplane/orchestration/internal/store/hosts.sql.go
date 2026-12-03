@@ -653,40 +653,6 @@ func (q *Queries) ListSecretsReadByTool(ctx context.Context) ([]ListSecretsReadB
 	return items, nil
 }
 
-const listSecretsReadInChat = `-- name: ListSecretsReadInChat :many
-SELECT DISTINCT secret, version_id FROM secret_reads WHERE tool = 1 AND chat_id = ?1
-ORDER BY secret, version_id
-`
-
-type ListSecretsReadInChatRow struct {
-	Secret    string
-	VersionID string
-}
-
-// The secrets, and the versions of them, read through the secret tool in a chat.
-func (q *Queries) ListSecretsReadInChat(ctx context.Context, chatID string) ([]ListSecretsReadInChatRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSecretsReadInChat, chatID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListSecretsReadInChatRow{}
-	for rows.Next() {
-		var i ListSecretsReadInChatRow
-		if err := rows.Scan(&i.Secret, &i.VersionID); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listUserConnectionsOfApp = `-- name: ListUserConnectionsOfApp :many
 SELECT label FROM connections WHERE integration = ?1 AND app_label = ?2 ORDER BY label
 `

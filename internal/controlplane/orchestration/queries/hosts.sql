@@ -141,10 +141,6 @@ WHERE secret = @secret OR @secret = '' ORDER BY id DESC LIMIT @lim;
 -- The secrets, and the versions of them, an agent read through its tool, whose values are masked.
 SELECT DISTINCT secret, version_id FROM secret_reads WHERE tool = 1 ORDER BY secret, version_id;
 
--- name: ListSecretsReadInChat :many
--- The secrets, and the versions of them, read through the secret tool in a chat.
-SELECT DISTINCT secret, version_id FROM secret_reads WHERE tool = 1 AND chat_id = @chat_id
-ORDER BY secret, version_id;
 
 -- name: ListConnectionsBySecret :many
 SELECT * FROM connections WHERE secret = @secret ORDER BY integration, label;

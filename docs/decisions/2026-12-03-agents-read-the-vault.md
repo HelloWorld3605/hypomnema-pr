@@ -27,16 +27,18 @@ per secret.
   or the Dispatch and its Run, and when; never the value (`secret_reads`). The owner lists them
   (`GET /secret-reads`, `hypomnema secret reads`).
 - **A read value is masked as `***`** wherever the control plane keeps or shows agents' output: chat messages and
-  the live frames of a Bot's turn, the owner's queued messages, a background command's wake-up, an artifact (a file
-  that is not text and holds a value is refused), a node's reports and transcript items (so a worker's questions,
+  the live frames of a Bot's turn, the owner's queued messages, a background command's wake-up, an artifact (opaque
+  files and paths containing a registered value are refused when masking is active), a node's reports and transcript
+  items (so a worker's questions,
   results and the events made from them), the memory a tool writes, every tool's answer but `secret_read`'s own, and
   the control plane's log. The rules are GitHub Actions' runner's: any non-empty value and each of its lines,
   trimmed, however short, with their JSON and URL forms; overlaps become one mask. Streamed text is held back until a
   value cannot be split across pieces, and text is masked before it is cut. A value is registered when it is read,
   before it is answered, and again from the record (the version read) when the control plane starts.
-- **A Bot's pi keeps the values out of its session file** (`pi-secret-mask.mts`): the file keeps a placeholder, and
-  the placeholder becomes the value again only in the request to the model and in a tool's arguments, as OpenClaw's
-  sentinels are replaced at the last step (`docs/gateway/secrets/runtime-model.md:42-49`).
+- **A Bot's Pi keeps redacted messages in its session file** (`pi-secret-mask.mts`). The control plane redacts the
+  submitted content without returning any stored vault value. Pi writes the replacement from `message_end` and
+  can use the original from its process memory during that turn. Pi's `context` hook transforms a request copy,
+  as OpenClaw substitutes sentinels just before a request (`docs/gateway/secrets/runtime-model.md:42-49`).
 - Telegram's two application credentials stay write-only for everyone, the owner included, as issue #1380 made
   them. Connections and the model gateway use their secrets as before.
 
@@ -54,12 +56,12 @@ per secret.
 ## Consequences
 
 - An agent can print, send or keep a value it read; masking hides it only in what the control plane keeps and
-  shows. A value transformed (base64, split across two streamed deltas, inside JSON the agent re-encoded) can pass
-  the mask, as GitHub warns of its own ("automatic redaction is not guaranteed"). The tool guidance tells agents
+  shows. Transformations for which no form is registered, such as arbitrary encodings, can pass exact-value
+  masking, as GitHub warns of its own ("automatic redaction is not guaranteed"). The tool guidance tells agents
   never to paste a value into a message, an issue, a commit, a pull request, a file in a repository or a memory,
   and to prefer the gateway or a Connection where one does the job.
-- What a worker's CLI or pi keeps on its own machine (its session files) is not the control plane's, and is not
-  masked.
+- Worker-side session files are on their nodes. The background launcher still captures raw stdout in its
+  private job file. The control plane redacts the wake saved to chat.
 - A short value is masked everywhere it appears, as the runner masks it: a one-letter value makes chats and logs hard
   to read, which GitHub's documentation warns of (`actions/toolkit docs/commands.md:66`).
 - A value read before its secret was deleted, or a token set's version a refresh pruned, is no longer masked after a
