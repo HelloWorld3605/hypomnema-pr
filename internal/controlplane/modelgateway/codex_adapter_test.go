@@ -59,6 +59,10 @@ type accounts struct {
 	// off are the accounts whose workspace was taken out of use (issue #1414), and offReasons why, in order.
 	off        []string
 	offReasons []string
+	// refused are the accounts taken out of use because the vendor refused them for good (issue #1763), and
+	// refusedReasons why, in order.
+	refused        []string
+	refusedReasons []string
 	// onAnswer, when given, is called once the gateway has an answer's headers (NoteAnswer), such as for its caller
 	// to leave then (issue #1620).
 	onAnswer func()
@@ -80,6 +84,24 @@ func (a *accounts) workspacesOff() ([]string, []string) {
 	defer a.mu.Unlock()
 
 	return slices.Clone(a.off), slices.Clone(a.offReasons)
+}
+
+// TakeAccountOff records an account the vendor refused for good (issue #1763).
+func (a *accounts) TakeAccountOff(_ context.Context, _, id, reason string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.refused, a.refusedReasons = append(a.refused, id), append(a.refusedReasons, reason)
+
+	return nil
+}
+
+// accountsRefused are the accounts taken out of use as refused for good, and why, in order.
+func (a *accounts) accountsRefused() ([]string, []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return slices.Clone(a.refused), slices.Clone(a.refusedReasons)
 }
 
 func (a *accounts) Token(ctx context.Context, _, _ string, skip ...string) (modelgateway.AccountToken, error) {
