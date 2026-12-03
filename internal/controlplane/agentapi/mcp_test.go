@@ -413,7 +413,7 @@ func TestAServersChangedToolsReachTheRunningAgent(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		defer outW.Close()
+		defer func() { _ = outW.Close() }()
 		done <- toolsmcp.Serve(context.WithoutCancel(t.Context()), inR, outW, toolsmcp.Config{
 			Name: "hypomnema",
 			List: func(ctx context.Context) ([]map[string]any, error) { return agent.Tools(ctx, agenttool.PathTools) },
