@@ -18,6 +18,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
@@ -956,6 +957,46 @@ func TestWatchersSeePiWorkLive(t *testing.T) {
 	}, got)
 
 	require.NoError(t, sup.Abort(ctx, chat.ID), "stopping an idle pi does nothing")
+}
+
+// Scenario (issue #1785): a value an agent read from the vault never shows in a chat's live frames either: pi's text
+// that holds it is sent as ***. Made-up value only.
+func TestWatchersSeeAReadValueMasked(t *testing.T) {
+	t.Parallel()
+
+	mask := secretmask.New()
+	mask.Add("sk-fake-live-0123")
+
+	svc, sup := newSupervisorConfig(t, Config{Mask: mask})
+	ctx := t.Context()
+
+	chat, err := svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+
+	frames, stop := sup.Watch(chat.ID)
+	defer stop()
+
+	_, err = svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "sk-fake-live-0123")
+	require.NoError(t, err)
+
+	timeout := time.After(10 * time.Second)
+
+	for {
+		select {
+		case f := <-frames:
+			data, err := json.Marshal(f.Data)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), "sk-fake-live-0123")
+
+			if f.Event == FrameDelta && strings.Contains(string(data), `"kind":"text"`) {
+				assert.Contains(t, string(data), `"delta":"echo: ***"`)
+
+				return
+			}
+		case <-timeout:
+			require.FailNow(t, "pi never answered")
+		}
+	}
 }
 
 func TestToolOutputIsCappedOnACharacter(t *testing.T) {

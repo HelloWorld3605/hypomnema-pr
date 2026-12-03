@@ -1990,6 +1990,44 @@ export type SecretValue = {
   };
 };
 
+export type SecretReadList = {
+  data: Array<SecretRead>;
+};
+
+export type SecretRead = {
+  id: number;
+  secret: string;
+  /**
+   * Who read it.
+   */
+  actor: 'owner' | 'host' | 'bot' | 'dispatch';
+  /**
+   * Read through the agents' secret tool; its value is masked from then on.
+   */
+  tool: boolean;
+  /**
+   * The owner's token or session, the Bot's pi, the Dispatch, or "host".
+   */
+  token_id: string;
+  /**
+   * The Bot whose pi read it; empty otherwise.
+   */
+  bot: string;
+  /**
+   * The chat it was read in; empty otherwise.
+   */
+  chat_id: string;
+  /**
+   * The Run of the Dispatch that read it; empty otherwise.
+   */
+  run_id: string;
+  /**
+   * The Dispatch that read it; empty otherwise.
+   */
+  dispatch_id: string;
+  at: string;
+};
+
 /**
  * Either `value`, for a generic secret, or `values`, the complete set of a token set.
  */
@@ -10170,6 +10208,37 @@ export type GetSecretValueResponses = {
 };
 
 export type GetSecretValueResponse = GetSecretValueResponses[keyof GetSecretValueResponses];
+
+export type ListSecretReadsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Only the reads of this secret.
+     */
+    secret?: string;
+    limit?: number;
+  };
+  url: '/secret-reads';
+};
+
+export type ListSecretReadsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ListSecretReadsError = ListSecretReadsErrors[keyof ListSecretReadsErrors];
+
+export type ListSecretReadsResponses = {
+  /**
+   * The reads.
+   */
+  200: SecretReadList;
+};
+
+export type ListSecretReadsResponse = ListSecretReadsResponses[keyof ListSecretReadsResponses];
 
 export type ListReposData = {
   body?: never;

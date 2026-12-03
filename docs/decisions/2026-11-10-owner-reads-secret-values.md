@@ -1,5 +1,8 @@
 # The owner can read a secret's value; an agent never can
 
+Superseded in part on 2026-12-03 by [every Bot and worker reads the vault's secrets](2026-12-03-agents-read-the-vault.md):
+agents now read every secret, each read recorded and masked. The owner's reads below stand.
+
 Date: 2026-11-10. Status: accepted by the owner; implementation starts with
 [issue #108](https://github.com/kl3inIT/hypomnema/issues/108) (reading a value, and the Vault page). Replaces the
 rule, held in [conventions.md](../conventions.md#data-and-security) and the design of issue #66 since 2026-11-07,

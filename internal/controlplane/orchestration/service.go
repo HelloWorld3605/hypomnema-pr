@@ -21,6 +21,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/userstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -62,6 +63,9 @@ type Service struct {
 	shareVault ShareVault
 	// shareViews are the openings of links not written yet (issue #996).
 	shareViews *shareViews
+	// mask hides the vault's values agents read in the chat messages and events kept here (issue #1785); nil hides
+	// none.
+	mask *secretmask.Masker
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,
@@ -86,6 +90,13 @@ type GatewayKeys interface {
 // token or a node touches no gateway key: a Service made without the gateway has made none.
 func WithGatewayKeys(k GatewayKeys) ServiceOption {
 	return func(s *Service) { s.gatewayKeys = k }
+}
+
+// WithSecretMask hides the values an agent read from the vault in what is kept here of agents' output: chat
+// messages, the owner's messages queued for a chat and the events (issue #1785), as GitHub Actions masks a job's
+// secrets in its log.
+func WithSecretMask(m *secretmask.Masker) ServiceOption {
+	return func(s *Service) { s.mask = m }
 }
 
 // ShareVault keeps a sealed copy of each share link's token, so the owner can read a link again while only its

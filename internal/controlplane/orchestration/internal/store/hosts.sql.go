@@ -256,17 +256,35 @@ func (q *Queries) InsertAgentSession(ctx context.Context, arg InsertAgentSession
 }
 
 const insertSecretRead = `-- name: InsertSecretRead :exec
-INSERT INTO secret_reads (secret, token_id, created_at) VALUES (?1, ?2, ?3)
+INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, created_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6,
+        COALESCE((SELECT t.run_id FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.id = ?7), ''),
+        ?7, ?8)
 `
 
 type InsertSecretReadParams struct {
-	Secret  string
-	TokenID string
-	Now     int64
+	Secret     string
+	TokenID    string
+	Actor      string
+	Tool       int64
+	Bot        string
+	ChatID     string
+	DispatchID string
+	Now        int64
 }
 
+// A worker's read names its Dispatch's Run, read from the Dispatch in the same write.
 func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadParams) error {
-	_, err := q.db.ExecContext(ctx, insertSecretRead, arg.Secret, arg.TokenID, arg.Now)
+	_, err := q.db.ExecContext(ctx, insertSecretRead,
+		arg.Secret,
+		arg.TokenID,
+		arg.Actor,
+		arg.Tool,
+		arg.Bot,
+		arg.ChatID,
+		arg.DispatchID,
+		arg.Now,
+	)
 	return err
 }
 
@@ -535,7 +553,8 @@ func (q *Queries) ListRepos(ctx context.Context) ([]Repo, error) {
 }
 
 const listSecretReads = `-- name: ListSecretReads :many
-SELECT id, secret, token_id, created_at FROM secret_reads WHERE secret = ?1 ORDER BY id DESC LIMIT ?2
+SELECT id, secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, created_at FROM secret_reads
+WHERE secret = ?1 OR ?1 = '' ORDER BY id DESC LIMIT ?2
 `
 
 type ListSecretReadsParams struct {
@@ -543,24 +562,72 @@ type ListSecretReadsParams struct {
 	Lim    int64
 }
 
-func (q *Queries) ListSecretReads(ctx context.Context, arg ListSecretReadsParams) ([]SecretRead, error) {
+type ListSecretReadsRow struct {
+	ID         int64
+	Secret     string
+	TokenID    string
+	Actor      string
+	Tool       int64
+	Bot        string
+	ChatID     string
+	RunID      string
+	DispatchID string
+	CreatedAt  int64
+}
+
+// The newest reads, of one secret or, with an empty name, of all.
+func (q *Queries) ListSecretReads(ctx context.Context, arg ListSecretReadsParams) ([]ListSecretReadsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listSecretReads, arg.Secret, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []SecretRead{}
+	items := []ListSecretReadsRow{}
 	for rows.Next() {
-		var i SecretRead
+		var i ListSecretReadsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Secret,
 			&i.TokenID,
+			&i.Actor,
+			&i.Tool,
+			&i.Bot,
+			&i.ChatID,
+			&i.RunID,
+			&i.DispatchID,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSecretsReadByTool = `-- name: ListSecretsReadByTool :many
+SELECT DISTINCT secret FROM secret_reads WHERE tool = 1 ORDER BY secret
+`
+
+// The secrets an agent read through its tool, whose values are masked.
+func (q *Queries) ListSecretsReadByTool(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listSecretsReadByTool)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var secret string
+		if err := rows.Scan(&secret); err != nil {
+			return nil, err
+		}
+		items = append(items, secret)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

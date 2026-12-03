@@ -25,6 +25,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -37,6 +38,8 @@ const writeTimeout = 10 * time.Second
 type Server struct {
 	svc    *orchestration.Service
 	logger *slog.Logger
+	// mask hides the vault's values agents read in what a node reports of its workers (issue #1785); nil hides none.
+	mask *secretmask.Masker
 	// hostToken returns the token of a git host for a Dispatch, with the
 	// account it belongs to; nil when the control plane wired none. The node
 	// API may not open a secret itself (issue #66).
@@ -311,6 +314,15 @@ func (s *Server) WithModelSizes(sizes func(ctx context.Context, model string) (w
 // WithModelKeys sets where an offer's model gateway key comes from.
 func (s *Server) WithModelKeys(key func(ctx context.Context, dispatchID, model string) (string, bool)) *Server {
 	s.modelKey = key
+
+	return s
+}
+
+// WithSecretMask hides the values agents read from the vault in what a node sends of its workers before it is kept:
+// transcripts, questions, results and every other report (issue #1785), as GitHub Actions' runner masks a job's
+// output before it reaches the log.
+func (s *Server) WithSecretMask(m *secretmask.Masker) *Server {
+	s.mask = m
 
 	return s
 }
@@ -998,6 +1010,13 @@ func (c *session) stats(ctx context.Context, payload json.RawMessage) {
 }
 
 func (c *session) handle(ctx context.Context, msg nodeproto.Message) error {
+	// What a worker wrote reaches the control plane in reports and transcript items; a value an agent read from the
+	// vault is kept as *** (issue #1785). A report sent again is masked the same: a value is registered before any
+	// agent is given it.
+	if msg.Type == nodeproto.TypeReport || msg.Type == nodeproto.TypeItems {
+		msg.Payload = c.srv.mask.JSON(msg.Payload)
+	}
+
 	switch msg.Type {
 	case nodeproto.TypeHeartbeat:
 		if err := c.srv.svc.CheckNodeToken(ctx, c.tokenID); err != nil {

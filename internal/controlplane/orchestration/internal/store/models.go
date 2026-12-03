@@ -1235,10 +1235,16 @@ type Secret struct {
 }
 
 type SecretRead struct {
-	ID        int64
-	Secret    string
-	TokenID   string
-	CreatedAt int64
+	ID         int64
+	Secret     string
+	TokenID    string
+	CreatedAt  int64
+	Actor      string
+	Tool       int64
+	Bot        string
+	ChatID     string
+	RunID      string
+	DispatchID string
 }
 
 type SecretRefreshLease struct {

@@ -48,6 +48,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/skillsource"
@@ -322,7 +323,10 @@ func Migrate(ctx context.Context, cfg Config, stdout io.Writer) error {
 // Serve runs the control plane until ctx is canceled. It refuses a database
 // whose schema is not this binary's; `hypomnema migrate` fixes that.
 func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
-	logger := platform.NewLogger(stdout, cfg.Log, binary)
+	// The values agents read from the vault are masked in the log, the chats, the transcripts and the tools'
+	// answers (issue #1785).
+	mask := secretmask.New()
+	logger := slog.New(mask.Handler(platform.NewLogger(stdout, cfg.Log, binary).Handler()))
 
 	db, err := sqlite.Open(ctx, cfg.Database)
 	if err != nil {
@@ -337,7 +341,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
-		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
+		orchestration.WithGatewayKeys(modelgateway.Revocations{}), orchestration.WithSecretMask(mask))
 	publishBuiltinSkills(ctx, svc, logger)
 
 	// The scheduler runs while the server does; if it fails, the server stops.
@@ -349,6 +353,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	referrers := secretReferrers(svc)
 	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers)
 	svc.WithShareVault(secrets.Copies())
+	maskReadSecrets(ctx, svc, secrets, mask, logger)
 
 	// The account each git host token belongs to is read at its host once, so workers commit as it (issue #991).
 	tokens := connections{svc: svc, vault: secrets, identities: &gitIdentities{
@@ -452,7 +457,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithModelKeys(workerKeys.Key).
 		WithModelSizes(workerKeys.Sizes).
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
-		WithReleaseURL(cfg.NodeReleaseURL)
+		WithReleaseURL(cfg.NodeReleaseURL).WithSecretMask(mask)
 	nodes.Register(mux)
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
@@ -461,7 +466,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		return agentapi.Token{
 			AccessToken: token.AccessToken, ExpiresAt: token.ExpiresAt, ClientID: token.ClientID,
 		}, err
-	}, logger)
+	}, logger).WithSecrets(agentSecrets{vault: secrets, svc: svc, mask: mask}, mask)
 	// A worker's offer names the tools it gets, for the "Tools" block of its rules (issue #723).
 	nodes.WithToolNames(agents.WorkerTools)
 
@@ -671,6 +676,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	sup := coordinator.New(svc, coordinator.Config{
+		Mask:    mask,
 		Command: cfg.CoordinatorCommand, Keys: chatKeys{gateway: gateway, chats: svc, coordinator: cfg.CoordinatorToken},
 		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken}, Logger: logger,
 		Updating:   func() bool { return selfupdate.Updating(filepath.Dir(cfg.Database.Path)) },

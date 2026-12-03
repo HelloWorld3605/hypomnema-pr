@@ -236,17 +236,18 @@ as Omnara's `storage/orglifecycle` does. Size alone is no reason to split: no re
   per Dispatch, as Omnara's pools, for work from untrusted sources. Flags that disable a CLI's own permission checks
   are allowed only inside such a sandbox.
 - The vault is a secret manager the owner manages (create, list without values, read one value at a time, rotate
-  by version, delete refused while in use). Only the owner's token reads a value, and each read is recorded; a
-  coordinator, a worker and a node have no operation that returns one
+  by version, delete refused while in use). The owner's token reads a value
   ([decision](decisions/2026-11-10-owner-reads-secret-values.md), which replaced "values are never read back" on
-  2026-11-10). It is encrypted as Omnara's `internal/secrets`: a data key per secret version, wrapped by a root key chosen
+  2026-11-10), and so does every Bot and worker through its secret tool or `hypomnema secret`
+  ([decision, 2026-12-03](decisions/2026-12-03-agents-read-the-vault.md)); the coordinator token and a node do not.
+  Each read is recorded, and a value an agent read is masked as `***` in what the control plane keeps. It is encrypted as Omnara's `internal/secrets`: a data key per secret version, wrapped by a root key chosen
   by ID from a keyring, with the secret's identity as associated data. The root key comes from the environment of the
   control plane host, with an offline backup and a rotation procedure that rewraps data keys.
 - A git host's token goes to its Dispatch alone, as environment, as OpenHands and Omnara deliver it; the node is
   the boundary and there is no proxy on it
   ([decision, 2026-11-13](decisions/2026-11-13-worker-credentials-in-the-environment.md), which replaced the plan of a proxy as
   Infisical's Agent Vault). A Claude subscription token never reaches a node: a Claude Code worker runs through the
-  model gateway with its Dispatch's key ([decision, 2026-11-14](decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md)). No tool returns a vault value to the Coordinator or a worker. Research:
+  model gateway with its Dispatch's key ([decision, 2026-11-14](decisions/2026-11-14-claude-code-workers-only-through-the-gateway.md)). Apart from the secret tools above, no tool returns a vault value to an agent. Research:
   [secrets for agents](research/2026-11-07-secrets-for-agents.md).
 - Logs and transcripts are scrubbed of secret patterns before they are stored.
 

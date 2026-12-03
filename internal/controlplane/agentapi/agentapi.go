@@ -56,6 +56,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/superset"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -180,7 +181,11 @@ type Server struct {
 	// botFiles reads a Bot's folder, so that a file its Inbox comment names counts as its work only when it is
 	// there (issue #1206, botfiles.go); nil reads none.
 	botFiles BotFiles
-	logger   *slog.Logger
+	// secrets is the vault's secrets for every Bot and worker (issue #1785, secrets.go); nil gives none.
+	secrets Secrets
+	// mask hides the values agents read from the vault in the tools' answers (issue #1785); nil hides none.
+	mask   *secretmask.Masker
+	logger *slog.Logger
 	// calls is how many tool calls run now (ToolCalls).
 	calls atomic.Int64
 }

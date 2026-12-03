@@ -139,7 +139,8 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 		p.mu.Unlock()
 
 		p.s.publish(p.chatID, Frame{Event: FrameTool, Data: map[string]any{
-			"phase": "start", "id": rec.ToolCallID, "name": rec.ToolName, "args": rec.Args,
+			"phase": "start", "id": rec.ToolCallID, "name": rec.ToolName,
+			"args": json.RawMessage(p.s.cfg.Mask.JSON(rec.Args)),
 		}})
 	case "tool_execution_end":
 		p.keepTool(ctx, rec)
@@ -181,7 +182,8 @@ func (p *proc) relayDelta(rec record) {
 	}
 
 	p.s.publish(p.chatID, Frame{Event: FrameDelta, Data: map[string]any{
-		"kind": kind, "index": e.ContentIndex, "delta": e.Delta,
+		// A value cut across two deltas shows in the preview until the kept message replaces it.
+		"kind": kind, "index": e.ContentIndex, "delta": p.s.cfg.Mask.String(e.Delta),
 	}})
 }
 
