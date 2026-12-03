@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,7 +51,7 @@ func (a *qoderAccounts) MarkTokenRefused(_ context.Context, token modelgateway.A
 }
 
 // qoderGateway is a gateway serving the built-in Qoder provider, seeded by its migration, under subs, against the
-// stand-in; logs holds what it logged.
+// stand-in; logs holds what it logged, from debug up.
 type qoderGateway struct {
 	chatGateway
 
@@ -105,7 +106,7 @@ func newQoderGateway(t *testing.T, stand *qodertest.Server, subs modelgateway.Su
 
 	logs := &bytes.Buffer{}
 	mux := http.NewServeMux()
-	server := modelgateway.NewServer(svc, platform.NewLogger(logs, platform.LogConfig{}, "test"),
+	server := modelgateway.NewServer(svc, platform.NewLogger(logs, platform.LogConfig{Level: slog.LevelDebug}, "test"),
 		modelgateway.Config{Subscriptions: subs, Qoder: stand.Endpoints()})
 	server.Register(mux)
 
@@ -481,7 +482,37 @@ func TestAnImageReachesQoderAsAnUploadedURL(t *testing.T) {
 	assert.Equal(t, 1, stand.Count(qodertest.Upload), "an https image is not uploaded")
 	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
 		`{"type":"image_url","image_url":{"url":"https://images.example/red.png"}}]}]`, sentMessages(1))
-	assert.NotContains(t, g.logs.String(), "qoder_image_upload_failed")
+	logs := g.logs.String()
+	assert.NotContains(t, logs, "qoder_image_upload_failed")
+
+	// The debug line of each says what went: the upload and where its URL points, the user turn's blocks, and the
+	// payload's image URL fields left null as qodercli leaves them (9router-go qoder_request.go:178).
+	sent := imageRequestLogs(logs)
+	require.Len(t, sent, 2, logs)
+	assert.Contains(t, sent[0], "ok https://oss.example")
+	assert.Contains(t, sent[0], "text, image_url(https://oss.example)")
+	assert.Contains(t, sent[1], "text, image_url(https://images.example)")
+	assert.NotContains(t, sent[1], "ok ", "an https image is not uploaded")
+
+	for _, line := range sent {
+		assert.Contains(t, line, `"image_urls":"null"`)
+		assert.Contains(t, line, `"chat_context_image_urls":"null"`)
+		assert.NotContains(t, line, redPNG[:16], "no byte of the image")
+		assert.NotContains(t, line, "/image.png", "no URL's path")
+	}
+}
+
+// imageRequestLogs are the log lines of modelgateway.qoder_image_request.
+func imageRequestLogs(logs string) []string {
+	var lines []string
+
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, "modelgateway.qoder_image_request") {
+			lines = append(lines, line)
+		}
+	}
+
+	return lines
 }
 
 // Scenario: Qoder refuses the image's upload. The chat still goes out, the small image kept inline as 9Router keeps
@@ -511,4 +542,10 @@ func TestARefusedImageUploadIsLogged(t *testing.T) {
 	assert.Contains(t, logs, "500")
 	assert.NotContains(t, logs, stand.JobToken)
 	assert.NotContains(t, logs, stand.PAT)
+
+	sent := imageRequestLogs(logs)
+	require.Len(t, sent, 1, logs)
+	assert.Contains(t, sent[0], "failed: ")
+	assert.Contains(t, sent[0], "image_url(data:image/png)", "kept inline, its bytes not logged")
+	assert.NotContains(t, sent[0], redPNG[:16])
 }

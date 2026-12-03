@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,16 +40,25 @@ var (
 // uploader uploads an image's bytes and returns its URL.
 type uploader func(ctx context.Context, data []byte, mime string) (string, error)
 
-// rewriteAttachments rewrites the messages' attachments in place (RewriteQoderMessageAttachments); an upload that
-// fails leaves a small image inline and stubs a large one, and is returned, for the caller to say so as 9Router warns
-// "image upload failed" (open-sse/shared/qoder/attachments.js uploadImageData).
-func (c *Client) rewriteAttachments(ctx context.Context, messages []any, creds Creds) []error {
+// Upload is one image upload's outcome, without the image or the URL's path: what a debug log may show
+// (issue #1752).
+type Upload struct {
+	// Host is the host of the URL Qoder answered, empty when the upload failed.
+	Host string
+	// Err is why the upload failed, nil when Qoder answered a URL.
+	Err error
+}
+
+// rewriteAttachments rewrites the messages' attachments in place (RewriteQoderMessageAttachments) and returns each
+// upload tried, in order; an upload that fails leaves a small image inline and stubs a large one, for the caller to
+// say so as 9Router warns "image upload failed" (open-sse/shared/qoder/attachments.js uploadImageData).
+func (c *Client) rewriteAttachments(ctx context.Context, messages []any, creds Creds) []Upload {
 	return c.rewriteWith(ctx, messages, func(ctx context.Context, data []byte, mime string) (string, error) {
 		return c.uploadImage(ctx, creds, data, mime)
 	})
 }
 
-func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploader) []error {
+func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploader) []Upload {
 	u := &uploads{ctx: ctx, upload: upload, cache: map[string]string{}}
 
 	for _, item := range messages {
@@ -86,7 +96,7 @@ func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploade
 		stripDataURIs(messages)
 	}
 
-	return u.failed
+	return u.tried
 }
 
 type uploads struct {
@@ -94,8 +104,8 @@ type uploads struct {
 	upload uploader
 	// cache is each image's URL by its bytes' hash, within one request.
 	cache map[string]string
-	// failed are the uploads that failed, in order.
-	failed []error
+	// tried are the uploads tried, in order.
+	tried []Upload
 }
 
 type uploaded struct {
@@ -132,6 +142,7 @@ func (u *uploads) image(b64, mime string) uploaded {
 		url, err := u.upload(u.ctx, raw, mime)
 		if err == nil && url != "" {
 			u.cache[digest] = url
+			u.tried = append(u.tried, Upload{Host: hostOf(url)})
 
 			return uploaded{url: url, bytes: size}
 		}
@@ -140,7 +151,7 @@ func (u *uploads) image(b64, mime string) uploaded {
 			err = errors.New("qoder: the image upload answered no URL")
 		}
 
-		u.failed = append(u.failed, err)
+		u.tried = append(u.tried, Upload{Err: err})
 	}
 
 	if size <= inlineFallbackBytes {
@@ -148,6 +159,22 @@ func (u *uploads) image(b64, mime string) uploaded {
 	}
 
 	return uploaded{stub: true, bytes: size}
+}
+
+// hostOf is a URL's scheme and host, or its scheme alone for a data URI: never its path or bytes.
+func hostOf(raw string) string {
+	if strings.HasPrefix(strings.ToLower(raw), "data:") {
+		mime, _, _ := strings.Cut(raw[5:], ";")
+
+		return "data:" + mime
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return "unreadable"
+	}
+
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 func compactB64(b64 string) string {

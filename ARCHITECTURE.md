@@ -5210,7 +5210,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     into `system` (Claude Code's and Kimi Code's identity lines and a capitalized agent name rewritten as 9router-go
     does, so Qoder's queue does not park the request), content flattened but for images, which are uploaded to
     Qoder's file API when inlined (a small one is kept inline when the upload fails, and the gateway logs
-    `modelgateway.qoder_image_upload_failed`), tools, tool calls and tool
+    `modelgateway.qoder_image_upload_failed`; at debug level, `modelgateway.qoder_image_request` says what a chat
+    with an image sent: each upload and its URL's host, the user turn's blocks, and the payload's `image_urls` and
+    `chat_context.imageUrls`, no image bytes, URL path or token), tools, tool calls and tool
     results as the client wrote them, `max_tokens` within the model's largest output, the `model_config` without its
     `source`, and a larger window from its `context_config` when the prompt (about four characters, or one CJK
     character, a token, 15 % headroom) outgrows the selected one. It is JSON-encoded, then encoded for Qoder's WAF
