@@ -9396,6 +9396,14 @@ components:
           description: The names of the headers it is sent with, such as Authorization. Their values are never answered.
         connect_timeout_seconds: { type: integer, description: "How long a connect with its tool listing may take." }
         call_timeout_seconds: { type: integer, description: "How long one tool call may take." }
+        tools_include:
+          type: array
+          items: { type: string }
+          description: The names of the tools agents are given, and no other; empty gives every tool.
+        tools_exclude:
+          type: array
+          items: { type: string }
+          description: The names of the tools agents are not given.
     ConnectionCannot:
       type: object
       description: One action a Connection's account cannot do at the service, and why.
@@ -9477,6 +9485,20 @@ components:
           minimum: 0
           maximum: 300
           description: For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
+        tools_include:
+          type: array
+          maxItems: 1000
+          items: { type: string, minLength: 1, maxLength: 128 }
+          description: >-
+            For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other.
+            Absent keeps the label's list; an empty list gives every tool.
+        tools_exclude:
+          type: array
+          maxItems: 1000
+          items: { type: string, minLength: 1, maxLength: 128 }
+          description: >-
+            For an MCP server: the names of its tools agents are not given, even when tools_include names them.
+            Absent keeps the label's list; an empty list takes none away.
         chats:
           type: boolean
           description: >-

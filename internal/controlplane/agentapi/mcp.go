@@ -1,0 +1,386 @@
+package agentapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
+)
+
+// The tools of the remote MCP servers (issue #1772, decisions 2, 3 and 9): a server's tools join the agent's list as
+// <label>__<tool> for an agent given its Connection mcp:<label>, the same way every Connection reaches each agent kind
+// (a Bot by its list and the owner's switch for chats, a worker by its Run, the owner all), as Omnigent's gateway
+// lists a service's tools to every harness (mcp_gateway.py, bridge.py:421-440) and Onyx Craft gives a sandbox the
+// servers of its user (sandbox/base.py:277-280). A call goes out from the control plane with the credential the vault
+// keeps (integration.Service.CallMCP), never from the agent, as Coder's chat loop and Onyx's MCP tool call a server.
+// Each tool is an action of its Connection, decided as the service proxy decides a request: allow, ask on the owner's
+// approval card, or never; a new tool asks (serviceproxy.MCPAction). A server's request for input during a call
+// (MRTR) is asked on the same card, and the call goes on with the answer, as go-sdk's client middleware answers it
+// and calls again (mcp/mrtr.go), at most as many rounds as it allows (maxMultiRoundTripRetries).
+
+// maxInputRounds is how many times a call may be asked for input before it is given up: go-sdk's own bound
+// (mcp/mrtr.go, maxMultiRoundTripRetries).
+const maxInputRounds = 10
+
+// maxArgumentsShown is how much of a call's arguments the owner's approval card shows.
+const maxArgumentsShown = 4000
+
+// RemoteMCP is the remote MCP servers' tools the control plane calls for agents (integration.Service).
+type RemoteMCP interface {
+	MCPTools(ctx context.Context, label string) ([]integration.MCPTool, error)
+	CallMCP(ctx context.Context, label string, call mcpclient.Call) (mcpclient.Result, error)
+}
+
+// WithRemoteMCP gives agents the tools of the remote MCP servers their Connections name; without it, none.
+func (s *Server) WithRemoteMCP(m RemoteMCP) *Server {
+	s.remote = m
+
+	return s
+}
+
+// isMCPTool says whether a tool's name is a remote server's: <label>__<tool>, no tool of Hypomnema's own.
+func isMCPTool(tool string) bool {
+	_, ok := integration.MCPToolLabel(tool)
+
+	return ok && !slices.Contains(agenttool.ToolNames(), tool) && !slices.Contains(agenttool.BrowserTools, tool)
+}
+
+// mcpLabels are the servers whose tools an agent is listed: the Connections mcp:<label> it is offered.
+func (s *Server) mcpLabels(ctx context.Context, a agent) ([]string, error) {
+	if s.remote == nil || !a.hasAgentTools() || a.readRun {
+		return nil, nil
+	}
+
+	offered, err := s.offeredTo(ctx, a, integration.MCPID)
+	if err != nil {
+		return nil, err
+	}
+
+	labels := make([]string, 0, len(offered))
+	for _, c := range offered {
+		labels = append(labels, c.Label)
+	}
+
+	slices.Sort(labels)
+
+	return labels, nil
+}
+
+// mcpToolList is the tools of the servers an agent is given. A server that cannot be read takes none of the agent's
+// other tools away.
+func (s *Server) mcpToolList(ctx context.Context, a agent) []agenttool.BrowserTool {
+	labels, err := s.mcpLabels(ctx, a)
+	if err != nil {
+		s.logger.WarnContext(ctx, "the MCP servers of an agent could not be read",
+			slog.String("event", "agentapi.mcp_failed"), slog.String("error", err.Error()))
+
+		return nil
+	}
+
+	var out []agenttool.BrowserTool
+
+	for _, label := range labels {
+		tools, err := s.remote.MCPTools(ctx, label)
+		if err != nil {
+			s.logger.WarnContext(ctx, "an MCP server's tools could not be listed",
+				slog.String("event", "agentapi.mcp_tools_failed"),
+				slog.String("connection", orchestration.Use(integration.MCPID, label)),
+				slog.String("error", err.Error()))
+
+			continue
+		}
+
+		for _, t := range tools {
+			out = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description,
+				InputSchema: t.InputSchema})
+		}
+	}
+
+	return out
+}
+
+// mcpCall runs a remote server's tool for an agent that may use its server now, once the owner's answer for the tool
+// lets it, and answers each of the server's requests for input on the owner's card.
+func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked agenttool.BrowserCall) {
+	ctx := r.Context()
+	label, _ := integration.MCPToolLabel(asked.Tool)
+
+	tool, ok, err := s.mcpToolOf(ctx, a, label, asked.Tool)
+	if err != nil {
+		s.fail(w, r, err)
+
+		return
+	}
+
+	if !ok {
+		refuse(w, http.StatusNotFound, "this agent has no tool "+asked.Tool)
+
+		return
+	}
+
+	arguments := orEmpty(asked.Arguments)
+
+	var object map[string]any
+	if json.Unmarshal(arguments, &object) != nil || object == nil {
+		answerTool(w, asked.Tool+" takes a JSON object of its arguments", true)
+
+		return
+	}
+
+	if s.judge == nil {
+		answerTool(w, "the tools of MCP servers are not set up on this control plane", true)
+
+		return
+	}
+
+	// The owner's approval and a server's own call timeout (up to five minutes) take longer than the server's write
+	// timeout, within their own bounds, as a send does (messagingCall).
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+
+	canonical, _ := json.Marshal(object) //nolint:errchkjson // a decoded JSON object always encodes
+	hash := sha256.Sum256([]byte(strings.Join([]string{label, tool.Tool, string(canonical)}, "\x00")))
+
+	if refusal, err := s.judgeMCP(ctx, r, a, serviceproxy.Act{
+		Integration: integration.MCPID, Label: label, Action: tool.Tool, Subject: label,
+		Fields: []orchestration.Field{
+			{Label: "Server", Value: orchestration.Use(integration.MCPID, label)},
+			{Label: "Tool", Value: tool.Tool},
+			{Label: "Arguments", Value: shown(canonical)},
+		},
+		Hash: hex.EncodeToString(hash[:]),
+	}); err != nil || refusal != "" {
+		s.answerMCPRefusal(w, r, refusal, err)
+
+		return
+	}
+
+	// Which agent used which server's tool, and never its arguments or what it answered.
+	s.logger.InfoContext(ctx, "an agent used an MCP server's tool", slog.String("event", "agentapi.mcp_call"),
+		slog.String("agent", a.name), slog.String("connection", orchestration.Use(integration.MCPID, label)),
+		slog.String("tool", tool.Tool))
+
+	call := mcpclient.Call{Tool: tool.Tool, Arguments: canonical}
+
+	for round := 0; ; round++ {
+		res, err := s.remote.CallMCP(ctx, label, call)
+		if err != nil {
+			// The client's error holds no value of the server's headers (mcpclient's redaction).
+			s.logger.WarnContext(ctx, "an MCP server's tool could not be called",
+				slog.String("event", "agentapi.mcp_call_failed"),
+				slog.String("connection", orchestration.Use(integration.MCPID, label)),
+				slog.String("tool", tool.Tool), slog.String("error", err.Error()))
+			answerTool(w, err.Error(), true)
+
+			return
+		}
+
+		if res.Input == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			answer(w, res.Tool)
+
+			return
+		}
+
+		if round == maxInputRounds {
+			answerTool(w, fmt.Sprintf("%s asked for input %d times and was given up on; it did not finish",
+				tool.Tool, maxInputRounds), true)
+
+			return
+		}
+
+		answers, refusal, err := s.mcpInput(ctx, r, a, label, tool.Tool, canonical, res.Input)
+		if err != nil || refusal != "" {
+			s.answerMCPRefusal(w, r, refusal, err)
+
+			return
+		}
+
+		call.Answers, call.State = answers, res.Input.State
+	}
+}
+
+// mcpToolOf is the tool an agent's tool's name is, when the agent may use its server now.
+func (s *Server) mcpToolOf(ctx context.Context, a agent, label, name string) (integration.MCPTool, bool, error) {
+	if s.remote == nil || !a.hasAgentTools() {
+		return integration.MCPTool{}, false, nil
+	}
+
+	// Read again at each call: a server taken back since the list is refused.
+	allowed, err := s.allowed(ctx, a, integration.MCPID)
+	if err != nil {
+		return integration.MCPTool{}, false, err
+	}
+
+	if !slices.ContainsFunc(allowed, func(c orchestration.Connection) bool { return c.Label == label }) {
+		return integration.MCPTool{}, false, nil
+	}
+
+	tools, err := s.remote.MCPTools(ctx, label)
+	if err != nil {
+		return integration.MCPTool{}, false, err
+	}
+
+	i := slices.IndexFunc(tools, func(t integration.MCPTool) bool { return t.Name == name })
+	if i < 0 {
+		return integration.MCPTool{}, false, nil
+	}
+
+	return tools[i], true, nil
+}
+
+// judgeMCP decides an act of a server's Connection for the agent: a refusal the agent is told, or nothing when it
+// may be done now.
+func (s *Server) judgeMCP(ctx context.Context, r *http.Request, a agent, act serviceproxy.Act) (string, error) {
+	act.Caller, act.ChatID, act.Opened = a.proxyCaller(), a.chatID, r
+
+	err := s.judge.Judge(ctx, act)
+
+	var refused *serviceproxy.RefusedError
+	if errors.As(err, &refused) {
+		return refused.Message, nil
+	}
+
+	return "", err
+}
+
+// answerMCPRefusal tells the agent why a call did not run.
+func (s *Server) answerMCPRefusal(w http.ResponseWriter, r *http.Request, refusal string, err error) {
+	if err != nil {
+		s.answerErr(w, r, err)
+
+		return
+	}
+
+	answerTool(w, refusal, true)
+}
+
+// mcpInput asks the owner what a server asks before its tool goes on, on his approval card, and gives the answers it
+// is called again with: an elicitation accepted, with the defaults its form names. What an approval cannot answer is
+// refused: Sampling and Roots, which no client of Hypomnema's offers (deprecated in 2026-07-28, SEP-2577), and a form
+// that asks a field with no default.
+func (s *Server) mcpInput(ctx context.Context, r *http.Request, a agent, label, tool string, arguments []byte,
+	input *mcpclient.InputRequired,
+) (mcp.InputResponseMap, string, error) {
+	answers := mcp.InputResponseMap{}
+
+	var fields []orchestration.Field
+
+	parts := []string{label, tool, string(arguments)}
+
+	for _, id := range slices.Sorted(maps.Keys(input.Requests)) {
+		q := input.Requests[id]
+
+		if q.Kind != mcpclient.InputElicit {
+			return nil, fmt.Sprintf("%s asked for %s, which Hypomnema does not offer to an MCP server; it was not "+
+				"run", tool, q.Kind), nil
+		}
+
+		content, missing := defaults(q.Schema)
+		if len(missing) > 0 {
+			return nil, fmt.Sprintf("%s asks %q and wants %s, which an approval cannot give; it was not run", tool,
+				q.Message, strings.Join(missing, ", ")), nil
+		}
+
+		fields = append(fields, orchestration.Field{Label: "Question", Value: q.Message})
+		if q.URL != "" {
+			fields = append(fields, orchestration.Field{Label: "Page to open", Value: q.URL})
+		}
+
+		answers[id] = &mcp.ElicitResult{Action: "accept", Content: content}
+		parts = append(parts, id, q.Message, q.URL)
+	}
+
+	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	subject := label
+	if len(fields) > 0 {
+		subject = fields[0].Value
+	}
+
+	refusal, err := s.judgeMCP(ctx, r, a, serviceproxy.Act{
+		Integration: integration.MCPID, Label: label, Action: tool + serviceproxy.MCPInputSuffix, Subject: subject,
+		Fields: append([]orchestration.Field{
+			{Label: "Server", Value: orchestration.Use(integration.MCPID, label)},
+			{Label: "Tool", Value: tool},
+			{Label: "Arguments", Value: shown(arguments)},
+		}, fields...),
+		Hash: hex.EncodeToString(hash[:]),
+	})
+	if err != nil || refusal != "" {
+		return nil, refusal, err
+	}
+
+	return answers, "", nil
+}
+
+// defaults is what a form elicitation's schema gives by default, and the fields it requires that have none.
+func defaults(schema any) (map[string]any, []string) {
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return nil, []string{"a form that cannot be read"}
+	}
+
+	var form struct {
+		Properties map[string]struct {
+			Default any `json:"default"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+
+	if json.Unmarshal(raw, &form) != nil {
+		return nil, []string{"a form that cannot be read"}
+	}
+
+	var content map[string]any
+
+	for name, p := range form.Properties {
+		if p.Default != nil {
+			if content == nil {
+				content = map[string]any{}
+			}
+
+			content[name] = p.Default
+		}
+	}
+
+	var missing []string
+
+	for _, name := range form.Required {
+		if _, ok := content[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+
+	return content, missing
+}
+
+// shown is a call's arguments as the owner reads them, cut when long.
+func shown(arguments []byte) string {
+	text := string(arguments)
+	if len(text) <= maxArgumentsShown {
+		return text
+	}
+
+	end := maxArgumentsShown
+	for end > 0 && !utf8.RuneStart(text[end]) {
+		end--
+	}
+
+	return text[:end] + "… (cut)"
+}

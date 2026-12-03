@@ -180,7 +180,9 @@ type Server struct {
 	// botFiles reads a Bot's folder, so that a file its Inbox comment names counts as its work only when it is
 	// there (issue #1206, botfiles.go); nil reads none.
 	botFiles BotFiles
-	logger   *slog.Logger
+	// remote is the remote MCP servers' tools (issue #1772, mcp.go); nil gives none.
+	remote RemoteMCP
+	logger *slog.Logger
 	// calls is how many tool calls run now (ToolCalls).
 	calls atomic.Int64
 }
