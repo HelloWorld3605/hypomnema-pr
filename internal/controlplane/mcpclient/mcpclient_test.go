@@ -412,6 +412,6 @@ func TestATimeoutIsBetweenASecondAndFiveMinutes(t *testing.T) {
 	require.NoError(t, mcpclient.CheckTimeout(0))
 	require.NoError(t, mcpclient.CheckTimeout(time.Second))
 	require.NoError(t, mcpclient.CheckTimeout(mcpclient.MaxTimeout))
-	require.True(t, errors.Is(mcpclient.CheckTimeout(time.Millisecond), mcpclient.ErrInvalid))
+	require.ErrorIs(t, mcpclient.CheckTimeout(time.Millisecond), mcpclient.ErrInvalid)
 	require.ErrorIs(t, mcpclient.CheckTimeout(mcpclient.MaxTimeout+time.Second), mcpclient.ErrInvalid)
 }

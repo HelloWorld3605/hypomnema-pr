@@ -109,7 +109,7 @@ func TestTheOwnerAddsAnMCPServerWhoseHeadersStayInTheVault(t *testing.T) {
 	w, m := mcpWorld(t)
 	ctx := t.Context()
 
-	const key = "Bearer ctx7sk-0123456789" //nolint:gosec // A made-up key of a test.
+	const key = "Bearer ctx7sk-0123456789"
 
 	m.wants(key)
 

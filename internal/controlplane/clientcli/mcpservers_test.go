@@ -53,7 +53,7 @@ func TestTheOwnerAddsListsAndRemovesMCPServers(t *testing.T) {
 			return svc.ConnectionsUsingSecret(ctx, name)
 		})
 
-	const key = "Bearer ctx7sk-777" //nolint:gosec // A made-up key of a test.
+	const key = "Bearer ctx7sk-777"
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "context7", Version: "1"}, nil)
 	for _, name := range []string{"resolve-library-id", "query-docs"} {

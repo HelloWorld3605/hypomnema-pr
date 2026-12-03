@@ -348,8 +348,10 @@ func inputOf(res *mcp.CallToolResult) *InputRequired {
 			out.Requests[id] = InputRequest{
 				Kind: InputElicit, Message: p.Message, Mode: p.Mode, URL: p.URL, Schema: p.RequestedSchema,
 			}
+		//nolint:staticcheck // Deprecated in 2026-07-28 (SEP-2577); named only to say what a server asked for.
 		case *mcp.CreateMessageParams, *mcp.CreateMessageWithToolsParams:
 			out.Requests[id] = InputRequest{Kind: InputSample}
+		//nolint:staticcheck // As above.
 		case *mcp.ListRootsParams:
 			out.Requests[id] = InputRequest{Kind: InputRoots}
 		default:

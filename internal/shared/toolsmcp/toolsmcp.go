@@ -56,8 +56,8 @@ const legacyRevision = "2026-07-28"
 type server struct {
 	cfg Config
 	out *lineWriter
-	// ended is done once the input ended: the calls still running are cancelled then, and answered.
-	ended context.Context
+	// ended is closed once the input ended: the calls still running are canceled then, and answered.
+	ended chan struct{}
 
 	listMu sync.Mutex
 	// listed is the tools/list last answered, encoded; nil until the client lists.
@@ -91,7 +91,7 @@ func (l *lineWriter) Close() error { return nil }
 // pending are the requests read and not yet answered, by id. The SDK ends the session as its input ends, before
 // the answers of requests still running (go-sdk mcp/transport.go, ioConn); this server answered them first, as a
 // client that writes its requests and closes its input expects, so its input ends once none is left. A request
-// the client cancelled is not waited for: a 2026-07-28 session drops its answer (ioConn.DropResponse).
+// the client canceled is not waited for: a 2026-07-28 session drops its answer (ioConn.DropResponse).
 type pending struct {
 	mu      sync.Mutex
 	changed *sync.Cond
@@ -156,7 +156,7 @@ func (p *pending) saw(lines []byte, read bool) {
 	p.changed.Broadcast()
 }
 
-// wait returns once every request read was answered or cancelled, or ctx ended.
+// wait returns once every request read was answered or canceled, or ctx ended.
 func (p *pending) wait(ctx context.Context) {
 	stop := context.AfterFunc(ctx, func() {
 		p.mu.Lock()
@@ -174,13 +174,13 @@ func (p *pending) wait(ctx context.Context) {
 	}
 }
 
-// input is the server's input, whose requests it notes. At its end the calls still running are cancelled, as the
-// server cancelled them before it answered them (end), and the end is held back until they were answered.
+// input is the server's input, whose requests it notes. At its end the calls still running are canceled, as the
+// server canceled them before it answered them (end), and the end is held back until they were answered.
 type input struct {
-	ctx     context.Context
+	ctx     context.Context //nolint:containedctx // The server's, which bounds the wait at the end; Read has none.
 	r       io.Reader
 	pending *pending
-	end     context.CancelFunc
+	end     func()
 	partial []byte
 }
 
@@ -208,7 +208,8 @@ func (in *input) Close() error { return nil }
 // Serve answers MCP requests on in until it closes or ctx ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error {
 	waiting := newPending()
-	ended, end := context.WithCancel(context.WithoutCancel(ctx))
+	ended := make(chan struct{})
+	end := sync.OnceFunc(func() { close(ended) })
 
 	defer end()
 
@@ -270,7 +271,13 @@ func (s *server) call(ctx context.Context, req *mcp.CallToolRequest) *mcp.CallTo
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	defer context.AfterFunc(s.ended, cancel)()
+	go func() {
+		select {
+		case <-s.ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 
 	result, err := s.run(ctx, req)
 	// Before the answer, so that the client lists again before its model's next request.

@@ -175,7 +175,7 @@ func toolNames(t *testing.T, session *mcp.ClientSession) []string {
 }
 
 // Scenario: the CLI closes the server's input while a call still runs, as it does when it quits. The call is
-// cancelled and its answer still written before the server ends, as before it spoke through the SDK.
+// canceled and its answer still written before the server ends, as before it spoke through the SDK.
 func TestACallRunningWhenTheInputEndsIsCancelledAndAnswered(t *testing.T) {
 	t.Parallel()
 
