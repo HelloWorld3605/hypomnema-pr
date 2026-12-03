@@ -496,6 +496,7 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 	vmapChat, vmap := botOn("vmap", "lark:work", "lark:me")
 	_, err = w.svc.AddChatMessage(ctx, vmapChat, orchestration.ChatOwner, "what is new in the PMO group?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, vmapChat)
 	assert.ElementsMatch(t, []string{"work", "me"}, labels(vmap),
 		"the owner asked a Bot given his sign-in: it acts as him, though it is not the main Bot")
 
@@ -508,6 +509,7 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 	reportChat, report := botOn("report", "lark:work")
 	_, err = w.svc.AddChatMessage(ctx, reportChat, orchestration.ChatOwner, "read my mail")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, reportChat)
 	assert.Equal(t, []string{"work"}, labels(report), "a Bot whose list leaves it out never acts as the owner")
 
 	routine, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
@@ -529,6 +531,7 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "what is new in the PMO group?")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 	assert.ElementsMatch(t, []string{"work", "me"}, labels(pi), "the owner asked: the main Bot may act as him")
 
 	_, err = w.svc.AddChatMessages(ctx, chat.ID, orchestration.NewChatMessage{
@@ -541,6 +544,7 @@ func TestTheOwnersOwnLarkSignInIsABotsOnHisTurn(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "go on")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat.ID)
 	assert.Equal(t, []string{"work"}, labels(pi), "switched off for chats, not even the main Bot gets it")
 }
 

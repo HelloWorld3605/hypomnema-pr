@@ -34,6 +34,7 @@ type Store interface {
 	ListOpen(ctx context.Context, source string) ([]alertingstore.Finding, error)
 	ListSources(ctx context.Context) ([]alertingstore.Source, error)
 	RecordCollected(ctx context.Context, name, connection string, at time.Time) error
+	TakeWake(ctx context.Context, name string, every time.Duration) (bool, error)
 }
 
 // Config is what the alerting layer is built from.
@@ -42,7 +43,10 @@ type Config struct {
 	Registry *Registry
 	// Destinations are told of the findings whose labels they match.
 	Destinations []Destination
-	Logger       *slog.Logger
+	// Bots starts the turn of a source's Bot that a new or escalated finding wakes (decision 10 of #1757); nil
+	// wakes none.
+	Bots   Bots
+	Logger *slog.Logger
 }
 
 // Alerting reads the switched-on sources on their intervals and tells the destinations what fired, escalated and
@@ -51,6 +55,7 @@ type Alerting struct {
 	store        Store
 	registry     *Registry
 	destinations []Destination
+	bots         Bots
 	logger       *slog.Logger
 
 	mu sync.Mutex
@@ -70,7 +75,7 @@ func New(cfg Config) *Alerting {
 	}
 
 	return &Alerting{
-		store: cfg.Store, registry: cfg.Registry, destinations: cfg.Destinations, logger: cfg.Logger,
+		store: cfg.Store, registry: cfg.Registry, destinations: cfg.Destinations, bots: cfg.Bots, logger: cfg.Logger,
 		running: map[string]bool{},
 	}
 }
@@ -201,7 +206,7 @@ func (a *Alerting) collect(ctx context.Context, r registered, settings alertings
 		return
 	}
 
-	a.evaluate(ctx, r, got)
+	a.evaluate(ctx, r, settings.Bot, got)
 
 	if err := a.store.RecordCollected(ctx, name, settings.Connection, at); err != nil {
 		a.logger.WarnContext(ctx, "an alerting source's read was not recorded",
@@ -218,8 +223,9 @@ func (a *Alerting) collect(ctx context.Context, r registered, settings alertings
 //     resolves; a recovering one resolves once it has recovered for KeepFiringFor (resultNormal, state.go:348-406).
 //
 // Only the open findings within the read's Scope are judged, and each finding the read returns is given the Scope's
-// labels. What is told is decided by tell and resolve.
-func (a *Alerting) evaluate(ctx context.Context, r registered, got Collected) {
+// labels. What is told is decided by tell and resolve; bot is the Bot a firing finding's first notice or escalation
+// wakes, empty for none.
+func (a *Alerting) evaluate(ctx context.Context, r registered, bot string, got Collected) {
 	name := r.source.Name()
 	seen := map[Fingerprint]bool{}
 
@@ -233,7 +239,7 @@ func (a *Alerting) evaluate(ctx context.Context, r registered, got Collected) {
 		// A finding the store refuses still counts as seen: what a source found is never taken for nothing.
 		seen[f.Fingerprint] = true
 
-		a.seen(ctx, r.timing, f)
+		a.seen(ctx, r.timing, bot, f)
 	}
 
 	open, err := a.store.ListOpen(ctx, name)
@@ -263,7 +269,7 @@ func withScope(labels, scope map[string]string) map[string]string {
 	return out
 }
 
-func (a *Alerting) seen(ctx context.Context, timing Timing, f Finding) {
+func (a *Alerting) seen(ctx context.Context, timing Timing, bot string, f Finding) {
 	initial := alertingstore.StateFiring
 	if timing.For > 0 {
 		initial = alertingstore.StatePending
@@ -291,7 +297,7 @@ func (a *Alerting) seen(ctx context.Context, timing Timing, f Finding) {
 	}
 
 	if row.State == alertingstore.StateFiring {
-		a.tell(ctx, timing, row)
+		a.tell(ctx, timing, bot, row)
 	}
 }
 
@@ -306,8 +312,9 @@ func (a *Alerting) unseen(ctx context.Context, timing Timing, f alertingstore.Fi
 			return
 		}
 
+		// A recovering finding wakes no Bot: only a firing one's first notice or escalation does.
 		if a.move(ctx, f, alertingstore.StateRecovering) {
-			a.tell(ctx, timing, f)
+			a.tell(ctx, timing, "", f)
 		}
 	case alertingstore.StateRecovering:
 		if time.Since(f.StateChangedAt) >= timing.KeepFiringFor {
@@ -316,7 +323,7 @@ func (a *Alerting) unseen(ctx context.Context, timing Timing, f alertingstore.Fi
 			return
 		}
 
-		a.tell(ctx, timing, f)
+		a.tell(ctx, timing, "", f)
 	case alertingstore.StateResolved:
 	}
 }
@@ -360,7 +367,10 @@ type Notice struct {
 // and only then is the time of the last notice compared with the source's Repeat, ResendDelay by default, unless it
 // is NoRepeat. The notice is recorded before it is sent, as Grafana sets LastSentAt and persists it before sending
 // (state/manager.go:443-454), so a restart never tells it twice; a stop between the two loses that one notice.
-func (a *Alerting) tell(ctx context.Context, timing Timing, f alertingstore.Finding) {
+//
+// A first notice or an escalation then wakes bot, when one is named, under the source's rate limit (wake); a repeat
+// never does, nor does a resolve, and a recovering finding's notice is told with no Bot. The wake-up follows the recorded notice, so a restart never wakes twice either.
+func (a *Alerting) tell(ctx context.Context, timing Timing, bot string, f alertingstore.Finding) {
 	repeat := timing.Repeat
 	if repeat == 0 {
 		repeat = ResendDelay
@@ -385,7 +395,12 @@ func (a *Alerting) tell(ctx context.Context, timing Timing, f alertingstore.Find
 		return
 	}
 
-	a.send(ctx, Notice{Kind: kind, Finding: findingOf(f)})
+	n := Notice{Kind: kind, Finding: findingOf(f)}
+	a.send(ctx, n)
+
+	if kind == NoticeFiring || kind == NoticeEscalated {
+		a.wake(ctx, bot, n)
+	}
 }
 
 // resolve ends an open finding and tells the owner once when he was told it fired. The resolve is the record: of two

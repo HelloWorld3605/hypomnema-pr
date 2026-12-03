@@ -17,6 +17,8 @@ import (
 func (w passWorld) ownerTurn(chat string) bool {
 	w.t.Helper()
 
+	givenToPi(w.t.Context(), w.t, w.s, chat)
+
 	mine, err := w.s.OwnerTurn(w.t.Context(), chat)
 	require.NoError(w.t, err)
 
@@ -26,6 +28,11 @@ func (w passWorld) ownerTurn(chat string) bool {
 // passFrom is a Bot's pass of the item to another Bot, from its turn in chat: empty is a Routine's run.
 func (w passWorld) passFrom(by, chat string, td inboxstore.Todo, to string) inboxstore.Todo {
 	w.t.Helper()
+
+	// The Bot passes it from a turn pi was given.
+	if chat != "" {
+		givenToPi(w.t.Context(), w.t, w.s, chat)
+	}
 
 	got, err := w.s.Inbox().Edit(w.t.Context(),
 		inboxstore.Change{Actor: asBot(by), ID: td.ID, Revision: td.Revision, Chat: chat},
@@ -82,6 +89,7 @@ func TestAHandOffFromTheOwnersLineIsHisTurnInTheItemsChat(t *testing.T) {
 	restarted := New(w.db, &fakeClock{now: t0.Add(30 * 24 * time.Hour)}, func(prefix string) string {
 		return prefix + "_new"
 	})
+	givenToPi(t.Context(), t, restarted, got.Chat)
 	mine, err := restarted.OwnerTurn(ctx, got.Chat)
 	require.NoError(t, err)
 	assert.True(t, mine, "after a restart")
@@ -138,6 +146,7 @@ func TestAMessageOfSomeoneElseClearsTheMarkForGood(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.s.AddChatMessage(ctx, mainChat.ID, ChatOwner, "ask BeyondPilot to read the group")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.s, mainChat.ID)
 
 	got, err := w.s.Inbox().Create(ctx, asBot(DefaultBotID), inboxstore.NewTodo{
 		Title: "Read the pilot's group", State: inboxstore.Open, Chat: mainChat.ID,

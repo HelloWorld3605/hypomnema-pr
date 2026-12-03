@@ -932,10 +932,7 @@ func (w *world) chatOf(larkChat string) string {
 func (w *world) ownerTurn(chatID string) bool {
 	w.t.Helper()
 
-	mine, err := w.orch.OwnerTurn(w.t.Context(), chatID)
-	require.NoError(w.t, err)
-
-	return mine
+	return ownerTurnGiven(w.t, w.orch, chatID)
 }
 
 func (w *world) texts(chatID string) []string {
@@ -2405,4 +2402,23 @@ func (w *world) attachments(chatID string) [][]orchestration.ChatAttachment {
 	}
 
 	return out
+}
+
+// ownerTurnGiven is whether the chat's turn is the owner's once pi was given what waits in it, as the coordinator
+// records once pi read the prompt (MarkDeliveredSeqs): his message makes the turn his only once pi was given it
+// (LastTurnInput).
+func ownerTurnGiven(t *testing.T, svc *orchestration.Service, chatID string) bool {
+	t.Helper()
+
+	waiting, err := svc.Undelivered(t.Context(), chatID)
+	require.NoError(t, err)
+
+	if len(waiting) > 0 {
+		require.NoError(t, svc.MarkDelivered(t.Context(), chatID, waiting[len(waiting)-1].Seq))
+	}
+
+	mine, err := svc.OwnerTurn(t.Context(), chatID)
+	require.NoError(t, err)
+
+	return mine
 }

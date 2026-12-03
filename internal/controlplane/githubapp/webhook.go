@@ -105,10 +105,12 @@ type Comment struct {
 	SubmittedAt time.Time `json:"submitted_at"`
 }
 
-// Suite is a check suite or a workflow run: the commit it ran on, its status and conclusion, and the pull requests
-// whose head that commit is (empty for a fork's).
+// Suite is a check suite or a workflow run: the commit it ran on and its branch, its status and conclusion, and the
+// pull requests whose head that commit is (empty for a fork's, and for a push to a branch no pull request comes from,
+// such as main: issue #1780).
 type Suite struct {
 	HeadSHA      string `json:"head_sha"`
+	HeadBranch   string `json:"head_branch"`
 	Status       string `json:"status"`
 	Conclusion   string `json:"conclusion"`
 	PullRequests []struct {
@@ -119,7 +121,8 @@ type Suite struct {
 	} `json:"pull_requests"`
 }
 
-// PullRequest is a pull_request event's: its number, title, state, whether it merged, and its head.
+// PullRequest is a pull_request event's: its number, title, state, whether it merged, its head, the branch it merges
+// into, and the commit its merge made there once it merged (issue #1780).
 type PullRequest struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
@@ -129,6 +132,10 @@ type PullRequest struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+	MergeCommitSHA string `json:"merge_commit_sha"`
 }
 
 // Repo is the event's repository as RepositoryName has it, "" when it names none.

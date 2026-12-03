@@ -53,6 +53,8 @@ func newInboxWorldAt(t *testing.T, clock platform.Clock) *inboxWorld {
 	added, err := w.svc.AddChatMessages(ctx, chat.ID,
 		orchestration.NewChatMessage{Role: orchestration.ChatOwner, Text: "Xong rồi"})
 	require.NoError(t, err)
+	// The chat's pi was given his message: its turn is his (LastTurnInput).
+	require.NoError(t, w.svc.MarkDelivered(ctx, chat.ID, added[0].Seq))
 
 	vmap, err := w.svc.PutBot(ctx, orchestration.Bot{Name: "vmap"})
 	require.NoError(t, err)

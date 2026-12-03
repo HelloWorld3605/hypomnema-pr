@@ -42,8 +42,10 @@ func TestABotThatReadsTheOwnersAccountsNeverWritesThroughThem(t *testing.T) {
 		require.NoError(t, err)
 		chat, err := w.svc.CreateChat(ctx, bot.ID, "")
 		require.NoError(t, err)
-		_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "trả lời Lan giúp anh")
+		asked, err := w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "trả lời Lan giúp anh")
 		require.NoError(t, err)
+		// The chat's pi was given his message: its turn is his (LastTurnInput).
+		require.NoError(t, w.svc.MarkDelivered(ctx, chat.ID, asked.Seq))
 		secret, err := w.svc.AddBotToken(ctx, "pi", chat.ID, bot.ID)
 		require.NoError(t, err)
 
