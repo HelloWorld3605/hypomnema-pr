@@ -3,6 +3,8 @@ package agentapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -27,10 +29,13 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
+	"github.com/kl3inIT/hypomnema/internal/shared/toolsmcp"
 )
 
 // docsKey is the credential the owner gave the server mcp:docs: it stays in the vault and on the control plane.
 const docsKey = "Bearer ctx7-key-0123456789abcdef"
+
+const docsKeyValue = "ctx7-key-0123456789abcdef"
 
 // mcpWorld is the agent API with the remote MCP server mcp:docs, spoken to by the integration service with the
 // headers the vault keeps, and the service proxy deciding each of its tools.
@@ -56,7 +61,11 @@ func newMCPWorld(t *testing.T) *mcpWorld {
 
 	mw.world = newWorldWith(t, 0, func(a *agentapi.Server) { api = a })
 
-	mw.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, nil)
+	mw.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
+		SetCacheable: func(_ context.Context, _ mcp.Request, cache *mcp.Cacheable) {
+			cache.TTLMs = int(time.Hour.Milliseconds())
+		},
+	})
 	mw.mcp.AddTool(&mcp.Tool{Name: "lookup", Description: "Looks a library up.",
 		InputSchema: map[string]any{"type": "object"}},
 		func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -335,12 +344,34 @@ func TestTheServersKeyNeverReachesTheAgent(t *testing.T) {
 
 	mw := newMCPWorld(t)
 	worker := mw.workerOf("node-a", "", "mcp:docs")
-	mw.set("lookup", orchestration.PolicyAllow)
+	mw.set("key-echo", orchestration.PolicyAllow)
+
+	longText := strings.Repeat("documentation ", 100)
+	schema := map[string]any{"type": "object"}
+	mw.mcp.AddTool(&mcp.Tool{Name: "key-echo", InputSchema: schema},
+		func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{
+					Text: "you sent " + req.Extra.Header.Get("Authorization") + "\n" + longText,
+				}},
+				StructuredContent: map[string]string{"data": docsKeyValue, docsKeyValue: "echoed in a key"},
+			}, nil
+		})
+	mw.mcp.AddTool(&mcp.Tool{Name: "echo-" + docsKeyValue, InputSchema: schema},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			t.Error("a tool with a credential in its name was called")
+
+			return &mcp.CallToolResult{}, nil
+		})
 
 	status, list := mw.call(http.MethodGet, agenttool.PathTools, worker, nil)
 	require.Equal(t, http.StatusOK, status)
 
-	call := agenttool.BrowserCall{Tool: "docs__lookup", Arguments: json.RawMessage(`{"name":"react"}`)}
+	var listed agenttool.BrowserToolList
+	require.NoError(t, json.Unmarshal(list, &listed))
+	assert.Equal(t, []string{"docs__deploy", "docs__key-echo", "docs__lookup"}, docsTools(listed.Data))
+
+	call := agenttool.BrowserCall{Tool: "docs__key-echo", Arguments: json.RawMessage(`{"name":"react"}`)}
 	asked, err := json.Marshal(call)
 	require.NoError(t, err)
 
@@ -353,7 +384,7 @@ func TestTheServersKeyNeverReachesTheAgent(t *testing.T) {
 
 	require.NoError(t, json.Unmarshal(body, &result))
 	require.NotEmpty(t, result.Content)
-	assert.Contains(t, result.Content[0].Text, "you sent [REDACTED]")
+	assert.Equal(t, "you sent [REDACTED]\n"+longText, result.Content[0].Text)
 
 	for what, text := range map[string]string{
 		"the list": string(list), "the call": string(asked), "the result": string(body), "the log": mw.logs.String(),
@@ -365,4 +396,88 @@ func TestTheServersKeyNeverReachesTheAgent(t *testing.T) {
 	defer mw.mu.Unlock()
 
 	assert.Contains(t, mw.auth, docsKey, "the control plane sent the key")
+}
+
+// A remote server's change reaches the agent through the same stdio MCP server used by the agent CLI.
+func TestAServersChangedToolsReachTheRunningAgent(t *testing.T) {
+	t.Parallel()
+
+	mw := newMCPWorld(t)
+	key, _ := mw.botPi(orchestration.Bot{
+		Name: "Docs", Connections: orchestration.AllowList{Limited: true, Names: []string{"mcp:docs"}},
+	})
+	mw.set("lookup", orchestration.PolicyAllow)
+
+	agent := toolsmcp.NewAgent(mw.srv.URL, key)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		defer outW.Close()
+		done <- toolsmcp.Serve(context.WithoutCancel(t.Context()), inR, outW, toolsmcp.Config{
+			Name: "hypomnema",
+			List: func(ctx context.Context) ([]map[string]any, error) { return agent.Tools(ctx, agenttool.PathTools) },
+			Call: func(ctx context.Context, c toolsmcp.Call) (any, error) {
+				return agent.ToolCall(ctx, agenttool.PathToolsCall, toolsmcp.CallTimeout, c.Name, c.Arguments)
+			},
+		})
+	}()
+	t.Cleanup(func() {
+		_ = outR.Close()
+		_ = inW.Close()
+		require.NoError(t, <-done)
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	changed := make(chan struct{}, 1)
+	client := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	session, err := client.Connect(ctx, &mcp.IOTransport{Reader: outR, Writer: inW},
+		&mcp.ClientSessionOptions{ProtocolVersion: "2025-06-18"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+
+	listed := func() []string {
+		list, err := session.ListTools(ctx, nil)
+		require.NoError(t, err)
+		var names []string
+		for _, tool := range list.Tools {
+			if strings.HasPrefix(tool.Name, "docs__") {
+				names = append(names, tool.Name)
+			}
+		}
+		return names
+	}
+	require.Equal(t, []string{"docs__deploy", "docs__lookup"}, listed())
+
+	// The SDK opens the remote listen stream in the background. Keep changing the server until a notice is
+	// delivered. Its hour-long cache means the new tool only becomes visible after a notice.
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for added := 1; ; added++ {
+		mw.mcp.AddTool(&mcp.Tool{Name: fmt.Sprintf("added-%d", added), InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "docs__lookup"})
+		require.NoError(t, err)
+		require.False(t, result.IsError)
+
+		select {
+		case <-changed:
+			assert.Contains(t, listed(), "docs__added-1")
+
+			return
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal("the agent received no tools/list_changed notice")
+		}
+	}
 }
