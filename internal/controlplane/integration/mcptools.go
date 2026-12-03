@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -261,7 +262,8 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 
 	for _, t := range listing.Tools {
 		// The original name becomes a policy action and appears in approvals and logs.
-		if !toolIncluded(conn, t.Name) || srv.Hide(t.Name) != t.Name {
+		// SEP-986 leaves # out of tool names. The service proxy uses it to identify input approvals.
+		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || srv.Hide(t.Name) != t.Name {
 			continue
 		}
 
