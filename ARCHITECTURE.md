@@ -98,7 +98,7 @@ flowchart TB
         PI["pi --mode rpc"]
         RO["read-only: prompt.md (instructions, memory),<br/>models.json, settings.json, mcp.json,<br/>the chat's skills folder, AGENTS.md"]
         RW["read-write: the Bot's folder,<br/>the chat's sessions"]
-        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats"]
+        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats,<br/>label__tool of its remote MCP servers"]
     end
     GW["model gateway /v1<br/>the chat's key (hypomnema model-key)"]
 
@@ -2214,7 +2214,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: tools of remote MCP servers in a Bot's list (the servers are kept, issue #1772), pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
+  - Not built: pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -2552,18 +2552,23 @@ flowchart LR
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
-  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first three
-  PRs and the fourth, the Bot wake-up, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source,
-  AWS cost, registered by `serve`;
-  the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
-  `alerting_sources` switches it on.
+  through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1,
+  [research](docs/research/2026-12-02-alerting-detection-core.md)): the detection layer in code. A source looks at
+  one of the owner's systems and returns what is wrong as findings; the core decides, without a model, when a finding
+  fires, recovers and resolves and when the owner is told; a card tells him, and a Bot he named may be woken to
+  explain. One source exists, AWS cost, registered by `serve` and off until the owner switches it on
+  (`hypomnema alerting sources set`). A source is read only while on: a source off, or on without its Connection,
+  reads and pays nothing.
   - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
     whole number of the 10 s tick; `For`; `KeepFiringFor`; `Repeat`, the repeat interval, 4 h by default, `NoRepeat`
     for once per episode). `serve` runs the scheduler: ticks aligned on 10 s; a source registered and switched on in
     `alerting_sources` is read on the ticks of its turn, offset by a hash of its name, and skips a turn while its
     last read runs; the stop waits for the reads. A read is given the source's settings as the tick read them (its
-    `Since` and `Connection`), and the end of a read is recorded only while the source still reads that Connection.
-    A read that fails changes nothing. `Collect` returns every condition that holds in what it covered, and the
+    `Since` and `Connection`), and the end of a read that succeeded is recorded only while the source still reads
+    that Connection. A read that fails changes nothing. A read that got no fresh data but judged its findings over
+    the last good data returns them with `Collected.Failed`: they move as any read's, and the read is not recorded
+    as one that succeeded. Each read's tick, Connection and error are kept in memory as the source's last attempt
+    (Prometheus's last scrape, Grafana's last evaluation), so a restart forgets them. `Collect` returns every condition that holds in what it covered, and the
     `Scope` of that (labels, such as the AWS account): each finding returned is given them, and only the open
     findings carrying them are judged, so a fingerprint within the scope that it leaves out no longer holds, and a
     finding of another scope is left as it is. A finding opens `pending` (with `For`) or `firing`, fires after
@@ -2594,8 +2599,8 @@ flowchart LR
     so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
     the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap and
     counts on the UTC day of its own write, refusing a day earlier than the one counted), the last Bot wake-up
-    (`TakeWake`) and the last read (forgotten when the source is set to another Connection, and recorded only for
-    the Connection the read was of).
+    (`TakeWake`) and the last read that succeeded, `last_collected_at` (forgotten when the source is set to another
+    Connection, and recorded only for the Connection the read was of).
   - **AWS cost** (`alerting/awscost`, source `aws-cost`, read once a day, each finding told once): its Connection
     (`aws:<label>`) gives the account (the role's) and the session (`integration.RoleProvider`). The last complete
     day is two days back in UTC. The first read asks Cost Explorer's `GetCostAndUsage` (us-east-1, no SDK retries)
@@ -2611,7 +2616,26 @@ flowchart LR
     finds nothing (an account still learning). A read that fails or hits the cap stores nothing, marks those 30 days
     stale, finds what the last good read found, however long ago, and is a finding of its own (`read-failed`,
     subject the account) until a read of the account succeeds. A read's scope is its account, so a read of another
-    Connection's account never resolves this account's findings. Without a Connection nothing is asked.
+    Connection's account never resolves this account's findings. Without a Connection nothing is asked. A read
+    that fails or hits the cap is `Failed`, so it is not the source's last read that succeeded.
+  - **Costs and the cap**: Cost Explorer charges $0.01 a request. A read asks only for the days not stored, about one
+    request a day (the first read one for 30 days), each page counted against the cap of 20 a day before it is made
+    (`TakePaidRequest`); a read the cap stops is a failed read. Switching the source on pays nothing at once: its
+    first read comes on its turn of the day.
+  - **Owner commands** (owner's tokens only; a coordinator's, a Bot's or a gateway key is refused): `hypomnema
+    alerting sources` (`GET /alerting/sources`) lists each registered source: on or off, its Connection and Bot, its
+    interval, its last read that succeeded (from the store) apart from its last attempt and that attempt's error
+    (since the server started), the paid requests of today (UTC) against its cap, and its health: `off`; `unknown`,
+    on and not read yet; `failed`, its last attempt failed; `stale`, no read succeeded for two of its intervals
+    (Grafana's `missing_series_evals_to_resolve` of 2), counted from when the owner last set it when it never read;
+    `ok`. `hypomnema alerting sources set <source> --on|--off [--connection <integration>:<label>]
+    [--bot <bot>|--no-bot]` (`PUT /alerting/sources/{source}`) keeps what a flag leaves out; it refuses a source no code registered, a
+    Connection that is not there or not of the source's Integration (`Connected`; the AWS cost source's is `aws`),
+    a source switched on without one, and a Bot that is not there; a Connection left unchanged is checked only when
+    switching on, so a source whose Connection was removed can still be switched off. `hypomnema alerting findings
+    [--open|--all] [--source <source>] [--json]` (`GET /alerting/findings`) lists the open findings, the oldest first,
+    or with `--all` the resolved ones too, the newest first, up to 500: fingerprint, severity, state, title, start
+    and end, and the last notice; `--json` adds labels and blocks. No web page shows findings yet.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
@@ -3562,9 +3586,40 @@ flowchart LR
       each run of credential characters in it of 8 bytes or more on its own, and whatever follows `Bearer ` or
       `Basic `; all are found in the text as the server wrote it and each run becomes one placeholder; the text is
       cut at 512 bytes. The idea is Coder's (`summaryError`, `newServerRedactor`); the code is written independently.
-    - Not built yet (#1772, steps 2 to 9): the servers' tools in the agent API's list, OAuth, the web page (the
-      Services group leaves the Integration out until then), resources and prompts, skills, events, apps, and
-      Context7 on zm.
+      A text is hidden once (#1796): trimmed of the spaces HTTP drops around a value too, and with its
+      percent-escapes matched in either case.
+    - A server's tools are an agent's tools (step 2; `agentapi/mcp.go`, `integration/mcptools.go`): `GET
+      /agent/v1/tools` lists them as `<label>__<tool>` (characters other than letters, digits, `_` and `-` made `_`,
+      at most 64), as Omnigent's gateway and Coder's chat loop name a server's tools, to an agent offered the
+      Connection the way every Connection reaches it: a Bot's pi by its Bot's list with the Connection on for chats, a
+      worker by its Run, the owner all; a Routine's read run none. The tool switches name Hypomnema's own tools only,
+      so they do not take a server's away. `POST /agent/v1/tools/call` reads the server again and calls the tool from
+      the control plane with the headers the vault keeps (`integration.Service.CallMCP`). Credential echoes are
+      masked in the payload, and a tool with an echo in its original name is skipped before it can become an action.
+      The log names the agent, the Connection and the tool. Arguments and results stay out of the log.
+    - Which tools: `--include a,b` gives only the tools named, `--exclude c` takes the ones named away, the exclude
+      list winning (Coder's aibridge `FilterAllowedTools`); `tools_include` and `tools_exclude` of the API, the JSON
+      columns of `connections`, both shown by `integrations mcp list`. Each tool given is an action of its
+      Connection, its id the tool's own name (`serviceproxy.MCPAction`): `integrations actions mcp:<name>` lists them
+      as the server lists them now and `integrations actions set` takes allow, ask or never for one of them. A new
+      tool asks, as Omnara asks for MCP tools by default. A call is decided by the service proxy's `Judge`, as a
+      send is: ask holds it on the owner's approval card, never refuses it without calling the server. A server's
+      request for input (MRTR) uses a separate action `<tool>#input` that goes through the approval card even
+      when the tool itself is set to allow. On approval, the client accepts the elicitation with the form's
+      defaults and continues the call, up to 10 rounds (go-sdk's
+      `maxMultiRoundTripRetries`); one the card cannot answer (Sampling, Roots, a required field with no default)
+      is refused.
+    - The control plane keeps one session a server (`mcpclient.Client.Watch`) that hears when its tools change: the
+      SDK opens `subscriptions/listen` for a 2026-07-28 server that declares `tools.listChanged`, and the standalone
+      stream of a 2025-11-25 one carries its `notifications/tools/list_changed`. The tools are kept for the server's
+      `ttlMs` (the least of its pages'; 0 is stale at once), or, in 2025-11-25, which has none, until the server says
+      they changed; then they are read again. A server that cannot be read again keeps the tools it last listed. A
+      changed address, header or timeout opens another session. When a session ends, the next read opens a new
+      one and refreshes the list. `integrations check` also invalidates the list, and removal closes the session.
+      Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
+      the list it last answered differs after a call.
+    - Not built yet (#1772, steps 3 to 9): OAuth, the web page (the Services group leaves the Integration out until
+      then), resources and prompts, skills, events, apps, and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -5437,6 +5492,15 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
 - On `/v1/chat/completions`, a Bot tries its fallback models when the last target of its model fails on the network
   or times out waiting for response headers (issue #1550). Selection ends before the response is written. If the
   chain fails, the reply and usage keep the last actual failure across candidates skipped for lack of an account.
+  A Bot's streamed attempt that another target or fallback follows waits at most 120 s (`botFirstEventTimeout`,
+  not a setting) for its first event: the stream's first data frame, or the headers of any other answer. A stream
+  the gateway translates (Claude, Codex, Qoder and the other built-in providers) has it when the adapter reads the
+  provider's first data frame, such as Claude's `message_start` or Codex's `response.created`. When none
+  comes, its request is canceled upstream and the next attempt is tried; the miss is a transport failure, `no first
+  event for 2m`, which rests no account and names no `cooling_code`, as a header timeout, and is kept in the row's
+  `moved_on_reason` when the request moves on (below). The last attempt, a whole
+  (non-stream) answer and a worker's key get no such deadline, and nothing changes model once the first event was
+  passed on (Bifrost's first-token deadline, OpenClaw's 120 s; `first_event.go`).
 - Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
   were tried, the outcome (`ok`, `upstream_error`, `transport_error`, `truncated`, `client_gone`, `no_account`),
   the HTTP status, the duration, and the tokens the provider reported (prompt, completion, cached, reasoning; the largest
@@ -5447,7 +5511,10 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   provider's message (`error`, at most 500 characters: `error.message` of its body, else the body; a set sentence
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
   Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
-  given as `cooling_code` by `GET /gateway/usage/requests`.
+  given as `cooling_code` by `GET /gateway/usage/requests`. Beside it, each network failure it moved on from, a
+  missed first event included, is kept in attempt order, joined by `; ` and clipped at 500 characters, as
+  `moved_on_reason` (issue #1550, given by the same name), so a row whose last fallback answered `ok` still says
+  `provider of model "primary": no first event for 2m; provider of model "backup": connection closed`.
   A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
   `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.

@@ -81,6 +81,8 @@ func (s *Server) translated(
 				continue
 			}
 
+			noteFirstEvent(ctx)
+
 			chunks := t.event(bytes.TrimSpace(data))
 			if t.failed() {
 				failure = streamEventError(data)
@@ -262,6 +264,9 @@ type pipedBody struct {
 
 	upstream io.Closer
 }
+
+// firstEventRead marks a translated stream as one returned after the provider's first event (first_event.go).
+func (*pipedBody) firstEventRead() {}
 
 func (b *pipedBody) Close() error {
 	return errors.Join(b.PipeReader.Close(), b.upstream.Close())

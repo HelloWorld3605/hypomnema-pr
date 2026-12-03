@@ -382,6 +382,11 @@ var commands = []command{
 				"has, or 60s)")
 			fs.String("chats", "", "on or off: whether your Bots may use the server in chats, as `integrations "+
 				"chats` sets it (default: a new server starts off; one added again keeps its own)")
+			fs.String("include", "", "the server's tools agents are given, comma-separated, and no other; empty "+
+				"gives every tool (default: the ones the name has, or every tool)")
+			fs.String("exclude", "", "the server's tools agents are not given, comma-separated; empty takes none "+
+				"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>, which "+
+				"asks you until `integrations actions set` sets it")
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,
@@ -508,6 +513,36 @@ var commands = []command{
 		name: "channels lark disallow", args: "<channel> <email or open_id>", min: 2, max: 2,
 		summary: "take someone off a Lark channel's list (owner)",
 		flags:   jsonFlag, run: larkChannelPersonRemove,
+	},
+	{
+		name: "alerting sources", summary: "the alerting sources: on or off, health, Connection, Bot, last read " +
+			"that succeeded apart from the last attempt, and paid requests today against the cap (owner)",
+		flags: jsonFlag, run: alertingSources,
+	},
+	{
+		name: "alerting sources set", args: "<source>", min: 1, max: 1,
+		summary: "switch an alerting source on or off and name the Connection it reads and the bot a new or " +
+			"escalated finding wakes; switching on reads nothing at once (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.Bool("on", false, "switch the source on: its first read comes on its schedule")
+			fs.Bool("off", false, "switch the source off")
+			fs.String("connection", "", "the Connection it reads as <integration>:<label>, such as aws:main-read")
+			fs.String("bot", "", "the bot a new or escalated finding wakes, by id or name")
+			fs.Bool("no-bot", false, "wake no bot: the card goes alone")
+			jsonFlag(fs)
+		},
+		run: alertingSourceSet,
+	},
+	{
+		name: "alerting findings", summary: "the alerting findings: fingerprint, severity, state, title, starts and " +
+			"ends, and the last notice (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.Bool("open", false, "only the open ones, the oldest first (default)")
+			fs.Bool("all", false, "the resolved ones too, the newest first, up to 500")
+			fs.String("source", "", "only this source's, such as aws-cost")
+			jsonFlag(fs)
+		},
+		run: alertingFindings,
 	},
 	{
 		name: "bots list", summary: "the bots: each a model, instructions and a memory", flags: jsonFlag, run: botsList,

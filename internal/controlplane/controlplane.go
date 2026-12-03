@@ -412,6 +412,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		logger.WarnContext(ctx, "a linked account's session could not be opened", slog.String("error", err.Error()))
 	}
 	defer integrations.CloseDevices()
+	// The sessions of the remote MCP servers agents used (issue #1772).
+	defer integrations.CloseMCP()
 	// What each account can really do is read at its service and said action by action from the proxy's
 	// catalog (issue #567): on connect, on sign-in again, on the owner's check, and after a 403.
 	checkAccess := func(ctx context.Context, id, label string) error {
@@ -623,7 +625,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// Superset's tools of a worker and a Bot's pi (issue #536) are relayed through the same decision as the
 	// client API's Superset routes; the proxy is made after the agent API it asks who an agent is.
 	agents.WithRelay(proxy)
-	agents.WithMessaging(integrations).WithJudge(proxy)
+	agents.WithMessaging(integrations).WithJudge(proxy).WithRemoteMCP(integrations)
 	// The owner's own Lark sign-in, by its label.
 	larkToken := func(ctx context.Context, label string) (string, error) {
 		if !integrations.Has(larkIntegration) {
@@ -769,7 +771,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. The AWS cost
 	// source reads Cost Explorer once a day through the AWS Connection the owner names for it; off, or without a
 	// Connection, it reads and pays nothing. A new or escalated finding of a source the owner named a Bot for also
-	// wakes that Bot in its main chat to explain it, at most once an hour a source (alerting.WakeEvery).
+	// wakes that Bot in its main chat to explain it, at most once an hour a source (alerting.WakeEvery). The owner
+	// switches a source on, names its Connection and Bot, and lists its findings through the client API
+	// (`hypomnema alerting`); the Connection and the Bot are checked against the database (alertingDirectory).
 	alertSources := alerting.NewRegistry()
 	if err := awscost.Register(alertSources, awscost.New(awscost.Config{
 		Store: svc.Alerting(), Accounts: awsCostAccounts{svc: svc, roles: awsRoles(integrations)},
@@ -778,7 +782,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	}
 
 	alerts := alerting.New(alerting.Config{
-		Store: svc.Alerting(), Registry: alertSources, Bots: svc, Logger: logger,
+		Store: svc.Alerting(), Registry: alertSources, Bots: svc, Directory: alertingDirectory{svc: svc},
+		Logger:       logger,
 		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
 	})
 
@@ -826,7 +831,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithMeetings(meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: metered, Chats: sup}).
 		WithWebSearch(webSearchSettings{web: webSearch, gateway: gateway}).
-		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
+		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).WithAlerting(alerts).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
 		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).

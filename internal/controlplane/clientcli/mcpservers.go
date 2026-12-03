@@ -45,6 +45,8 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		*to = seconds
 	}
 
+	body.ToolsInclude, body.ToolsExclude = toolList(fs, "include"), toolList(fs, "exclude")
+
 	if file := str(fs, "headers-file"); file != "" {
 		raw, err := e.read(file)
 		if err != nil {
@@ -74,6 +76,27 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		e.printf("mcp:%s at %s %s\n", c.Label, val(c.Address), mcpState(c.Mcp))
 		printChats(ctx, e, mcpServers, c.Label, c.Chats)
 	})
+}
+
+// toolList reads a list of tools' names, comma-separated; nil when the flag was not given, and empty when it was
+// given empty, which clears the list.
+func toolList(fs *flag.FlagSet, name string) *[]string {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+
+	if !given {
+		return nil
+	}
+
+	names := []string{}
+
+	for n := range strings.SplitSeq(str(fs, name), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+
+	return &names
 }
 
 // timeoutSeconds reads a timeout flag in whole seconds; nil when it was not given.
@@ -149,6 +172,14 @@ func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 				if len(m.Headers) > 0 {
 					line += "\theaders " + strings.Join(m.Headers, ",")
+				}
+
+				if m.ToolsInclude != nil {
+					line += "\tonly " + strings.Join(*m.ToolsInclude, ",")
+				}
+
+				if m.ToolsExclude != nil {
+					line += "\tnot " + strings.Join(*m.ToolsExclude, ",")
 				}
 			}
 

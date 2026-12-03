@@ -53,6 +53,8 @@ type Integrations interface {
 	SetDialAddress(ctx context.Context, id, label, dial string) (integration.Connection, error)
 	// Check reads again what a Connection's account can do at the service (issue #567).
 	Check(ctx context.Context, id, label string) (integration.Connection, error)
+	// MCPTools are the tools of a remote MCP server agents are given (issue #1772), each an action of its Connection.
+	MCPTools(ctx context.Context, label string) ([]integration.MCPTool, error)
 }
 
 // WithIntegrations sets the service that signs accounts in.
@@ -98,6 +100,12 @@ func toIntegrationConnection(c integration.Connection) openapi.IntegrationConnec
 			State: openapi.McpServerStatusState(m.State), Reason: opt(m.Reason), Protocol: opt(m.Protocol),
 			Tools: append([]string{}, m.Tools...), Headers: append([]string{}, m.Headers...),
 			ConnectTimeoutSeconds: int(m.ConnectTimeout.Seconds()), CallTimeoutSeconds: int(m.CallTimeout.Seconds()),
+		}
+		if len(m.ToolsInclude) > 0 {
+			out.Mcp.ToolsInclude = new(append([]string{}, m.ToolsInclude...))
+		}
+		if len(m.ToolsExclude) > 0 {
+			out.Mcp.ToolsExclude = new(append([]string{}, m.ToolsExclude...))
 		}
 		if !m.CheckedAt.IsZero() {
 			out.Mcp.CheckedAt = &m.CheckedAt
@@ -308,6 +316,8 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 		if b.Headers != nil {
 			server.Headers = *b.Headers
 		}
+
+		server.ToolsInclude, server.ToolsExclude = b.ToolsInclude, b.ToolsExclude
 
 		conn, err = s.integrations.ConnectMCP(ctx, req.Integration, req.Label, server)
 	case val(b.RoleArn) != "" || val(b.Key) != "":

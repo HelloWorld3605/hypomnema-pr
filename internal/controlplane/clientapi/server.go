@@ -102,6 +102,8 @@ type Server struct {
 	listening ListeningSettings
 	// agentCLIs is the fleet's agent CLIs (issue #919); nil when none is wired.
 	agentCLIs AgentCLIs
+	// alerting is the alerting layer's sources and findings (issue #1757); nil when none is wired.
+	alerting Alerting
 	// images makes images and imageSettings are the Images page's (issue #431); nil when the control plane wired none.
 	images        Images
 	imageSettings ImageSettings
