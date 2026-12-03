@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"sync/atomic"
 	"time"
@@ -42,11 +41,7 @@ func (idle *streamIdle) endReason(scanErr error, missingEnd string) string {
 	}
 
 	if idle.expired.Load() {
-		if idle.timeout%time.Minute == 0 {
-			return fmt.Sprintf("no event for %dm", idle.timeout/time.Minute)
-		}
-
-		return "no event for " + idle.timeout.String()
+		return "no event for " + durationWords(idle.timeout)
 	}
 
 	return "upstream closed before " + missingEnd

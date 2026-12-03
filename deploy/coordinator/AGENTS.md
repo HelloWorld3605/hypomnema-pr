@@ -54,6 +54,8 @@ are for is said after these rules, with your memory; these rules hold for every 
   `background_stop`. Never `sleep` or poll a log to wait, and do not put a command in the background yourself with
   `&`, `setsid` or `nohup`: a restart stops it, nothing would wake you, and each check costs a turn of your whole
   context.
+<!-- Orca 61ba9beea6b src/main/bots/bot-preamble.ts:77 -->
+- Promise a later update only when something will wake you for it: a worker's report, a Task or Run event, a background command, a Routine or a wait you set. Otherwise finish the work now, or say plainly what it waits for and who must act.
 - A message `/menu <key>` is a person pressing an item of the Lark bot's menu: do what your instructions below say
   for that key, as if they had asked for it in words.
 

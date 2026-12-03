@@ -35,6 +35,9 @@ type Store interface {
 	ListSources(ctx context.Context) ([]alertingstore.Source, error)
 	RecordCollected(ctx context.Context, name, connection string, at time.Time) error
 	TakeWake(ctx context.Context, name string, every time.Duration) (bool, error)
+	GetSource(ctx context.Context, name string) (alertingstore.Source, error)
+	SetSource(ctx context.Context, set alertingstore.SourceSettings) error
+	ListRecent(ctx context.Context, source string, limit int) ([]alertingstore.Finding, error)
 }
 
 // Config is what the alerting layer is built from.
@@ -45,8 +48,10 @@ type Config struct {
 	Destinations []Destination
 	// Bots starts the turn of a source's Bot that a new or escalated finding wakes (decision 10 of #1757); nil
 	// wakes none.
-	Bots   Bots
-	Logger *slog.Logger
+	Bots Bots
+	// Directory checks the Connection and the Bot the owner names for a source; nil refuses every one.
+	Directory Directory
+	Logger    *slog.Logger
 }
 
 // Alerting reads the switched-on sources on their intervals and tells the destinations what fired, escalated and
@@ -56,12 +61,25 @@ type Alerting struct {
 	registry     *Registry
 	destinations []Destination
 	bots         Bots
+	directory    Directory
 	logger       *slog.Logger
 
 	mu sync.Mutex
 	// running are the sources whose read has not ended.
 	running map[string]bool
-	wg      sync.WaitGroup
+	// attempts is each source's last read since the server started, kept in memory as Prometheus keeps a target's
+	// last scrape and its error (scrape/target.go) and Grafana a rule's last evaluation and error
+	// (state/manager.go StatesToRuleStatus); the store keeps only the last read that succeeded.
+	attempts map[string]attempt
+	wg       sync.WaitGroup
+}
+
+// attempt is a source's last read: when its tick was, the Connection it read, and why it failed, nil when it got
+// fresh data.
+type attempt struct {
+	at         time.Time
+	connection string
+	err        error
 }
 
 // New returns the alerting layer.
@@ -75,8 +93,8 @@ func New(cfg Config) *Alerting {
 	}
 
 	return &Alerting{
-		store: cfg.Store, registry: cfg.Registry, destinations: cfg.Destinations, bots: cfg.Bots, logger: cfg.Logger,
-		running: map[string]bool{},
+		store: cfg.Store, registry: cfg.Registry, destinations: cfg.Destinations, bots: cfg.Bots,
+		directory: cfg.Directory, logger: cfg.Logger, running: map[string]bool{}, attempts: map[string]attempt{},
 	}
 }
 
@@ -187,9 +205,11 @@ func (a *Alerting) release(name string) {
 	delete(a.running, name)
 }
 
-// collect reads one source and moves its findings. A read that failed changes nothing, not even its since. What the
-// read covered is recorded only for the Connection it read: after the owner switched the source to another one
-// meanwhile, the store records nothing (the store's RecordCollected).
+// collect reads one source and moves its findings. A read that failed changes nothing, not even its since. A read
+// that got no fresh data but returned findings over the last good data (Collected.Failed) moves them, and is not
+// recorded as a read that succeeded. What the read covered is recorded only for the Connection it read: after the
+// owner switched the source to another one meanwhile, the store records nothing (the store's RecordCollected).
+// Every read, whatever its end, is the source's last attempt (attempts).
 func (a *Alerting) collect(ctx context.Context, r registered, settings alertingstore.Source, at time.Time) {
 	name := r.source.Name()
 
@@ -200,6 +220,7 @@ func (a *Alerting) collect(ctx context.Context, r registered, settings alertings
 
 	got, err := r.source.Collect(ctx, read)
 	if err != nil {
+		a.attempted(name, attempt{at: at, connection: settings.Connection, err: err})
 		a.logger.WarnContext(ctx, "an alerting source was not read", slog.String("event", "alerting.collect_failed"),
 			slog.String("source", name), slog.Any("error", err))
 
@@ -207,11 +228,27 @@ func (a *Alerting) collect(ctx context.Context, r registered, settings alertings
 	}
 
 	a.evaluate(ctx, r, settings.Bot, got)
+	a.attempted(name, attempt{at: at, connection: settings.Connection, err: got.Failed})
+
+	if got.Failed != nil {
+		a.logger.WarnContext(ctx, "an alerting source got no fresh data; its findings were judged over the last good "+
+			"data", slog.String("event", "alerting.collect_stale"), slog.String("source", name),
+			slog.Any("error", got.Failed))
+
+		return
+	}
 
 	if err := a.store.RecordCollected(ctx, name, settings.Connection, at); err != nil {
 		a.logger.WarnContext(ctx, "an alerting source's read was not recorded",
 			slog.String("event", "alerting.collected_failed"), slog.String("source", name), slog.Any("error", err))
 	}
+}
+
+func (a *Alerting) attempted(name string, at attempt) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.attempts[name] = at
 }
 
 // evaluate moves a source's findings by what it found: Grafana's state machine (state/state.go:348-470) over the
