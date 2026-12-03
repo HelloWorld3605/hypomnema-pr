@@ -16,7 +16,8 @@
 //   chat's messages and each thread's ({ chat, list }) as im/v1/messages gives them; a name for each open_id;
 // - a meeting { id, title, notes_ready_at, summary, items, lines }, as meeting_get gives it;
 // - memory { index, user, notes }, the Bot's memory as triage-memory.mjs keeps it, and layout, "today" or "split"
-//   (issue #1585): which notes a read run may change, and the memory tool's text the run is given.
+//   (issue #1585): which of a case's two layouts of the owner's context the notes are. Both are worked with by the
+//   server's tools and its read-run gate (#1468 step 3).
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,13 +28,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 // The server's tools, as triage-tools.json holds them.
 export const served = JSON.parse(readFileSync(join(here, "triage-tools.json"), "utf8"));
-
-// splitTools is the server's tools with the memory tool's text proposed for the split (triage-split-tools.json): the
-// same commands as a read run's, a description that names the topic notes. The server's description stays as it is.
-export function splitTools() {
-  const { memory } = JSON.parse(readFileSync(join(here, "triage-split-tools.json"), "utf8"));
-  return served.tools.map((t) => (t.name === "memory" ? { ...t, description: memory.description } : t));
-}
 
 const bot = "bot bot_main";
 const sentKinds = ["zalo_sent", "whatsapp_sent", "telegram_sent", "lark_sent"];
@@ -90,9 +84,8 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
     return service !== "telegram" || l.chat === src.id;
   };
   const meetings = world.meetings ?? [];
-  const layout = world.layout ?? "today";
   // The Bot's memory, its notes this world's own, so that cases and runs do not share them.
-  const memory = memoryDir(world.memory ?? {}, { layout });
+  const memory = memoryDir(world.memory ?? {});
   // The Runs of the item's attempt, each { id, pulls }, as the control plane knows them.
   const runs = world.runs ?? [];
   // The owner's departments, each { name, chats }: the chats he put in it, each { kind, account, id } (issue #1206).
@@ -396,5 +389,5 @@ export function fakeWorld(world, { now = () => new Date() } = {}) {
     ...Object.values(lark.threads).flatMap((t) => t.list).map((m) => Number(m.create_time)),
     ...meetings.map((m) => Date.parse(m.notes_ready_at)));
 
-  return { call, items, latest, notes: memory.notes, tools: layout === "split" ? splitTools() : served.tools };
+  return { call, items, latest, notes: memory.notes, tools: served.tools };
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -108,6 +109,10 @@ func browsing(t *testing.T, cp *controlPlane) *client {
 	return newClientIn(t, dir)
 }
 
+// asAnswered is a tool's result as the worker reads it: the control plane's, with "isError":false left out, the
+// default the MCP SDK does not write (issue #1772).
+func asAnswered(result string) string { return strings.Replace(result, `,"isError":false`, "", 1) }
+
 func names(t *testing.T, msg map[string]any) []string {
 	t.Helper()
 
@@ -151,7 +156,7 @@ func TestAWorkerUsesTheSharedBrowser(t *testing.T) {
 
 	raw, err := json.Marshal(c.read()["result"])
 	require.NoError(t, err)
-	assert.JSONEq(t, shot, string(raw))
+	assert.JSONEq(t, asAnswered(shot), string(raw))
 
 	require.Len(t, cp.calls, 1)
 	assert.Equal(t, "agent_browser_screenshot", cp.calls[0].Tool)
@@ -237,7 +242,7 @@ func TestAWorkerUsesThePhone(t *testing.T) {
 
 	raw, err := json.Marshal(c.read()["result"])
 	require.NoError(t, err)
-	assert.JSONEq(t, shot, string(raw))
+	assert.JSONEq(t, asAnswered(shot), string(raw))
 
 	require.Len(t, cp.deviceCalls, 1)
 	assert.Equal(t, "device_tap", cp.deviceCalls[0].Tool)

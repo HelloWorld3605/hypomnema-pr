@@ -25,10 +25,12 @@ import (
 // (issue #656; Hermes, cron/scheduler_prompt.py L38-40, L344-350), and the
 // Bot's note of the owner's context before both (issue #1119): as it was when
 // the chat opened, a frozen snapshot as Hermes gives USER.md
-// (tools/memory_tool.py:1-5). A run that catches up a run a restart cut,
-// resumes, is told so after the prompt, as OpenClaw tells the run after a
-// gateway restart (src/cron/run-prompt.ts L30-33, L84-87; issue #1170).
-func promptNotice(r routinestore.Routine, by, ownerContext, scriptOutput, resumes string) string {
+// (tools/memory_tool.py:1-5), and after it the list of the Bot's topic notes
+// (issue #1468, memorystore.TopicList, OpenMausBot's topic index). A run that
+// catches up a run a restart cut, resumes, is told so after the prompt, as
+// OpenClaw tells the run after a gateway restart (src/cron/run-prompt.ts
+// L30-33, L84-87; issue #1170).
+func promptNotice(r routinestore.Routine, by, ownerContext, topics, scriptOutput, resumes string) string {
 	how := "by its schedule"
 	if by == routinestore.StartedByHand {
 		how = "by hand, now"
@@ -45,6 +47,10 @@ func promptNotice(r routinestore.Routine, by, ownerContext, scriptOutput, resume
 		prompt = fmt.Sprintf("## Script Output\nThe following data was collected by the routine's script %s, which "+
 			"woke you. Use it as context for the work.\n\n```\n%s\n```\n\n%s", r.Script,
 			strings.TrimRight(scriptOutput, "\n"), prompt)
+	}
+
+	if topics != "" {
+		prompt = topics + "\n\n" + prompt
 	}
 
 	if ownerContext = strings.TrimSpace(ownerContext); ownerContext != "" {
@@ -108,8 +114,13 @@ func (s *Service) openRunChat(ctx context.Context, q *store.Queries, now int64, 
 		return "", err
 	}
 
+	topics, err := memorystore.BotTopicsTx(ctx, q, r.Bot)
+	if err != nil {
+		return "", err
+	}
+
 	if err := q.InsertRoutinePrompt(ctx, store.InsertRoutinePromptParams{
-		ChatID: chatID, Text: promptNotice(r, by, ownerContext, scriptOutput, resumes), Now: now, ReadRun: readRun,
+		ChatID: chatID, Text: promptNotice(r, by, ownerContext, topics, scriptOutput, resumes), Now: now, ReadRun: readRun,
 	}); err != nil {
 		return "", fmt.Errorf("giving the prompt of routine %s: %w", r.ID, err)
 	}

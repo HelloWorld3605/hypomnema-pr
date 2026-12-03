@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -915,7 +916,9 @@ func TestARoutinesRunsComeAPageAtATime(t *testing.T) {
 // Scenario: issue #1119: the main Bot keeps what it learned of the owner's people, recurring processes and links in
 // its note /memories/context/owner.md. Each prompt run of its Routines begins with that note as it was when the run's
 // chat opened, a frozen snapshot as Hermes gives USER.md (tools/memory_tool.py:1-5): after the run's notice, before
-// what its check printed and before its prompt. A Bot without the note gets nothing more.
+// what its check printed and before its prompt. A Bot without the note gets nothing more. Issue #1468: the topic notes
+// beside it, directly under /memories/context/, are listed right after it by their frontmatter (OpenMausBot's topic
+// index); a Bot with none gets exactly the prompt it got before, and a note elsewhere is not listed.
 func TestAPromptRunBeginsWithTheOwnersContext(t *testing.T) {
 	t.Parallel()
 
@@ -944,13 +947,36 @@ func TestAPromptRunBeginsWithTheOwnersContext(t *testing.T) {
 	_, err = w.s.Memories().WriteNote(ctx, memorystore.BotDir(DefaultBotID), memorystore.ContextFile, learned)
 	require.NoError(t, err)
 
+	_, err = w.s.Memories().WriteNote(ctx, memorystore.BotDir(DefaultBotID), "/memories/projects/lumen.md",
+		"---\ntitle: Not a topic of the owner's context\n---\n")
+	require.NoError(t, err)
+
 	started, err = w.s.RunRoutineNow(ctx, brief.ID)
 	require.NoError(t, err)
 	prompt := firstPrompt(started.Run.ChatID)
-	assert.Contains(t, prompt, "## The owner's context\n")
-	assert.Contains(t, prompt, learned)
-	assert.Less(t, strings.Index(prompt, learned), strings.Index(prompt, "Summarize what changed overnight."),
-		"the context comes before the prompt")
+	assert.Equal(t, fmt.Sprintf("Routine %q (%s) runs by hand, now. Nobody is in this chat: do the work below "+
+		"without asking, and end with what you did. You cannot make or change routines from here.\n\n"+
+		"## The owner's context\nWhat you learned of the owner's people, recurring processes, links, projects and "+
+		"teams, from your note /memories/context/owner.md as it was when this run began.\n\n%s\n\n"+
+		"Summarize what changed overnight.", "brief", brief.ID, strings.TrimSpace(learned)), prompt,
+		"no topic note: the prompt as it was before issue #1468")
+	w.end(started.Run.ID, succeeded)
+
+	_, err = w.s.Memories().WriteNote(ctx, memorystore.BotDir(DefaultBotID), "/memories/context/lumen.md",
+		"---\ntitle: Lumen Foods\ndescription: the catering account\naliases: [Lumen, LF]\n---\n- a detail\n")
+	require.NoError(t, err)
+
+	topics := "## The owner's topic notes\nThe notes beside your note of the owner's context, as they were when " +
+		"this run began: read one with `memory` view when its subject comes up.\n\n" +
+		"- /memories/context/lumen.md: Lumen Foods — the catering account (also: Lumen, LF)"
+
+	started, err = w.s.RunRoutineNow(ctx, brief.ID)
+	require.NoError(t, err)
+	prompt = firstPrompt(started.Run.ChatID)
+	assert.Contains(t, prompt, strings.TrimSpace(learned)+"\n\n"+topics+"\n\nSummarize what changed overnight.",
+		"the list of topic notes right after the core, before the prompt")
+	assert.NotContains(t, prompt, "- a detail", "a topic note is read when needed, not given")
+	assert.NotContains(t, prompt, "Not a topic", "a note outside context/ is not listed")
 	w.end(started.Run.ID, succeeded)
 
 	triage := w.routine(routineSpec{
@@ -967,4 +993,6 @@ func TestAPromptRunBeginsWithTheOwnersContext(t *testing.T) {
 	assert.True(t, strings.HasPrefix(prompt, `Routine "triage" runs`), "the read-only notice stays first")
 	assert.Less(t, strings.Index(prompt, learned), strings.Index(prompt, "## Script Output"),
 		"the context comes before what the check printed")
+	assert.Less(t, strings.Index(prompt, topics), strings.Index(prompt, "## Script Output"),
+		"and so does the list of topic notes")
 }

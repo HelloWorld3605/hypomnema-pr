@@ -73,8 +73,12 @@ type Connection struct {
 	GitName            string
 	GitEmail           string
 	GitSecretVersionID string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// ConnectTimeout and CallTimeout bound a connect and a tool call of a remote MCP server (issue #1772, decision
+	// 8), set with SetConnectionTimeouts; zero is the client's default. Zero for every other Connection.
+	ConnectTimeout time.Duration
+	CallTimeout    time.Duration
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // The access of an action (issue #567): what the account can do at the service, beside the owner's answer for it.
@@ -232,6 +236,42 @@ func chooseChats(ctx context.Context, q *store.Queries, integration, label strin
 	})
 
 	return err
+}
+
+// SetConnectionTimeouts sets the timeouts of a remote MCP server's Connection (issue #1772): nil keeps the one it
+// has, and zero is the client's default.
+func (s *Service) SetConnectionTimeouts(ctx context.Context, integration, label string, connect, call *time.Duration,
+) (Connection, error) {
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetConnection(ctx, store.GetConnectionParams{Integration: integration, Label: label})
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: connection %s:%s", ErrNotFound, integration, label)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		connectMs, callMs := row.ConnectTimeoutMs, row.CallTimeoutMs
+		if connect != nil {
+			connectMs = nullDuration(*connect)
+		}
+
+		if call != nil {
+			callMs = nullDuration(*call)
+		}
+
+		_, err = q.SetConnectionTimeouts(ctx, store.SetConnectionTimeoutsParams{
+			ConnectTimeoutMs: connectMs, CallTimeoutMs: callMs, Now: now, Integration: integration, Label: label,
+		})
+
+		return err
+	})
+	if err != nil {
+		return Connection{}, fmt.Errorf("setting the timeouts of %s:%s: %w", integration, label, err)
+	}
+
+	return s.ConnectionOf(ctx, integration, label)
 }
 
 // SetConnectionSignInFailed records whether the service refused a
@@ -578,6 +618,13 @@ func connectionFromRow(r store.Connection) Connection {
 		GitName:            r.GitName.String,
 		GitEmail:           r.GitEmail.String,
 		GitSecretVersionID: r.GitSecretVersionID.String,
+		ConnectTimeout:     time.Duration(r.ConnectTimeoutMs.Int64) * time.Millisecond,
+		CallTimeout:        time.Duration(r.CallTimeoutMs.Int64) * time.Millisecond,
 		CreatedAt:          millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
+}
+
+// nullDuration is a duration as a column of milliseconds: NULL when it is zero, the default.
+func nullDuration(d time.Duration) sql.NullInt64 {
+	return sql.NullInt64{Int64: d.Milliseconds(), Valid: d > 0}
 }

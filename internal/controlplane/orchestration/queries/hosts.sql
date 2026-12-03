@@ -72,6 +72,11 @@ UPDATE connections SET proxy = @proxy, updated_at = @now WHERE integration = @in
 UPDATE connections SET dial_address = @dial_address, updated_at = @now
 WHERE integration = @integration AND label = @label;
 
+-- name: SetConnectionTimeouts :execrows
+-- The timeouts of a remote MCP server (issue #1772); NULL is the client's default.
+UPDATE connections SET connect_timeout_ms = @connect_timeout_ms, call_timeout_ms = @call_timeout_ms, updated_at = @now
+WHERE integration = @integration AND label = @label;
+
 -- name: SetConnectionChats :execrows
 UPDATE connections SET chats = @chats, updated_at = @now WHERE integration = @integration AND label = @label;
 

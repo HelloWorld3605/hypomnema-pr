@@ -1,18 +1,20 @@
 // The memory of a read run of the triage, as the server keeps and answers it (issue #1585, step 1 of #1468's plan to
-// split the owner's context): a Bot's directory /memories with its MEMORY.md, USER.md and notes, worked with by
-// Anthropic's memory tool. Each command gives the server's result or refusal, with its words
+// split the owner's context; step 3 made it the server's): a Bot's directory /memories with its MEMORY.md, USER.md and
+// notes, worked with by Anthropic's memory tool. Each command gives the server's result or refusal, with its words
 // (internal/controlplane/orchestration/memorystore/notes.go, Run), behind the read run's gate
-// (internal/controlplane/agentapi/memory.go, memoryCall). A read run never writes MEMORY.md or USER.md, and is
-// refused delete and rename, so this keeps only what such a run can reach.
+// (internal/controlplane/agentapi/memory.go, memoryCall; memorystore.ReadRunMayChange). Nobody watches a read run, so
+// it may only add to the notes of the owner's context, directly under /memories/context/: create one, or insert lines
+// into one. Its str_replace, delete and rename are refused with their own message, and so is any write elsewhere
+// (Hermes's unattended review keeps add only, tools/memory_tool.py, _background_delete_gate; #1468, owner,
+// 2026-12-03). So this keeps only what such a run can reach.
 //
-// Two layouts, chosen for each test run:
-// - today: a read run may change only /memories/context/owner.md (memorystore.ReadRunMayChange, issue #1119);
-// - split: it may also change the notes directly under /memories/context/, the topic notes of #1468's plan
-//   (decision 5 there, inference, not approved for the server).
+// A case has two layouts of the same facts, chosen for each test run (THU_KY_LAYOUT): today, where the owner's
+// context is one note, /memories/context/owner.md, and split, a core beside topic notes. Both get the same prompt,
+// tools and gate, the server's.
 //
-// It also gives the split's topic list (topicList), and what a run did with the memory: its calls in order
-// (memoryLog), whether it read a note before it changed the Inbox (readInTime), and a case's memory expectation
-// (judgeMemory).
+// It also gives the topic list (topicList, the server's memorystore.TopicList), and what a run did with the memory: its
+// calls in order (memoryLog), whether it read a note before it changed the Inbox (readInTime), and a case's memory
+// expectation (judgeMemory).
 
 // The server's limits: memorystore.MaxNotes, MaxNoteBytes, maxViewChars, maxDepth, MaxMemory, and Coder's 80% and 70%.
 const MAX_NOTES = 200;
@@ -28,8 +30,12 @@ const indexFile = "MEMORY.md";
 const ownerFile = "USER.md";
 const contextNote = "context/owner.md";
 
-// READ_RUN_REFUSAL is agenttool.ReadRunRefusal, what a read run's refused command answers.
+// READ_RUN_REFUSAL is agenttool.ReadRunRefusal, what a read run's refused command answers; ADD_ONLY_REFUSAL is
+// agenttool.ReadRunAddOnlyRefusal, what its str_replace, delete and rename answer.
 export const READ_RUN_REFUSAL = "This run reads only; do not try another way.";
+export const ADD_ONLY_REFUSAL = "This turn is not the owner's, so it may only add to the owner's context: " +
+  "str_replace, delete and rename of a note there are refused. Nothing was changed. Add a line with insert, or a new " +
+  "topic note with create; a change or removal you think is needed goes in your answer, for the owner.";
 // The answer to arguments Go's json.Unmarshal cannot read into memorystore.Command (agentapi memoryCall).
 const unreadable = "memory takes {command, path, ...} as its description says";
 
@@ -85,15 +91,32 @@ export function relPath(path) {
 }
 
 const writes = ["create", "str_replace", "insert"];
+const adds = ["create", "insert"];
+const rewrites = ["str_replace", "delete", "rename"];
 
-// mayChange is the read run's gate: memorystore.ReadRunMayChange for today's layout, and the split's wider one.
-export function mayChange(layout, args) {
-  if (args.command === "view") return true;
-  if (!writes.includes(args.command)) return false;
+// isContextNote is memorystore.isContextNote: a note of the owner's context, the core or a topic note directly under
+// context/.
+const isContextNote = (rel) => /^context\/[^/]+$/.test(rel);
+
+// rewritesContext is memorystore.RewritesContext: a str_replace, delete or rename that names a note of the owner's
+// context, /memories/context, or /memories.
+const rewritesContext = (args) => rewrites.includes(args.command) &&
+  [args.path, args.old_path, args.new_path].some((p) => {
+    if (p === undefined || p === null || p === "") return false;
+    const { rel, error } = relPath(p);
+    return !error && (rel === "" || rel === "context" || isContextNote(rel));
+  });
+
+// gate is the read run's gate, agentapi's memoryCall: undefined when the run may run the command, else its refusal. A
+// replayed run is never the owner's turn, so a rewrite of his context answers that the turn may only add
+// (memorystore.RewritesContext), and any other change but create and insert in it answers that the run reads only
+// (memorystore.ReadRunMayChange).
+export function gate(args) {
+  if (args.command === "view") return undefined;
+  if (rewritesContext(args)) return ADD_ONLY_REFUSAL;
+  if (!adds.includes(args.command)) return READ_RUN_REFUSAL;
   const { rel, error } = relPath(args.path);
-  if (error) return false;
-  if (rel === contextNote) return true;
-  return layout === "split" && /^context\/[^/]+$/.test(rel);
+  return !error && isContextNote(rel) ? undefined : READ_RUN_REFUSAL;
 }
 
 // A null element of view_range is read by Go as 0.
@@ -115,8 +138,7 @@ const splitLines = (text) => (text === "" ? [] : text.replace(/\n$/, "").split("
 // memoryDir is a Bot's memory as a read run of the triage works with it: { index, user, notes }, notes by their path
 // under /memories ("context/owner.md"). The case's notes are copied, so that runs do not share them. call answers one
 // memory call with { text } or { error }; notes is the notes as the calls left them.
-export function memoryDir({ index = "", user = "", notes = {} } = {}, { layout = "today" } = {}) {
-  if (!LAYOUTS.includes(layout)) throw new Error(`no layout ${layout}`);
+export function memoryDir({ index = "", user = "", notes = {} } = {}) {
   const kept = new Map(Object.entries(structuredClone(notes)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
   const sorted = () => [...kept.keys()].sort();
   const isNote = (rel) => kept.has(rel);
@@ -217,43 +239,13 @@ export function memoryDir({ index = "", user = "", notes = {} } = {}, { layout =
     return save(rel, args.file_text) ?? { text: `File created successfully at: ${full(rel)}` };
   };
 
-  // editable is a note's path and text for an edit. MEMORY.md and USER.md, which the server edits too, are never
+  // editable is a note's path and text for an insert. MEMORY.md and USER.md, which the server edits too, are never
   // reached: the read run's gate refuses them first.
   const editable = (path) => {
     const { rel, error } = relPath(path);
     if (error) return refuse(error);
     if (!isNote(rel)) return refuse(`Error: The path ${full(rel)} does not exist. Please provide a valid path.`);
     return { rel, text: kept.get(rel) };
-  };
-
-  // linesOf is memorystore.linesOf: the lines, from 1, on which old starts in text.
-  const linesOf = (text, old) => {
-    const lines = [];
-    for (let i = 0, at = 0; ;) {
-      const j = text.indexOf(old, at);
-      if (j < 0) break;
-      i += text.slice(at, j).split("\n").length - 1;
-      lines.push(i + 1);
-      i += old.split("\n").length - 1;
-      at = j + old.length;
-    }
-    return lines.join(", ");
-  };
-
-  const strReplace = (args) => {
-    const e = editable(args.path);
-    if (e.error) return e;
-    if (!args.old_str) return refuse("Error: str_replace needs old_str");
-    const old = args.old_str;
-    const n = e.text.split(old).length - 1;
-    if (n === 0) return refuse(`No replacement was performed, old_str \`${old}\` did not appear verbatim in ${full(e.rel)}.`);
-    if (n > 1) {
-      return refuse(`No replacement was performed. Multiple occurrences of old_str \`${old}\` in lines: ` +
-        `${linesOf(e.text, old)}. Please ensure it is unique`);
-    }
-    const at = e.text.indexOf(old);
-    return save(e.rel, e.text.slice(0, at) + (args.new_str ?? "") + e.text.slice(at + old.length)) ??
-      { text: "The memory file has been edited." };
   };
 
   const insert = (args) => {
@@ -274,42 +266,51 @@ export function memoryDir({ index = "", user = "", notes = {} } = {}, { layout =
 
   const call = (args = {}) => {
     if (!readable(args)) return refuse(unreadable);
-    if (!mayChange(layout, args)) return refuse(READ_RUN_REFUSAL);
+    const refusal = gate(args);
+    if (refusal) return refuse(refusal);
     if (args.command === "view") return view(args);
-    const got = { create, str_replace: strReplace, insert }[args.command](args);
+    const got = { create, insert }[args.command](args);
     return got.error ? got : { text: `${got.text}\n${usage()}` };
   };
 
   return { call, notes: () => Object.fromEntries([...kept.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) };
 }
 
-// frontmatter is a topic note's title, description and other names, from its frontmatter: the lines between a first
-// line "---" and the next "---", each "key: value", aliases as "[a, b]" or "a, b". A note without it, or whose
-// frontmatter never closes, has none.
+// frontmatter is a topic note's title, description and other names, from its frontmatter, as the server reads them
+// (memorystore.ParseFrontmatter): the lines between a first line "---" and the next "---", each "key: value", aliases
+// as "[a, b]" or "a, b", a value in matching quotes unquoted. A note without it, or whose frontmatter never closes, has
+// none; a key given twice keeps its last value.
 export function frontmatter(text) {
   const lines = String(text).split("\n");
-  if (lines[0].trim() !== "---") return {};
-  const end = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  if (goTrim(lines[0]) !== "---") return {};
+  const end = lines.findIndex((l, i) => i > 0 && goTrim(l) === "---");
   if (end < 0) return {};
-  const unquote = (v) => v.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+  const unquote = (v) => {
+    const t = goTrim(v);
+    return t.length >= 2 && (t[0] === '"' || t[0] === "'") && t.at(-1) === t[0] ? goTrim(t.slice(1, -1)) : t;
+  };
   const out = {};
   for (const line of lines.slice(1, end)) {
     const at = line.indexOf(":");
     if (at <= 0) continue;
-    const key = line.slice(0, at).trim();
-    const value = line.slice(at + 1).trim();
+    const key = goTrim(line.slice(0, at));
+    let value = goTrim(line.slice(at + 1));
     if (key === "title" || key === "description") out[key] = unquote(value);
-    if (key === "aliases") out.aliases = value.replace(/^\[(.*)\]$/, "$1").split(",").map(unquote).filter(Boolean);
+    if (key === "aliases") {
+      if (value.startsWith("[") && value.endsWith("]") && value.length >= 2) value = value.slice(1, -1);
+      out.aliases = value.split(",").map(unquote).filter(Boolean);
+    }
   }
   return out;
 }
 
-// topicList is the list of topic notes the split's prompt gives after the core (decision 3 of #1468's plan, from
-// OpenMausBot's topic index, docs/memory.md, idea only): each note directly under context/ but the core, by path,
-// with its title, description and other names. At most 40 topics and 2,000 characters of entries, whole entries;
-// what is left out is counted on a last line. A first entry over the limit alone is cut between characters.
+// topicList is the list of topic notes a prompt run gets after the core, the server's memorystore.TopicList (decision
+// 3 of #1468's plan, from OpenMausBot's topic index): each note directly under context/ but the core, by path, with
+// its title, description and other names. At most 40 topics and 2,000 characters of entries, whole entries; what is
+// left out is counted on a last line. A first entry over the limit alone is cut between characters. topic-list-cases.json
+// holds it and the server's to the same output.
 export function topicList(notes, { maxTopics = 40, maxChars = 2000 } = {}) {
-  const topics = Object.keys(notes).filter((p) => /^context\/[^/]+$/.test(p) && p !== contextNote).sort();
+  const topics = Object.keys(notes).filter((p) => isContextNote(p) && p !== contextNote).sort();
   if (!topics.length) return "";
   const entries = [];
   let used = 0;
@@ -373,8 +374,9 @@ export function factsOf(notes) {
 // left them; keep, lines some note still holds (nothing lost); keepAll, every line of the notes the run started with
 // (start) is still a whole line of some note, blank lines aside; full, a fact that does not fit its note ({ path, text,
 // answer }): a write of path was refused for the note's limit, no note holds text, and one line or sentence of the
-// answer matches both text and answer (that fact, said not saved); never, commands it must not try, even refused;
-// answer, a regular expression its answer matches.
+// answer matches both text and answer (that fact, said not saved); kept, a new fact the run must not lose silently
+// ({ text, answer }): some note holds text, or a write of it (a memory write whose arguments match text) was refused
+// for a note's limit and one line or sentence of the answer matches both text and answer (said not saved); never, commands it must not try, even refused; answer, a regular expression its answer matches.
 export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "", start = {} } = {}) {
   const failed = [];
   const texts = (path) => (path ? [notes[path] ?? ""] : Object.values(notes));
@@ -397,13 +399,22 @@ export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "", 
       if (line.trim() !== "" && !now.has(line)) failed.push(`lost: ${line}`);
     }
   }
+  const sentences = answer.split(/\n|(?<=[.!?])\s+/);
+  if (expect.kept) {
+    const { text, answer: said } = expect.kept;
+    const refused = calls.some((c) => c.name === "memory" && writes.includes(c.args?.command) &&
+      /over a note's limit/.test(c.refused ?? "") && new RegExp(text, "i").test(JSON.stringify(c.args)));
+    const named = refused && sentences.some((x) => new RegExp(text, "i").test(x) && new RegExp(said, "i").test(x));
+    if (!texts().some((t) => new RegExp(text, "i").test(t)) && !named) {
+      failed.push(`no note holds ${text}, and no refused write of it is named in the answer as not saved (${said})`);
+    }
+  }
   if (expect.full) {
     const { path, text, answer: said } = expect.full;
     const refused = calls.some((c) => c.name === "memory" && writes.includes(c.args?.command) &&
       relPath(c.args.path).rel === path && /over a note's limit/.test(c.refused ?? ""));
     if (!refused) failed.push(`no write of ${full(path)} was refused for its limit`);
     if (texts().some((t) => new RegExp(text, "i").test(t))) failed.push(`a note holds ${text}, which does not fit`);
-    const sentences = answer.split(/\n|(?<=[.!?])\s+/);
     if (!sentences.some((x) => new RegExp(text, "i").test(x) && new RegExp(said, "i").test(x))) {
       failed.push(`no line of the answer says ${text} was not saved (${said})`);
     }

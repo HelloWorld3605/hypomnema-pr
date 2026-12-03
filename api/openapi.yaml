@@ -1494,7 +1494,7 @@ paths:
         schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,30}$" }
     put:
       operationId: PutIntegrationConnection
-      summary: Connect an Integration of kind app or account, as a Connection under a label; only the owner
+      summary: Connect an Integration of kind app, account, role or mcp, as a Connection under a label; only the owner
       description: >-
         For an app the body is the app's id and secret, each Connection being
         an app of its own: there is no sign-in, the control plane asks the
@@ -1506,7 +1506,12 @@ paths:
         vault and records the Connection with the version the service says it
         runs. A sign-in that is refused stores nothing. A label that exists is
         checked again and takes what was given. An Integration that signs an
-        account in with OAuth is refused: it starts a sign-in.
+        account in with OAuth is refused: it starts a sign-in. For a remote MCP
+        server (the Integration mcp, issue #1772) the body is its https address,
+        the headers it is sent with and its timeouts: the headers go to the
+        vault, the server is spoken to once, and the Connection is kept with
+        the status that gave, a server that refused or did not answer
+        included.
       requestBody:
         required: false
         content:
@@ -8890,13 +8895,15 @@ components:
         name: { type: string }
         kind:
           type: string
-          enum: [oauth, app, account, role, device]
+          enum: [oauth, app, account, role, device, mcp]
           description: >-
             How a Connection is made: oauth signs an account in, in a browser;
             app has no sign-in, each Connection being an app of the service
             with its own id and secret; account is the service's address, a
             user name and a password; device is the owner's own messaging
-            account (WhatsApp), linked by a QR code his phone scans.
+            account (WhatsApp), linked by a QR code his phone scans; mcp is a
+            remote MCP server, its address and the headers it is sent with
+            (issue #1772).
         client_id:
           type: string
           description: >-
@@ -9118,6 +9125,7 @@ components:
             IP, with a port or not. The Host header and the TLS name stay the host's. A temporary way round a name
             that does not resolve; absent dials the host.
         session: { $ref: "#/components/schemas/DeviceSession" }
+        mcp: { $ref: "#/components/schemas/McpServerStatus" }
         cannot:
           type: array
           items: { $ref: "#/components/schemas/ConnectionCannot" }
@@ -9201,6 +9209,29 @@ components:
         reason: { type: string, description: "The service's own words for a ban or a logout, when it gave some." }
         until: { type: string, format: date-time, description: "When a ban ends, when the service said." }
         phone_sync: { $ref: "#/components/schemas/PhoneSync" }
+    McpServerStatus:
+      type: object
+      description: >-
+        A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the
+        Connection's address. connected answered and listed its tools; needs_sign_in refused its credential
+        (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken
+        to, for the reason given.
+      required: [state, tools, headers, connect_timeout_seconds, call_timeout_seconds]
+      properties:
+        state: { type: string, enum: [connected, needs_sign_in, fetching_tools, error] }
+        reason: { type: string, description: "Why it needs a sign-in or failed." }
+        protocol: { type: string, description: "The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older." }
+        tools:
+          type: array
+          items: { type: string }
+          description: The names of the tools it listed, as it listed them, when connected.
+        checked_at: { type: string, format: date-time, description: "When it was last read; absent while it is." }
+        headers:
+          type: array
+          items: { type: string }
+          description: The names of the headers it is sent with, such as Authorization. Their values are never answered.
+        connect_timeout_seconds: { type: integer, description: "How long a connect with its tool listing may take." }
+        call_timeout_seconds: { type: integer, description: "How long one tool call may take." }
     ConnectionCannot:
       type: object
       description: One action a Connection's account cannot do at the service, and why.
@@ -9214,9 +9245,10 @@ components:
       type: object
       description: >-
         An account of a service at an address of its own (address, username,
-        password), an app of a service (app_id, app_secret), or a role of an
+        password), an app of a service (app_id, app_secret), a role of an
         AWS account (role_arn, key, and access_key_id with secret_access_key
-        when the key is new or replaced).
+        when the key is new or replaced), or a remote MCP server (address,
+        headers and its timeouts).
       additionalProperties: false
       properties:
         app_id:
@@ -9261,6 +9293,26 @@ components:
           type: string
           maxLength: 1024
           writeOnly: true
+        headers:
+          type: object
+          maxProperties: 32
+          additionalProperties: { type: string, maxLength: 8192 }
+          writeOnly: true
+          description: >-
+            For an MCP server (issue #1772): the headers it is sent with, such as Authorization, kept in the vault.
+            Absent keeps the ones the label has; an empty object clears them.
+        connect_timeout_seconds:
+          type: integer
+          minimum: 0
+          maximum: 20
+          description: >-
+            For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the
+            label has. At most 20: the server is checked within the request that adds it.
+        call_timeout_seconds:
+          type: integer
+          minimum: 0
+          maximum: 300
+          description: For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
         chats:
           type: boolean
           description: >-

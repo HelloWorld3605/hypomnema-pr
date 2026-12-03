@@ -181,6 +181,22 @@ func startMCP(t *testing.T, url string) (*mcpSession, string) {
 	return m, work
 }
 
+// initialize is pi's first request: the server speaks MCP through the SDK, which answers nothing but initialize
+// and ping before it (issue #1772).
+func (m *mcpSession) initialize() map[string]any {
+	m.t.Helper()
+
+	init := m.ask(0, "initialize", map[string]any{"protocolVersion": "2025-06-18"})
+
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+	require.NoError(m.t, err)
+
+	_, err = m.in.Write(append(raw, '\n'))
+	require.NoError(m.t, err)
+
+	return init
+}
+
 // Scenario: pi sets a script Routine with the routines tool (issue #536,
 // step 5), naming a file it wrote in the Bot's folder. The tools server reads
 // that file there and sends its text with the call, as show_artifact's are
@@ -193,6 +209,7 @@ func TestABotsPiSetsARoutineWithAScriptOfItsFolder(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	m, work := startMCP(t, srv.URL)
+	m.initialize()
 
 	script := "#!/bin/sh\necho copied\n"
 	require.NoError(t, os.MkdirAll(filepath.Join(work, "routines"), 0o750))
@@ -247,7 +264,7 @@ func TestABotsPiUsesTheGatewaysToolsThroughMCP(t *testing.T) {
 
 	m, work := startMCP(t, srv.URL)
 
-	assert.Equal(t, "hypomnema", m.ask(1, "initialize", map[string]any{"protocolVersion": "2025-06-18"})["serverInfo"].(map[string]any)["name"]) //nolint:forcetypeassert,lll // test
+	assert.Equal(t, "hypomnema", m.initialize()["serverInfo"].(map[string]any)["name"]) //nolint:forcetypeassert // test
 
 	raw, err := json.Marshal(m.ask(2, "tools/list", map[string]any{})["tools"])
 	require.NoError(t, err)
