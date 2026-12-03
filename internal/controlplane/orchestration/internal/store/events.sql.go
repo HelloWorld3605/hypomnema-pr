@@ -41,6 +41,18 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error 
 	return err
 }
 
+const lastEventAtOfRun = `-- name: LastEventAtOfRun :one
+SELECT CAST(coalesce(max(created_at), 0) AS INTEGER) AS at FROM events WHERE run_id = ?1
+`
+
+// When the last event of a Run was written (issue #1802): its Tasks' ends, its pull requests' settling, its wakes.
+func (q *Queries) LastEventAtOfRun(ctx context.Context, runID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lastEventAtOfRun, runID)
+	var at int64
+	err := row.Scan(&at)
+	return at, err
+}
+
 const lastEventSeq = `-- name: LastEventSeq :one
 SELECT CAST(coalesce(max(seq), 0) AS INTEGER) AS seq FROM events
 `
@@ -160,6 +172,34 @@ func (q *Queries) ListLatestTaskEventsOfOpenRuns(ctx context.Context, runIds []s
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenRunIDs = `-- name: ListOpenRunIDs :many
+SELECT id FROM runs WHERE status = 'open' AND EXISTS (SELECT 1 FROM tasks WHERE run_id = runs.id) ORDER BY created_at, id
+`
+
+// The open Runs that have at least one Task (issue #1802), by runs_open.
+func (q *Queries) ListOpenRunIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenRunIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -353,4 +393,40 @@ func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (P
 	var i PullRequestLookup
 	err := row.Scan(&i.DispatchID, &i.Url, &i.Since)
 	return i, err
+}
+
+const pullRequestStatesOf = `-- name: PullRequestStatesOf :many
+SELECT CAST(coalesce(json_extract(payload, '$.state'), '') AS TEXT) AS state FROM events
+WHERE task_id = ?1 AND dispatch_id = ?2 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+ORDER BY seq
+`
+
+type PullRequestStatesOfParams struct {
+	TaskID     sql.NullString
+	DispatchID sql.NullString
+}
+
+// What was settled of the pull request a Dispatch reported (issue #1802): the state of each of its pull_request
+// escalations, oldest first.
+func (q *Queries) PullRequestStatesOf(ctx context.Context, arg PullRequestStatesOfParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestStatesOf, arg.TaskID, arg.DispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var state string
+		if err := rows.Scan(&state); err != nil {
+			return nil, err
+		}
+		items = append(items, state)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

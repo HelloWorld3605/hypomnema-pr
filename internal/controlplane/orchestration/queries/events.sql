@@ -83,3 +83,18 @@ ORDER BY e.seq;
 SELECT CAST(count(*) AS INTEGER) AS n FROM events
 WHERE task_id = @task_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'merged_ci'
   AND json_extract(payload, '$.merge_commit') = CAST(@merge_commit AS TEXT);
+
+-- name: PullRequestStatesOf :many
+-- What was settled of the pull request a Dispatch reported (issue #1802): the state of each of its pull_request
+-- escalations, oldest first.
+SELECT CAST(coalesce(json_extract(payload, '$.state'), '') AS TEXT) AS state FROM events
+WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+ORDER BY seq;
+
+-- name: LastEventAtOfRun :one
+-- When the last event of a Run was written (issue #1802): its Tasks' ends, its pull requests' settling, its wakes.
+SELECT CAST(coalesce(max(created_at), 0) AS INTEGER) AS at FROM events WHERE run_id = @run_id;
+
+-- name: ListOpenRunIDs :many
+-- The open Runs that have at least one Task (issue #1802), by runs_open.
+SELECT id FROM runs WHERE status = 'open' AND EXISTS (SELECT 1 FROM tasks WHERE run_id = runs.id) ORDER BY created_at, id;

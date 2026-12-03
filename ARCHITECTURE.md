@@ -382,12 +382,23 @@ sequenceDiagram
     N->>CP: final report
     Note over CP: the Dispatch settles and its gateway key is revoked,<br/>the Task succeeds, fails, or is blocked by a Gate
     CP-->>C: a wake-up in the chat whose pi made the Run
-    C->>CP: finish the Run
+    Note over CP: the Run finishes by itself once its Tasks and pull requests ended
 ```
 
 - Runs and Tasks: create a Run, create Tasks with dependencies, cancel or reopen a Task, follow one up, finish or
   cancel a Run. A Task becomes ready when all its dependencies succeeded; a failed or canceled Task blocks every
   Task downstream of it; reopening a failed Task resets its failure count and unblocks them.
+- A Run finishes by itself (issue #1802, `orchestration/autofinish.go`; Linear moves an issue to Done when its pull
+  request merges; Orca's re-drive of undecided reports when a coordinator binds, `6c6a59a5a43`). `FinishSettledRuns`
+  finishes an open Run with at least one Task when every Task has ended, the pull request found for each succeeded
+  non-review Task's last Dispatch (`pull_request_lookups`) has a `pull_request` escalation that says merged or closed
+  (a branch whose lookup window passed with none counts as having none), no question to the owner is open, no review
+  stall is active, the Run waits for no merged-CI wake-up (#1780), and its last event is 5 minutes old, so a
+  coordinator woken by a Task's end or a merge can still add a follow-up or a review Task, which is an event that
+  starts the wait again. The pass is made once at startup and after each of the minute's pull-request passes
+  (`pullrequests.go`), not on the event itself; it runs the same transition as `runs finish` (`transitionRun`, one
+  `run.finished` event), and a Run finished or canceled by hand is not touched. A pull request that is not followed
+  (no token) keeps its Run open for the coordinator or the owner.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from
