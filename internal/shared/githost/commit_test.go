@@ -1,7 +1,10 @@
 package githost
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,9 +21,11 @@ func TestReadCommit(t *testing.T) {
 	host := &answering{body: `{"data":{"repository":{"object":{
 		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false},"nodes":[
 		{"__typename":"CheckRun","name":"Unit","status":"COMPLETED","conclusion":"FAILURE",
-		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:20:00Z"},
+		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:20:00Z",
+		 "checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
 		{"__typename":"CheckRun","name":"Race","status":"COMPLETED","conclusion":"CANCELLED",
-		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:18:00Z"},
+		 "startedAt":"2026-12-03T06:16:03Z","completedAt":"2026-12-03T06:18:00Z",
+		 "checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
 		{"__typename":"StatusContext","context":"migrations-current","state":"SUCCESS",
 		 "createdAt":"2026-12-03T06:16:00Z"}]}},
 		"checkSuites":{"nodes":[
@@ -34,7 +39,8 @@ func TestReadCommit(t *testing.T) {
 	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, repo, "c124f205", "the-token")
 	require.NoError(t, err)
 	assert.Equal(t, CommitCI{
-		Checks: 3, Pending: []string{"Docs"}, Failing: []string{"Unit"}, Canceled: []string{"Race"},
+		Pending: []string{"Docs"}, Failing: []string{"Unit"}, Canceled: []string{"Race"},
+		Passed: []string{"migrations-current"},
 		Runs: []WorkflowRun{
 			{Name: "CI", ID: 47048733681, URL: "https://github.com/kl3inIT/hypomnema/actions/runs/47048733681",
 				Conclusion: "FAILURE"},
@@ -95,4 +101,64 @@ func TestReviewCanceledCheckDoesNotMaskFailureWithSameName(t *testing.T) {
 		"c124f205", "the-token")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Required"}, got.Failing)
+}
+
+// pages answers each GraphQL request with the next body, and keeps the variables each request sent.
+type pages struct {
+	bodies []string
+	asked  []map[string]any
+}
+
+func (p *pages) RoundTrip(r *http.Request) (*http.Response, error) {
+	var sent struct {
+		Variables map[string]any `json:"variables"`
+	}
+
+	_ = json.NewDecoder(r.Body).Decode(&sent)
+	p.asked = append(p.asked, sent.Variables)
+
+	body := p.bodies[0]
+	p.bodies = p.bodies[1:]
+
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)),
+		Request: r}, nil
+}
+
+// Scenario (review round 1 of PR #1783): a commit has more than 100 check suites, and its checks fit one page. The
+// read follows the suites' cursor alone and takes the checks once; the workflow run on the second page, still going,
+// is pending. A workflow run that failed with no failing check is failing by its workflow's name, and a check whose
+// newest run was canceled after a green run is passed.
+func TestReadCommitPagesTheSuitesAndJudgesEachRun(t *testing.T) {
+	t.Parallel()
+
+	//nolint:misspell // GitHub's value
+	first := `{"data":{"repository":{"object":{
+		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":"c1"},"nodes":[
+		{"__typename":"CheckRun","name":"Unit","status":"COMPLETED","conclusion":"SUCCESS",
+		 "startedAt":"2026-12-03T06:16:03Z","checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}},
+		{"__typename":"CheckRun","name":"Unit","status":"COMPLETED","conclusion":"CANCELLED",
+		 "startedAt":"2026-12-03T06:40:00Z","checkSuite":{"workflowRun":{"event":"push","workflow":{"name":"CI"}}}}]}},
+		"checkSuites":{"pageInfo":{"hasNextPage":true,"endCursor":"s1"},"nodes":[
+		{"status":"COMPLETED","conclusion":"SUCCESS","workflowRun":{"databaseId":1,"url":"u1","workflow":{"name":"CI"}}},
+		{"status":"COMPLETED","conclusion":"STARTUP_FAILURE","workflowRun":{"databaseId":2,"url":"u2",
+		 "workflow":{"name":"Deploy"}}}]}}}}}`
+	second := `{"data":{"repository":{"object":{
+		"statusCheckRollup":{"contexts":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}},
+		"checkSuites":{"pageInfo":{"hasNextPage":false,"endCursor":"s2"},"nodes":[
+		{"status":"IN_PROGRESS","conclusion":null,"workflowRun":{"databaseId":3,"url":"u3","workflow":{"name":"Docs"}}}
+		]}}}}}`
+	host := &pages{bodies: []string{first, second}}
+
+	got, err := ReadCommit(t.Context(), &http.Client{Transport: host}, Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"},
+		"c124f205", "the-token")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Docs"}, got.Pending)
+	assert.Equal(t, []string{"Deploy"}, got.Failing, "a run that failed to start, with no check")
+	assert.Equal(t, []string{"Unit"}, got.Passed, "a canceled rerun does not hide the green run")
+	assert.Empty(t, got.Canceled)
+	assert.Len(t, got.Runs, 3)
+
+	require.Len(t, host.asked, 2)
+	assert.Equal(t, "s1", host.asked[1]["suitesAfter"])
+	assert.Nil(t, host.asked[0]["suitesAfter"])
 }

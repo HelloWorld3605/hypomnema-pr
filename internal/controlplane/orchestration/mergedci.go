@@ -22,9 +22,10 @@ import (
 // Hermes's CI watcher notifies once, when it exits (website/docs/user-guide/features/goals.md:177). The wait ends
 // with that wake-up or when the Run is no longer open.
 
-// MergedCIWait is a merged pull request whose CI on its base an open Run waits for: its Task, the pull request, the
-// branch it merged into and the commit its merge made there, in lower case.
+// MergedCIWait is a merged pull request whose CI on its base an open Run waits for: the Run's repository, its Task,
+// the pull request, the branch it merged into and the commit its merge made there, in lower case.
 type MergedCIWait struct {
+	Repo        githost.Repo
 	RunID       string
 	TaskID      string
 	DispatchID  string
@@ -33,11 +34,13 @@ type MergedCIWait struct {
 	MergeCommit string
 }
 
-// MergedCI is what CI said of a commit of the base that is, or contains, a waited merge commit, once it ended.
+// MergedCI is what CI said of a commit of the base that is, or contains, a waited merge commit, once it ended: what
+// failed, and what was canceled beside what passed or failed.
 type MergedCI struct {
 	Commit     string
 	Conclusion string
 	Failing    []string
+	Canceled   []string
 	Runs       []githost.WorkflowRun
 }
 
@@ -57,6 +60,25 @@ func (s *Service) MergedCIWaits(ctx context.Context, repo githost.Repo) ([]Merge
 		return nil, fmt.Errorf("listing the merged pull requests of %s that open runs wait on: %w", repo.Path, err)
 	}
 
+	waits := make([]store.OpenMergedCIWaitsRow, 0, len(rows))
+	for _, r := range rows {
+		waits = append(waits, store.OpenMergedCIWaitsRow(r))
+	}
+
+	return mergedCIWaits(waits), nil
+}
+
+// OpenMergedCIWaits lists MergedCIWaits of every repository.
+func (s *Service) OpenMergedCIWaits(ctx context.Context) ([]MergedCIWait, error) {
+	rows, err := s.read().OpenMergedCIWaits(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing the merged pull requests that open runs wait on: %w", err)
+	}
+
+	return mergedCIWaits(rows), nil
+}
+
+func mergedCIWaits(rows []store.OpenMergedCIWaitsRow) []MergedCIWait {
 	out := make([]MergedCIWait, 0, len(rows))
 
 	for _, r := range rows {
@@ -66,17 +88,18 @@ func (s *Service) MergedCIWaits(ctx context.Context, repo githost.Repo) ([]Merge
 			MergeCommit string `json:"merge_commit"`
 		}
 
-		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.Base == "" {
+		if json.Unmarshal([]byte(r.Payload), &p) != nil || p.Base == "" || !r.Repo.Valid {
 			continue
 		}
 
 		out = append(out, MergedCIWait{
+			Repo:  githost.Repo{Host: r.RepoHost.String, Path: r.Repo.String},
 			RunID: r.RunID.String, TaskID: r.TaskID.String, DispatchID: r.DispatchID.String,
 			PullRequest: p.PullRequest, Base: p.Base, MergeCommit: strings.ToLower(p.MergeCommit),
 		})
 	}
 
-	return out, nil
+	return out
 }
 
 // WakeMergedCI tells the coordinator of w's Run what CI said of a commit that is, or contains, w's merge commit: one
@@ -122,6 +145,10 @@ func (s *Service) WakeMergedCI(ctx context.Context, w MergedCIWait, ci MergedCI)
 			payload["failing"] = ci.Failing
 		}
 
+		if len(ci.Canceled) > 0 {
+			payload["canceled"] = ci.Canceled
+		}
+
 		woken = true
 
 		return emit(ctx, q, now, event{
@@ -153,15 +180,17 @@ func mergedCIWakeText(e store.Event, p map[string]any) string {
 	fmt.Fprintf(&b, ", the merge of pull request %s of task %s (run %s).", str("pull_request"), e.TaskID.String,
 		e.RunID.String)
 
-	if failing, _ := p["failing"].([]any); len(failing) > 0 {
-		names := make([]string, 0, len(failing))
-		for _, f := range failing {
-			if name, ok := f.(string); ok {
-				names = append(names, name)
+	for _, list := range []struct{ key, words string }{{"failing", "Failed"}, {"canceled", "Canceled"}} {
+		if names, _ := p[list.key].([]any); len(names) > 0 {
+			got := make([]string, 0, len(names))
+			for _, f := range names {
+				if name, ok := f.(string); ok {
+					got = append(got, name)
+				}
 			}
-		}
 
-		fmt.Fprintf(&b, " Failed: %s.", strings.Join(names, ", "))
+			fmt.Fprintf(&b, " %s: %s.", list.words, strings.Join(got, ", "))
+		}
 	}
 
 	if runs, _ := p["runs"].([]any); len(runs) > 0 {

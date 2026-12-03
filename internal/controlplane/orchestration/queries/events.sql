@@ -49,9 +49,25 @@ ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <>
 -- name: MergedCIWaits :many
 -- The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
 -- #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci
--- escalation of that Task for that commit. From the open Runs of the repository to their events by events_run.
-SELECT e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
+-- escalation of that Task for that commit. From the open Runs of the repository by runs_open_repo to their events by
+-- events_run.
+SELECT r.repo_host, r.repo, e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
 WHERE r.status = 'open' AND r.repo_host = @repo_host AND lower(r.repo) = lower(@repo)
+  AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+  AND json_extract(e.payload, '$.state') = 'merged'
+  AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM events w
+    WHERE w.task_id = e.task_id AND w.kind = 'escalation' AND json_extract(w.payload, '$.kind') = 'merged_ci'
+      AND json_extract(w.payload, '$.merge_commit') = json_extract(e.payload, '$.merge_commit')
+  )
+ORDER BY e.seq;
+
+-- name: OpenMergedCIWaits :many
+-- MergedCIWaits of every repository: what the minute's pass reads once after it recorded a merge (review round 1 of
+-- PR #1783). From the open Runs with a repository by runs_open_repo.
+SELECT r.repo_host, r.repo, e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
+WHERE r.status = 'open' AND r.repo_host IS NOT NULL
   AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
   AND json_extract(e.payload, '$.state') = 'merged'
   AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''

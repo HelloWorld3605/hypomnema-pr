@@ -41,9 +41,14 @@ func TestTheCIAfterAMergeIsToldOnceWhileTheRunIsOpen(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, waits, 1)
 	assert.Equal(t, MergedCIWait{
-		RunID: w.run.ID, TaskID: task.ID, DispatchID: waits[0].DispatchID, PullRequest: pr, Base: "main",
+		Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, RunID: w.run.ID, TaskID: task.ID,
+		DispatchID: waits[0].DispatchID, PullRequest: pr, Base: "main",
 		MergeCommit: "c124f20541cda620",
 	}, waits[0])
+
+	all, err := w.s.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, waits, all, "the waits of every repository")
 
 	ci := MergedCI{Commit: "c124f20541cda620", Conclusion: MergedCIPassed, Runs: []githost.WorkflowRun{
 		{Name: "CI", ID: 7, URL: "https://github.com/kl3inIT/hypomnema/actions/runs/7", Conclusion: "SUCCESS"},
@@ -65,6 +70,10 @@ func TestTheCIAfterAMergeIsToldOnceWhileTheRunIsOpen(t *testing.T) {
 	waits2, err := w.s.MergedCIWaits(ctx, repo)
 	require.NoError(t, err)
 	assert.Empty(t, waits2, "the wait ended with its wake-up")
+
+	all, err = w.s.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, all)
 
 	require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
 

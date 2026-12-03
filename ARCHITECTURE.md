@@ -2935,20 +2935,25 @@ flowchart LR
     - **CI on the base after a merge** (issue #1780, `githubapp/mergedci.go`, `orchestration/mergedci.go`): a
       followed pull request's `pull_request` escalation that says it merged keeps the branch it merged into
       (`base`) and the commit its merge made there (`merge_commit`), from the delivery's `base.ref` and
-      `merge_commit_sha` or the read's `baseRefName` and `mergeCommit` (GitLab's `target_branch` and merge, squash or
-      head commit); its wake-up tells the coordinator to keep the Run open if what comes next waits for that CI. A
-      run on a push names no pull request, so every `check_suite` or `workflow_run` `completed` is also matched
-      against these waits: an open Run of the repository whose Task's merge is on the run's `head_branch`, at that
-      commit or one that contains it (GitHub's `compare/<merge>...<head>` says `ahead` or `identical`). For a match
-      the commit's CI is read once (`githost.ReadCommit`: its status check rollup and check suites, every check
-      judged, a workflow run not completed pending, an App's suite with no run not waited for). Once nothing is
-      pending the Task gets one `merged_ci` escalation, which wakes the Run's chat as any escalation does: `passed`
-      or `failed`, the commit, the merge commit and pull request, what failed, and each workflow run's name,
-      conclusion, id and page. A commit whose checks were only canceled, as a concurrency group cancels a superseded
-      run, wakes nobody and the wait goes on to a later commit. The wait ends with that escalation (one per Task and
-      merge commit, checked in the transaction that writes it, so a redelivery or two deliveries together wake once)
-      or when the Run is no longer open; nothing is read of GitHub while no Run waits on the repository. No timer
-      reads it: a delivery GitHub never sent leaves the wait until the Run ends.
+      `merge_commit_sha` or the read's `baseRefName` and `mergeCommit` when the App covers the repository (a
+      repository it does not cover, and GitLab, keep neither, since nothing would tell the end of that CI); its
+      wake-up then tells the coordinator to keep the Run open if what comes next waits for that CI. A run on a push
+      names no pull request, so every `check_suite` or `workflow_run` `completed` is also matched against these waits
+      (open Runs by `runs_open_repo`, an index of open Runs by repository): an open Run of the repository whose Task's
+      merge is on the run's `head_branch`, at that commit or one that contains it (GitHub's
+      `compare/<merge>...<head>` says `ahead` or `identical`). GitHub does not keep the order of its deliveries, so
+      the merge commit's CI is also read once when the merge is recorded: by the `pull_request` delivery, or by the
+      minute's pass (`App.ReadMergedCI`, once a merge commit since the control plane started). A read
+      (`githost.ReadCommit`: the status check rollup and the check suites, every page of each) judges each check by
+      its newest run that was not canceled, and each workflow run that ended badly with no failing check by its
+      workflow's name; an App's suite with no run is not waited for. Once nothing is pending the Task gets one
+      `merged_ci` escalation, which wakes the Run's chat as any escalation does: `failed` when anything failed, else
+      `passed` when anything passed, with the commit, the merge commit and pull request, what failed and what was
+      canceled, and each workflow run's name, conclusion, id and page. A commit all of whose checks were canceled, as
+      a concurrency group cancels a superseded run, wakes nobody and the wait goes on to a later commit. The wait ends
+      with that escalation (one per Task and merge commit, checked in the transaction that writes it, so a
+      redelivery, deliveries out of order or two together wake once) or when the Run is no longer open; nothing is
+      read of GitHub while no Run waits on the repository.
     - **Its calls** (issue #1232, `githubapp/calls.go`, `inboxstore/github.go`; who may call in
       [docs/github-app.md](docs/github-app.md)): an `issue_comment` or `pull_request_review_comment` `created`, or a
       `pull_request_review` `submitted`, whose own body names the App as a word by the slug kept in its credential

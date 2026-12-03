@@ -11,16 +11,20 @@ import (
 	"strings"
 )
 
-// CommitCI is what the CI of one commit says, read on GitHub (issue #1780): the checks of the commit as a wait for a
-// pull request's CI judges them when none is required (ciOf), and the workflow runs of the commit. A commit's CI has
-// ended when Pending is empty.
+// CommitCI is what the CI of one commit says, read on GitHub (issue #1780): each check of the commit by its identity
+// across runs (checkKey), and each workflow run of the commit. Pending names the checks and workflow runs still going;
+// the commit's CI has ended when it is empty. A check's runs are judged by the newest one that was not canceled, so a
+// canceled rerun neither hides a failure nor a pass (review round 1 of PR #1783, as OpenClaw's waiter lets canceled
+// runs pass once a green one exists, skills/github/SKILL.md:171): Failing names the checks whose run failed, timed
+// out or needs an action, Passed those whose run passed or was skipped, Canceled those all of whose runs were
+// canceled, which a concurrency group does to the run a newer commit superseded. A workflow run that ended badly with
+// no check that says so is failing by its workflow's name, and one that ended with no check at all is judged by its
+// own conclusion.
 type CommitCI struct {
-	Checks  int
-	Pending []string
-	// Failing names the checks that failed, timed out or need an action; Canceled those that were canceled, which
-	// a concurrency group does to a run a newer commit superseded.
+	Pending  []string
 	Failing  []string
 	Canceled []string
+	Passed   []string
 	Runs     []WorkflowRun
 }
 
@@ -33,7 +37,8 @@ type WorkflowRun struct {
 	Conclusion string
 }
 
-const githubCommitGraphQL = `query($owner: String!, $name: String!, $oid: GitObjectID!, $after: String) {
+const githubCommitGraphQL = `query($owner: String!, $name: String!, $oid: GitObjectID!, $after: String,
+  $suitesAfter: String) {
   repository(owner: $owner, name: $name) {
     object(oid: $oid) {
       ... on Commit {
@@ -50,7 +55,8 @@ const githubCommitGraphQL = `query($owner: String!, $name: String!, $oid: GitObj
             }
           }
         }
-        checkSuites(first: 100) {
+        checkSuites(first: 100, after: $suitesAfter) {
+          pageInfo { hasNextPage endCursor }
           nodes { status conclusion workflowRun { databaseId url workflow { name } } }
         }
       }
@@ -59,9 +65,10 @@ const githubCommitGraphQL = `query($owner: String!, $name: String!, $oid: GitObj
 }`
 
 // ReadCommit reads the CI of commit sha of repo on GitHub with token: the status check rollup of the commit and its
-// check suites, every page, as ReadRequest reads a pull request's head (the same buckets of gh's, aggregate.go:
-// 38-120), without isRequired, which only a pull request has, so every check is judged. A workflow run not completed
-// is pending, as `gh run watch` waits for it (pkg/cmd/run/watch/watch.go:162).
+// check suites, every page of each, 100 a page, as ReadRequest reads a pull request's head (gh's buckets,
+// aggregate.go:38-120), without isRequired, which only a pull request has, so every check is judged. A workflow run
+// not completed is pending, as `gh run watch` waits for it (pkg/cmd/run/watch/watch.go:162); a suite with no workflow
+// run is another App's, which GitHub leaves QUEUED for ever when the App runs nothing, and is not waited for.
 func ReadCommit(ctx context.Context, client *http.Client, repo Repo, sha, token string) (CommitCI, error) {
 	if token == "" {
 		return CommitCI{}, fmt.Errorf("reading %s: there is no token", repo.Host)
@@ -70,11 +77,13 @@ func ReadCommit(ctx context.Context, client *http.Client, repo Repo, sha, token 
 	var (
 		checks []githubCheck
 		suites []githubCheckSuite
-		after  string
+		// Each connection is followed by its own cursor; once one has no next page its nodes are not taken again.
+		after, suitesAfter     string
+		checksDone, suitesDone bool
 	)
 
-	for page := 0; ; page++ {
-		req, err := githubCommitQuery(ctx, repo, sha, after)
+	for !checksDone || !suitesDone {
+		req, err := githubCommitQuery(ctx, repo, sha, after, suitesAfter)
 		if err != nil {
 			return CommitCI{}, fmt.Errorf("asking %s for a commit's checks: %w", repo.Host, err)
 		}
@@ -84,86 +93,154 @@ func ReadCommit(ctx context.Context, client *http.Client, repo Repo, sha, token 
 			return CommitCI{}, err
 		}
 
-		more, ofCommit, next, err := githubCommitPage(body)
+		page, err := githubCommitPage(body)
 		if err != nil {
 			return CommitCI{}, err
 		}
 
-		// Every page answers the same check suites.
-		if page == 0 {
-			suites = ofCommit
+		if !checksDone {
+			checks = append(checks, page.checks...)
+			after, checksDone = page.checksNext, page.checksNext == ""
 		}
 
-		checks = append(checks, more...)
+		if !suitesDone {
+			suites = append(suites, page.suites...)
+			suitesAfter, suitesDone = page.suitesNext, page.suitesNext == ""
+		}
+	}
 
-		if next == "" {
-			break
+	return commitCIOf(checks, suites), nil
+}
+
+// failed says a check's state or conclusion is in gh's fail bucket, a cancel aside (aggregate.go:70-84), or a
+// workflow run's conclusion is a failure to start.
+func failed(state string) bool {
+	switch state {
+	case "ERROR", "FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
+		return true
+	}
+
+	return false
+}
+
+const canceledState = "CANCELLED" //nolint:misspell // GitHub's value
+
+// commitCIOf judges a commit's checks and check suites (CommitCI).
+func commitCIOf(checks []githubCheck, suites []githubCheckSuite) CommitCI {
+	started := func(c githubCheck) string { return cmpOr(c.StartedAt, c.CreatedAt) }
+
+	sorted := slices.Clone(checks)
+	// RFC 3339 times in UTC, as GitHub gives them, sort as strings: newest first.
+	slices.SortStableFunc(sorted, func(a, b githubCheck) int { return strings.Compare(started(b), started(a)) })
+
+	runs := map[string][]githubCheck{}
+
+	var keys []string
+
+	for _, c := range sorted {
+		k := checkKey(c)
+		if runs[k] == nil {
+			keys = append(keys, k)
 		}
 
-		after = next
+		runs[k] = append(runs[k], c)
 	}
 
 	var ci CommitCI
 
-	ci.Checks, ci.Pending, ci.Failing, _ = ciOf(checks, runningWorkflows(suites))
+	// What the checks of each workflow said: some ended, one failed.
+	ended, failing := map[string]bool{}, map[string]bool{}
 
-	// A canceled check is not a failure of the code: it is told apart, as OpenClaw's waiter ignores canceled runs
-	// because concurrency groups cancel superseded ones (skills/github/SKILL.md:171).
-	failing := ci.Failing[:0:0]
+	for _, k := range keys {
+		of := runs[k]
+		name, workflow := checkName(of[0]), of[0].CheckSuite.WorkflowRun.Workflow.Name
 
-	for _, name := range ci.Failing {
-		if canceled(newestRuns(checks), name) {
+		if checkPending(of[0]) {
+			ci.Pending = append(ci.Pending, name)
+
+			continue
+		}
+
+		ended[workflow] = true
+
+		// The newest run that was not canceled judges the check; a check all of whose runs were is canceled.
+		judged := ""
+
+		for _, c := range of {
+			state := c.State
+			if c.Context == "" {
+				state = c.Conclusion
+			}
+
+			if !checkPending(c) && state != canceledState {
+				judged = state
+
+				break
+			}
+		}
+
+		switch {
+		case judged == "":
 			ci.Canceled = append(ci.Canceled, name)
-		} else {
-			failing = append(failing, name)
+		case failed(judged):
+			ci.Failing = append(ci.Failing, name)
+			failing[workflow] = true
+		default:
+			ci.Passed = append(ci.Passed, name)
 		}
 	}
-
-	ci.Failing = failing
 
 	for _, s := range suites {
 		if s.WorkflowRun == nil {
 			continue
 		}
 
+		name := s.WorkflowRun.Workflow.Name
+
 		conclusion := s.Conclusion
 		if s.Status != "COMPLETED" {
 			conclusion = ""
 		}
 
-		ci.Runs = append(ci.Runs, WorkflowRun{
-			Name: s.WorkflowRun.Workflow.Name, ID: s.WorkflowRun.DatabaseID, URL: s.WorkflowRun.URL,
-			Conclusion: conclusion,
-		})
+		ci.Runs = append(ci.Runs, WorkflowRun{Name: name, ID: s.WorkflowRun.DatabaseID, URL: s.WorkflowRun.URL,
+			Conclusion: conclusion})
+
+		switch {
+		case conclusion == "":
+			ci.Pending = append(ci.Pending, name)
+		case failed(conclusion) && !failing[name]:
+			// A run that ended badly while none of its checks says so (a failure to start, a job that never ran).
+			ci.Failing = append(ci.Failing, name)
+		case ended[name]:
+			// Its checks have judged it.
+		case conclusion == canceledState:
+			ci.Canceled = append(ci.Canceled, name)
+		case !failed(conclusion):
+			ci.Passed = append(ci.Passed, name)
+		}
+	}
+
+	for _, names := range []*[]string{&ci.Pending, &ci.Failing, &ci.Canceled, &ci.Passed} {
+		slices.Sort(*names)
+		*names = slices.Compact(*names)
 	}
 
 	slices.SortStableFunc(ci.Runs, func(a, b WorkflowRun) int { return strings.Compare(a.Name, b.Name) })
 
-	return ci, nil
+	return ci
 }
 
-// canceled says the newest run of the check named name was canceled.
-func canceled(newest []githubCheck, name string) bool {
-	for _, c := range newest {
-		if checkName(c) != name || checkPending(c) {
-			continue
-		}
-
-		state := c.State
-		if c.Context == "" {
-			state = c.Conclusion
-		}
-
-		if state == "CANCELLED" { //nolint:misspell // GitHub's value
-			return true
-		}
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
 	}
 
-	return false
+	return b
 }
 
-// githubCommitQuery is the GraphQL request for a commit's checks, as githubRequestQuery is a pull request's.
-func githubCommitQuery(ctx context.Context, repo Repo, sha, after string) (*http.Request, error) {
+// githubCommitQuery is the GraphQL request for a commit's checks, as githubRequestQuery is a pull request's, with the
+// cursor of each connection.
+func githubCommitQuery(ctx context.Context, repo Repo, sha, after, suitesAfter string) (*http.Request, error) {
 	owner, name, ok := strings.Cut(repo.Path, "/")
 	if !ok || strings.Contains(name, "/") {
 		return nil, fmt.Errorf("%s is not owner/name", repo.Path)
@@ -177,6 +254,10 @@ func githubCommitQuery(ctx context.Context, repo Repo, sha, after string) (*http
 	variables := map[string]any{"owner": owner, "name": name, "oid": sha}
 	if after != "" {
 		variables["after"] = after
+	}
+
+	if suitesAfter != "" {
+		variables["suitesAfter"] = suitesAfter
 	}
 
 	body, err := json.Marshal(map[string]any{"query": githubCommitGraphQL, "variables": variables})
@@ -194,24 +275,42 @@ func githubCommitQuery(ctx context.Context, repo Repo, sha, after string) (*http
 	return req, nil
 }
 
-// githubCommitPage reads one answer about a commit: this page's checks, the commit's check suites, and the cursor of
-// the next page, "" when there is none.
-func githubCommitPage(body []byte) ([]githubCheck, []githubCheckSuite, string, error) {
+// commitPage is one answer about a commit: its checks and check suites on this page, and the cursor of the next page
+// of each, "" when there is none.
+type commitPage struct {
+	checks                 []githubCheck
+	suites                 []githubCheckSuite
+	checksNext, suitesNext string
+}
+
+type pageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+func (p pageInfo) next() string {
+	if p.HasNextPage {
+		return p.EndCursor
+	}
+
+	return ""
+}
+
+// githubCommitPage reads one answer about a commit.
+func githubCommitPage(body []byte) (commitPage, error) {
 	var answer struct {
 		Data struct {
 			Repository struct {
 				Object *struct {
 					StatusCheckRollup *struct {
 						Contexts struct {
-							PageInfo struct {
-								HasNextPage bool   `json:"hasNextPage"`
-								EndCursor   string `json:"endCursor"`
-							} `json:"pageInfo"`
-							Nodes []githubCheck `json:"nodes"`
+							PageInfo pageInfo      `json:"pageInfo"`
+							Nodes    []githubCheck `json:"nodes"`
 						} `json:"contexts"`
 					} `json:"statusCheckRollup"`
 					CheckSuites *struct {
-						Nodes []githubCheckSuite `json:"nodes"`
+						PageInfo pageInfo           `json:"pageInfo"`
+						Nodes    []githubCheckSuite `json:"nodes"`
 					} `json:"checkSuites"`
 				} `json:"object"`
 			} `json:"repository"`
@@ -220,28 +319,21 @@ func githubCommitPage(body []byte) ([]githubCheck, []githubCheckSuite, string, e
 	}
 
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return nil, nil, "", fmt.Errorf("reading GitHub's commit: %w", err)
+		return commitPage{}, fmt.Errorf("reading GitHub's commit: %w", err)
 	}
 
 	commit := answer.Data.Repository.Object
 	if len(answer.Errors) > 0 || commit == nil || commit.CheckSuites == nil {
-		return nil, nil, "", fmt.Errorf("GitHub answered no commit (%d errors)", len(answer.Errors))
+		return commitPage{}, fmt.Errorf("GitHub answered no commit (%d errors)", len(answer.Errors))
 	}
 
-	var (
-		checks []githubCheck
-		next   string
-	)
+	page := commitPage{suites: commit.CheckSuites.Nodes, suitesNext: commit.CheckSuites.PageInfo.next()}
 
 	if rollup := commit.StatusCheckRollup; rollup != nil {
-		checks = rollup.Contexts.Nodes
-
-		if rollup.Contexts.PageInfo.HasNextPage && rollup.Contexts.PageInfo.EndCursor != "" {
-			next = rollup.Contexts.PageInfo.EndCursor
-		}
+		page.checks, page.checksNext = rollup.Contexts.Nodes, rollup.Contexts.PageInfo.next()
 	}
 
-	return checks, commit.CheckSuites.Nodes, next, nil
+	return page, nil
 }
 
 // CommitContains says whether commit head of repo contains commit base, read on GitHub with token: the comparison

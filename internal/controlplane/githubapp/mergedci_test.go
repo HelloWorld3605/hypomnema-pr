@@ -255,7 +255,8 @@ func TestCIOnMainForTheMergeCommitWakesTheRunOnce(t *testing.T) {
 	assert.Empty(t, w.wakes(w.chat), "woken once for the merge commit")
 
 	reads, _ := w.gh.CommitReads()
-	assert.Equal(t, 2, reads, "read for each completion until the Run was told, not after")
+	assert.Equal(t, 3, reads, "read once when the merge was recorded, then for each completion until the Run was "+
+		"told, not after")
 }
 
 // Scenario (issue #1780): main's CI ends at a commit that does not contain the merge, at a commit of another branch,
@@ -282,7 +283,8 @@ func TestCIOnALaterMainCommitThatContainsTheMergeCounts(t *testing.T) {
 	assert.Empty(t, w.wakes(w.chat), "an unrelated commit wakes nobody")
 
 	reads, compares := w.gh.CommitReads()
-	assert.Zero(t, reads, "nothing is read of a commit that does not contain the merge")
+	assert.Equal(t, 1, reads, "the merge commit, once, when the merge was recorded; nothing of a commit that does "+
+		"not contain the merge")
 	assert.Equal(t, 2, compares, "the two commits of main are compared with the merge; the branch's is not")
 
 	w.gh.MainCI(laterSHA, githubapptest.Run{Name: "CI", ID: 47048799999, Conclusion: "FAILURE"})
@@ -339,7 +341,7 @@ func TestAFinishedRunIsNotWokenByCIOnMain(t *testing.T) {
 	assert.Empty(t, w.wakes(w.chat))
 
 	reads, compares := w.gh.CommitReads()
-	assert.Zero(t, reads+compares, "no Run waits: GitHub is not read")
+	assert.Equal(t, 1, reads+compares, "no Run waits: GitHub is not read after the merge's own read")
 }
 
 // Scenario (review round 1 of PR #1783): GitHub does not keep the order of its deliveries ("Webhook deliveries are
@@ -387,4 +389,70 @@ func TestReviewMixedCancelAndSuccess(t *testing.T) {
 	got := w.wakes(w.chat)
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], "CI on main passed at "+mergeSHA[:12])
+}
+
+// Scenario (review round 1 of PR #1783): main's CI on the merge commit ended before anything said the pull request
+// merged, and no pull_request delivery comes: the minute's read of the followed pull request finds it merged. The
+// pass then reads the merge commit's CI once and wakes the Run once; the next passes read it no more.
+func TestTheMinutesReadOfAMergeReadsItsEndedCIOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainApp(t)
+	w.chat, w.run, w.task = w.succeededTask(1777)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 47048733681, Conclusion: "SUCCESS"})
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-ci",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 47048733681, "success")))
+
+	merged := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+		return *f.Hint, githost.RequestState{
+			Status: githost.RequestMerged, Head: githubapptest.Head, Base: "main", MergeCommit: mergeSHA,
+		}, nil
+	}
+	require.NoError(t, w.svc.FollowPullRequests(ctx, merged, true))
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+
+	got := w.wakes(w.chat)
+	require.Len(t, got, 2, "the merge, then the CI on main")
+	assert.Contains(t, got[1], "CI on main passed at "+mergeSHA[:12])
+
+	before, _ := w.gh.CommitReads()
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	after, _ := w.gh.CommitReads()
+	assert.Equal(t, before, after, "read once")
+	assert.Empty(t, w.wakes(w.chat))
+}
+
+// Scenario (review round 1 of PR #1783): the minute's read finds the pull request merged while main's CI on the merge
+// commit still runs. Its read finds nothing to tell and is not repeated; the completion that comes later tells it.
+func TestTheMinutesReadOfAMergeWhoseCIRunsLeavesItToTheCompletion(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainApp(t)
+	w.chat, w.run, w.task = w.succeededTask(1777)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 47048733681})
+
+	merged := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+		return *f.Hint, githost.RequestState{
+			Status: githost.RequestMerged, Head: githubapptest.Head, Base: "main", MergeCommit: mergeSHA,
+		}, nil
+	}
+	require.NoError(t, w.svc.FollowPullRequests(ctx, merged, true))
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	require.Len(t, w.wakes(w.chat), 1, "the merge alone")
+
+	reads, _ := w.gh.CommitReads()
+	assert.Equal(t, 1, reads)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 47048733681, Conclusion: "FAILURE"})
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-ci",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 47048733681, "failure")))
+
+	got := w.wakes(w.chat)
+	require.Len(t, got, 1)
+	assert.Contains(t, got[0], "CI on main failed at "+mergeSHA[:12])
 }

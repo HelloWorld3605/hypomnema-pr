@@ -2,7 +2,6 @@ package githost
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,7 +51,7 @@ type RequestState struct {
 	Completed string
 	// Base is the branch it merges into, and MergeCommit the commit its merge made on it once it merged, "" before
 	// (issue #1780): CI on the base at that commit, or a later one that contains it, is what a Run waits for after
-	// the merge.
+	// the merge. Read on GitHub only, whose App alone tells when that CI ends.
 	Base        string
 	MergeCommit string
 }
@@ -524,10 +523,7 @@ func failedRequired(checks []githubCheck) []string {
 	var failed []string
 
 	for _, c := range checks {
-		key := "context:" + c.Context
-		if c.Context == "" {
-			key = "check:" + c.Name + "/" + c.CheckSuite.WorkflowRun.Workflow.Name + "/" + c.CheckSuite.WorkflowRun.Event
-		}
+		key := checkKey(c)
 
 		if seen[key] {
 			continue
@@ -647,6 +643,16 @@ func checkPending(c githubCheck) bool {
 	return false
 }
 
+// checkKey is a check's identity across its runs: a status's context, or a check run's name with its workflow and
+// the event that ran it (gh's eliminateDuplicates, aggregate.go:96-120).
+func checkKey(c githubCheck) string {
+	if c.Context != "" {
+		return "context:" + c.Context
+	}
+
+	return "check:" + c.Name + "/" + c.CheckSuite.WorkflowRun.Workflow.Name + "/" + c.CheckSuite.WorkflowRun.Event
+}
+
 // newestRuns keeps each check's newest run (gh's eliminateDuplicates, aggregate.go:96-120).
 func newestRuns(checks []githubCheck) []githubCheck {
 	started := func(c githubCheck) string {
@@ -665,10 +671,7 @@ func newestRuns(checks []githubCheck) []githubCheck {
 	out := make([]githubCheck, 0, len(sorted))
 
 	for _, c := range sorted {
-		key := "context:" + c.Context
-		if c.Context == "" {
-			key = "check:" + c.Name + "/" + c.CheckSuite.WorkflowRun.Workflow.Name + "/" + c.CheckSuite.WorkflowRun.Event
-		}
+		key := checkKey(c)
 
 		if !seen[key] {
 			seen[key] = true
@@ -685,9 +688,6 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		HasConflicts bool   `json:"has_conflicts"`
 		SHA          string `json:"sha"`
 		SourceBranch string `json:"source_branch"`
-		TargetBranch string `json:"target_branch"`
-		MergeCommit  string `json:"merge_commit_sha"`
-		SquashCommit string `json:"squash_commit_sha"`
 		AutoMerge    bool   `json:"merge_when_pipeline_succeeds"`
 		HeadPipeline *struct {
 			Status string `json:"status"`
@@ -698,16 +698,11 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		return RequestState{}, fmt.Errorf("reading GitLab's merge request: %w", err)
 	}
 
-	state := RequestState{
-		Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge, Conflict: mr.HasConflicts,
-		Base: mr.TargetBranch,
-	}
+	state := RequestState{Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge, Conflict: mr.HasConflicts}
 
 	switch mr.State {
 	case "merged":
 		state.Status = RequestMerged
-		// A fast-forward merge makes no merge commit: the target then is at the squash commit, or at the head.
-		state.MergeCommit = cmp.Or(mr.MergeCommit, mr.SquashCommit, mr.SHA)
 	case "closed":
 		state.Status = RequestClosed
 	default:

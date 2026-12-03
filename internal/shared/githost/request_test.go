@@ -77,13 +77,10 @@ func TestReadRequest(t *testing.T) {
 	assert.Equal(t, "https://gitlab.company.example/api/v4/projects/team%2Fplatform%2Fapi/merge_requests/7",
 		host.asked.URL.String())
 
-	host = &answering{body: `{"state":"merged","has_conflicts":false,"sha":"0123abcd","head_pipeline":null,
-		"target_branch":"main","merge_commit_sha":"9f8e7d6c","squash_commit_sha":null}`}
+	host = &answering{body: `{"state":"merged","has_conflicts":false,"sha":"0123abcd","head_pipeline":null}`}
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitLab, gl, "the-token")
 	require.NoError(t, err)
 	assert.Equal(t, RequestMerged, got.Status)
-	assert.Equal(t, "main", got.Base)
-	assert.Equal(t, "9f8e7d6c", got.MergeCommit)
 
 	host = &answering{status: http.StatusUnauthorized, body: "bad credentials: the-token"}
 	_, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitLab, gl, "the-token")

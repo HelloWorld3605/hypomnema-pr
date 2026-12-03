@@ -144,7 +144,7 @@ func (g *GitHub) commit(sha string) (*http.Response, error) {
 	g.commitReads++
 
 	runs, ok := g.commitCI[sha]
-	if !ok {
+	if _, known := g.parents[sha]; !ok && !known {
 		return answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"object": nil}}})
 	}
 
@@ -174,7 +174,7 @@ func (g *GitHub) commit(sha string) (*http.Response, error) {
 			"statusCheckRollup": map[string]any{"contexts": map[string]any{
 				"pageInfo": map[string]any{"hasNextPage": false}, "nodes": contexts,
 			}},
-			"checkSuites": map[string]any{"nodes": suites},
+			"checkSuites": map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": suites},
 		},
 	}}})
 }
