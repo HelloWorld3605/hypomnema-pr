@@ -5381,9 +5381,12 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   or times out waiting for response headers (issue #1550). Selection ends before the response is written. If the
   chain fails, the reply and usage keep the last actual failure across candidates skipped for lack of an account.
   A Bot's streamed attempt that another target or fallback follows waits at most 120 s (`botFirstEventTimeout`,
-  not a setting) for its first event: the stream's first data frame, or the headers of any other answer. When none
+  not a setting) for its first event: the stream's first data frame, or the headers of any other answer. A stream
+  the gateway translates (Claude, Codex, Qoder and the other built-in providers) has it when the adapter reads the
+  provider's first data frame, such as Claude's `message_start` or Codex's `response.created`. When none
   comes, its request is canceled upstream and the next attempt is tried; the miss is a transport failure, `no first
-  event for 2m`, which rests no account and names no `cooling_code`, as a header timeout. The last attempt, a whole
+  event for 2m`, which rests no account and names no `cooling_code`, as a header timeout, and is kept in the row's
+  `moved_on_reason` when the request moves on (below). The last attempt, a whole
   (non-stream) answer and a worker's key get no such deadline, and nothing changes model once the first event was
   passed on (Bifrost's first-token deadline, OpenClaw's 120 s; `first_event.go`).
 - Each request served is one row of `gateway_usage`: the key, the model, the target whose reply or error was kept, how many
@@ -5396,7 +5399,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   provider's message (`error`, at most 500 characters: `error.message` of its body, else the body; a set sentence
   when it said nothing). No prompt or answer is kept. A request that moved on to the model's next target or the
   Bot's fallback keeps the cooling code it last moved on for (`cooling_code`, issue #1335; empty when it did not),
-  given as `cooling_code` by `GET /gateway/usage/requests`.
+  given as `cooling_code` by `GET /gateway/usage/requests`. Beside it, the network failure it last moved on from, a
+  missed first event included, is kept as `moved_on_reason` (issue #1550, given by the same name), so a row whose
+  fallback answered `ok` still says `provider of model "primary": no first event for 2m`.
   A row the provider refused for its safety policy (its typed `cyber_policy` or `bio_policy`, a code alone included,
   or its refusal words, read from the parsed error body or stream event, never from the row's error text) holds
   `refusal = policy_refusal` beside its account (issue #1413), returned as `refusal` by `GET /gateway/usage/requests`.

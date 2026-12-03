@@ -107,6 +107,8 @@ type Usage struct {
 	CreatedAt time.Time
 	// started is when the gateway received the request, for TTFT.
 	started time.Time
+	// failure is the network failure of the attempt just made, which MovedOnReason keeps if the request moves on.
+	failure string
 }
 
 // firstChunk notes that the first chunk of a streamed answer reached the
@@ -179,7 +181,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			CostMicros: nullable(u.CostMicros), PricedModel: u.PricedModel, AudioMs: u.Audio.Milliseconds(),
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
-			Now: now,
+			MovedOnReason: clip(u.MovedOnReason, maxErrorText), Now: now,
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -275,17 +277,18 @@ func usageOf(r store.ListGatewayUsageRow) Usage {
 			CacheWrite: r.CacheWriteTokens, CacheWrite1h: r.CacheWrite1hTokens, Reasoning: r.ReasoningTokens,
 			Estimated: r.Estimated == 1,
 		},
-		Audio:       time.Duration(r.AudioMs) * time.Millisecond,
-		Characters:  r.Characters,
-		VideoID:     r.VideoID,
-		VideoRev:    int(r.VideoRev),
-		WebSearches: r.WebSearches,
-		Images:      r.Images,
-		Duration:    time.Duration(r.DurationMs) * time.Millisecond,
-		TTFT:        ttftOf(r.TtftMs),
-		CoolingCode: CoolingCode(r.CoolingCode),
-		Refusal:     r.Refusal,
-		CreatedAt:   time.UnixMilli(r.CreatedAt).UTC(),
+		Audio:         time.Duration(r.AudioMs) * time.Millisecond,
+		Characters:    r.Characters,
+		VideoID:       r.VideoID,
+		VideoRev:      int(r.VideoRev),
+		WebSearches:   r.WebSearches,
+		Images:        r.Images,
+		Duration:      time.Duration(r.DurationMs) * time.Millisecond,
+		TTFT:          ttftOf(r.TtftMs),
+		CoolingCode:   CoolingCode(r.CoolingCode),
+		MovedOnReason: r.MovedOnReason,
+		Refusal:       r.Refusal,
+		CreatedAt:     time.UnixMilli(r.CreatedAt).UTC(),
 	}
 }
 

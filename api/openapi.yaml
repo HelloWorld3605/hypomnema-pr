@@ -10904,6 +10904,12 @@ components:
           description: >-
             Why the request last moved on to the model's next target or the Bot's fallback (issue #1335); absent when
             it did not move on.
+        moved_on_reason:
+          type: string
+          description: >-
+            The failure the request last moved on from when it gave no answer to keep: a network failure, or a Bot's
+            attempt cut at its first event deadline, such as `provider of model "primary": no first event for 2m`
+            (issue #1550); absent when it did not move on from one.
         refusal:
           type: string
           enum: [policy_refusal]

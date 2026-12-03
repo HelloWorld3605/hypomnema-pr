@@ -50,13 +50,24 @@ const (
 	firstEventDisarmed
 )
 
+type firstEventKey struct{}
+
 // awaitFirstEvent arms a first event deadline for an attempt made under ctx, and returns the attempt's context.
 func awaitFirstEvent(ctx context.Context, timeout time.Duration) (context.Context, *firstEvent) {
 	attempt, cancel := context.WithCancel(ctx)
 	f := &firstEvent{cancel: cancel, timeout: timeout}
 	f.timer = time.AfterFunc(timeout, f.fire)
 
-	return attempt, f
+	return context.WithValue(attempt, firstEventKey{}, f), f
+}
+
+// noteFirstEvent tells the attempt's deadline, if it has one, that the provider sent its first data frame. An
+// adapter that reads the provider's stream before it returns (translated.go) calls it on the first frame it reads,
+// such as Claude's message_start or Codex's response.created, whether or not that frame gives a chunk to translate.
+func noteFirstEvent(ctx context.Context) {
+	if f, ok := ctx.Value(firstEventKey{}).(*firstEvent); ok {
+		f.disarm()
+	}
 }
 
 // fire cuts the attempt: its request is canceled upstream and a body already open is closed, which ends a read

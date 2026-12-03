@@ -5325,8 +5325,11 @@ type GatewayRequest struct {
 	KeyName string `json:"key_name"`
 
 	// Model The name the client asked for.
-	Model   string                `json:"model"`
-	Outcome GatewayRequestOutcome `json:"outcome"`
+	Model string `json:"model"`
+
+	// MovedOnReason The failure the request last moved on from when it gave no answer to keep: a network failure, or a Bot's attempt cut at its first event deadline, such as `provider of model "primary": no first event for 2m` (issue #1550); absent when it did not move on from one.
+	MovedOnReason *string               `json:"moved_on_reason,omitempty"`
+	Outcome       GatewayRequestOutcome `json:"outcome"`
 
 	// PricedModel The model the cost was priced as.
 	PricedModel  *string `json:"priced_model,omitempty"`

@@ -481,6 +481,7 @@ func (r *chatReply) keep(usage Usage, response *http.Response, attempted bool) {
 func (r *chatReply) restore(record *Usage) {
 	r.usage.Attempts = record.Attempts
 	r.usage.CoolingCode = record.CoolingCode
+	r.usage.MovedOnReason = record.MovedOnReason
 	*record, *r.account = r.usage, r.served
 }
 
@@ -530,6 +531,7 @@ func (s *Server) tryChat(
 		}
 		last := i == len(model.Targets)-1
 		noteServed(ctx, "")
+		record.failure = ""
 		record.Attempts++
 		record.Provider, record.UpstreamModel = target.Provider, target.UpstreamModel
 		record.Status = 0
@@ -570,8 +572,14 @@ func (s *Server) tryChat(
 			exhausted, code = moves, ""
 			failed := *record
 			failed.Outcome = OutcomeTransportError
-			if moves && reply.bot {
-				failed.Error = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+			if moves {
+				record.failure = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+				if reply.bot {
+					failed.Error = record.failure
+				}
+				if !last {
+					record.movedOn("")
+				}
 			}
 			reply.keep(failed, nil, true)
 
@@ -608,6 +616,11 @@ func (s *Server) tryChat(
 func (u *Usage) movedOn(code CoolingCode) {
 	if code != "" {
 		u.CoolingCode = code
+	}
+
+	// A network failure, a missed first event included, that gave no answer to keep is kept beside it (issue #1550).
+	if u.failure != "" {
+		u.MovedOnReason = u.failure
 	}
 }
 

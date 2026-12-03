@@ -664,6 +664,7 @@ type GatewayUsage struct {
 	VideoRev           int64
 	CoolingCode        string
 	Refusal            string
+	MovedOnReason      string
 }
 
 type GatewayUsageDaily struct {

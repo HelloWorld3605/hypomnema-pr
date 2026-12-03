@@ -3866,6 +3866,10 @@ export type GatewayRequest = {
   error?: string;
   cooling_code?: CoolingCode;
   /**
+   * The failure the request last moved on from when it gave no answer to keep: a network failure, or a Bot's attempt cut at its first event deadline, such as `provider of model "primary": no first event for 2m` (issue #1550); absent when it did not move on from one.
+   */
+  moved_on_reason?: string;
+  /**
    * The provider refused the request for its safety policy (issue #1413), on the account named; absent otherwise.
    */
   refusal?: 'policy_refusal';

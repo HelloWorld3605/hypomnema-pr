@@ -81,6 +81,8 @@ func (s *Server) translated(
 				continue
 			}
 
+			noteFirstEvent(ctx)
+
 			chunks := t.event(bytes.TrimSpace(data))
 			if t.failed() {
 				failure = streamEventError(data)

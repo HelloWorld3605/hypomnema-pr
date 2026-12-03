@@ -113,6 +113,10 @@ func (s *Server) ListGatewayRequests(ctx context.Context, req openapi.ListGatewa
 			item.CoolingCode = ptr(openapi.CoolingCode(u.CoolingCode))
 		}
 
+		if u.MovedOnReason != "" {
+			item.MovedOnReason = &u.MovedOnReason
+		}
+
 		if u.Refusal != "" {
 			item.Refusal = ptr(openapi.GatewayRequestRefusal(u.Refusal))
 		}
