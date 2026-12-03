@@ -27,18 +27,20 @@ model's name: OpenAI `gpt-`, Anthropic `claude-`, DeepSeek `deepseek-`, Z.ai `gl
 (owner, 2026-11-30, issue #1437). In the first trial round (#1425) Hy4 found none of the 8 known blockers. It was
 removed on 2026-12-01: OpenCode Go no longer offers it (see the live mapping below).
 
-## Live mapping on zm (owner, 2026-12-01)
+## Live mapping on zm (owner, 2026-12-03)
 
-The owner changed the live routing on zm on 2026-12-01 with `roles routing-apply`. It differs from the built-in
-mapping:
+The owner changed the live routing on zm with `roles routing-apply` on 2026-12-01 and again on 2026-12-03. It
+differs from the built-in mapping until issue #1792 makes them match:
 
-- **implementer** `broad` and `narrow`, and **planner** (all kinds): Opus 5.5 only. Codex is removed, with no
-  fallback. If the Claude accounts reach their limit, these Tasks wait.
-- **implementer** `quick` and **explorer**: unchanged (Sonnet 5.5, then DeepSeek V4.1 Flash, then GLM 5.3 Flash).
-- **reviewer**: Codex, then Opus, then DeepSeek. Codex now only reviews.
-- **`opencode-go/hy4-flash-free` is gone**: OpenCode Go no longer offers it.
+- **implementer** `broad` and **planner** (all kinds): Opus 5.5, then Codex (`gpt-6.2-sol`), then DeepSeek V4.1
+  Flash. DeepSeek is the last resort for broad work.
+- **implementer** `narrow`: Sonnet 5.5, then DeepSeek V4.1 Flash.
+- **implementer** `quick` and **explorer**: Sonnet 5.5, then DeepSeek V4.1 Flash, then GLM 5.3 Flash.
+- **reviewer**: Codex, then Opus, then DeepSeek.
 
-The built-in mapping in the code is unchanged. `hypomnema roles routing` prints the effective one.
+From 2026-12-01 to 2026-12-03, `broad`, `narrow` and planner had Opus only, so they waited whenever the Claude
+accounts reached their limit, and every `narrow` Task ran on Opus (25 of the last 70 coding Tasks on
+2026-12-03). `opencode-go/hy4-flash-free` is gone: OpenCode Go no longer offers it.
 
 `hypomnema roles metrics --json` reports two weeks of settled attempts, successes, failures and priced cost by
 role, kind and chain position (with model and runtime, so a changed order does not conflate different models).

@@ -1870,6 +1870,10 @@ func (s *signIns) ConnectRole(context.Context, string, string, integration.Role)
 	return integration.Connection{}, integration.ErrInvalid
 }
 
+func (s *signIns) ConnectMCP(context.Context, string, string, integration.MCPServer) (integration.Connection, error) {
+	return integration.Connection{}, integration.ErrInvalid
+}
+
 func (s *signIns) Begin(_ context.Context, _, label string, services []string, chats *bool,
 ) (integration.SignIn, error) {
 	s.mu.Lock()

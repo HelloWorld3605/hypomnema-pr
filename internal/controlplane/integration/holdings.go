@@ -72,6 +72,10 @@ func (s *Service) Check(ctx context.Context, integration, label string) (Connect
 		return Connection{}, err
 	}
 
+	if d.IsMCP() {
+		return s.checkMCPAgain(ctx, d, label)
+	}
+
 	if s.checker == nil {
 		return Connection{}, fmt.Errorf("%w: this control plane reads no account's access", orchestration.ErrUnavailable)
 	}

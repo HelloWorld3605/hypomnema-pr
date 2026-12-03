@@ -148,7 +148,7 @@ func (q *Queries) GetAgentSessionByHash(ctx context.Context, keyHash string) (Ag
 }
 
 const getConnection = `-- name: GetConnection :one
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id FROM connections WHERE integration = ?1 AND label = ?2
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms FROM connections WHERE integration = ?1 AND label = ?2
 `
 
 type GetConnectionParams struct {
@@ -179,6 +179,8 @@ func (q *Queries) GetConnection(ctx context.Context, arg GetConnectionParams) (C
 		&i.GitName,
 		&i.GitEmail,
 		&i.GitSecretVersionID,
+		&i.ConnectTimeoutMs,
+		&i.CallTimeoutMs,
 	)
 	return i, err
 }
@@ -271,7 +273,7 @@ func (q *Queries) InsertSecretRead(ctx context.Context, arg InsertSecretReadPara
 }
 
 const listConnections = `-- name: ListConnections :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id FROM connections ORDER BY integration, created_at, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms FROM connections ORDER BY integration, created_at, label
 `
 
 func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
@@ -303,6 +305,8 @@ func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
 			&i.GitName,
 			&i.GitEmail,
 			&i.GitSecretVersionID,
+			&i.ConnectTimeoutMs,
+			&i.CallTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -318,7 +322,7 @@ func (q *Queries) ListConnections(ctx context.Context) ([]Connection, error) {
 }
 
 const listConnectionsBySecret = `-- name: ListConnectionsBySecret :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id FROM connections WHERE secret = ?1 ORDER BY integration, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms FROM connections WHERE secret = ?1 ORDER BY integration, label
 `
 
 func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([]Connection, error) {
@@ -350,6 +354,8 @@ func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([
 			&i.GitName,
 			&i.GitEmail,
 			&i.GitSecretVersionID,
+			&i.ConnectTimeoutMs,
+			&i.CallTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -365,7 +371,7 @@ func (q *Queries) ListConnectionsBySecret(ctx context.Context, secret string) ([
 }
 
 const listConnectionsOf = `-- name: ListConnectionsOf :many
-SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id FROM connections WHERE integration = ?1 ORDER BY created_at, label
+SELECT integration, label, account, secret, created_at, updated_at, services, chats, address, version, sign_in_failed, app_id, app_label, access, proxy, dial_address, git_name, git_email, git_secret_version_id, connect_timeout_ms, call_timeout_ms FROM connections WHERE integration = ?1 ORDER BY created_at, label
 `
 
 func (q *Queries) ListConnectionsOf(ctx context.Context, integration string) ([]Connection, error) {
@@ -397,6 +403,8 @@ func (q *Queries) ListConnectionsOf(ctx context.Context, integration string) ([]
 			&i.GitName,
 			&i.GitEmail,
 			&i.GitSecretVersionID,
+			&i.ConnectTimeoutMs,
+			&i.CallTimeoutMs,
 		); err != nil {
 			return nil, err
 		}
@@ -822,6 +830,34 @@ type SetConnectionSignInFailedParams struct {
 func (q *Queries) SetConnectionSignInFailed(ctx context.Context, arg SetConnectionSignInFailedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setConnectionSignInFailed,
 		arg.Failed,
+		arg.Now,
+		arg.Integration,
+		arg.Label,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setConnectionTimeouts = `-- name: SetConnectionTimeouts :execrows
+UPDATE connections SET connect_timeout_ms = ?1, call_timeout_ms = ?2, updated_at = ?3
+WHERE integration = ?4 AND label = ?5
+`
+
+type SetConnectionTimeoutsParams struct {
+	ConnectTimeoutMs sql.NullInt64
+	CallTimeoutMs    sql.NullInt64
+	Now              int64
+	Integration      string
+	Label            string
+}
+
+// The timeouts of a remote MCP server (issue #1772); NULL is the client's default.
+func (q *Queries) SetConnectionTimeouts(ctx context.Context, arg SetConnectionTimeoutsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setConnectionTimeouts,
+		arg.ConnectTimeoutMs,
+		arg.CallTimeoutMs,
 		arg.Now,
 		arg.Integration,
 		arg.Label,

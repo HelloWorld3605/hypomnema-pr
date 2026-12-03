@@ -368,6 +368,34 @@ var commands = []command{
 		run: supersetAPI,
 	},
 	{
+		name: "integrations mcp add", args: "<name>", min: 1, max: 1,
+		summary: "add a remote MCP server as mcp:<name>, or change it: its https address, the headers it is sent " +
+			"with and its timeouts; it is spoken to at once and its status printed (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("url", "", "the server's https address, such as https://mcp.context7.com/mcp")
+			fs.String("headers-file", "", "a file of the headers it is sent with, one \"Name: value\" a line, such "+
+				"as \"Authorization: Bearer KEY\", or - for standard input; kept in the vault and never printed "+
+				"(default: the ones the name has, or none)")
+			fs.String("connect-timeout", "", "how long a connect with its tool listing may take, 1s to 20s "+
+				"(default: the one the name has, or 10s)")
+			fs.String("call-timeout", "", "how long one tool call may take, 1s to 5m (default: the one the name "+
+				"has, or 60s)")
+			fs.String("chats", "", "on or off: whether your Bots may use the server in chats, as `integrations "+
+				"chats` sets it (default: a new server starts off; one added again keeps its own)")
+			jsonFlag(fs)
+		},
+		run: integrationsMCPAdd,
+	},
+	{
+		name: "integrations mcp list", summary: "the remote MCP servers, each with its address, its status (connected, " +
+			"needs sign-in, fetching tools or error with its reason), its tools, timeouts and the names of its headers",
+		flags: jsonFlag, run: integrationsMCPList,
+	},
+	{
+		name: "integrations mcp rm", args: "<name>", min: 1, max: 1,
+		summary: "forget a remote MCP server and its headers (owner)", flags: jsonFlag, run: integrationsMCPRemove,
+	},
+	{
 		name: "integrations chats", args: "<integration>:<label> on|off", min: 2, max: 2,
 		summary: "let the coordinator use an account in chats, and give it to its Runs, or stop it; first chosen " +
 			"while connecting, with --chats (owner)",

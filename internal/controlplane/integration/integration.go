@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/connproxy"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
@@ -72,6 +73,8 @@ type Store interface {
 	SetIntegrationClient(ctx context.Context, integration, clientID, secret string) error
 	IntegrationClientOf(ctx context.Context, integration string) (orchestration.IntegrationClient, error)
 	SetConnectionSignInFailed(ctx context.Context, integration, label string, failed bool) error
+	SetConnectionTimeouts(ctx context.Context, integration, label string, connect, call *time.Duration,
+	) (orchestration.Connection, error)
 }
 
 // Service signs in and refreshes the Connections of the Integrations it was
@@ -108,6 +111,16 @@ type Service struct {
 	held    map[string]messaging.Account
 	// deviceMu orders the changes of a device Connection: a link saved, a disconnect.
 	deviceMu sync.Mutex
+	// mcp speaks to the remote MCP servers, and mcpStatus is what was last read of each, by "integration:label"
+	// (mcp.go); mcp is nil when none was wired.
+	mcp *mcpclient.Client
+	// mcpMu guards mcpStatus and mcpGen, the generation of the check of each server that may still keep its result;
+	// mcpSeq numbers the checks. mcpWriteMu orders the changes of a server: an add, a change, a removal.
+	mcpMu      sync.Mutex
+	mcpStatus  map[string]MCPStatus
+	mcpGen     map[string]uint64
+	mcpSeq     uint64
+	mcpWriteMu sync.Mutex
 }
 
 // signIn is one sign-in the owner started and has not completed.
@@ -136,6 +149,7 @@ func New(store Store, secrets *vault.Service, clock platform.Clock, newID func(s
 		newID: newID, signIns: map[string]*signIn{}, appTokens: map[string]Token{},
 		accounts: map[string]accountSession{}, accountWays: newAccountWays(), roles: map[string]awsRole{},
 		after: time.After, devices: map[string]messaging.Service{}, held: map[string]messaging.Account{},
+		mcpStatus: map[string]MCPStatus{}, mcpGen: map[string]uint64{},
 	}
 }
 
@@ -177,6 +191,8 @@ type Connection struct {
 	DialAddress string
 	// Session is the state of the account's session, for an Integration of kind device; nil otherwise.
 	Session *messaging.State
+	// MCP is a remote MCP server's status, for an Integration of kind mcp; nil otherwise. Address is its URL.
+	MCP *MCPStatus
 	// Access is what the account can really do, action by action, as last read at the service (issue #567).
 	Access    orchestration.ConnectionAccess
 	CreatedAt time.Time
@@ -307,6 +323,10 @@ func (s *Service) view(ctx context.Context, d Definition, c orchestration.Connec
 		out.Session = &state
 	}
 
+	if d.IsMCP() {
+		out.MCP = s.mcpView(ctx, d, c)
+	}
+
 	secret, err := s.vault.Get(ctx, c.Secret)
 	// An account's password does not expire: it needs a sign-in when the service refused it the last time.
 	out.SignInRequired = err != nil || secret.LoginRequired || secret.KeyMissing || c.SignInFailed ||
@@ -401,6 +421,11 @@ func (s *Service) Begin(ctx context.Context, integration, label string, services
 
 	if d.IsDevice() {
 		return s.beginLink(ctx, d, label, chats)
+	}
+
+	if d.IsMCP() {
+		return SignIn{}, fmt.Errorf("%w: an MCP server is added with its address: `hypomnema integrations mcp add`",
+			ErrInvalid)
 	}
 
 	if !orchestration.ValidConnectionLabel(label) {
@@ -660,6 +685,10 @@ func (s *Service) Token(ctx context.Context, integration, label string) (Token, 
 		return Token{}, fmt.Errorf("%w: a %s account is linked as a device and has no token", ErrInvalid, d.Name)
 	}
 
+	if d.IsMCP() {
+		return Token{}, fmt.Errorf("%w: an MCP server is spoken to by the control plane and gives no token", ErrInvalid)
+	}
+
 	opened, err := s.vault.Open(ctx, conn.Secret)
 	if err != nil {
 		return Token{}, vaultError(err)
@@ -742,6 +771,13 @@ func (s *Service) Disconnect(ctx context.Context, integration, label string) (re
 	}
 
 	conn, err := s.store.ConnectionOf(ctx, d.ID, label)
+	if errors.Is(err, orchestration.ErrNotFound) && d.IsMCP() {
+		// A removal whose headers could not be deleted is finished by the next one.
+		if left, ferr := s.forgetMCPHeaders(ctx, d, label); ferr != nil || left {
+			return left, ferr
+		}
+	}
+
 	if err != nil {
 		return false, err
 	}
@@ -764,6 +800,10 @@ func (s *Service) Disconnect(ctx context.Context, integration, label string) (re
 
 	if d.IsDevice() {
 		return s.forgetDevice(ctx, d, conn)
+	}
+
+	if d.IsMCP() {
+		return true, s.forgetMCP(ctx, d, conn)
 	}
 
 	if opened, err := s.vault.Open(ctx, conn.Secret); err == nil {

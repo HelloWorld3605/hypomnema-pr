@@ -44,6 +44,9 @@ const (
 	// as a device of his by a QR code his phone scans; the control plane holds
 	// its session (issue #615).
 	KindDevice Kind = "device"
+	// KindMCP: a Connection is a remote MCP server, its address and the headers it is sent with; the control plane
+	// is its client (issue #1772).
+	KindMCP Kind = "mcp"
 )
 
 // Definition is what an Integration declares. It is code, not something the
@@ -250,6 +253,9 @@ func (d Definition) IsRole() bool { return d.Kind == KindRole }
 // account linked as a device.
 func (d Definition) IsDevice() bool { return d.Kind == KindDevice }
 
+// IsMCP says whether a Connection of the Integration is a remote MCP server.
+func (d Definition) IsMCP() bool { return d.Kind == KindMCP }
+
 // CredentialKind is the Integration's Kind, with the default spelled out.
 func (d Definition) CredentialKind() Kind {
 	if d.Kind == "" {
@@ -414,4 +420,14 @@ const TelegramID = "telegram"
 // the owner accepted (owner, 2026-11-28).
 func Telegram() Definition {
 	return Definition{ID: TelegramID, Name: "Telegram", Kind: KindDevice}
+}
+
+// MCPID is the id of the Integration of remote MCP servers.
+const MCPID = "mcp"
+
+// MCP is the remote MCP servers the owner adds, each a Connection mcp:<label> with its address, its headers and its
+// timeouts (issue #1772, decision 1), as Coder, Onyx, OpenMausBot, Omnigent and OpenClaw keep MCP servers beside
+// their other integrations. The control plane speaks to them through mcpclient; what each server may do is its own.
+func MCP() Definition {
+	return Definition{ID: MCPID, Name: "MCP servers", Kind: KindMCP}
 }
