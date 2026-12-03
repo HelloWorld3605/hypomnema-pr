@@ -37,19 +37,22 @@ func memoryArgs(t *testing.T, args map[string]any) string {
 	return string(raw)
 }
 
-// Scenario: issue #1119, items 2 and 6: the triage Routine's read run learns. At its end the Bot writes what it
-// learned, each entry with where it was read, into its note /memories/context/owner.md, which every prompt run of its
-// Routines begins with. That note is the only part of its memory a read run changes: MEMORY.md, which is in every
-// chat's prompt, USER.md and the other notes stay as they are, and the note is not removed or moved. The note keeps a
-// note's limit: a change past it is refused and changes nothing, so the Bot merges and prunes instead (Hermes's
-// memory tool, tools/memory_tool_store.py).
-func TestAReadRunKeepsTheOwnersContextAndNoOtherMemory(t *testing.T) {
+// Scenario: issue #1119, items 2 and 6, and #1468 step 3: the triage Routine's read run learns. At its end the Bot
+// writes what it learned, each entry with where it was read, into its notes of the owner's context: the core
+// /memories/context/owner.md, which every prompt run of its Routines begins with, and the topic notes directly beside
+// it. Nobody watches the run, so it may only add to them, as Hermes lets an unattended background review only add
+// (tools/memory_tool.py, _background_delete_gate; issue 105921): it creates a note or inserts lines, and every
+// str_replace, delete and rename is refused with a message that says so and changes nothing. MEMORY.md, which is in
+// every chat's prompt, USER.md and the other notes stay as they are. A note keeps a note's limit: a change past it is
+// refused and changes nothing. The Bot's own chats, which the owner watches, keep every command.
+func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 	t.Parallel()
 
 	sw := newSecretaryWorld(t)
 	ctx := t.Context()
 	pi := sw.wake()
 	dir := memorystore.BotDir(sw.bot.ID)
+	topic := "/memories/context/lumen.md"
 
 	_, err := sw.svc.Memories().WriteNote(ctx, dir, "/memories/people.md", "Kai: GenAI Fund.")
 	require.NoError(t, err)
@@ -57,29 +60,62 @@ func TestAReadRunKeepsTheOwnersContextAndNoOtherMemory(t *testing.T) {
 	people := "## People\n- Laura Nguyen (cô Laura): his lead at VTII; Vietnamese (lark chat oc_9, message om_1)\n"
 	process := "## Recurring processes\n- ThanhTV sends a CV on Lark: add it to cô Laura's candidate sheet, tell anh " +
 		"Thanh (lark chat oc_1, messages om_19, om_20)\n"
+	lumen := "---\ntitle: Lumen Foods\ndescription: the catering account\naliases: [Lumen]\n---\n\n## People\n" +
+		"- Minh Châu: ops lead (zalo g_lumen, z_c01)"
 
+	for path, text := range map[string]string{memorystore.ContextFile: people, topic: lumen} {
+		_, err := sw.svc.Memories().WriteNote(ctx, dir, path, text)
+		require.NoError(t, err)
+	}
+
+	// Every change that rewrites or removes what a note of the owner's context holds, the core's or a topic's.
 	for _, args := range []map[string]any{
-		{"command": memorystore.Create, "path": memorystore.ContextFile, "file_text": people},
-		{"command": memorystore.Insert, "path": memorystore.ContextFile, "insert_line": 2, "insert_text": process},
 		{"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "his lead at VTII",
 			"new_str": "his lead at VTII, VMAP"},
+		{"command": memorystore.StrReplace, "path": topic, "old_str": "ops lead", "new_str": "ops lead, Lumen"},
+		{"command": memorystore.StrReplace, "path": topic, "old_str": "- Minh Châu: ops lead (zalo g_lumen, z_c01)",
+			"new_str": ""},
+		{"command": memorystore.Delete, "path": memorystore.ContextFile},
+		{"command": memorystore.Delete, "path": topic},
+		{"command": memorystore.Delete, "path": "/memories/context"},
+		{"command": memorystore.Rename, "old_path": memorystore.ContextFile, "new_path": "/memories/context/old.md"},
+		{"command": memorystore.Rename, "old_path": topic, "new_path": "/memories/context/kite.md"},
 	} {
 		_, text, failed := sw.use(pi, agenttool.ToolMemory, memoryArgs(t, args))
-		require.False(t, failed, "%v: %s", args["command"], text)
+		assert.True(t, failed, "%v", args)
+		assert.Contains(t, text, "This run may only add to the owner's context", "%v", args)
+		assert.Contains(t, text, "Nothing was changed", "%v", args)
+		assert.Contains(t, text, "in your answer, for the owner", "%v", args)
+	}
+
+	// What the run may do: add lines to a note, or a new topic note.
+	kite := "---\ntitle: Kite\n---\n- Kite is the Northwind move (whatsapp 8490000101@s.whatsapp.net, w_k01)"
+	for _, args := range []map[string]any{
+		{"command": memorystore.Insert, "path": memorystore.ContextFile, "insert_line": 2, "insert_text": process},
+		{"command": memorystore.Insert, "path": topic, "insert_line": 8,
+			"insert_text": "- Invoices go to billing@lumen.example (zalo g_lumen, z_billing)"},
+		{"command": memorystore.Create, "path": "/memories/context/kite.md", "file_text": kite},
+	} {
+		_, text, failed := sw.use(pi, agenttool.ToolMemory, memoryArgs(t, args))
+		assert.False(t, failed, "%v %v: %s", args["command"], args["path"], text)
 	}
 
 	note, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
 	require.NoError(t, err)
-	assert.Equal(t, strings.Replace(people, "VTII", "VTII, VMAP", 1)+strings.TrimSuffix(process, "\n"), note.Text)
+	assert.Equal(t, people+strings.TrimSuffix(process, "\n"), note.Text)
 
+	added, err := sw.svc.Memories().ReadNote(ctx, dir, topic)
+	require.NoError(t, err)
+	assert.Equal(t, lumen+"\n- Invoices go to billing@lumen.example (zalo g_lumen, z_billing)", added.Text)
+
+	// Nothing outside the owner's context, added or not.
 	for _, args := range []map[string]any{
 		{"command": memorystore.Create, "path": "/memories/thanh.md", "file_text": "CVs go to the sheet."},
-		{"command": memorystore.StrReplace, "path": "/memories/people.md", "old_str": "Kai", "new_str": "Kai Yong"},
+		{"command": memorystore.Insert, "path": "/memories/people.md", "insert_line": 0, "insert_text": "x"},
 		{"command": memorystore.Insert, "path": "/memories/MEMORY.md", "insert_line": 0, "insert_text": "x"},
 		{"command": memorystore.Insert, "path": "/memories/USER.md", "insert_line": 0, "insert_text": "x"},
-		{"command": memorystore.Delete, "path": memorystore.ContextFile},
-		{"command": memorystore.Rename, "old_path": memorystore.ContextFile, "new_path": "/memories/old.md"},
-		{"command": memorystore.Create, "path": "/memories/context/other.md", "file_text": "x"},
+		{"command": memorystore.Create, "path": "/memories/context2/other.md", "file_text": "x"},
+		{"command": "undo", "path": memorystore.ContextFile},
 	} {
 		_, text, failed := sw.use(pi, agenttool.ToolMemory, memoryArgs(t, args))
 		assert.True(t, failed, "%v", args)
@@ -88,11 +124,16 @@ func TestAReadRunKeepsTheOwnersContextAndNoOtherMemory(t *testing.T) {
 
 	notes, err := sw.svc.Memories().Notes(ctx, dir)
 	require.NoError(t, err)
-	require.Len(t, notes, 2, "no note was made, removed or moved")
+	require.Len(t, notes, 4, "no note but the new topic was made, and none removed or moved")
 
-	kept, err := sw.svc.Memories().ReadNote(ctx, dir, "/memories/people.md")
-	require.NoError(t, err)
-	assert.Equal(t, "Kai: GenAI Fund.", kept.Text)
+	for path, want := range map[string]string{
+		memorystore.ContextFile: note.Text, topic: added.Text, "/memories/context/kite.md": kite,
+		"/memories/people.md": "Kai: GenAI Fund.",
+	} {
+		kept, err := sw.svc.Memories().ReadNote(ctx, dir, path)
+		require.NoError(t, err)
+		assert.Equal(t, want, kept.Text, "%s: a refused change changes nothing", path)
+	}
 
 	bot, err := sw.svc.GetBot(ctx, sw.bot.ID)
 	require.NoError(t, err)
@@ -108,6 +149,28 @@ func TestAReadRunKeepsTheOwnersContextAndNoOtherMemory(t *testing.T) {
 	after, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
 	require.NoError(t, err)
 	assert.Equal(t, note.Text, after.Text, "a change past the limit changes nothing")
+
+	// A chat of the Bot's own, which the owner watches, still changes and removes them.
+	chat, err := sw.svc.CreateChat(ctx, sw.bot.ID, "")
+	require.NoError(t, err)
+	own, err := sw.svc.AddBotToken(ctx, "pi", chat.ID, sw.bot.ID)
+	require.NoError(t, err)
+
+	for _, args := range []map[string]any{
+		{"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "his lead at VTII",
+			"new_str": "his lead at VTII, VMAP"},
+		{"command": memorystore.Delete, "path": topic},
+	} {
+		_, text, failed := sw.use(own, agenttool.ToolMemory, memoryArgs(t, args))
+		require.False(t, failed, "%v: %s", args["command"], text)
+	}
+
+	changed, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Contains(t, changed.Text, "his lead at VTII, VMAP")
+
+	_, err = sw.svc.Memories().ReadNote(ctx, dir, topic)
+	require.Error(t, err, "the owner's chat removed the topic note")
 }
 
 // Scenario: issue #1119, item 4: the owner corrects the Bot between two triage runs. He adds an item by hand and
