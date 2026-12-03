@@ -315,3 +315,110 @@ func TestBotWholeAnswerHasNoFirstEventDeadline(t *testing.T) {
 		assert.Equal(t, "primary", g.lastUsage(t).Model)
 	})
 }
+
+// subscriptionBotGateway is a Bot whose model `primary` is served by a built-in subscription target, with the
+// OpenAI-compatible model `backup` as its fallback, every provider on one in-memory network served by handle.
+func subscriptionBotGateway(t *testing.T, target string, handle http.HandlerFunc) (chatGateway, string) {
+	t.Helper()
+
+	upstream, network := pipeProvider(t, handle)
+	g := newCodexGatewayWithConfig(t, upstream, modelgateway.Config{
+		Subscriptions: &accounts{ids: []string{"acc_1"}},
+		ClaudeBaseURL: upstream.URL,
+		ChatFallbacks: func(context.Context, string, string) ([]string, error) { return []string{"backup"}, nil },
+	}, upstream)
+	g.server.DialProviders(t, network.dial)
+
+	_, err := g.svc.ApplyModel(t.Context(), "name: primary\ntargets: ["+target+"]\n")
+	require.NoError(t, err)
+	_, err = g.svc.ApplyModel(t.Context(), "name: backup\ntargets: [{provider: p0, model: up}]\n")
+	require.NoError(t, err)
+
+	g.chat(t, "chat_bot", "")
+	_, key, err := g.svc.AddChatKey(t.Context(), "chat_bot", "", "primary")
+	require.NoError(t, err)
+
+	return g, key
+}
+
+// Review round 1 of PR #1760, P1: a translated stream (Claude, Codex) reaches its first event when the provider
+// sends its first data frame, such as Claude's message_start or Codex's response.created, not when the gateway
+// has translated a first chunk: text that comes after 3 minutes stays on the primary.
+func TestReviewTranslatedFirstDataFrameDisarmsDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, target, path string
+		first, rest        []string
+	}{
+		{
+			"claude", "{provider: claude-subscription, model: claude-sonnet-5-5}", "/v1/messages",
+			claudeHello[:1], claudeHello[1:],
+		},
+		{
+			"codex", "{provider: codex-subscription, model: gpt-6.1-sol}", "/responses",
+			helloEvents[:1], helloEvents[1:],
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var backupCalls atomic.Int32
+				g, key := subscriptionBotGateway(t, tc.target, func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != tc.path {
+						backupCalls.Add(1)
+						stream(whole...)(w, r)
+
+						return
+					}
+
+					stream(tc.first...)(w, r)
+
+					select {
+					case <-time.After(3 * time.Minute):
+					case <-r.Context().Done():
+						return
+					}
+
+					stream(tc.rest...)(w, r)
+				})
+
+				start := time.Now()
+				status, _, body := g.call(t, key, `{"model":"primary","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+				assert.Equal(t, 3*time.Minute, time.Since(start))
+				require.Equal(t, http.StatusOK, status, body)
+				assert.Contains(t, body, "hel")
+				assert.Zero(t, backupCalls.Load())
+
+				usage := g.lastUsage(t)
+				assert.Equal(t, "primary", usage.Model)
+				assert.Equal(t, 1, usage.Attempts)
+				assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+			})
+		})
+	}
+}
+
+// Review round 1 of PR #1760, P1: a fallback that answers after a missed first event leaves both in the request's
+// usage row: the fallback's result, and the miss it moved on from.
+func TestReviewUsageKeepsDeadlineAfterSuccessfulFallback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		canceled := make(chan struct{})
+		var backupCalls atomic.Int32
+		g, key := pipeBotGateway(t, byProvider(map[string]http.HandlerFunc{
+			"p1": silentAfter(t, canceled),
+			"p2": answersAfter(0, &backupCalls),
+		}), primaryTarget, backupTarget)
+
+		status, _, body := g.call(t, key, askPrimaryStream)
+		require.Equal(t, http.StatusOK, status, body)
+
+		rows, err := g.svc.ListUsage(t.Context(), 10)
+		require.NoError(t, err)
+		require.Len(t, rows, 1, "one request, one row")
+
+		usage := rows[0]
+		assert.Equal(t, "backup", usage.Model)
+		assert.Equal(t, 2, usage.Attempts)
+		assert.Equal(t, modelgateway.OutcomeOK, usage.Outcome)
+		assert.Empty(t, usage.Error)
+		assert.Equal(t, `provider of model "primary": no first event for 2m`, usage.MovedOnReason)
+	})
+}
