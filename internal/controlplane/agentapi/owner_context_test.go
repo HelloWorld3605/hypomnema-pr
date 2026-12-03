@@ -482,7 +482,8 @@ func TestReview1770BotStartsBriefInBackground(t *testing.T) {
 	mine, err := w.svc.AddBotToken(ctx, "pi", own.ID, orchestration.DefaultBotID)
 	require.NoError(t, err)
 
-	_, text, failed := w.use(mine, agenttool.ToolRoutines, routineArgs(t, map[string]any{"action": "run", "name": "brief"}))
+	run := routineArgs(t, map[string]any{"action": "run", "name": "brief"})
+	_, text, failed := w.use(mine, agenttool.ToolRoutines, run)
 	require.False(t, failed, text)
 	require.Contains(t, text, "it goes on in the background")
 
