@@ -112,6 +112,8 @@ function McpServerForm({
   const currentAddress = connection?.address ?? ""
   const addressHasQuery = currentAddress.includes("?")
   const [auth, setAuth] = useState(status?.auth ?? "none")
+  const [include] = useState(() => status?.tools_include?.join(", ") ?? "")
+  const [exclude] = useState(() => status?.tools_exclude?.join(", ") ?? "")
   const [chats, setChats] = useState(false)
   const [error, setError] = useState<unknown>()
 
@@ -130,8 +132,10 @@ function McpServerForm({
 
     const body: NewAccountConnectionWritable = { address, auth }
     if (connection) {
-      body.tools_include = toolNames(String(data.get("include")))
-      body.tools_exclude = toolNames(String(data.get("exclude")))
+      const nextInclude = String(data.get("include"))
+      const nextExclude = String(data.get("exclude"))
+      if (nextInclude !== include) body.tools_include = toolNames(nextInclude)
+      if (nextExclude !== exclude) body.tools_exclude = toolNames(nextExclude)
     } else {
       body.chats = chats
     }
@@ -264,7 +268,7 @@ function McpServerForm({
               </details>
             )}
             {connection ? (
-              <ToolFilterFields id={formId} status={status} />
+              <ToolFilterFields id={formId} include={include} exclude={exclude} />
             ) : (
               <UseInChatsField id={`${formId}-chats`} on={chats} onChange={setChats} />
             )}
@@ -348,7 +352,15 @@ function HeaderFields({ saved, clearable }: { saved: boolean; clearable?: boolea
   )
 }
 
-function ToolFilterFields({ id, status }: { id: string; status?: McpServerStatus }) {
+function ToolFilterFields({
+  id,
+  include,
+  exclude,
+}: {
+  id: string
+  include: string
+  exclude: string
+}) {
   return (
     <>
       <Field>
@@ -356,7 +368,7 @@ function ToolFilterFields({ id, status }: { id: string; status?: McpServerStatus
         <Input
           id={`${id}-include`}
           name="include"
-          defaultValue={status?.tools_include?.join(", ")}
+          defaultValue={include}
           aria-describedby={`${id}-include-help`}
         />
         <FieldDescription id={`${id}-include-help`}>
@@ -368,7 +380,7 @@ function ToolFilterFields({ id, status }: { id: string; status?: McpServerStatus
         <Input
           id={`${id}-exclude`}
           name="exclude"
-          defaultValue={status?.tools_exclude?.join(", ")}
+          defaultValue={exclude}
           aria-describedby={`${id}-exclude-help`}
         />
         <FieldDescription id={`${id}-exclude-help`}>
