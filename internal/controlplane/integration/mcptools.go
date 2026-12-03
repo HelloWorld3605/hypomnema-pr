@@ -47,8 +47,10 @@ var notToolNameChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 type MCPTool struct {
 	// Name is what an agent calls it: <label>__<tool>.
 	Name string
-	// Tool is the server's own name for it, which it is called by and which its action is.
-	Tool        string
+	// Tool is its action ID and, for a native tool, the name it is called by on the server.
+	Tool string
+	// Operation is set when the tool calls a resource or prompt method.
+	Operation   mcpclient.ContentOperation
 	Title       string
 	Description string
 	InputSchema json.RawMessage
@@ -215,7 +217,10 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 	}
 
 	if l.listed {
-		return l.listing, nil
+		stale := l.listing
+		stale.Capabilities = nil
+
+		return stale, nil
 	}
 
 	return mcpclient.Listing{}, err
@@ -286,7 +291,7 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 		})
 	}
 
-	return out, nil
+	return appendContentTools(out, conn, listing), nil
 }
 
 // toolIncluded says whether a server's tool is given to agents by its include and exclude lists.
@@ -326,9 +331,13 @@ func MCPToolLabel(name string) (string, bool) {
 // CallMCP calls a tool of the server mcp:<label> by its own name, with the credential the vault keeps, within the
 // server's call timeout. A call that failed short of the server's answer closes its session; the next opens another.
 func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call) (mcpclient.Result, error) {
-	_, srv, err := s.mcpConnection(ctx, label)
+	conn, srv, err := s.mcpConnection(ctx, label)
 	if err != nil {
 		return mcpclient.Result{}, err
+	}
+
+	if call.Operation != "" && !toolIncluded(conn, mcpCapabilityID(call.Operation)) {
+		return mcpclient.Result{}, errors.New("this MCP tool is no longer offered by the connection")
 	}
 
 	l := s.liveOf(label)

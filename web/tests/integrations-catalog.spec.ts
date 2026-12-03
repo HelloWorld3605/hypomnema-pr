@@ -33,7 +33,11 @@ function server(label: string, state: McpServerStatus["state"]): IntegrationConn
   }
 }
 
-async function ownerApi(page: Page, seed: IntegrationConnection[] = []) {
+async function ownerApi(
+  page: Page,
+  seed: IntegrationConnection[] = [],
+  capabilityActions: Record<string, string> = {},
+) {
   const servers = new Map(seed.map((entry) => [entry.label, entry]))
   const policies = new Map<string, ActionPolicy>()
   const saves: NewAccountConnectionWritable[] = []
@@ -176,10 +180,10 @@ async function ownerApi(page: Page, seed: IntegrationConnection[] = []) {
         (!saved?.mcp?.tools_include?.length || saved.mcp.tools_include.includes(tool)) &&
         !saved?.mcp?.tools_exclude?.includes(tool),
     )
-    const actions = tools.map((id) => ({
+    const actions = [...tools, ...Object.keys(capabilityActions)].map((id) => ({
       id,
-      service: "Tools",
-      name: id,
+      service: capabilityActions[id] ? "Resources and prompts" : "Tools",
+      name: capabilityActions[id] ?? id,
       kind: "needs_care",
       policy: policies.get(id) ?? "ask",
       default: "ask",
@@ -332,6 +336,46 @@ test("creates and edits an MCP server, keeps headers write-only, and applies exi
   await shot(page, "mcp-disconnect")
   await disconnect.getByRole("button", { name: "Disconnect" }).click()
   await expect(docs).toHaveCount(0)
+})
+
+test("uses the existing policy controls for remote MCP resources and prompts", async ({ page }) => {
+  await ownerApi(page, [server("docs", "connected")], {
+    "list_resources#capability": "List MCP resources",
+    "read_resource#capability": "Read an MCP resource",
+    "list_prompts#capability": "List MCP prompts",
+    "get_prompt#capability": "Get an MCP prompt",
+  })
+  await page.goto("/settings/integrations")
+  const docs = card(page, "docs")
+  const actions = docs.getByRole("button", { name: "What agents may do with docs" })
+  await expect(actions).toContainText("ask before 6")
+  await docs.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-capabilities-card")
+  await actions.click()
+  const resource = page.getByRole("group", { name: "Read an MCP resource" })
+  const prompt = page.getByRole("group", { name: "Get an MCP prompt" })
+  await expect(resource.getByRole("button", { name: "Ask" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await expect(prompt.getByRole("button", { name: "Ask" })).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByRole("group", { name: "List MCP resources" })).toBeAttached()
+  await expect(page.getByRole("group", { name: "List MCP prompts" })).toBeAttached()
+  await page.getByText("Resources and prompts", { exact: true }).scrollIntoViewIfNeeded()
+  await shot(page, "mcp-capabilities-ask")
+
+  const updated = page.waitForRequest(
+    (req) =>
+      req.method() === "PUT" &&
+      new URL(req.url()).pathname.endsWith("/actions/read_resource%23capability"),
+  )
+  await resource.getByRole("button", { name: "Never" }).click()
+  expect((await updated).postDataJSON()).toEqual({ policy: "never" })
+  await expect(resource.getByRole("button", { name: "Never" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  )
+  await shot(page, "mcp-capabilities-never")
 })
 
 test("shows each server's state, checks failures, and uses the existing OAuth callback flow", async ({

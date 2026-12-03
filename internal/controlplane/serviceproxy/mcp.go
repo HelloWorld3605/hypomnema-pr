@@ -3,6 +3,8 @@ package serviceproxy
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 )
 
 // MCPID is the Integration of the remote MCP servers (issue #1772), whose Connections are each a server.
@@ -20,6 +22,12 @@ const maxMCPActionID = 128
 // tool's own name, and it asks until the owner sets another answer, as Omnara asks for an MCP tool by default and
 // Onyx's actions that name no default ask. The tools are the server's, so the catalog names them as they come.
 func MCPAction(tool, title, description string) Action {
+	if capability := integration.MCPCapabilityTitle(tool); capability != "" {
+		return Action{
+			ID: tool, Service: "Resources and prompts", Name: capability, Text: firstLine(description), Kind: NeedsCare,
+		}
+	}
+
 	name := title
 	if name == "" {
 		name = tool
@@ -45,7 +53,7 @@ func mcpCatalog() Catalog {
 			return MCPInputAction(tool), true
 		}
 
-		if !mcpToolID(id) {
+		if !mcpToolID(id) && integration.MCPCapabilityTitle(id) == "" {
 			return Action{}, false
 		}
 
