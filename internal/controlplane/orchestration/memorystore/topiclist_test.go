@@ -106,6 +106,10 @@ func TestAnUnwatchedRunMayNotRewriteTheOwnersContext(t *testing.T) {
 	t.Parallel()
 
 	text := "x"
+	rename := func(from, to string) memorystore.Command {
+		return memorystore.Command{Command: memorystore.Rename, OldPath: from, NewPath: to}
+	}
+
 	for _, c := range []struct {
 		cmd  memorystore.Command
 		want bool
@@ -115,12 +119,12 @@ func TestAnUnwatchedRunMayNotRewriteTheOwnersContext(t *testing.T) {
 		{memorystore.Command{Command: memorystore.Delete, Path: "/memories/context/lumen.md"}, true},
 		{memorystore.Command{Command: memorystore.Delete, Path: memorystore.ContextDir}, true},
 		{memorystore.Command{Command: memorystore.Delete, Path: memorystore.Root}, true},
-		{memorystore.Command{Command: memorystore.Rename, OldPath: "/memories/context/lumen.md", NewPath: "/memories/l.md"}, true},
-		{memorystore.Command{Command: memorystore.Rename, OldPath: "/memories/l.md", NewPath: "/memories/context/l.md"}, true},
-		{memorystore.Command{Command: memorystore.Rename, OldPath: memorystore.ContextDir, NewPath: "/memories/old"}, true},
+		{rename("/memories/context/lumen.md", "/memories/l.md"), true},
+		{rename("/memories/l.md", "/memories/context/l.md"), true},
+		{rename(memorystore.ContextDir, "/memories/old"), true},
 		{memorystore.Command{Command: memorystore.StrReplace, Path: "/memories/people.md", OldStr: &text}, false},
 		{memorystore.Command{Command: memorystore.Delete, Path: "/memories/projects/lumen.md"}, false},
-		{memorystore.Command{Command: memorystore.Rename, OldPath: "/memories/a.md", NewPath: "/memories/b.md"}, false},
+		{rename("/memories/a.md", "/memories/b.md"), false},
 		{memorystore.Command{Command: memorystore.StrReplace, Path: "/memories/MEMORY.md", OldStr: &text}, false},
 		{memorystore.Command{Command: memorystore.Insert, Path: memorystore.ContextFile, InsertText: &text}, false},
 		{memorystore.Command{Command: memorystore.Create, Path: "/memories/context/kite.md", FileText: &text}, false},
