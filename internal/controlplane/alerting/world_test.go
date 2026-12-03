@@ -35,7 +35,7 @@ type world struct {
 	store *alertingstore.Store
 	owner *channelsSink
 	bots  *botsSink
-	// logs is what the layer logged, from debug up, as JSON lines.
+	// logs is what the layer logged, from info up (the server's default level), as JSON lines.
 	logs *syncBuffer
 }
 
@@ -74,7 +74,7 @@ func (w *world) run(destinations []alerting.Destination, sources ...registration
 	}
 
 	a := alerting.New(alerting.Config{Store: w.store, Registry: registry, Destinations: destinations, Bots: w.bots,
-		Logger: slog.New(slog.NewJSONHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Logger: slog.New(slog.NewJSONHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	})
 
 	ctx, cancel := context.WithCancel(w.t.Context())

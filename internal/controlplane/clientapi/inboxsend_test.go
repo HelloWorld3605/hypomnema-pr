@@ -265,6 +265,19 @@ func TestInboxFilesReachTheOwnersTurn(t *testing.T) {
 	require.Equal(t, http.StatusOK, hand.StatusCode(), string(hand.Body))
 	require.Equal(t, ptr(chat), hand.JSON200.ChatId)
 
+	// Each wake-up waits for pi with its file, and pi given it is on the owner's own turn.
+	pending := func(name string) {
+		t.Helper()
+
+		waiting, err := w.svc.Undelivered(ctx, chat)
+		require.NoError(t, err)
+		require.Len(t, waiting, 1)
+		assert.Equal(t, orchestration.ChatWake, waiting[0].Kind)
+		require.Len(t, waiting[0].Attachments, 1)
+		assert.Equal(t, "attachments/"+chat+"/"+name, waiting[0].Attachments[0].Path)
+	}
+
+	pending("brief.pdf")
 	require.True(t, ownerTurnGiven(t, w.svc, chat), "the Hand with only files is the owner's own turn")
 
 	resp, err := w.owner.CommentTodoWithBodyWithResponse(ctx, item.Id, "application/json", strings.NewReader(
@@ -272,25 +285,9 @@ func TestInboxFilesReachTheOwnersTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, resp.StatusCode(), string(resp.Body))
 
+	pending("screenshot.png")
 	assert.True(t, ownerTurnGiven(t, w.svc, chat), "the comment with only files is the owner's own turn")
 
-	all, err := w.svc.ListChatMessages(ctx, chat, 0, 0)
-	require.NoError(t, err)
-
-	var wakes []orchestration.ChatMessage
-
-	for _, m := range all {
-		if m.Kind == orchestration.ChatWake {
-			wakes = append(wakes, m)
-		}
-	}
-
-	require.Len(t, wakes, 2)
-	for i, name := range []string{"brief.pdf", "screenshot.png"} {
-		assert.Equal(t, orchestration.ChatWake, wakes[i].Kind)
-		require.Len(t, wakes[i].Attachments, 1)
-		assert.Equal(t, "attachments/"+chat+"/"+name, wakes[i].Attachments[0].Path)
-	}
 	got := w.get(t, item.Id)
 	require.NotNil(t, got.Events)
 	last := (*got.Events)[len(*got.Events)-1]
@@ -324,7 +321,7 @@ func TestInboxFilesReachTheOwnersTurn(t *testing.T) {
 	assert.Equal(t, last, events[len(*got.Events)-1])
 	assert.Equal(t, next, events[len(events)-1].After["chat"])
 
-	wakes, err = w.svc.Undelivered(ctx, next)
+	wakes, err := w.svc.Undelivered(ctx, next)
 	require.NoError(t, err)
 	require.Len(t, wakes, 2)
 	assert.Empty(t, wakes[0].Attachments, "the pass does not carry the old Bot's files")
