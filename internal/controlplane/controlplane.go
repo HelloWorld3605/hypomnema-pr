@@ -418,6 +418,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		logger.WarnContext(ctx, "a linked account's session could not be opened", slog.String("error", err.Error()))
 	}
 	defer integrations.CloseDevices()
+	// The sessions of the remote MCP servers agents used (issue #1772).
+	defer integrations.CloseMCP()
 	// What each account can really do is read at its service and said action by action from the proxy's
 	// catalog (issue #567): on connect, on sign-in again, on the owner's check, and after a 403.
 	checkAccess := func(ctx context.Context, id, label string) error {
@@ -629,7 +631,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// Superset's tools of a worker and a Bot's pi (issue #536) are relayed through the same decision as the
 	// client API's Superset routes; the proxy is made after the agent API it asks who an agent is.
 	agents.WithRelay(proxy)
-	agents.WithMessaging(integrations).WithJudge(proxy)
+	agents.WithMessaging(integrations).WithJudge(proxy).WithRemoteMCP(integrations)
 	// The owner's own Lark sign-in, by its label.
 	larkToken := func(ctx context.Context, label string) (string, error) {
 		if !integrations.Has(larkIntegration) {

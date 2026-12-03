@@ -184,7 +184,9 @@ type Server struct {
 	// secrets is the vault's secrets for every Bot and worker (issue #1785, secrets.go); nil gives none.
 	secrets Secrets
 	// mask hides the values agents read from the vault in the tools' answers (issue #1785); nil hides none.
-	mask   *secretmask.Masker
+	mask *secretmask.Masker
+	// remote is the remote MCP servers' tools (issue #1772, mcp.go); nil gives none.
+	remote RemoteMCP
 	logger *slog.Logger
 	// calls is how many tool calls run now (ToolCalls).
 	calls atomic.Int64

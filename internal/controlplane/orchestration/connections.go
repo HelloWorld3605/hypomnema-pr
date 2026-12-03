@@ -77,8 +77,13 @@ type Connection struct {
 	// 8), set with SetConnectionTimeouts; zero is the client's default. Zero for every other Connection.
 	ConnectTimeout time.Duration
 	CallTimeout    time.Duration
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// ToolsInclude and ToolsExclude are the names of a remote MCP server's tools agents are given, or are not
+	// (issue #1772, decision 9), set with SetConnectionToolFilter: an include list gives only its tools, and an
+	// exclude list takes its own away. Empty for every other Connection.
+	ToolsInclude []string
+	ToolsExclude []string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // The access of an action (issue #567): what the account can do at the service, beside the owner's answer for it.
@@ -272,6 +277,66 @@ func (s *Service) SetConnectionTimeouts(ctx context.Context, integration, label 
 	}
 
 	return s.ConnectionOf(ctx, integration, label)
+}
+
+// SetConnectionToolFilter sets which tools of a remote MCP server's Connection agents are given (issue #1772): nil
+// keeps a list as it is, and an empty one clears it.
+func (s *Service) SetConnectionToolFilter(ctx context.Context, integration, label string, include, exclude *[]string,
+) (Connection, error) {
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		row, err := q.GetConnection(ctx, store.GetConnectionParams{Integration: integration, Label: label})
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: connection %s:%s", ErrNotFound, integration, label)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		in, out := row.ToolsInclude, row.ToolsExclude
+		if include != nil {
+			in = nullNames(*include)
+		}
+
+		if exclude != nil {
+			out = nullNames(*exclude)
+		}
+
+		_, err = q.SetConnectionToolFilter(ctx, store.SetConnectionToolFilterParams{
+			ToolsInclude: in, ToolsExclude: out, Now: now, Integration: integration, Label: label,
+		})
+
+		return err
+	})
+	if err != nil {
+		return Connection{}, fmt.Errorf("setting the tools of %s:%s: %w", integration, label, err)
+	}
+
+	return s.ConnectionOf(ctx, integration, label)
+}
+
+// nullNames is a list of names as a JSON column: NULL when it is empty.
+func nullNames(names []string) sql.NullString {
+	if len(names) == 0 {
+		return sql.NullString{}
+	}
+
+	raw, err := json.Marshal(names)
+	if err != nil {
+		return sql.NullString{}
+	}
+
+	return sql.NullString{String: string(raw), Valid: true}
+}
+
+// namesOf reads a JSON column of names; what cannot be read is none.
+func namesOf(col sql.NullString) []string {
+	var names []string
+	if col.Valid {
+		_ = json.Unmarshal([]byte(col.String), &names)
+	}
+
+	return names
 }
 
 // SetConnectionSignInFailed records whether the service refused a
@@ -698,6 +763,8 @@ func connectionFromRow(r store.Connection) Connection {
 		GitSecretVersionID: r.GitSecretVersionID.String,
 		ConnectTimeout:     time.Duration(r.ConnectTimeoutMs.Int64) * time.Millisecond,
 		CallTimeout:        time.Duration(r.CallTimeoutMs.Int64) * time.Millisecond,
+		ToolsInclude:       namesOf(r.ToolsInclude),
+		ToolsExclude:       namesOf(r.ToolsExclude),
 		CreatedAt:          millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
 }

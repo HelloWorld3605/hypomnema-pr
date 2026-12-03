@@ -77,6 +77,11 @@ WHERE integration = @integration AND label = @label;
 UPDATE connections SET connect_timeout_ms = @connect_timeout_ms, call_timeout_ms = @call_timeout_ms, updated_at = @now
 WHERE integration = @integration AND label = @label;
 
+-- name: SetConnectionToolFilter :execrows
+-- The tools of a remote MCP server agents are given (issue #1772): JSON arrays of names; NULL is none.
+UPDATE connections SET tools_include = @tools_include, tools_exclude = @tools_exclude, updated_at = @now
+WHERE integration = @integration AND label = @label;
+
 -- name: SetConnectionChats :execrows
 UPDATE connections SET chats = @chats, updated_at = @now WHERE integration = @integration AND label = @label;
 

@@ -267,6 +267,8 @@ func CatalogOf(integration string) (Catalog, bool) {
 		return telegramCatalog(), true
 	case GitHubID:
 		return githubCatalog(), true
+	case MCPID:
+		return mcpCatalog(), true
 	}
 
 	return Catalog{}, false
