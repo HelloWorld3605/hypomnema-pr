@@ -351,7 +351,8 @@ test("both layouts get triage.md and the server's tools; the split's prompt list
   const world = worldOf(c, "split");
   assert.deepEqual(fakeWorld(world).tools, served.tools);
   assert.deepEqual(served.tools.find((t) => t.name === "memory").inputSchema.properties.command.enum,
-    ["view", "create", "insert"], "a read run is offered only what adds");
+    ["view", "create", "str_replace", "insert", "delete", "rename"],
+    "a read run is offered every command; the server refuses a rewrite off the owner's turn");
   const prompt = promptOf({ world, lines: ["- a line"] });
   const core = c.layouts.split.notes["context/owner.md"];
   assert.ok(prompt.includes(`## The owner's context\n\n${core}\n\n${topicList(c.layouts.split.notes)}\n\n${triage}`),

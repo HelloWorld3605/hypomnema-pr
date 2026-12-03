@@ -69,10 +69,11 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 	}
 
 	text := map[string]any{"type": "string"}
+	// A read run is offered every command, as the Bot's other chats are: whether a rewrite of the owner's context goes
+	// through is the server's to say, by the turn (memoryCall), since the owner may ask for one in that chat. The
+	// schema stays one per kind, so the tools a provider caches do not change from turn to turn (#1468 review 3).
 	commands := memorystore.Commands
-	if a.readRun {
-		commands = []string{memorystore.View, memorystore.Create, memorystore.Insert}
-	} else if a.owner {
+	if a.owner {
 		commands = []string{memorystore.View, memorystore.Insert, memorystore.StrReplace}
 	}
 
@@ -104,7 +105,8 @@ func memoryTool(a agent) (agenttool.BrowserTool, bool) {
 				"the topic notes beside it, each on one subject and starting with a frontmatter of its title, " +
 				"description and other names (aliases). Add lines to a note with insert (insert_text after " +
 				"insert_line; 0 is the top), or create a topic note for a subject no note has. Never change or " +
-				"remove a line: str_replace, delete and rename are refused, and so is every other file. Each note " +
+				"remove a line on your own: str_replace, delete and rename of them work only when the owner asks " +
+				"for it in this chat, and every other file stays as it is. Each note " +
 				"holds at most " + strconv.Itoa(memorystore.MaxNoteBytes) + " bytes, and a change past it is " +
 				"refused and changes nothing: leave the notes as they are and name in your answer the fact that " +
 				"was not saved. Never write a secret into them.",

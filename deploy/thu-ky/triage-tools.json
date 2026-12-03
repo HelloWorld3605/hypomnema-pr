@@ -4,14 +4,17 @@
  "tools": [
   {
    "name": "memory",
-   "description": "Read your memory, the directory /memories, with view. In this run you may only add to your notes of the owner's context, the notes directly under /memories/context/: /memories/context/owner.md, the core every run begins with, and the topic notes beside it, each on one subject and starting with a frontmatter of its title, description and other names (aliases). Add lines to a note with insert (insert_text after insert_line; 0 is the top), or create a topic note for a subject no note has. Never change or remove a line: str_replace, delete and rename are refused, and so is every other file. Each note holds at most 8192 bytes, and a change past it is refused and changes nothing: leave the notes as they are and name in your answer the fact that was not saved. Never write a secret into them.",
+   "description": "Read your memory, the directory /memories, with view. In this run you may only add to your notes of the owner's context, the notes directly under /memories/context/: /memories/context/owner.md, the core every run begins with, and the topic notes beside it, each on one subject and starting with a frontmatter of its title, description and other names (aliases). Add lines to a note with insert (insert_text after insert_line; 0 is the top), or create a topic note for a subject no note has. Never change or remove a line on your own: str_replace, delete and rename of them work only when the owner asks for it in this chat, and every other file stays as it is. Each note holds at most 8192 bytes, and a change past it is refused and changes nothing: leave the notes as they are and name in your answer the fact that was not saved. Never write a secret into them.",
    "inputSchema": {
     "properties": {
      "command": {
       "enum": [
        "view",
        "create",
-       "insert"
+       "str_replace",
+       "insert",
+       "delete",
+       "rename"
       ],
       "type": "string"
      },
