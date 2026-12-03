@@ -75,10 +75,21 @@ Read `hypomnema profiles list --json` to confirm the roles exist. A role has no 
 availability: these depend on the kind and the accounts. Do not dispatch a retired vendor copy instead.
 
 - `implementer` investigates and edits in one Task. Set `kind` on every Task and say in one line how open the
-  work is. Use `broad` when unsure (owner, 2026-11-18). Effort follows the kind; planner and reviewer use high.
-  - `broad` (high): "The API can take several shapes; refactor its callers and add regression tests."
-  - `narrow` (medium): "Fix the reproduced duplicate retry; preserve the response shape."
-  - `quick` (low): "Rename the setting in one file; the new name is fixed."
+  work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
+  Effort follows the kind; planner and reviewer use high. The rubric is learned from Gemini CLI's classifier
+  (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: the fast tier for work that is "highly specific,
+  bounded" with 1-3 tool calls, a stronger tier for 4+ dependent steps, design or deep debugging) and
+  oh-my-opencode's `unspecified-low` (contained work) and `unspecified-high` (multi-module work) categories
+  (`packages/model-core/src/category-model-requirements.ts:111-160`;
+  `packages/omo-opencode/src/tools/delegate-task/openai-categories.ts:147`, commit e47b8eef, says when to pick each).
+  - `quick` (low): a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
+    one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."
+  - `narrow` (medium): a planned change with a clear scope: a reproduced bug, review findings, a red CI run, tests
+    for existing code, or a small feature whose design is approved. "Fix the reproduced duplicate retry; preserve
+    the response shape."
+  - `broad` (high): work that needs 4+ dependent steps across modules, a new design, debugging an unknown cause
+    from symptoms, or a wide refactor. "The API can take several shapes; refactor its callers and add regression
+    tests."
 - `planner` researches and proposes a design without changing project files. Get independent review before the
   owner sees it. Load `investigate` and `review`.
 - `explorer` answers standalone questions when the relevant files are not known. Load `investigate`.
@@ -96,8 +107,7 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 - Never name a `runtime` or `model` unless the owner asks. Report an unavailable entry instead of substituting
   another yourself. While accounts cool, the scheduler walks the remaining chain. A Task with the owner's
   explicit runtime or model waits instead. Report fallbacks from the Dispatch's model and `chain_entry`.
-- A model is always named with its provider, `<provider>/<model>`, such as `opencode-go/deepseek-v4-pro` or
-  `claude-subscription/claude-opus-5-5`; a bare name is refused (issue #1002). Take the name from
+- A model is always named with its provider, `<provider>/<model>`, as `hypomnema models list` prints it; a bare name is refused (issue #1002). Take the name from
   `hypomnema models list` or the Dispatch's model.
 - A started Task and its follow-ups stay on their vendor unless its accounts run out. The next chain entry
   can then take over in the same worktree through the existing handoff. It is not handed off after an approved
@@ -137,6 +147,8 @@ its branch does not hold another Task's unmerged changes. So:
   commands whose results it gives, not a planned check; for a bug fix, its test failing on the base and passing
   with the fix, or why no cheap test reaches the bug and the closest check; for a UI change, desktop and phone
   screenshots of each changed screen and state, taken by its scenario in `web/tests`.
+- Write in each author Task's spec which line its pull request puts on the issue: `Closes #n` when the PR completes
+  the issue (the last PR of several too), `Refs #n` when it does part of it. Without it the worker uses `Refs #n`.
 - For a Task about a flaky test or a Task that asks for repeated test runs, load the `recovery` reference and
   copy its [test repeat rules](references/recovery.md#flaky-tests-and-repeat-runs) into the worker's spec.
 
@@ -175,6 +187,8 @@ to watch it here, `runs wait`. Do not follow up, answer its questions to the coo
 or finish it, even after a wait returns its events: a finished Run takes no fix round. When the owner wants it
 changed, pass the request to that chat with `hypomnema chat --chat <chat_id> --text-file <file>`, or tell the owner
 to write there. A question to the owner stays the owner's, and the owner may still cancel the Run.
+
+Promise the owner a later update only when something will wake you for it: a worker's report, a Task or Run event, a background command, a Routine or a wait you set. Otherwise finish the work now, or say plainly what it waits for and who must act.
 
 A chat with an open Run cannot be deleted, nor its Bot removed with its chats: the answer is a conflict until
 the Run is finished or canceled. Tell the owner which Run holds it; an ended Run lets the chat go as before.

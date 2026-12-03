@@ -69,7 +69,7 @@
   note in the glossary for a term. Dated research notes stay as written.
 - Every code change has a GitHub issue. Its body holds the design and plan for small changes. A multi-day change or
   a new module also gets a design section approved in the issue before code.
-- Code: branch `<issue>-<slug>`; commit subjects `type(scope): summary (#<issue>)`; one pull request per issue. The
+- Code: branch `<issue>-<slug>`; commit subjects `type(scope): summary (#<issue>)`; one pull request per issue. A PR that completes its issue says `Closes #n`; one that does part of it says `Refs #n`, and the PR that completes the last part says `Closes #n`. The
   agent watches CI, fixes red runs at the cause, and merges when green and approved.
 - Docs-only changes (`docs/`, `AGENTS.md`, `README`s) are committed and pushed straight to `main`, subject
   `docs: summary`: no issue, branch or pull request (owner, 2026-11-07). If the checkout is on another session's

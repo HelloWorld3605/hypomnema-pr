@@ -92,7 +92,12 @@ const writeRules =
 	"result, the scenario you exercised). A planned check is not a result. A bug fix shows its test failing on " +
 	"the base and passing with the fix, or says why no cheap test reaches the bug and names the closest check. " +
 	"A UI change embeds desktop and phone screenshots of each changed screen and state, taken by its browser " +
-	"test scenario. A repository's own pull request template keeps its other sections.\n"
+	"test scenario. A repository's own pull request template keeps its other sections.\n" +
+	// Issue #1803 (owner, 2026-12-03): GitHub's closing keywords (docs.github.com, "linking a pull request to an
+	// issue") close the issue on merge; Linear's magic words split closing from "Refs"-style linking the same way.
+	"- A pull request that completes its issue says `Closes #n`. A pull request that does part of an issue, such " +
+	"as one of several or a step of a plan, says `Refs #n`; the one that completes the last part says " +
+	"`Closes #n`. The Task's spec says which; when it does not, use `Refs #n`.\n"
 
 const rules =
 // Issue #672: Orca's worker "needs no progress updates unless the task asks"
