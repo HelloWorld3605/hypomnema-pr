@@ -458,7 +458,12 @@ func TestReviewsWaitingForCodexKeepTheirTimeWhenTheAccountHasNoFreedTime(t *test
 			w.alive(w.node)
 			require.Empty(t, w.schedule().Created)
 			for _, review := range reviews {
-				assert.Equal(t, gatewayCoolingReason(codexModel, reset.UnixMilli()), w.task(review.ID).WaitingReason)
+				// Codex's wait first, as before, then why each other entry cannot run (issue #1424).
+				assert.Equal(t, gatewayCoolingReason(codexModel, reset.UnixMilli())+"\n"+
+					"claude-subscription/claude-opus-5-5: skipped, the same vendor as the author (anthropic)\n"+
+					"opencode-go/deepseek-v4.1-flash: no account free until "+t0.Add(15*time.Hour).Format(time.RFC3339)+
+					"\nopencode-go/hy4-flash-free: no account free until "+t0.Add(15*time.Hour).Format(time.RFC3339),
+					w.task(review.ID).WaitingReason)
 			}
 
 			if signIn {

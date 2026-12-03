@@ -4,6 +4,12 @@ import { shot } from "./shot.js"
 
 // The Team page, built, against a fake client API, on a phone and a desktop: the Bots, the machines their work
 // runs on, the links between them, and who hands work to whom.
+// UI_THEME picks the theme of the pictures UI_CHECK keeps.
+
+test.beforeEach(async ({ page }) => {
+  const theme = process.env.UI_THEME
+  if (theme) await page.addInitScript((choice) => localStorage.setItem("theme", choice), theme)
+})
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString()
 
@@ -130,6 +136,19 @@ const tasks = [
   }),
 ]
 
+// A review held after its chain of models was tried (issue #1424): its own model rests, the next is the author's
+// vendor, and the last two rest too. Made-up times.
+const held1424 = task("tsk_5", "run_1", "Review the /health handler", {
+  profile: "reviewer",
+  runtime: undefined,
+  status: "ready",
+  waiting_reason:
+    "no account free for codex-subscription/gpt-6.2-sol until 2026-12-03T15:05:14Z\n" +
+    "claude-subscription/claude-opus-5-5: skipped, the same vendor as the author (anthropic)\n" +
+    "opencode-go/deepseek-v4.1-flash: no account free until 2026-12-04T00:00:00Z\n" +
+    "opencode-go/hy4-flash-free: waits for the first answer to another Task's request",
+})
+
 const asked = {
   id: "qst_1",
   dispatch_id: "dsp_3",
@@ -249,7 +268,7 @@ type Sent = { answers: unknown[]; decisions: unknown[] }
 
 async function fakeServer(
   page: Page,
-  start: { bots?: object[]; held?: boolean } = {},
+  start: { bots?: object[]; held?: boolean; waiting?: boolean } = {},
 ): Promise<Sent> {
   const sent: Sent = { answers: [], decisions: [] }
   let pending = start.held ? [held] : []
@@ -278,7 +297,7 @@ async function fakeServer(
 
         return json({ ...held, status: "approved", scope: "session" })
       case "/tasks":
-        return json({ data: tasks, runs, after: 5 })
+        return json({ data: start.waiting ? [...tasks, held1424] : tasks, runs, after: 5 })
       case "/questions":
         return json({ data: sent.answers.length ? [] : [asked] })
       case `/questions/${asked.id}/answer`:
@@ -463,6 +482,41 @@ test("a running worker's transcript is read in its Task's panel", async ({ page 
 
   await log.getByRole("button", { name: /go test \.\/internal\/e2e\// }).click()
   await expect(log).toContainText("FAIL TestHealth: got 404")
+})
+
+// Scenario: a review waits after its chain of models was tried (issue #1424). Its panel says its own model's wait
+// first, as before, then why each other model of its chain cannot run, each on a line of its own, wrapped to the
+// panel's width on a phone.
+test("a Task held on its chain says why each model cannot run", async ({ page }) => {
+  await fakeServer(page, { waiting: true })
+  await page.goto("/team?task=tsk_5")
+
+  const panel = page.getByRole("dialog")
+  await expect(panel.getByRole("heading", { name: "Review the /health handler" })).toBeVisible()
+  await expect(panel).toContainText(
+    "Waiting: no account free for codex-subscription/gpt-6.2-sol until 2026-12-03T15:05:14Z",
+  )
+  await page.waitForTimeout(300)
+  await shot(page, "task-chain-wait")
+
+  const lines = panel.getByRole("list").filter({ hasText: "opencode-go/deepseek-v4.1-flash" })
+  await expect(lines.getByRole("listitem")).toHaveText([
+    "claude-subscription/claude-opus-5-5: skipped, the same vendor as the author (anthropic)",
+    "opencode-go/deepseek-v4.1-flash: no account free until 2026-12-04T00:00:00Z",
+    "opencode-go/hy4-flash-free: waits for the first answer to another Task's request",
+  ])
+  // Each line is read whole: nothing is cut off or runs past the panel.
+  for (const line of await lines.getByRole("listitem").all()) {
+    await expect(line).toBeInViewport({ ratio: 1 })
+  }
+  expect(
+    await page.evaluate(
+      `[...document.querySelectorAll("[role=dialog] li")].every((e) => e.scrollWidth <= e.clientWidth)`,
+    ),
+  ).toBe(true)
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
 })
 
 // Scenario: a Bot opens its main chat, though another of its chats waits for the owner (issue #471); a Bot with no

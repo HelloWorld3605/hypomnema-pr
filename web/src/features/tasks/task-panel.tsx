@@ -21,7 +21,7 @@ import { ConfirmAction } from "@/features/runs/run-actions"
 import { QuestionForm } from "@/features/questions/question-form"
 import { workUsage } from "@/features/models/usage-state"
 import { useRun, useTask, useWork } from "@/features/work/use-work"
-import { waitingText } from "@/features/work/waiting"
+import { chainWaits, waitingText } from "@/features/work/waiting"
 import {
   boardCards,
   evidenceLink,
@@ -80,6 +80,7 @@ function PanelBody({ taskId }: { taskId: string }) {
   const { task, run } = card
   const waiting =
     task.status === "ready" && !card.question ? waitingText(task.waiting_reason) : undefined
+  const chain = waiting ? chainWaits(task.waiting_reason) : []
   const pr = pullRequest(task)
   const dispatch = task.latest_dispatch
   const live = isLive(dispatch)
@@ -140,6 +141,20 @@ function PanelBody({ taskId }: { taskId: string }) {
               </a>
             )}
           </div>
+
+          {/* Why each other model of its chain cannot run either (issue #1424), one wrapped line each, so a long
+              model name or time is read whole on a phone. */}
+          {chain.length > 0 && (
+            <Section title="Other models of its chain">
+              <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
+                {chain.map((line) => (
+                  <li key={line} className="[overflow-wrap:anywhere]">
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
 
           <PendingApprovals taskId={task.id} />
           {card.question && <QuestionForm question={card.question} showSummary={false} />}

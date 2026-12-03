@@ -153,7 +153,9 @@ func TestRoleWaitsForTheFirstResetWhenNoBackupIsUsable(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, response.Code)
 	require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
 
-	wantReason := "no account free for " + first.Model + " until " + reset.Format(time.RFC3339)
+	// Its own entry's line first, as before, then its backup's (issue #1424).
+	wantReason := "no account free for " + first.Model + " until " + reset.Format(time.RFC3339) + "\n" +
+		"claude-subscription/claude-opus-5-5: no account free until " + t0.Add(2*time.Hour).Format(time.RFC3339)
 	for range 90 {
 		w.alive(w.node)
 		require.Empty(t, w.schedule().Created)
