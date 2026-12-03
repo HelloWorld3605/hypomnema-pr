@@ -22,14 +22,23 @@ import (
 func (sw *secretaryWorld) wake() string {
 	sw.t.Helper()
 
+	pi, _ := sw.wakeIn()
+
+	return pi
+}
+
+// wakeIn is wake with the run's chat.
+func (sw *secretaryWorld) wakeIn() (pi, chat string) {
+	sw.t.Helper()
+
 	_, runID := sw.check()
 	woke, err := sw.svc.WakeRoutineRun(sw.t.Context(), runID, "- Lark chat ThanhTV: 1 new\n")
 	require.NoError(sw.t, err)
 
-	pi, err := sw.svc.AddBotToken(sw.t.Context(), "pi", woke.Run.ChatID, sw.bot.ID)
+	pi, err = sw.svc.AddBotToken(sw.t.Context(), "pi", woke.Run.ChatID, sw.bot.ID)
 	require.NoError(sw.t, err)
 
-	return pi
+	return pi, woke.Run.ChatID
 }
 
 func memoryArgs(t *testing.T, args map[string]any) string {
@@ -54,7 +63,7 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 
 	sw := newSecretaryWorld(t)
 	ctx := t.Context()
-	pi := sw.wake()
+	pi, triage := sw.wakeIn()
 	dir := memorystore.BotDir(sw.bot.ID)
 	topic := "/memories/context/lumen.md"
 
@@ -87,7 +96,7 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 	} {
 		_, text, failed := sw.use(pi, agenttool.ToolMemory, memoryArgs(t, args))
 		assert.True(t, failed, "%v", args)
-		assert.Contains(t, text, "This run may only add to the owner's context", "%v", args)
+		assert.Contains(t, text, "may only add to the owner's context", "%v", args)
 		assert.Contains(t, text, "Nothing was changed", "%v", args)
 		assert.Contains(t, text, "in your answer, for the owner", "%v", args)
 	}
@@ -154,10 +163,31 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, note.Text, after.Text, "a change past the limit changes nothing")
 
-	// A chat of the Bot's own, which the owner watches, still changes and removes them.
+	// On the owner's turn they change and go, in the read run's own chat too: he asks there, and only his context
+	// changes, while the rest of the memory stays out of that chat's reach.
+	_, err = sw.svc.AddChatMessage(ctx, triage, orchestration.ChatOwner, "sửa giúp anh dòng VTII")
+	require.NoError(t, err)
+
+	_, text, failed = sw.use(pi, agenttool.ToolMemory, memoryArgs(t, map[string]any{"command": memorystore.StrReplace,
+		"path": memorystore.ContextFile, "old_str": "his lead at VTII;", "new_str": "his lead at VTII (VMAP);"}))
+	require.False(t, failed, "his turn in the triage's chat: %s", text)
+
+	for _, args := range []map[string]any{
+		{"command": memorystore.Insert, "path": "/memories/MEMORY.md", "insert_line": 0, "insert_text": "x"},
+		{"command": memorystore.StrReplace, "path": "/memories/people.md", "old_str": "Kai", "new_str": "Kai Yong"},
+		{"command": memorystore.Rename, "old_path": topic, "new_path": "/memories/lumen.md"},
+	} {
+		_, text, failed := sw.use(pi, agenttool.ToolMemory, memoryArgs(t, args))
+		assert.True(t, failed, "%v", args)
+		assert.Contains(t, text, agenttool.ReadRunRefusal, "%v", args)
+	}
+
+	// A chat of the Bot's own, where the owner asks, changes and removes them.
 	chat, err := sw.svc.CreateChat(ctx, sw.bot.ID, "")
 	require.NoError(t, err)
 	own, err := sw.svc.AddBotToken(ctx, "pi", chat.ID, sw.bot.ID)
+	require.NoError(t, err)
+	_, err = sw.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "sửa ghi chú giúp anh")
 	require.NoError(t, err)
 
 	for _, args := range []map[string]any{
@@ -171,7 +201,7 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 
 	changed, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
 	require.NoError(t, err)
-	assert.Contains(t, changed.Text, "his lead at VTII, VMAP")
+	assert.Contains(t, changed.Text, "his lead at VTII, VMAP (VMAP);")
 
 	_, err = sw.svc.Memories().ReadNote(ctx, dir, topic)
 	require.Error(t, err, "the owner's chat removed the topic note")
@@ -307,7 +337,7 @@ func TestReviewScheduledBriefMustOnlyAdd(t *testing.T) {
 	} {
 		text, failed := use(pi, args)
 		assert.True(t, failed, "startedBy=schedule access=full ownerTurn=false refused=%v: %v", failed, args)
-		assert.Contains(t, text, "This run may only add to the owner's context", "%v", args)
+		assert.Contains(t, text, "may only add to the owner's context", "%v", args)
 	}
 
 	for path, want := range map[string]string{memorystore.ContextFile: core, topic: lumen} {

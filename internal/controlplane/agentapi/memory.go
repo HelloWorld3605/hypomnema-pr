@@ -155,22 +155,14 @@ func (s *Server) memoryCall(w http.ResponseWriter, r *http.Request, a agent, cal
 
 		return
 	}
-	if a.readRun && !memorystore.ReadRunMayChange(c) {
-		refusal := agenttool.ReadRunRefusal
-		if memorystore.Rewrites(c) {
-			refusal = agenttool.ReadRunAddOnlyRefusal
-		}
+	// The owner's context is changed or removed only on the owner's turn (issue #1468, reviews of #1770): any other
+	// turn of a Bot's pi, whatever started it (a schedule, Run now, the Bot's own routines run, a background command's
+	// wake-up, a Channel person) and whatever its run, may only add to it. Hermes gates its memory on whether a review
+	// is in the background and unattended (tools/skill_provenance.py:43-44, is_unattended_review;
+	// tools/memory_tool.py:179-219, _background_delete_gate); here the turn says it (OwnerTurn).
+	ownersChange := false
 
-		answerTool(w, refusal, true)
-
-		return
-	}
-
-	// A full run its schedule started is not watched either (the brief, deploy/thu-ky/setup.sh): off the owner's turn
-	// it may only add to the owner's context, and keeps the rest of a full run (issue #1468, review of #1770). Hermes's
-	// gate holds while a review is in the background and nobody attends it (tools/skill_provenance.py:43-44,
-	// is_unattended_review; tools/memory_tool.py:179-219); the owner writing in the run's chat is his turn.
-	if !a.readRun && a.scheduledRun && memorystore.RewritesContext(c) {
+	if a.bot != "" && a.chatID != "" && memorystore.RewritesContext(c) {
 		mine, err := s.store.OwnerTurn(ctx, a.chatID)
 		if err != nil {
 			s.fail(w, r, err)
@@ -183,6 +175,15 @@ func (s *Server) memoryCall(w http.ResponseWriter, r *http.Request, a agent, cal
 
 			return
 		}
+
+		// A read run's chat changes nothing but his context, even on his turn.
+		ownersChange = !a.readRun || memorystore.WithinContext(c)
+	}
+
+	if a.readRun && !ownersChange && !memorystore.ReadRunMayChange(c) {
+		answerTool(w, agenttool.ReadRunRefusal, true)
+
+		return
 	}
 
 	dir := memorystore.BotDir(a.bot)

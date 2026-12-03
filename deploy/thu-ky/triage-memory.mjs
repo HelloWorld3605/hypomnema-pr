@@ -33,9 +33,9 @@ const contextNote = "context/owner.md";
 // READ_RUN_REFUSAL is agenttool.ReadRunRefusal, what a read run's refused command answers; ADD_ONLY_REFUSAL is
 // agenttool.ReadRunAddOnlyRefusal, what its str_replace, delete and rename answer.
 export const READ_RUN_REFUSAL = "This run reads only; do not try another way.";
-export const ADD_ONLY_REFUSAL = "This run may only add to the owner's context: str_replace, delete and rename are " +
-  "refused here. Nothing was changed. Add a line with insert, or a new topic note with create; a change or removal " +
-  "you think is needed goes in your answer, for the owner.";
+export const ADD_ONLY_REFUSAL = "This turn is not the owner's, so it may only add to the owner's context: " +
+  "str_replace, delete and rename of a note there are refused. Nothing was changed. Add a line with insert, or a new " +
+  "topic note with create; a change or removal you think is needed goes in your answer, for the owner.";
 // The answer to arguments Go's json.Unmarshal cannot read into memorystore.Command (agentapi memoryCall).
 const unreadable = "memory takes {command, path, ...} as its description says";
 
@@ -98,11 +98,22 @@ const rewrites = ["str_replace", "delete", "rename"];
 // context/.
 const isContextNote = (rel) => /^context\/[^/]+$/.test(rel);
 
-// gate is the read run's gate, memorystore.ReadRunMayChange and agentapi's memoryCall: undefined when the run may run
-// the command, else its refusal.
+// rewritesContext is memorystore.RewritesContext: a str_replace, delete or rename that names a note of the owner's
+// context, /memories/context, or /memories.
+const rewritesContext = (args) => rewrites.includes(args.command) &&
+  [args.path, args.old_path, args.new_path].some((p) => {
+    if (p === undefined || p === null || p === "") return false;
+    const { rel, error } = relPath(p);
+    return !error && (rel === "" || rel === "context" || isContextNote(rel));
+  });
+
+// gate is the read run's gate, agentapi's memoryCall: undefined when the run may run the command, else its refusal. A
+// replayed run is never the owner's turn, so a rewrite of his context answers that the turn may only add
+// (memorystore.RewritesContext), and any other change but create and insert in it answers that the run reads only
+// (memorystore.ReadRunMayChange).
 export function gate(args) {
   if (args.command === "view") return undefined;
-  if (rewrites.includes(args.command)) return ADD_ONLY_REFUSAL;
+  if (rewritesContext(args)) return ADD_ONLY_REFUSAL;
   if (!adds.includes(args.command)) return READ_RUN_REFUSAL;
   const { rel, error } = relPath(args.path);
   return !error && isContextNote(rel) ? undefined : READ_RUN_REFUSAL;

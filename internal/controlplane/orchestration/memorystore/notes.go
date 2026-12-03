@@ -93,8 +93,8 @@ func Rewrites(c Command) bool {
 
 // RewritesContext says whether a command would rewrite or remove the owner's context: a str_replace, delete or rename
 // whose path, or either path of a rename, is a note of it, /memories/context itself, or /memories, which holds it.
-// It is what a run nobody watches is refused off the owner's turn, read run or full (issue #1468, review of #1770);
-// its other notes stay its own. A path that is not one is refused by Run itself.
+// It is what a Bot's pi is refused in a turn that is not the owner's, whatever chat or run it is in (issue #1468,
+// reviews of #1770); its other notes stay its own. A path that is not one is refused by Run itself.
 func RewritesContext(c Command) bool {
 	if !Rewrites(c) {
 		return false
@@ -111,6 +111,27 @@ func RewritesContext(c Command) bool {
 	}
 
 	return false
+}
+
+// WithinContext says whether every path a command names is in the owner's context: a note directly under
+// /memories/context or that directory. A read run's chat changes nothing else, even on the owner's turn.
+func WithinContext(c Command) bool {
+	named := false
+
+	for _, p := range []string{c.Path, c.OldPath, c.NewPath} {
+		if p == "" {
+			continue
+		}
+
+		rel, err := relPath(p)
+		if err != nil || (rel != contextDir && !isContextNote(rel)) {
+			return false
+		}
+
+		named = true
+	}
+
+	return named
 }
 
 // BotContextTx is a Bot's context note, empty when it has none, with the caller's queries: what a prompt run of its

@@ -129,7 +129,11 @@ test("a read run only adds: str_replace, delete and rename are refused with the 
   }
   assert.equal(m.call({ command: "undo", path: owner }).error, READ_RUN_REFUSAL, "an unknown command");
   assert.deepEqual(m.notes(), start, "nothing changed");
-  assert.match(ADD_ONLY_REFUSAL, /^This run may only add to the owner's context: str_replace, delete and rename are /);
+  assert.match(ADD_ONLY_REFUSAL, /^This turn is not the owner's, so it may only add to the owner's context: str_replace, /);
+  for (const c of [{ command: "str_replace", path: "/memories/MEMORY.md", old_str: "x", new_str: "z" },
+    { command: "delete", path: "/memories/projects/lumen.md" }, { command: "rename", old_path: "/memories/a.md", new_path: "/memories/b.md" }]) {
+    assert.equal(m.call(c).error, READ_RUN_REFUSAL, `${c.command} outside the owner's context: the run reads only`);
+  }
 });
 
 test("a read run adds only to the notes directly under context/, the core and the topic notes", () => {
@@ -159,7 +163,9 @@ test("a read run adds only to the notes directly under context/, the core and th
       if (may && command !== "str_replace") {
         assert.equal(got.error, undefined, name);
       } else {
-        assert.equal(got.error, command === "str_replace" ? ADD_ONLY_REFUSAL : READ_RUN_REFUSAL, name);
+        const ofContext = command === "str_replace" && ["/memories/context/owner.md", "/memories/context/lumen.md",
+          "/memories/context"].includes(path);
+        assert.equal(got.error, ofContext ? ADD_ONLY_REFUSAL : READ_RUN_REFUSAL, name);
         assert.deepEqual(m.notes(), notes, `${name}: a refused change changes nothing`);
         assert.equal(m.call({ command: "view", path: "/memories/MEMORY.md" }).text,
           "Here's the content of /memories/MEMORY.md with line numbers:\n     1\tidx", name);
