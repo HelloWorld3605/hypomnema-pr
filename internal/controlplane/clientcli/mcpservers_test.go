@@ -179,6 +179,7 @@ func mcpCLIWorld(t *testing.T, handler http.Handler) (*world, *httptest.Server, 
 func TestReviewReturnedStatusDoesNotPrintHeader(t *testing.T) {
 	t.Parallel()
 
+	//nolint:gosec // G101: a made-up key of a test, which the server repeats back.
 	const token = "ctx7sk-echoed-secret-0123456789"
 
 	w, remote, _ := mcpCLIWorld(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

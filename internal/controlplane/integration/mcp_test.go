@@ -249,7 +249,13 @@ func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 	t.Parallel()
 
 	w, m := mcpWorld(t)
-	ctx := t.Context()
+
+	// After every case: nothing reached the vault. The cases run side by side, so it is read once they all ended.
+	t.Cleanup(func() {
+		secrets, err := w.vault.List(context.WithoutCancel(t.Context()))
+		require.NoError(t, err)
+		assert.Empty(t, secrets)
+	})
 
 	for name, server := range map[string]integration.MCPServer{
 		"http":                 {URL: "http://mcp.example.com/mcp"},
@@ -266,28 +272,32 @@ func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 		"call too short":       {URL: m.URL, CallTimeout: ptr(time.Millisecond)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", server)
+			t.Parallel()
+
+			_, err := w.svc.ConnectMCP(t.Context(), integration.MCPID, "docs", server)
 			require.ErrorIs(t, err, integration.ErrInvalid)
 			assert.NotContains(t, err.Error(), "secret-value")
 		})
 	}
 
 	t.Run("a tab in a value is a header's", func(t *testing.T) {
-		_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "tabbed", integration.MCPServer{
+		t.Parallel()
+
+		_, err := w.svc.ConnectMCP(t.Context(), integration.MCPID, "tabbed", integration.MCPServer{
 			URL: m.URL, Headers: map[string]string{"X-Key": "a\tb"},
 		})
 		require.NoError(t, err)
 
-		_, err = w.svc.Disconnect(ctx, integration.MCPID, "tabbed")
+		_, err = w.svc.Disconnect(t.Context(), integration.MCPID, "tabbed")
 		require.NoError(t, err)
 	})
 
-	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "Docs!", integration.MCPServer{URL: m.URL})
-	require.ErrorIs(t, err, integration.ErrInvalid, "a label")
+	t.Run("a label", func(t *testing.T) {
+		t.Parallel()
 
-	secrets, err := w.vault.List(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, secrets)
+		_, err := w.svc.ConnectMCP(t.Context(), integration.MCPID, "Docs!", integration.MCPServer{URL: m.URL})
+		require.ErrorIs(t, err, integration.ErrInvalid)
+	})
 }
 
 func ptr[T any](v T) *T { return &v }
