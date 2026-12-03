@@ -73,6 +73,110 @@ type GitHub struct {
 	reviews []Made
 	// heldReviews are the next answers to a review made held back, in order (HoldNextReview).
 	heldReviews []*heldRead
+	// parents are main's commits, each by its parent (MainCommit); commitCI the workflow runs of each commit (MainCI);
+	// commitReads and compares count the reads of a commit's checks and the comparisons of two commits.
+	parents     map[string]string
+	commitCI    map[string][]Run
+	commitReads int
+	compares    int
+}
+
+// Run is a workflow's run on a commit: its workflow's name, GitHub's id of it, and its conclusion in GitHub's words,
+// SUCCESS or FAILURE; "" while it runs.
+type Run struct {
+	Name       string
+	ID         int64
+	Conclusion string
+}
+
+// RunURL is the page of run id of kl3inIT/hypomnema.
+func RunURL(id int64) string {
+	return fmt.Sprintf("https://github.com/kl3inIT/hypomnema/actions/runs/%d", id)
+}
+
+// MainCommit makes sha a commit of main whose parent is parent ("" for none).
+func (g *GitHub) MainCommit(sha, parent string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.parents == nil {
+		g.parents = map[string]string{}
+	}
+
+	g.parents[sha] = parent
+}
+
+// MainCI sets the workflow runs of commit sha, each with a check run of the same name; a run with no conclusion
+// runs.
+func (g *GitHub) MainCI(sha string, runs ...Run) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	if g.commitCI == nil {
+		g.commitCI = map[string][]Run{}
+	}
+
+	g.commitCI[sha] = runs
+}
+
+// CommitReads is how many times a commit's checks were read, and Compares how many times two commits were compared.
+func (g *GitHub) CommitReads() (int, int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	return g.commitReads, g.compares
+}
+
+// contains says whether main's commit head is base or a descendant of it. g.mu is held.
+func (g *GitHub) contains(base, head string) bool {
+	for at, ok := head, true; ok && at != ""; at, ok = g.parents[at] {
+		if at == base {
+			return true
+		}
+	}
+
+	return false
+}
+
+// commit answers the GraphQL read of a commit's checks: each workflow run's check suite and check run, and the
+// suite an installed App without a run of its own leaves QUEUED for ever. g.mu is held.
+func (g *GitHub) commit(sha string) (*http.Response, error) {
+	g.commitReads++
+
+	runs, ok := g.commitCI[sha]
+	if !ok {
+		return answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{"object": nil}}})
+	}
+
+	suites := []any{map[string]any{"status": "QUEUED", "conclusion": nil, "workflowRun": nil}}
+	contexts := []any{}
+
+	for _, r := range runs {
+		status, conclusion, completed := "IN_PROGRESS", any(nil), any(nil)
+		if r.Conclusion != "" {
+			status, conclusion, completed = "COMPLETED", r.Conclusion, "2026-12-03T06:22:00Z"
+		}
+
+		suites = append(suites, map[string]any{"status": status, "conclusion": conclusion, "workflowRun": map[string]any{
+			"databaseId": r.ID, "url": RunURL(r.ID), "workflow": map[string]any{"name": r.Name},
+		}})
+		contexts = append(contexts, map[string]any{
+			"__typename": "CheckRun", "name": r.Name, "status": status, "conclusion": conclusion,
+			"startedAt": "2026-12-03T06:16:03Z", "completedAt": completed,
+			"checkSuite": map[string]any{"workflowRun": map[string]any{
+				"event": "push", "workflow": map[string]any{"name": r.Name},
+			}},
+		})
+	}
+
+	return answer(http.StatusOK, map[string]any{"data": map[string]any{"repository": map[string]any{
+		"object": map[string]any{
+			"statusCheckRollup": map[string]any{"contexts": map[string]any{
+				"pageInfo": map[string]any{"hasNextPage": false}, "nodes": contexts,
+			}},
+			"checkSuites": map[string]any{"nodes": suites},
+		},
+	}}})
 }
 
 // HoldNextReview makes the next review made be made when its POST arrives, but its answer be given only once release
@@ -370,6 +474,32 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 			"id": 70000 + len(g.posted), "html_url": fmt.Sprintf("https://github.com%s#issuecomment-%d",
 				strings.TrimPrefix(strings.TrimSuffix(path, "/comments"), "/repos"), 70000+len(g.posted)),
 		})
+	case r.Method == http.MethodGet && strings.HasPrefix(strings.ToLower(path), "/repos/kl3init/hypomnema/compare/"):
+		g.compares++
+
+		base, head, ok := strings.Cut(path[len("/repos/kl3inIT/hypomnema/compare/"):], "...")
+
+		switch {
+		case !ok:
+		case base == head:
+			return answer(http.StatusOK, map[string]any{"status": "identical"})
+		case g.contains(base, head):
+			return answer(http.StatusOK, map[string]any{"status": "ahead"})
+		case g.contains(head, base):
+			return answer(http.StatusOK, map[string]any{"status": "behind"})
+		default:
+			return answer(http.StatusOK, map[string]any{"status": "diverged"})
+		}
+	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "object(oid:"):
+		var asked struct {
+			Variables struct {
+				OID string `json:"oid"`
+			} `json:"variables"`
+		}
+
+		_ = json.Unmarshal(sent, &asked)
+
+		return g.commit(asked.Variables.OID)
 	case r.Method == http.MethodPost && path == "/graphql":
 		g.reads++
 		g.asked = append(g.asked, auth)
@@ -533,6 +663,44 @@ func WorkflowRunCompleted(number int, conclusion string) []byte {
 	}
 
 	return raw
+}
+
+// PushWorkflowRunCompleted is the body of a workflow_run delivery for a run on a push to main of kl3inIT/hypomnema
+// that completed at sha with conclusion (issue #1780). Its fields are those of CI's run 47048733681 on main's
+// c124f205, as GitHub's API gave it on 2026-12-03: a push names no pull request.
+func PushWorkflowRunCompleted(sha string, id int64, conclusion string) []byte {
+	body := base()
+	body["action"] = "completed"
+	body["workflow_run"] = map[string]any{
+		"id": id, "name": "CI", "node_id": "WFR_kwLOVk1e1c8AAAAK9FKz8Q", "head_branch": "main", "head_sha": sha,
+		"path": ".github/workflows/ci.yml", "display_title": "Merge pull request #1778 from kl3inIT/hyp/tsk_1",
+		"run_number": 2741, "event": "push", "status": "completed", "conclusion": conclusion,
+		"workflow_id": 409993058, "check_suite_id": 127243652803, "url": fmt.Sprintf(
+			"https://api.github.com/repos/kl3inIT/hypomnema/actions/runs/%d", id),
+		"html_url": RunURL(id), "pull_requests": []any{}, "run_attempt": 1,
+		"created_at": "2026-12-03T06:16:03Z", "updated_at": "2026-12-03T06:22:00Z",
+		"head_commit": map[string]any{"id": sha, "message": "Merge pull request #1778"},
+	}
+	body["sender"] = person(Person{Login: "kl3inIT", ID: OwnerUserID})
+
+	return encode(body)
+}
+
+// PushCheckSuiteCompleted is the body of a check_suite delivery for GitHub Actions' suite on a push to main of
+// kl3inIT/hypomnema that completed at sha with conclusion (issue #1780), with the fields of suite 127243652803 on
+// main's c124f205, as GitHub's API gave it on 2026-12-03.
+func PushCheckSuiteCompleted(sha, before, conclusion string) []byte {
+	body := base()
+	body["action"] = "completed"
+	body["check_suite"] = map[string]any{
+		"id": 127243652803, "node_id": "CS_kwDOVk1e1c8AAAAdoFAOww", "head_branch": "main", "head_sha": sha,
+		"status": "completed", "conclusion": conclusion, "before": before, "after": sha, "pull_requests": []any{},
+		"app": map[string]any{"id": 15368, "slug": "github-actions"}, "latest_check_runs_count": 1,
+		"created_at": "2026-12-03T06:16:03Z", "updated_at": "2026-12-03T06:22:00Z",
+	}
+	body["sender"] = person(Person{Login: "kl3inIT", ID: OwnerUserID})
+
+	return encode(body)
 }
 
 // Person is who writes a comment or a review on GitHub: a login and GitHub's id of it, and the account's type, User
