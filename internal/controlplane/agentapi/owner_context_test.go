@@ -340,3 +340,194 @@ func TestReviewScheduledBriefMustOnlyAdd(t *testing.T) {
 		"old_str": old + "\n", "new_str": ""})
 	require.False(t, failed, "his turn: %s", text)
 }
+
+// briefWorld is the brief Routine as deploy/thu-ky/setup.sh makes it (full, 08:00 and 17:00 Hanoi time) on a Bot
+// whose owner's context holds a core and a topic note, on a held clock at 07:30 Hanoi time.
+type briefWorld struct {
+	*world
+	clock *heldClock
+	bot   orchestration.Bot
+	brief routinestore.Routine
+	dir   memorystore.Dir
+	core  string
+}
+
+const lumenInvoices = "- Lumen invoices go to chị Châu on Zalo at each month's end. (zalo g_lumen, z_c04)"
+
+func newBriefWorld(t *testing.T) *briefWorld {
+	t.Helper()
+
+	clock := newHeldClock(time.Date(2026, 12, 3, 0, 30, 0, 0, time.UTC))
+	bw := &briefWorld{world: newWorldAt(t, clock), clock: clock, core: "## Recurring processes\n" + lumenInvoices + "\n"}
+	ctx := t.Context()
+
+	var err error
+
+	bw.bot, err = bw.svc.PutBot(ctx, orchestration.Bot{Name: "Thư ký"})
+	require.NoError(t, err)
+
+	bw.brief, err = bw.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: bw.bot.ID, Name: "brief", Kind: routinestore.RoutinePrompt, Prompt: "Write the owner's brief now.",
+		Cron: "0 8,17 * * *", Timezone: "Asia/Ho_Chi_Minh",
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+
+	bw.dir = memorystore.BotDir(bw.bot.ID)
+	_, err = bw.svc.Memories().WriteNote(ctx, bw.dir, memorystore.ContextFile, bw.core)
+	require.NoError(t, err)
+
+	_, _, err = bw.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	return bw
+}
+
+// scheduled runs the brief at 08:00, by its schedule, and gives its chat and its pi's token.
+func (bw *briefWorld) scheduled() (chat, pi string) {
+	bw.t.Helper()
+
+	bw.clock.Add(time.Hour)
+
+	started, _, err := bw.svc.ClaimDueRoutines(bw.t.Context(), 0)
+	require.NoError(bw.t, err)
+	require.Len(bw.t, started, 1)
+
+	chat = started[0].Run.ChatID
+	pi, err = bw.svc.AddBotToken(bw.t.Context(), "pi", chat, bw.bot.ID)
+	require.NoError(bw.t, err)
+
+	return chat, pi
+}
+
+// rewrite has pi replace the old invoice line of the core, and says whether it was refused, with the text.
+func (bw *briefWorld) rewrite(pi string) (string, bool) {
+	bw.t.Helper()
+
+	_, text, failed := bw.use(pi, agenttool.ToolMemory, memoryArgs(bw.t, map[string]any{
+		"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "on Zalo", "new_str": "by mail",
+	}))
+
+	return text, failed
+}
+
+// backgroundEnds has a background command of the chat end, which wakes the chat's pi (orchestration.EndBackground).
+func (bw *briefWorld) backgroundEnds(chat string) {
+	bw.t.Helper()
+
+	ctx := bw.t.Context()
+	require.NoError(bw.t, bw.svc.StartBackground(ctx, chat, "pi", "bg_build01"))
+
+	code := 0
+	woke, err := bw.svc.EndBackground(ctx, chat, orchestration.BackgroundEnd{ID: "bg_build01", ExitCode: &code})
+	require.NoError(bw.t, err)
+	require.True(bw.t, woke)
+}
+
+// Scenario: review round 2 of PR #1770 (#1468 step 3): the brief started off its schedule is no more watched than a
+// scheduled one. The Bot runs it in the background with its routines tool from its own chat (the path the owner's
+// Run now takes too); the run's own pi is off the owner's turn, so it may only add to the owner's context: its
+// str_replace of the core is refused and changes nothing.
+func TestReview1770BotStartsBriefInBackground(t *testing.T) {
+	t.Parallel()
+
+	w, _, _ := gatewayWorld(t, false, map[string]string{})
+	ctx := t.Context()
+
+	brief, err := w.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
+		Bot: orchestration.DefaultBotID, Name: "brief", Kind: routinestore.RoutinePrompt,
+		Prompt: "Write the owner's brief now.", Cron: "0 8,17 * * *", Timezone: "Asia/Ho_Chi_Minh",
+	}, routinestore.RoutineAuthor{})
+	require.NoError(t, err)
+
+	dir := memorystore.BotDir(orchestration.DefaultBotID)
+	core := "## Recurring processes\n" + lumenInvoices + "\n"
+	_, err = w.svc.Memories().WriteNote(ctx, dir, memorystore.ContextFile, core)
+	require.NoError(t, err)
+
+	_, _, err = w.svc.AddToken(ctx, "pi", bearertoken.Coordinator)
+	require.NoError(t, err)
+
+	own, err := w.svc.CreateChat(ctx, orchestration.DefaultBotID, "")
+	require.NoError(t, err)
+	mine, err := w.svc.AddBotToken(ctx, "pi", own.ID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	_, text, failed := w.use(mine, agenttool.ToolRoutines, routineArgs(t, map[string]any{"action": "run", "name": "brief"}))
+	require.False(t, failed, text)
+	require.Contains(t, text, "it goes on in the background")
+
+	runs, _, err := w.svc.Routines().RoutineRunPage(ctx, brief.ID, 1, 0)
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	require.Equal(t, routinestore.StartedByHand, runs[0].StartedBy)
+
+	pi, err := w.svc.AddBotToken(ctx, "pi", runs[0].ChatID, orchestration.DefaultBotID)
+	require.NoError(t, err)
+
+	turn, err := w.svc.OwnerTurn(ctx, runs[0].ChatID)
+	require.NoError(t, err)
+	require.False(t, turn)
+
+	_, text, failed = w.use(pi, agenttool.ToolMemory, memoryArgs(t, map[string]any{
+		"command": memorystore.StrReplace, "path": memorystore.ContextFile, "old_str": "on Zalo", "new_str": "by mail",
+	}))
+	assert.True(t, failed, "source=manual access=full ownerTurn=false refused=%v: %s", failed, text)
+	assert.Contains(t, text, "may only add to the owner's context")
+
+	kept, err := w.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Equal(t, core, kept.Text, "the old line is kept")
+}
+
+// Scenario: review round 2 of PR #1770: the owner asks, in the scheduled brief's chat, to correct his context; pi has
+// his message as its turn, and a background command of the chat ends meanwhile. Its wake-up waits for that turn to
+// end: the turn pi runs is still the owner's, so his correction goes through.
+func TestReview1770PendingWakeUpKeepsTheOwnersTurn(t *testing.T) {
+	t.Parallel()
+
+	bw := newBriefWorld(t)
+	ctx := t.Context()
+	chat, pi := bw.scheduled()
+
+	asked, err := bw.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "sửa dòng hóa đơn Lumen: gửi qua mail")
+	require.NoError(t, err)
+	require.NoError(t, bw.svc.MarkDelivered(ctx, chat, asked.Seq), "pi has his message as its turn")
+
+	bw.backgroundEnds(chat)
+
+	text, failed := bw.rewrite(pi)
+	assert.False(t, failed, "the owner's turn, its wake-up still waiting: %s", text)
+}
+
+// Scenario: review round 2 of PR #1770: the brief's chat outlives its run's record, which the control plane removes
+// after a while (routinestore.PruneRoutineRuns). A background command of that chat ending wakes its pi with no turn of
+// the owner's, so it may only add to his context, record or none.
+func TestReview1770ReopenedBriefChatOnlyAdds(t *testing.T) {
+	t.Parallel()
+
+	bw := newBriefWorld(t)
+	ctx := t.Context()
+	chat, pi := bw.scheduled()
+
+	runs, _, err := bw.svc.Routines().RoutineRunPage(ctx, bw.brief.ID, 1, 0)
+	require.NoError(t, err)
+	_, err = bw.svc.FinishRoutineRun(ctx, runs[0].ID, routinestore.RunResult{State: routinestore.RunSucceeded})
+	require.NoError(t, err)
+
+	bw.clock.Add(8 * 24 * time.Hour)
+	require.NoError(t, bw.svc.Routines().PruneRoutineRuns(ctx))
+
+	runs, _, err = bw.svc.Routines().RoutineRunPage(ctx, bw.brief.ID, 1, 0)
+	require.NoError(t, err)
+	require.Empty(t, runs, "the run's record is gone")
+
+	bw.backgroundEnds(chat)
+
+	text, failed := bw.rewrite(pi)
+	assert.True(t, failed, "scheduled=false refused=%v: %s", failed, text)
+	assert.Contains(t, text, "may only add to the owner's context")
+
+	kept, err := bw.svc.Memories().ReadNote(ctx, bw.dir, memorystore.ContextFile)
+	require.NoError(t, err)
+	assert.Equal(t, bw.core, kept.Text)
+}
