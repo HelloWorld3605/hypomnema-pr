@@ -35,6 +35,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/githubapp"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/inbox"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/listening"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/meetings"
@@ -370,9 +371,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	pusher := webpush.New(webpush.Config{
 		Store: svc, Keys: webpush.NewKeys(secrets), PublicURL: cfg.PublicURL, Logger: logger,
 	})
+	// Remote MCP servers (issue #1772): the control plane is their client, and no request of it reaches an address
+	// inside the network (mcpclient.New, safedial).
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
-		integration.Zalo(), integration.Telegram())
+		integration.Zalo(), integration.Telegram(), integration.MCP()).
+		WithMCP(mcpclient.New(platform.Version, nil))
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
