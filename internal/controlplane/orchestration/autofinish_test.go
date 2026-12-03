@@ -374,3 +374,28 @@ func TestAReopenedPullRequestIsOpenAgainAndFollowedAgain(t *testing.T) {
 	w.advance(autoFinishAfter)
 	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "followed again, it merged")
 }
+
+// Review round 2 of PR #1810: a pull request found for a Dispatch is still settled after its Task ended other than
+// succeeded, so the Run does not stay open for ever.
+
+func TestATrackedPullRequestSettlesAfterItsFollowUpIsCanceled(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	p.state.Failed = []string{"Required"}
+	p.follow(t)
+	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
+	require.NoError(t, w.s.CancelTask(t.Context(), p.task.ID))
+	p.deliver(t)
+
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t), "its pull request is still open")
+
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	p.follow(t)
+	p.deliver(t)
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "the pull request found before the cancel is read and settled")
+	assert.Equal(t, RunFinished, w.runStatus(t, w.run.ID))
+}
