@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -247,6 +248,26 @@ type (
 		ServedLimits(ctx context.Context, model string) (window, output int64, ok bool)
 	}
 )
+
+// subscriptionsServed is what the subscriptions say of the models their vendors serve, for the gateway and the
+// providers' lists (subscription.Service).
+type subscriptionsServed interface {
+	servedLimits
+	ServedList(ctx context.Context, runtime string) ([]string, time.Time, bool)
+}
+
+// gatewayVendorModels makes the subscription providers' models (VendorModels) and the window and largest output the
+// gateway serves each model with, sharing one reader of OpenCode's free models: the hourly update reads its list, and
+// the gateway answers a free model's limits from what it read (issues #1706, #1764). freeBase is OpenCode's origin,
+// empty for opencode.ai.
+func gatewayVendorModels(
+	subs subscriptionsServed, svc *orchestration.Service, logger *slog.Logger, freeBase string,
+) (*subscription.VendorModels, func(ctx context.Context, kind, upstream string) (int64, int64, bool)) {
+	free := subscription.NewOpenCodeFree(freeBase)
+
+	return subscription.NewVendorModels(subs, svc.Profiles(), logger).WithFreeModels(free.Models),
+		gatewayServedLimits(subs, free)
+}
 
 // gatewayServedLimits gives the gateway what an Antigravity account (issue #587), an OpenCode Go key (issue #854) or a
 // Qoder PAT (issue #1752) is served each model with, waiting for a list being read no later than the request's one wait (listDeadline,
