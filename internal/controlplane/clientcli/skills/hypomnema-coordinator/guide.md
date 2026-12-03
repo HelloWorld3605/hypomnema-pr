@@ -88,8 +88,10 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
   verdict, one per head; do not create it yourself unless a `review` escalation says it could not. It posts the
   commit status `review` on the head a verdict covers (`review` reference).
 - Ask CodeRabbit only on important GitHub pull requests. An important pull request adds a migration, changes
-  security or permissions, changes merging or auto-merge, or is a large change. When its author Task succeeds,
-  ask with the owner's GitHub Connection without asking for approval. Ask at most once an hour across the owner's
+  security or permissions, changes merging or auto-merge, or is a large change. First read the CodeRabbit check
+  on the pull request's current head: when it skipped, was rate limited, failed, was canceled or is missing, do not
+  ask CodeRabbit for that head. Otherwise, when its author Task succeeds, ask with the owner's GitHub Connection
+  without asking for approval. Ask at most once an hour across the owner's
   repositories. CodeRabbit never holds the review: the control plane waits only while CodeRabbit's review of the
   head is in progress, at most 30 minutes. Skipped, rate limited, failed, canceled or missing, the review starts
   without it, and CodeRabbit is not asked again for that head. Request a fix round's new head only when a

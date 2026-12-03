@@ -28,8 +28,14 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    reference and copy its [test repeat rules](recovery.md#flaky-tests-and-repeat-runs) into the Task's spec.
    Ask CodeRabbit only for an important GitHub pull request after its author Task succeeds. An important pull
    request adds a migration, changes security or permissions, changes merging or auto-merge, or is a large
-   change. For other pull requests, follow the usual review path. If you already requested this head, do not
-   ask again. Before each new request, check the time of the last request across the owner's
+   change. For other pull requests, follow the usual review path. Before any request, read the `CodeRabbit`
+   check on the pull request's current head (`gh pr view <url> --json headRefOid`):
+   ```sh
+   gh api --method GET repos/<repo>/commits/<sha>/check-runs -f check_name=CodeRabbit
+   ```
+   When the check skipped, was rate limited, failed, was canceled or is missing, do not send the request for
+   that head: CodeRabbit is skipped for it. When it is in progress, do not send it either. If you already
+   requested this head, do not ask again. Before each new request, check the time of the last request across the owner's
    repositories, including other Runs. Use the owner's trigger comments and their GitHub `created_at` timestamps
    as the record. Skip the request if you already asked within the past hour. Otherwise send:
    ```sh
@@ -128,7 +134,7 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    the cause needs the owner (an account, a login), or the new review is blocked too, tell the owner in one line
    what stops it and leave the Run and pull request open with auto-merge off.
 7. Request CodeRabbit on a fix round's new head only when a Critical or Major finding was fixed on an important
-   pull request. Use the same hourly limit as step 1. The `review` command requests an incremental
+   pull request. Read its check and keep the hourly limit as in step 1. The `review` command requests an incremental
    review. The updated pull request, at its new head, is reviewed by a new review Task, which the control plane
    creates once that head is green (step 2). Unlike the first round, its spec carries
    what the rounds before found, so it can tell what was fixed: the pull request's URL, `Head:` set to the updated head, and
