@@ -74,6 +74,8 @@ type Store interface {
 	// OwnerTurn says whether a chat's pi works on the owner's own request now (issue #468).
 	OwnerTurn(ctx context.Context, chatID string) (bool, error)
 	ReadRun(ctx context.Context, chatID string) (bool, error)
+	// ScheduledRun says whether a chat was opened for a Routine's run its schedule started (issue #1468).
+	ScheduledRun(ctx context.Context, chatID string) (bool, error)
 	// RoutineRunOf is the live run of a Routine's script's token, or of the Routine's run a pi's chat was opened for;
 	// empty when there is none (a read's sign-in item names it, issue #1023).
 	RoutineRunOf(ctx context.Context, tok orchestration.Token) (string, error)
@@ -247,6 +249,9 @@ type agent struct {
 	// readLive says the read run the agent works in still goes: a read run's rights to the owner's accounts end with
 	// the run (issue #1071), while its chat reads only for good (readRun).
 	readLive bool
+	// scheduledRun says the chat is a Routine's run its schedule started (issue #1468, review of #1770): nobody
+	// watches it, so off the owner's turn its pi may only add to the owner's context, read run or full.
+	scheduledRun bool
 	// routine is the read Routine whose check script asks, with its run's token; empty for any other agent.
 	routine string
 	// ownerReadOnly says the agent's Bot only reads the owner's own accounts (orchestration.Bot.OwnerAccounts,
@@ -378,6 +383,11 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 			return agent{}, err
 		}
 
+		scheduledRun, err := s.store.ScheduledRun(r.Context(), token.Chat)
+		if err != nil {
+			return agent{}, err
+		}
+
 		// A read run's chat reads the owner's accounts only while its run goes (issue #1071): its pi's token lives
 		// while pi idles in the chat, and its rights end with the run, as the run's script's token does.
 		readLive := false
@@ -394,7 +404,7 @@ func (s *Server) authenticate(r *http.Request) (agent, error) {
 		return agent{
 			name: fmt.Sprintf("bot %s in chat %s", token.Bot, token.Chat), coordinator: true, chatID: token.Chat,
 			bot: token.Bot, key: "b-" + token.Chat, may: s.botMay(r.Context(), bot, token.Chat, readLive),
-			readRun: readRun, readLive: readLive,
+			readRun: readRun, readLive: readLive, scheduledRun: scheduledRun,
 			ownerReadOnly: bot.ReadsOwnerAccountsOnly(),
 			offered:       bot.MayUse,
 			botSwitches:   bot.ToolSwitches(),

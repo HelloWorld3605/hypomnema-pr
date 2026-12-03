@@ -98,3 +98,34 @@ func TestAReadRunMayOnlyAddToTheOwnersContext(t *testing.T) {
 	assert.False(t, memorystore.ReadRunMayChange(memorystore.Command{Command: "undo", Path: memorystore.ContextFile}))
 	assert.False(t, memorystore.Rewrites(memorystore.Command{Command: "undo", Path: memorystore.ContextFile}))
 }
+
+// Scenario: review of PR #1770: a full run nobody watches (the scheduled brief) is refused only what would rewrite or
+// remove the owner's context: a str_replace, delete or rename whose path, or either path of a rename, is a note
+// directly under /memories/context/, that directory, or /memories itself. Its other notes, and adding, stay its own.
+func TestAnUnwatchedRunMayNotRewriteTheOwnersContext(t *testing.T) {
+	t.Parallel()
+
+	text := "x"
+	for _, c := range []struct {
+		cmd  memorystore.Command
+		want bool
+	}{
+		{memorystore.Command{Command: memorystore.StrReplace, Path: memorystore.ContextFile, OldStr: &text}, true},
+		{memorystore.Command{Command: memorystore.StrReplace, Path: "/memories/context/lumen.md", OldStr: &text}, true},
+		{memorystore.Command{Command: memorystore.Delete, Path: "/memories/context/lumen.md"}, true},
+		{memorystore.Command{Command: memorystore.Delete, Path: memorystore.ContextDir}, true},
+		{memorystore.Command{Command: memorystore.Delete, Path: memorystore.Root}, true},
+		{memorystore.Command{Command: memorystore.Rename, OldPath: "/memories/context/lumen.md", NewPath: "/memories/l.md"}, true},
+		{memorystore.Command{Command: memorystore.Rename, OldPath: "/memories/l.md", NewPath: "/memories/context/l.md"}, true},
+		{memorystore.Command{Command: memorystore.Rename, OldPath: memorystore.ContextDir, NewPath: "/memories/old"}, true},
+		{memorystore.Command{Command: memorystore.StrReplace, Path: "/memories/people.md", OldStr: &text}, false},
+		{memorystore.Command{Command: memorystore.Delete, Path: "/memories/projects/lumen.md"}, false},
+		{memorystore.Command{Command: memorystore.Rename, OldPath: "/memories/a.md", NewPath: "/memories/b.md"}, false},
+		{memorystore.Command{Command: memorystore.StrReplace, Path: "/memories/MEMORY.md", OldStr: &text}, false},
+		{memorystore.Command{Command: memorystore.Insert, Path: memorystore.ContextFile, InsertText: &text}, false},
+		{memorystore.Command{Command: memorystore.Create, Path: "/memories/context/kite.md", FileText: &text}, false},
+		{memorystore.Command{Command: memorystore.View, Path: memorystore.ContextFile}, false},
+	} {
+		assert.Equal(t, c.want, memorystore.RewritesContext(c.cmd), "%s %s%s", c.cmd.Command, c.cmd.Path, c.cmd.OldPath)
+	}
+}

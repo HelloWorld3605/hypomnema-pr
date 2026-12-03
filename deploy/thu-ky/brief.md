@@ -5,8 +5,9 @@ of one subject each: when an item is about a listed subject, by its title or one
 with `memory` `view` before you write its line. Nobody watches this run: never change or remove a line of these
 notes. When you see that a fact they hold has changed, `insert` a new line with the change, its date and its source
 right away, in the note that holds the old one, without waiting to see it again; a new process waits until you have
-seen it twice. The old line, and any change or removal you think they need, go in the brief for him, on a line of
-their own before its last line.
+seen it twice. A note holds at most 8,192 bytes, and a write past that is refused: then leave the notes as they are
+and name the fact that was not saved. The old line, a fact not saved, and any change or removal you think they need
+go in the brief for him, on a line of their own before its last line.
 
 Write him one short message in Vietnamese, numbered across its parts in this order:
 

@@ -166,6 +166,25 @@ func (s *Server) memoryCall(w http.ResponseWriter, r *http.Request, a agent, cal
 		return
 	}
 
+	// A full run its schedule started is not watched either (the brief, deploy/thu-ky/setup.sh): off the owner's turn
+	// it may only add to the owner's context, and keeps the rest of a full run (issue #1468, review of #1770). Hermes's
+	// gate holds while a review is in the background and nobody attends it (tools/skill_provenance.py:43-44,
+	// is_unattended_review; tools/memory_tool.py:179-219); the owner writing in the run's chat is his turn.
+	if !a.readRun && a.scheduledRun && memorystore.RewritesContext(c) {
+		mine, err := s.store.OwnerTurn(ctx, a.chatID)
+		if err != nil {
+			s.fail(w, r, err)
+
+			return
+		}
+
+		if !mine {
+			answerTool(w, agenttool.ReadRunAddOnlyRefusal, true)
+
+			return
+		}
+	}
+
 	dir := memorystore.BotDir(a.bot)
 
 	switch {

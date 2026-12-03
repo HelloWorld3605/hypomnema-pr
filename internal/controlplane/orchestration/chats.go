@@ -1143,6 +1143,22 @@ func whoseTurn(ctx context.Context, q *store.Queries, chatID string) (whose, err
 	return w, nil
 }
 
+// ScheduledRun says whether a chat was opened for a Routine's run that its schedule started, live or ended (issue
+// #1468, review of #1770): a run nobody watches, the condition of Hermes's background gate (is_background_review,
+// tools/skill_provenance.py:25-44). Whether the owner has since written in it is his turn (OwnerTurn), read apart.
+func (s *Service) ScheduledRun(ctx context.Context, chatID string) (bool, error) {
+	run, err := s.read().RoutineRunOfChat(ctx, sql.NullString{String: chatID, Valid: true})
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("reading the routine run of chat %s: %w", chatID, err)
+	}
+
+	return run.StartedBy == routinestore.StartedBySchedule, nil
+}
+
 func (s *Service) ReadRun(ctx context.Context, chatID string) (bool, error) {
 	read, err := s.read().IsReadRun(ctx, chatID)
 	if err != nil {
