@@ -2383,7 +2383,7 @@ export type NewAccountConnection = {
   key?: string;
   access_key_id?: string;
   /**
-   * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has.
+   * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
    */
   connect_timeout_seconds?: number;
   /**
@@ -6780,7 +6780,7 @@ export type NewAccountConnectionWritable = {
     [key: string]: string;
   };
   /**
-   * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has.
+   * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
    */
   connect_timeout_seconds?: number;
   /**

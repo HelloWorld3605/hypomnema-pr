@@ -100,12 +100,14 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 		return Connection{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
-	for _, t := range []*time.Duration{m.ConnectTimeout, m.CallTimeout} {
-		if t == nil {
-			continue
+	if m.ConnectTimeout != nil {
+		if err := mcpclient.CheckConnectTimeout(*m.ConnectTimeout); err != nil {
+			return Connection{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
+	}
 
-		if err := mcpclient.CheckTimeout(*t); err != nil {
+	if m.CallTimeout != nil {
+		if err := mcpclient.CheckTimeout(*m.CallTimeout); err != nil {
 			return Connection{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 	}

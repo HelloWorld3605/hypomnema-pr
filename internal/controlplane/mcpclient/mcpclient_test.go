@@ -405,8 +405,9 @@ func mustURL(t *testing.T, raw string) *url.URL {
 	return u
 }
 
-// Scenario: a timeout the owner gives is checked before it is kept.
-func TestATimeoutIsBetweenASecondAndFiveMinutes(t *testing.T) {
+// Scenario: a timeout the owner gives is checked before it is kept: a call's up to five minutes, a connect's up
+// to 20 s.
+func TestATimeoutIsWithinItsBounds(t *testing.T) {
 	t.Parallel()
 
 	require.NoError(t, mcpclient.CheckTimeout(0))
@@ -414,4 +415,10 @@ func TestATimeoutIsBetweenASecondAndFiveMinutes(t *testing.T) {
 	require.NoError(t, mcpclient.CheckTimeout(mcpclient.MaxTimeout))
 	require.ErrorIs(t, mcpclient.CheckTimeout(time.Millisecond), mcpclient.ErrInvalid)
 	require.ErrorIs(t, mcpclient.CheckTimeout(mcpclient.MaxTimeout+time.Second), mcpclient.ErrInvalid)
+
+	// A connect is checked within the request that adds its server, which the API ends after 30 s.
+	require.NoError(t, mcpclient.CheckConnectTimeout(0))
+	require.NoError(t, mcpclient.CheckConnectTimeout(20*time.Second))
+	require.ErrorIs(t, mcpclient.CheckConnectTimeout(21*time.Second), mcpclient.ErrInvalid)
+	require.ErrorIs(t, mcpclient.CheckConnectTimeout(time.Millisecond), mcpclient.ErrInvalid)
 }

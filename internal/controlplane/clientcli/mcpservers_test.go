@@ -206,3 +206,25 @@ func TestReviewReturnedStatusDoesNotPrintHeader(t *testing.T) {
 		assert.NotContains(t, printed, "other-key-abcdefgh")
 	}
 }
+
+// Scenario (review of PR #1784, round 1): `mcp add` checks the server within its request, which the API ends after
+// 30 s, so a connect may be given at most 20 s. A longer one is refused before anything is kept, instead of a server
+// saved behind an answer the CLI never gets; 20 s is taken.
+func TestReviewAddWaitsForConfiguredConnectTimeout(t *testing.T) {
+	t.Parallel()
+
+	w, remote, secrets := mcpCLIWorld(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+
+	_, err := w.cmd(t, "integrations", "mcp", "add", "slow", "--url", remote.URL, "--connect-timeout", "45s")
+	require.ErrorContains(t, err, "connect_timeout_seconds: number must be at most 20")
+
+	kept, err := secrets.List(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, kept)
+
+	out, err := w.cmd(t, "integrations", "mcp", "add", "slow", "--url", remote.URL, "--connect-timeout", "20s")
+	require.NoError(t, err, out)
+	assert.Contains(t, out, "needs a sign-in")
+}

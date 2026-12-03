@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,10 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
 // mcpServer is a remote MCP server of the SDK's over HTTPS, which refuses a request without the key it wants when
@@ -237,9 +241,10 @@ func TestAnMCPServerIsFetchingToolsUntilItWasReadAfterARestart(t *testing.T) {
 		10*time.Millisecond)
 }
 
-// Scenario (#1772, decisions 7 and 12): what is refused before anything is kept: an address that is not https, a
-// header that is not one, a value on two lines (the error does not repeat it), a header the client sets itself, and
-// a timeout out of range. Nothing reaches the vault.
+// Scenario (#1772, decisions 7 and 12): what is refused before anything is kept, each case on its own: an address that
+// is not https, a header Go's HTTP transport would not send (a value on two lines, a control byte, DEL; the error does
+// not repeat the value), a header the client sets itself, a connect timeout longer than the request that checks it may
+// last, and a call timeout out of range. Nothing reaches the vault.
 func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -247,18 +252,35 @@ func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
 	ctx := t.Context()
 
 	for name, server := range map[string]integration.MCPServer{
-		"http":             {URL: "http://mcp.example.com/mcp"},
-		"no host":          {URL: "https:///mcp"},
-		"header name":      {URL: m.URL, Headers: map[string]string{"X Key": "v"}},
-		"header value":     {URL: m.URL, Headers: map[string]string{"X-Key": "line\r\nInjected: secret-value"}},
-		"client's header":  {URL: m.URL, Headers: map[string]string{"mcp-session-id": "s"}},
-		"connect too long": {URL: m.URL, ConnectTimeout: ptr(6 * time.Minute)},
-		"call too short":   {URL: m.URL, CallTimeout: ptr(time.Millisecond)},
+		"http":                 {URL: "http://mcp.example.com/mcp"},
+		"no host":              {URL: "https:///mcp"},
+		"header name":          {URL: m.URL, Headers: map[string]string{"X Key": "v"}},
+		"header value":         {URL: m.URL, Headers: map[string]string{"X-Key": "line\r\nInjected: secret-value"}},
+		"control byte":         {URL: m.URL, Headers: map[string]string{"X-Key": "secret-value\x01"}},
+		"DEL":                  {URL: m.URL, Headers: map[string]string{"X-Key": "secret-value\x7f"}},
+		"control in a name":    {URL: m.URL, Headers: map[string]string{"X-Key\x01": "v"}},
+		"blank value":          {URL: m.URL, Headers: map[string]string{"X-Key": " \t"}},
+		"client's header":      {URL: m.URL, Headers: map[string]string{"mcp-session-id": "s"}},
+		"connect over the API": {URL: m.URL, ConnectTimeout: ptr(21 * time.Second)},
+		"call too long":        {URL: m.URL, CallTimeout: ptr(6 * time.Minute)},
+		"call too short":       {URL: m.URL, CallTimeout: ptr(time.Millisecond)},
 	} {
-		_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", server)
-		require.ErrorIs(t, err, integration.ErrInvalid, name)
-		assert.NotContains(t, err.Error(), "secret-value", name)
+		t.Run(name, func(t *testing.T) {
+			_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", server)
+			require.ErrorIs(t, err, integration.ErrInvalid)
+			assert.NotContains(t, err.Error(), "secret-value")
+		})
 	}
+
+	t.Run("a tab in a value is a header's", func(t *testing.T) {
+		_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "tabbed", integration.MCPServer{
+			URL: m.URL, Headers: map[string]string{"X-Key": "a\tb"},
+		})
+		require.NoError(t, err)
+
+		_, err = w.svc.Disconnect(ctx, integration.MCPID, "tabbed")
+		require.NoError(t, err)
+	})
 
 	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "Docs!", integration.MCPServer{URL: m.URL})
 	require.ErrorIs(t, err, integration.ErrInvalid, "a label")
@@ -353,4 +375,136 @@ func TestReviewStatusCheckKeepsHeadersWithTheirServer(t *testing.T) {
 	assert.NotContains(t, old.sent(), "Bearer new-key-0123456789", "the old address was sent the new key")
 	assert.NotContains(t, moved.sent(), "Bearer old-key-0123456789", "the new address was sent the old key")
 	assert.Contains(t, moved.sent(), "Bearer new-key-0123456789")
+}
+
+// Scenario (CodeRabbit on PR #1784): a check that started with the old key is still waiting when the owner gives the
+// right one, whose own check finds the server connected. The old check ends last, refused; it keeps nothing, so
+// the server stays connected and needs no sign-in.
+func TestALateCheckDoesNotOverwriteANewerStatus(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, nil)
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true})
+
+	var block atomic.Bool
+
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	remote := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer right-key-0123" {
+			handler.ServeHTTP(w, r)
+
+			return
+		}
+
+		if block.Load() {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(remote.Close)
+	t.Cleanup(func() { close(release) })
+
+	m := &mcpServer{Server: remote}
+	w.svc = integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(m.client(t))
+
+	refused, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: remote.URL, Headers: map[string]string{"Authorization": "Bearer wrong-key-0123"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, mcpclient.StateNeedsSignIn, refused.MCP.State)
+
+	block.Store(true)
+
+	late := make(chan error, 1)
+
+	go func() {
+		_, err := w.svc.Check(ctx, integration.MCPID, "docs")
+		late <- err
+	}()
+
+	<-started
+
+	fixed, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: remote.URL, Headers: map[string]string{"Authorization": "Bearer right-key-0123"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, mcpclient.StateConnected, fixed.MCP.State)
+
+	block.Store(false)
+	release <- struct{}{}
+	require.NoError(t, <-late)
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, all[0].Connections, 1)
+	assert.Equal(t, mcpclient.StateConnected, all[0].Connections[0].MCP.State, "the late check kept nothing")
+	assert.False(t, all[0].Connections[0].SignInRequired)
+}
+
+// Scenario (CodeRabbit on PR #1784): the vault cannot delete a removed server's headers. The removal says so instead
+// of done, and the next removal deletes them.
+func TestARemovalWhoseHeadersStayCanBeDoneAgain(t *testing.T) {
+	t.Parallel()
+
+	w, m := mcpWorld(t)
+	ctx := t.Context()
+
+	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: m.URL, Headers: map[string]string{"Authorization": "Bearer key-0123456789"},
+	})
+	require.NoError(t, err)
+
+	// A vault over the same database whose check of what uses a secret fails while broken is set.
+	var broken atomic.Bool
+
+	db, err := sqlitetest.Open(ctx, sqlite.Config{Path: w.path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	entry, err := vault.GenerateKey("k1")
+	require.NoError(t, err)
+	keys, err := vault.ParseKeyring(entry, "k1")
+	require.NoError(t, err)
+
+	failing := vault.New(db, w.clock, platform.NewID, keys, func(ctx context.Context, ref string) ([]string, error) {
+		if broken.Load() {
+			return nil, errors.New("the vault's database is busy")
+		}
+
+		name, _ := vault.NameFromRef(ref)
+
+		return w.orch.ConnectionsUsingSecret(ctx, name)
+	})
+	svc := integration.New(w.orch, failing, w.clock, platform.NewID, integration.MCP()).WithMCP(m.client(t))
+
+	broken.Store(true)
+
+	_, err = svc.Disconnect(ctx, integration.MCPID, "docs")
+	require.Error(t, err, "a removal whose headers stay does not say done")
+
+	secrets, err := w.vault.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, secrets, 1)
+
+	broken.Store(false)
+
+	revoked, err := svc.Disconnect(ctx, integration.MCPID, "docs")
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	secrets, err = w.vault.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, secrets)
+
+	_, err = svc.Disconnect(ctx, integration.MCPID, "docs")
+	require.ErrorIs(t, err, integration.ErrNotFound, "nothing is left to remove")
 }

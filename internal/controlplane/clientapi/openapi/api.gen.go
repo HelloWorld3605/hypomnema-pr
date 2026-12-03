@@ -6803,7 +6803,7 @@ type NewAccountConnection struct {
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
 
-	// ConnectTimeoutSeconds For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has.
+	// ConnectTimeoutSeconds For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
 	ConnectTimeoutSeconds *int `json:"connect_timeout_seconds,omitempty"`
 
 	// DialAddress Where the address is dialed instead of its host's, as curl's --resolve (issue #850). Absent keeps the one the label has.

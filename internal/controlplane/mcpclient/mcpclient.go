@@ -33,8 +33,11 @@ const (
 	DefaultConnectTimeout = 10 * time.Second
 	// DefaultCallTimeout bounds one tool call, as Coder's toolCallTimeout (mcpclient.go:67-69).
 	DefaultCallTimeout = 60 * time.Second
-	// MaxTimeout is the longest either may be set to: Omnigent's limit for a service (1-300 s).
+	// MaxTimeout is the longest a call may be given: Omnigent's limit for a service (1-300 s).
 	MaxTimeout = 5 * time.Minute
+	// MaxConnectTimeout is the longest a connect may be given: a server is checked as it is added, within the
+	// request that adds it, which the control plane's HTTP server ends after 30 s (platform.Serve, WriteTimeout).
+	MaxConnectTimeout = 20 * time.Second
 	// maxTools bounds the tools read of one server, across its pages.
 	maxTools = 1000
 )
@@ -87,10 +90,20 @@ func CheckURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// CheckTimeout is a timeout the owner gave: zero for the default, else between one second and MaxTimeout.
+// CheckTimeout is a call's timeout the owner gave: zero for the default, else between one second and MaxTimeout.
 func CheckTimeout(d time.Duration) error {
 	if d != 0 && (d < time.Second || d > MaxTimeout) {
-		return fmt.Errorf("%w: a timeout is between 1s and %s", ErrInvalid, MaxTimeout)
+		return fmt.Errorf("%w: a call's timeout is between 1s and %s", ErrInvalid, MaxTimeout)
+	}
+
+	return nil
+}
+
+// CheckConnectTimeout is a connect's timeout the owner gave: zero for the default, else between one second and
+// MaxConnectTimeout.
+func CheckConnectTimeout(d time.Duration) error {
+	if d != 0 && (d < time.Second || d > MaxConnectTimeout) {
+		return fmt.Errorf("%w: a connect's timeout is between 1s and %s", ErrInvalid, MaxConnectTimeout)
 	}
 
 	return nil

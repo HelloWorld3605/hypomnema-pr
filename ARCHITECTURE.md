@@ -3488,7 +3488,8 @@ flowchart LR
       answers only that, as the SDK's `Client.Connect` does. A server's request for input (MRTR, `resultType:
       input_required`) is returned to the caller as `mcpclient.InputRequired`, not answered. No HTTP+SSE, stdio,
       Roots, Sampling or Logging. A connect with its tool listing has 10 s and a call 60 s unless the server has its
-      own (1 s to 5 min, the columns `connect_timeout_ms` and `call_timeout_ms` of `connections`), as Coder's
+      own (a connect 1 to 20 s, since the server is checked within the request that adds it and the API ends a
+      request after 30 s; a call 1 s to 5 min; the columns `connect_timeout_ms` and `call_timeout_ms` of `connections`), as Coder's
       `mcpclient.go`; the connect is given up on from outside, as Coder's `awaitConnect`, since the SDK detaches its
       requests from their context.
     - Every dial goes through Coder's safedial (notice in `third_party/safedial`): https only; loopback, private,

@@ -376,7 +376,7 @@ var commands = []command{
 			fs.String("headers-file", "", "a file of the headers it is sent with, one \"Name: value\" a line, such "+
 				"as \"Authorization: Bearer KEY\", or - for standard input; kept in the vault and never printed "+
 				"(default: the ones the name has, or none)")
-			fs.String("connect-timeout", "", "how long a connect with its tool listing may take, 1s to 5m "+
+			fs.String("connect-timeout", "", "how long a connect with its tool listing may take, 1s to 20s "+
 				"(default: the one the name has, or 10s)")
 			fs.String("call-timeout", "", "how long one tool call may take, 1s to 5m (default: the one the name "+
 				"has, or 60s)")

@@ -9304,8 +9304,10 @@ components:
         connect_timeout_seconds:
           type: integer
           minimum: 0
-          maximum: 300
-          description: For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has.
+          maximum: 20
+          description: >-
+            For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the
+            label has. At most 20: the server is checked within the request that adds it.
         call_timeout_seconds:
           type: integer
           minimum: 0
