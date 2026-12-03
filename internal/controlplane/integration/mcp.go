@@ -328,10 +328,8 @@ func (s *Service) checkMCP(ctx context.Context, d Definition, conn orchestration
 
 	status := MCPStatus{
 		State: got.State, Reason: got.Reason, Protocol: got.Protocol, CheckedAt: s.clock.Now(),
-		Tools: make([]string, 0, len(got.Tools)),
-	}
-	for _, t := range got.Tools {
-		status.Tools = append(status.Tools, t.Name)
+		// The names as they may be shown: one that holds a value of the headers sent has it hidden.
+		Tools: append(make([]string, 0, len(got.ToolNames)), got.ToolNames...),
 	}
 
 	// Held while the flag is written too, so that a later check's flag is never written before this one's.

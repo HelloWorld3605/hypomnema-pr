@@ -425,7 +425,14 @@ func (c *Client) Check(ctx context.Context, srv Server) Status {
 		return failed(ctx, got.err, newRedactor(srv.Headers))
 	}
 
-	return Status{State: StateConnected, Protocol: got.protocol, Tools: got.tools}
+	r := newRedactor(srv.Headers)
+	names := make([]string, 0, len(got.tools))
+
+	for _, t := range got.tools {
+		names = append(names, r.text(t.Name))
+	}
+
+	return Status{State: StateConnected, Protocol: got.protocol, Tools: got.tools, ToolNames: names}
 }
 
 // failed is the status of a check that failed; its reason holds no value of the headers sent.
