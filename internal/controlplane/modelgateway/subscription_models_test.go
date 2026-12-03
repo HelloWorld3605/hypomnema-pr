@@ -182,6 +182,49 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 	assert.Empty(t, asked, "only Antigravity's models are asked of")
 }
 
+// Scenario: issue #1764. An OpenCode Free model takes the window and largest output OpenCode's public list gives it,
+// as a Go model takes Go's (issue #854), under the same source; a model the list gives none of stays unknown, never 0.
+func TestAnOpenCodeFreeModelHasTheWindowOpenCodesListGives(t *testing.T) {
+	t.Parallel()
+
+	g := newSubscriptionGateway(t).WithServedLimits(func(_ context.Context, kind, upstream string) (int64, int64, bool) {
+		switch {
+		case kind != profilestore.ProviderOpenCodeFree:
+			return 0, 0, false
+		case upstream == "big-pickle":
+			return 200000, 32000, true
+		case upstream == "free-nolimit":
+			return 0, 0, true
+		}
+
+		return 0, 0, false
+	})
+
+	resolve := func(upstream string) modelgateway.Resolved {
+		t.Helper()
+
+		got, err := g.Resolve(t.Context(), modelgateway.Model{
+			Name:    "opencode-free/" + upstream,
+			Targets: []modelgateway.Target{{Provider: "opencode-free", UpstreamModel: upstream}},
+		})
+		require.NoError(t, err)
+
+		return got
+	}
+
+	pickle := resolve("big-pickle")
+	require.NotNil(t, pickle.ContextWindow.Value)
+	require.NotNil(t, pickle.MaxOutput.Value)
+	assert.Equal(t, int64(200000), *pickle.ContextWindow.Value)
+	assert.Equal(t, int64(32000), *pickle.MaxOutput.Value)
+	assert.Equal(t, modelgateway.SourceOpenCodeGo, pickle.ContextWindow.Source)
+	assert.Equal(t, modelgateway.SourceOpenCodeGo, pickle.MaxOutput.Source)
+
+	none := resolve("free-nolimit")
+	assert.Nil(t, none.ContextWindow.Value, "a limit of 0 is unknown")
+	assert.Nil(t, none.MaxOutput.Value)
+}
+
 // Scenario: a Qoder model the gateway serves under its own name is listed by the full name Qoder's list gives it
 // (issue #1750), as 9router-go's dashboard names it; a name made in the table keeps its own, and a model whose vendor
 // gives no name has none.
