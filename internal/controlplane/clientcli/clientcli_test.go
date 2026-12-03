@@ -1110,6 +1110,10 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 			"open until it lands (issue #1053)")
 	}
 
+	assert.Contains(t, out, "Do not finish the Run\n   yourself: the control plane finishes it (issue #1802)",
+		"the control plane finishes a Run, the coordinator reports")
+	assert.NotContains(t, out, "finish the Run with `hypomnema runs finish <run_id> --json` as soon as")
+
 	_, err = w.cmd(t, "skills", "get", "hypomnema-coordinator", "--reference", "nothing")
 	require.ErrorIs(t, err, ErrUsage)
 

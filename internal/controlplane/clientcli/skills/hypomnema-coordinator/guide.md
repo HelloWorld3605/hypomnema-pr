@@ -61,8 +61,9 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
 4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left. Do not finish the Run
    yourself: the control plane finishes it (issue #1802) once every Task has ended, every pull request found for its
    Tasks is merged or closed, no question to the owner is open, no review stall is active, and the Run has been quiet
-   for 5 minutes. A Task whose worker turned auto-merge on has ended only once a `pull_request` wake says its pull
-   request merged, was closed, or is not followed (Results, below; issue #1053). To keep the Run open for a
+   for 5 minutes. A Task whose worker turned auto-merge on
+   has ended only once a `pull_request` wake says its pull request
+   merged, was closed, or is not followed (Results, below; issue #1053). To keep the Run open for a
    follow-up, a fix round, a review Task or a wait you have planned, create that Task or send that follow-up within
    the 5 minutes: it is an event of the Run and starts the wait again. A finished Run takes no new Tasks. You can
    still finish or cancel a Run by hand (`hypomnema runs finish <run_id> --json`).
@@ -225,7 +226,7 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   auto-merge armed, a conflict or a failed required check is sent to the worker as a follow-up on its succeeded
   Task, and you are woken with a `pull_request` escalation when it merges, is closed, or such a follow-up was sent
   or refused. Do not wait for its CI yourself. Until that wake says it merged or was closed, the Task's work has
-  not landed: the Run stays open (step 4 of the Recipe), since a finished Run takes no follow-up. When the wake says the follow-up was refused,
+  not landed: keep the Run open (step 4 of the Recipe), since a finished Run takes no follow-up. When the wake says the follow-up was refused,
   create the Task with `"continues"` it names. A repository the control plane holds no token for is not
   followed: its worker used the node's login and waited for its checks itself, and the wake says so once; read
   the pull request with the host's CLI; the control plane does not finish a Run with such a pull request, so finish it
