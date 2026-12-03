@@ -198,7 +198,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>.
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -3484,17 +3484,21 @@ export type Account = {
    */
   cooling_reason?: string;
   /**
-   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
    */
-  off_code?: 'workspace_deactivated';
+  off_code?: 'workspace_deactivated' | 'account_refused';
   /**
    * The provider's code and short message for it, without secrets, with off_code.
    */
   off_reason?: string;
   /**
-   * When it was taken out of use, with off_code.
+   * When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
    */
   off_at?: string;
+  /**
+   * When the account was added (issue
+   */
+  created_at: string;
   /**
    * The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
    */

@@ -54,6 +54,10 @@ SELECT * FROM alerting_costs
 WHERE source = @source AND day >= @first_day AND day <= @last_day
 ORDER BY day, service;
 
+-- name: LatestAlertingCostDay :one
+-- The last day stored for a source; an empty day for none.
+SELECT CAST(COALESCE(MAX(day), '') AS TEXT) AS day FROM alerting_costs WHERE source = @source;
+
 -- name: MarkAlertingCostsStale :execrows
 UPDATE alerting_costs SET stale = 1
 WHERE source = @source AND day >= @first_day AND day <= @last_day AND stale = 0;
@@ -65,18 +69,22 @@ SELECT * FROM alerting_sources WHERE name = @name;
 SELECT * FROM alerting_sources ORDER BY name;
 
 -- name: UpsertAlertingSource :exec
--- The owner's settings of a source; its counters stay.
+-- The owner's settings of a source; its counters stay, but the end of its last read belongs to the Connection it
+-- read: another Connection starts with none.
 INSERT INTO alerting_sources (name, enabled, connection, bot_id, created_at, updated_at)
 VALUES (@name, @enabled, @connection, @bot, @now, @now)
 ON CONFLICT (name) DO UPDATE
 SET enabled = excluded.enabled, connection = excluded.connection, bot_id = excluded.bot_id,
+    last_collected_at = CASE WHEN connection = excluded.connection THEN last_collected_at END,
     updated_at = excluded.updated_at;
 
 -- name: TakeAlertingPaidRequest :execrows
--- Counts one paid request on day when fewer than max_requests were made that day; a new day starts at one.
+-- Counts one paid request on day when fewer than max_requests were made that day; a later day starts at one, and an
+-- earlier day than the one counted is refused, so the count never goes back to a day already past.
 UPDATE alerting_sources
 SET paid_requests = CASE WHEN paid_day = @day THEN paid_requests + 1 ELSE 1 END, paid_day = @day
-WHERE name = @name AND (paid_day <> @day OR paid_requests < @max_requests) AND @max_requests > 0;
+WHERE name = @name AND (paid_day < @day OR (paid_day = @day AND paid_requests < @max_requests))
+  AND @max_requests > 0;
 
 -- name: TakeAlertingWake :execrows
 -- Records a Bot's wake-up when the last was at or before not_after, or there was none.
@@ -84,4 +92,5 @@ UPDATE alerting_sources SET last_woke_at = CAST(@now AS INTEGER)
 WHERE name = @name AND (last_woke_at IS NULL OR last_woke_at <= CAST(@not_after AS INTEGER));
 
 -- name: RecordAlertingCollected :execrows
-UPDATE alerting_sources SET last_collected_at = CAST(@at AS INTEGER) WHERE name = @name;
+-- Only while the source still reads the Connection the read was of.
+UPDATE alerting_sources SET last_collected_at = CAST(@at AS INTEGER) WHERE name = @name AND connection = @connection;

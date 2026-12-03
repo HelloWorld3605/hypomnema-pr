@@ -410,6 +410,16 @@ func (s *Store) Costs(ctx context.Context, source, first, last string) ([]Cost, 
 	return costs, nil
 }
 
+// LatestCostDay returns the last day a source has an answer stored for, and false when it has none.
+func (s *Store) LatestCostDay(ctx context.Context, source string) (string, bool, error) {
+	day, err := s.read().LatestAlertingCostDay(ctx, source)
+	if err != nil {
+		return "", false, fmt.Errorf("reading the last cost day: %w", err)
+	}
+
+	return day, day != "", nil
+}
+
 // MarkCostsStale marks a source's stored answers for the days from first to last stale, after a read that could not
 // refresh them, and says how many rows it marked.
 func (s *Store) MarkCostsStale(ctx context.Context, source, first, last string) (int, error) {
@@ -478,17 +488,15 @@ func (s *Store) ListSources(ctx context.Context) ([]Source, error) {
 	return sources, nil
 }
 
-// TakePaidRequest counts one paid request of a source on day, an ISO date, when fewer than limit were made that
-// day, and says whether it was counted; concurrent calls never count past limit. A source that was never set is
-// storeerr.ErrNotFound.
-func (s *Store) TakePaidRequest(ctx context.Context, name, day string, limit int) (bool, error) {
-	if !validDay(day) {
-		return false, fmt.Errorf("%w: day %q", storeerr.ErrInvalid, day)
-	}
-
-	return s.take(ctx, name, func(q *store.Queries, _ int64) (int64, error) {
+// TakePaidRequest counts one paid request of a source on the day it is made, the UTC date of the store's clock taken
+// inside the write, when fewer than limit were made that day, and says whether it was counted; concurrent calls
+// never count past limit. The day is the write's, not the caller's, so a call that waited past midnight counts on
+// the new day; a day earlier than the one counted, after the clock stepped back, is refused rather than resetting
+// the count. A source that was never set is storeerr.ErrNotFound.
+func (s *Store) TakePaidRequest(ctx context.Context, name string, limit int) (bool, error) {
+	return s.take(ctx, name, func(q *store.Queries, now int64) (int64, error) {
 		return q.TakeAlertingPaidRequest(ctx, store.TakeAlertingPaidRequestParams{
-			Day: day, Name: name, MaxRequests: int64(limit),
+			Day: time.UnixMilli(now).UTC().Format(time.DateOnly), Name: name, MaxRequests: int64(limit),
 		})
 	})
 }
@@ -503,16 +511,22 @@ func (s *Store) TakeWake(ctx context.Context, name string, every time.Duration) 
 	})
 }
 
-// RecordCollected records the end of a source's last read, the `since` of its next.
-func (s *Store) RecordCollected(ctx context.Context, name string, at time.Time) error {
+// RecordCollected records the end of a source's last read through connection, the `since` of its next. It belongs
+// to that Connection: SetSource with another one forgets it, and a read of a Connection the source no longer reads,
+// after the owner switched it during the read, records nothing.
+func (s *Store) RecordCollected(ctx context.Context, name, connection string, at time.Time) error {
 	return s.write(ctx, func(q *store.Queries, _ int64) error {
-		n, err := q.RecordAlertingCollected(ctx, store.RecordAlertingCollectedParams{At: at.UnixMilli(), Name: name})
+		n, err := q.RecordAlertingCollected(ctx, store.RecordAlertingCollectedParams{
+			At: at.UnixMilli(), Name: name, Connection: connection,
+		})
 		if err != nil {
 			return fmt.Errorf("recording the read of source %s: %w", name, err)
 		}
 
 		if n == 0 {
-			return fmt.Errorf("%w: alerting source %s", storeerr.ErrNotFound, name)
+			if _, err := q.GetAlertingSource(ctx, name); err != nil {
+				return storeutil.NotFound(err, "alerting source", name)
+			}
 		}
 
 		return nil
@@ -543,8 +557,12 @@ func (s *Store) take(
 
 		return nil
 	})
+	if err != nil {
+		// A count whose write did not commit was not taken.
+		return false, err
+	}
 
-	return taken, err
+	return taken, nil
 }
 
 // missOrConflict tells a guarded update that changed nothing for a missing finding from one in another state.

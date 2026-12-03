@@ -31,6 +31,13 @@ func (c *fakeClock) Now() time.Time {
 	return c.now
 }
 
+func (c *fakeClock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.now = t
+}
+
 func (c *fakeClock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -304,7 +311,7 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 	_, err := f.store.GetSource(ctx, "aws-cost")
 	require.ErrorIs(t, err, storeerr.ErrNotFound)
 
-	_, err = f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-03", 20)
+	_, err = f.store.TakePaidRequest(ctx, "aws-cost", 20)
 	require.ErrorIs(t, err, storeerr.ErrNotFound, "a source never set has no counter")
 
 	set := alertingstore.SourceSettings{
@@ -332,7 +339,7 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 
 	for range limit + 5 {
 		wg.Go(func() {
-			ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-03", limit)
+			ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
 			errs <- err
 
 			if ok {
@@ -350,7 +357,8 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 
 	assert.Equal(t, int64(limit), taken.Load(), "no more than the cap a day")
 
-	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-04", limit)
+	f.clock.advance(15 * time.Hour)
+	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
 	require.NoError(t, err)
 	assert.True(t, ok, "a new day starts the count again")
 
@@ -369,8 +377,8 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 	assert.True(t, woke, "after the interval")
 
 	collected := f.clock.Now().Add(-time.Minute)
-	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", collected))
-	require.ErrorIs(t, f.store.RecordCollected(ctx, "nope", collected), storeerr.ErrNotFound)
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", set.Connection, collected))
+	require.ErrorIs(t, f.store.RecordCollected(ctx, "nope", set.Connection, collected), storeerr.ErrNotFound)
 
 	set.Enabled = false
 	set.Bot = ""
@@ -453,4 +461,84 @@ func seedFindings(t *testing.T, db *sql.DB, n int) {
 	}
 
 	require.NoError(t, tx.Commit())
+}
+
+// Scenario: the paid requests count on the UTC day of the write, not of the caller, so a call that waited past
+// midnight counts on the new day; a clock that steps back never sets the count back to the older day, which would
+// let the new day count past the cap (review of #1765).
+func TestThePaidRequestDayNeverGoesBack(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+
+	require.NoError(t, f.store.SetSource(ctx, alertingstore.SourceSettings{Name: "aws-cost", Enabled: true}))
+
+	const limit = 2
+
+	f.clock.set(time.Date(2026, 12, 3, 23, 59, 0, 0, time.UTC))
+
+	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	f.clock.set(time.Date(2026, 12, 4, 0, 1, 0, 0, time.UTC))
+
+	for range limit {
+		ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
+		require.NoError(t, err)
+		require.True(t, ok, "the write's day is the new day")
+	}
+
+	f.clock.set(time.Date(2026, 12, 3, 23, 59, 30, 0, time.UTC))
+
+	late, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
+	require.NoError(t, err)
+	assert.False(t, late, "an older day is refused")
+
+	f.clock.set(time.Date(2026, 12, 4, 0, 2, 0, 0, time.UTC))
+
+	ok, err = f.store.TakePaidRequest(ctx, "aws-cost", limit)
+	require.NoError(t, err)
+	assert.False(t, ok, "the new day's count stays at the cap")
+
+	got, err := f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Equal(t, "2026-12-04", got.PaidDay)
+	assert.Equal(t, limit, got.PaidRequests)
+}
+
+// Scenario: the end of a source's last read belongs to the Connection it read: switching the source to another
+// Connection forgets it, while setting the same Connection again keeps it (review of #1765), and a read of the
+// Connection set before that ends after the switch records nothing (review of #1778).
+func TestAnotherConnectionForgetsTheLastRead(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t)
+	ctx := t.Context()
+
+	set := alertingstore.SourceSettings{Name: "aws-cost", Enabled: true, Connection: "aws:main-read"}
+	require.NoError(t, f.store.SetSource(ctx, set))
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", set.Connection, f.clock.Now()))
+
+	set.Enabled = false
+	require.NoError(t, f.store.SetSource(ctx, set))
+
+	got, err := f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	require.NotNil(t, got.LastCollectedAt, "the same Connection keeps its last read")
+
+	set.Connection = "aws:other-read"
+	require.NoError(t, f.store.SetSource(ctx, set))
+
+	got, err = f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Nil(t, got.LastCollectedAt, "another Connection starts with no read")
+
+	require.NoError(t, f.store.RecordCollected(ctx, "aws-cost", "aws:main-read", f.clock.Now()),
+		"a read of the Connection set before ends after the switch")
+
+	got, err = f.store.GetSource(ctx, "aws-cost")
+	require.NoError(t, err)
+	assert.Nil(t, got.LastCollectedAt, "it records nothing for the new Connection")
 }

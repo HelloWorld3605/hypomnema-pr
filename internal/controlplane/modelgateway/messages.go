@@ -457,13 +457,13 @@ func chatFromMessages(raw []byte) (chatRequest, error) {
 func (s *Server) claudeMessages(ctx context.Context, call messagesCall, upstreamModel string) (*http.Response, error) {
 	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
-			resp, err := s.messagesCall(ctx, &token, call, upstreamModel)
+			resp, stood, err := s.messagesCall(ctx, &token, call, upstreamModel)
 			if err != nil {
 				return nil, err
 			}
 
 			if resp.StatusCode != http.StatusOK {
-				return s.claudeRefused(ctx, token, resp), nil
+				return s.claudeRefused(ctx, token, resp, stood), nil
 			}
 
 			// The account's failures in a row are forgotten once the answer is over, unless its client left first
@@ -599,10 +599,11 @@ type badMessagesError struct{ err error }
 func (e *badMessagesError) Error() string { return e.err.Error() }
 
 // messagesCall sends a request under an account. A token Anthropic refuses is
-// refreshed once and the request sent again; token is then the new one.
+// refreshed once and the request sent again; token is then the new one. stood
+// says a 401 stood after the refresh (retryRefused).
 func (s *Server) messagesCall(
 	ctx context.Context, token *AccountToken, call messagesCall, upstreamModel string,
-) (*http.Response, error) {
+) (*http.Response, bool, error) {
 	send := func(token AccountToken) (*http.Response, error) {
 		body, err := claude.PassThrough(call.raw, claude.PassOptions{
 			Model: upstreamModel, Token: token.AccessToken, Session: call.session,
@@ -627,10 +628,10 @@ func (s *Server) messagesCall(
 
 	resp, err := send(*token)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
-		return resp, err
+		return resp, false, err
 	}
 
-	return s.retryRefusedAccount(ctx, resp, token, forModel{}, false, send)
+	return s.retryRefused(ctx, resp, token, forModel{}, false, send)
 }
 
 // messagesHeaders sets what Anthropic is told of the client. Claude Code's own

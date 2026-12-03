@@ -131,11 +131,23 @@ type fakeSource struct {
 	hold time.Duration
 	// ended records how a held read ended.
 	ended error
+	// scope is the Scope of what a read covers.
+	scope map[string]string
 }
 
 func (s *fakeSource) Name() string { return s.name }
 
-func (s *fakeSource) Collect(ctx context.Context, since time.Time) ([]alerting.Finding, error) {
+func (s *fakeSource) Collect(ctx context.Context, r alerting.Read) (alerting.Collected, error) {
+	found, err := s.collect(ctx, r.Since)
+
+	s.mu.Lock()
+	scope := s.scope
+	s.mu.Unlock()
+
+	return alerting.Collected{Findings: found, Scope: scope}, err
+}
+
+func (s *fakeSource) collect(ctx context.Context, since time.Time) ([]alerting.Finding, error) {
 	s.mu.Lock()
 	s.reads = append(s.reads, time.Now())
 	s.sinces = append(s.sinces, since)
@@ -161,6 +173,14 @@ func (s *fakeSource) set(findings ...alerting.Finding) {
 	defer s.mu.Unlock()
 
 	s.findings = findings
+}
+
+// covers sets the Scope of the next reads.
+func (s *fakeSource) covers(scope map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.scope = scope
 }
 
 func (s *fakeSource) fail(err error) {

@@ -6,7 +6,10 @@
 export function waitingText(reason: string | undefined): string | undefined {
   if (!reason) return undefined
 
-  const [kind, ...rest] = reason.split(":")
+  // A Task that waits after its chain of models was tried has its own entry's reason first, then a line for each
+  // other entry (issue #1424): the first is said here, the others by chainWaits.
+  const first = reason.split("\n")[0] ?? reason
+  const [kind, ...rest] = first.split(":")
   const arg = rest.join(":")
 
   switch (kind) {
@@ -31,6 +34,12 @@ export function waitingText(reason: string | undefined): string | undefined {
     case "no_node_has_tool":
       return `Waiting: no machine has ${arg} installed`
     default:
-      return `Waiting: ${reason}`
+      return `Waiting: ${first}`
   }
+}
+
+// chainWaits is why each other entry of a waiting Task's chain cannot run now, one line each, as the scheduler wrote
+// them after the Task's own reason (issue #1424): "<provider>/<model>: <why>".
+export function chainWaits(reason: string | undefined): string[] {
+  return (reason ?? "").split("\n").slice(1).filter(Boolean)
 }

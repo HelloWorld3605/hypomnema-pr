@@ -145,12 +145,22 @@ func (g gatewayAccounts) TokenAfterRefusalFor(
 	return accountToken(g.subs.TokenAfterRefusalFor(ctx, subsToken(refused), model))
 }
 
+// cannotRenew says a credential can never be renewed in the gateway's words (issue #1763): its refresh token was
+// refused for good, or it is a Claude setup token, which has none.
+func cannotRenew(err error) error {
+	if errors.Is(err, subscription.ErrRefreshTokenDead) || errors.Is(err, subscription.ErrSetupToken) {
+		return fmt.Errorf("%w: %w", modelgateway.ErrCannotRenew, err)
+	}
+
+	return err
+}
+
 func (g gatewayAccounts) TokenAfterRefusal(
 	ctx context.Context, refused modelgateway.AccountToken,
 ) (modelgateway.AccountToken, error) {
 	token, err := g.subs.TokenAfterRefusal(ctx, subsToken(refused))
 	if errors.Is(err, subscription.ErrTokenUnavailable) || errors.Is(err, subscription.ErrSetupToken) {
-		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable, err)
+		return modelgateway.AccountToken{}, fmt.Errorf("%w: %w", modelgateway.ErrTokenUnavailable, cannotRenew(err))
 	}
 	return accountToken(token, err)
 }
@@ -169,6 +179,13 @@ func (g gatewayAccounts) CoolDown(
 // was deactivated (issue #1414).
 func (g gatewayAccounts) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) error {
 	return g.subs.TakeWorkspaceOff(ctx, runtime, accountID, reason)
+}
+
+// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763).
+func (g gatewayAccounts) TakeAccountOff(ctx context.Context, runtime string, token modelgateway.AccountToken,
+	reason string,
+) (bool, error) {
+	return g.subs.TakeAccountOff(ctx, runtime, token.AccountID, token.Version, reason)
 }
 
 // NeedsVerification marks an account Google wants verified (issue #822).
