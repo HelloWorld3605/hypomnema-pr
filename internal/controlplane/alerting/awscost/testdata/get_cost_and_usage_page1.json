@@ -1,0 +1,28 @@
+{
+  "GroupDefinitions": [
+    {"Type": "DIMENSION", "Key": "SERVICE"},
+    {"Type": "DIMENSION", "Key": "RECORD_TYPE"}
+  ],
+  "ResultsByTime": [
+    {
+      "TimePeriod": {"Start": "2026-11-29", "End": "2026-11-30"},
+      "Total": {},
+      "Groups": [
+        {"Keys": ["Amazon Elastic Compute Cloud - Compute", "Usage"], "Metrics": {"UnblendedCost": {"Amount": "41.2034567891", "Unit": "USD"}}},
+        {"Keys": ["Amazon Simple Storage Service", "Usage"], "Metrics": {"UnblendedCost": {"Amount": "1.2500000000", "Unit": "USD"}}},
+        {"Keys": ["Tax", "Tax"], "Metrics": {"UnblendedCost": {"Amount": "0", "Unit": "USD"}}}
+      ],
+      "Estimated": false
+    },
+    {
+      "TimePeriod": {"Start": "2026-11-30", "End": "2026-12-01"},
+      "Total": {},
+      "Groups": [
+        {"Keys": ["Amazon Elastic Compute Cloud - Compute", "Usage"], "Metrics": {"UnblendedCost": {"Amount": "30.0000000000", "Unit": "USD"}}}
+      ],
+      "Estimated": false
+    }
+  ],
+  "DimensionValueAttributes": [],
+  "NextPageToken": "AAMA-EFRSURBSGlqMDYwOEp5NmFYK2tQ-page2"
+}
