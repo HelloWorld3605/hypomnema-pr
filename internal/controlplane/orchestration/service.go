@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/alertingstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/githubstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
@@ -53,6 +54,8 @@ type Service struct {
 	// profiles is the domain store of the profiles, the role routing, and the
 	// providers and models they name (issue #1241).
 	profiles *profilestore.Store
+	// alerting is the domain store of the alerting layer's findings, stored answers and sources (issue #1757).
+	alerting *alertingstore.Store
 	// gatewayKeys revokes the gateway keys of what ends here (issues #405, #996).
 	gatewayKeys GatewayKeys
 	// shareVault keeps the sealed copies of share links' tokens (issue #996); nil keeps none.
@@ -129,6 +132,7 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signal).WithWaker(inboxWaker{s}).
 		WithMainBot(DefaultBotID)
 	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signal).WithPlacement(profilePlacement{s})
+	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signal)
 
 	return s
 }
@@ -152,6 +156,10 @@ func (s *Service) Channels() *channelstore.Store { return s.channels }
 // approvals too, stays here (RunRoutineNow, ClaimDueRoutines,
 // FinishRoutineRun).
 func (s *Service) Routines() *routinestore.Store { return s.routines }
+
+// Alerting returns the store of the alerting layer's findings, a cost source's stored answers and the sources'
+// settings (issue #1757), over the same connection, clock and ids, waking the same event readers.
+func (s *Service) Alerting() *alertingstore.Store { return s.alerting }
 
 // Meetings returns the store of the meetings, their transcripts and notes (issue #721), over the same connection,
 // clock and ids, waking the same event readers.
