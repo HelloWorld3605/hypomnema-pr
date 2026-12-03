@@ -436,6 +436,10 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			errs = append(errs, a.ciEnded(ctx, ev, pr.Number))
 		}
 
+		// A run on a push names no pull request: it may still be the CI an open Run waits for after its Task's pull
+		// request merged (issue #1780).
+		errs = append(errs, a.mergedCIEnded(ctx, ev, suite))
+
 		err = errors.Join(errs...)
 	case "pull_request":
 		switch {
@@ -481,11 +485,11 @@ func (a *App) closed(ctx context.Context, ev Event) error {
 	pr := ev.PullRequest
 	repo := ev.Repo()
 
-	st := githost.RequestState{Status: githost.RequestClosed, Head: pr.Head.SHA, Branch: pr.Head.Ref}
+	st := githost.RequestState{Status: githost.RequestClosed, Head: pr.Head.SHA, Branch: pr.Head.Ref, Base: pr.Base.Ref}
 	state := githubstore.CIClosed
 
 	if pr.Merged {
-		st.Status, state = githost.RequestMerged, githubstore.CIMerged
+		st.Status, state, st.MergeCommit = githost.RequestMerged, githubstore.CIMerged, pr.MergeCommitSHA
 	}
 
 	kept, err := a.store().SetCI(ctx, githubstore.CI{

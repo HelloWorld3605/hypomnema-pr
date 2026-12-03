@@ -2,6 +2,7 @@ package githost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,11 @@ type RequestState struct {
 	// createdAt), RFC 3339 in UTC; "" while none ended. A rerun on the same head ends later (issue #1262, review round
 	// 4).
 	Completed string
+	// Base is the branch it merges into, and MergeCommit the commit its merge made on it once it merged, "" before
+	// (issue #1780): CI on the base at that commit, or a later one that contains it, is what a Run waits for after
+	// the merge.
+	Base        string
+	MergeCommit string
 }
 
 // ErrNoRequest says a branch has no open pull request (yet).
@@ -299,6 +305,8 @@ const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: In
       mergeable
       headRefOid
       headRefName
+      baseRefName
+      mergeCommit { oid }
       autoMergeRequest { enabledAt }
       commits(last: 1) {
         nodes {
@@ -378,11 +386,15 @@ type githubCheck struct {
 	} `json:"checkSuite"`
 }
 
-// githubCheckSuite is a check suite of the head: a workflow run's when WorkflowRun is set.
+// githubCheckSuite is a check suite of the head: a workflow run's when WorkflowRun is set. A commit's read asks its
+// conclusion and the run's id and page too (ReadCommit).
 type githubCheckSuite struct {
 	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
 	WorkflowRun *struct {
-		Workflow struct {
+		DatabaseID int64  `json:"databaseId"`
+		URL        string `json:"url"`
+		Workflow   struct {
 			Name string `json:"name"`
 		} `json:"workflow"`
 	} `json:"workflowRun"`
@@ -395,10 +407,14 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 		Data struct {
 			Repository struct {
 				PullRequest *struct {
-					State            string    `json:"state"`
-					Mergeable        string    `json:"mergeable"`
-					HeadRefOid       string    `json:"headRefOid"`
-					HeadRefName      string    `json:"headRefName"`
+					State       string `json:"state"`
+					Mergeable   string `json:"mergeable"`
+					HeadRefOid  string `json:"headRefOid"`
+					HeadRefName string `json:"headRefName"`
+					BaseRefName string `json:"baseRefName"`
+					MergeCommit *struct {
+						OID string `json:"oid"`
+					} `json:"mergeCommit"`
 					AutoMergeRequest *struct{} `json:"autoMergeRequest"`
 					Commits          struct {
 						Nodes []struct {
@@ -435,12 +451,15 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 
 	state := RequestState{
 		Head: pr.HeadRefOid, Branch: pr.HeadRefName, Conflict: pr.Mergeable == "CONFLICTING",
-		AutoMerge: pr.AutoMergeRequest != nil,
+		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName,
 	}
 
 	switch pr.State {
 	case "MERGED":
 		state.Status = RequestMerged
+		if pr.MergeCommit != nil {
+			state.MergeCommit = pr.MergeCommit.OID
+		}
 	case "CLOSED":
 		state.Status = RequestClosed
 	default:
@@ -666,6 +685,9 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		HasConflicts bool   `json:"has_conflicts"`
 		SHA          string `json:"sha"`
 		SourceBranch string `json:"source_branch"`
+		TargetBranch string `json:"target_branch"`
+		MergeCommit  string `json:"merge_commit_sha"`
+		SquashCommit string `json:"squash_commit_sha"`
 		AutoMerge    bool   `json:"merge_when_pipeline_succeeds"`
 		HeadPipeline *struct {
 			Status string `json:"status"`
@@ -676,11 +698,16 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		return RequestState{}, fmt.Errorf("reading GitLab's merge request: %w", err)
 	}
 
-	state := RequestState{Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge, Conflict: mr.HasConflicts}
+	state := RequestState{
+		Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge, Conflict: mr.HasConflicts,
+		Base: mr.TargetBranch,
+	}
 
 	switch mr.State {
 	case "merged":
 		state.Status = RequestMerged
+		// A fast-forward merge makes no merge commit: the target then is at the squash commit, or at the head.
+		state.MergeCommit = cmp.Or(mr.MergeCommit, mr.SquashCommit, mr.SHA)
 	case "closed":
 		state.Status = RequestClosed
 	default:

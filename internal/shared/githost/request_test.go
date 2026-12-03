@@ -60,11 +60,12 @@ func TestReadRequest(t *testing.T) {
 	assert.Equal(t, map[string]any{"owner": "kl3inIT", "name": "hypomnema", "number": float64(1054)}, sent.Variables)
 
 	host = &answering{body: `{"data":{"repository":{"pullRequest":{"state":"MERGED","mergeable":"UNKNOWN",
-		"headRefOid":"abc1234def","commits":{"nodes":[]}}}}}`}
+		"headRefOid":"abc1234def","baseRefName":"main","mergeCommit":{"oid":"c124f205"},"commits":{"nodes":[]}}}}}`}
 	r.Repo.Host = "github.company.example"
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitHub, r, "the-token")
 	require.NoError(t, err)
-	assert.Equal(t, RequestState{Status: RequestMerged, Head: "abc1234def"}, got)
+	assert.Equal(t, RequestState{Status: RequestMerged, Head: "abc1234def", Base: "main", MergeCommit: "c124f205"}, got,
+		"a merged pull request says the branch it merged into and its merge commit (issue #1780)")
 	assert.Equal(t, "https://github.company.example/api/graphql", host.asked.URL.String())
 
 	host = &answering{body: `{"state":"opened","has_conflicts":false,"sha":"0123abcd",
@@ -76,10 +77,13 @@ func TestReadRequest(t *testing.T) {
 	assert.Equal(t, "https://gitlab.company.example/api/v4/projects/team%2Fplatform%2Fapi/merge_requests/7",
 		host.asked.URL.String())
 
-	host = &answering{body: `{"state":"merged","has_conflicts":false,"sha":"0123abcd","head_pipeline":null}`}
+	host = &answering{body: `{"state":"merged","has_conflicts":false,"sha":"0123abcd","head_pipeline":null,
+		"target_branch":"main","merge_commit_sha":"9f8e7d6c","squash_commit_sha":null}`}
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitLab, gl, "the-token")
 	require.NoError(t, err)
 	assert.Equal(t, RequestMerged, got.Status)
+	assert.Equal(t, "main", got.Base)
+	assert.Equal(t, "9f8e7d6c", got.MergeCommit)
 
 	host = &answering{status: http.StatusUnauthorized, body: "bad credentials: the-token"}
 	_, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitLab, gl, "the-token")

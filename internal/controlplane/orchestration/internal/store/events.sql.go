@@ -170,6 +170,82 @@ func (q *Queries) ListLatestTaskEventsOfOpenRuns(ctx context.Context, runIds []s
 	return items, nil
 }
 
+const mergedCIWaits = `-- name: MergedCIWaits :many
+SELECT e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
+WHERE r.status = 'open' AND r.repo_host = ?1 AND lower(r.repo) = lower(?2)
+  AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+  AND json_extract(e.payload, '$.state') = 'merged'
+  AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM events w
+    WHERE w.task_id = e.task_id AND w.kind = 'escalation' AND json_extract(w.payload, '$.kind') = 'merged_ci'
+      AND json_extract(w.payload, '$.merge_commit') = json_extract(e.payload, '$.merge_commit')
+  )
+ORDER BY e.seq
+`
+
+type MergedCIWaitsParams struct {
+	RepoHost sql.NullString
+	Repo     string
+}
+
+type MergedCIWaitsRow struct {
+	RunID      sql.NullString
+	TaskID     sql.NullString
+	DispatchID sql.NullString
+	Payload    string
+}
+
+// The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
+// #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci
+// escalation of that Task for that commit. From the open Runs of the repository to their events by events_run.
+func (q *Queries) MergedCIWaits(ctx context.Context, arg MergedCIWaitsParams) ([]MergedCIWaitsRow, error) {
+	rows, err := q.db.QueryContext(ctx, mergedCIWaits, arg.RepoHost, arg.Repo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MergedCIWaitsRow{}
+	for rows.Next() {
+		var i MergedCIWaitsRow
+		if err := rows.Scan(
+			&i.RunID,
+			&i.TaskID,
+			&i.DispatchID,
+			&i.Payload,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const mergedCIWakesOf = `-- name: MergedCIWakesOf :one
+SELECT CAST(count(*) AS INTEGER) AS n FROM events
+WHERE task_id = ?1 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'merged_ci'
+  AND json_extract(payload, '$.merge_commit') = CAST(?2 AS TEXT)
+`
+
+type MergedCIWakesOfParams struct {
+	TaskID      sql.NullString
+	MergeCommit string
+}
+
+// How many times a Task's Run was told of the CI on its base after its pull request merged at merge_commit.
+func (q *Queries) MergedCIWakesOf(ctx context.Context, arg MergedCIWakesOfParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, mergedCIWakesOf, arg.TaskID, arg.MergeCommit)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const notePullRequestLookup = `-- name: NotePullRequestLookup :exec
 INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (?1, ?2, ?3)
 ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <> ''

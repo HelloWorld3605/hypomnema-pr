@@ -45,3 +45,25 @@ SELECT * FROM pull_request_lookups WHERE dispatch_id = @dispatch_id;
 -- later lookup that found none (issue #1168).
 INSERT INTO pull_request_lookups (dispatch_id, url, since) VALUES (@dispatch_id, @url, @now)
 ON CONFLICT (dispatch_id) DO UPDATE SET url = excluded.url WHERE excluded.url <> '';
+
+-- name: MergedCIWaits :many
+-- The merged pull requests of the open Runs of a repository whose CI on their base no wake-up has told yet (issue
+-- #1780): a Task's pull_request escalation that says it merged, with the commit its merge made, and no merged_ci
+-- escalation of that Task for that commit. From the open Runs of the repository to their events by events_run.
+SELECT e.run_id, e.task_id, e.dispatch_id, e.payload FROM runs r CROSS JOIN events e ON e.run_id = r.id
+WHERE r.status = 'open' AND r.repo_host = @repo_host AND lower(r.repo) = lower(@repo)
+  AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+  AND json_extract(e.payload, '$.state') = 'merged'
+  AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
+  AND NOT EXISTS (
+    SELECT 1 FROM events w
+    WHERE w.task_id = e.task_id AND w.kind = 'escalation' AND json_extract(w.payload, '$.kind') = 'merged_ci'
+      AND json_extract(w.payload, '$.merge_commit') = json_extract(e.payload, '$.merge_commit')
+  )
+ORDER BY e.seq;
+
+-- name: MergedCIWakesOf :one
+-- How many times a Task's Run was told of the CI on its base after its pull request merged at merge_commit.
+SELECT CAST(count(*) AS INTEGER) AS n FROM events
+WHERE task_id = @task_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'merged_ci'
+  AND json_extract(payload, '$.merge_commit') = CAST(@merge_commit AS TEXT);
