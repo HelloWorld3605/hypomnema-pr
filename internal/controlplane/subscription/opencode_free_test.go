@@ -19,12 +19,15 @@ import (
 )
 
 // freeList is OpenCode's public list of models, shaped as GET /zen/v1/models answered on 2026-12-02, with one row of
-// each kind the filter tells apart.
+// each kind the filter tells apart. big-pickle's and hy4-flash-free's limits are what the list gave them on
+// 2026-12-03 (issue #1764); free-nolimit stands for a free model the list gives no limit.
 const freeList = `{"object":"list","data":[
- {"id":"hy4-flash-free","type":"chat","api":{"chat-completions":{}},
+ {"id":"hy4-flash-free","type":"chat","api":{"chat-completions":{}},"limit":{"context":1048576,"output":65536},
   "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
- {"id":"big-pickle","type":"chat","api":{"chat-completions":{}},
+ {"id":"big-pickle","type":"chat","api":{"chat-completions":{}},"limit":{"context":200000,"output":32000},
   "cost":{"text":{"input":{"price":0,"cache":{"read":0}},"output":{"price":0}}}},
+ {"id":"free-nolimit","type":"chat","api":{"chat-completions":{}},"limit":{"context":0},
+  "cost":{"text":{"input":{"price":0},"output":{"price":0}}}},
  {"id":"glm-5.3","type":"chat","api":{"chat-completions":{}},
   "cost":{"text":{"input":{"price":0.6},"output":{"price":2.2}}}},
  {"id":"half-free","type":"chat","api":{"chat-completions":{}},
@@ -78,13 +81,47 @@ func TestOpenCodeFreeListsTheFreeChatModels(t *testing.T) {
 	t.Parallel()
 
 	list := &publicList{body: freeList}
-	names, err := NewOpenCodeFree(list.serve(t)).Models(t.Context())
+	free := NewOpenCodeFree(list.serve(t))
+	models, err := free.Models(t.Context())
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"big-pickle", "hy4-flash-free"}, names)
+	assert.Equal(t, []ServedModel{
+		{Name: "big-pickle", Remaining: -1, Window: 200000, Output: 32000, Wire: WireChat, Free: true},
+		{Name: "free-nolimit", Remaining: -1, Wire: WireChat, Free: true},
+		{Name: "hy4-flash-free", Remaining: -1, Window: 1048576, Output: 65536, Wire: WireChat, Free: true},
+	}, models)
 	assert.Equal(t, []string{"/zen/v1/models"}, list.paths)
 	assert.Empty(t, list.headers[0].Get("Authorization"), "the list is public: no key is sent")
 	assert.Equal(t, "hypomnema/"+platform.Version, list.headers[0].Get("User-Agent"))
+}
+
+// Scenario: issue #1764. The window and largest output OpenCode's public list gives a free model are what the gateway
+// serves it with, as OpenCode Go's list gives a Go model's (issue #854): known once the list was read, and unknown
+// for a model the list gives no limit, one it does not name, or before any read.
+func TestOpenCodeFreeGivesTheWindowItsListGives(t *testing.T) {
+	t.Parallel()
+
+	free := NewOpenCodeFree((&publicList{body: freeList}).serve(t))
+
+	_, _, ok := free.ServedLimits(t.Context(), "big-pickle")
+	assert.False(t, ok, "nothing is known before the list is read")
+
+	_, err := free.Models(t.Context())
+	require.NoError(t, err)
+
+	window, output, ok := free.ServedLimits(t.Context(), "big-pickle")
+	assert.True(t, ok)
+	assert.Equal(t, [2]int64{200000, 32000}, [2]int64{window, output})
+
+	window, output, ok = free.ServedLimits(t.Context(), "hy4-flash-free")
+	assert.True(t, ok)
+	assert.Equal(t, [2]int64{1048576, 65536}, [2]int64{window, output})
+
+	_, _, ok = free.ServedLimits(t.Context(), "free-nolimit")
+	assert.False(t, ok, "a list with no limit gives none, never a window of 0")
+
+	_, _, ok = free.ServedLimits(t.Context(), "glm-5.3")
+	assert.False(t, ok, "a paid model is not OpenCode Free's")
 }
 
 // paidOnly is OpenCode's public list on a day the free tier gives nothing: an answer, with no free chat model in it.
@@ -126,19 +163,20 @@ func TestTheHourlyUpdateGivesOpenCodeFreeTheFreeModels(t *testing.T) {
 		WithFreeModels(NewOpenCodeFree(list.serve(t)).Models)
 
 	v.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(),
+	assert.ElementsMatch(t, []string{"big-pickle", "free-nolimit", "hy4-flash-free"}, models(),
 		"the list is the free tier's now, though a Bot used iceman-free")
 
 	list.mu.Lock()
 	list.status, list.body = http.StatusBadGateway, `{"error":"down"}`
 	list.mu.Unlock()
 	v.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models(), "an unread list changes nothing")
+	assert.ElementsMatch(t, []string{"big-pickle", "free-nolimit", "hy4-flash-free"}, models(),
+		"an unread list changes nothing")
 
 	failing := NewVendorModels(fakeServed{}, orch.Profiles(), slog.New(slog.DiscardHandler)).
-		WithFreeModels(func(context.Context) ([]string, error) { return nil, errors.New("offline") })
+		WithFreeModels(func(context.Context) ([]ServedModel, error) { return nil, errors.New("offline") })
 	failing.Update(ctx)
-	assert.ElementsMatch(t, []string{"big-pickle", "hy4-flash-free"}, models())
+	assert.ElementsMatch(t, []string{"big-pickle", "free-nolimit", "hy4-flash-free"}, models())
 
 	list.mu.Lock()
 	list.status, list.body = http.StatusOK, paidOnly

@@ -23,12 +23,15 @@ import (
 
 // Defines values for AccountOffCode.
 const (
+	AccountOffCodeAccountRefused       AccountOffCode = "account_refused"
 	AccountOffCodeWorkspaceDeactivated AccountOffCode = "workspace_deactivated"
 )
 
 // Valid indicates whether the value is a known member of the AccountOffCode enum.
 func (e AccountOffCode) Valid() bool {
 	switch e {
+	case AccountOffCodeAccountRefused:
+		return true
 	case AccountOffCodeWorkspaceDeactivated:
 		return true
 	default:
@@ -744,6 +747,30 @@ func (e CoolingCode) Valid() bool {
 	case CoolingUnknown:
 		return true
 	case CoolingUsageLimit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionModelLinkState.
+const (
+	DecisionModelLinkStateNotSetUp    DecisionModelLinkState = "not_set_up"
+	DecisionModelLinkStateReady       DecisionModelLinkState = "ready"
+	DecisionModelLinkStateResting     DecisionModelLinkState = "resting"
+	DecisionModelLinkStateUnavailable DecisionModelLinkState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the DecisionModelLinkState enum.
+func (e DecisionModelLinkState) Valid() bool {
+	switch e {
+	case DecisionModelLinkStateNotSetUp:
+		return true
+	case DecisionModelLinkStateReady:
+		return true
+	case DecisionModelLinkStateResting:
+		return true
+	case DecisionModelLinkStateUnavailable:
 		return true
 	default:
 		return false
@@ -3425,14 +3452,17 @@ type Account struct {
 	// CoolingReason The provider's own words for why it rests, while it rests; rate_limited for an account a node's run cooled after a limit.
 	CoolingReason *string    `json:"cooling_reason,omitempty"`
 	CoolingUntil  *time.Time `json:"cooling_until,omitempty"`
-	Email         *string    `json:"email,omitempty"`
-	Id            string     `json:"id"`
-	Label         string     `json:"label"`
 
-	// OffAt When it was taken out of use, with off_code.
+	// CreatedAt When the account was added (issue
+	CreatedAt time.Time `json:"created_at"`
+	Email     *string   `json:"email,omitempty"`
+	Id        string    `json:"id"`
+	Label     string    `json:"label"`
+
+	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
 
-	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+	// OffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
 	OffCode *AccountOffCode `json:"off_code,omitempty"`
 
 	// OffReason The provider's code and short message for it, without secrets, with off_code.
@@ -3455,7 +3485,7 @@ type Account struct {
 	Workspace *string `json:"workspace,omitempty"`
 }
 
-// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+// AccountOffCode Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
 type AccountOffCode string
 
 // AccountSignIn The state of a sign-in made on the control plane. Absent for an account whose CLI was signed in on a node.
@@ -4761,6 +4791,79 @@ type Credentials struct {
 	Username string `json:"username"`
 }
 
+// DecisionAnswer System One's answer, as the decision model gave it.
+type DecisionAnswer struct {
+	// Answers Each question's answer by its name: a choice question's `choice`, its `probabilities` by option and its `confidence`, as the model gives them.
+	Answers map[string]map[string]interface{} `json:"answers"`
+
+	// Model The model that answered, as its provider names it.
+	Model string        `json:"model"`
+	Usage DecisionUsage `json:"usage"`
+}
+
+// DecisionAsk A System One request, passed on as it is.
+type DecisionAsk map[string]interface{}
+
+// DecisionModelLink defines model for DecisionModelLink.
+type DecisionModelLink struct {
+	// Accounts The accounts that may ask it, now or after their rest; absent for a model asked with none.
+	Accounts *int `json:"accounts,omitempty"`
+
+	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
+	CoolingCode *CoolingCode `json:"cooling_code,omitempty"`
+
+	// CoolingReason The provider's own words for why it rests, while it rests.
+	CoolingReason *string `json:"cooling_reason,omitempty"`
+
+	// Free It costs nothing, a model with no key or one OpenRouter gives free.
+	Free bool `json:"free"`
+
+	// Model The model as a request names it and usage rows record it, "<provider>/<model>".
+	Model string `json:"model"`
+
+	// ModelName The model's full name, as its provider's catalog names it; absent when it cannot be asked.
+	ModelName *string `json:"model_name,omitempty"`
+
+	// Provider The provider's name, the part of the model before the first slash.
+	Provider string `json:"provider"`
+
+	// ProviderKind The provider's kind (openrouter, opencode_free), for its mark; absent when it cannot be asked.
+	ProviderKind *string `json:"provider_kind,omitempty"`
+
+	// ProviderName What the provider is called, such as OpenRouter.
+	ProviderName *string    `json:"provider_name,omitempty"`
+	RestingUntil *time.Time `json:"resting_until,omitempty"`
+
+	// State ready: it is asked in its turn. resting: it, or each account that may ask it, rests until `resting_until`, after a limit. not_set_up: no OpenRouter key is added and in use. unavailable: its provider is gone or serves no decisions (`unavailable_reason`).
+	State             DecisionModelLinkState `json:"state"`
+	UnavailableReason *string                `json:"unavailable_reason,omitempty"`
+
+	// Usage This control plane's calls, by UTC day and month.
+	Usage WebSearchUsage `json:"usage"`
+}
+
+// DecisionModelLinkState ready: it is asked in its turn. resting: it, or each account that may ask it, rests until `resting_until`, after a limit. not_set_up: no OpenRouter key is added and in use. unavailable: its provider is gone or serves no decisions (`unavailable_reason`).
+type DecisionModelLinkState string
+
+// DecisionOrder defines model for DecisionOrder.
+type DecisionOrder struct {
+	Models []string `json:"models"`
+}
+
+// DecisionUsage defines model for DecisionUsage.
+type DecisionUsage struct {
+	// Cost What the answer cost in dollars, as the provider said.
+	Cost         *float64 `json:"cost,omitempty"`
+	InputTokens  *int64   `json:"input_tokens,omitempty"`
+	OutputTokens *int64   `json:"output_tokens,omitempty"`
+}
+
+// Decisions defines model for Decisions.
+type Decisions struct {
+	// Models The decision models, in the order a decision request that names none asks them.
+	Models []DecisionModelLink `json:"models"`
+}
+
 // Department defines model for Department.
 type Department struct {
 	Id string `json:"id"`
@@ -5037,6 +5140,9 @@ type GatewayKeyValue struct {
 type GatewayModel struct {
 	// Attributes What a client needs to know of the model, each value with where it came from: set in the model's YAML, from models.dev for the model of its first target, or unknown.
 	Attributes GatewayModelAttributes `json:"attributes"`
+
+	// DisplayName The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for qoder/cmodel, issue #1750), which GET /v1/models gives as its display_name; absent when the vendor gives none, and for a name made in the table.
+	DisplayName *string `json:"display_name,omitempty"`
 
 	// Hidden The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
 	Hidden bool `json:"hidden"`
@@ -6549,6 +6655,9 @@ type MessagingMessageList struct {
 
 // Model defines model for Model.
 type Model struct {
+	// DisplayName The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for cmodel, issue #1750); absent when the vendor gives none.
+	DisplayName *string `json:"display_name,omitempty"`
+
 	// Hidden The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
 	Hidden   bool   `json:"hidden"`
 	Kind     string `json:"kind"`
@@ -8457,7 +8566,7 @@ type Task struct {
 	Status    TaskStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>.
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -8514,7 +8623,7 @@ type TaskDetail struct {
 	// Usage What a Task's or a Run's Dispatches used. The model gateway's requests are counted through each Dispatch's keys, and kept on the Dispatch when it settles, so they outlive the requests' 31 days. A Dispatch whose runtime did not go through the gateway adds the tokens its runtime reported, with no cost.
 	Usage *WorkUsage `json:"usage,omitempty"`
 
-	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>.
+	// WaitingReason Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
 	WaitingReason *string `json:"waiting_reason,omitempty"`
 }
 
@@ -10596,6 +10705,12 @@ type SetAudioModelJSONRequestBody = AudioModelChoice
 // SetAudioVoiceJSONRequestBody defines body for SetAudioVoice for application/json ContentType.
 type SetAudioVoiceJSONRequestBody = AudioVoice
 
+// SetDecisionOrderJSONRequestBody defines body for SetDecisionOrder for application/json ContentType.
+type SetDecisionOrderJSONRequestBody = DecisionOrder
+
+// TryDecisionJSONRequestBody defines body for TryDecision for application/json ContentType.
+type TryDecisionJSONRequestBody = DecisionAsk
+
 // SetImageOrderJSONRequestBody defines body for SetImageOrder for application/json ContentType.
 type SetImageOrderJSONRequestBody = ImageOrder
 
@@ -12273,6 +12388,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
+	//
+	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
+	//
+	// Corresponds with GET /gateway/decisions (the `GetDecisions` operationId).
+	GetDecisions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetDecisionOrderWithBody Set the order a decision request without a model asks the decision models in; only the owner
+	//
+	// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+	SetDecisionOrderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetDecisionOrder Set the order a decision request without a model asks the decision models in; only the owner
+	//
+	// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+	SetDecisionOrder(ctx context.Context, body SetDecisionOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TryDecisionWithBody Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+	//
+	// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+	TryDecisionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+	//
+	// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+	TryDecision(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
@@ -17244,6 +17402,99 @@ func (c *Client) SetAudioVoice(ctx context.Context, provider AudioProvider, body
 // Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 func (c *Client) ListAudioVoices(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListAudioVoicesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
+//
+// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
+//
+// Corresponds with GET /gateway/decisions (the `GetDecisions` operationId).
+func (c *Client) GetDecisions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetDecisionsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetDecisionOrderWithBody Set the order a decision request without a model asks the decision models in; only the owner
+//
+// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+func (c *Client) SetDecisionOrderWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetDecisionOrderRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetDecisionOrder Set the order a decision request without a model asks the decision models in; only the owner
+//
+// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+func (c *Client) SetDecisionOrder(ctx context.Context, body SetDecisionOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetDecisionOrderRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TryDecisionWithBody Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+//
+// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+func (c *Client) TryDecisionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTryDecisionRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+//
+// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+func (c *Client) TryDecision(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTryDecisionRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -27920,6 +28171,113 @@ func NewListAudioVoicesRequest(server string) (*http.Request, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewGetDecisionsRequest constructs an http.Request for the GetDecisions method
+func NewGetDecisionsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/decisions")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetDecisionOrderRequest calls the generic SetDecisionOrder builder with application/json body
+func NewSetDecisionOrderRequest(server string, body SetDecisionOrderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetDecisionOrderRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetDecisionOrderRequestWithBody constructs an http.Request for the SetDecisionOrder method, with any body, and a specified content type
+func NewSetDecisionOrderRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/decisions/order")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewTryDecisionRequest calls the generic TryDecision builder with application/json body
+func NewTryDecisionRequest(server string, body TryDecisionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewTryDecisionRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewTryDecisionRequestWithBody constructs an http.Request for the TryDecision method, with any body, and a specified content type
+func NewTryDecisionRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/decisions/try")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -39647,6 +40005,51 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /gateway/audio/voices (the `ListAudioVoices` operationId).
 	ListAudioVoicesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAudioVoicesResponse, error)
 
+	// GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
+	//
+	// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/decisions (the `GetDecisions` operationId).
+	GetDecisionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetDecisionsResponse, error)
+
+	// SetDecisionOrderWithBodyWithResponse Set the order a decision request without a model asks the decision models in; only the owner
+	//
+	// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+	SetDecisionOrderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetDecisionOrderResponse, error)
+
+	// SetDecisionOrderWithResponse Set the order a decision request without a model asks the decision models in; only the owner
+	//
+	// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+	SetDecisionOrderWithResponse(ctx context.Context, body SetDecisionOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetDecisionOrderResponse, error)
+
+	// TryDecisionWithBodyWithResponse Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+	//
+	// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+	TryDecisionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TryDecisionResponse, error)
+
+	// TryDecisionWithResponse Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+	//
+	// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+	TryDecisionWithResponse(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*TryDecisionResponse, error)
+
 	// GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
 	// Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -47393,6 +47796,150 @@ func (r ListAudioVoicesResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListAudioVoicesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetDecisionsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Decisions
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetDecisionsResponse) GetJSON200() *Decisions {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetDecisionsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetDecisionsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetDecisionsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetDecisionsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetDecisionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetDecisionOrderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Decisions
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetDecisionOrderResponse) GetJSON200() *Decisions {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetDecisionOrderResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetDecisionOrderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetDecisionOrderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetDecisionOrderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetDecisionOrderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TryDecisionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *DecisionAnswer
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TryDecisionResponse) GetJSON200() *DecisionAnswer {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r TryDecisionResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r TryDecisionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TryDecisionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TryDecisionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TryDecisionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -60409,6 +60956,81 @@ func (c *ClientWithResponses) ListAudioVoicesWithResponse(ctx context.Context, r
 	return ParseListAudioVoicesResponse(rsp)
 }
 
+// GetDecisionsWithResponse The decision models in the order a decision request without a model asks them, each with its provider, state and usage
+//
+// The owner's order of POST /v1/systemone's decision models (issue #1751), by default OpenCode Free's Jev 1.13 Free, OpenRouter's free Perplexity decider, then TypeSafe's Jev 1.13 on OpenRouter. A model of OpenRouter can decide while an OpenRouter key is added as an account and in use; OpenCode Free's needs none. A model rests while each account that may ask it rests, or, with no account, after its provider refused it, until the time its provider named.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/decisions (the `GetDecisions` operationId).
+func (c *ClientWithResponses) GetDecisionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetDecisionsResponse, error) {
+	rsp, err := c.GetDecisions(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetDecisionsResponse(rsp)
+}
+
+// SetDecisionOrderWithBodyWithResponse Set the order a decision request without a model asks the decision models in; only the owner
+//
+// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+func (c *ClientWithResponses) SetDecisionOrderWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetDecisionOrderResponse, error) {
+	rsp, err := c.SetDecisionOrderWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetDecisionOrderResponse(rsp)
+}
+
+// SetDecisionOrderWithResponse Set the order a decision request without a model asks the decision models in; only the owner
+//
+// One to twenty models of the gateway's decision catalog, each once, named "<provider>/<model>"; a model no decision provider has is refused. The order counts from the next request.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/decisions/order (the `SetDecisionOrder` operationId).
+func (c *ClientWithResponses) SetDecisionOrderWithResponse(ctx context.Context, body SetDecisionOrderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetDecisionOrderResponse, error) {
+	rsp, err := c.SetDecisionOrder(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetDecisionOrderResponse(rsp)
+}
+
+// TryDecisionWithBodyWithResponse Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+//
+// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+func (c *ClientWithResponses) TryDecisionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TryDecisionResponse, error) {
+	rsp, err := c.TryDecisionWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTryDecisionResponse(rsp)
+}
+
+// TryDecisionWithResponse Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+//
+// The body is a System One request, `state` and a map of typed `questions`, with a `model` or none for the order. It is asked as the gateway asks it and recorded on the gateway key named decisions, made the first time. A refusal is answered as an error with the provider's words.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
+func (c *ClientWithResponses) TryDecisionWithResponse(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*TryDecisionResponse, error) {
+	rsp, err := c.TryDecision(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTryDecisionResponse(rsp)
+}
+
 // GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 //
 // Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -68454,6 +69076,105 @@ func ParseListAudioVoicesResponse(rsp *http.Response) (*ListAudioVoicesResponse,
 	return response, nil
 }
 
+// ParseGetDecisionsResponse parses an HTTP response from a GetDecisionsWithResponse call
+func ParseGetDecisionsResponse(rsp *http.Response) (*GetDecisionsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetDecisionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Decisions
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetDecisionOrderResponse parses an HTTP response from a SetDecisionOrderWithResponse call
+func ParseSetDecisionOrderResponse(rsp *http.Response) (*SetDecisionOrderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetDecisionOrderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Decisions
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTryDecisionResponse parses an HTTP response from a TryDecisionWithResponse call
+func ParseTryDecisionResponse(rsp *http.Response) (*TryDecisionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TryDecisionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest DecisionAnswer
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetImagesResponse parses an HTTP response from a GetImagesWithResponse call
 func ParseGetImagesResponse(rsp *http.Response) (*GetImagesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -76280,6 +77001,15 @@ type ServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(w http.ResponseWriter, r *http.Request)
+	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
+	// (GET /gateway/decisions)
+	GetDecisions(w http.ResponseWriter, r *http.Request)
+	// SetDecisionOrder Set the order a decision request without a model asks the decision models in; only the owner
+	// (PUT /gateway/decisions/order)
+	SetDecisionOrder(w http.ResponseWriter, r *http.Request)
+	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+	// (POST /gateway/decisions/try)
+	TryDecision(w http.ResponseWriter, r *http.Request)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(w http.ResponseWriter, r *http.Request)
@@ -80406,6 +81136,48 @@ func (siw *ServerInterfaceWrapper) ListAudioVoices(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAudioVoices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDecisions operation middleware
+func (siw *ServerInterfaceWrapper) GetDecisions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDecisions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetDecisionOrder operation middleware
+func (siw *ServerInterfaceWrapper) SetDecisionOrder(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetDecisionOrder(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TryDecision operation middleware
+func (siw *ServerInterfaceWrapper) TryDecision(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TryDecision(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -87814,6 +88586,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/images", wrapper.GetImages)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/images/providers/{provider}", wrapper.SetImageProvider)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/images/order", wrapper.SetImageOrder)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/decisions", wrapper.GetDecisions)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/decisions/order", wrapper.SetDecisionOrder)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/decisions/try", wrapper.TryDecision)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/listening", wrapper.GetListening)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/listening/sources/{source}", wrapper.SetListeningSource)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/listening/sources/{source}/order", wrapper.SetListeningOrder)
@@ -92371,6 +93146,122 @@ type ListAudioVoicesdefaultJSONResponse struct {
 }
 
 func (response ListAudioVoicesdefaultJSONResponse) VisitListAudioVoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDecisionsRequestObject struct {
+}
+
+type GetDecisionsResponseObject interface {
+	VisitGetDecisionsResponse(w http.ResponseWriter) error
+}
+
+type GetDecisions200JSONResponse Decisions
+
+func (response GetDecisions200JSONResponse) VisitGetDecisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDecisionsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetDecisionsdefaultJSONResponse) VisitGetDecisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDecisionOrderRequestObject struct {
+	Body *SetDecisionOrderJSONRequestBody
+}
+
+type SetDecisionOrderResponseObject interface {
+	VisitSetDecisionOrderResponse(w http.ResponseWriter) error
+}
+
+type SetDecisionOrder200JSONResponse Decisions
+
+func (response SetDecisionOrder200JSONResponse) VisitSetDecisionOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDecisionOrderdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetDecisionOrderdefaultJSONResponse) VisitSetDecisionOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TryDecisionRequestObject struct {
+	Body *TryDecisionJSONRequestBody
+}
+
+type TryDecisionResponseObject interface {
+	VisitTryDecisionResponse(w http.ResponseWriter) error
+}
+
+type TryDecision200JSONResponse DecisionAnswer
+
+func (response TryDecision200JSONResponse) VisitTryDecisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TryDecisiondefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response TryDecisiondefaultJSONResponse) VisitTryDecisionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -101856,6 +102747,15 @@ type StrictServerInterface interface {
 	// ListAudioVoices The voices of the text-to-speech providers that are on and have a key, by name and id
 	// (GET /gateway/audio/voices)
 	ListAudioVoices(ctx context.Context, request ListAudioVoicesRequestObject) (ListAudioVoicesResponseObject, error)
+	// GetDecisions The decision models in the order a decision request without a model asks them, each with its provider, state and usage
+	// (GET /gateway/decisions)
+	GetDecisions(ctx context.Context, request GetDecisionsRequestObject) (GetDecisionsResponseObject, error)
+	// SetDecisionOrder Set the order a decision request without a model asks the decision models in; only the owner
+	// (PUT /gateway/decisions/order)
+	SetDecisionOrder(ctx context.Context, request SetDecisionOrderRequestObject) (SetDecisionOrderResponseObject, error)
+	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
+	// (POST /gateway/decisions/try)
+	TryDecision(ctx context.Context, request TryDecisionRequestObject) (TryDecisionResponseObject, error)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(ctx context.Context, request GetImagesRequestObject) (GetImagesResponseObject, error)
@@ -105707,6 +106607,92 @@ func (sh *strictHandler) ListAudioVoices(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAudioVoicesResponseObject); ok {
 		if err := validResponse.VisitListAudioVoicesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDecisions operation middleware
+func (sh *strictHandler) GetDecisions(w http.ResponseWriter, r *http.Request) {
+	var request GetDecisionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetDecisions(ctx, request.(GetDecisionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDecisions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDecisionsResponseObject); ok {
+		if err := validResponse.VisitGetDecisionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetDecisionOrder operation middleware
+func (sh *strictHandler) SetDecisionOrder(w http.ResponseWriter, r *http.Request) {
+	var request SetDecisionOrderRequestObject
+
+	var body SetDecisionOrderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetDecisionOrder(ctx, request.(SetDecisionOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetDecisionOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetDecisionOrderResponseObject); ok {
+		if err := validResponse.VisitSetDecisionOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TryDecision operation middleware
+func (sh *strictHandler) TryDecision(w http.ResponseWriter, r *http.Request) {
+	var request TryDecisionRequestObject
+
+	var body TryDecisionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TryDecision(ctx, request.(TryDecisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TryDecision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TryDecisionResponseObject); ok {
+		if err := validResponse.VisitTryDecisionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

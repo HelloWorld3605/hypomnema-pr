@@ -387,6 +387,10 @@ func toGatewayModel(m modelgateway.Model, r modelgateway.Resolved) openapi.Gatew
 		},
 	}
 
+	if r.VendorName != "" {
+		out.DisplayName = &r.VendorName
+	}
+
 	if p := r.Price; p != nil {
 		out.Attributes.Price = &openapi.GatewayModelPrice{
 			Input: dollars(p.Input), Output: dollars(p.Output), CacheRead: dollarsOrNil(p.CacheRead),
@@ -444,6 +448,7 @@ func toAccount(a subscription.Account) openapi.Account {
 	out := openapi.Account{
 		Id: a.ID, Runtime: a.Runtime, Label: a.Label, Status: openapi.AccountStatus(a.Status),
 		Position: a.Position, CoolingUntil: a.CoolingUntil, TokenExpiresAt: a.AccessTokenExpiresAt,
+		CreatedAt: a.CreatedAt,
 	}
 
 	if a.CoolingUntil != nil {
@@ -460,7 +465,7 @@ func toAccount(a subscription.Account) openapi.Account {
 		out.CoolingReason = &a.CoolingReason
 	}
 
-	// Taken out of use for a cause only the owner ends (issue #1414).
+	// Taken out of use for a cause only the owner ends (issues #1414, #1763).
 	if code := openapi.AccountOffCode(a.OffCode); code.Valid() {
 		out.OffCode, out.OffAt = &code, a.OffAt
 		if a.OffReason != "" {

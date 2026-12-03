@@ -55,6 +55,10 @@ type FollowedRequest struct {
 	URL        string
 	Request    githost.Request
 	Head       string
+	// Base and MergeCommit are, once it merged, the branch it merged into and the commit its merge made there
+	// (issue #1780): the Run then waits for the CI on that branch at that commit (mergedci.go).
+	Base        string
+	MergeCommit string
 
 	lookedUp bool
 }
@@ -239,6 +243,10 @@ func (s *Service) SettlePullRequest(ctx context.Context, f FollowedRequest, st g
 		return outcome, nil
 	}
 
+	if outcome == PullRequestMerged {
+		f.Base, f.MergeCommit = st.Base, strings.ToLower(st.MergeCommit)
+	}
+
 	return s.settlePullRequest(ctx, f, outcome, what, note)
 }
 
@@ -262,6 +270,10 @@ func (s *Service) settlePullRequest(ctx context.Context, f FollowedRequest, outc
 		payload := map[string]any{
 			"kind": string(EscalationPullRequest), "state": string(outcome), "pull_request": f.URL, "head": f.Head,
 			"reason": what,
+		}
+
+		if f.MergeCommit != "" && f.Base != "" {
+			payload["base"], payload["merge_commit"] = f.Base, f.MergeCommit
 		}
 
 		if note != "" {
@@ -388,6 +400,13 @@ func pullRequestWakeText(e store.Event, p map[string]any) string {
 
 	switch PullRequestOutcome(str("state")) {
 	case PullRequestMerged:
+		if mc, base := str("merge_commit"), str("base"); mc != "" && base != "" {
+			return fmt.Sprintf("%s merged into %s at %s. If what comes next waits for the CI on %s, keep the Run "+
+				"open: the control plane wakes you once that CI ends at this commit, or at a later one of %s that "+
+				"contains it. Else finish the Run if nothing else is left: hypomnema runs show %s --json",
+				at, base, short(mc), base, base, e.RunID.String)
+		}
+
 		return fmt.Sprintf("%s merged. Finish the Run if nothing else is left: hypomnema runs show %s --json",
 			at, e.RunID.String)
 	case PullRequestClosed:

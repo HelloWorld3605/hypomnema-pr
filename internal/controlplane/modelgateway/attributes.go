@@ -55,7 +55,8 @@ const (
 	// subscription's model: what Google serves it with (issue #587), else
 	// CLIProxyAPI's registry of them.
 	SourceAntigravity Source = "antigravity"
-	// SourceOpenCodeGo is the window or largest output OpenCode Go's model list gives a Go model (issue #854).
+	// SourceOpenCodeGo is the window or largest output OpenCode's model list gives a model: Go's list a Go model (issue
+	// #854), OpenCode's public list a free one (issue #1764).
 	SourceOpenCodeGo Source = "opencode_go"
 	// SourceQoder is the window or largest output of a Qoder model: what the account's own list gives it, else
 	// 9router-go's table of Qoder's models (qoder.StaticModels; issue #1752).
@@ -161,6 +162,9 @@ type Resolved struct {
 	Efforts       Value[[]string]
 	// Price is nil when the price book has none.
 	Price *prices.Price
+	// VendorName is the full name a subscription's vendor gives a model the gateway serves under its own name
+	// (Qoder's display_name, issue #1750); empty when it gives none, and for a name made in the table.
+	VendorName string
 }
 
 func resolve[T any](set, seed *T) Value[T] {
@@ -240,12 +244,22 @@ func (s *Service) resolve(ctx context.Context, m Model, providers Providers) (Re
 
 	out := resolveAttributes(m.Name, m.Attributes, kind, upstream)
 
+	// A subscription's model, served under "<provider>/<model>", takes the full name its vendor's list gives it, as
+	// 9router-go's dashboard names a Qoder model by its display_name (qoder_catalog.go qoderModelFromEntry); a name
+	// made in the table keeps its own.
+	if len(m.Targets) == 1 && m.Name == m.Targets[0].Provider+"/"+upstream {
+		if name, ok := s.ServedName(ctx, kind, upstream); ok {
+			out.VendorName = name
+		}
+	}
+
 	// What Google serves an Antigravity model with comes before the copied table, as omp takes maxTokens and
 	// maxOutputTokens from fetchAvailableModels (issue #587); a value the model sets still wins.
-	// OpenCode Go's list gives each model's window and largest output too (issue #854), and so does a Qoder
-	// account's (issue #1752).
+	// OpenCode Go's list gives each model's window and largest output too (issue #854), as OpenCode's public list
+	// gives a free model's, in the same rows (issue #1764), and so does a Qoder account's (issue #1752).
 	source := map[string]Source{
-		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo, qoderKind: SourceQoder,
+		"antigravity_subscription": SourceAntigravity, openCodeGoKind: SourceOpenCodeGo,
+		openCodeFreeKind: SourceOpenCodeGo, qoderKind: SourceQoder,
 	}[kind]
 	if s.served != nil && source != "" {
 		if window, output, ok := s.served(ctx, kind, upstream); ok {

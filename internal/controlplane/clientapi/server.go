@@ -105,6 +105,8 @@ type Server struct {
 	// images makes images and imageSettings are the Images page's (issue #431); nil when the control plane wired none.
 	images        Images
 	imageSettings ImageSettings
+	// decisions is the Decisions page's (issue #1751); nil when the control plane wired none.
+	decisions Decisions
 	// muse is the Muse pool (muse.go, issue #782); nil when the control plane has none.
 	muse Muse
 	// audio hears and makes speech, audioSettings is the Audio page (issue #694); nil when the control plane wired none.
@@ -202,6 +204,8 @@ type GatewayModels interface {
 	// ResolveAll is Resolve of each model, in their order.
 	ResolveAll(ctx context.Context, models []modelgateway.Model) ([]modelgateway.Resolved, error)
 	SetAttributes(ctx context.Context, name string, a modelgateway.Attributes) (modelgateway.Model, error)
+	// ServedName is the full name a subscription's vendor gives one of its models (Qoder, issue #1750).
+	ServedName(ctx context.Context, kind, upstream string) (string, bool)
 }
 
 // GatewayKeys manages the keys clients give the gateway

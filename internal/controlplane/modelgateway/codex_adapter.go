@@ -83,6 +83,11 @@ var ErrAccountResting = errors.New("the account rests until its next try")
 // ErrTokenUnavailable says a refused credential cannot be renewed for this request.
 var ErrTokenUnavailable = errors.New("the refused account token cannot be renewed")
 
+// ErrCannotRenew says a refused credential can never be renewed (issue #1763): the vendor refused its refresh token
+// for good, or it has none (a Claude setup token). A refusal of the credential then stands; any other failure to
+// renew it, such as the token endpoint out of reach, says nothing of the account.
+var ErrCannotRenew = errors.New("the refused account token can never be renewed")
+
 // CoolingError says every account of a kind waits for a usage limit to end.
 type CoolingError struct {
 	Until time.Time

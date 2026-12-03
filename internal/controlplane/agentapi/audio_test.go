@@ -106,6 +106,7 @@ func (w *world) botPi(bot orchestration.Bot) (string, string) {
 	require.NoError(w.t, err)
 	_, err = w.svc.AddChatMessage(ctx, chat.ID, orchestration.ChatOwner, "listen to this")
 	require.NoError(w.t, err)
+	givenToPi(w.t.Context(), w.t, w.svc, chat.ID)
 
 	return pi, chat.ID
 }

@@ -7,11 +7,14 @@ import {
   credentialLine,
   creditsSpent,
   inUse,
+  lifetime,
   limitsWhy,
   needsFix,
   restLabel,
   subscriptionState,
   subscriptionsOf,
+  freeProvidersOf,
+  apiProvidersOf,
   tryDue,
   until,
   workspaceGroups,
@@ -29,6 +32,7 @@ const account = (id: string, more: Partial<Account> = {}): Account => ({
   status: "active",
   position: 1,
   sign_in: "active",
+  created_at: "2026-11-10T08:00:00Z",
   ...more,
 })
 
@@ -342,6 +346,38 @@ describe("a deactivated workspace", () => {
   })
 })
 
+// Issue #1763: Anthropic refused a Claude account for good; it is off alone, says so with Anthropic's words, and
+// counts how long it served from when it was added to when it went off.
+describe("an account refused for good", () => {
+  const refused = account("a", {
+    runtime: "claude",
+    status: "disabled",
+    off_code: "account_refused",
+    off_reason: "permission_error: This organization has been disabled.",
+    off_at: "2026-11-12T12:20:00Z",
+    created_at: "2026-11-10T08:05:00Z",
+  })
+
+  it("names the refusal, with the provider's words, not Off", () => {
+    expect(accountState(refused, now)).toEqual({
+      label: "Refused for good",
+      tone: "destructive",
+      why: "permission_error: This organization has been disabled.",
+    })
+  })
+
+  it("opens its provider's row: only the owner brings it back", () => {
+    expect(needsFix([account("ok"), refused], now)).toBe(true)
+  })
+
+  it("lived from when it was added to when it went off, in days and hours, or hours and minutes", () => {
+    expect(lifetime(refused.created_at, refused.off_at!)).toBe("2d 4h")
+    expect(lifetime("2026-11-12T07:00:00Z", "2026-11-12T12:12:59Z")).toBe("5h 12m")
+    expect(lifetime("2026-11-12T12:00:00Z", "2026-11-12T12:45:30Z")).toBe("45m")
+    expect(lifetime("2026-11-12T12:00:00Z", "2026-11-12T11:00:00Z")).toBe("0m")
+  })
+})
+
 describe("a provider's row (issue #1401)", () => {
   it("starts open on a credential only the owner can fix, not on a rest that ends by itself", () => {
     const verification = { asked_at: earlier, next_try_at: later }
@@ -382,5 +418,22 @@ describe("an account the owner may use again now", () => {
     for (const code of ["rate_limit", "billing", "auth", "overloaded", "unknown"] as const) {
       expect(usageLimitRest(account("a", { ...rests, cooling_code: code }), now)).toBe(false)
     }
+  })
+})
+
+// Scenario (issue #1750): OpenCode Free has no account and no key, so neither the subscriptions nor the API providers
+// keep it; it is a free provider of its own.
+describe("the free providers", () => {
+  const of = (name: string, kind: string) => ({ name, kind, models: [] }) as unknown as Provider
+  const providers = [
+    of("opencode-free", "opencode_free"),
+    of("opencode-go", "opencode_go"),
+    of("router", "openai_compatible"),
+  ]
+
+  it("are OpenCode Free alone, which no other list keeps", () => {
+    expect(freeProvidersOf(providers).map((p) => p.name)).toEqual(["opencode-free"])
+    expect(subscriptionsOf(providers, []).map((s) => s.provider.name)).toEqual(["opencode-go"])
+    expect(apiProvidersOf(providers).map((p) => p.name)).toEqual(["router"])
   })
 })

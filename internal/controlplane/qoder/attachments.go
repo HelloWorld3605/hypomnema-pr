@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -38,15 +40,25 @@ var (
 // uploader uploads an image's bytes and returns its URL.
 type uploader func(ctx context.Context, data []byte, mime string) (string, error)
 
-// rewriteAttachments rewrites the messages' attachments in place (RewriteQoderMessageAttachments); an upload that
-// fails leaves a small image inline and stubs a large one.
-func (c *Client) rewriteAttachments(ctx context.Context, messages []any, creds Creds) {
-	c.rewriteWith(ctx, messages, func(ctx context.Context, data []byte, mime string) (string, error) {
+// Upload is one image upload's outcome, without the image or the URL's path: what a debug log may show
+// (issue #1752).
+type Upload struct {
+	// Host is the host of the URL Qoder answered, empty when the upload failed.
+	Host string
+	// Err is why the upload failed, nil when Qoder answered a URL.
+	Err error
+}
+
+// rewriteAttachments rewrites the messages' attachments in place (RewriteQoderMessageAttachments) and returns each
+// upload tried, in order; an upload that fails leaves a small image inline and stubs a large one, for the caller to
+// say so as 9Router warns "image upload failed" (open-sse/shared/qoder/attachments.js uploadImageData).
+func (c *Client) rewriteAttachments(ctx context.Context, messages []any, creds Creds) []Upload {
+	return c.rewriteWith(ctx, messages, func(ctx context.Context, data []byte, mime string) (string, error) {
 		return c.uploadImage(ctx, creds, data, mime)
 	})
 }
 
-func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploader) {
+func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploader) []Upload {
 	u := &uploads{ctx: ctx, upload: upload, cache: map[string]string{}}
 
 	for _, item := range messages {
@@ -83,6 +95,8 @@ func (c *Client) rewriteWith(ctx context.Context, messages []any, upload uploade
 	if raw, err := json.Marshal(messages); err == nil && len(raw) > maxPayloadBytes {
 		stripDataURIs(messages)
 	}
+
+	return u.tried
 }
 
 type uploads struct {
@@ -90,6 +104,8 @@ type uploads struct {
 	upload uploader
 	// cache is each image's URL by its bytes' hash, within one request.
 	cache map[string]string
+	// tried are the uploads tried, in order.
+	tried []Upload
 }
 
 type uploaded struct {
@@ -123,11 +139,19 @@ func (u *uploads) image(b64, mime string) uploaded {
 	}
 
 	if u.upload != nil {
-		if url, err := u.upload(u.ctx, raw, mime); err == nil && url != "" {
+		url, err := u.upload(u.ctx, raw, mime)
+		if err == nil && url != "" {
 			u.cache[digest] = url
+			u.tried = append(u.tried, Upload{Host: hostOf(url)})
 
 			return uploaded{url: url, bytes: size}
 		}
+
+		if err == nil {
+			err = errors.New("qoder: the image upload answered no URL")
+		}
+
+		u.tried = append(u.tried, Upload{Err: err})
 	}
 
 	if size <= inlineFallbackBytes {
@@ -135,6 +159,22 @@ func (u *uploads) image(b64, mime string) uploaded {
 	}
 
 	return uploaded{stub: true, bytes: size}
+}
+
+// hostOf is a URL's scheme and host, or its scheme alone for a data URI: never its path or bytes.
+func hostOf(raw string) string {
+	if strings.HasPrefix(strings.ToLower(raw), "data:") {
+		mime, _, _ := strings.Cut(raw[5:], ";")
+
+		return "data:" + mime
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return "unreadable"
+	}
+
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 func compactB64(b64 string) string {
@@ -426,15 +466,18 @@ func stripDataURIs(messages []any) {
 	}
 }
 
-// uploadImage PUTs an image to Qoder's file API, multipart and COSY-signed over its length, and returns its URL
-// (defaultQoderUploadImage).
+// uploadImage PUTs an image to Qoder's file API as qodercli 1.1.86 does, and returns its URL (9Router PR #5476 at
+// 19a7d87, attachments.js defaultUploadImage; decolua/9router#5567): on the center host, not the model service's,
+// which answers 403 "Signature invalid"; with a request id of 32 hex in the query and as X-Request-Id; multipart, its
+// one field "file"; COSY-signed over the body's length written out, not its bytes, while Cosy-Bodylength is the
+// body's real length.
 func (c *Client) uploadImage(ctx context.Context, creds Creds, data []byte, mime string) (string, error) {
-	id, err := newUUID()
+	id, err := newHexID()
 	if err != nil {
 		return "", err
 	}
 
-	address := c.inference(creds.AuthToken) + "/algo" + imageUploadSigPath + "?request_id=" + id
+	address := c.endpoints.Center + "/algo" + imageUploadSigPath + "?request_id=" + id
 
 	boundary, body, err := multipartFile(data, "image."+mimeExt(mime), mime)
 	if err != nil {
@@ -451,6 +494,7 @@ func (c *Client) uploadImage(ctx context.Context, creds Creds, data []byte, mime
 	headers["Ai-Client-Timestamp"] = strconv.FormatInt(c.now().Unix(), 10)
 	headers["Accept-Encoding"] = "identity"
 	headers["User-Agent"] = userAgent
+	headers["X-Request-Id"] = id
 
 	answer, err := c.call(ctx, http.MethodPut, address, headers, body)
 	if err != nil {
@@ -480,14 +524,15 @@ func mimeExt(mime string) string {
 	return "bin"
 }
 
-// multipartFile is one file in a multipart body (qoderBuildMultipartFile).
+// multipartFile is one file in a multipart body, its field "file" and its boundary qodercli's own,
+// "----qodercli-<hex>" (attachments.js buildMultipartFile).
 func multipartFile(data []byte, name, mime string) (string, []byte, error) {
-	id, err := newUUID()
+	id, err := newHexID()
 	if err != nil {
 		return "", nil, err
 	}
 
-	boundary := "----HypomnemaQoder" + strings.ReplaceAll(id, "-", "")
+	boundary := "----qodercli-" + id
 
 	var buf bytes.Buffer
 

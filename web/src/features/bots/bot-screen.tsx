@@ -94,7 +94,7 @@ export function BotScreen({ id }: { id: string }) {
                   <h2 className="truncate text-lg font-semibold tracking-tight">{b.name}</h2>
                   <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     Bot · <ModelMark name={b.model ?? ""} className="size-3.5 shrink-0" />
-                    {modelLine(b)}
+                    {modelLine(b, models.data)}
                     {b.provider ? ` (${b.provider})` : ""}
                   </p>
                 </div>

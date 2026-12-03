@@ -78,6 +78,13 @@ func TestAQoderPATIsAnAccountWithItsModelsAndCredits(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, names, listed)
 
+	// Each model's full name is the one the list gives it (issue #1750): Sonus and Cantus have theirs too.
+	for model, want := range map[string]string{"dfmodel": "DeepSeek-V4-Flash", "cmodel": "Cantus", "smodel": "Sonus"} {
+		got, ok := subs.ServedDisplayName(t.Context(), orchestration.QoderRuntime, model)
+		assert.True(t, ok, model)
+		assert.Equal(t, want, got, model)
+	}
+
 	subscription.NewVendorModels(subs, orch.Profiles(), slog.New(slog.DiscardHandler)).Update(t.Context())
 
 	p, err := orch.Profiles().GetProvider(t.Context(), "qoder")
@@ -187,7 +194,7 @@ func TestRereadingAQoderAccountReplacesTheSeed(t *testing.T) {
 	assert.Equal(t, [2]int64{200000, 65536}, [2]int64{window, output})
 
 	vendorModels := subscription.NewVendorModels(subs, orch.Profiles(), slog.New(slog.DiscardHandler)).
-		WithFreeModels(func(context.Context) ([]string, error) {
+		WithFreeModels(func(context.Context) ([]subscription.ServedModel, error) {
 			t.Error("another vendor was asked")
 
 			return nil, nil

@@ -58,6 +58,9 @@ func (w markWorld) piIn(bot orchestration.Bot, chat string) string {
 	pi, err := w.svc.AddBotToken(ctx, "pi-"+chat, chat, bot.ID)
 	require.NoError(w.t, err)
 
+	// The pi runs the turn it was given: what waited in the chat.
+	givenToPi(w.t.Context(), w.t, w.svc, chat)
+
 	return pi
 }
 
@@ -157,6 +160,7 @@ func TestAnItemAddedForABotOnTheOwnersMessageIsHandedOffWithHisTurn(t *testing.T
 	_, err := w.svc.AddChatMessage(t.Context(), chat, orchestration.ChatOwner,
 		"nhờ BeyondPilot xem Kai hỏi gì trong nhóm WhatsApp")
 	require.NoError(t, err)
+	givenToPi(t.Context(), t, w.svc, chat)
 
 	added := w.inbox(hypo, agenttool.ToolInboxAdd, map[string]any{
 		"title": "Xem Kai hỏi gì trong nhóm WhatsApp", "assignee_kind": inboxstore.ABot, "assignee": w.beyond.ID,

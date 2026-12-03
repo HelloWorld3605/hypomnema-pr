@@ -173,6 +173,9 @@ type Accounts interface {
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
 	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
+	TakeAccountOff(
+		ctx context.Context, runtime, accountID string, refused orchestration.RefusedToken, reason string,
+	) (orchestration.AccountOff, error)
 	RecordAccountRefresh(ctx context.Context, id string, r orchestration.AccountRefresh) error
 	RemoveAccountLogin(ctx context.Context, id string) error
 	MarkAccountVerification(
@@ -1010,8 +1013,9 @@ type ServedModel struct {
 	// Free says the vendor's list prices the model 0 in and out (OpenCode Go, issue #1424); a model it gives no
 	// price is not free.
 	Free bool
-	// DisplayName is the model's full name as the vendor's list gives it (Qoder's display_name, issue #1752); empty
-	// when it gives none.
+	// DisplayName is the model's full name as the vendor's list gives it (Qoder's display_name, issues #1750 and
+	// #1752, as 9router-go's dashboard names a Qoder model, internal/handlers/dashboard/qoder_catalog.go
+	// qoderModelFromEntry); empty when it gives none.
 	DisplayName string
 }
 
@@ -1145,6 +1149,38 @@ func (s *Service) TakeWorkspaceOff(ctx context.Context, runtime, accountID, reas
 	}
 
 	return nil
+}
+
+// TakeAccountOff takes one account out of use after its vendor refused it for good (issue #1763), and tells the owner
+// once for each time it goes off (orchestration). version is the vault version of the token set the vendor refused:
+// once the account has another, such as after the owner signed it in again, nothing is recorded. reason is the
+// vendor's code and message; only the account and the notice are logged. taken says this call took it out of use.
+func (s *Service) TakeAccountOff(
+	ctx context.Context, runtime, accountID string, version int, reason string,
+) (taken bool, err error) {
+	a, err := s.Get(ctx, accountID)
+	if err != nil {
+		return false, err
+	}
+
+	name, ok := vault.NameFromRef(a.SecretRef)
+	if !ok {
+		return false, nil // No token set here to have been refused.
+	}
+
+	off, err := s.accounts.TakeAccountOff(ctx, runtime, accountID,
+		orchestration.RefusedToken{Secret: name, Version: version}, reason)
+	if err != nil {
+		return false, err
+	}
+
+	if off.Taken {
+		s.logger.WarnContext(ctx, "an account refused for good is out of use",
+			slog.String("event", "subscription.account_off"), slog.String("account_id", accountID),
+			slog.String("notice", off.Notice))
+	}
+
+	return off.Taken, nil
 }
 
 // verificationCode is why an account Google wants verified rests: Google refuses the account until it is (403

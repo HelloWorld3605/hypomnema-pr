@@ -202,6 +202,8 @@ type Service struct {
 	wire func(ctx context.Context, kind, upstream string) (string, bool)
 	// free says a subscription's vendor gives a model free (OpenCode Go, issue #1424).
 	free func(ctx context.Context, kind, upstream string) bool
+	// servedName gives the full name a subscription's vendor gives a model (Qoder, issue #1750).
+	servedName func(ctx context.Context, kind, upstream string) (string, bool)
 }
 
 // New returns a Service over an opened, migrated database. providers looks
@@ -506,6 +508,26 @@ func (s *Service) WithServedLimits(
 	s.served = served
 
 	return s
+}
+
+// WithServedName gives the gateway the full name a subscription's vendor gives each model (Qoder's display_name,
+// issue #1750).
+func (s *Service) WithServedName(name func(ctx context.Context, kind, upstream string) (string, bool)) *Service {
+	s.servedName = name
+
+	return s
+}
+
+// ServedName is the full name a subscription's vendor gives one of its models (WithServedName); ok is false when it
+// gives none.
+func (s *Service) ServedName(ctx context.Context, kind, upstream string) (string, bool) {
+	if s.servedName == nil {
+		return "", false
+	}
+
+	name, ok := s.servedName(ctx, kind, upstream)
+
+	return name, ok && name != ""
 }
 
 // WithServedWire gives the gateway the API a subscription's vendor serves each model on (OpenCode Go, issue #854).

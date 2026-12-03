@@ -1101,6 +1101,16 @@ var commands = []command{
 		flags:   jsonFlag, run: imageOrder,
 	},
 	{
+		name:    "decisions",
+		summary: "the decision models in the order a decision without a model asks them, with each one's state",
+		flags:   jsonFlag, run: decisions,
+	},
+	{
+		name: "decisions order", args: "<provider>/<model>...", min: 1, max: 20,
+		summary: "the order a decision without a model asks the decision models in, each named once (owner)",
+		flags:   jsonFlag, run: decisionsOrder,
+	},
+	{
 		name: "accounts import", args: "claude", min: 1, max: 1,
 		summary: "keep a Claude account on the control plane from the session Claude Code saved: --file, or --detect (owner)",
 		flags:   accountsImportFlags, run: accountsImport,

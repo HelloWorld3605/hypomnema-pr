@@ -24,14 +24,19 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { choices, matches, type Choice, type Group } from "@/features/agents/model-choices"
+import {
+  choices,
+  matches,
+  modelTitle,
+  type Choice,
+  type Group,
+} from "@/features/agents/model-choices"
 import { ModelMark, ProviderMark } from "@/components/icons/model-mark"
 import { splitModel } from "@/features/agents/profiles-state"
 import { useModels } from "@/features/agents/use-profiles"
 import { defaultBotModel } from "@/features/bots/bots-state"
 import { useBotName, useBots } from "@/features/bots/use-bots"
 import { useGatewayModels } from "@/features/models/use-models"
-import { modelName } from "@/lib/model-name"
 
 import {
   keyOf,
@@ -119,10 +124,10 @@ function ModelButton({
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const botsLabel = `${botName}'s model: ${modelName(botModel || defaultBotModel)}`
+  const botsLabel = `${botName}'s model: ${modelTitle(models, "", botModel || defaultBotModel)}`
   const groups = choices(models, chosen, botsLabel)
   const value = groups.flatMap((g) => g.items).find((c) => c.key === chosen) ?? null
-  const name = model ? modelName(model) : "Default model"
+  const name = model ? modelTitle(models, "", model) : "Default model"
 
   return (
     <Combobox<Choice>

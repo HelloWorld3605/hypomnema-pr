@@ -349,6 +349,11 @@ var policies = map[string]policy{
 	"GetImages":        {},
 	"SetImageProvider": {scope: scopeOwner},
 	"SetImageOrder":    {scope: scopeOwner},
+	// Decisions (issue #1751): every token reads the decision models, as it reads the image providers; only the owner
+	// orders them and tries one from the page, which may ask each model of the order in turn.
+	"GetDecisions":     {},
+	"SetDecisionOrder": {scope: scopeOwner},
+	"TryDecision":      {scope: scopeOwner, long: true},
 	// Social listening (issue #1290): only the owner sees and changes its sources, as Muse's pool; agents read them
 	// through listen_search. A test reads each of a source's backends, longer than the write timeout at worst.
 	"GetListening":        {scope: scopeOwner},

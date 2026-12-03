@@ -221,6 +221,7 @@ func TestAContinuedTurnIsWhoseTheCutTurnWas(t *testing.T) {
 	_, err = s.AddChatMessage(ctx, chat.ID, ChatOwner, "search Lark for the contract")
 	require.NoError(t, err)
 	require.NoError(t, s.ContinueCutTurn(ctx, chat.ID))
+	givenToPi(t.Context(), t, s, chat.ID)
 
 	mine, err := s.OwnerTurn(ctx, chat.ID)
 	require.NoError(t, err)
@@ -231,6 +232,7 @@ func TestAContinuedTurnIsWhoseTheCutTurnWas(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, s.ContinueCutTurn(ctx, chat.ID))
+	givenToPi(t.Context(), t, s, chat.ID)
 
 	mine, err = s.OwnerTurn(ctx, chat.ID)
 	require.NoError(t, err)

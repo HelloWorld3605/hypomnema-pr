@@ -295,7 +295,7 @@ func (q *Queries) DeleteNode(ctx context.Context, arg DeleteNodeParams) (int64, 
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts WHERE id = ?1
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_reason, off_at, off_code FROM accounts WHERE id = ?1
 `
 
 func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
@@ -324,15 +324,15 @@ func (q *Queries) GetAccount(ctx context.Context, id string) (Account, error) {
 		&i.VerifyRetryAt,
 		&i.VerifyLoginVersion,
 		&i.FreedAt,
-		&i.OffCode,
 		&i.OffReason,
 		&i.OffAt,
+		&i.OffCode,
 	)
 	return i, err
 }
 
 const getAccountByExternalID = `-- name: GetAccountByExternalID :one
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_reason, off_at, off_code FROM accounts
 WHERE runtime = ?1 AND external_id = ?2 AND lower(coalesce(email, '')) = lower(?3)
 `
 
@@ -368,9 +368,9 @@ func (q *Queries) GetAccountByExternalID(ctx context.Context, arg GetAccountByEx
 		&i.VerifyRetryAt,
 		&i.VerifyLoginVersion,
 		&i.FreedAt,
-		&i.OffCode,
 		&i.OffReason,
 		&i.OffAt,
+		&i.OffCode,
 	)
 	return i, err
 }
@@ -656,7 +656,7 @@ func (q *Queries) ListAccountLabelsBySecretRef(ctx context.Context, secretRef sq
 }
 
 const listAccounts = `-- name: ListAccounts :many
-SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_code, off_reason, off_at FROM accounts ORDER BY runtime, position, id
+SELECT id, runtime, label, status, position, created_at, updated_at, external_id, email, "plan", secret_ref, refresh_failures, refresh_retry_at, refresh_error, project, verify_url, verify_message, verify_asked_at, verify_failures, verify_retry_at, verify_login_version, freed_at, off_reason, off_at, off_code FROM accounts ORDER BY runtime, position, id
 `
 
 func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
@@ -691,9 +691,9 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 			&i.VerifyRetryAt,
 			&i.VerifyLoginVersion,
 			&i.FreedAt,
-			&i.OffCode,
 			&i.OffReason,
 			&i.OffAt,
+			&i.OffCode,
 		); err != nil {
 			return nil, err
 		}
@@ -1660,6 +1660,45 @@ type SetVerificationLoginParams struct {
 
 func (q *Queries) SetVerificationLogin(ctx context.Context, arg SetVerificationLoginParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setVerificationLogin, arg.Now, arg.Version, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const takeAccountOff = `-- name: TakeAccountOff :execrows
+UPDATE accounts
+SET updated_at = ?1, status = 'disabled', off_code = ?2, off_reason = ?3, off_at = ?1
+WHERE accounts.id = ?4 AND accounts.runtime = ?5 AND accounts.off_code IS NULL
+  AND EXISTS (SELECT 1 FROM secrets JOIN secret_versions v ON v.id = secrets.current_version_id
+              WHERE secrets.name = ?6 AND v.version_number = ?7)
+`
+
+type TakeAccountOffParams struct {
+	Now        int64
+	OffCode    sql.NullString
+	OffReason  sql.NullString
+	ID         string
+	Runtime    string
+	SecretName string
+	Version    int64
+}
+
+// The vendor refused one account for good (issue #1763): it alone is taken out of use with why, unless a cause
+// already took it off, which keeps its time and words. Only while the token set it refused is still the account's
+// current one: a refusal of a version the owner signed in over records nothing, as the vault marks only the version
+// that failed (vault.MarkLoginRequired) and a git host Connection keeps an identity only while the secret version it
+// was read with is current (hosts.sql, SetConnectionGitIdentity).
+func (q *Queries) TakeAccountOff(ctx context.Context, arg TakeAccountOffParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, takeAccountOff,
+		arg.Now,
+		arg.OffCode,
+		arg.OffReason,
+		arg.ID,
+		arg.Runtime,
+		arg.SecretName,
+		arg.Version,
+	)
 	if err != nil {
 		return 0, err
 	}

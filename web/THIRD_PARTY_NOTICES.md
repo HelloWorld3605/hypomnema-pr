@@ -74,6 +74,9 @@ Each adapted file names its source.
 - The DeepSeek, Zhipu, Kimi, MiniMax, Qwen, Xiaomi MiMo, LongCat and xAI marks in
   `src/components/icons/brand-icons.tsx` are LobeHub's mono icons (@lobehub/icons 6.16.0,
   https://github.com/lobehub/lobe-icons), used under the [MIT License](#lobehub). Each mark belongs to its brand.
+- The OpenRouter, Qoder, Perplexity, Nvidia, Tencent Hunyuan and TypeSafe AI marks there are LobeHub's mono icons too
+  (@lobehub/icons 6.21.0, commit 5034719d101444e1e5931831bdc1a858c9111f8a), under the same license. Each mark
+  belongs to its brand.
 - Apache Superset's mark there is the path of Simple Icons (https://github.com/simple-icons/simple-icons,
   icons/apachesuperset.svg), CC0 1.0. Apache Superset and its logo are trademarks of The Apache Software
   Foundation.

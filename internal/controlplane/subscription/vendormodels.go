@@ -73,7 +73,7 @@ type VendorModels struct {
 	logger    *slog.Logger
 	drops     *drops
 	// free lists OpenCode's free models, which no account is needed for (issue #1706); nil lists none.
-	free func(ctx context.Context) ([]string, error)
+	free func(ctx context.Context) ([]ServedModel, error)
 }
 
 // NewVendorModels gives the providers what subs' accounts are served (Service.ServedList); providers is
@@ -84,7 +84,7 @@ func NewVendorModels(subs servedNames, providers providerModels, logger *slog.Lo
 
 // WithFreeModels gives the providers of kind opencode_free the free models OpenCode's public list names (issue
 // #1706, decision 2), read by list at each update; NewOpenCodeFree's Models.
-func (v *VendorModels) WithFreeModels(list func(ctx context.Context) ([]string, error)) *VendorModels {
+func (v *VendorModels) WithFreeModels(list func(ctx context.Context) ([]ServedModel, error)) *VendorModels {
 	v.free = list
 
 	return v
@@ -123,7 +123,7 @@ func (v *VendorModels) UpdateRuntime(ctx context.Context, runtime string) {
 // (ReplaceProviderModels; review of PR #1711): the gateway refuses it as any model off the list. Only a list that
 // cannot be read leaves the providers as they are.
 func setFreeModels(
-	ctx context.Context, list func(ctx context.Context) ([]string, error), providers providerModels,
+	ctx context.Context, list func(ctx context.Context) ([]ServedModel, error), providers providerModels,
 	logger *slog.Logger,
 ) {
 	if list == nil {
@@ -137,12 +137,17 @@ func setFreeModels(
 		return
 	}
 
-	names, err := list(ctx)
+	models, err := list(ctx)
 	if err != nil {
 		logger.WarnContext(ctx, "OpenCode's free models could not be read",
 			slog.String("event", "gateway.vendor_models_failed"), slog.String("error", err.Error()))
 
 		return
+	}
+
+	names := make([]string, 0, len(models))
+	for _, m := range models {
+		names = append(names, m.Name)
 	}
 
 	for _, p := range all {

@@ -198,7 +198,7 @@ export type Task = {
   not_before?: string;
   cancel_requested_at?: string;
   /**
-   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>.
+   * Why a ready Task has no Dispatch yet, as the scheduler's last pass found (issue #660); left out for a Task that is not ready. One of nodes_full (every node that could run it is full now, by the requests of what it runs or by its cap; issue #731), no_node_fits (its request is larger than what every node that could run it has to give), nodes_low_disk (fitting nodes do not have a fresh disk sample at or above their floor), nodes_low_memory (every node that could run it has less than 1 GiB of memory available), accounts_cooling, no_node, no_account, needs_gateway, no_node_reaches:<git host> and no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain of models was tried has that line first and, after it, a line for each other entry of the chain saying why it cannot run now: resting until when, skipped because it already answered the Task or is of the author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it is tried again (issue #1424).
    */
   waiting_reason?: string;
   /**
@@ -1046,6 +1046,95 @@ export type AudioSpeech = {
    * The providers asked before the one that answered, and why each did not.
    */
   errors?: Array<WebSearchError>;
+};
+
+export type DecisionModelLink = {
+  /**
+   * The model as a request names it and usage rows record it, "<provider>/<model>".
+   */
+  model: string;
+  /**
+   * The model's full name, as its provider's catalog names it; absent when it cannot be asked.
+   */
+  model_name?: string;
+  /**
+   * The provider's name, the part of the model before the first slash.
+   */
+  provider: string;
+  /**
+   * The provider's kind (openrouter, opencode_free), for its mark; absent when it cannot be asked.
+   */
+  provider_kind?: string;
+  /**
+   * What the provider is called, such as OpenRouter.
+   */
+  provider_name?: string;
+  /**
+   * It costs nothing, a model with no key or one OpenRouter gives free.
+   */
+  free: boolean;
+  /**
+   * ready: it is asked in its turn. resting: it, or each account that may ask it, rests until `resting_until`, after a limit. not_set_up: no OpenRouter key is added and in use. unavailable: its provider is gone or serves no decisions (`unavailable_reason`).
+   */
+  state: 'ready' | 'resting' | 'not_set_up' | 'unavailable';
+  resting_until?: string;
+  cooling_code?: CoolingCode;
+  /**
+   * The provider's own words for why it rests, while it rests.
+   */
+  cooling_reason?: string;
+  unavailable_reason?: string;
+  /**
+   * The accounts that may ask it, now or after their rest; absent for a model asked with none.
+   */
+  accounts?: number;
+  usage: WebSearchUsage;
+};
+
+export type Decisions = {
+  /**
+   * The decision models, in the order a decision request that names none asks them.
+   */
+  models: Array<DecisionModelLink>;
+};
+
+export type DecisionOrder = {
+  models: Array<string>;
+};
+
+/**
+ * A System One request, passed on as it is.
+ */
+export type DecisionAsk = {
+  [key: string]: unknown;
+};
+
+/**
+ * System One's answer, as the decision model gave it.
+ */
+export type DecisionAnswer = {
+  /**
+   * The model that answered, as its provider names it.
+   */
+  model: string;
+  /**
+   * Each question's answer by its name: a choice question's `choice`, its `probabilities` by option and its `confidence`, as the model gives them.
+   */
+  answers: {
+    [key: string]: {
+      [key: string]: unknown;
+    };
+  };
+  usage: DecisionUsage;
+};
+
+export type DecisionUsage = {
+  input_tokens?: number;
+  output_tokens?: number;
+  /**
+   * What the answer cost in dollars, as the provider said.
+   */
+  cost?: number;
 };
 
 export type ImageProvider = 'codex' | 'antigravity';
@@ -3351,17 +3440,21 @@ export type Account = {
    */
   cooling_reason?: string;
   /**
-   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off. Enabling it clears this; nothing else does.
+   * Why the control plane took the account out of use (status disabled) for a cause only the owner ends (issue #1414): workspace_deactivated, ChatGPT refused it because its workspace was deactivated, and every account of the workspace is off; account_refused, Anthropic refused this one Claude account for good, a revoked token a refresh did not bring back or its organization disabled (issue #1763). Enabling it clears this; nothing else does.
    */
-  off_code?: 'workspace_deactivated';
+  off_code?: 'workspace_deactivated' | 'account_refused';
   /**
    * The provider's code and short message for it, without secrets, with off_code.
    */
   off_reason?: string;
   /**
-   * When it was taken out of use, with off_code.
+   * When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
    */
   off_at?: string;
+  /**
+   * When the account was added (issue
+   */
+  created_at: string;
   /**
    * The vendor's workspace the account is in, when its accounts share one: a Codex account's ChatGPT workspace id. Accounts of one workspace are taken out of use together.
    */
@@ -3996,6 +4089,10 @@ export type GatewayModel = {
    * What a client calls the model.
    */
   name: string;
+  /**
+   * The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for qoder/cmodel, issue #1750), which GET /v1/models gives as its display_name; absent when the vendor gives none, and for a name made in the table.
+   */
+  display_name?: string;
   /**
    * The owner hid this subscription's model (issue #1401): GET /v1/models and the pickers leave it out, and a request that names it is still served. A name made in the gateway's table is never hidden.
    */
@@ -4919,6 +5016,10 @@ export type Model = {
   provider: string;
   name: string;
   kind: string;
+  /**
+   * The model's full name as its subscription's vendor lists it (Qoder's "Cantus" for cmodel, issue #1750); absent when the vendor gives none.
+   */
+  display_name?: string;
   /**
    * The owner hid it from the pickers (issue #1401): a picker leaves it out unless it is the one chosen. It is still served.
    */
@@ -11128,6 +11229,81 @@ export type SetImageOrderResponses = {
 };
 
 export type SetImageOrderResponse = SetImageOrderResponses[keyof SetImageOrderResponses];
+
+export type GetDecisionsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/decisions';
+};
+
+export type GetDecisionsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetDecisionsError = GetDecisionsErrors[keyof GetDecisionsErrors];
+
+export type GetDecisionsResponses = {
+  /**
+   * The decision models.
+   */
+  200: Decisions;
+};
+
+export type GetDecisionsResponse = GetDecisionsResponses[keyof GetDecisionsResponses];
+
+export type SetDecisionOrderData = {
+  body: DecisionOrder;
+  path?: never;
+  query?: never;
+  url: '/gateway/decisions/order';
+};
+
+export type SetDecisionOrderErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetDecisionOrderError = SetDecisionOrderErrors[keyof SetDecisionOrderErrors];
+
+export type SetDecisionOrderResponses = {
+  /**
+   * The decision models in their new order.
+   */
+  200: Decisions;
+};
+
+export type SetDecisionOrderResponse = SetDecisionOrderResponses[keyof SetDecisionOrderResponses];
+
+export type TryDecisionData = {
+  body: DecisionAsk;
+  path?: never;
+  query?: never;
+  url: '/gateway/decisions/try';
+};
+
+export type TryDecisionErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type TryDecisionError = TryDecisionErrors[keyof TryDecisionErrors];
+
+export type TryDecisionResponses = {
+  /**
+   * The decision model's answer.
+   */
+  200: DecisionAnswer;
+};
+
+export type TryDecisionResponse = TryDecisionResponses[keyof TryDecisionResponses];
 
 export type GetListeningData = {
   body?: never;

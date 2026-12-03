@@ -11,12 +11,12 @@ import { opensTo } from "@/features/shell/bot-rows"
 import { useChats } from "@/features/shell/chats"
 import { useHostKinds, useServices } from "@/features/settings/use-integrations"
 import { PageHeader, PageHeading } from "@/components/page-header"
-import { modelIsId } from "@/lib/model-name"
 import { ModelMark } from "@/components/icons/model-mark"
 import { since } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
 import { memoryLine, modelLine } from "./bots-state"
+import { useModels } from "@/features/agents/use-profiles"
 import { useBots } from "./use-bots"
 
 type Layout = "grid" | "table"
@@ -123,6 +123,7 @@ export function BotsScreen() {
 // each with its icon and its name. The name is a link that covers the card and opens the Bot's main chat (issue
 // #471); Settings beside it opens the Bot's page. names are the Integrations' names by their id.
 function BotCard({ bot, names }: { bot: Bot; names: Record<string, string> }) {
+  const models = useModels().data
   const rows = [
     {
       name: "Model",
@@ -130,8 +131,10 @@ function BotCard({ bot, names }: { bot: Bot; names: Record<string, string> }) {
       icon: <ModelMark name={bot.model ?? ""} className="size-4" />,
       value: (
         <>
-          <span className={cn("shrink-0 text-xs", modelIsId(bot.model) && "font-mono")}>
-            {modelLine(bot)}
+          <span
+            className={cn("shrink-0 text-xs", modelLine(bot, models) === bot.model && "font-mono")}
+          >
+            {modelLine(bot, models)}
           </span>
           {bot.provider && (
             <span className="ms-1.5 truncate text-xs text-muted-foreground">({bot.provider})</span>
@@ -268,6 +271,8 @@ function WorksWith({ list, names }: { list: AllowList; names: Record<string, str
 }
 
 function BotsTable({ bots }: { bots: Bot[] }) {
+  const models = useModels().data
+
   return (
     <div className="relative max-w-full overflow-auto rounded-lg border">
       <table className="w-full text-sm">
@@ -302,8 +307,10 @@ function BotsTable({ bots }: { bots: Bot[] }) {
               <td className="px-3 py-2.5 whitespace-nowrap">
                 <span className="inline-flex items-center gap-1.5">
                   <ModelMark name={bot.model ?? ""} className="size-3.5 shrink-0" />
-                  <span className={cn("text-xs", modelIsId(bot.model) && "font-mono")}>
-                    {modelLine(bot)}
+                  <span
+                    className={cn("text-xs", modelLine(bot, models) === bot.model && "font-mono")}
+                  >
+                    {modelLine(bot, models)}
                   </span>
                 </span>
                 {bot.provider && (

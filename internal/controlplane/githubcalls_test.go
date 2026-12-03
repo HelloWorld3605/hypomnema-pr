@@ -89,10 +89,7 @@ func (w *appWorld) wakes(chat string) []string {
 func (w *appWorld) ownerTurn(chat string) bool {
 	w.t.Helper()
 
-	mine, err := w.svc.OwnerTurn(w.t.Context(), chat)
-	require.NoError(w.t, err)
-
-	return mine
+	return ownerTurnGiven(w.t, w.svc, chat)
 }
 
 // Scenario (issue #1232, rows 1 to 4): Linh, who may write to the repository, writes "@<slug> review PR này" on a
@@ -833,4 +830,23 @@ func TestTwoAlikeClosesEachGetTheirOwnReply(t *testing.T) {
 
 	assert.True(t, paths["/repos/kl3init/hypomnema/pulls/1340/comments/9980/replies"], "the first close, in its thread")
 	assert.True(t, paths["/repos/kl3init/hypomnema/issues/1340/comments"], "the second close, in the conversation")
+}
+
+// ownerTurnGiven is whether the chat's turn is the owner's once pi was given what waits in it, as the coordinator
+// records once pi read the prompt (MarkDeliveredSeqs): his message makes the turn his only once pi was given it
+// (LastTurnInput).
+func ownerTurnGiven(t *testing.T, svc *orchestration.Service, chatID string) bool {
+	t.Helper()
+
+	waiting, err := svc.Undelivered(t.Context(), chatID)
+	require.NoError(t, err)
+
+	if len(waiting) > 0 {
+		require.NoError(t, svc.MarkDelivered(t.Context(), chatID, waiting[len(waiting)-1].Seq))
+	}
+
+	mine, err := svc.OwnerTurn(t.Context(), chatID)
+	require.NoError(t, err)
+
+	return mine
 }

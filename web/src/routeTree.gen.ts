@@ -29,6 +29,7 @@ import { Route as SettingsIndexRouteImport } from './routes/settings.index'
 import { Route as SettingsAudioRouteImport } from './routes/settings.audio'
 import { Route as SettingsChannelsRouteImport } from './routes/settings.channels'
 import { Route as SettingsConnectRouteImport } from './routes/settings.connect'
+import { Route as SettingsDecisionsRouteImport } from './routes/settings.decisions'
 import { Route as SettingsGatewayKeysRouteImport } from './routes/settings.gateway-keys'
 import { Route as SettingsGeneralRouteImport } from './routes/settings.general'
 import { Route as SettingsImagesRouteImport } from './routes/settings.images'
@@ -149,6 +150,11 @@ const SettingsChannelsRoute = SettingsChannelsRouteImport.update({
 const SettingsConnectRoute = SettingsConnectRouteImport.update({
   id: '/settings/connect',
   path: '/settings/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsDecisionsRoute = SettingsDecisionsRouteImport.update({
+  id: '/settings/decisions',
+  path: '/settings/decisions',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsGatewayKeysRoute = SettingsGatewayKeysRouteImport.update({
@@ -276,6 +282,7 @@ export interface FileRoutesByFullPath {
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
+  '/settings/decisions': typeof SettingsDecisionsRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
@@ -319,6 +326,7 @@ export interface FileRoutesByTo {
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
+  '/settings/decisions': typeof SettingsDecisionsRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
@@ -363,6 +371,7 @@ export interface FileRoutesById {
   '/settings/audio': typeof SettingsAudioRoute
   '/settings/channels': typeof SettingsChannelsRoute
   '/settings/connect': typeof SettingsConnectRoute
+  '/settings/decisions': typeof SettingsDecisionsRoute
   '/settings/gateway-keys': typeof SettingsGatewayKeysRoute
   '/settings/general': typeof SettingsGeneralRoute
   '/settings/images': typeof SettingsImagesRoute
@@ -408,6 +417,7 @@ export interface FileRouteTypes {
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
+    | '/settings/decisions'
     | '/settings/gateway-keys'
     | '/settings/general'
     | '/settings/images'
@@ -451,6 +461,7 @@ export interface FileRouteTypes {
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
+    | '/settings/decisions'
     | '/settings/gateway-keys'
     | '/settings/general'
     | '/settings/images'
@@ -494,6 +505,7 @@ export interface FileRouteTypes {
     | '/settings/audio'
     | '/settings/channels'
     | '/settings/connect'
+    | '/settings/decisions'
     | '/settings/gateway-keys'
     | '/settings/general'
     | '/settings/images'
@@ -538,6 +550,7 @@ export interface RootRouteChildren {
   SettingsAudioRoute: typeof SettingsAudioRoute
   SettingsChannelsRoute: typeof SettingsChannelsRoute
   SettingsConnectRoute: typeof SettingsConnectRoute
+  SettingsDecisionsRoute: typeof SettingsDecisionsRoute
   SettingsGatewayKeysRoute: typeof SettingsGatewayKeysRoute
   SettingsGeneralRoute: typeof SettingsGeneralRoute
   SettingsImagesRoute: typeof SettingsImagesRoute
@@ -703,6 +716,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/connect'
       fullPath: '/settings/connect'
       preLoaderRoute: typeof SettingsConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/decisions': {
+      id: '/settings/decisions'
+      path: '/settings/decisions'
+      fullPath: '/settings/decisions'
+      preLoaderRoute: typeof SettingsDecisionsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/gateway-keys': {
@@ -874,6 +894,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsAudioRoute: SettingsAudioRoute,
   SettingsChannelsRoute: SettingsChannelsRoute,
   SettingsConnectRoute: SettingsConnectRoute,
+  SettingsDecisionsRoute: SettingsDecisionsRoute,
   SettingsGatewayKeysRoute: SettingsGatewayKeysRoute,
   SettingsGeneralRoute: SettingsGeneralRoute,
   SettingsImagesRoute: SettingsImagesRoute,

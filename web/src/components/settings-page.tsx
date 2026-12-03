@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   AudioLines,
   BookOpen,
+  BrainCog,
   ChevronLeft,
   ChevronRight,
   Box,
@@ -43,6 +44,7 @@ type Section = {
     | "/settings/muse"
     | "/settings/social-listening"
     | "/settings/audio"
+    | "/settings/decisions"
     | "/settings/gateway-keys"
     | "/settings/usage"
     | "/settings/repositories"
@@ -94,6 +96,9 @@ const groups: { name: string; heading?: string; sections: Section[] }[] = [
       // nothing (docs/research/2026-11-27-social-listening.md, §5b "Menu").
       { to: "/settings/social-listening", label: "Social listening", icon: Radar },
       { to: "/settings/audio", label: "Audio", icon: AudioLines },
+      // The decision models of /v1/systemone (issue #1751) beside the other media kinds, as 9Router lists System One
+      // after speech in its media kinds (src/shared/constants/providers.js:84, icon "psychology").
+      { to: "/settings/decisions", label: "Decisions", icon: BrainCog },
       { to: "/settings/gateway-keys", label: "Gateway keys", icon: KeySquare },
       { to: "/settings/usage", label: "Usage", icon: ChartColumn },
     ],

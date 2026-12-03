@@ -14,6 +14,11 @@ import (
 // ErrSetupToken says a Claude token added by hand cannot be refreshed.
 var ErrSetupToken = errors.New("a Claude setup token cannot be refreshed")
 
+// ErrRefreshTokenDead says the vendor refused an account's refresh token itself for good (issue #1763): Anthropic's
+// invalid_grant that is no account on hold (claudeGrantDead). Another refusal of a refresh, such as an invalid scope,
+// an account on hold or the endpoint out of reach, says nothing of the account.
+var ErrRefreshTokenDead = errors.New("the vendor refused the refresh token for good")
+
 // ErrTokenUnavailable tells the gateway to try another account for this request.
 var ErrTokenUnavailable = errors.New("the account token is unavailable")
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,7 +51,7 @@ func (a *qoderAccounts) MarkTokenRefused(_ context.Context, token modelgateway.A
 }
 
 // qoderGateway is a gateway serving the built-in Qoder provider, seeded by its migration, under subs, against the
-// stand-in; logs holds what it logged.
+// stand-in; logs holds what it logged, from debug up.
 type qoderGateway struct {
 	chatGateway
 
@@ -105,7 +106,7 @@ func newQoderGateway(t *testing.T, stand *qodertest.Server, subs modelgateway.Su
 
 	logs := &bytes.Buffer{}
 	mux := http.NewServeMux()
-	server := modelgateway.NewServer(svc, platform.NewLogger(logs, platform.LogConfig{}, "test"),
+	server := modelgateway.NewServer(svc, platform.NewLogger(logs, platform.LogConfig{Level: slog.LevelDebug}, "test"),
 		modelgateway.Config{Subscriptions: subs, Qoder: stand.Endpoints()})
 	server.Register(mux)
 
@@ -281,7 +282,18 @@ func TestAQueuedModelOnEveryAccountIsBusy(t *testing.T) {
 	assert.Contains(t, body, `"code":"upstream_busy"`)
 	assert.Equal(t, "20", header.Get("Retry-After"))
 	assert.True(t, subs.cooledUntil().IsZero())
-	assert.Len(t, stand.Chats(), 1)
+
+	// A chat of text still goes without model_config's source, which sends it to the lane that queues it, while
+	// X-Model-Source says the list's (issue #1752; 9Router PR #5476, qoder-model-config-source.test.js).
+	chats := stand.Chats()
+	require.Len(t, chats, 1)
+	assert.NotContains(t, chats[0]["model_config"], "source")
+	config, ok := chats[0]["model_config"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "qmodel_latest", config["key"])
+
+	headers := stand.Headers()
+	assert.Equal(t, "system", headers[len(headers)-1].Get("X-Model-Source"))
 }
 
 // Scenario: Qoder's billing block (code 110 in its envelope) is a 429 qoder_billing_block that rests the account as a
@@ -433,4 +445,128 @@ func TestEveryQoderModelHasItsWindow(t *testing.T) {
 		Targets:    []modelgateway.Target{{Provider: "qoder", UpstreamModel: "dfmodel"}}})
 	require.NoError(t, err)
 	assert.Equal(t, own, *resolved.ContextWindow.Value, "a window the model sets wins")
+}
+
+// redPNG is a 32x32 solid red PNG, the picture of issue #1752's live check.
+const redPNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQC" +
+	"gUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC"
+
+// askQoderImage is a user turn with a question and an OpenAI image_url part.
+func askQoderImage(url string) string {
+	return `{"model":"qoder/qmodel_latest","messages":[{"role":"user","content":[` +
+		`{"type":"text","text":"What color is this square?"},` +
+		`{"type":"image_url","image_url":{"url":"` + url + `"}}]}]}`
+}
+
+// Scenario: issue #1752, an image sent to a Qoder model through the gateway. A PNG inlined as a data URL is
+// uploaded to Qoder's file API first, signed, and the chat's user turn carries the uploaded URL as an image_url part
+// after its text, which is how 9router-go sends it (qoder_attachments.go qoderRewriteBlock, qoder_request.go
+// qoderNormalizeBlocks); no byte of the image is in the chat. An https image is passed on as it is, uploaded nowhere.
+func TestAnImageReachesQoderAsAnUploadedURL(t *testing.T) {
+	t.Parallel()
+
+	stand := qodertest.New(t)
+	stand.Answer = qodertest.Text("Red.")
+	subs := &qoderAccounts{accounts: &accounts{}, pat: stand.PAT}
+	g := newQoderGateway(t, stand, subs)
+
+	status, _, body := g.call(t, g.key, askQoderImage("data:image/png;base64,"+redPNG))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, "Red.")
+	assert.Equal(t, 1, stand.Count(qodertest.Upload))
+
+	sentMessages := func(i int) string {
+		chats := stand.Chats()
+		require.Len(t, chats, i+1)
+
+		raw, err := json.Marshal(chats[i]["messages"])
+		require.NoError(t, err)
+
+		return string(raw)
+	}
+
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
+		`{"type":"image_url","image_url":{"url":"`+qodertest.UploadedURL+`"}}]}]`, sentMessages(0))
+
+	// Uploaded to the center host, and the chat keeps model_config's source, without which Qoder reads no image
+	// (decolua/9router#5567).
+	uploads := stand.Uploads()
+	require.Len(t, uploads, 1)
+	assert.True(t, uploads[0].Center)
+	config, ok := stand.Chats()[0]["model_config"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "system", config["source"])
+
+	status, _, body = g.call(t, g.key, askQoderImage("https://images.example/red.png"))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, stand.Count(qodertest.Upload), "an https image is not uploaded")
+	assert.JSONEq(t, `[{"role":"user","content":[{"type":"text","text":"What color is this square?"},`+
+		`{"type":"image_url","image_url":{"url":"https://images.example/red.png"}}]}]`, sentMessages(1))
+	logs := g.logs.String()
+	assert.NotContains(t, logs, "qoder_image_upload_failed")
+
+	// The debug line of each says what went: the upload and where its URL points, the user turn's blocks, and the
+	// payload's image URL fields left null as qodercli leaves them (9router-go qoder_request.go:178).
+	sent := imageRequestLogs(logs)
+	require.Len(t, sent, 2, logs)
+	assert.Contains(t, sent[0], "ok https://oss.example")
+	assert.Contains(t, sent[0], "text, image_url(https://oss.example)")
+	assert.Contains(t, sent[1], "text, image_url(https://images.example)")
+	assert.NotContains(t, sent[1], "ok ", "an https image is not uploaded")
+
+	for _, line := range sent {
+		assert.Contains(t, line, `"model_config_source":"system"`)
+		assert.Contains(t, line, `"image_urls":"null"`)
+		assert.Contains(t, line, `"chat_context_image_urls":"null"`)
+		assert.NotContains(t, line, redPNG[:16], "no byte of the image")
+		assert.NotContains(t, line, "/image.png", "no URL's path")
+	}
+}
+
+// imageRequestLogs are the log lines of modelgateway.qoder_image_request.
+func imageRequestLogs(logs string) []string {
+	var lines []string
+
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, "modelgateway.qoder_image_request") {
+			lines = append(lines, line)
+		}
+	}
+
+	return lines
+}
+
+// Scenario: Qoder refuses the image's upload. The chat still goes out, the small image kept inline as 9Router keeps
+// it (attachments.js uploadImageData), and the gateway logs that the upload failed, with Qoder's status, as 9Router
+// warns "image upload failed": without it a request whose image never reached Qoder looked like one that worked.
+func TestARefusedImageUploadIsLogged(t *testing.T) {
+	t.Parallel()
+
+	stand := qodertest.New(t)
+	stand.UploadStatus = http.StatusInternalServerError
+	subs := &qoderAccounts{accounts: &accounts{}, pat: stand.PAT}
+	g := newQoderGateway(t, stand, subs)
+
+	status, _, body := g.call(t, g.key, askQoderImage("data:image/png;base64,"+redPNG))
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 1, stand.Count(qodertest.Upload))
+
+	chats := stand.Chats()
+	require.Len(t, chats, 1)
+
+	raw, err := json.Marshal(chats[0]["messages"])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "data:image/png;base64,"+redPNG, "kept inline")
+
+	logs := g.logs.String()
+	assert.Contains(t, logs, "modelgateway.qoder_image_upload_failed")
+	assert.Contains(t, logs, "500")
+	assert.NotContains(t, logs, stand.JobToken)
+	assert.NotContains(t, logs, stand.PAT)
+
+	sent := imageRequestLogs(logs)
+	require.Len(t, sent, 1, logs)
+	assert.Contains(t, sent[0], "failed: ")
+	assert.Contains(t, sent[0], "image_url(data:image/png)", "kept inline, its bytes not logged")
+	assert.NotContains(t, sent[0], redPNG[:16])
 }

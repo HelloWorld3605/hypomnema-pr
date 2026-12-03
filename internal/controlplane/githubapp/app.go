@@ -58,6 +58,9 @@ type App struct {
 	botLookup sync.Mutex
 	// waiters are the waits for the CI of a pull request, by its key, each woken when its CI changes.
 	waiters map[string]map[chan struct{}]struct{}
+	// mergeReads are the waits on the CI after a merge read once since the control plane started (ReadMergedCI),
+	// by the waiting Task and its merge commit.
+	mergeReads map[string]bool
 }
 
 // New returns the App over the orchestration core and the vault. publicURL is the control plane's address as GitHub
@@ -70,6 +73,7 @@ func New(svc *orchestration.Service, secrets *vault.Service, publicURL string, c
 	return &App{
 		svc: svc, vault: secrets, client: c, tokens: &Tokens{Client: c}, publicURL: publicURL,
 		logger: logger, now: time.Now, states: map[string]time.Time{}, waiters: map[string]map[chan struct{}]struct{}{},
+		mergeReads: map[string]bool{},
 	}
 }
 
@@ -436,6 +440,10 @@ func (a *App) handle(ctx context.Context, cred Credential, ev Event) {
 			errs = append(errs, a.ciEnded(ctx, ev, pr.Number))
 		}
 
+		// A run on a push names no pull request: it may still be the CI an open Run waits for after its Task's pull
+		// request merged (issue #1780).
+		errs = append(errs, a.mergedCIEnded(ctx, ev, suite))
+
 		err = errors.Join(errs...)
 	case "pull_request":
 		switch {
@@ -481,11 +489,11 @@ func (a *App) closed(ctx context.Context, ev Event) error {
 	pr := ev.PullRequest
 	repo := ev.Repo()
 
-	st := githost.RequestState{Status: githost.RequestClosed, Head: pr.Head.SHA, Branch: pr.Head.Ref}
+	st := githost.RequestState{Status: githost.RequestClosed, Head: pr.Head.SHA, Branch: pr.Head.Ref, Base: pr.Base.Ref}
 	state := githubstore.CIClosed
 
 	if pr.Merged {
-		st.Status, state = githost.RequestMerged, githubstore.CIMerged
+		st.Status, state, st.MergeCommit = githost.RequestMerged, githubstore.CIMerged, pr.MergeCommitSHA
 	}
 
 	kept, err := a.store().SetCI(ctx, githubstore.CI{
@@ -502,8 +510,11 @@ func (a *App) closed(ctx context.Context, ev Event) error {
 	_, err = a.svc.SettleClosedPullRequest(ctx, githost.Request{
 		Repo: githost.Repo{Host: githost.GitHubHost, Path: repo}, Number: pr.Number,
 	}, st)
+	if err != nil || !pr.Merged || pr.MergeCommitSHA == "" {
+		return err
+	}
 
-	return err
+	return a.mergeRecorded(ctx, repo, pr.MergeCommitSHA)
 }
 
 // moved resets the CI of a pull request someone waits for when its head moves (synchronize) or it reopens: the CI

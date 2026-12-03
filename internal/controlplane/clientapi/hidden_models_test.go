@@ -141,3 +141,47 @@ func TestTheOwnerHidesAModelFromThePickers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, missing.StatusCode())
 }
+
+// Scenario: issue #1750. A Qoder model is listed by the full name Qoder's list gives it, in the models the pickers
+// read and in the gateway's, as 9router-go's dashboard names it; a model whose vendor gives none has no full name.
+func TestAQoderModelIsListedByItsFullName(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	w.srv.WithGatewayModels(listingGatewayOver(t, w.svc).WithServedName(
+		func(_ context.Context, kind, upstream string) (string, bool) {
+			names := map[string]string{"cmodel": "Cantus", "qmodel_38max": "Qwen3.8-Max"}
+			name, ok := names[upstream]
+
+			return name, ok && kind == "qoder"
+		}))
+
+	owner, _ := w.token("web", bearertoken.Owner)
+
+	models, err := owner.ListModelsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, models.StatusCode(), string(models.Body))
+
+	named := map[string]string{}
+	for _, m := range models.JSON200.Data {
+		if m.DisplayName != nil {
+			named[m.Provider+"/"+m.Name] = *m.DisplayName
+		}
+	}
+
+	assert.Equal(t, map[string]string{"qoder/cmodel": "Cantus", "qoder/qmodel_38max": "Qwen3.8-Max"}, named)
+
+	gateway, err := owner.ListGatewayModelsWithResponse(ctx)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, gateway.StatusCode(), string(gateway.Body))
+
+	served := map[string]string{}
+	for _, m := range gateway.JSON200.Data {
+		if m.DisplayName != nil {
+			served[m.Name] = *m.DisplayName
+		}
+	}
+
+	assert.Equal(t, map[string]string{"qoder/cmodel": "Cantus", "qoder/qmodel_38max": "Qwen3.8-Max"}, served)
+}

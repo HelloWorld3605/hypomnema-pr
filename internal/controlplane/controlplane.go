@@ -21,6 +21,8 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/alerting/awscost"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browser/egress"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/browsertake"
@@ -429,11 +431,11 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	subscriptions := newSubscriptions(cfg, svc, secrets, logger)
 	// The subscription providers' models (VendorModels), made here so that adding an account with a key reads its
 	// list at once (issue #1752); its loop starts below.
-	vendor := subscription.NewVendorModels(subscriptions, svc.Profiles(), logger).
-		WithFreeModels(subscription.NewOpenCodeFree("").Models)
+	vendor, servedLimits := gatewayVendorModels(subscriptions, svc, logger, "")
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
 		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
-		WithServedLimits(gatewayServedLimits(subscriptions)).WithServedWire(gatewayServedWire(subscriptions)).
+		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
+		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
@@ -759,6 +761,23 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// A social listening source that broke is told to him the same way, once until it works again (issue #1290).
 	tellListening = tellListeningBroken(svc, runtime, logger)
 
+	// The alerting layer (issue #1757): the sources switched on in its store are read on their intervals, and what
+	// fires, escalates and resolves is told to the owner as a card through the main Bot's Lark Channels. The AWS cost
+	// source reads Cost Explorer once a day through the AWS Connection the owner names for it; off, or without a
+	// Connection, it reads and pays nothing. A new or escalated finding of a source the owner named a Bot for also
+	// wakes that Bot in its main chat to explain it, at most once an hour a source (alerting.WakeEvery).
+	alertSources := alerting.NewRegistry()
+	if err := awscost.Register(alertSources, awscost.New(awscost.Config{
+		Store: svc.Alerting(), Accounts: awsCostAccounts{svc: svc, roles: awsRoles(integrations)},
+	})); err != nil {
+		return fmt.Errorf("registering the alerting sources: %w", err)
+	}
+
+	alerts := alerting.New(alerting.Config{
+		Store: svc.Alerting(), Registry: alertSources, Bots: svc, Logger: logger,
+		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
+	})
+
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
@@ -806,6 +825,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
+		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).
 		WithAudio(modelgateway.BotAudio{Speech: voice, Gateway: gateway, Chats: sup, Logger: logger},
 			audioSettings{Service: gateway, speech: voice}).
 		WithBotTools(agents.BotTools).WithToolUnavailability(agents.ToolUnavailability)
@@ -970,6 +990,14 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		listen.Run(ctx, listeningSettings{svc: listen, web: webSearch}.search)
 	}()
 
+	alertingDone := make(chan struct{})
+
+	go func() {
+		defer close(alertingDone)
+
+		alerts.Run(ctx)
+	}()
+
 	routinesDone := make(chan struct{})
 
 	go func() {
@@ -1051,6 +1079,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	<-pprofDone
 	<-browserDone
 	<-meetingsDone
+	<-alertingDone
 	<-routinesDone
 	<-listeningDone
 	<-channelsDone

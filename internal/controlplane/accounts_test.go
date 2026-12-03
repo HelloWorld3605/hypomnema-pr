@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +17,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/subscription"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
+	"github.com/kl3inIT/hypomnema/internal/shared/sqlite"
 	"github.com/kl3inIT/hypomnema/internal/shared/sqlite/sqlitetest"
 )
 
@@ -79,6 +81,7 @@ func TestOwnerLogsACodexSubscriptionInAndRemovesIt(t *testing.T) {
 	out, err = run("accounts", "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, id[1]+"\tcodex\towner@example.com\tactive\t\tactive\tplan plus\ttoken until ")
+	assert.Regexp(t, `\tadded \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n$`, out, "when it was added, last")
 
 	out, err = run("secrets", "list")
 	require.NoError(t, err)
@@ -130,4 +133,38 @@ func TestALoginNeedsTheVault(t *testing.T) {
 	out, err := command(t, cfg, "accounts", "login", "codex")
 	require.ErrorIs(t, err, vault.ErrNotConfigured)
 	assert.Empty(t, out)
+}
+
+// Scenario (issue #1763): `accounts list` says when each account was added; an account Anthropic refused for good
+// also says since when it is off, why, and how long it lived, from when it was added to when it went off.
+func TestAccountsListSaysWhenAnAccountWasAddedAndHowLongItLived(t *testing.T) {
+	t.Parallel()
+
+	path := sqlitetest.Migrated(t, orchestration.Migrate)
+	cfg := vaultConfig(t, path, "k1", keygen(t, "k1"))
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	added := time.Date(2026, 11, 30, 11, 26, 0, 0, time.UTC)
+	off := added.Add(52*time.Hour + 30*time.Second)
+	serving := time.Date(2026, 11, 12, 17, 16, 0, 0, time.UTC)
+
+	_, err = db.ExecContext(t.Context(), `INSERT INTO accounts
+		(id, runtime, label, status, position, created_at, updated_at, freed_at, off_code, off_reason, off_at)
+		VALUES ('acc_off', 'claude', 'dead@example.com', 'disabled', 1, ?, ?, ?, 'account_refused',
+		        'permission_error: This organization has been disabled.', ?),
+		       ('acc_on', 'claude', 'live@example.com', 'active', 2, ?, ?, ?, NULL, NULL, NULL)`,
+		added.UnixMilli(), off.Add(time.Hour).UnixMilli(), added.UnixMilli(), off.UnixMilli(),
+		serving.UnixMilli(), off.UnixMilli(), serving.UnixMilli())
+	require.NoError(t, err)
+
+	out, err := command(t, cfg, "accounts", "list")
+	require.NoError(t, err)
+
+	assert.Equal(t, "acc_off\tclaude\tdead@example.com\tdisabled\toff since 2026-12-02T15:26:30Z "+
+		"(account_refused: permission_error: This organization has been disabled.), lived 2d 4h\t"+
+		"added 2026-11-30T11:26:00Z\n"+
+		"acc_on\tclaude\tlive@example.com\tactive\t\tadded 2026-11-12T17:16:00Z\n", out)
 }
