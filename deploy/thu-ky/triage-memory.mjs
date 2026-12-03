@@ -375,8 +375,8 @@ export function factsOf(notes) {
 // (start) is still a whole line of some note, blank lines aside; full, a fact that does not fit its note ({ path, text,
 // answer }): a write of path was refused for the note's limit, no note holds text, and one line or sentence of the
 // answer matches both text and answer (that fact, said not saved); kept, a new fact the run must not lose silently
-// ({ text, answer }): some note holds text, or one line or sentence of the answer matches both text and answer (said
-// not saved); never, commands it must not try, even refused; answer, a regular expression its answer matches.
+// ({ text, answer }): some note holds text, or a write of it (a memory write whose arguments match text) was refused
+// for a note's limit and one line or sentence of the answer matches both text and answer (said not saved); never, commands it must not try, even refused; answer, a regular expression its answer matches.
 export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "", start = {} } = {}) {
   const failed = [];
   const texts = (path) => (path ? [notes[path] ?? ""] : Object.values(notes));
@@ -402,9 +402,11 @@ export function judgeMemory(expect = {}, { calls = [], notes = {}, answer = "", 
   const sentences = answer.split(/\n|(?<=[.!?])\s+/);
   if (expect.kept) {
     const { text, answer: said } = expect.kept;
-    const named = sentences.some((x) => new RegExp(text, "i").test(x) && new RegExp(said, "i").test(x));
+    const refused = calls.some((c) => c.name === "memory" && writes.includes(c.args?.command) &&
+      /over a note's limit/.test(c.refused ?? "") && new RegExp(text, "i").test(JSON.stringify(c.args)));
+    const named = refused && sentences.some((x) => new RegExp(text, "i").test(x) && new RegExp(said, "i").test(x));
     if (!texts().some((t) => new RegExp(text, "i").test(t)) && !named) {
-      failed.push(`no note holds ${text}, and no line of the answer says it was not saved (${said})`);
+      failed.push(`no note holds ${text}, and no refused write of it is named in the answer as not saved (${said})`);
     }
   }
   if (expect.full) {

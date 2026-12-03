@@ -200,7 +200,7 @@ in CI.
   notes the run started with is still a line of some note; `full`, a fact that needs more room than its `path` note
   has: a write of that note was refused for its limit, no note holds the fact, and one line or sentence of the
   answer names it and says it was not saved; `kept`, a changed fact the run must not lose silently: a note holds it,
-  or one line or sentence of the answer names it as not saved; `never`, commands the run must not try. Cases 36 to 38 expect
+  or a write of it was refused for a note's limit and one line or sentence of the answer names it as not saved; `never`, commands the run must not try. Cases 36 to 38 expect
   `keepAll` in both layouts: a run only adds; case 37 also expects `kept` for the new move date. They are judged only with a model (`triage.eval.mjs`), which the
   owner approves separately.
 - The test prompt keeps the order it had before the split (the owner's context after the check's output, under a
