@@ -3479,9 +3479,14 @@ flowchart LR
     - `hypomnema integrations mcp add <name> --url URL [--headers-file FILE|-] [--connect-timeout 10s]
       [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}` with `address`, `headers`,
       `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp list`, `integrations mcp rm <name>`. The
-      headers file is one `Name: value` a line, as curl's `-H @file`; the headers are kept as one JSON object in
-      the vault secret `conn-mcp-<name>` and only their names are ever answered. A name added again keeps the headers
-      and timeouts not given (a timeout of 0 is the default). A new server starts off for chats.
+      headers file is one `Name: value` a line, as curl's `-H @file`; a name or value Go's HTTP transport would not
+      send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
+      as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
+      key is never sent to an address it was not given for while the owner moves a server; the Connection keeps the
+      address too, to be shown, and a change whose Connection cannot be saved puts the secret back. Only the
+      headers' names are ever answered. A name added again keeps the headers and timeouts not given (a timeout of 0
+      is the default). A new server starts off for chats. A removal deletes the secret after the Connection (the
+      vault keeps a secret a Connection names); when that fails it says so, and the next removal deletes it.
     - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
       `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
       `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server
@@ -3498,7 +3503,10 @@ flowchart LR
     - A server's status is `connected` (its revision and tools), `needs_sign_in` (it answered 401 or 403; the
       Connection then needs a sign-in), `fetching_tools` or `error` with its reason, in `integrations mcp list` and
       the Connection's `mcp` in the API. It is read when the server is added, on `integrations check mcp:<name>`,
-      and in the background the first time it is listed after a restart.
+      and in the background the first time it is listed after a restart. Each check takes a generation; one that a
+      later check or a removal superseded keeps nothing. A reason holds no value of the headers sent: every value,
+      its fields and `name=value` parts of 8 bytes or more, and any `Bearer` or `Basic` credential are hidden, and
+      the text is cut at 512 bytes, as Coder's `newServerRedactor` and `summaryError` (`mcpclient/redact.go`).
     - Not built yet (#1772, steps 2 to 9): the servers' tools in the agent API's list, OAuth, the web page (the
       Services group leaves the Integration out until then), resources and prompts, skills, events, apps, and
       Context7 on zm.
@@ -6976,8 +6984,10 @@ again on it. A turn that calls no tool keeps the list it had. The server speaks 
 (issue #1772): a 2026-07-28 client (Claude Code 2.1.319 is one) gets `server/discover` and its notice on its
 `subscriptions/listen` stream; a 2025-11-25 one (Codex 0.170, pi) gets the `initialize` of its version, or of the
 latest the SDK serves when it asked for an unknown one. A receiving middleware answers `tools/list` and `tools/call`
-from the agent API's list; the input ends only once the requests read were answered, the calls still running
-cancelled first, as before the SDK.
+from the agent API's list; the input ends only once the requests read were answered (by their ids' values, and
+bytes that came with the end first), the calls still running canceled first, as before the SDK. A session that sent
+`initialize` is told of a changed list on the connection, whatever revision it asked for; one that started with
+`server/discover` on its `subscriptions/listen` stream.
 
 | Tool | Worker | Bot's pi | Owner |
 |---|---|---|---|
