@@ -2538,6 +2538,18 @@ flowchart LR
     commands stay for the owner.
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
+- Alerting store (the domain store `orchestration/alertingstore`, reached through `Service.Alerting()`;
+  [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first PR,
+  [research](docs/research/2026-12-02-alerting-detection-core.md)): only the store exists; nothing reads or writes it
+  yet. `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
+  rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
+  state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
+  at most one open row per fingerprint, and a resolved row stays as history (Versus's `vs_detection_episodes`,
+  Grafana's alert state). `Observe` opens one or updates the open one in one transaction; `SetState` is a guarded
+  move, `Resolve` ends it. `alerting_costs` keeps a cost source's answers by (source, day, service) with a stale mark,
+  so a later read reuses them. `alerting_sources` keeps each source's switch, Connection, Bot to wake (cleared when
+  the Bot is removed) and counters: the paid requests of a day (`TakePaidRequest` stops at the caller's cap), the
+  last Bot wake-up (`TakeWake`) and the last read.
 - Role routing (issue #661): the `implementer`, `planner`, `explorer` and `reviewer` profiles can omit runtime and
   model. Every Task has a `kind` (`broad` by default, `narrow` or `quick`). The scheduler selects a role/kind chain,
   filters the review author's vendor, and snapshots its selected entry and chain into the Dispatch. Follow-ups
