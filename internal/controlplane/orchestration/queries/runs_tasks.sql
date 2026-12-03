@@ -182,3 +182,18 @@ SELECT * FROM task_follow_ups WHERE id = @id;
 SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
 WHERE r.status = 'open' AND t.status = 'succeeded'
 ORDER BY t.run_id, t.position;
+
+-- name: ReviewerTasksOfOpenRuns :many
+-- The reviewer Tasks of the open Runs, any status: one reviewer Task per pull request and head across them (issue
+-- #1801).
+SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
+ORDER BY t.created_at, t.id;
+
+-- name: TasksPushingToOfOpenRuns :many
+-- The Tasks of the open Runs whose publish_branch pushes to branch: its own hyp/<id>, or the branch it continues
+-- (issue #1801).
+SELECT t.* FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+WHERE r.status = 'open'
+  AND (t.push_branch = CAST(@branch AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(@branch AS TEXT)))
+ORDER BY t.created_at, t.id;

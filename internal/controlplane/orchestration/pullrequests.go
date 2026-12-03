@@ -61,6 +61,9 @@ type FollowedRequest struct {
 	MergeCommit string
 
 	lookedUp bool
+	// readAt is when the host was asked, in Unix milliseconds: what the store learned after it makes the read stale
+	// (issue #1801).
+	readAt int64
 }
 
 // PullRequestOutcome is what settling a followed pull request did.
@@ -446,6 +449,7 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 	seen := map[string]bool{}
 
 	for _, f := range follow {
+		f.readAt = s.clock.Now().UnixMilli()
 		r, st, err := read(ctx, f)
 
 		switch {

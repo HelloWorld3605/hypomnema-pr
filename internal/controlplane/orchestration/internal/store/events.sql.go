@@ -366,8 +366,8 @@ type ReviewEscalationOfParams struct {
 	Head   string
 }
 
-// Whether the coordinator was told that the reviewer Task of a Task's pull request at a head could not be created
-// (issue #1801): its escalation of kind review for that head.
+// Whether the coordinator was told that the reviewer Task of a pull request at a head could not be created or cannot
+// run (issue #1801): an escalation of kind review on that Task for that head.
 func (q *Queries) ReviewEscalationOf(ctx context.Context, arg ReviewEscalationOfParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, reviewEscalationOf, arg.TaskID, arg.Head)
 	var n int64

@@ -37,8 +37,8 @@ SELECT CAST(count(*) AS INTEGER) AS n FROM events
 WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request';
 
 -- name: ReviewEscalationOf :one
--- Whether the coordinator was told that the reviewer Task of a Task's pull request at a head could not be created
--- (issue #1801): its escalation of kind review for that head.
+-- Whether the coordinator was told that the reviewer Task of a pull request at a head could not be created or cannot
+-- run (issue #1801): an escalation of kind review on that Task for that head.
 SELECT CAST(count(*) AS INTEGER) AS n FROM events
 WHERE task_id = @task_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'review'
   AND json_extract(payload, '$.head') = CAST(@head AS TEXT);
