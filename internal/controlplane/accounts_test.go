@@ -160,11 +160,11 @@ func TestAccountsListSaysWhenAnAccountWasAddedAndHowLongItLived(t *testing.T) {
 		serving.UnixMilli(), off.UnixMilli(), serving.UnixMilli())
 	require.NoError(t, err)
 
-	var out bytes.Buffer
-	require.NoError(t, Command(t.Context(), cfg, []string{"accounts", "list"}, strings.NewReader(""), &out))
+	out, err := command(t, cfg, "accounts", "list")
+	require.NoError(t, err)
 
 	assert.Equal(t, "acc_off\tclaude\tdead@example.com\tdisabled\toff since 2026-12-02T15:26:30Z "+
 		"(account_refused: permission_error: This organization has been disabled.), lived 2d 4h\t"+
 		"added 2026-11-30T11:26:00Z\n"+
-		"acc_on\tclaude\tlive@example.com\tactive\t\tadded 2026-11-12T17:16:00Z\n", out.String())
+		"acc_on\tclaude\tlive@example.com\tactive\t\tadded 2026-11-12T17:16:00Z\n", out)
 }

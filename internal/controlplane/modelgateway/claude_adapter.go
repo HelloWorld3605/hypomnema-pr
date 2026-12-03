@@ -152,7 +152,9 @@ func (s *Server) claudeDo(token AccountToken, req *http.Request, client *http.Cl
 // claudeRefused passes on a request Anthropic refused: its status and its body.
 // The account cools down for as long as the kind of failure calls for, or, refused for good, is taken out of use
 // (claudeRefusedForGood; stood says a 401 stood after the refresh).
-func (s *Server) claudeRefused(ctx context.Context, token AccountToken, resp *http.Response, stood bool) *http.Response {
+func (s *Server) claudeRefused(
+	ctx context.Context, token AccountToken, resp *http.Response, stood bool,
+) *http.Response {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 	_ = resp.Body.Close()
 
