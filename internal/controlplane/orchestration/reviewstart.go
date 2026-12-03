@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,22 +25,29 @@ import (
 //   - the pull request is the one found on the branch of a succeeded `narrow` or `broad` Task of an open Run, the
 //     one of the open Runs' Tasks that pushed to that branch last, still open, at a full SHA head, and no Task of an
 //     open Run that has not ended pushes to that branch;
-//   - what was read is still the head: no reviewer Task of another head was made, and no push of another head was
-//     reported, after the read (a stale read changes nothing);
+//   - what was read is still the head: no read of another head of that pull request was made after this one, no
+//     reviewer Task of another head was made after it, and no push of another head was reported after it (a stale
+//     read changes nothing);
 //   - its CI is green at that head, as a wait for it judges (githost.ciOf; `gh pr checks --watch`), CodeRabbit's
 //     check left aside;
-//   - no verdict covers that head, and no reviewer Task of an open Run reviews it, unless it was canceled: one
-//     reviewer Task per head, across the open Runs (a Task may continue a branch from another Run). Orca reports one CI result per head, deduplicated by each check's run id
-//     (src/main/github/pr-watch/pr-check-occurrence.ts:72-117, evaluatePRCheckOccurrence); here a head is
-//     reviewed once, so the key is the head, kept as the reviewer Task's own `Head:` line;
+//   - no verdict covers that head, and no reviewer Task of an open Run reviews it: one reviewer Task per head,
+//     across the open Runs (a Task may continue a branch from another Run). Orca reports one CI result per head,
+//     deduplicated by each check's run id (src/main/github/pr-watch/pr-check-occurrence.ts:72-117,
+//     evaluatePRCheckOccurrence); here a head is reviewed once, so the key is the head, kept as the reviewer Task's
+//     own `Head:` line. A review the control plane canceled because a newer head existed does not count, and one the
+//     owner or the coordinator canceled does: that head is never started again automatically;
 //   - fewer than maxReviewRounds reviews ended incorrect, or the last did not, and the owner's Inbox holds no review
 //     limit item for the pull request (issue #871): after three incorrect rounds only the owner's "one more round",
 //     carried out by the coordinator, starts another.
 //
-// Whenever an open head is read, green or not, a reviewer Task of an open Run for an older head that has not ended
-// and has recorded no verdict is canceled: the newer head supersedes it, as a head's `review` status is of that
-// commit only (reviewstatus.go). One with a verdict was reopened by a follow-up (the review reference's step 6) and
-// is left to it. Its spec is the one the `review` reference has the
+// Whenever an open head is read, green or not, and the read is the newest, a reviewer Task of an open Run for an
+// older head that has not ended and has recorded no verdict is canceled, and its id kept with the newer head in
+// review_superseded: the newer head supersedes it, as a head's `review` status is of that commit only
+// (reviewstatus.go). That happens whether or not the new head's review can start yet (its CI may still run, or a
+// continuation may still push). One with a verdict was reopened by a follow-up (the review reference's step 6) and
+// is left to it. Each read of a head is kept in review_heads with when it was made, so a read overtaken by a later
+// one changes nothing: two reads that overlap (the GitHub App's delivery and the minute's pass) cannot recreate a
+// superseded review or cancel a newer head's. Its spec is the one the `review` reference has the
 // coordinator write: `Review pull request:` and `Head:`, the spec the change was made from, and from the second round
 // the earlier review and the author's answer, word for word, at medium effort; reviewedHead adds `## Reviewed head`.
 //
@@ -105,7 +113,7 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 	due := reviewDue(st, s.clock.Now())
 
 	plan, err := s.reviewPlan(ctx, s.read(), f, head, due)
-	if err != nil || (len(plan.supersede) == 0 && !plan.create) {
+	if err != nil || (len(plan.supersede) == 0 && !plan.create && !plan.observe) {
 		return plan.outcome, err
 	}
 
@@ -128,8 +136,15 @@ type reviewPlanned struct {
 	outcome   reviewStart
 	author    store.Task
 	verdicts  []store.ReviewVerdict
-	supersede []string // the reviewer Tasks of older heads to cancel
-	create    bool     // whether to create the reviewer Task of the head
+	observe   bool               // whether to record the head this read saw
+	supersede []reviewSuperseded // the reviewer Tasks of older heads to cancel
+	create    bool               // whether to create the reviewer Task of the head
+}
+
+// reviewSuperseded is a reviewer Task of an older head to cancel, and the head its spec names.
+type reviewSuperseded struct {
+	id   string
+	head string
 }
 
 func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRequest, head string, due reviewStart,
@@ -149,8 +164,24 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		return plan, nil
 	}
 
-	if stale, err := pushedAfter(ctx, q, plan.author, f.readAt, head); err != nil || stale {
-		return plan, err
+	// A read of another head made after this one is the pull request's now: this read is stale, and neither starts
+	// nor cancels a review. A read at or after the recorded one is the newest, and replaces it.
+	seen, err := q.ObservedHeadOfRequest(ctx, f.URL)
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		plan.observe = f.readAt > 0
+	case err != nil:
+		return plan, fmt.Errorf("reading the last head observed of %s: %w", f.URL, err)
+	case !strings.EqualFold(seen.Head, head) && f.readAt < seen.ObservedAt:
+		return plan, nil
+	default:
+		plan.observe = f.readAt > 0 && !strings.EqualFold(seen.Head, head)
+	}
+
+	// A node reported pushing another head after the read: the read is stale too.
+	if pushed, err := pushedSinceRead(ctx, q, plan.author, f.readAt, head); err != nil || pushed {
+		return reviewPlanned{outcome: reviewNotDue}, err
 	}
 
 	reviewers, err := q.ReviewerTasksOfOpenRuns(ctx)
@@ -170,12 +201,35 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	kindOf := registeredKind(ctx, q)
 	covered := false
 
+	superseded, err := q.SupersededReviewTasks(ctx)
+	if err != nil {
+		return plan, fmt.Errorf("reading the superseded reviews: %w", err)
+	}
+
+	wasSuperseded := map[string]bool{}
+	for _, id := range superseded {
+		wasSuperseded[id] = true
+	}
+
 	for _, t := range reviewers {
-		if !strings.EqualFold(specReviewTarget(t.Spec, kindOf), f.URL) || t.Status == string(TaskCanceled) {
+		if !strings.EqualFold(specReviewTarget(t.Spec, kindOf), f.URL) {
 			continue
 		}
 
-		at, ended := reviewHead(t.Spec), TaskStatus(t.Status).terminal()
+		at := reviewHead(t.Spec)
+		canceled, ended := t.Status == string(TaskCanceled), TaskStatus(t.Status).terminal()
+
+		// A review of this head canceled by the owner or the coordinator is their decision: the control plane never
+		// starts it again. The control plane cancels one only because a newer head exists, and records it in
+		// review_superseded, so its review is not this head's (issue #1801, review round 2).
+		if canceled && at != "" && sameCommit(at, head) {
+			covered = covered || !wasSuperseded[t.ID]
+			continue
+		}
+
+		if canceled {
+			continue
+		}
 
 		switch {
 		case at != "" && sameCommit(at, head):
@@ -186,8 +240,8 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		case at == "":
 			// A review the coordinator made without its head covers the pull request until it ends.
 			covered = covered || !ended
-		case !ended && !judged[t.ID]:
-			plan.supersede = append(plan.supersede, t.ID)
+		case !ended && !judged[t.ID] && !wasSuperseded[t.ID]:
+			plan.supersede = append(plan.supersede, reviewSuperseded{id: t.ID, head: at})
 		}
 	}
 
@@ -201,6 +255,12 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	case due != reviewDueNow:
 		plan.outcome = due
 	default:
+		// Another Task pushes to the branch, or pushed to it after the author: its own read starts the review.
+		pushing, err := anotherTaskPushes(ctx, q, plan.author)
+		if err != nil || pushing {
+			return plan, err
+		}
+
 		held, err := reviewLimitReached(ctx, q, f.URL, plan.verdicts)
 		if err != nil || held {
 			plan.outcome = reviewHeld
@@ -214,10 +274,29 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	return plan, nil
 }
 
-// pushedAfter says whether author's branch is not to be reviewed from a read made at readAt of its head: another
-// Task of an open Run still pushes to it, or pushed to it after author did (its own read starts the review), or a
-// node reported pushing another head after the read (the read is stale).
-func pushedAfter(ctx context.Context, q *store.Queries, author store.Task, readAt int64, head string) (bool, error) {
+// pushedSinceRead says whether a node reported pushing author's branch to a commit other than head after readAt:
+// what was read is not its head then, and neither starts nor cancels a review (issue #1801, review round 2).
+func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, readAt int64, head string,
+) (bool, error) {
+	if readAt == 0 {
+		return false, nil
+	}
+
+	branch := pushBranchOf(author)
+
+	pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
+		Branch: branch, Sha: head, Since: readAt,
+	})
+	if err != nil {
+		return false, fmt.Errorf("reading the pushes of %s: %w", branch, err)
+	}
+
+	return pushed > 0, nil
+}
+
+// anotherTaskPushes says whether another Task of an open Run pushes to author's branch: it has not ended, or it
+// succeeded after author did (its own read then starts the review of the head it pushed).
+func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task) (bool, error) {
 	branch := pushBranchOf(author)
 
 	pushers, err := q.TasksPushingToOfOpenRuns(ctx, branch)
@@ -235,18 +314,7 @@ func pushedAfter(ctx context.Context, q *store.Queries, author store.Task, readA
 		}
 	}
 
-	if readAt == 0 {
-		return false, nil
-	}
-
-	pushed, err := q.PushedOtherHeadSince(ctx, store.PushedOtherHeadSinceParams{
-		Branch: branch, Sha: head, Since: readAt,
-	})
-	if err != nil {
-		return false, fmt.Errorf("reading the pushes of %s: %w", branch, err)
-	}
-
-	return pushed > 0, nil
+	return false, nil
 }
 
 // reviewLimitReached says whether the automatic review of a pull request is held for the owner (issue #871): the
@@ -279,14 +347,29 @@ func reviewLimitReached(ctx context.Context, q *store.Queries, pr string, verdic
 	return len(incorrect) >= maxReviewRounds, nil
 }
 
-// applyReviewPlan cancels the reviews plan supersedes and creates the one it plans; a creation refused is told to
-// the coordinator once for that head.
+// applyReviewPlan records the head the read saw, cancels the reviews plan supersedes and creates the one it plans; a
+// creation refused is told to the coordinator once for that head.
 func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int64, f FollowedRequest, head string,
 	plan *reviewPlanned,
 ) error {
-	for _, id := range plan.supersede {
-		if err := s.cancelTask(ctx, q, now, id); err != nil {
-			return fmt.Errorf("canceling review task %s of an older head: %w", id, err)
+	if plan.observe {
+		if err := q.ObserveReviewHead(ctx, store.ObserveReviewHeadParams{
+			PullRequest: f.URL, Head: head, ObservedAt: f.readAt,
+		}); err != nil {
+			return fmt.Errorf("recording the head of %s read at %d: %w", f.URL, f.readAt, err)
+		}
+	}
+
+	for _, r := range plan.supersede {
+		if err := s.cancelTask(ctx, q, now, r.id); err != nil {
+			return fmt.Errorf("superseding review task %s of an older head: %w", r.id, err)
+		}
+
+		err := q.RecordSupersededReview(ctx, store.RecordSupersededReviewParams{
+			TaskID: r.id, SupersededBy: head, At: now,
+		})
+		if err != nil {
+			return fmt.Errorf("recording the superseded review of %s at %s: %w", f.URL, short(r.head), err)
 		}
 	}
 

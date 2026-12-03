@@ -7737,19 +7737,23 @@ The owner's commands:
   follower's minute pass, for a followed pull request that is open and not settled, and the GitHub App's
   `check_suite` or `workflow_run` `completed` on a followed pull request (one more read with the App's token,
   `githubapp.reviewIfGreen`, then `orchestration.StartReviewOf`) look at its head, each noting when it asked the
-  host (`readAt`). A read is stale, and changes nothing, when a reviewer Task of that pull request for another
-  head was created after it, or a node reported pushing another head of the branch after it (`dispatch_effects`
-  `git_push`). Whenever an open head is read, green or not, a reviewer Task of an open Run for that pull request
-  at an older head that has not ended and has recorded no verdict is canceled: a newer head supersedes it; one
-  with a verdict was reopened by a follow-up (the review reference's step 6) and is kept. The reviewer Task is
-  created when the followed Task is `narrow` or `broad` (a `quick` one gets none), the pull request is open at a
-  full SHA, no Task of an open Run that has not ended pushes to its branch and none pushed to it after the
-  followed Task (it is then that Task's), its CI is green as a wait judges it (`githost.ciOf`: every check of the
-  head ended, the required ones, or all when none is, passed) with CodeRabbit's check left aside, no verdict of any
-  Run covers the head, and no reviewer Task of an open Run names that pull request at that head unless it was
-  canceled (or names it without a head and has not ended): one reviewer Task per head across the open Runs, the
-  head kept in its spec's `Head:` line, as Orca reports one CI result per head, deduplicated by each check's run id
-  (`src/main/github/pr-watch/pr-check-occurrence.ts:72-117`). After `maxReviewRounds` (3) reviews of the pull
+  host (`readAt`). A read of a head is kept in `review_heads` with when it was made, and only a read made before
+  a later read of another head, before a reviewer Task of another head was created, or before a node reported
+  pushing another head of the branch (`dispatch_effects` `git_push`), is stale: it changes nothing. Whenever the
+  newest read finds an open head, green or not, a reviewer Task of an open Run for that pull request at an older
+  head that has not ended and has recorded no verdict is canceled, its id kept in `review_superseded` with the
+  newer head, even when the newer head's review cannot start yet (its CI still runs, or a continuation still
+  pushes); one with a verdict was reopened by a follow-up (the review reference's step 6) and is kept. The reviewer Task is created when the followed Task is `narrow` or `broad` (a `quick` one gets none), the
+  pull request is open at a full SHA, no Task of an open Run that has not ended pushes to its branch and none
+  pushed to it after the followed Task (it is then that Task's), its CI is green as a wait judges it
+  (`githost.ciOf`: every check of the head ended, the required ones, or all when none is, passed) with CodeRabbit's
+  check left aside, no verdict of any Run covers the head, and no reviewer Task of an open Run names that pull
+  request at that head, or names it without a head and has not ended: one reviewer Task per head across the open
+  Runs, the head kept in its spec's `Head:` line, as Orca reports one CI result per head, deduplicated by each
+  check's run id (`src/main/github/pr-watch/pr-check-occurrence.ts:72-117`). A review Task of that head canceled by
+  the owner or the coordinator covers it: the control plane never starts that head again (the coordinator may, if
+  the owner asks). A canceled review the control plane made itself has a `review_superseded` row, and is not that
+  head's review: the head gets one when it is the newest read again. After `maxReviewRounds` (3) reviews of the pull
   request ended `incorrect`, the last among them, or while the owner's Inbox holds its open review limit item, the
   automatic path creates nothing and leaves that item alone (issue #871): only the owner's "one more round",
   carried out by the coordinator, starts another. A CodeRabbit check still running holds it until 30 minutes after

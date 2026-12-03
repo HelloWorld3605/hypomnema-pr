@@ -51,9 +51,11 @@ wait at least one minute before resuming. Report the limit and the wait in your 
 2. For a `narrow` or `broad` Task's pull request, the control plane creates the reviewer Task itself, in the
    same Run, once the pull request's checks are green at a head that no verdict covers: one per head, with
    `review_of` set to the author Task, and the spec below. A newer head cancels the review of an older one that
-   has not ended. Do not create it yourself: a second review of a head that a review Task of the Run is still
+   has not ended; a review canceled by you or the owner is never started again by the control plane for that head.
+   Do not create it yourself: a second review of a head that a review Task of the Run is still
    reviewing is refused, naming that Task. Create it yourself only when a `review` escalation says the control
-   plane could not, for a plan, or for a `blocked` review (step 6). Then set `profile: reviewer`, `kind` to the
+   plane could not, for a plan, for a `blocked` review (step 6), or when the owner asks for a head whose review
+   was canceled. Then set `profile: reviewer`, `kind` to the
    work's kind and `review_of` to the succeeded author Task's id, in the same Run so the scheduler excludes the
    vendor that actually did the work. Never specify a model yourself.
 3. Create the review as a Task in the same Run:

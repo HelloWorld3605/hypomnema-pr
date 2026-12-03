@@ -101,7 +101,8 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 - Ask CodeRabbit only on important GitHub pull requests. An important pull request adds a migration, changes
   security or permissions, changes merging or auto-merge, or is a large change. First read the CodeRabbit check
   on the pull request's current head: when it skipped, was rate limited, failed, was canceled or is missing, do not
-  ask CodeRabbit for that head. Otherwise, when its author Task succeeds, ask with the owner's GitHub Connection
+  ask CodeRabbit for that head. When its review of that head is in progress, do not ask either: the control plane
+  waits for it, at most 30 minutes. Otherwise, when its author Task succeeds, ask with the owner's GitHub Connection
   without asking for approval. Ask at most once an hour across the owner's
   repositories. CodeRabbit never holds the review: the control plane waits only while CodeRabbit's review of the
   head is in progress, at most 30 minutes. Skipped, rate limited, failed, canceled or missing, the review starts
