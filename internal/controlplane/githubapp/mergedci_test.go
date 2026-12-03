@@ -118,6 +118,34 @@ func (w *mainWorld) succeededTask(number int) (string, string, string) {
 	w.t.Helper()
 
 	ctx := w.t.Context()
+
+	chat, err := w.svc.CreateChat(ctx, "", "Ship it")
+	require.NoError(w.t, err)
+	run, err := w.svc.CreateRun(ctx, orchestration.NewRun{
+		Objective: "Ship it", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(w.t, err)
+
+	task := w.runTask(run.ID, orchestration.NewTask{Ref: "fix", Profile: "implementer", Spec: "fix the bug"}, number)
+
+	// The minute's pass finds it open.
+	open := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+		return *f.Hint, githost.RequestState{Status: githost.RequestOpen, Head: githubapptest.Head}, nil
+	}
+	require.NoError(w.t, w.svc.FollowPullRequests(ctx, open, true))
+
+	ended := w.wakes(chat.ID)
+	require.Len(w.t, ended, 1, "the Task's end")
+
+	return chat.ID, run.ID, task
+}
+
+// runTask adds nt to the Run and runs it on a node of its own until it succeeds, its worker reporting pull request
+// number. It returns the Task.
+func (w *mainWorld) runTask(run string, nt orchestration.NewTask, number int) string {
+	w.t.Helper()
+
+	ctx := w.t.Context()
 	pr := fmt.Sprintf("https://github.com/kl3inIT/hypomnema/pull/%d", number)
 
 	_, err := w.svc.Profiles().ApplyProvider(ctx, "",
@@ -127,29 +155,22 @@ func (w *mainWorld) succeededTask(number int) (string, string, string) {
 		"name: implementer\ndescription: d\nruntime: claude\nmodel: {provider: model-gateway}\n")
 	require.NoError(w.t, err)
 
-	node, _, err := w.svc.AddNode(ctx, fmt.Sprintf("node_%d", number), 4)
+	tasks, err := w.svc.CreateTasks(ctx, run, []orchestration.NewTask{nt})
+	require.NoError(w.t, err)
+
+	task := tasks[0]
+
+	node, _, err := w.svc.AddNode(ctx, "node_"+task.ID, 4)
 	require.NoError(w.t, err)
 	require.NoError(w.t, w.svc.NodeHello(ctx, node.ID, orchestration.Hello{
-		WorktreeRoot: "/srv/wt", Runtimes: []orchestration.RuntimeInfo{
+		TaskBranches: true, WorktreeRoot: "/srv/wt", Runtimes: []orchestration.RuntimeInfo{
 			{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "1.0.0"},
 		},
 	}))
 	require.NoError(w.t, w.svc.NodeHeartbeat(ctx, node.ID))
 
-	chat, err := w.svc.CreateChat(ctx, "", "Ship it")
-	require.NoError(w.t, err)
-	run, err := w.svc.CreateRun(ctx, orchestration.NewRun{
-		Objective: "Ship it", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
-	})
-	require.NoError(w.t, err)
-	tasks, err := w.svc.CreateTasks(ctx, run.ID, []orchestration.NewTask{
-		{Ref: "fix", Profile: "implementer", Spec: "fix the bug"},
-	})
-	require.NoError(w.t, err)
-
-	task := tasks[0]
 	d, err := w.svc.CreateDispatch(ctx, task.ID, orchestration.DispatchSpec{
-		NodeID: node.ID, Worktree: "/srv/wt/a", Runtime: "claude", AccountRef: profilestore.GatewayAccountRef,
+		NodeID: node.ID, Worktree: "/srv/wt/" + task.ID, Runtime: "claude", AccountRef: profilestore.GatewayAccountRef,
 	})
 	require.NoError(w.t, err)
 
@@ -167,16 +188,7 @@ func (w *mainWorld) succeededTask(number int) (string, string, string) {
 		Evidence: []orchestration.Evidence{{Kind: "pull_request", Ref: pr}},
 	}}))
 
-	// The minute's pass finds it open, then the App hears it merged.
-	open := func(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
-		return *f.Hint, githost.RequestState{Status: githost.RequestOpen, Head: githubapptest.Head}, nil
-	}
-	require.NoError(w.t, w.svc.FollowPullRequests(ctx, open, true))
-
-	ended := w.wakes(chat.ID)
-	require.Len(w.t, ended, 1, "the Task's end")
-
-	return chat.ID, run.ID, task.ID
+	return task.ID
 }
 
 // deliver sends a delivery as GitHub does, signed with the App's secret, and returns the status answered.
@@ -455,4 +467,83 @@ func TestTheMinutesReadOfAMergeWhoseCIRunsLeavesItToTheCompletion(t *testing.T) 
 	got := w.wakes(w.chat)
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], "CI on main failed at "+mergeSHA[:12])
+}
+
+// mergedRead is the minute's read of a followed pull request that finds it merged into main at mergeSHA.
+func mergedRead(_ context.Context, f orchestration.FollowedRequest) (githost.Request, githost.RequestState, error) {
+	return *f.Hint, githost.RequestState{
+		Status: githost.RequestMerged, Head: githubapptest.Head, Base: "main", MergeCommit: mergeSHA,
+	}, nil
+}
+
+// Scenario (review round 2 of PR #1783): a Task's pull request merged while main's CI on the merge commit ran, and
+// its completion woke that Task's Run. A Task that continues it, on the same branch and pull request (issue #690),
+// then succeeds; the minute's pass records its merge before any pass ran after that wake-up. The continuing Task waits
+// on its own, and its read of that green CI wakes it once.
+func TestReviewContinuedTaskMissesCompletedCI(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	w := newMainApp(t)
+	w.chat, w.run, w.task = w.succeededTask(1777)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 47048733681})
+	require.NoError(t, w.svc.FollowPullRequests(ctx, mergedRead, true))
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	require.Len(t, w.wakes(w.chat), 1, "the merge")
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 47048733681, Conclusion: "SUCCESS"})
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-ci",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 47048733681, "success")))
+
+	first := w.wakes(w.chat)
+	require.Len(t, first, 1)
+	assert.Contains(t, first[0], "CI on main passed at "+mergeSHA[:12]+", the merge of pull request "+
+		"https://github.com/kl3inIT/hypomnema/pull/1777 of task "+w.task)
+
+	next := w.runTask(w.run, orchestration.NewTask{
+		Ref: "more", Profile: "implementer", Spec: "address the review", Continues: w.task,
+	}, 1777)
+	require.NoError(t, w.svc.FollowPullRequests(ctx, mergedRead, true))
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+	require.NoError(t, w.app.ReadMergedCI(ctx))
+
+	waits, err := w.svc.OpenMergedCIWaits(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, waits, "the continuing Task was told")
+
+	got := strings.Join(w.wakes(w.chat), "\n")
+	assert.Contains(t, got, "CI on main passed at "+mergeSHA[:12]+", the merge of pull request "+
+		"https://github.com/kl3inIT/hypomnema/pull/1777 of task "+next)
+}
+
+// Scenario (review round 2 of PR #1783): a concurrency group canceled main's run on the merge commit, and the next
+// commit of main, which contains it, went green; both of its completions came before the delivery that says the pull
+// request merged. Recording the merge reads the merge commit's CI, finds it only canceled, and then main's head, which
+// contains the merge: the Run is woken exactly once, with that commit's CI.
+func TestReviewDescendantCompletionBeforeMergeDelivery(t *testing.T) {
+	t.Parallel()
+
+	w := newMainApp(t)
+	w.chat, w.run, w.task = w.succeededTask(1777)
+
+	w.gh.MainCI(mergeSHA, githubapptest.Run{Name: "CI", ID: 30, Conclusion: "CANCELLED"}) //nolint:misspell // GitHub's
+	w.gh.MainCI(laterSHA, githubapptest.Run{Name: "CI", ID: 31, Conclusion: "SUCCESS"})
+	w.gh.MainHead(laterSHA)
+
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-canceled",
+		githubapptest.PushWorkflowRunCompleted(mergeSHA, 30, "cancelled"))) //nolint:misspell // GitHub's value
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-later",
+		githubapptest.PushWorkflowRunCompleted(laterSHA, 31, "success")))
+	require.Equal(t, http.StatusAccepted, w.deliver("check_suite", "push-later-suite",
+		githubapptest.PushCheckSuiteCompleted(laterSHA, mergeSHA, "success")))
+	assert.Empty(t, w.wakes(w.chat), "nothing merged yet")
+
+	w.merge(1777)
+	require.Len(t, w.merged, 1, "exactly one wake-up, with the merge's")
+	assert.Contains(t, w.merged[0], "CI on main passed at "+laterSHA[:12]+", which contains "+mergeSHA[:12])
+
+	require.Equal(t, http.StatusAccepted, w.deliver("workflow_run", "push-later-again",
+		githubapptest.PushWorkflowRunCompleted(laterSHA, 31, "success")))
+	assert.Empty(t, w.wakes(w.chat), "never two")
 }

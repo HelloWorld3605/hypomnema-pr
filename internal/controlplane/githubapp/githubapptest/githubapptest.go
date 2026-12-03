@@ -79,6 +79,16 @@ type GitHub struct {
 	commitCI    map[string][]Run
 	commitReads int
 	compares    int
+	// mainHead is where main is (MainHead); "" answers that main is not found.
+	mainHead string
+}
+
+// MainHead moves main to sha, as GET /repos/{owner}/{repo}/branches/main answers it.
+func (g *GitHub) MainHead(sha string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	g.mainHead = sha
 }
 
 // Run is a workflow's run on a commit: its workflow's name, GitHub's id of it, and its conclusion in GitHub's words,
@@ -490,6 +500,12 @@ func (g *GitHub) RoundTrip(r *http.Request) (*http.Response, error) {
 		default:
 			return answer(http.StatusOK, map[string]any{"status": "diverged"})
 		}
+	case r.Method == http.MethodGet && strings.EqualFold(path, "/repos/kl3inIT/hypomnema/branches/main"):
+		if g.mainHead == "" {
+			return answer(http.StatusNotFound, map[string]any{"message": "Branch not found"})
+		}
+
+		return answer(http.StatusOK, map[string]any{"name": "main", "commit": map[string]any{"sha": g.mainHead}})
 	case r.Method == http.MethodPost && path == "/graphql" && strings.Contains(string(sent), "object(oid:"):
 		var asked struct {
 			Variables struct {
