@@ -15,6 +15,20 @@ WHERE NOT EXISTS (
            OR abs(previous.resets_at - sqlc.narg(resets_at)) <= CAST(sqlc.arg(reset_tolerance_ms) AS INTEGER))
 );
 
+-- name: UpdateSubscriptionLimitChange :execrows
+UPDATE subscription_limit_readings
+SET resets_at = sqlc.narg(resets_at)
+WHERE rowid IN (
+    SELECT latest.rowid
+    FROM subscription_limit_readings AS latest
+    WHERE latest.account_id = sqlc.arg(account_id) AND latest.window_name = sqlc.arg(window_name)
+      AND latest.used_percent = sqlc.arg(used_percent)
+      AND latest.resets_at < sqlc.narg(resets_at)
+      AND abs(latest.resets_at - sqlc.narg(resets_at)) <= CAST(sqlc.arg(reset_tolerance_ms) AS INTEGER)
+    ORDER BY latest.read_at DESC, latest.rowid DESC
+    LIMIT 1
+);
+
 -- name: LatestSubscriptionLimitReadings :many
 SELECT account_id, window_name, used_percent, resets_at, read_at
 FROM subscription_limit_readings AS r

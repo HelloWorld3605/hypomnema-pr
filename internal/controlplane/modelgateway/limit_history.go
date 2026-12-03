@@ -11,7 +11,8 @@ import (
 )
 
 // The same reset can arrive as a whole Unix second in an answer header or
-// with finer precision from the limits endpoint. Allow two seconds of drift.
+// with finer precision from the limits endpoint. Allow two seconds of drift;
+// the later reset of the two is the one kept, so a restart rests until it.
 const limitResetTolerance = 2 * time.Second
 
 // StoredLimitReading is one window of an account as the history last stored it.
@@ -47,7 +48,10 @@ func (s *Service) StoredLimitReadings(ctx context.Context) ([]StoredLimitReading
 	return out, nil
 }
 
-// RecordLimitReading appends a window only when it differs from its last stored reading.
+// RecordLimitReading appends a window only when it differs from its last stored reading. A later reset the same
+// window is given within the tolerance replaces that reading's reset instead, so a whole-second header reset does
+// not hide the finer reset the limits endpoint gives 750 ms later: account selection after a restart rests until
+// the finest reset stored (issue #1826).
 func (s *Service) RecordLimitReading(
 	ctx context.Context, accountID, windowName string, usedPercent float64, resetsAt, readAt time.Time,
 ) error {
@@ -56,7 +60,17 @@ func (s *Service) RecordLimitReading(
 	}
 
 	reset := sql.NullInt64{Int64: resetsAt.UnixMilli(), Valid: !resetsAt.IsZero()}
-	if err := store.New(s.db).InsertSubscriptionLimitChange(ctx, store.InsertSubscriptionLimitChangeParams{
+	queries := store.New(s.db)
+
+	_, err := queries.UpdateSubscriptionLimitChange(ctx, store.UpdateSubscriptionLimitChangeParams{
+		AccountID: accountID, WindowName: windowName, UsedPercent: usedPercent,
+		ResetsAt: reset, ResetToleranceMs: limitResetTolerance.Milliseconds(),
+	})
+	if err != nil {
+		return fmt.Errorf("updating a subscription limit reading: %w", err)
+	}
+
+	if err := queries.InsertSubscriptionLimitChange(ctx, store.InsertSubscriptionLimitChangeParams{
 		AccountID: accountID, WindowName: windowName, UsedPercent: usedPercent,
 		ResetsAt: reset, ReadAt: readAt.UnixMilli(), ResetToleranceMs: limitResetTolerance.Milliseconds(),
 	}); err != nil {

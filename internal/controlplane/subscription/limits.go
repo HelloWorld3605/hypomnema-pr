@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -814,11 +815,14 @@ func resetTime(raw json.RawMessage) time.Time {
 			return time.Time{}
 		}
 
+		// A reset given to the millisecond keeps it: the same window can be named as a whole Unix second in an
+		// answer's header and finer by the limits endpoint, and account selection rests until the finer one
+		// (issue #1826).
 		if n > 1e10 {
-			return time.UnixMilli(int64(n)).UTC()
+			return time.UnixMilli(int64(math.Round(n))).UTC()
 		}
 
-		return time.Unix(int64(n), 0).UTC()
+		return time.UnixMilli(int64(math.Round(n * 1000))).UTC()
 	}
 
 	at, err := time.Parse(time.RFC3339, text)

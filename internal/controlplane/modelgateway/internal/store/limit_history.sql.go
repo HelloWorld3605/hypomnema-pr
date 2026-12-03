@@ -102,3 +102,40 @@ func (q *Queries) LatestSubscriptionLimitReadings(ctx context.Context) ([]Subscr
 	}
 	return items, nil
 }
+
+const updateSubscriptionLimitChange = `-- name: UpdateSubscriptionLimitChange :execrows
+UPDATE subscription_limit_readings
+SET resets_at = ?1
+WHERE rowid IN (
+    SELECT latest.rowid
+    FROM subscription_limit_readings AS latest
+    WHERE latest.account_id = ?2 AND latest.window_name = ?3
+      AND latest.used_percent = ?4
+      AND latest.resets_at < ?1
+      AND abs(latest.resets_at - ?1) <= CAST(?5 AS INTEGER)
+    ORDER BY latest.read_at DESC, latest.rowid DESC
+    LIMIT 1
+)
+`
+
+type UpdateSubscriptionLimitChangeParams struct {
+	ResetsAt         sql.NullInt64
+	AccountID        string
+	WindowName       string
+	UsedPercent      float64
+	ResetToleranceMs int64
+}
+
+func (q *Queries) UpdateSubscriptionLimitChange(ctx context.Context, arg UpdateSubscriptionLimitChangeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateSubscriptionLimitChange,
+		arg.ResetsAt,
+		arg.AccountID,
+		arg.WindowName,
+		arg.UsedPercent,
+		arg.ResetToleranceMs,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
