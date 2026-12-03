@@ -1,0 +1,260 @@
+package integration_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/safedial"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
+	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+)
+
+// mcpServer is a remote MCP server of the SDK's over HTTPS, which refuses a request without the key it wants when
+// it wants one.
+type mcpServer struct {
+	*httptest.Server
+
+	mu   sync.Mutex
+	want string // the Authorization a request must carry; empty takes any
+	auth []string
+}
+
+func newMCPServer(t *testing.T) *mcpServer {
+	t.Helper()
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, nil)
+	for _, name := range []string{"resolve-library-id", "query-docs"} {
+		server.AddTool(&mcp.Tool{Name: name, InputSchema: map[string]any{"type": "object"}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true})
+
+	m := &mcpServer{}
+	m.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		want := m.want
+		m.auth = append(m.auth, r.Header.Get("Authorization"))
+		m.mu.Unlock()
+
+		if want != "" && r.Header.Get("Authorization") != want {
+			w.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(m.Close)
+
+	return m
+}
+
+func (m *mcpServer) wants(auth string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.want = auth
+}
+
+func (m *mcpServer) sent() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return append([]string(nil), m.auth...)
+}
+
+// client trusts the server's certificate and may reach its loopback address, which a real one may not.
+func (m *mcpServer) client(t *testing.T) *mcpclient.Client {
+	t.Helper()
+
+	base, ok := m.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	return mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32")))
+}
+
+func mcpWorld(t *testing.T) (*world, *mcpServer) {
+	t.Helper()
+
+	w := newWorld(t)
+	m := newMCPServer(t)
+	w.svc = integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(m.client(t))
+
+	return w, m
+}
+
+// Scenario (#1772, decisions 1, 6, 8, 11): the owner adds Context7 as mcp:context7 with its key in a header. The
+// server is spoken to at once: connected in 2026-07-28, with its two tools. The key is sealed in the vault and is
+// in no answer and nowhere in the database file; the answer names the header only, with the default timeouts. The
+// server is changed with timeouts of its own and no headers given, which keeps the key, and forgetting it removes
+// the key from the vault.
+func TestTheOwnerAddsAnMCPServerWhoseHeadersStayInTheVault(t *testing.T) {
+	t.Parallel()
+
+	w, m := mcpWorld(t)
+	ctx := t.Context()
+
+	const key = "Bearer ctx7sk-0123456789" //nolint:gosec // A made-up key of a test.
+
+	m.wants(key)
+
+	added, err := w.svc.ConnectMCP(ctx, integration.MCPID, "context7", integration.MCPServer{
+		URL: m.URL + "/mcp", Headers: map[string]string{"authorization": key},
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, m.URL+"/mcp", added.Address)
+	assert.False(t, added.SignInRequired)
+	assert.False(t, added.Chats, "a server starts off for chats, as every Connection not the owner's own")
+	require.NotNil(t, added.MCP)
+	assert.Equal(t, mcpclient.StateConnected, added.MCP.State)
+	assert.Equal(t, "2026-07-28", added.MCP.Protocol)
+	assert.Equal(t, []string{"query-docs", "resolve-library-id"}, added.MCP.Tools, "as the server lists them")
+	assert.Equal(t, []string{"Authorization"}, added.MCP.Headers)
+	assert.Equal(t, 10*time.Second, added.MCP.ConnectTimeout)
+	assert.Equal(t, time.Minute, added.MCP.CallTimeout)
+	assert.Equal(t, w.clock.Now(), added.MCP.CheckedAt)
+	assert.NotContains(t, m.sent(), "", "every request carried the key")
+
+	secrets, err := w.vault.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, secrets, 1)
+	assert.Equal(t, "conn-mcp-context7", secrets[0].Name)
+
+	for _, file := range []string{w.path, w.path + "-wal"} {
+		raw, err := os.ReadFile(file) //nolint:gosec // the test's own database
+		if err == nil {
+			assert.NotContains(t, string(raw), "ctx7sk-0123456789", "sealed in %s", file)
+		}
+	}
+
+	changed, err := w.svc.ConnectMCP(ctx, integration.MCPID, "context7", integration.MCPServer{
+		URL: m.URL + "/mcp", ConnectTimeout: 5 * time.Second, CallTimeout: 2 * time.Minute,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, mcpclient.StateConnected, changed.MCP.State, "no headers given keeps the key")
+	assert.Equal(t, 5*time.Second, changed.MCP.ConnectTimeout)
+	assert.Equal(t, 2*time.Minute, changed.MCP.CallTimeout)
+
+	all, err := w.svc.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	assert.Equal(t, integration.KindMCP, all[0].CredentialKind())
+	require.Len(t, all[0].Connections, 1)
+	assert.Equal(t, "context7", all[0].Connections[0].Label)
+
+	revoked, err := w.svc.Disconnect(ctx, integration.MCPID, "context7")
+	require.NoError(t, err)
+	assert.True(t, revoked)
+
+	secrets, err = w.vault.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, secrets, "the key goes with the server")
+}
+
+// Scenario (#1772, decision 11): a server that refuses its key needs a sign-in, and the Connection says so; one
+// that cannot be reached is an error with its reason. Given the right key, it is connected again. Checked again,
+// a server that went away says so.
+func TestAnMCPServersStatusSaysWhatItNeeds(t *testing.T) {
+	t.Parallel()
+
+	w, m := mcpWorld(t)
+	ctx := t.Context()
+
+	m.wants("Bearer right")
+
+	refused, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: m.URL, Headers: map[string]string{"Authorization": "Bearer wrong"},
+	})
+	require.NoError(t, err, "a server that refuses is kept, with its status")
+	assert.Equal(t, mcpclient.StateNeedsSignIn, refused.MCP.State)
+	assert.True(t, refused.SignInRequired)
+	assert.NotContains(t, refused.MCP.Reason, "wrong")
+
+	fixed, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{
+		URL: m.URL, Headers: map[string]string{"Authorization": "Bearer right"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, mcpclient.StateConnected, fixed.MCP.State)
+	assert.False(t, fixed.SignInRequired)
+
+	m.Close()
+
+	gone, err := w.svc.Check(ctx, integration.MCPID, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, mcpclient.StateError, gone.MCP.State)
+	assert.NotEmpty(t, gone.MCP.Reason)
+	assert.Empty(t, gone.MCP.Tools)
+}
+
+// Scenario (#1772, decision 11): after a restart nothing is known of a server: the list says it is fetching its
+// tools and reads it in the background, without holding the list up, and says connected once it is read.
+func TestAnMCPServerIsFetchingToolsUntilItWasReadAfterARestart(t *testing.T) {
+	t.Parallel()
+
+	w, m := mcpWorld(t)
+	ctx := t.Context()
+
+	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", integration.MCPServer{URL: m.URL})
+	require.NoError(t, err)
+
+	restarted := integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.MCP()).WithMCP(m.client(t))
+
+	state := func() string {
+		all, err := restarted.List(ctx)
+		require.NoError(t, err)
+		require.Len(t, all[0].Connections, 1)
+
+		return all[0].Connections[0].MCP.State
+	}
+
+	assert.Equal(t, mcpclient.StateFetchingTools, state())
+	assert.Eventually(t, func() bool { return state() == mcpclient.StateConnected }, 10*time.Second,
+		10*time.Millisecond)
+}
+
+// Scenario (#1772, decisions 7 and 12): what is refused before anything is kept: an address that is not https, a
+// header that is not one, a value on two lines (the error does not repeat it), a header the client sets itself, and
+// a timeout out of range. Nothing reaches the vault.
+func TestAnMCPServerThatCannotBeSpokenToIsRefused(t *testing.T) {
+	t.Parallel()
+
+	w, m := mcpWorld(t)
+	ctx := t.Context()
+
+	for name, server := range map[string]integration.MCPServer{
+		"http":             {URL: "http://mcp.example.com/mcp"},
+		"no host":          {URL: "https:///mcp"},
+		"header name":      {URL: m.URL, Headers: map[string]string{"X Key": "v"}},
+		"header value":     {URL: m.URL, Headers: map[string]string{"X-Key": "line\r\nInjected: secret-value"}},
+		"client's header":  {URL: m.URL, Headers: map[string]string{"mcp-session-id": "s"}},
+		"connect too long": {URL: m.URL, ConnectTimeout: 6 * time.Minute},
+		"call too short":   {URL: m.URL, CallTimeout: time.Millisecond},
+	} {
+		_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "docs", server)
+		require.ErrorIs(t, err, integration.ErrInvalid, name)
+		assert.NotContains(t, err.Error(), "secret-value", name)
+	}
+
+	_, err := w.svc.ConnectMCP(ctx, integration.MCPID, "Docs!", integration.MCPServer{URL: m.URL})
+	require.ErrorIs(t, err, integration.ErrInvalid, "a label")
+
+	secrets, err := w.vault.List(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, secrets)
+}

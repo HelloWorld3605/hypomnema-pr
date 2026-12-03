@@ -408,6 +408,8 @@ type Connection struct {
 	GitName            sql.NullString
 	GitEmail           sql.NullString
 	GitSecretVersionID sql.NullString
+	ConnectTimeoutMs   sql.NullInt64
+	CallTimeoutMs      sql.NullInt64
 }
 
 type ConnectionRequest struct {

@@ -19,7 +19,10 @@ func TestOwnerMCPListsToolsWithTheSavedLogin(t *testing.T) {
 	t.Parallel()
 
 	w := ownerToolsWorld(t)
-	out, err := w.cmdIn(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n", "mcp")
+	// The SDK answers nothing but initialize and ping before initialize (issue #1772).
+	out, err := w.cmdIn(t, `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`+
+		"\n"+`{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"+
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n", "mcp")
 	require.NoError(t, err)
 	assert.Contains(t, out, `"name":"memory"`)
 }

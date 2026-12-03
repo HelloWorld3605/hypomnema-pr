@@ -1,0 +1,196 @@
+package clientcli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/clientapi/openapi"
+)
+
+// mcpServers is the id of the Integration of remote MCP servers (mcpServers).
+const mcpServers = "mcp"
+
+// Remote MCP servers, an Integration of kind mcp (issue #1772): each is a Connection mcp:<name>, added with its
+// address, the headers it is sent with and its timeouts. The headers are read from a file or standard input, one
+// "Name: value" a line, as curl's -H @file and `claude mcp add --header` take them: an argument would show the key
+// in the shell's history and the process list. No value of a header is ever printed: the answer names them only.
+
+// integrationsMCPAdd adds a server, or changes the one under the name. Without --headers-file a name that exists
+// keeps its headers.
+func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	name, address := fs.Arg(0), str(fs, "url")
+	if address == "" {
+		return errors.New("pass --url with the server's https address, such as https://mcp.context7.com/mcp")
+	}
+
+	chats, err := chatsChoice(fs)
+	if err != nil {
+		return err
+	}
+
+	body := openapi.NewAccountConnection{Address: &address, Chats: chats}
+
+	for flagName, to := range map[string]**int{
+		"connect-timeout": &body.ConnectTimeoutSeconds, "call-timeout": &body.CallTimeoutSeconds,
+	} {
+		seconds, err := timeoutSeconds(fs, flagName)
+		if err != nil {
+			return err
+		}
+
+		*to = seconds
+	}
+
+	if file := str(fs, "headers-file"); file != "" {
+		raw, err := e.read(file)
+		if err != nil {
+			return err
+		}
+
+		headers, err := parseHeaders(raw)
+		if err != nil {
+			return err
+		}
+
+		body.Headers = &headers
+	}
+
+	resp, err := e.api.PutIntegrationConnectionWithResponse(ctx, mcpServers, name, body)
+	if err != nil {
+		return fmt.Errorf("adding mcp:%s: %w", name, err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("adding mcp:"+name, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	c := resp.JSON200
+
+	return e.print(fs, c, func() {
+		e.printf("mcp:%s at %s %s\n", c.Label, val(c.Address), mcpState(c.Mcp))
+		printChats(ctx, e, mcpServers, c.Label, c.Chats)
+	})
+}
+
+// timeoutSeconds reads a timeout flag in whole seconds; nil when it was not given.
+func timeoutSeconds(fs *flag.FlagSet, name string) (*int, error) {
+	given := str(fs, name)
+	if given == "" {
+		return nil, nil //nolint:nilnil // No timeout given is an answer: the server's own, or the default.
+	}
+
+	d, err := time.ParseDuration(given)
+	if err != nil || d < 0 || d%time.Second != 0 {
+		return nil, fmt.Errorf("--%s is whole seconds, such as 30s or 2m", name)
+	}
+
+	seconds := int(d / time.Second)
+
+	return &seconds, nil
+}
+
+// parseHeaders reads headers as HTTP writes them, one "Name: value" a line. Blank lines and lines starting with #
+// are skipped. An error never repeats a value.
+func parseHeaders(raw string) (map[string]string, error) {
+	headers := map[string]string{}
+
+	for n, line := range strings.Split(strings.TrimPrefix(raw, string(rune(0xFEFF))), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		name, value, ok := strings.Cut(line, ":")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+
+		if !ok || name == "" || value == "" {
+			return nil, fmt.Errorf("line %d of the headers file is not \"Name: value\"", n+1)
+		}
+
+		headers[name] = value
+	}
+
+	return headers, nil
+}
+
+// integrationsMCPList lists the servers with their status.
+func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	all, err := signInIntegrations(ctx, e)
+	if err != nil {
+		return err
+	}
+
+	servers := []openapi.IntegrationConnection{}
+
+	for _, i := range all {
+		if i.Kind == openapi.IntegrationKindMcp {
+			servers = append(servers, i.Connections...)
+		}
+	}
+
+	return e.print(fs, struct {
+		Data []openapi.IntegrationConnection `json:"data"`
+	}{servers}, func() {
+		if len(servers) == 0 {
+			e.printf("no MCP server; add one with `hypomnema integrations mcp add NAME --url URL`\n")
+
+			return
+		}
+
+		for _, c := range servers {
+			line := fmt.Sprintf("%s\t%s\t%s", c.Label, val(c.Address), mcpState(c.Mcp))
+
+			if m := c.Mcp; m != nil {
+				line += fmt.Sprintf("\tconnect %ds, call %ds", m.ConnectTimeoutSeconds, m.CallTimeoutSeconds)
+
+				if len(m.Headers) > 0 {
+					line += "\theaders " + strings.Join(m.Headers, ",")
+				}
+			}
+
+			if c.Chats {
+				line += "\tchats"
+			}
+
+			e.printf("%s\n", line)
+		}
+	})
+}
+
+// mcpState says a server's status in words.
+func mcpState(m *openapi.McpServerStatus) string {
+	if m == nil {
+		return "has no status"
+	}
+
+	switch m.State {
+	case openapi.McpServerStatusStateConnected:
+		return fmt.Sprintf("is connected (%s), %d tools: %s", val(m.Protocol), len(m.Tools), strings.Join(m.Tools, ", "))
+	case openapi.McpServerStatusStateNeedsSignIn:
+		return "needs a sign-in: " + val(m.Reason)
+	case openapi.McpServerStatusStateFetchingTools:
+		return "is fetching its tools"
+	default:
+		return "could not be spoken to: " + val(m.Reason)
+	}
+}
+
+// integrationsMCPRemove forgets a server and its headers.
+func integrationsMCPRemove(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	name := fs.Arg(0)
+
+	resp, err := e.api.DeleteIntegrationConnectionWithResponse(ctx, mcpServers, name)
+	if err != nil {
+		return fmt.Errorf("removing mcp:%s: %w", name, err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("removing mcp:"+name, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return e.print(fs, resp.JSON200, func() { e.printf("mcp:%s and its headers are forgotten\n", name) })
+}

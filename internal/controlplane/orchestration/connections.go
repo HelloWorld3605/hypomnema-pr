@@ -73,8 +73,12 @@ type Connection struct {
 	GitName            string
 	GitEmail           string
 	GitSecretVersionID string
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	// ConnectTimeout and CallTimeout bound a connect and a tool call of a remote MCP server (issue #1772, decision
+	// 8); zero is the client's default. Zero for every other Connection.
+	ConnectTimeout time.Duration
+	CallTimeout    time.Duration
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // The access of an action (issue #567): what the account can do at the service, beside the owner's answer for it.
@@ -192,6 +196,7 @@ func (s *Service) SaveServiceConnection(ctx context.Context, c Connection, chats
 			Integration: c.Integration, Label: c.Label, Account: nullString(c.Account), Secret: c.Secret,
 			Services: nullString(strings.Join(c.Services, ",")), Address: nullString(c.Address),
 			Version: nullString(c.Version), AppID: nullString(c.AppID), AppLabel: nullString(c.AppLabel),
+			ConnectTimeoutMs: nullDuration(c.ConnectTimeout), CallTimeoutMs: nullDuration(c.CallTimeout),
 			Chats: boolInt(chatsAtStart(c, chats)), Now: now,
 		})
 		if err != nil {
@@ -578,6 +583,13 @@ func connectionFromRow(r store.Connection) Connection {
 		GitName:            r.GitName.String,
 		GitEmail:           r.GitEmail.String,
 		GitSecretVersionID: r.GitSecretVersionID.String,
+		ConnectTimeout:     time.Duration(r.ConnectTimeoutMs.Int64) * time.Millisecond,
+		CallTimeout:        time.Duration(r.CallTimeoutMs.Int64) * time.Millisecond,
 		CreatedAt:          millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
+}
+
+// nullDuration is a duration as a column of milliseconds: NULL when it is zero, the default.
+func nullDuration(d time.Duration) sql.NullInt64 {
+	return sql.NullInt64{Int64: d.Milliseconds(), Valid: d > 0}
 }

@@ -37,12 +37,13 @@ DELETE FROM repos WHERE name = @name;
 -- @chats is a new Connection's "Use in chats" (issue #1412). A label connected again keeps its own: the owner's
 -- choice while connecting again is set beside, with SetConnectionChats.
 INSERT INTO connections (integration, label, account, secret, services, address, version, app_id, app_label,
-    chats, created_at, updated_at)
-VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @chats, @now,
-    @now)
+    chats, connect_timeout_ms, call_timeout_ms, created_at, updated_at)
+VALUES (@integration, @label, @account, @secret, @services, @address, @version, @app_id, @app_label, @chats,
+    @connect_timeout_ms, @call_timeout_ms, @now, @now)
 ON CONFLICT (integration, label) DO UPDATE
 SET account = excluded.account, secret = excluded.secret, services = excluded.services,
     address = excluded.address, version = excluded.version, app_id = excluded.app_id, app_label = excluded.app_label,
+    connect_timeout_ms = excluded.connect_timeout_ms, call_timeout_ms = excluded.call_timeout_ms,
     sign_in_failed = 0, git_name = NULL, git_email = NULL, git_secret_version_id = NULL,
     updated_at = excluded.updated_at;
 

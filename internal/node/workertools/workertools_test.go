@@ -31,8 +31,23 @@ func newClient(t *testing.T) *client {
 }
 
 // newClientIn is a client of the server over the bridge directory dir, with
-// what its runner recorded there.
+// what its runner recorded there, that initialized as Claude Code does: the
+// server speaks MCP through the SDK, which answers nothing but initialize and
+// ping before it (issue #1772).
 func newClientIn(t *testing.T, dir string) *client {
+	t.Helper()
+
+	c := startClient(t, dir)
+	c.send(map[string]any{"jsonrpc": "2.0", "id": 0, "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2025-06-18"}})
+	require.Contains(t, c.read(), "result")
+	c.send(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+	return c
+}
+
+// startClient is a client of the server that has not initialized.
+func startClient(t *testing.T, dir string) *client {
 	t.Helper()
 
 	inR, inW := io.Pipe()
@@ -106,7 +121,7 @@ func text(t *testing.T, msg map[string]any) string {
 func TestFinishIsRecordedInTheBridge(t *testing.T) {
 	t.Parallel()
 
-	c := newClient(t)
+	c := startClient(t, t.TempDir())
 
 	c.send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
 		"params": map[string]any{"protocolVersion": "2025-06-18"}})
