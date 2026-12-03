@@ -15,5 +15,17 @@ WHERE NOT EXISTS (
            OR abs(previous.resets_at - sqlc.narg(resets_at)) <= CAST(sqlc.arg(reset_tolerance_ms) AS INTEGER))
 );
 
+-- name: LatestSubscriptionLimitReadings :many
+SELECT account_id, window_name, used_percent, resets_at, read_at
+FROM subscription_limit_readings AS r
+WHERE rowid = (
+    SELECT rowid
+    FROM subscription_limit_readings
+    WHERE account_id = r.account_id AND window_name = r.window_name
+    ORDER BY read_at DESC, rowid DESC
+    LIMIT 1
+)
+ORDER BY account_id, window_name;
+
 -- name: DeleteSubscriptionLimitReadingsBefore :execrows
 DELETE FROM subscription_limit_readings WHERE read_at < ?;

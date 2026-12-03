@@ -699,6 +699,42 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario (review of PR #1829): a subscription's week is used up and its reset is four days out. The server
+// names the reset through the account's ordinary cooling, whose reason says the week; the Models page shows the
+// weekly reset and its day, with the week kept as the badge's title.
+test("an account waiting for its weekly reset says so", async ({ page }) => {
+  const resets = new Date(now + 4 * 86_400_000)
+  resets.setSeconds(0, 0)
+  const when = `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(resets)}, ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(resets)}`
+
+  await fakeServer(page, [
+    {
+      id: "acc_week",
+      runtime: "claude",
+      label: "work",
+      status: "active",
+      position: 1,
+      created_at: added,
+      email: "owner@example.com",
+      plan: "max",
+      sign_in: "active",
+      cooling_until: resets.toISOString(),
+      cooling_code: "usage_limit",
+      cooling_reason: "The weekly usage window is used up.",
+    },
+  ])
+  await page.goto("/settings/models")
+
+  const claude = await card(page, "Claude")
+  await expect(
+    claude.getByLabel("Claude account work").getByTitle("The weekly usage window is used up."),
+  ).toHaveText(`Usage limit, resets ${when}`)
+
+  expect(await fits(page)).toBe(true)
+  await claude.scrollIntoViewIfNeeded()
+  await shot(page, "models-weekly-reset")
+})
+
 // Scenario: the gateway rests an account whose sign-in was refused, or whose credits are spent, for the usage wait
 // (issue #1335, row 4): nothing changes until the owner acts, so its row says what to do, "Sign in again" or "Add
 // credits", beside why it rests.

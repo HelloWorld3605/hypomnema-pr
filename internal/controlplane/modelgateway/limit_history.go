@@ -14,6 +14,39 @@ import (
 // with finer precision from the limits endpoint. Allow two seconds of drift.
 const limitResetTolerance = 2 * time.Second
 
+// StoredLimitReading is one window of an account as the history last stored it.
+type StoredLimitReading struct {
+	AccountID   string
+	WindowName  string
+	UsedPercent float64
+	ResetsAt    time.Time
+	ReadAt      time.Time
+}
+
+// StoredLimitReadings gives the last stored reading of each window of each account, so a restarted control plane
+// keeps what it knew of a used-up window (issue #1826).
+func (s *Service) StoredLimitReadings(ctx context.Context) ([]StoredLimitReading, error) {
+	rows, err := store.New(s.db).LatestSubscriptionLimitReadings(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading the subscription limit history: %w", err)
+	}
+
+	out := make([]StoredLimitReading, 0, len(rows))
+	for _, r := range rows {
+		var resetsAt time.Time
+		if r.ResetsAt.Valid {
+			resetsAt = time.UnixMilli(r.ResetsAt.Int64).UTC()
+		}
+
+		out = append(out, StoredLimitReading{
+			AccountID: r.AccountID, WindowName: r.WindowName, UsedPercent: r.UsedPercent,
+			ResetsAt: resetsAt, ReadAt: time.UnixMilli(r.ReadAt).UTC(),
+		})
+	}
+
+	return out, nil
+}
+
 // RecordLimitReading appends a window only when it differs from its last stored reading.
 func (s *Service) RecordLimitReading(
 	ctx context.Context, accountID, windowName string, usedPercent float64, resetsAt, readAt time.Time,

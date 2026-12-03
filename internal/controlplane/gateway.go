@@ -55,6 +55,31 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 	}
 }
 
+// restoreLimitHistory keeps what the gateway's history last stored of the accounts' windows, before the service
+// serves its first request: a restarted control plane then still keeps a used-up window's account out until its
+// reset, as the running one does (issue #1826).
+func restoreLimitHistory(
+	ctx context.Context, subs *subscription.Service, gateway *modelgateway.Service, logger *slog.Logger,
+) {
+	readings, err := gateway.StoredLimitReadings(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "the subscription limit history was not read back",
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	restored := make([]subscription.LimitReading, 0, len(readings))
+	for _, r := range readings {
+		restored = append(restored, subscription.LimitReading{
+			AccountID: r.AccountID, WindowName: r.WindowName, UsedPercent: r.UsedPercent,
+			ResetsAt: r.ResetsAt, ReadAt: r.ReadAt,
+		})
+	}
+
+	subs.RestoreLimitReadings(restored)
+}
+
 // gatewayAccounts gives the gateway's built-in providers the accounts logged
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }

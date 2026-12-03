@@ -4426,7 +4426,9 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
   two-second tolerance for reset times. It compares against committed rows, including after restart. The writer
   drops failed writes and readings it cannot queue, with rate-limited warnings. The gateway's daily purge keeps 31
-  days of history. Account and model selection do not read the table.
+  days of history. At startup the control plane reads the last stored reading of each window of each account and
+  keeps it as what it knew, before the first request, so a restart does not forget an exhausted window still ahead
+  of its reset (issue #1826); account and model selection do not read the table while serving.
 - A login makes an account, or gives new tokens to the account that already has the vendor's id (Codex: the
   ChatGPT account id, read with the email and the plan from the id token; Antigravity: Google's id of the user, with
   the tier as the plan and the project) and the same email, case aside. The email is asked too since issue #326:

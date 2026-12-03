@@ -60,3 +60,45 @@ func (q *Queries) InsertSubscriptionLimitChange(ctx context.Context, arg InsertS
 	)
 	return err
 }
+
+const latestSubscriptionLimitReadings = `-- name: LatestSubscriptionLimitReadings :many
+SELECT account_id, window_name, used_percent, resets_at, read_at
+FROM subscription_limit_readings AS r
+WHERE rowid = (
+    SELECT rowid
+    FROM subscription_limit_readings
+    WHERE account_id = r.account_id AND window_name = r.window_name
+    ORDER BY read_at DESC, rowid DESC
+    LIMIT 1
+)
+ORDER BY account_id, window_name
+`
+
+func (q *Queries) LatestSubscriptionLimitReadings(ctx context.Context) ([]SubscriptionLimitReading, error) {
+	rows, err := q.db.QueryContext(ctx, latestSubscriptionLimitReadings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SubscriptionLimitReading{}
+	for rows.Next() {
+		var i SubscriptionLimitReading
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.WindowName,
+			&i.UsedPercent,
+			&i.ResetsAt,
+			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
