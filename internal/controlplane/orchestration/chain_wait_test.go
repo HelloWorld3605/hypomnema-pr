@@ -58,3 +58,55 @@ func TestAReviewWaitingOnItsChainSaysTheAuthorsVendorWasSkipped(t *testing.T) {
 		"claude-subscription/claude-opus-5-5: skipped, the same vendor as the author (anthropic)",
 		w.task(review.ID).WaitingReason)
 }
+
+// Review of PR #1771: Codex meets its limit under way, with no wait stored for its model, and Claude rests. The Task
+// keeps its accounts_cooling line and says when Codex's limit resets, the time its last Dispatch was told, as well as
+// Claude's.
+func TestReview1771DefaultCodexStreamWaitShowsBothDeadlines(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	claude := t0.Add(2 * time.Hour)
+	w.gatewayCooling("/v1/messages", "claude-subscription/claude-opus-5-5", claude)
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	first := w.dispatchOf(created[0])
+	require.Equal(t, "codex-subscription/gpt-6.2-sol", first.Model)
+	codex := t0.Add(time.Minute)
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureRateLimited, ResetsAt: &codex}))
+
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created)
+	assert.Equal(t, "accounts_cooling\n"+
+		"codex-subscription/gpt-6.2-sol: its limit resets at "+codex.Format(time.RFC3339)+"\n"+
+		"claude-subscription/claude-opus-5-5: no account free until "+claude.Format(time.RFC3339),
+		w.task(task.ID).WaitingReason)
+}
+
+// Review of PR #1771: a Task held on Claude says that Codex, before it in its chain, rests; once the routing drops
+// Codex, the Task no longer names it.
+func TestReview1771ClearsReasonForRemovedEarlierEntry(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	codex := t0.Add(2 * time.Hour)
+	w.gatewayCooling("/v1/responses", "codex-subscription/gpt-6.2-sol", codex)
+	task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Spec: "work"})[0]
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	onClaude := w.dispatchOf(created[0])
+	require.Equal(t, "claude-subscription/claude-opus-5-5", onClaude.Model)
+	claude := t0.Add(30 * time.Minute)
+	require.NoError(t, w.finish(w.begin(onClaude.ID), Outcome{Class: FailureRateLimited, ResetsAt: &claude}))
+
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created)
+	reason := w.task(task.ID).WaitingReason
+	assert.Contains(t, reason, "codex-subscription/gpt-6.2-sol: no account free until "+codex.Format(time.RFC3339))
+
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+		"  narrow:\n    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n", "  narrow:\n", 1)))
+	w.alive(w.node)
+	require.Empty(t, w.schedule().Created)
+	first, _, _ := strings.Cut(reason, "\n")
+	assert.Equal(t, first, w.task(task.ID).WaitingReason)
+}
