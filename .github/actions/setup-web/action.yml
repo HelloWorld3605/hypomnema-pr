@@ -18,8 +18,10 @@ runs:
     # exits 0 for every command (run 47033199638, issue #1773), so the pnpm on
     # PATH is checked against web/package.json's packageManager before its store
     # path is trusted. An empty store path falls back to pnpm's documented
-    # default storeDir (https://pnpm.io/settings/store#storedir); the cache steps
-    # never get an empty path.
+    # default storeDir (https://pnpm.io/settings/store#storedir) with the store
+    # version pnpm 12 appends to it, "v11" (pnpm/crates/store-dir/src/store_dir.rs
+    # at v12.14.0, STORE_VERSION), so the fallback is the path `store path`
+    # prints and keeps the cache's key; the cache steps never get an empty path.
     - name: Resolve the pnpm cache inputs
       id: pnpm_store
       shell: bash
@@ -39,6 +41,7 @@ runs:
           else
             store=$HOME/.local/share/pnpm/store
           fi
+          store=$store/v11
           echo "::warning title=pnpm store path was empty::'pnpm store path' printed nothing; caching pnpm's default storeDir ${store} instead."
         fi
         echo "path=$store" >> "$GITHUB_OUTPUT"
