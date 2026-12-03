@@ -177,12 +177,12 @@ func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token Ac
 		return openAIError(http.StatusBadRequest, typeInvalidRequest, "invalid_request", err.Error(), 0), nil
 	}
 
-	resp, err := s.antigravityPost(ctx, token, built)
+	resp, err := s.antigravityPost(ctx, call.upstream.Provider, token, built)
 	// A token the backend refuses is refreshed once, and the request sent again.
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		resp, err = s.retryRefusedAccount(ctx, resp, &token, listedModel(model), true,
 			func(fresh AccountToken) (*http.Response, error) {
-				return s.antigravityPost(ctx, fresh, built)
+				return s.antigravityPost(ctx, call.upstream.Provider, fresh, built)
 			})
 	}
 
@@ -240,7 +240,7 @@ func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token Ac
 // antigravityPost sends a built request under an account, with the IDE's
 // user agent and no other Google header.
 func (s *Server) antigravityPost(
-	ctx context.Context, token AccountToken, built antigravity.Request,
+	ctx context.Context, provider string, token AccountToken, built antigravity.Request,
 ) (*http.Response, error) {
 	address := s.antigravityURL + "/" + cloudcode.APIVersion + ":streamGenerateContent?alt=sse"
 
@@ -258,7 +258,7 @@ func (s *Server) antigravityPost(
 		return nil, err
 	}
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := s.doAccount(ctx, provider, antigravityRuntime, token, s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Antigravity: %w", err)
 	}

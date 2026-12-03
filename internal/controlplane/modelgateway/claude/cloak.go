@@ -19,7 +19,7 @@ import (
 const (
 	// CLIVersion is the Claude Code version the gateway presents (9router-go's
 	// default; the backend may refuse one too old).
-	CLIVersion = "2.1.280"
+	CLIVersion = "2.1.321"
 	// toolSuffix is added to a client tool's name so the tool list reads as
 	// Claude Code's, whose tools end in it.
 	toolSuffix = "_ide"

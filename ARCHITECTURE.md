@@ -4509,6 +4509,25 @@ The model gateway (`internal/controlplane/modelgateway`, issue #20,
 OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
 Claude subscriptions, OpenCode Go, OpenCode Free and Qoder, searches the web and reads pages, makes images, and asks
 OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
+- Nodes are an egress pool for the gateway (issue #1825; from 9router-go's proxy pools, `internal/db/settings.go:112-124`,
+  `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
+  `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
+  on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
+  active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
+  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
+  pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
+  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
+  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
+  `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
+  rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node
+  parked in `gateway_egress_cooldowns` for that provider only after a free-tier refusal (OpenCode Free: up to 6 h,
+  from 9router-go's `openCodeProxyMaxCooldown`) or a transport failure (5 min); with every node excluded the request
+  goes direct, as 9router-go's `errNoUsablePool`. The Bun-only OpenCode Free relay reaches a node through a
+  loopback-only CONNECT proxy (`internal/controlplane/egress/proxy.go`) that names the node in its URL. Token
+  refreshes and post-login checks leave through the account's node too (subscription's `WithEgress`). The accounts
+  page shows each account's node and tests it through `POST /gateway/egress/accounts/{id}/test`, which returns the
+  address the provider would see; `hypomnema gateway egress` sets the switch, a node's place and an account's binding.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and

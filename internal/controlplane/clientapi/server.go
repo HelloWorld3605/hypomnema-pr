@@ -109,6 +109,8 @@ type Server struct {
 	imageSettings ImageSettings
 	// decisions is the Decisions page's (issue #1751); nil when the control plane wired none.
 	decisions Decisions
+	// gatewayEgress tests an account's egress node for the Models page (issue #1825); nil when not wired.
+	gatewayEgress GatewayEgress
 	// muse is the Muse pool (muse.go, issue #782); nil when the control plane has none.
 	muse Muse
 	// audio hears and makes speech, audioSettings is the Audio page (issue #694); nil when the control plane wired none.

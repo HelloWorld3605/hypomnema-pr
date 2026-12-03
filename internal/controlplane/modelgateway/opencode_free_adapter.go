@@ -75,37 +75,101 @@ func (openCodeFree) do(ctx context.Context, s *Server, call chatCall) (*http.Res
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.freeRelayURL+opencodefree.Path,
-		bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("building the request to provider %q: %w", call.upstream.Provider, err)
-	}
+	// Each attempt takes the next node (issue #1825): a free-tier refusal is one egress IP's, not the model's,
+	// so it parks that node for this provider and the same request retries the next one. Direct only when every
+	// node is excluded or cooling, as 9router-go's errNoUsablePool asks.
+	excluded := map[string]bool{}
 
-	req.Header = opencodefree.Header(opencodefree.Session(chatSession(call), now), request)
+	for range 64 {
+		node, err := s.nextFreeNode(ctx, call.upstream.Provider, excluded)
+		if err != nil {
+			return nil, err
+		}
 
-	resp, err := doChatHTTP(s.chatClient(true), req)
-	if err != nil {
-		return nil, fmt.Errorf("provider %q, through OpenCode Free's relay: %w", call.upstream.Provider, err)
-	}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.freeRelayURL+opencodefree.Path,
+			bytes.NewReader(body))
+		if err != nil {
+			return nil, fmt.Errorf("building the request to provider %q: %w", call.upstream.Provider, err)
+		}
 
-	if resp.StatusCode != http.StatusOK {
+		req.Header = opencodefree.Header(opencodefree.Session(chatSession(call), now), request)
+		if node != "" && s.egressRelayProxy != nil {
+			if proxy := s.egressRelayProxy(node); proxy != "" {
+				req.Header.Set("X-Opencode-Relay-Proxy", proxy)
+			}
+		}
+
+		resp, err := doChatHTTP(s.chatClient(true), req)
+		if err != nil {
+			if node != "" && ctx.Err() == nil {
+				// A node that fails at the transport layer is skipped for five minutes (9router-go
+				// deadProxyCooldown), for this provider only.
+				s.parkEgress(ctx, call.upstream.Provider, node, s.egressNow().Add(egressDeadCooldown),
+					CoolingUnknown, "egress transport failure")
+				excluded[node] = true
+
+				continue
+			}
+
+			return nil, fmt.Errorf("provider %q, through OpenCode Free's relay: %w", call.upstream.Provider, err)
+		}
+
+		if resp.StatusCode == http.StatusOK {
+			stream := opencodefree.NewStream(injected)
+
+			return s.translated(ctx, call, resp, translation{
+				event: stream.Event, finished: stream.Finished, failed: stream.Failed, completion: stream.Completion,
+				// No account or key rests here, so a client that left gets the same refusal (issue #1621).
+				refusal: func(bool) *http.Response {
+					message := stream.Failure()
+					if message == "" {
+						message = "OpenCode Free ended its answer early"
+					}
+
+					return openAIError(http.StatusBadGateway, typeServer, "upstream_truncated", message, 0)
+				},
+			})
+		}
+
+		refusal, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
+		_ = resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(refusal))
+
+		if freeTierRefusal(resp.StatusCode, refusal) && node != "" {
+			s.parkEgress(ctx, call.upstream.Provider, node, s.freeTierParkUntil(resp.Header, refusal, now),
+				classifyFailure(resp.StatusCode, providerCodes(refusal), string(refusal)), "free-tier refusal")
+			excluded[node] = true
+
+			continue
+		}
+
 		return s.openCodeFreeRefused(ctx, model, resp), nil
 	}
 
-	stream := opencodefree.NewStream(injected)
+	return openAIError(http.StatusServiceUnavailable, typeServer, "egress_unavailable",
+		"every egress node was tried", 0), nil
+}
 
-	return s.translated(ctx, call, resp, translation{
-		event: stream.Event, finished: stream.Finished, failed: stream.Failed, completion: stream.Completion,
-		// No account or key rests here, so a client that left gets the same refusal (issue #1621).
-		refusal: func(bool) *http.Response {
-			message := stream.Failure()
-			if message == "" {
-				message = "OpenCode Free ended its answer early"
-			}
+// egressDeadCooldown parks a node after a transport failure: 9router-go deadProxyCooldown.
+const egressDeadCooldown = 5 * time.Minute
 
-			return openAIError(http.StatusBadGateway, typeServer, "upstream_truncated", message, 0)
-		},
-	})
+// openCodeEgressMaxCooldown caps a free-tier park: 9router-go openCodeProxyMaxCooldown. OpenCode's real reset is
+// about 21.5 h, so six hours returns the node the same day rather than writing it off until tomorrow.
+const openCodeEgressMaxCooldown = 6 * time.Hour
+
+// freeTierParkUntil is how long a free-tier refusal parks the node: the reset OpenCode names, at most six hours,
+// else the transport cooldown 9router-go uses for a refusal that names no window.
+func (s *Server) freeTierParkUntil(header http.Header, body []byte, now time.Time) time.Time {
+	until := providerReset(header, body, now)
+	if !until.After(now) {
+		return now.Add(egressDeadCooldown)
+	}
+
+	if latest := now.Add(openCodeEgressMaxCooldown); until.After(latest) {
+		until = latest
+	}
+
+	return until
 }
 
 // openCodeFreeRefused passes on a request OpenCode refused, its status and its body. A refusal of the free tier

@@ -457,7 +457,7 @@ func chatFromMessages(raw []byte) (chatRequest, error) {
 func (s *Server) claudeMessages(ctx context.Context, call messagesCall, upstreamModel string) (*http.Response, error) {
 	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
-			resp, stood, err := s.messagesCall(ctx, &token, call, upstreamModel)
+			resp, stood, err := s.messagesCall(ctx, "", &token, call, upstreamModel)
 			if err != nil {
 				return nil, err
 			}
@@ -602,7 +602,7 @@ func (e *badMessagesError) Error() string { return e.err.Error() }
 // refreshed once and the request sent again; token is then the new one. stood
 // says a 401 stood after the refresh (retryRefused).
 func (s *Server) messagesCall(
-	ctx context.Context, token *AccountToken, call messagesCall, upstreamModel string,
+	ctx context.Context, provider string, token *AccountToken, call messagesCall, upstreamModel string,
 ) (*http.Response, bool, error) {
 	send := func(token AccountToken) (*http.Response, error) {
 		body, err := claude.PassThrough(call.raw, claude.PassOptions{
@@ -623,7 +623,7 @@ func (s *Server) messagesCall(
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		return s.claudeDo(token, req, s.chatClient(call.req.Stream || !call.generates))
+		return s.claudeDo(ctx, provider, token, req, s.chatClient(call.req.Stream || !call.generates))
 	}
 
 	resp, err := send(*token)
