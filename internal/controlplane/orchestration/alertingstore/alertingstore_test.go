@@ -31,6 +31,13 @@ func (c *fakeClock) Now() time.Time {
 	return c.now
 }
 
+func (c *fakeClock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.now = t
+}
+
 func (c *fakeClock) advance(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -304,7 +311,7 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 	_, err := f.store.GetSource(ctx, "aws-cost")
 	require.ErrorIs(t, err, storeerr.ErrNotFound)
 
-	_, err = f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-03", 20)
+	_, err = f.store.TakePaidRequest(ctx, "aws-cost", 20)
 	require.ErrorIs(t, err, storeerr.ErrNotFound, "a source never set has no counter")
 
 	set := alertingstore.SourceSettings{
@@ -332,7 +339,7 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 
 	for range limit + 5 {
 		wg.Go(func() {
-			ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-03", limit)
+			ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
 			errs <- err
 
 			if ok {
@@ -350,7 +357,8 @@ func TestSourceSettingsAndCountersRoundTrip(t *testing.T) {
 
 	assert.Equal(t, int64(limit), taken.Load(), "no more than the cap a day")
 
-	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-04", limit)
+	f.clock.advance(15 * time.Hour)
+	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
 	require.NoError(t, err)
 	assert.True(t, ok, "a new day starts the count again")
 
@@ -455,8 +463,9 @@ func seedFindings(t *testing.T, db *sql.DB, n int) {
 	require.NoError(t, tx.Commit())
 }
 
-// Scenario: a paid request that waited past midnight and comes after one of the next day never sets the count back
-// to the older day, which would let the new day count past the cap (review of #1765).
+// Scenario: the paid requests count on the UTC day of the write, not of the caller, so a call that waited past
+// midnight counts on the new day; a clock that steps back never sets the count back to the older day, which would
+// let the new day count past the cap (review of #1765).
 func TestThePaidRequestDayNeverGoesBack(t *testing.T) {
 	t.Parallel()
 
@@ -467,17 +476,29 @@ func TestThePaidRequestDayNeverGoesBack(t *testing.T) {
 
 	const limit = 2
 
+	f.clock.set(time.Date(2026, 12, 3, 23, 59, 0, 0, time.UTC))
+
+	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	f.clock.set(time.Date(2026, 12, 4, 0, 1, 0, 0, time.UTC))
+
 	for range limit {
-		ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-04", limit)
+		ok, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
 		require.NoError(t, err)
-		require.True(t, ok)
+		require.True(t, ok, "the write's day is the new day")
 	}
 
-	late, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-03", limit)
+	f.clock.set(time.Date(2026, 12, 3, 23, 59, 30, 0, time.UTC))
+
+	late, err := f.store.TakePaidRequest(ctx, "aws-cost", limit)
 	require.NoError(t, err)
 	assert.False(t, late, "an older day is refused")
 
-	ok, err := f.store.TakePaidRequest(ctx, "aws-cost", "2026-12-04", limit)
+	f.clock.set(time.Date(2026, 12, 4, 0, 2, 0, 0, time.UTC))
+
+	ok, err = f.store.TakePaidRequest(ctx, "aws-cost", limit)
 	require.NoError(t, err)
 	assert.False(t, ok, "the new day's count stays at the cap")
 

@@ -409,7 +409,8 @@ func (q *Queries) SetAlertingFindingState(ctx context.Context, arg SetAlertingFi
 const takeAlertingPaidRequest = `-- name: TakeAlertingPaidRequest :execrows
 UPDATE alerting_sources
 SET paid_requests = CASE WHEN paid_day = ?1 THEN paid_requests + 1 ELSE 1 END, paid_day = ?1
-WHERE name = ?2 AND (paid_day <> ?1 OR paid_requests < ?3) AND ?3 > 0
+WHERE name = ?2 AND (paid_day < ?1 OR (paid_day = ?1 AND paid_requests < ?3))
+  AND ?3 > 0
 `
 
 type TakeAlertingPaidRequestParams struct {
@@ -418,7 +419,8 @@ type TakeAlertingPaidRequestParams struct {
 	MaxRequests int64
 }
 
-// Counts one paid request on day when fewer than max_requests were made that day; a new day starts at one.
+// Counts one paid request on day when fewer than max_requests were made that day; a later day starts at one, and an
+// earlier day than the one counted is refused, so the count never goes back to a day already past.
 func (q *Queries) TakeAlertingPaidRequest(ctx context.Context, arg TakeAlertingPaidRequestParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, takeAlertingPaidRequest, arg.Day, arg.Name, arg.MaxRequests)
 	if err != nil {
@@ -509,6 +511,7 @@ INSERT INTO alerting_sources (name, enabled, connection, bot_id, created_at, upd
 VALUES (?1, ?2, ?3, ?4, ?5, ?5)
 ON CONFLICT (name) DO UPDATE
 SET enabled = excluded.enabled, connection = excluded.connection, bot_id = excluded.bot_id,
+    last_collected_at = CASE WHEN connection = excluded.connection THEN last_collected_at END,
     updated_at = excluded.updated_at
 `
 
@@ -520,7 +523,8 @@ type UpsertAlertingSourceParams struct {
 	Now        int64
 }
 
-// The owner's settings of a source; its counters stay.
+// The owner's settings of a source; its counters stay, but the end of its last read belongs to the Connection it
+// read: another Connection starts with none.
 func (q *Queries) UpsertAlertingSource(ctx context.Context, arg UpsertAlertingSourceParams) error {
 	_, err := q.db.ExecContext(ctx, upsertAlertingSource,
 		arg.Name,
