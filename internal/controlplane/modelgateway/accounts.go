@@ -242,10 +242,12 @@ func (s *Server) tryAccounts(
 	}
 
 	var (
-		tried    []string
-		spared   []AccountToken
-		refusal  *http.Response
-		stopping error
+		tried   []string
+		spared  []AccountToken
+		refusal *http.Response
+		// onAccount says the kept refusal is the account's, not the request's (codeMovesOn).
+		onAccount bool
+		stopping  error
 	)
 
 	try := func(token AccountToken) (*http.Response, bool, error) {
@@ -259,7 +261,8 @@ func (s *Server) tryAccounts(
 		// A refusal of the request's content (it reads unknown on these statuses) is the request's, not the
 		// account's: another account would refuse it the same (review round 2 of PR #1342; Bifrost rotates no key
 		// on a caller_fault, docs/features/retries-and-fallbacks.mdx).
-		if code, _ := targetMovesOn(resp); code == CoolingUnknown {
+		code, moves := targetMovesOn(resp)
+		if code == CoolingUnknown {
 			return resp, true, nil
 		}
 
@@ -267,7 +270,7 @@ func (s *Server) tryAccounts(
 			_ = refusal.Body.Close()
 		}
 
-		refusal = resp
+		refusal, onAccount = resp, moves
 
 		return nil, false, nil
 	}
@@ -316,15 +319,28 @@ func (s *Server) tryAccounts(
 		return nil, stopping
 	}
 
-	if firstFree != nil && (refusal != nil && refusal.StatusCode == http.StatusTooManyRequests ||
+	// No account is left to try. The refusal of the last one, a 429 or an account-level answer (auth, billing, a
+	// usage or rate limit, overloaded: codeMovesOn), is the account's, and the others rest: the client gets the
+	// gateway's own 429 with the first time an account is free, not the provider's refusal, which a client takes as
+	// final (Claude Code exits on a 403 "OAuth authentication is currently not allowed for this organization", and
+	// the Dispatch ends worker_error; issue #1794). CLIProxyAPI answers its own 429 with the time the first credential
+	// is free whenever every credential rests, whatever refused the last (sdk/cliproxy/auth/selector.go:988-1001,
+	// StatusCode 429 at :386-388, read 2026-12-03). Bifrost rotates past a credential or quota refusal like these
+	// (docs/features/retries-and-fallbacks.mdx:37-38) and returns the provider's own error only when no key is left
+	// to wait for (:29, where it answers 502 upstream_credentials_exhausted, not the raw 4xx). So the provider's
+	// refusal is kept when no account names a rest end (every one taken off for good), and when it reads unknown,
+	// a refusal of the request, which never gets here (issue #1413).
+	if firstFree != nil && (refusal != nil && (refusal.StatusCode == http.StatusTooManyRequests || onAccount) ||
 		refusal == nil && errors.As(stopping, &cooling)) {
 		if rest := firstFree(); !rest.Until.IsZero() {
 			if refusal != nil {
 				drain(refusal)
 			}
+
 			return nil, &CoolingError{Until: rest.Until, Code: rest.Code, Reason: rest.Reason}
 		}
 	}
+
 	if refusal != nil {
 		return refusal, nil
 	}

@@ -202,7 +202,7 @@ func TestARefusedClaudeSignInIgnoresAShortRetryAfter(t *testing.T) {
 	g := newClaudeGateway(t, backend, acc)
 
 	status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
-	require.Equal(t, http.StatusUnauthorized, status, body)
+	require.Equal(t, http.StatusTooManyRequests, status, body, "the gateway's own 429 once the only account rests (#1794)")
 	assert.Equal(t, modelgateway.CoolingAuth, acc.lastCode())
 	assert.WithinDuration(t, time.Now().Add(time.Hour), acc.cooledUntil(), time.Minute)
 }

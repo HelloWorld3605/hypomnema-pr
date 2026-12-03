@@ -145,8 +145,11 @@ func TestEveryAdapterNamesWhyItsAccountRests(t *testing.T) {
 
 				g, ask, rests := c.serve(t, plain(status, c.body(status)))
 
+				// The only account refuses with an account-level answer and rests: the client gets the gateway's own
+				// 429 for it, the refusal's code in it, not the refusal (issue #1794).
 				first, _, body := g.call(t, g.key, ask)
-				require.Equal(t, status, first, body)
+				require.Equal(t, http.StatusTooManyRequests, first, body)
+				assert.Contains(t, body, `"cooling_code":"`+string(code)+`"`)
 
 				got := rests()
 
@@ -352,7 +355,7 @@ func TestAGo402UsageLimitIsAUsedUpAllowanceAndRestsAnHour(t *testing.T) {
 	g := newGoGateway(t, backend, subs)
 
 	status, _, body := g.call(t, g.key, fmt.Sprintf(askGo, "glm-5.3"))
-	require.Equal(t, http.StatusPaymentRequired, status, body)
+	require.Equal(t, http.StatusTooManyRequests, status, body)
 	assert.Equal(t, modelgateway.CoolingUsageLimit, subs.codeOf("acc_1"))
 	assert.WithinDuration(t, time.Now().Add(time.Hour), subs.cooledUntil(), time.Minute)
 }

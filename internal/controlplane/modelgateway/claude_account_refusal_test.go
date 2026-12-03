@@ -27,24 +27,43 @@ func TestAnAccountLevelRefusalWithNoAccountLeftIsTheGatewaysOwn429(t *testing.T)
 		answer claudeAnswer
 		// own says the client gets the gateway's 429 with a Retry-After; otherwise the provider's answer as it is.
 		own bool
+		// noRest says no account names a rest end (firstFree finds none), as when every account was taken off.
+		noRest bool
 	}{
-		{name: "a 403 that refuses OAuth for the organization", answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed}, own: true},
+		{
+			name:   "a 403 that refuses OAuth for the organization",
+			answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed}, own: true,
+		},
 		{name: "a 429", answer: claudeAnswer{http.StatusTooManyRequests, claudeRateLimited}, own: true},
-		{name: "every account off for good: no rest end", answer: claudeAnswer{http.StatusForbidden, claudeOrgDisabledWords}},
-		{name: "a refusal of the request's content", answer: claudeAnswer{http.StatusForbidden, claudeContentRefused}},
+		{
+			name:   "no account names a rest end",
+			answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed}, noRest: true,
+		},
+		{
+			name:   "an organization disabled, taken off for good",
+			answer: claudeAnswer{http.StatusForbidden, claudeOrgDisabledWords},
+		},
+		{
+			name:   "a refusal of the request's content",
+			answer: claudeAnswer{http.StatusForbidden, claudeContentRefused},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			backend, got := claudeBackend(t, claudeAnswers(tc.answer))
-			acc := &accounts{ids: []string{"acc_1", "acc_2"}}
+			acc := &accounts{ids: []string{"acc_1", "acc_2"}, keepCooling: tc.noRest}
 			require.NoError(t, acc.CoolDown(t.Context(), "", "acc_2", time.Now().Add(time.Hour),
 				modelgateway.CoolingUsageLimit, "used up"))
 			g := newClaudeGateway(t, backend, acc)
 
 			status, headers, body := g.call(t, g.key, askClaude+`,"stream":true}`)
 
-			assert.Equal(t, 1, got.calls(), "only the account that is not resting is tried")
+			if tc.noRest {
+				assert.Equal(t, 2, got.calls(), "no account rests: both are tried")
+			} else {
+				assert.Equal(t, 1, got.calls(), "only the account that is not resting is tried")
+			}
 
 			if tc.own {
 				assert.Equal(t, http.StatusTooManyRequests, status, body)

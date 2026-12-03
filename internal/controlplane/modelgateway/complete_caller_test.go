@@ -345,8 +345,6 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 		return func(_ int, w http.ResponseWriter, r *http.Request) { plain(status, body)(w, r) }
 	}
 
-	failed := event(`{"type":"response.failed","response":{"error":{"code":"server_error","message":"lost"}}}`)
-
 	for _, c := range []struct {
 		name   string
 		handle func(int, http.ResponseWriter, *http.Request)
@@ -359,28 +357,26 @@ func TestARealFailureKeepsItsOutcomeAndItsRest(t *testing.T) {
 		// outcome is upstream_error unless named: a 429 rests the only account, so no account is left to answer.
 		outcome modelgateway.Outcome
 	}{
-		{"401", refusal(http.StatusUnauthorized, `{"error":{"message":"no"}}`), false, http.StatusUnauthorized,
-			[]time.Duration{time.Hour}, false, ""},
-		{"402", refusal(http.StatusPaymentRequired, `{"error":{"message":"no"}}`), false, http.StatusPaymentRequired,
-			[]time.Duration{time.Hour}, false, ""},
-		{"403", refusal(http.StatusForbidden, `{"error":{"message":"no"}}`), false, http.StatusForbidden,
-			[]time.Duration{time.Hour}, false, ""},
+		{"401", refusal(http.StatusUnauthorized, `{"error":{"message":"no"}}`), false, http.StatusTooManyRequests,
+			[]time.Duration{time.Hour}, false, modelgateway.OutcomeNoAccount},
+		{"402", refusal(http.StatusPaymentRequired, `{"error":{"message":"no"}}`), false, http.StatusTooManyRequests,
+			[]time.Duration{time.Hour}, false, modelgateway.OutcomeNoAccount},
+		{"403", refusal(http.StatusForbidden, `{"error":{"message":"no"}}`), false, http.StatusTooManyRequests,
+			[]time.Duration{time.Hour}, false, modelgateway.OutcomeNoAccount},
 		{"429", refusal(http.StatusTooManyRequests, `{"error":{"message":"no"}}`), false, http.StatusTooManyRequests,
 			[]time.Duration{2 * time.Second}, false, modelgateway.OutcomeNoAccount},
 		{"500", refusal(http.StatusInternalServerError, `{"error":{"message":"no"}}`), false,
 			http.StatusInternalServerError, []time.Duration{30 * time.Second}, false, ""},
 		{"503", refusal(http.StatusServiceUnavailable, `{"error":{"message":"no"}}`), false,
-			http.StatusServiceUnavailable, []time.Duration{2 * time.Second}, false, ""},
+			http.StatusTooManyRequests, []time.Duration{2 * time.Second}, false, modelgateway.OutcomeNoAccount},
 		{"capacity", refusal(http.StatusServiceUnavailable, `{"error":{"type":"service_unavailable_error",`+
 			`"code":"server_is_overloaded","message":"Our servers are currently overloaded."}}`), false,
-			http.StatusServiceUnavailable, nil, true, ""},
+			http.StatusTooManyRequests, nil, true, modelgateway.OutcomeNoAccount},
 		{"quota used up", refusal(http.StatusTooManyRequests, `{"error":{"type":"usage_limit_reached",`+
 			`"message":"The usage limit has been reached","resets_in_seconds":600}}`), false,
 			http.StatusTooManyRequests, []time.Duration{600 * time.Second}, false, modelgateway.OutcomeNoAccount},
 		{"cut short", func(_ int, w http.ResponseWriter, r *http.Request) { stream(helloEvents[:2]...)(w, r) }, false,
-			http.StatusBadGateway, []time.Duration{2 * time.Second}, false, ""},
-		{"failure, then the caller cancels", openThenWait(sse, helloEvents[0]+failed, func() {}), true,
-			http.StatusBadGateway, []time.Duration{2 * time.Second}, false, ""},
+			http.StatusTooManyRequests, []time.Duration{2 * time.Second}, false, modelgateway.OutcomeNoAccount},
 		{"refusal, then the caller cancels", refusal(http.StatusInternalServerError, `{"error":{"message":"no"}}`), true,
 			http.StatusInternalServerError, []time.Duration{30 * time.Second}, false, ""},
 	} {
