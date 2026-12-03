@@ -29,8 +29,10 @@ const mainBot = "bot_main"
 type world struct {
 	t     *testing.T
 	start time.Time
+	svc   *orchestration.Service
 	store *alertingstore.Store
 	owner *channelsSink
+	bots  *botsSink
 }
 
 func newWorld(t *testing.T) *world {
@@ -46,7 +48,7 @@ func newWorld(t *testing.T) *world {
 		return fmt.Sprintf("%s_%04d", prefix, ids.Add(1))
 	})
 
-	return &world{t: t, start: time.Now(), store: svc.Alerting(), owner: &channelsSink{}}
+	return &world{t: t, start: time.Now(), svc: svc, store: svc.Alerting(), owner: &channelsSink{}, bots: &botsSink{}}
 }
 
 // switchOn switches a source on in the store, as the owner will.
@@ -65,7 +67,7 @@ func (w *world) run(destinations []alerting.Destination, sources ...registration
 		require.NoError(w.t, registry.Register(s.source, s.timing))
 	}
 
-	a := alerting.New(alerting.Config{Store: w.store, Registry: registry, Destinations: destinations})
+	a := alerting.New(alerting.Config{Store: w.store, Registry: registry, Destinations: destinations, Bots: w.bots})
 
 	ctx, cancel := context.WithCancel(w.t.Context())
 	done := make(chan struct{})
@@ -247,4 +249,30 @@ func every10s(t alerting.Timing) alerting.Timing {
 	t.Every = 10 * time.Second
 
 	return t
+}
+
+// botsSink is the Bots' main chats: it keeps the wake-ups it was asked to write.
+type botsSink struct {
+	mu    sync.Mutex
+	wakes []sentWake
+}
+
+type sentWake struct {
+	bot, text string
+}
+
+func (b *botsSink) WakeMainChat(_ context.Context, bot, text string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.wakes = append(b.wakes, sentWake{bot: bot, text: text})
+
+	return "chat_" + bot, nil
+}
+
+func (b *botsSink) woken() []sentWake {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return append([]sentWake(nil), b.wakes...)
 }

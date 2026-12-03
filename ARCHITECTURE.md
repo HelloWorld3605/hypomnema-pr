@@ -2540,7 +2540,8 @@ flowchart LR
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
   through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1, its first three
-  PRs, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source, AWS cost, registered by `serve`;
+  PRs and the fourth, the Bot wake-up, [research](docs/research/2026-12-02-alerting-detection-core.md)): one source,
+  AWS cost, registered by `serve`;
   the owner's commands to switch it on and name its Connection are not built yet, so nothing is read until a row of
   `alerting_sources` switches it on.
   - **Core**: a source (`Name`, `Collect(ctx, Read)`) is registered in a `Registry` with its timing (`Every`, a
@@ -2560,6 +2561,15 @@ flowchart LR
   - **Destination**: one, the owner's card (`OwnerCard`), sent through the main Bot's Lark Channels
     (`channels.TellOwner`) for the findings whose labels hold its match (none: all). The card is a template over
     the finding: severity, source, rule, subject, times, its blocks in Markdown (a file by its name) and labels.
+  - **Bot wake-up** (decision 10): when the owner named a Bot for the source, a finding's first notice or its
+    escalation, never a repeat, a recovering notice or a resolve, also starts one turn of that Bot: after the card,
+    `Service.WakeMainChat` writes a wake-up of the control plane in the Bot's main chat (made when it has none), the
+    one a background command's end writes, which is no turn of the owner's. It carries the card's text inside a
+    `<finding>` tag as data, not instructions, and tells the Bot to explain and change nothing. A source wakes its
+    Bot at most once an hour (`alerting.WakeEvery`, through `TakeWake`, kept in the store across restarts, after
+    Versus's hourly AI quota); a wake-up over it, of a source with no Bot, or of a Bot deleted meanwhile is skipped
+    with its reason logged (`alerting.wake_skipped`), and the card goes alone. The wake-up follows the recorded
+    notice, so a restart never wakes twice.
   - **Store**: `alerting_findings` holds one row per episode of a condition, keyed by its fingerprint (source, subject,
     rule), with title, severity (`info`, `warning`, `critical`), labels and blocks (text, table, link, file) as JSON,
     state (`pending`, `firing`, `recovering`, `resolved`), its times and the last notice; a partial unique index keeps
