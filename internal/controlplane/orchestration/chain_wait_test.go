@@ -7,8 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 )
 
 // A Task whose whole chain rests says until when each entry rests, its first entry's line first as before (issue
@@ -41,7 +39,7 @@ func TestATaskWaitingOnItsChainSaysWhenEachEntryRests(t *testing.T) {
 func TestAReviewWaitingOnItsChainSaysTheAuthorsVendorWasSkipped(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(testRouting,
 		"    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"+
 			"    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}\n", "", 1)))
 	author := w.tasks(NewTask{Ref: "author", Runtime: "claude", Model: "claude-subscription/claude-opus-5-5",
@@ -103,7 +101,7 @@ func TestReview1771ClearsReasonForRemovedEarlierEntry(t *testing.T) {
 	reason := w.task(task.ID).WaitingReason
 	assert.Contains(t, reason, "codex-subscription/gpt-6.2-sol: no account free until "+codex.Format(time.RFC3339))
 
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(testRouting,
 		"  narrow:\n    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n", "  narrow:\n", 1)))
 	w.alive(w.node)
 	require.Empty(t, w.schedule().Created)
@@ -121,9 +119,10 @@ func TestReview1771AMovedTaskDoesNotTakeItsOldEntrysRetryTime(t *testing.T) {
 	opus := "    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}\n"
 	codex := "    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}\n"
 	sonnet := "    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}\n"
-	broad := "  broad: &opus_first\n" + opus + codex
-	require.Contains(t, profilestore.DefaultRoleRouting, broad)
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+	deepseek := "    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"
+	broad := "  broad: &opus_first\n" + opus + codex + deepseek
+	require.Contains(t, testRouting, broad)
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(testRouting,
 		broad, "  broad: &opus_first\n"+opus, 1)))
 	task := w.tasks(NewTask{Ref: "role", Kind: "broad", Spec: "work"})[0]
 	created := w.schedule().Created
@@ -138,7 +137,7 @@ func TestReview1771AMovedTaskDoesNotTakeItsOldEntrysRetryTime(t *testing.T) {
 	created = w.schedule().Created
 	require.Len(t, created, 1)
 	require.Equal(t, "claude-subscription/claude-sonnet-5-5", w.dispatchOf(created[0]).Model)
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(profilestore.DefaultRoleRouting,
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.Replace(testRouting,
 		broad, "  broad: &opus_first\n"+sonnet, 1)))
 
 	w.alive(w.node)

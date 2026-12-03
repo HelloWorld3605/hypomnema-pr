@@ -2,9 +2,10 @@ implementer:
   broad: &opus_first
     - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
     - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
   narrow:
-    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
-    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
   quick: &flash_trial
     - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
@@ -16,6 +17,5 @@ reviewer:
     - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
     - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
     - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
-    - {runtime: omp, provider: opencode-go, model: hy4-flash-free}
   narrow: *independent
   quick: *independent

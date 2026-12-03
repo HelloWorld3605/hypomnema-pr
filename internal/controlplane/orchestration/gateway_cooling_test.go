@@ -16,7 +16,6 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
@@ -106,7 +105,7 @@ func TestRoleGatewayAliasHandsOffInTheSameWorktree(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.s.Profiles().ApplyProvider(ctx, "", "name: model-gateway\nkind: model_gateway\nmodels: [gpt-mixed]\n")
 	require.NoError(t, err)
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, strings.ReplaceAll(profilestore.DefaultRoleRouting,
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(ctx, strings.ReplaceAll(testRouting,
 		"provider: codex-subscription, model: gpt-6.2-sol", "provider: model-gateway, model: gpt-mixed")))
 	w.tasks(NewTask{Ref: "role", Kind: "narrow", Spec: "work"})
 	created := w.schedule().Created
@@ -204,7 +203,7 @@ func TestRoleDoesNotAddAWaitWhenTheGatewayResetAlreadyPassed(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
 	service, mux := w.roleGateway(t0.Add(2*time.Second), nil)
-	w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})
+	w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
@@ -235,7 +234,10 @@ func TestRoleRateLimitWithoutGatewayFactDoesNotLoop(t *testing.T) {
 	_, err = w.s.Profiles().ApplyProvider(t.Context(), "",
 		"name: model-gateway\nkind: model_gateway\nmodels: [claude-remote]\n")
 	require.NoError(t, err)
-	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.ReplaceAll(profilestore.DefaultRoleRouting,
+	// Broad keeps Opus (now the gateway's) and Codex: DeepSeek, its last entry, would answer while Codex cools.
+	deepseek := "    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}\n"
+	require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), strings.ReplaceAll(
+		strings.Replace(testRouting, deepseek, "", 1),
 		"provider: claude-subscription, model: claude-opus-5-5", "provider: model-gateway, model: claude-remote")))
 	w.gatewayCooling("/v1/responses", "codex-subscription/gpt-6.2-sol", t0.Add(time.Hour))
 	w.tasks(NewTask{Ref: "role", Kind: "broad", Spec: "work"})
@@ -283,7 +285,7 @@ func TestCodexStreamUsageLimitDoesNotLoop(t *testing.T) {
 			}))
 			defer backend.Close()
 			service, mux := w.roleGateway(time.Time{}, backend)
-			task := w.tasks(NewTask{Ref: "role", Kind: "narrow", Runtime: "codex", Spec: "work"})[0]
+			task := w.tasks(NewTask{Ref: "role", Kind: "broad", Runtime: "codex", Spec: "work"})[0]
 			firstConversation := ""
 			const route = "/v1/responses"
 			const request = `{"model":%q,"input":"work"}`

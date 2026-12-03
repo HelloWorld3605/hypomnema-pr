@@ -75,10 +75,20 @@ Read `hypomnema profiles list --json` to confirm the roles exist. A role has no 
 availability: these depend on the kind and the accounts. Do not dispatch a retired vendor copy instead.
 
 - `implementer` investigates and edits in one Task. Set `kind` on every Task and say in one line how open the
-  work is. Use `broad` when unsure (owner, 2026-11-18). Effort follows the kind; planner and reviewer use high.
-  - `broad` (high): "The API can take several shapes; refactor its callers and add regression tests."
-  - `narrow` (medium): "Fix the reproduced duplicate retry; preserve the response shape."
-  - `quick` (low): "Rename the setting in one file; the new name is fixed."
+  work is. Pick the kind by the work, not by its importance. When unsure, use `narrow` (owner, 2026-12-03).
+  Effort follows the kind; planner and reviewer use high. The rubric is learned from Gemini CLI's classifier
+  (`packages/core/src/routing/strategies/classifierStrategy.ts:36-46`: Flash for work that is "highly specific,
+  bounded" with 1-3 tool calls, Pro for 4+ dependent steps, design or deep debugging) and oh-my-opencode's
+  `unspecified-low` (contained work, Sonnet) and `unspecified-high` (multi-module work, Opus)
+  (`packages/model-core/src/category-model-requirements.ts:111-160`).
+  - `quick` (low): a specific, bounded edit of about 1-3 steps whose result is already fixed: docs, a rename, a
+    one-file fix, a review nit. "Rename the setting in one file; the new name is fixed."
+  - `narrow` (medium): a planned change with a clear scope: a reproduced bug, review findings, a red CI run, tests
+    for existing code, or a small feature whose design is approved. "Fix the reproduced duplicate retry; preserve
+    the response shape."
+  - `broad` (high): work that needs 4+ dependent steps across modules, a new design, debugging an unknown cause
+    from symptoms, or a wide refactor. "The API can take several shapes; refactor its callers and add regression
+    tests."
 - `planner` researches and proposes a design without changing project files. Get independent review before the
   owner sees it. Load `investigate` and `review`.
 - `explorer` answers standalone questions when the relevant files are not known. Load `investigate`.
