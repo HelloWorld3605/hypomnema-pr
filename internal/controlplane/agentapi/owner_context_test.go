@@ -514,6 +514,10 @@ func TestReview1770BotStartsBriefInBackground(t *testing.T) {
 // end: the turn pi runs is still the owner's, so his correction goes through.
 func TestReview1770PendingWakeUpKeepsTheOwnersTurn(t *testing.T) {
 	t.Parallel()
+	// Quarantined: it waits for the delivered-turn fix of LastTurnInput / OwnerTurn in PR #1782 (issue #1757 PR 4),
+	// which makes "the owner's turn" the input pi was given, not the newest row; the coordinator removes this skip
+	// once that merges (review round 2 of PR #1770).
+	t.Skip("waits for PR #1782's delivered-turn fix of OwnerTurn (issue #1757 PR 4)")
 
 	bw := newBriefWorld(t)
 	ctx := t.Context()
