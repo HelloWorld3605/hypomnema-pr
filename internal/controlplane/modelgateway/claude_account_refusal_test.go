@@ -1,6 +1,7 @@
 package modelgateway_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -52,8 +53,9 @@ func TestAnAccountLevelRefusalWithNoAccountLeftIsTheGatewaysOwn429(t *testing.T)
 			t.Parallel()
 
 			backend, got := claudeBackend(t, claudeAnswers(tc.answer))
+			until := time.Now().Add(time.Hour).Truncate(time.Second)
 			acc := &accounts{ids: []string{"acc_1", "acc_2"}, keepCooling: tc.noRest}
-			require.NoError(t, acc.CoolDown(t.Context(), "", "acc_2", time.Now().Add(time.Hour),
+			require.NoError(t, acc.CoolDown(t.Context(), "", "acc_2", until,
 				modelgateway.CoolingUsageLimit, "used up"))
 			g := newClaudeGateway(t, backend, acc)
 
@@ -68,6 +70,11 @@ func TestAnAccountLevelRefusalWithNoAccountLeftIsTheGatewaysOwn429(t *testing.T)
 			if tc.own {
 				assert.Equal(t, http.StatusTooManyRequests, status, body)
 				assert.NotEmpty(t, headers.Get("Retry-After"), "the first time an account is free")
+				assert.Contains(t, body, "account_unavailable")
+
+				if tc.answer.status != http.StatusTooManyRequests { // a 429 rests its own account sooner
+					assert.Contains(t, body, fmt.Sprintf(`"resets_at":%d`, until.Unix()), "the earliest reset")
+				}
 
 				return
 			}

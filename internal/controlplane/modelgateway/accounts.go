@@ -65,12 +65,15 @@ const (
 	quotaTrusted = 30 * time.Minute
 )
 
+// statusOverloaded is Anthropic's 529 overloaded_error, which classifyFailure reads as overloaded.
+const statusOverloaded = 529
+
 // movesOn reports whether an answer of one account sends the request to the
 // next: the statuses 9router-go retries on another account.
 func movesOn(status int) bool {
 	switch status {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusTooManyRequests,
-		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, statusOverloaded:
 		return true
 	default:
 		return false
@@ -326,8 +329,9 @@ func (s *Server) tryAccounts(
 	// the Dispatch ends worker_error; issue #1794). CLIProxyAPI answers its own 429 with the time the first credential
 	// is free whenever every credential rests, whatever refused the last (sdk/cliproxy/auth/selector.go:988-1001,
 	// StatusCode 429 at :386-388, read 2026-12-03). Bifrost rotates past a credential or quota refusal like these
-	// (docs/features/retries-and-fallbacks.mdx:37-38) and returns the provider's own error only when no key is left
-	// to wait for (:29, where it answers 502 upstream_credentials_exhausted, not the raw 4xx). So the provider's
+	// (docs/features/retries-and-fallbacks.mdx:37-38) and, when every key dies within the retry budget, answers for
+	// the pool with its own 502 upstream_credentials_exhausted rather than the raw 4xx; it returns the provider's
+	// error as it is only for a model or location refusal, or for an attempt granted beyond the budget (:29). So the provider's
 	// refusal is kept when no account names a rest end (every one taken off for good), and when it reads unknown,
 	// a refusal of the request, which never gets here (issue #1413).
 	if firstFree != nil && (refusal != nil && (refusal.StatusCode == http.StatusTooManyRequests || onAccount) ||
