@@ -395,15 +395,28 @@ func (s *Server) serveChat(
 	reply := chatReply{account: account, bot: key.ChatID != ""}
 	defer reply.close()
 
-	exhausted, code := s.tryChat(ctx, req, model, key.ID, record, &reply)
+	// The fallbacks are read once, when first needed: after the model's targets, or before its last target's attempt
+	// for a stream, whose first event deadline depends on whether a later model follows (first_event.go).
+	var fallbacks []Model
+	read := false
+	laterModel := func() bool {
+		if !read {
+			fallbacks, read = s.botFallbacks(ctx, key, model), true
+		}
+
+		return len(fallbacks) > 0
+	}
+	exhausted, code := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
 	if exhausted {
-		for _, fallback := range s.botFallbacks(ctx, key, model) {
+		laterModel()
+		for i, fallback := range fallbacks {
 			if ctx.Err() != nil {
 				break
 			}
 			record.Model = fallback.Name
 			record.movedOn(code)
-			exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record, &reply)
+			more := i < len(fallbacks)-1
+			exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
 			if !exhausted {
 				break
 			}
@@ -468,6 +481,7 @@ func (r *chatReply) keep(usage Usage, response *http.Response, attempted bool) {
 func (r *chatReply) restore(record *Usage) {
 	r.usage.Attempts = record.Attempts
 	r.usage.CoolingCode = record.CoolingCode
+	r.usage.MovedOnReason = record.MovedOnReason
 	*record, *r.account = r.usage, r.served
 }
 
@@ -497,9 +511,13 @@ func (s *Server) botFallbacks(ctx context.Context, key Key, model Model) []Model
 
 // tryChat tries a model's targets in order. It reports whether the last target
 // ended on a network failure or a code that moves on, including resting
-// accounts, and returns that code (issues #1335 and #1550).
+// accounts, and returns that code (issues #1335 and #1550). laterModel says a
+// Bot fallback follows the model, asked only for a Bot's stream: its attempt
+// that another follows waits botFirstEventTimeout for its first event
+// (first_event.go).
 func (s *Server) tryChat(
 	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage, reply *chatReply,
+	laterModel func() bool,
 ) (bool, CoolingCode) {
 	var (
 		cooling   modelCooling
@@ -513,17 +531,28 @@ func (s *Server) tryChat(
 		}
 		last := i == len(model.Targets)-1
 		noteServed(ctx, "")
+		record.failure = ""
 		record.Attempts++
 		record.Provider, record.UpstreamModel = target.Provider, target.UpstreamModel
 		record.Status = 0
 
-		resp, err := s.send(ctx, chatCall{req: req, keyID: keyID, model: model.Name}, target)
+		attempt, first := ctx, (*firstEvent)(nil)
+		if reply.bot && req.stream && (!last || laterModel()) {
+			attempt, first = awaitFirstEvent(ctx, botFirstEventTimeout)
+		}
+
+		resp, err := s.send(attempt, chatCall{req: req, keyID: keyID, model: model.Name}, target)
 		if ctx.Err() != nil {
-			if resp != nil {
+			if first != nil {
+				first.abandon(resp)
+			} else if resp != nil {
 				_ = resp.Body.Close()
 			}
 
 			return false, ""
+		}
+		if first != nil {
+			resp, err = first.wait(resp, err) //nolint:bodyclose // chatReply owns the body.
 		}
 		if err != nil {
 			if cooling.add(err) {
@@ -543,8 +572,14 @@ func (s *Server) tryChat(
 			exhausted, code = moves, ""
 			failed := *record
 			failed.Outcome = OutcomeTransportError
-			if moves && reply.bot {
-				failed.Error = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+			if moves {
+				record.failure = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+				if reply.bot {
+					failed.Error = record.failure
+				}
+				if !last {
+					record.movedOn("")
+				}
 			}
 			reply.keep(failed, nil, true)
 
@@ -582,7 +617,21 @@ func (u *Usage) movedOn(code CoolingCode) {
 	if code != "" {
 		u.CoolingCode = code
 	}
+
+	// A network failure, a missed first event included, that gave no answer to keep is kept beside it, after the
+	// ones moved on from before, in attempt order (issue #1550). The row clips the whole at maxErrorText, so the
+	// earliest stay.
+	if u.failure != "" {
+		if u.MovedOnReason != "" {
+			u.MovedOnReason += movedOnSeparator
+		}
+		u.MovedOnReason += u.failure
+		u.failure = ""
+	}
 }
+
+// movedOnSeparator joins the failures a request moved on from, in attempt order (Usage.MovedOnReason).
+const movedOnSeparator = "; "
 
 // restCode is the code a target's resting accounts give (modelCooling.add): why the account free first rests, or
 // none for a target no account can serve.
