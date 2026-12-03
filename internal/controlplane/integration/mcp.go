@@ -271,7 +271,6 @@ func (s *Service) sealMCP(ctx context.Context, d Definition, label, secret strin
 	return nil
 }
 
-
 // checkHeaders refuses what is not a header a request can carry, before anything is kept: a name and a value as Go's
 // HTTP transport sends them (httpguts, which it checks a request's headers with: no control byte but a tab, no DEL),
 // and a value that is not empty.

@@ -3483,7 +3483,8 @@ flowchart LR
       send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
       as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
       key is never sent to an address it was not given for while the owner moves a server; the Connection keeps the
-      address too, to be shown, and a change whose Connection cannot be saved puts the secret back. Only the
+      address too, to be shown. A change writes the Connection first and the vault last; when a write after the
+      Connection's fails (or its request is canceled), the Connection is put back, on a context of its own. Only the
       headers' names are ever answered. A name added again keeps the headers and timeouts not given (a timeout of 0
       is the default). A new server starts off for chats. A removal deletes the secret after the Connection (the
       vault keeps a secret a Connection names); when that fails it says so, and the next removal deletes it.
@@ -3504,9 +3505,11 @@ flowchart LR
       Connection then needs a sign-in), `fetching_tools` or `error` with its reason, in `integrations mcp list` and
       the Connection's `mcp` in the API. It is read when the server is added, on `integrations check mcp:<name>`,
       and in the background the first time it is listed after a restart. Each check takes a generation; one that a
-      later check or a removal superseded keeps nothing. A reason holds no value of the headers sent: every value,
-      its fields and `name=value` parts of 8 bytes or more, and any `Bearer` or `Basic` credential are hidden, and
-      the text is cut at 512 bytes, as Coder's `newServerRedactor` and `summaryError` (`mcpclient/redact.go`).
+      later check or a removal superseded keeps nothing. A reason, and a tool's name as shown, hold no value of the
+      headers sent (`mcpclient/redact.go`): every value is hidden whole at any length, percent-encoded and in base64,
+      each run of credential characters in it of 8 bytes or more on its own, and whatever follows `Bearer ` or
+      `Basic `; all are found in the text as the server wrote it and each run becomes one placeholder; the text is
+      cut at 512 bytes. The idea is Coder's (`summaryError`, `newServerRedactor`); the code is written independently.
     - Not built yet (#1772, steps 2 to 9): the servers' tools in the agent API's list, OAuth, the web page (the
       Services group leaves the Integration out until then), resources and prompts, skills, events, apps, and
       Context7 on zm.
