@@ -162,9 +162,16 @@ func (s *Server) ListConnectionActions(ctx context.Context, req openapi.ListConn
 		return nil, err
 	}
 
+	actions := catalog.Listed()
+	if req.Integration == serviceproxy.MCPID {
+		if actions, err = s.mcpActions(ctx, req.Label); err != nil {
+			return nil, err
+		}
+	}
+
 	listed := map[string]bool{}
 
-	for _, a := range catalog.Listed() {
+	for _, a := range actions {
 		listed[a.ID] = true
 		out.Data = append(out.Data, toConnectionAction(a, set, access))
 	}
@@ -182,12 +189,22 @@ func (s *Server) ListConnectionActions(ctx context.Context, req openapi.ListConn
 // SetConnectionAction sets the answer of one action of a Connection.
 func (s *Server) SetConnectionAction(ctx context.Context, req openapi.SetConnectionActionRequestObject,
 ) (openapi.SetConnectionActionResponseObject, error) {
+	var err error
+
 	catalog, ok := serviceproxy.CatalogIn(ctx, s.svc, req.Integration)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s does not go through the service proxy", orchestration.ErrInvalid, req.Integration)
 	}
 
 	action, ok := catalog.Action(req.Action)
+	if req.Integration == serviceproxy.MCPID {
+		// An MCP server's actions are its tools, as it lists them now (issue #1772).
+		action, ok, err = s.mcpAction(ctx, req.Label, req.Action)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	if !ok {
 		return nil, fmt.Errorf("%w: %s has no action %s", orchestration.ErrNotFound, req.Integration, req.Action)
 	}
@@ -198,7 +215,7 @@ func (s *Server) SetConnectionAction(ctx context.Context, req openapi.SetConnect
 		policy = ""
 	}
 
-	if err := s.svc.SetActionPolicy(ctx, req.Integration, req.Label, action.ID, policy); err != nil {
+	if err = s.svc.SetActionPolicy(ctx, req.Integration, req.Label, action.ID, policy); err != nil {
 		return nil, err
 	}
 
@@ -213,4 +230,39 @@ func (s *Server) SetConnectionAction(ctx context.Context, req openapi.SetConnect
 	}
 
 	return openapi.SetConnectionAction200JSONResponse(toConnectionAction(action, set, access)), nil
+}
+
+// mcpActions are the actions of a remote MCP server's Connection: each tool agents are given (issue #1772, decision
+// 9), as the server lists it now.
+func (s *Server) mcpActions(ctx context.Context, label string) ([]serviceproxy.Action, error) {
+	if s.integrations == nil {
+		return nil, errNoIntegrations
+	}
+
+	tools, err := s.integrations.MCPTools(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]serviceproxy.Action, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, serviceproxy.MCPAction(t.Tool, t.Title, t.Description))
+	}
+
+	return out, nil
+}
+
+// mcpAction is the action of one of a remote MCP server's tools, by the tool's own name.
+func (s *Server) mcpAction(ctx context.Context, label, id string) (serviceproxy.Action, bool, error) {
+	actions, err := s.mcpActions(ctx, label)
+	if err != nil {
+		return serviceproxy.Action{}, false, err
+	}
+
+	i := slices.IndexFunc(actions, func(a serviceproxy.Action) bool { return a.ID == id })
+	if i < 0 {
+		return serviceproxy.Action{}, false, nil
+	}
+
+	return actions[i], true, nil
 }

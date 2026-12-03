@@ -1878,6 +1878,10 @@ func (s *signIns) ConnectMCP(context.Context, string, string, integration.MCPSer
 	return integration.Connection{}, integration.ErrInvalid
 }
 
+func (s *signIns) MCPTools(context.Context, string) ([]integration.MCPTool, error) {
+	return nil, integration.ErrNotFound
+}
+
 func (s *signIns) Begin(_ context.Context, _, label string, services []string, chats *bool,
 ) (integration.SignIn, error) {
 	s.mu.Lock()

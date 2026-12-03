@@ -1,0 +1,377 @@
+package integration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+)
+
+// A remote MCP server's tools, for the agents given its Connection (issue #1772, decisions 2, 3, 9 and 10). The
+// control plane is the client: it lists a server's tools and calls them with the credential the vault keeps, so no
+// agent or node ever holds it, as Coder's chat loop, Onyx's MCP tool and Omnigent's gateway call a server from their
+// own server (coderd/x/chatd/mcpclient/mcpclient.go, onyx mcp_tool.py, omnigent mcp_gateway.py). Each server keeps
+// one session open, which hears when its tools change; its tools are kept for the server's ttlMs, or, in a revision
+// without one, until the server says they changed, and are read again after (SEP-2549; OpenClaw, Hermes, Codex and
+// Gemini CLI list again on the notice).
+
+const (
+	// mcpToolSep joins a server's label and its tool's name in the name an agent calls: <label>__<tool>, as
+	// Omnigent's gateway names a service's tools and Coder's chat loop a server's (toolNameSep).
+	mcpToolSep = "__"
+	// maxMCPToolName is the longest name an agent is given, the strictest model API's (OpenAI's 64), as Coder caps
+	// it (aibridge/mcp/tool.go, MaxToolNameLen).
+	maxMCPToolName = 64
+	// maxMCPToolFilter bounds the names of an include or an exclude list.
+	maxMCPToolFilter = 1000
+	// maxMCPToolNameLen is the longest name of a tool an include or exclude list names (MCP's, SEP-986).
+	maxMCPToolNameLen = 128
+)
+
+// notToolNameChar is what a model API refuses in a tool's name: Coder replaces it with _ (aibridge/mcp/tool.go,
+// SanitizeToolName).
+var notToolNameChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+
+// MCPTool is one tool of a remote MCP server as agents are given it.
+type MCPTool struct {
+	// Name is what an agent calls it: <label>__<tool>.
+	Name string
+	// Tool is the server's own name for it, which it is called by and which its action is.
+	Tool        string
+	Title       string
+	Description string
+	InputSchema json.RawMessage
+}
+
+// mcpLive is what is kept of a server the agents use: its session, which hears when its tools change, and its tools
+// as last listed.
+type mcpLive struct {
+	// mu orders the connects and listings of the server: one at a time.
+	mu sync.Mutex
+	// key says which address, headers and timeouts the session was opened with: another opens another.
+	key     string
+	session *mcpclient.Session
+	// ended is closed when session ends.
+	ended    chan struct{}
+	listing  mcpclient.Listing
+	listedAt time.Time
+	listed   bool
+	// changed says the server said its tools changed since they were last listed.
+	changed atomic.Bool
+}
+
+// liveOf is what is kept of a server, by its label.
+func (s *Service) liveOf(label string) *mcpLive {
+	s.mcpLiveMu.Lock()
+	defer s.mcpLiveMu.Unlock()
+
+	l, ok := s.mcpLive[label]
+	if !ok {
+		l = &mcpLive{}
+		s.mcpLive[label] = l
+	}
+
+	return l
+}
+
+// forgetLive closes a removed server's session.
+func (s *Service) forgetLive(label string) {
+	s.mcpLiveMu.Lock()
+	l, ok := s.mcpLive[label]
+	delete(s.mcpLive, label)
+	s.mcpLiveMu.Unlock()
+
+	if ok {
+		l.mu.Lock()
+		l.close()
+		l.mu.Unlock()
+	}
+}
+
+// CloseMCP closes the session of every server agents used: the control plane stops.
+func (s *Service) CloseMCP() {
+	s.mcpLiveMu.Lock()
+	labels := make([]string, 0, len(s.mcpLive))
+	for label := range s.mcpLive {
+		labels = append(labels, label)
+	}
+	s.mcpLiveMu.Unlock()
+
+	for _, label := range labels {
+		s.forgetLive(label)
+	}
+}
+
+// listAgain makes a server's tools be read again at the next listing: the owner's "Check again".
+func (s *Service) listAgain(label string) {
+	s.liveOf(label).changed.Store(true)
+}
+
+// keyOf names the address, headers and timeouts a session is opened with, without keeping a header's value.
+func keyOf(srv mcpclient.Server) string {
+	raw, _ := json.Marshal(srv) //nolint:errchkjson // strings, a map of strings and durations always encode
+	sum := sha256.Sum256(raw)
+
+	return hex.EncodeToString(sum[:])
+}
+
+// close ends the session and forgets the tools; l.mu is held.
+func (l *mcpLive) close() {
+	if l.session != nil {
+		_ = l.session.Close()
+	}
+
+	l.session, l.listed, l.key = nil, false, ""
+}
+
+// open is the server's session, opened when there is none or when it was opened with another address, headers or
+// timeouts; l.mu is held.
+func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server) (*mcpclient.Session,
+	error,
+) {
+	if key := keyOf(srv); key != l.key {
+		l.close()
+		l.key = key
+	}
+
+	if l.session != nil && !isClosed(l.ended) {
+		return l.session, nil
+	}
+
+	session, err := client.Watch(ctx, srv, func() { l.changed.Store(true) })
+	if err != nil {
+		return nil, err
+	}
+
+	ended := make(chan struct{})
+	l.session, l.ended = session, ended
+
+	// A session that ends hears no more notices: the tools kept until a notice are read again, in a new session.
+	go func() {
+		session.Wait()
+		close(ended)
+	}()
+
+	return session, nil
+}
+
+// isClosed says whether c is closed.
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+// fresh says the tools listed may still be given: within the server's ttlMs, or until it says they changed.
+func (l *mcpLive) fresh(now time.Time) bool {
+	if !l.listed || l.session == nil || isClosed(l.ended) || l.changed.Load() {
+		return false
+	}
+
+	return l.listing.UntilChanged || now.Before(l.listedAt.Add(l.listing.TTL))
+}
+
+// tools are the server's tools, as kept while they are fresh, else read again. A server that cannot be read again
+// keeps the tools it last listed, as a client keeps a server's tools until it reconnects: its calls say why they fail.
+func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server, now time.Time,
+) (mcpclient.Listing, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if keyOf(srv) == l.key && l.fresh(now) {
+		return l.listing, nil
+	}
+
+	session, err := l.open(ctx, client, srv)
+	if err == nil {
+		// Before the listing: a notice that comes while it runs is for a list it may not hold.
+		l.changed.Store(false)
+
+		var listing mcpclient.Listing
+		if listing, err = session.List(ctx); err == nil {
+			l.listing, l.listedAt, l.listed = listing, now, true
+
+			return listing, nil
+		}
+
+		// A session that failed is opened again next time.
+		_ = session.Close()
+		l.session = nil
+	}
+
+	if l.listed {
+		return l.listing, nil
+	}
+
+	return mcpclient.Listing{}, err
+}
+
+// mcpConnection is a server's Connection and the server as the client speaks to it.
+func (s *Service) mcpConnection(ctx context.Context, label string) (orchestration.Connection, mcpclient.Server,
+	error,
+) {
+	if s.mcp == nil {
+		return orchestration.Connection{}, mcpclient.Server{}, fmt.Errorf("%w: this control plane speaks to no MCP "+
+			"server", orchestration.ErrUnavailable)
+	}
+
+	conn, err := s.store.ConnectionOf(ctx, MCPID, label)
+	if err != nil {
+		return orchestration.Connection{}, mcpclient.Server{}, err
+	}
+
+	srv, err := s.mcpServer(ctx, conn)
+	if err != nil {
+		return orchestration.Connection{}, mcpclient.Server{}, err
+	}
+
+	return conn, srv, nil
+}
+
+// MCPTools are the tools of the server mcp:<label> agents are given: those its include list names, when it has one,
+// less those its exclude list names, as Coder's aibridge filters a server's tools (aibridge/mcp, FilterAllowedTools:
+// the deny list wins). A name the model APIs refuse is made one they take; of two tools whose names come out the
+// same, the first is given. What the server's texts repeat of its headers is hidden.
+func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error) {
+	conn, srv, err := s.mcpConnection(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+
+	listing, err := s.liveOf(label).tools(ctx, s.mcp, srv, s.clock.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]MCPTool, 0, len(listing.Tools))
+	seen := map[string]bool{}
+
+	for _, t := range listing.Tools {
+		// The original name becomes a policy action and appears in approvals and logs.
+		// SEP-986 leaves # out of tool names. The service proxy uses it to identify input approvals.
+		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || srv.Hide(t.Name) != t.Name {
+			continue
+		}
+
+		name := agentToolName(label, t.Name)
+		if seen[name] {
+			continue
+		}
+
+		seen[name] = true
+
+		schema, err := srv.HideJSON(t.InputSchema)
+		if err != nil || t.InputSchema == nil {
+			schema = json.RawMessage(`{"type":"object"}`)
+		}
+
+		out = append(out, MCPTool{
+			Name: name, Tool: t.Name, Title: srv.Hide(t.Title), Description: srv.Hide(t.Description),
+			InputSchema: schema,
+		})
+	}
+
+	return out, nil
+}
+
+// toolIncluded says whether a server's tool is given to agents by its include and exclude lists.
+func toolIncluded(conn orchestration.Connection, tool string) bool {
+	if len(conn.ToolsInclude) > 0 && !slices.Contains(conn.ToolsInclude, tool) {
+		return false
+	}
+
+	return !slices.Contains(conn.ToolsExclude, tool)
+}
+
+// agentToolName is the name an agent calls a server's tool by: <label>__<tool>, in the characters the model APIs
+// take, at most maxMCPToolName of them.
+func agentToolName(label, tool string) string {
+	name := label + mcpToolSep + notToolNameChar.ReplaceAllString(tool, "_")
+	if len(name) > maxMCPToolName {
+		name = name[:maxMCPToolName]
+	}
+
+	return name
+}
+
+// MCPToolLabel is the label of the server whose tool an agent's tool's name names, when it names one: the part
+// before its first __, a label being lower-case letters, digits and dashes.
+func MCPToolLabel(name string) (string, bool) {
+	for i := 0; i+len(mcpToolSep) <= len(name); i++ {
+		if name[i:i+len(mcpToolSep)] == mcpToolSep {
+			label := name[:i]
+
+			return label, orchestration.ValidConnectionLabel(label) && i+len(mcpToolSep) < len(name)
+		}
+	}
+
+	return "", false
+}
+
+// CallMCP calls a tool of the server mcp:<label> by its own name, with the credential the vault keeps, within the
+// server's call timeout. A call that failed short of the server's answer closes its session; the next opens another.
+func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call) (mcpclient.Result, error) {
+	_, srv, err := s.mcpConnection(ctx, label)
+	if err != nil {
+		return mcpclient.Result{}, err
+	}
+
+	l := s.liveOf(label)
+
+	l.mu.Lock()
+	session, err := l.open(ctx, s.mcp, srv)
+	l.mu.Unlock()
+
+	if err != nil {
+		return mcpclient.Result{}, err
+	}
+
+	res, err := session.Call(ctx, call)
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		l.mu.Lock()
+		if l.session == session {
+			_ = session.Close()
+			l.session = nil
+		}
+		l.mu.Unlock()
+	}
+
+	return res, err
+}
+
+// checkToolFilter refuses an include or exclude list that is not a list of tools' names.
+func checkToolFilter(names []string) error {
+	if len(names) > maxMCPToolFilter {
+		return fmt.Errorf("%w: a list of tools names at most %d", ErrInvalid, maxMCPToolFilter)
+	}
+
+	seen := map[string]bool{}
+
+	for _, name := range names {
+		if name == "" || len(name) > maxMCPToolNameLen {
+			return fmt.Errorf("%w: a tool's name is 1 to %d characters", ErrInvalid, maxMCPToolNameLen)
+		}
+
+		if seen[name] {
+			return fmt.Errorf("%w: tool %q is named twice", ErrInvalid, name)
+		}
+
+		seen[name] = true
+	}
+
+	return nil
+}

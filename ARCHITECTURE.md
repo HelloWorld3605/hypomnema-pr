@@ -98,7 +98,7 @@ flowchart TB
         PI["pi --mode rpc"]
         RO["read-only: prompt.md (instructions, memory),<br/>models.json, settings.json, mcp.json,<br/>the chat's skills folder, AGENTS.md"]
         RW["read-write: the Bot's folder,<br/>the chat's sessions"]
-        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats"]
+        MCP["hypomnema mcp: memory, show_artifact, routines,<br/>web_search, web_fetch, generate_image,<br/>audio_transcribe, audio_speak,<br/>muse_ask, muse_chats, muse_messages,<br/>listen_search,<br/>the browser's, the phone's,<br/>superset_* with a Superset account,<br/>whatsapp_*, zalo_* on the owner's turn,<br/>chat_search over its own chats,<br/>label__tool of its remote MCP servers"]
     end
     GW["model gateway /v1<br/>the chat's key (hypomnema model-key)"]
 
@@ -2229,7 +2229,7 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: tools of remote MCP servers in a Bot's list (the servers are kept, issue #1772), pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
+  - Not built: pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -3599,9 +3599,40 @@ flowchart LR
       each run of credential characters in it of 8 bytes or more on its own, and whatever follows `Bearer ` or
       `Basic `; all are found in the text as the server wrote it and each run becomes one placeholder; the text is
       cut at 512 bytes. The idea is Coder's (`summaryError`, `newServerRedactor`); the code is written independently.
-    - Not built yet (#1772, steps 2 to 9): the servers' tools in the agent API's list, OAuth, the web page (the
-      Services group leaves the Integration out until then), resources and prompts, skills, events, apps, and
-      Context7 on zm.
+      A text is hidden once (#1796): trimmed of the spaces HTTP drops around a value too, and with its
+      percent-escapes matched in either case.
+    - A server's tools are an agent's tools (step 2; `agentapi/mcp.go`, `integration/mcptools.go`): `GET
+      /agent/v1/tools` lists them as `<label>__<tool>` (characters other than letters, digits, `_` and `-` made `_`,
+      at most 64), as Omnigent's gateway and Coder's chat loop name a server's tools, to an agent offered the
+      Connection the way every Connection reaches it: a Bot's pi by its Bot's list with the Connection on for chats, a
+      worker by its Run, the owner all; a Routine's read run none. The tool switches name Hypomnema's own tools only,
+      so they do not take a server's away. `POST /agent/v1/tools/call` reads the server again and calls the tool from
+      the control plane with the headers the vault keeps (`integration.Service.CallMCP`). Credential echoes are
+      masked in the payload, and a tool with an echo in its original name is skipped before it can become an action.
+      The log names the agent, the Connection and the tool. Arguments and results stay out of the log.
+    - Which tools: `--include a,b` gives only the tools named, `--exclude c` takes the ones named away, the exclude
+      list winning (Coder's aibridge `FilterAllowedTools`); `tools_include` and `tools_exclude` of the API, the JSON
+      columns of `connections`, both shown by `integrations mcp list`. Each tool given is an action of its
+      Connection, its id the tool's own name (`serviceproxy.MCPAction`): `integrations actions mcp:<name>` lists them
+      as the server lists them now and `integrations actions set` takes allow, ask or never for one of them. A new
+      tool asks, as Omnara asks for MCP tools by default. A call is decided by the service proxy's `Judge`, as a
+      send is: ask holds it on the owner's approval card, never refuses it without calling the server. A server's
+      request for input (MRTR) uses a separate action `<tool>#input` that goes through the approval card even
+      when the tool itself is set to allow. On approval, the client accepts the elicitation with the form's
+      defaults and continues the call, up to 10 rounds (go-sdk's
+      `maxMultiRoundTripRetries`); one the card cannot answer (Sampling, Roots, a required field with no default)
+      is refused.
+    - The control plane keeps one session a server (`mcpclient.Client.Watch`) that hears when its tools change: the
+      SDK opens `subscriptions/listen` for a 2026-07-28 server that declares `tools.listChanged`, and the standalone
+      stream of a 2025-11-25 one carries its `notifications/tools/list_changed`. The tools are kept for the server's
+      `ttlMs` (the least of its pages'; 0 is stale at once), or, in 2025-11-25, which has none, until the server says
+      they changed; then they are read again. A server that cannot be read again keeps the tools it last listed. A
+      changed address, header or timeout opens another session. When a session ends, the next read opens a new
+      one and refreshes the list. `integrations check` also invalidates the list, and removal closes the session.
+      Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
+      the list it last answered differs after a call.
+    - Not built yet (#1772, steps 3 to 9): OAuth, the web page (the Services group leaves the Integration out until
+      then), resources and prompts, skills, events, apps, and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
