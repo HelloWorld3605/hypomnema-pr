@@ -28,30 +28,28 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    reference and copy its [test repeat rules](recovery.md#flaky-tests-and-repeat-runs) into the Task's spec.
    Ask CodeRabbit only for an important GitHub pull request after its author Task succeeds. An important pull
    request adds a migration, changes security or permissions, changes merging or auto-merge, or is a large
-   change. For other pull requests, follow the usual review path. If you already requested this head, resume
-   the check wait below. Before each new request, check the time of the last request across the owner's
+   change. For other pull requests, follow the usual review path. If you already requested this head, do not
+   ask again. Before each new request, check the time of the last request across the owner's
    repositories, including other Runs. Use the owner's trigger comments and their GitHub `created_at` timestamps
    as the record. Skip the request if you already asked within the past hour. Otherwise send:
    ```sh
    gh api --method POST repos/<repo>/issues/<number>/comments -f body='@coderabbitai review'
    ```
    Use the Hypomnema GitHub launcher with the owner's Connection. This comment needs no approval. Keep the
-   comment and head in the Run's review report so a wake or handoff can resume the same wait.
+   comment and head in the Run's review report so a wake or handoff does not ask again.
 
-   Read the `CodeRabbit` check on the exact head:
-   ```sh
-   gh api --method GET repos/<repo>/commits/<sha>/check-runs -f check_name=CodeRabbit
-   ```
-   Read the check's status, conclusion and title. Only Rate limited or the coordinator's hourly limit lets an
-   eligible review proceed without CodeRabbit. After sending the comment, watch the check. Wait while the check
-   is missing, queued or in progress, reading no more often than once a minute. Create the reviewer Task only once the check has completed with a review
-   on that head, unless one of the rate limits applies. Check that the PR still has that head before dispatch.
-   For Failed or Cancelled, ask once more within the same hourly limit. Count the retry as a request and wait
-   for its result on the same head. If the hourly limit prevents the retry, proceed under that exception.
-   A Skipped check, a failed comment, or another failure after the retry leaves the review waiting. Report the
-   blocker and keep the Run open.
-2. Set `profile: reviewer`, `kind` to the work's kind and `review_of` to the succeeded author Task's id. Use
-   the same Run so the scheduler excludes the vendor that actually did the work. Never specify a model yourself.
+   CodeRabbit never holds the review. The control plane creates the reviewer Task once the pull request's checks
+   are green at its head; it waits only while CodeRabbit's review of that head is in progress, and at most 30
+   minutes after the rest of the CI ended. Skipped, rate limited, failed, canceled or missing, the review starts
+   without CodeRabbit: do not ask CodeRabbit again for that head, and do not wait for it.
+2. For a `narrow` or `broad` Task's pull request, the control plane creates the reviewer Task itself, in the
+   same Run, once the pull request's checks are green at a head that no verdict covers: one per head, with
+   `review_of` set to the author Task, and the spec below. A newer head cancels the review of an older one that
+   has not ended. Do not create it yourself: a second review of a head that a review Task of the Run is still
+   reviewing is refused, naming that Task. Create it yourself only when a `review` escalation says the control
+   plane could not, for a plan, or for a `blocked` review (step 6). Then set `profile: reviewer`, `kind` to the
+   work's kind and `review_of` to the succeeded author Task's id, in the same Run so the scheduler excludes the
+   vendor that actually did the work. Never specify a model yourself.
 3. Create the review as a Task in the same Run:
    ```text
    hypomnema tasks create <run_id> --file <tasks.json> --key <new key> --json
@@ -130,14 +128,16 @@ wait at least one minute before resuming. Report the limit and the wait in your 
    the cause needs the owner (an account, a login), or the new review is blocked too, tell the owner in one line
    what stops it and leave the Run and pull request open with auto-merge off.
 7. Request CodeRabbit on a fix round's new head only when a Critical or Major finding was fixed on an important
-   pull request. Use the same hourly limit and wait in step 1. The `review` command requests an incremental
-   review. Have the updated pull request, at its new head, reviewed by a new review Task. Unlike the first round, its spec carries
+   pull request. Use the same hourly limit as step 1. The `review` command requests an incremental
+   review. The updated pull request, at its new head, is reviewed by a new review Task, which the control plane
+   creates once that head is green (step 2). Unlike the first round, its spec carries
    what the rounds before found, so it can tell what was fixed: the pull request's URL, `Head:` set to the updated head, and
    the spec as before, then
    - `## Earlier review (Task <review_task_id>)`: that review's verdict, its `Head:` and its findings, pasted word
      for word;
    - `## The author's answer (Task <task_id>)`: the report the worker gave after the follow-up, word for word;
-   - `## Still disputed`: each finding the author did not fix and said why, or none.
+   - `## Still disputed`: each finding the author did not fix and said why, or none. The control plane writes the
+     first two and leaves this one out: the author's answer says what it did not fix.
 
    Size the review to the change. Round 1 was the full review at the code-ready head. From round 2, ask the
    reviewer to check each earlier finding (fixed, still open or disputed) and only `git diff <reviewed_sha>..<head>`,

@@ -2965,7 +2965,9 @@ flowchart LR
       time never loses to one with a time), but a read that found the pull request merged or
       closed never wins so, and a reopen's pending stands;
       `pull_request` `closed` marks it merged or closed and settles a followed pull request (#1053) without reading
-      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest.
+      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest. `check_suite` or
+      `workflow_run` `completed` on a pull request the follower follows also reads it once and may start its
+      review (issue #1801, below).
     - **CI on the base after a merge** (issue #1780, `githubapp/mergedci.go`, `orchestration/mergedci.go`): a
       followed pull request's `pull_request` escalation that says it merged keeps the branch it merged into
       (`base`) and the commit its merge made there (`merge_commit`), from the delivery's `base.ref` and
@@ -7607,9 +7609,10 @@ The owner's commands:
   and the owner told the verdict and findings, without adding a Task. Once an important GitHub pull request's
   author Task succeeds, the coordinator requests a CodeRabbit review through `gh api` at most once an hour
   across the owner's repositories (#1339). The service proxy sends this REST comment with the GitHub Connection
-  token and the owner's standing approval. The coordinator waits for a completed review on the head before
-  dispatching the reviewer, except on a CodeRabbit rate limit or its own hourly limit. A failed or cancelled
-  review gets one retry under the same limit. A fix head gets an incremental request only if a Critical or Major
+  token and the owner's standing approval. CodeRabbit never holds the review (issue #1801; owner, 2026-12-03): the
+  control plane creates the reviewer Task (below) and waits only for a CodeRabbit review in progress on the head,
+  for at most 30 minutes; skipped, rate limited, failed, canceled or missing, CodeRabbit is not asked again for
+  that head. A fix head gets an incremental request only if a Critical or Major
   finding was fixed. The reviewer answers findings against the head. CodeRabbit is never a merge condition.
   The model is the profile's unless the owner names one, and a profile or model that cannot be served is
   reported, not replaced. The skill's files hold no source comments, since a coordinator turn reads them whole;
@@ -7660,6 +7663,36 @@ The owner's commands:
   `## Reviewed head` section appended to its spec, naming the Task, verdict and head of the latest one and asking
   for that verdict's findings and `git diff <reviewed_sha>..<head>`. A spec without `Head:` is not refused.
   Verdicts given before the migration that adds `review_verdicts` are not recorded.
+  The control plane creates the reviewer Task of a green pull request itself (issue #1801,
+  `orchestration/reviewstart.go`), where only the coordinator did before and a green pull request could wait for
+  it for hours (PR #1760); CodeRabbit reviews every pull request on open and each push without being asked, and
+  Omnigent Polly's review step is fixed in its workflow (`examples/polly/config.yaml:182-199`). Both the
+  follower's minute pass, for a followed pull request that is open and not settled, and the GitHub App's
+  `check_suite` or `workflow_run` `completed` on a followed pull request (one more read with the App's token,
+  `githubapp.reviewIfGreen`, then `orchestration.StartReviewOf`) look at its head. The reviewer Task is created
+  when the followed Task is `narrow` or `broad` (a `quick` one gets none), the pull request is open at a full SHA,
+  no Task that has not ended pushes to its branch, no later succeeded Task of the Run pushed to it, its CI is
+  green as a wait judges it (`githost.ciOf`: every check of the head ended, the required ones, or all when none is,
+  passed) with CodeRabbit's check left aside, no verdict of any Run covers the head, and no reviewer Task of the
+  Run names that pull request at that head, however it ended (or names it without a head and has not ended): one
+  reviewer Task per head, the head kept in its spec's `Head:` line, as Orca reports one CI result per head,
+  deduplicated by each check's run id (`src/main/github/pr-watch/pr-check-occurrence.ts:72-117`). A CodeRabbit
+  check still running holds it until 30 minutes after the rest of the head's CI ended (`codeRabbitWait`, from
+  CodeRabbit's docs: its reviews "may take 7 to 30+ minutes", `docs.coderabbit.ai/cli/cursor-integration`); any
+  other CodeRabbit state holds nothing. In one transaction that reads again that the Run is open, the Task
+  succeeded with the Dispatch read and its report is not settled, a reviewer Task of the Run for an older head
+  that has not ended is canceled (a newer head supersedes it), and the new one is added as the coordinator would:
+  profile `reviewer`, the author's kind, `review_of` the followed Task (so the scheduler excludes its vendor), spec
+  `Review pull request: <url>`, `Head: <sha>`, a line saying the control plane started it, and the spec the change
+  was made from (of the Task it continues, if any); from the second round, with a verdict on an earlier head, also
+  `## Earlier review (Task <id>)` with that review's summary and, when the author finished after it, `## The
+  author's answer (Task <id>)` with its report, word for word, at `medium` effort, and `## Reviewed head` from the
+  verdict rule. It waits like any Task, its waiting reason saying why when no reviewer entry can run it (#1424). When
+  the Task cannot be created at all (a profile gone, an author whose vendor cannot be told), one `escalation` of
+  kind `review` (`state` `not_started`, `pull_request`, `head`, `reason`) is written for that Task and head, which
+  wakes the Run's chat; the coordinator's `Still disputed` section is not written by the control plane. Creating a
+  reviewer-profile Task whose spec names a pull request and a `Head:` that a reviewer Task of the same Run, not
+  ended, already reviews is refused (409) naming that Task, whoever made either.
   The control plane posts a commit status `review` on the head a verdict covers (issue #1279,
   `orchestration/reviewstatus.go`, after claude-code-action's `agent-approval-check`, a commit status on the head
   made a required check): `success` for `correct` ("correct: reviewed by Task <id>"), `failure` for `incorrect` or

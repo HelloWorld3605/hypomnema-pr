@@ -1315,6 +1315,8 @@ func wakeText(e store.Event) string {
 			return pullRequestWakeText(e, p)
 		case EscalationMergedCI:
 			return mergedCIWakeText(e, p)
+		case EscalationReview:
+			return reviewRefusedWakeText(e, p)
 		}
 
 		return fmt.Sprintf("Escalation (%s) on task %s of run %s: hypomnema tasks show %s --json", str("kind"),

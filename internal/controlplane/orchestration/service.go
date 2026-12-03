@@ -486,6 +486,9 @@ func (s *Service) insertTasks(ctx context.Context, q *store.Queries, now int64, 
 		if err := checkTaskProfile(ctx, q, nt, vendor); err != nil {
 			return nil, err
 		}
+		if err := reviewUnderway(ctx, q, runID, nt); err != nil {
+			return nil, err
+		}
 		if nt.Spec, err = reviewedHead(ctx, q, nt); err != nil {
 			return nil, err
 		}

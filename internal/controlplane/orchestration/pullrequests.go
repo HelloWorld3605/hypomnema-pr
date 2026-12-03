@@ -482,6 +482,13 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 			} else if found && outcome != PullRequestGone {
 				seen[strings.ToLower(f.URL)] = true
 			}
+
+			// Open and fine: a narrow or broad Task's green head gets its reviewer Task (issue #1801).
+			if err == nil && outcome == PullRequestPending {
+				if _, err := s.startReview(ctx, f, st); err != nil {
+					errs = append(errs, err)
+				}
+			}
 		}
 	}
 
