@@ -60,8 +60,8 @@ func TestAReviewWaitingOnItsChainSaysTheAuthorsVendorWasSkipped(t *testing.T) {
 }
 
 // Review of PR #1771: Codex meets its limit under way, with no wait stored for its model, and Claude rests. The Task
-// keeps its accounts_cooling line and says when Codex's limit resets, the time its last Dispatch was told, as well as
-// Claude's.
+// keeps its accounts_cooling line and says when Codex is tried again, the time the scheduler holds it to (a minute,
+// RateLimitCooldown, as the gateway knows no reset), as well as when Claude rests until.
 func TestReview1771DefaultCodexStreamWaitShowsBothDeadlines(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
@@ -72,13 +72,13 @@ func TestReview1771DefaultCodexStreamWaitShowsBothDeadlines(t *testing.T) {
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
 	require.Equal(t, "codex-subscription/gpt-6.2-sol", first.Model)
-	codex := t0.Add(time.Minute)
-	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureRateLimited, ResetsAt: &codex}))
+	require.NoError(t, w.finish(w.begin(first.ID), Outcome{Class: FailureRateLimited}))
+	codex := t0.Add(RateLimitCooldown)
 
 	w.alive(w.node)
 	require.Empty(t, w.schedule().Created)
 	assert.Equal(t, "accounts_cooling\n"+
-		"codex-subscription/gpt-6.2-sol: its limit resets at "+codex.Format(time.RFC3339)+"\n"+
+		"codex-subscription/gpt-6.2-sol: tried again at "+codex.Format(time.RFC3339)+"\n"+
 		"claude-subscription/claude-opus-5-5: no account free until "+claude.Format(time.RFC3339),
 		w.task(task.ID).WaitingReason)
 }
@@ -95,8 +95,8 @@ func TestReview1771ClearsReasonForRemovedEarlierEntry(t *testing.T) {
 	require.Len(t, created, 1)
 	onClaude := w.dispatchOf(created[0])
 	require.Equal(t, "claude-subscription/claude-opus-5-5", onClaude.Model)
-	claude := t0.Add(30 * time.Minute)
-	require.NoError(t, w.finish(w.begin(onClaude.ID), Outcome{Class: FailureRateLimited, ResetsAt: &claude}))
+	require.NoError(t, w.finish(w.begin(onClaude.ID), Outcome{Class: FailureRateLimited}))
+	claude := t0.Add(RateLimitCooldown)
 
 	w.alive(w.node)
 	require.Empty(t, w.schedule().Created)
@@ -108,5 +108,6 @@ func TestReview1771ClearsReasonForRemovedEarlierEntry(t *testing.T) {
 	w.alive(w.node)
 	require.Empty(t, w.schedule().Created)
 	first, _, _ := strings.Cut(reason, "\n")
-	assert.Equal(t, first, w.task(task.ID).WaitingReason)
+	assert.Equal(t, first+"\nclaude-subscription/claude-opus-5-5: tried again at "+claude.Format(time.RFC3339),
+		w.task(task.ID).WaitingReason)
 }

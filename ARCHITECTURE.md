@@ -2749,7 +2749,10 @@ flowchart LR
   that first line as it was, its own entry's, and has after it a line for each other entry of the chain, as that
   pass's placement found it: `<provider>/<model>: no account free until <time>` (a gateway model wait or an account
   cooling), `skipped, it already answered this Task`, `skipped, the same vendor as the author (<vendor>)`, waiting for
-  the first answer to another Task's request, or `no node or account fits`. Only the text is kept; which entry is
+  the first answer to another Task's request, or `no node or account fits`. Under the generic `accounts_cooling`,
+  the Task's own entry gets a line too, `<provider>/<model>: tried again at <time>`, the later of its rest and its
+  `not_before`. The lines are made again each pass, so an entry the routing dropped is no longer named. Only the
+  text is kept; which entry is
   placed does not change. The CLI prints the other lines indented under the first, and the Task's panel lists them
   under "Other models of its chain". The API's Node has `max_dispatches` (left out for none), `reserved`,
   `allocatable` and `requested`; the Machines page shows the cap beside the running count and what is requested of

@@ -6995,7 +6995,8 @@ components:
             no_node_has_tool:<tool>, or "no account free for <model> until <time>". A Task that waits after its chain
             of models was tried has that line first and, after it, a line for each other entry of the chain saying
             why it cannot run now: resting until when, skipped because it already answered the Task or is of the
-            author's vendor, or no node or account fits (issue #1424).
+            author's vendor, or no node or account fits; under accounts_cooling, its own entry's line says when it
+            is tried again (issue #1424).
         continues:
           type: string
           description: The Task whose branch and pull request this Task continues (issue #690).

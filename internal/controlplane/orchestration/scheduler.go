@@ -250,6 +250,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			r = back
 		}
 	}
+	earlier := len(tried) // the lines of the entries before its own, which go before its own line
 	// Held on its entry, it goes down the chain as it is now when that has an entry for it its chain did not have
 	// when the wait was set (issue #1446).
 	if spec == nil && held && !stale {
@@ -260,9 +261,11 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		}
 		if spec == nil {
 			// Its not_before holds it; why it waits on its entry was said when it was set, and stays the first line.
+			// The other lines are made again each pass, so an entry the chain no longer has is not named.
 			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
-			shown, err := chainWait(ctx, q, task, or(first, ReasonAccountsCooling), tried)
-			if err != nil || shown == or(first, ReasonAccountsCooling) {
+			first = or(first, ReasonAccountsCooling)
+			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, first, tried, earlier))
+			if err != nil || !task.WaitingReason.Valid && shown == first {
 				return err
 			}
 			return recordTaskWait(ctx, q, task, shown)
@@ -297,7 +300,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 				}
 			}
 			if triedChain || len(tried) > 0 {
-				if shown, err = chainWait(ctx, q, task, shown, tried); err != nil {
+				if shown, err = chainWait(ctx, q, task, shown, p.withOwnLine(task, r, shown, tried, earlier)); err != nil {
 					return err
 				}
 			}

@@ -152,6 +152,25 @@ func restingLine(name string, until int64) string {
 	return fmt.Sprintf("%s: no account free until %s", name, millis(until).Format(time.RFC3339))
 }
 
+// withOwnLine is the other entries' lines with, at its place in the chain, one for the Task's own entry when its first
+// line is the generic accounts_cooling: when the scheduler tries that entry again, as this pass found it, the later of
+// its model's or accounts' rest (roleCoolingUntil, with its last rate-limited Dispatch's reset) and its not_before.
+func (p *placement) withOwnLine(task store.Task, r resolved, first string, tried []string, at int) []string {
+	if first != ReasonAccountsCooling || len(r.chain) == 0 || r.chainIndex >= len(r.chain) {
+		return tried
+	}
+	until := p.roleCoolingUntil(r)
+	if task.NotBefore.Int64 > p.now {
+		until = max(until, task.NotBefore.Int64)
+	}
+	if until == 0 {
+		return tried
+	}
+	line := fmt.Sprintf("%s: tried again at %s", entryName(r.chain[r.chainIndex]), millis(until).Format(time.RFC3339))
+	at = min(at, len(tried))
+	return slices.Concat(tried[:at:at], []string{line}, tried[at:])
+}
+
 // unplacedLine is an entry that is not resting and still found no place: its model waits for another Task's first
 // request to be answered (asksAlone), or no node or account fits, with the scheduler's reason when it has one.
 func (p *placement) unplacedLine(name string, r resolved, wait string) string {
