@@ -1020,6 +1020,9 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 			"asked again for that head",
 		"The control plane creates the reviewer Task itself once the pull request's checks are green at a head " +
 			"that has no verdict, one per head",
+		// Review round 1 of PR #1809: CodeRabbit's check on the head is read before any request.
+		"First read the CodeRabbit check on the pull request's current head: when it skipped, was rate limited, " +
+			"failed, was canceled or is missing, do not ask CodeRabbit for that head",
 	} {
 		assert.Contains(t, strings.Join(strings.Fields(out), " "), want,
 			"the coordinator's CodeRabbit rules (issues #1339, #1801): %s", want)
@@ -1066,6 +1069,10 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 			"CodeRabbit again for that head, and do not wait for it.",
 		"the control plane creates the reviewer Task itself, in the same Run, once the pull request's checks are " +
 			"green at a head that no verdict covers: one per head",
+		// Review round 1 of PR #1809: the check is read before the request, not after it.
+		"Before any request, read the `CodeRabbit` check on the pull request's current head",
+		"When the check skipped, was rate limited, failed, was canceled or is missing, do not send the request for " +
+			"that head",
 	} {
 		assert.Contains(t, strings.Join(strings.Fields(out), " "), want,
 			"the CodeRabbit review reference (issues #1339, #1801): %s", want)
