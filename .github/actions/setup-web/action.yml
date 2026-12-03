@@ -14,11 +14,34 @@ runs:
       with:
         node-version: 24
         package-manager-cache: false
+    # pnpm/action-setup can report success with a pnpm that prints nothing and
+    # exits 0 for every command (run 47033199638, issue #1773), so the pnpm on
+    # PATH is checked against web/package.json's packageManager before its store
+    # path is trusted. An empty store path falls back to pnpm's documented
+    # default storeDir (https://pnpm.io/settings/store#storedir); the cache steps
+    # never get an empty path.
     - name: Resolve the pnpm cache inputs
       id: pnpm_store
       shell: bash
       run: |
-        echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+        want=$(node -p 'require("./web/package.json").packageManager.split("@")[1].split("+")[0]')
+        got=$(pnpm --version 2>&1) || true
+        if [ "$got" != "$want" ]; then
+          echo "::error title=pnpm is not usable::'pnpm --version' printed '${got}', expected '${want}' from web/package.json's packageManager. The pnpm that pnpm/action-setup installed is broken; see that step's log."
+          exit 1
+        fi
+        store=$(pnpm store path | tail -n 1) || store=
+        if [ -z "$store" ]; then
+          if [ -n "${PNPM_HOME:-}" ]; then
+            store=$PNPM_HOME/store
+          elif [ -n "${XDG_DATA_HOME:-}" ]; then
+            store=$XDG_DATA_HOME/pnpm/store
+          else
+            store=$HOME/.local/share/pnpm/store
+          fi
+          echo "::warning title=pnpm store path was empty::'pnpm store path' printed nothing; caching pnpm's default storeDir ${store} instead."
+        fi
+        echo "path=$store" >> "$GITHUB_OUTPUT"
         echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
     - name: Restore or populate the pnpm store
       if: inputs.save-cache == 'true'
