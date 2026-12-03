@@ -194,6 +194,14 @@ const limits: Record<string, object> = {
     ],
     read_at: iso(now - 20_000),
   },
+  // A subscription's week is used up (review of PR #1829): the bar says which window rests, and its reset.
+  acc_week: {
+    windows: [
+      { name: "5 hours", used_percent: 20, resets_at: iso(now + 2 * 3600_000) },
+      { name: "week", used_percent: 100, resets_at: iso(now + 4 * 86_400_000) },
+    ],
+    read_at: iso(now - 20_000),
+  },
   // An Antigravity account counts its quota per group of models, a five-hour and a weekly window each (issue #576).
   acc_trial: {
     windows: [
@@ -726,9 +734,13 @@ test("an account waiting for its weekly reset says so", async ({ page }) => {
   await page.goto("/settings/models")
 
   const claude = await card(page, "Claude")
-  await expect(
-    claude.getByLabel("Claude account work").getByTitle("The weekly usage window is used up."),
-  ).toHaveText(`Usage limit, resets ${when}`)
+  const work = claude.getByLabel("Claude account work")
+  await expect(work.getByTitle("The weekly usage window is used up.")).toHaveText(
+    `Usage limit, resets ${when}`,
+  )
+  // The bar names the window that is used up, so the state says "weekly" on the page itself, not only in the title.
+  await expect(work.getByTestId("limits")).toContainText("Week")
+  await expect(work.getByTestId("limits")).toContainText(`resets ${when}`)
 
   expect(await fits(page)).toBe(true)
   await claude.scrollIntoViewIfNeeded()
