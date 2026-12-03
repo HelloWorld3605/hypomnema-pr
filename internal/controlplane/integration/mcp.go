@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/vault"
@@ -19,9 +21,11 @@ import (
 // Remote MCP servers as an Integration (issue #1772, decisions 1, 6, 8 and 11): each server is a Connection
 // mcp:<label>, with its address, the headers it is sent with and its timeouts. The control plane is the client
 // (mcpclient): no agent and no node ever holds a server's credential, as Coder's chat loop, Onyx and Omnigent keep
-// it on their server. The headers are sealed in the vault, as every Connection's credential; the address and the
-// timeouts are the Connection's own. A server's status is read when it is added, when the owner checks it again,
-// and once after a restart, as Coder lists a server's tools when it connects (agent/x/agentmcp/manager.go:761-850).
+// it on their server. The headers are sealed in the vault, as every Connection's credential, together with the
+// address they are sent to: a check reads both from one version of the secret, so a key is never sent to an address
+// it was not given for, even while the owner moves the server. The Connection keeps the address too, to be shown,
+// and the timeouts. A server's status is read when it is added, when the owner checks it again, and once after a
+// restart, as Coder lists a server's tools when it connects (agent/x/agentmcp/manager.go:761-850).
 
 const (
 	// maxMCPHeaders bounds the headers of one server, and maxMCPHeaderBytes all of them together.
@@ -112,22 +116,9 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 		}
 	}
 
-	secret := connectionSecretName(d.ID, label)
-	if err := s.keepMCPHeaders(ctx, d, label, secret, m.Headers); err != nil {
-		return Connection{}, err
-	}
-
-	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
-		Integration: d.ID, Label: label, Account: u.Host, Secret: secret, Address: u.String(),
-	}, m.Chats)
+	saved, err := s.saveMCP(ctx, d, label, u.String(), u.Host, m)
 	if err != nil {
 		return Connection{}, err
-	}
-
-	if m.ConnectTimeout != nil || m.CallTimeout != nil {
-		if saved, err = s.store.SetConnectionTimeouts(ctx, d.ID, label, m.ConnectTimeout, m.CallTimeout); err != nil {
-			return Connection{}, err
-		}
 	}
 
 	s.checkMCP(ctx, d, saved)
@@ -139,35 +130,94 @@ func (s *Service) ConnectMCP(ctx context.Context, integration, label string, m M
 	return s.view(ctx, d, saved), nil
 }
 
-// keepMCPHeaders seals a server's headers, as one JSON object; nil keeps the ones kept, or none for a new label.
-func (s *Service) keepMCPHeaders(ctx context.Context, d Definition, label, secret string, headers map[string]string,
-) error {
-	_, err := s.vault.Get(ctx, secret)
+// sealedMCP is what the vault holds of a server: the address its headers are sent to, and the headers.
+type sealedMCP struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+}
 
-	switch {
-	case err == nil && headers == nil:
-		return nil
-	case err != nil && !errors.Is(err, vault.ErrNotFound):
-		return vaultError(err)
-	case headers == nil:
-		headers = map[string]string{}
+// saveMCP seals a server's address with its headers, then keeps its Connection. One change at a time: the headers a
+// change keeps are the ones of the change before it. A Connection that cannot be saved puts back what the vault
+// held, so the address shown is the address used.
+func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, host string, m MCPServer,
+) (orchestration.Connection, error) {
+	s.mcpWriteMu.Lock()
+	defer s.mcpWriteMu.Unlock()
+
+	secret := connectionSecretName(d.ID, label)
+
+	before, existed, err := s.openMCP(ctx, secret)
+	if err != nil {
+		return orchestration.Connection{}, err
 	}
 
-	raw, err := json.Marshal(headers)
+	sealed := sealedMCP{URL: address, Headers: m.Headers}
+	if sealed.Headers == nil {
+		sealed.Headers = before.Headers
+	}
+
+	if sealed.Headers == nil {
+		sealed.Headers = map[string]string{}
+	}
+
+	if err := s.sealMCP(ctx, d, label, secret, sealed, existed); err != nil {
+		return orchestration.Connection{}, err
+	}
+
+	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: d.ID, Label: label, Account: host, Secret: secret, Address: address,
+	}, m.Chats)
+	if err == nil && (m.ConnectTimeout != nil || m.CallTimeout != nil) {
+		saved, err = s.store.SetConnectionTimeouts(ctx, d.ID, label, m.ConnectTimeout, m.CallTimeout)
+	}
+
+	if err != nil {
+		s.unsealMCP(ctx, d, label, secret, before, existed)
+
+		return orchestration.Connection{}, err
+	}
+
+	return saved, nil
+}
+
+// openMCP is what the vault holds of a server; existed is false when it holds nothing.
+func (s *Service) openMCP(ctx context.Context, secret string) (sealedMCP, bool, error) {
+	opened, err := s.vault.Open(ctx, secret)
+	if errors.Is(err, vault.ErrNotFound) {
+		return sealedMCP{}, false, nil
+	}
+
+	if err != nil {
+		return sealedMCP{}, false, vaultError(err)
+	}
+
+	var sealed sealedMCP
+	if err := json.Unmarshal([]byte(opened.Payload[vault.KeyValue]), &sealed); err != nil || sealed.URL == "" {
+		return sealedMCP{}, true, errors.New("what is kept of this server cannot be read; remove it and add it again")
+	}
+
+	return sealed, true, nil
+}
+
+// sealMCP writes a server's address and headers as one version of its secret.
+func (s *Service) sealMCP(ctx context.Context, d Definition, label, secret string, sealed sealedMCP, existed bool,
+) error {
+	raw, err := json.Marshal(sealed)
 	if err != nil {
 		return fmt.Errorf("sealing the headers: %w", err)
 	}
 
 	payload := vault.Payload{vault.KeyValue: string(raw)}
 
-	_, err = s.vault.Create(ctx, vault.NewSecret{
-		Name: secret, Kind: vault.KindGeneric, Payload: payload,
-		Metadata: map[string]string{
-			"integration": d.ID, "connection": label, "what": "the headers an MCP server is sent with",
-		},
-	})
-	if errors.Is(err, vault.ErrConflict) {
+	if existed {
 		_, err = s.vault.Rotate(ctx, secret, payload)
+	} else {
+		_, err = s.vault.Create(ctx, vault.NewSecret{
+			Name: secret, Kind: vault.KindGeneric, Payload: payload,
+			Metadata: map[string]string{
+				"integration": d.ID, "connection": label, "what": "an MCP server's address and the headers it is sent with",
+			},
+		})
 	}
 
 	if err != nil {
@@ -177,8 +227,21 @@ func (s *Service) keepMCPHeaders(ctx context.Context, d Definition, label, secre
 	return nil
 }
 
-// checkHeaders refuses what is not a header a request can carry, before anything is kept: a name must be a token
-// (RFC 9110), a value one line.
+// unsealMCP puts back what the vault held before a change whose Connection was not saved. It cannot fail the
+// change more: the change already failed, and says so.
+func (s *Service) unsealMCP(ctx context.Context, d Definition, label, secret string, before sealedMCP, existed bool) {
+	if existed {
+		_ = s.sealMCP(ctx, d, label, secret, before, true)
+
+		return
+	}
+
+	_ = s.vault.Delete(ctx, secret)
+}
+
+// checkHeaders refuses what is not a header a request can carry, before anything is kept: a name and a value as Go's
+// HTTP transport sends them (httpguts, which it checks a request's headers with: no control byte but a tab, no DEL),
+// and a value that is not empty.
 func checkHeaders(headers map[string]string) error {
 	if len(headers) > maxMCPHeaders {
 		return fmt.Errorf("%w: an MCP server is sent at most %d headers", ErrInvalid, maxMCPHeaders)
@@ -189,13 +252,13 @@ func checkHeaders(headers map[string]string) error {
 	for name, value := range headers {
 		size += len(name) + len(value)
 
-		if name == "" || strings.IndexFunc(name, func(r rune) bool { return !isTokenChar(r) }) >= 0 {
+		if !httpguts.ValidHeaderFieldName(name) {
 			return fmt.Errorf("%w: %q is not a header's name", ErrInvalid, name)
 		}
 
-		if value == "" || strings.ContainsAny(value, "\r\n\x00") {
+		if strings.TrimSpace(value) == "" || !httpguts.ValidHeaderFieldValue(value) {
 			// The value is a secret: the error names the header only.
-			return fmt.Errorf("%w: the value of header %s is empty or not one line", ErrInvalid, name)
+			return fmt.Errorf("%w: the value of header %s is empty or holds a control character", ErrInvalid, name)
 		}
 
 		switch http.CanonicalHeaderKey(name) {
@@ -212,10 +275,6 @@ func checkHeaders(headers map[string]string) error {
 	return nil
 }
 
-func isTokenChar(r rune) bool {
-	return r < 0x7f && r > 0x20 && !strings.ContainsRune(`"(),/:;<=>?@[\]{}`, r)
-}
-
 func headerNames(headers map[string]string) []string {
 	names := make([]string, 0, len(headers))
 	for name := range headers {
@@ -227,31 +286,35 @@ func headerNames(headers map[string]string) []string {
 	return names
 }
 
-// mcpServer is a server's Connection as the client speaks to it, its headers opened.
+// mcpServer is a server as the client speaks to it: its address and headers from one version of its secret, never
+// the address of the Connection, which a change may have saved before or after them.
 func (s *Service) mcpServer(ctx context.Context, conn orchestration.Connection) (mcpclient.Server, error) {
-	opened, err := s.vault.Open(ctx, conn.Secret)
+	sealed, existed, err := s.openMCP(ctx, conn.Secret)
 	if err != nil {
-		return mcpclient.Server{}, vaultError(err)
+		return mcpclient.Server{}, err
 	}
 
-	var headers map[string]string
-	if err := json.Unmarshal([]byte(opened.Payload[vault.KeyValue]), &headers); err != nil {
-		return mcpclient.Server{}, errors.New("the headers kept for this server cannot be read; add it again")
+	if !existed {
+		return mcpclient.Server{}, errors.New("nothing is kept of this server's headers; add it again")
 	}
 
 	return mcpclient.Server{
-		URL: conn.Address, Headers: headers, ConnectTimeout: conn.ConnectTimeout, CallTimeout: conn.CallTimeout,
+		URL: sealed.URL, Headers: sealed.Headers, ConnectTimeout: conn.ConnectTimeout, CallTimeout: conn.CallTimeout,
 	}, nil
 }
 
 // checkMCP reads a server's status and keeps it: a server that asks for a sign-in marks its Connection as needing
-// one, as an account the service refused, and one that answers clears it.
+// one, as an account the service refused, and one that answers clears it. Each check takes a generation as it
+// starts; one that a later check, or the server's removal, superseded while it ran keeps nothing.
 func (s *Service) checkMCP(ctx context.Context, d Definition, conn orchestration.Connection) {
 	key := accountKey(d.ID, conn.Label)
 
-	s.mu.Lock()
+	s.mcpMu.Lock()
+	s.mcpSeq++
+	generation := s.mcpSeq
+	s.mcpGen[key] = generation
 	s.mcpStatus[key] = MCPStatus{State: mcpclient.StateFetchingTools}
-	s.mu.Unlock()
+	s.mcpMu.Unlock()
 
 	var got mcpclient.Status
 
@@ -269,16 +332,16 @@ func (s *Service) checkMCP(ctx context.Context, d Definition, conn orchestration
 		status.Tools = append(status.Tools, t.Name)
 	}
 
-	s.mu.Lock()
-	// A server removed while it was checked stays removed.
-	if _, ok := s.mcpStatus[key]; ok {
-		s.mcpStatus[key] = status
-	}
-	s.mu.Unlock()
+	// Held while the flag is written too, so that a later check's flag is never written before this one's.
+	s.mcpMu.Lock()
+	defer s.mcpMu.Unlock()
 
-	if failed := got.State == mcpclient.StateNeedsSignIn; failed != conn.SignInFailed {
-		_ = s.store.SetConnectionSignInFailed(ctx, d.ID, conn.Label, failed)
+	if s.mcpGen[key] != generation {
+		return
 	}
+
+	s.mcpStatus[key] = status
+	_ = s.store.SetConnectionSignInFailed(ctx, d.ID, conn.Label, got.State == mcpclient.StateNeedsSignIn)
 }
 
 // mcpView is a server's status as last read. A server not read since the control plane started is read now, in
@@ -286,14 +349,14 @@ func (s *Service) checkMCP(ctx context.Context, d Definition, conn orchestration
 func (s *Service) mcpView(ctx context.Context, d Definition, c orchestration.Connection) *MCPStatus {
 	key := accountKey(d.ID, c.Label)
 
-	s.mu.Lock()
+	s.mcpMu.Lock()
 	status, known := s.mcpStatus[key]
 
 	if !known && s.mcp != nil {
 		status = MCPStatus{State: mcpclient.StateFetchingTools}
 		s.mcpStatus[key] = status
 	}
-	s.mu.Unlock()
+	s.mcpMu.Unlock()
 
 	if !known && s.mcp != nil {
 		// Bounded by the server's connect timeout; not by the request that asked, which may end first.
@@ -338,19 +401,48 @@ func (s *Service) checkMCPAgain(ctx context.Context, d Definition, label string)
 	return s.view(ctx, d, conn), nil
 }
 
-// forgetMCP removes a server's Connection, its status and its headers.
+// forgetMCP removes a server's Connection, its status and its headers. The headers go last, since the vault keeps a
+// secret a Connection names; when they cannot go, the removal fails and a later one deletes them
+// (forgetMCPHeaders), so it never says done while they stay.
 func (s *Service) forgetMCP(ctx context.Context, d Definition, conn orchestration.Connection) error {
+	s.mcpWriteMu.Lock()
+	defer s.mcpWriteMu.Unlock()
+
 	if _, err := s.store.RemoveConnection(ctx, d.ID, conn.Label); err != nil {
 		return err
 	}
 
-	s.mu.Lock()
-	delete(s.mcpStatus, accountKey(d.ID, conn.Label))
-	s.mu.Unlock()
+	s.mcpMu.Lock()
+	key := accountKey(d.ID, conn.Label)
+	delete(s.mcpStatus, key)
+	delete(s.mcpGen, key)
+	s.mcpMu.Unlock()
 
 	if err := s.vault.Delete(ctx, conn.Secret); err != nil && !errors.Is(err, vault.ErrNotFound) {
-		return vaultError(err)
+		return fmt.Errorf("the server is removed, but its headers are still in the vault; remove it again: %w",
+			vaultError(err))
 	}
 
 	return nil
+}
+
+// forgetMCPHeaders deletes the headers a removal left in the vault; false when there were none.
+func (s *Service) forgetMCPHeaders(ctx context.Context, d Definition, label string) (bool, error) {
+	s.mcpWriteMu.Lock()
+	defer s.mcpWriteMu.Unlock()
+
+	if _, err := s.store.ConnectionOf(ctx, d.ID, label); err == nil {
+		return false, nil
+	}
+
+	err := s.vault.Delete(ctx, connectionSecretName(d.ID, label))
+	if errors.Is(err, vault.ErrNotFound) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, vaultError(err)
+	}
+
+	return true, nil
 }

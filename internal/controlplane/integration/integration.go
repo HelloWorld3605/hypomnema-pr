@@ -113,8 +113,14 @@ type Service struct {
 	deviceMu sync.Mutex
 	// mcp speaks to the remote MCP servers, and mcpStatus is what was last read of each, by "integration:label"
 	// (mcp.go); mcp is nil when none was wired.
-	mcp       *mcpclient.Client
-	mcpStatus map[string]MCPStatus
+	mcp *mcpclient.Client
+	// mcpMu guards mcpStatus and mcpGen, the generation of the check of each server that may still keep its result;
+	// mcpSeq numbers the checks. mcpWriteMu orders the changes of a server: an add, a change, a removal.
+	mcpMu      sync.Mutex
+	mcpStatus  map[string]MCPStatus
+	mcpGen     map[string]uint64
+	mcpSeq     uint64
+	mcpWriteMu sync.Mutex
 }
 
 // signIn is one sign-in the owner started and has not completed.
@@ -143,7 +149,7 @@ func New(store Store, secrets *vault.Service, clock platform.Clock, newID func(s
 		newID: newID, signIns: map[string]*signIn{}, appTokens: map[string]Token{},
 		accounts: map[string]accountSession{}, accountWays: newAccountWays(), roles: map[string]awsRole{},
 		after: time.After, devices: map[string]messaging.Service{}, held: map[string]messaging.Account{},
-		mcpStatus: map[string]MCPStatus{},
+		mcpStatus: map[string]MCPStatus{}, mcpGen: map[string]uint64{},
 	}
 }
 
@@ -765,6 +771,13 @@ func (s *Service) Disconnect(ctx context.Context, integration, label string) (re
 	}
 
 	conn, err := s.store.ConnectionOf(ctx, d.ID, label)
+	if errors.Is(err, orchestration.ErrNotFound) && d.IsMCP() {
+		// A removal whose headers could not be deleted is finished by the next one.
+		if left, ferr := s.forgetMCPHeaders(ctx, d, label); ferr != nil || left {
+			return left, ferr
+		}
+	}
+
 	if err != nil {
 		return false, err
 	}
