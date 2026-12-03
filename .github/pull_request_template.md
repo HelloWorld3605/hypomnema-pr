@@ -1,5 +1,5 @@
 <!--
-Title: `type(scope): summary (#<issue>)`. Put `Closes #<issue>` on the first line below.
+Title: `type(scope): summary (#<issue>)`. Put `Closes #<issue>` on the first line below when this PR completes the issue, `Refs #<issue>` when it does part of it.
 Sections and their rules: docs/conventions.md, "Pull requests".
 -->
 

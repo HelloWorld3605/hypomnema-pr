@@ -42,6 +42,23 @@ type Collected struct {
 	// is left as it is. Grafana resolves a missing series only among the states of the rule it evaluated
 	// (pkg/services/ngalert/state/manager.go:580-584). Empty covers every finding of the source.
 	Scope map[string]string
+	// Failed is why the read got no fresh data, nil when it did. A source that still judges what it watches over
+	// the last good data (decision 8 of #1757: missing is never zero) returns its findings with Failed set rather
+	// than an error: they are judged as any read's, but the read is not recorded as one that succeeded, so the
+	// owner's last successful read and the next read's Since stay at the last good one (review of PR #1778).
+	Failed error
+}
+
+// Connected is a source that reads through a Connection of one Integration, such as the AWS cost source's "aws": the
+// Connection the owner names for it must be one of that Integration's. A source that is not Connected takes none.
+type Connected interface {
+	Integration() string
+}
+
+// Paid is a source whose reads cost money, each request counted against a cap a day (decision 6 of #1757): the cap
+// the owner's list of sources shows the day's count against.
+type Paid interface {
+	DailyPaidCap() int
 }
 
 // Timing is when a source is read and how its findings move, Grafana's rule interval, For and KeepFiringFor
@@ -120,4 +137,14 @@ func (r *Registry) list() []registered {
 	slices.SortFunc(out, func(a, b registered) int { return strings.Compare(a.source.Name(), b.source.Name()) })
 
 	return out
+}
+
+// get returns a registered source by its name.
+func (r *Registry) get(name string) (registered, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	s, ok := r.sources[name]
+
+	return s, ok
 }

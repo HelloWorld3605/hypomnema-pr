@@ -31,3 +31,21 @@ func (a awsCostAccounts) Account(ctx context.Context, connection string) (awscos
 
 	return awscost.Account{ID: conn.Account, Credentials: a.roles(label)}, nil
 }
+
+// alertingDirectory checks the Connection and the Bot the owner names for an alerting source (issue #1757): the
+// Connection must be one the control plane holds, the Bot one that exists.
+type alertingDirectory struct {
+	svc *orchestration.Service
+}
+
+func (d alertingDirectory) Connection(ctx context.Context, integration, label string) error {
+	_, err := d.svc.ConnectionOf(ctx, integration, label)
+
+	return err
+}
+
+func (d alertingDirectory) Bot(ctx context.Context, id string) error {
+	_, err := d.svc.GetBot(ctx, id)
+
+	return err
+}

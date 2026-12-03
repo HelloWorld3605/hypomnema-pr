@@ -147,6 +147,8 @@ its branch does not hold another Task's unmerged changes. So:
   commands whose results it gives, not a planned check; for a bug fix, its test failing on the base and passing
   with the fix, or why no cheap test reaches the bug and the closest check; for a UI change, desktop and phone
   screenshots of each changed screen and state, taken by its scenario in `web/tests`.
+- Write in each author Task's spec which line its pull request puts on the issue: `Closes #n` when the PR completes
+  the issue (the last PR of several too), `Refs #n` when it does part of it. Without it the worker uses `Refs #n`.
 - For a Task about a flaky test or a Task that asks for repeated test runs, load the `recovery` reference and
   copy its [test repeat rules](references/recovery.md#flaky-tests-and-repeat-runs) into the worker's spec.
 
