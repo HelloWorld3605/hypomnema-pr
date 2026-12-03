@@ -59,7 +59,10 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
-var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+var (
+	_ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+	_ modelgateway.LimitRefresher    = gatewayAccounts{}
+)
 
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
@@ -131,6 +134,12 @@ func (g gatewayAccounts) NoteQuota(accountID string, left float64) {
 
 func (g gatewayAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
 	g.subs.NoteAnswer(runtime, accountID, h)
+}
+
+// RefreshLimits reads an account's limits now, throttled, after a used-up
+// window named no reset (issue #1826).
+func (g gatewayAccounts) RefreshLimits(ctx context.Context, accountID string) error {
+	return g.subs.RefreshLimits(ctx, accountID)
 }
 
 // Serves says an account can still be sent a request for a model (issue #814).

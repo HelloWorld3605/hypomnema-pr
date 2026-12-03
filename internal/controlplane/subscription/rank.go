@@ -202,10 +202,9 @@ func (s *Service) keepPin(runtime, session, account string, now time.Time) {
 	s.pins[pinKey(runtime, session)] = pin{account: account, used: now}
 }
 
-// windowsFor is the newer of an account's last limits reading and what its
-// last answer said, while it is trusted; a window whose reset has passed is
-// left out, what it holds now not being known.
-func (s *Service) windowsFor(id string, now time.Time) []Window {
+// latestLimits is the newer of an account's last limits reading and what its
+// last answer said.
+func (s *Service) latestLimits(id string) Limits {
 	s.limitsMu.Lock()
 	entry := s.limits[id]
 	s.limitsMu.Unlock()
@@ -214,6 +213,15 @@ func (s *Service) windowsFor(id string, now time.Time) []Window {
 	if entry.read && entry.limits.ReadAt.After(latest.ReadAt) {
 		latest = entry.limits
 	}
+
+	return latest
+}
+
+// windowsFor is the newer of an account's last limits reading and what its
+// last answer said, while it is trusted; a window whose reset has passed is
+// left out, what it holds now not being known.
+func (s *Service) windowsFor(id string, now time.Time) []Window {
+	latest := s.latestLimits(id)
 
 	if latest.ReadAt.IsZero() || now.Sub(latest.ReadAt) >= quotaTrusted {
 		return nil

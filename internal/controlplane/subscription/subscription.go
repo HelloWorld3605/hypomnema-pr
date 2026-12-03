@@ -476,12 +476,43 @@ func (s *Service) list(ctx context.Context) ([]Account, error) {
 		return nil, fmt.Errorf("reading the tokens of the accounts: %w", err)
 	}
 
+	now := s.clock.Now()
+
 	out := make([]Account, 0, len(accounts))
 	for _, a := range accounts {
-		out = append(out, view(a, secrets))
+		account := view(a, secrets)
+
+		// An exhausted 5-hour or weekly window with its reset still ahead keeps
+		// the account out of use until then, through the ordinary cooling the
+		// pick and the page already read (issue #1826), as 9router-go's quota
+		// cache does before a request is spent on the account
+		// (internal/handlers/chat/codex_quota.go:88-95, antigravity_quota.go:352-356).
+		if a.Runtime == claudeRuntime || a.Runtime == codexRuntime {
+			if window, ok := s.exhaustedWindow(account.ID, now); ok &&
+				(account.CoolingUntil == nil || window.ResetsAt.After(*account.CoolingUntil)) {
+				until := window.ResetsAt
+				account.CoolingUntil, account.CoolingCode = &until, usageLimitCode
+				account.CoolingReason = "The " + windowWords(window.Name) + " usage window is used up."
+			}
+		}
+
+		out = append(out, account)
 	}
 
 	return out, nil
+}
+
+// windowWords names a used-up window as the page says it: the week is
+// "weekly", the five hours "5-hour".
+func windowWords(name string) string {
+	switch name {
+	case WindowFiveHours:
+		return "5-hour"
+	case WindowWeek:
+		return "weekly"
+	default:
+		return name
+	}
 }
 
 // Get returns one account by its id.

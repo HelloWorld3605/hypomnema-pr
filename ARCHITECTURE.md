@@ -5067,14 +5067,22 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     minutes, after a rate limit or an overload (the count is in memory and an answer clears it); 1 hour, the usage
     wait, after a refused key or sign-in (`auth`) or spent credits (`billing`), or the provider's reset when later
     (at most 2 hours), never a shorter `Retry-After`, since nothing changes until the owner signs in again or pays
+    (issue #1826: a Claude or Codex subscription window used up whose reset the vendor itself names rests until
+    exactly that reset, with no 2-hour cap, as 9router-go keeps a named quota end, `internal/handlers/chat/
+    codex_quota.go:88-95` and `retry_after.go:50-67`; before an account is picked, the latest reading of its 5-hour
+    or weekly window at 100 % with a reset still ahead keeps it out through the same account cooling, so no request
+    is spent on it, an absent window blocking nothing, as 9router-go's `IsCodexConnectionExhausted`
+    (`codex_quota.go:88-95`) and its model pre-filter; a used-up window whose refusal names no reset gets one
+    throttled limits read, like `RefreshCodexQuota`, `codex_quota.go:191-230`)
     (issue #1335; OpenClaw's billing off-time; the same for an image model's rest and an Antigravity model's wait on
     a spent credits balance), and the Models page's account card
     says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or, only when a code or the words say
     credits or a balance are spent, "Add credits" (else "Payment or workspace problem"; a Codex billing code is kept
     before its words, issue #1414); 2 minutes after another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
-    Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
-    wait, or the `Retry-After` it names, never the window's reset that every answer carries.
+    the latest of Anthropic's unified and its 5-hour and 7-day resets, the week's when the week is what ran out
+    (issue #1826), or the hour when none is named; `rate_limit` the short doubling wait, or the `Retry-After` it
+    names, never the window's reset that every answer carries.
   - A call that its caller ends is no failure of the account: a call of the in-process `Complete` ended by its own
     deadline or cancel (issue #1620), and a request on an HTTP route (`/v1/chat/completions`, `/v1/messages` and its
     `count_tokens`, `/v1/responses`) whose client leaves (issue #1621). When the read of the answer fails because the
