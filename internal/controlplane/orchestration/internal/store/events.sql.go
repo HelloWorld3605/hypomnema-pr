@@ -173,9 +173,7 @@ func (q *Queries) ListDispatchResultsOfRun(ctx context.Context, runID string) ([
 const listEndedTaskPullRequests = `-- name: ListEndedTaskPullRequests :many
 SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
 JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
-WHERE r.status = 'open' AND l.url <> ''
-  AND (t.status <> 'succeeded' OR d.id <> (
-    SELECT latest.id FROM dispatches latest WHERE latest.task_id = t.id ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1))
+WHERE r.status = 'open' AND l.url <> '' AND t.status IN ('failed', 'canceled')
 ORDER BY l.dispatch_id
 `
 
@@ -188,9 +186,10 @@ type ListEndedTaskPullRequestsRow struct {
 	Repo       sql.NullString
 }
 
-// The pull requests found for Dispatches that no followed Task leads to (issue #1802): its Task ended other than
-// succeeded, or a later Dispatch replaced it. The Run still waits for their merge or close, so they are read and
-// settled on the Dispatch that found them, whichever way its Task ended.
+// The pull requests found for the Dispatches of Tasks of open Runs that ended other than succeeded (issue #1802).
+// The Run still waits for their merge or close, so they are read and settled on the Dispatch that found them, even
+// though no branch of a followed Task leads to it. A Task still at work or succeeded is left to the followed pass,
+// which reads its last Dispatch.
 func (q *Queries) ListEndedTaskPullRequests(ctx context.Context) ([]ListEndedTaskPullRequestsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listEndedTaskPullRequests)
 	if err != nil {

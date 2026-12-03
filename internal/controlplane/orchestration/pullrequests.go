@@ -580,8 +580,8 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 	return settled, nil
 }
 
-// endedTaskPullRequest is a pull request found for a Dispatch no followed Task leads to (issue #1802): its Task
-// ended other than succeeded, or a later Dispatch replaced it. The Run still waits for its merge or close.
+// endedTaskPullRequest is a pull request found for a Dispatch of a Task that ended other than succeeded (issue
+// #1802). The Run still waits for its merge or close.
 type endedTaskPullRequest struct {
 	TaskID     string
 	RunID      string

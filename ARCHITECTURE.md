@@ -396,8 +396,8 @@ sequenceDiagram
   `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
   `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
   repository's name, which the App lower-cases and a report keeps as the owner writes it); a pull request found for
-  a Dispatch no followed Task leads to any more (its Task ended other than succeeded, or a later Dispatch replaced
-  it) is still read and settled on that Dispatch, by the minute's pass
+  a Dispatch of a Task that ended other than succeeded (failed or canceled) is still read and settled on that
+  Dispatch, by the minute's pass
   (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
   canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
   (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
