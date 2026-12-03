@@ -18,13 +18,15 @@ import (
 //
 // The rule:
 //   - every header value sent is hidden whole, whatever its length, and so are the forms a server may spell it in:
-//     percent-encoded (as a query and as a path) and base64 (standard and URL alphabets, padded or not);
+//     trimmed of the spaces and tabs around it, which HTTP drops (RFC 9110 §5.5), percent-encoded (as a query and as a
+//     path, its hex digits in either case, RFC 3986 §2.1) and base64 (standard and URL alphabets, padded or not);
 //   - each piece of a value is hidden too, a piece being a run of the characters a credential is made of (letters,
 //     digits and -._~+/), so that a token found inside "Bearer <token>" or "a=<token>; b=c" is hidden on its own; a
 //     piece shorter than minSecretBytes is no secret, and hiding it would blank ordinary words;
 //   - whatever follows "Bearer " or "Basic " is hidden, whether it was sent or not;
 //   - the places to hide are all found in the text as the server wrote it, then each run of them becomes one
-//     placeholder, so that hiding one value can never reveal or garble another; the text is cut last.
+//     placeholder, so that hiding one value can never reveal or garble another; the text is cut last. A text is
+//     hidden once: hiding a placeholder again would garble it with a value it holds a letter of (issue #1796).
 
 const (
 	// redacted stands for each run of hidden text.
@@ -50,20 +52,22 @@ func newRedactor(headers map[string]string) redactor {
 		}
 	}
 
-	for _, value := range headers {
-		add(value)
-		add(url.QueryEscape(value))
-		add(url.PathEscape(value))
+	for _, sent := range headers {
+		for _, value := range []string{sent, strings.Trim(sent, " \t")} {
+			add(value)
+			add(url.QueryEscape(value))
+			add(url.PathEscape(value))
 
-		for _, enc := range []*base64.Encoding{
-			base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding,
-		} {
-			add(enc.EncodeToString([]byte(value)))
-		}
+			for _, enc := range []*base64.Encoding{
+				base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding,
+			} {
+				add(enc.EncodeToString([]byte(value)))
+			}
 
-		for _, piece := range pieces(value) {
-			if len(piece) >= minSecretBytes {
-				add(piece)
+			for _, piece := range pieces(value) {
+				if len(piece) >= minSecretBytes {
+					add(piece)
+				}
 			}
 		}
 	}
@@ -84,7 +88,10 @@ func pieces(value string) []string {
 }
 
 // text is s with what it holds of the headers sent, and any credential, hidden; at most maxReasonBytes long.
-func (r redactor) text(s string) string {
+func (r redactor) text(s string) string { return cut(r.hide(s)) }
+
+// hide is s with what it holds of the headers sent, and any credential, hidden, whatever its length: a tool's result.
+func (r redactor) hide(s string) string {
 	hide := make([]bool, len(s))
 
 	mark := func(from, to int) {
@@ -93,15 +100,19 @@ func (r redactor) text(s string) string {
 		}
 	}
 
-	for _, needle := range r.needles {
-		for at := 0; at <= len(s)-len(needle); {
-			i := strings.Index(s[at:], needle)
-			if i < 0 {
-				break
-			}
+	// The escapes' hex digits upper-cased, as url's escapes write them, in a copy as long as s: a needle found in it
+	// is hidden at the same place in s.
+	for _, in := range []string{s, upperEscapes(s)} {
+		for _, needle := range r.needles {
+			for at := 0; at <= len(in)-len(needle); {
+				i := strings.Index(in[at:], needle)
+				if i < 0 {
+					break
+				}
 
-			mark(at+i, at+i+len(needle))
-			at += i + 1
+				mark(at+i, at+i+len(needle))
+				at += i + 1
+			}
 		}
 	}
 
@@ -121,6 +132,29 @@ func (r redactor) text(s string) string {
 	}
 
 	return cut(out.String())
+}
+
+// upperEscapes is s with the hex digits of each percent-escape in upper case; the same length as s.
+func upperEscapes(s string) string {
+	b := []byte(s)
+
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == '%' && isHex(b[i+1]) && isHex(b[i+2]) {
+			b[i+1], b[i+2] = upperHex(b[i+1]), upperHex(b[i+2])
+		}
+	}
+
+	return string(b)
+}
+
+func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' }
+
+func upperHex(c byte) byte {
+	if 'a' <= c && c <= 'f' {
+		return c - 'a' + 'A'
+	}
+
+	return c
 }
 
 // cut bounds a text at maxReasonBytes, on a rune's start.

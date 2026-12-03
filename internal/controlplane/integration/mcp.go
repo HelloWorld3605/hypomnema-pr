@@ -174,12 +174,9 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 	saved, err := s.store.SaveServiceConnection(ctx, orchestration.Connection{
 		Integration: d.ID, Label: label, Account: host, Secret: secret, Address: address,
 	}, m.Chats)
-	if err != nil {
-		// Nothing was written: a save is one transaction.
-		return orchestration.Connection{}, err
-	}
-
-	if m.ConnectTimeout != nil || m.CallTimeout != nil {
+	// A save is one transaction, but it reads the Connection back after its commit: a save that failed may have
+	// been written, so it is put back as any other step that failed (issue #1796).
+	if err == nil && (m.ConnectTimeout != nil || m.CallTimeout != nil) {
 		saved, err = s.store.SetConnectionTimeouts(ctx, d.ID, label, m.ConnectTimeout, m.CallTimeout)
 	}
 
@@ -200,9 +197,10 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 const restoreTimeout = 10 * time.Second
 
 // restoreMCP puts a server's Connection back as it was before a change that failed after writing it, or removes it
-// when there was none. It runs on a context of its own: the change's may be what ended it. A restore that fails
-// leaves the Connection showing the new address while the vault, never written, keeps the old pair, which checks
-// use; the change already failed and says so.
+// when there was none: its address, timeouts and whether it needs a sign-in, which a save clears and its status,
+// unchanged, still says (issue #1796). It runs on a context of its own: the change's may be what ended it. A restore
+// that fails leaves the Connection showing the new address while the vault, never written, keeps the old pair, which
+// checks use; the change already failed and says so.
 func (s *Service) restoreMCP(ctx context.Context, d Definition, label string, previous orchestration.Connection,
 	hadPrevious bool,
 ) {
@@ -222,6 +220,7 @@ func (s *Service) restoreMCP(ctx context.Context, d Definition, label string, pr
 	}
 
 	_, _ = s.store.SetConnectionTimeouts(ctx, d.ID, label, &previous.ConnectTimeout, &previous.CallTimeout)
+	_ = s.store.SetConnectionSignInFailed(ctx, d.ID, label, previous.SignInFailed)
 }
 
 // openMCP is what the vault holds of a server; existed is false when it holds nothing.

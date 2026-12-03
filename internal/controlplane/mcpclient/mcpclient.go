@@ -422,7 +422,7 @@ func (c *Client) Check(ctx context.Context, srv Server) Status {
 		return connected{tools: tools, protocol: s.Protocol()}
 	})
 	if got.err != nil {
-		return failed(ctx, got.err, newRedactor(srv.Headers))
+		return failed(ctx, got.err)
 	}
 
 	r := newRedactor(srv.Headers)
@@ -435,17 +435,19 @@ func (c *Client) Check(ctx context.Context, srv Server) Status {
 	return Status{State: StateConnected, Protocol: got.protocol, Tools: got.tools, ToolNames: names}
 }
 
-// failed is the status of a check that failed; its reason holds no value of the headers sent.
-func failed(ctx context.Context, err error, r redactor) Status {
+// failed is the status of a check that failed. Its reason holds no value of the headers sent: what the server said
+// is hidden once and cut, where it enters (authWatch.explain), and the rest is the client's own words; hidden again,
+// a placeholder would be garbled by a value it holds a letter of (issue #1796).
+func failed(ctx context.Context, err error) Status {
 	if errors.Is(err, ErrSignInRequired) {
-		return Status{State: StateNeedsSignIn, Reason: r.text(err.Error())}
+		return Status{State: StateNeedsSignIn, Reason: err.Error()}
 	}
 
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Status{State: StateError, Reason: "the server did not answer within its connect timeout"}
 	}
 
-	return Status{State: StateError, Reason: r.text(err.Error())}
+	return Status{State: StateError, Reason: err.Error()}
 }
 
 // authWatch sends a server's headers with each request and notes when the server refused its credential: the SDK
