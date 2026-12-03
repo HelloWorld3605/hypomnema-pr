@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http"
 	"testing"
@@ -128,4 +129,91 @@ func TestARotatedSecretsReadValueIsStillMaskedAfterARestart(t *testing.T) {
 	restarted := secretmask.New()
 	maskReadSecrets(ctx, a.svc, a.tokens.vault, restarted, slog.New(slog.DiscardHandler))
 	assert.Equal(t, "***", restarted.String("sk-fake-old-0123456789"), "the value read is masked")
+}
+
+// A deleted or refresh-pruned version still masks a chat's output after a restart.
+func TestRetiredVaultVersionsMaskUntilTheLastChatIsGone(t *testing.T) {
+	t.Parallel()
+
+	for _, refresh := range []bool{false, true} {
+		name := "deleted"
+		if refresh {
+			name = "refreshed"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			a := newVaultAPI(t)
+			ctx := t.Context()
+			v := a.tokens.vault
+			const old = "synthetic-retired-access-139"
+			const secretName = "retirement-test"
+
+			kind := vault.KindGeneric
+			payload := vault.Payload{vault.KeyValue: old}
+			if refresh {
+				kind = vault.KindOAuthTokenSet
+				payload = vault.Payload{vault.KeyAccessToken: old, vault.KeyRefreshToken: "synthetic-refresh-1"}
+			}
+
+			_, err := v.Create(ctx, vault.NewSecret{Name: secretName, Kind: kind, Payload: payload})
+			require.NoError(t, err)
+
+			reader := agentSecrets{vault: v, svc: a.svc, mask: secretmask.New()}
+			var chats []orchestration.Chat
+			for range 2 {
+				chat, err := a.svc.CreateChat(ctx, "", "")
+				require.NoError(t, err)
+				chats = append(chats, chat)
+				_, err = reader.Read(ctx, secretName, orchestration.SecretReadBy{
+					Actor: orchestration.SecretReadByBot, ChatID: chat.ID, Bot: chat.Bot, Tool: true,
+				})
+				require.NoError(t, err)
+			}
+
+			if refresh {
+				for n := 1; n <= 2; n++ {
+					_, err := v.Refresh(ctx, secretName, n, func(context.Context, vault.Payload) (vault.Refreshed, error) {
+						return vault.Refreshed{Payload: vault.Payload{
+							vault.KeyAccessToken: "synthetic-access-next", vault.KeyRefreshToken: "synthetic-refresh-next",
+						}}, nil
+					})
+					require.NoError(t, err)
+				}
+
+				current, err := v.Open(ctx, secretName)
+				require.NoError(t, err)
+				assert.Equal(t, 3, current.Version)
+			} else {
+				status, _, raw, _ := a.call(a.owner, http.MethodDelete, "/secrets/"+secretName, nil)
+				require.Equal(t, http.StatusNoContent, status, raw)
+				_, err := v.Open(ctx, secretName)
+				require.ErrorIs(t, err, vault.ErrNotFound)
+				_, err = v.Create(ctx, vault.NewSecret{Name: secretName, Kind: kind,
+					Payload: vault.Payload{vault.KeyValue: "synthetic-replacement"}})
+				require.NoError(t, err, "a replacement can reuse the deleted name")
+			}
+
+			assertMask := func(want string) {
+				t.Helper()
+				restarted := secretmask.New()
+				maskReadSecrets(ctx, a.svc, v, restarted, slog.New(slog.DiscardHandler))
+				assert.Equal(t, want, restarted.String(old))
+			}
+			assertMask("***")
+			for i, chat := range chats {
+				_, err := a.svc.DeleteChat(ctx, chat.ID)
+				require.NoError(t, err)
+				_, err = a.svc.Reap(ctx)
+				require.NoError(t, err)
+				if i == 0 {
+					assertMask("***")
+				}
+			}
+
+			assertMask(old)
+			reads, err := a.svc.SecretReads(ctx, secretName, 10)
+			require.NoError(t, err)
+			assert.Len(t, reads, 2, "destroying a version keeps the audit")
+		})
+	}
 }
