@@ -19,7 +19,7 @@ func (s *Service) Appeal(ctx context.Context, token Token, url string) error {
 
 // AppealCleared forgets the link of an account that works again.
 func (s *Service) AppealCleared(ctx context.Context, token Token) error {
-	cleared, err := s.accounts.ClearAccountAppeal(ctx, token.AccountID)
+	cleared, err := s.accounts.ClearAccountAppeal(ctx, token.AccountID, token.AppealURL)
 	if err == nil && cleared {
 		s.logger.InfoContext(ctx, "an Antigravity account suspended for its terms works again",
 			slog.String("event", "subscription.appeal_cleared"), slog.String("account_id", token.AccountID))

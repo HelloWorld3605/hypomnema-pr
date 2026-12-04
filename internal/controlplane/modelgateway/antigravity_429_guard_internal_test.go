@@ -15,7 +15,7 @@ func TestARefusedBodyIsBlockedUntilItsNextTry(t *testing.T) {
 
 	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 	state := &antigravityState{refusals: map[string]antigravityRefusal{}}
-	key := antigravity429Fingerprint("acc_1", "gemini-3.8-flash-high", []byte(`{"model":"flash"}`))
+	key := antigravity429Fingerprint("antigravity-subscription", "gemini-3.8-flash-high", []byte(`{"model":"flash"}`))
 
 	block, strikes := state.rememberRefusal(key, 0, now)
 	assert.Equal(t, 2*time.Minute, block)

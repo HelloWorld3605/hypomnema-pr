@@ -57,17 +57,20 @@ func (q *Queries) ClaimAccountVerificationRetry(ctx context.Context, arg ClaimAc
 
 const clearAccountAppeal = `-- name: ClearAccountAppeal :execrows
 UPDATE accounts SET updated_at = ?1, verify_url = NULL
-WHERE id = ?2 AND verify_asked_at IS NULL AND verify_url IS NOT NULL
+WHERE id = ?2 AND verify_asked_at IS NULL AND verify_url = ?3
 `
 
 type ClearAccountAppealParams struct {
 	Now int64
 	ID  string
+	Url sql.NullString
 }
 
-// A call under the account worked again: the appeal link it was shown with is forgotten (issue #1841).
+// A call under the account worked again: the appeal link it was shown with is forgotten (issue #1841), only while it
+// is still the link the call's token was read with, so a call that started before a newer appeal cannot erase it, as
+// OmniRoute compares inside its merge (open-sse/handlers/chatCore/antigravityVerificationState.ts:64-71).
 func (q *Queries) ClearAccountAppeal(ctx context.Context, arg ClearAccountAppealParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, clearAccountAppeal, arg.Now, arg.ID)
+	result, err := q.db.ExecContext(ctx, clearAccountAppeal, arg.Now, arg.ID, arg.Url)
 	if err != nil {
 		return 0, err
 	}
@@ -1280,8 +1283,9 @@ func (q *Queries) RevokeNodeTokens(ctx context.Context, arg RevokeNodeTokensPara
 }
 
 const setAccountAppeal = `-- name: SetAccountAppeal :execrows
-UPDATE accounts SET updated_at = ?1, verify_url = ?2
-WHERE id = ?3 AND verify_asked_at IS NULL
+UPDATE accounts SET updated_at = ?1, verify_url = ?2,
+    verify_message = NULL, verify_asked_at = NULL, verify_failures = 0, verify_retry_at = NULL
+WHERE id = ?3
 `
 
 type SetAccountAppealParams struct {
@@ -1291,8 +1295,10 @@ type SetAccountAppealParams struct {
 }
 
 // Google suspended the account for its terms and named a link to appeal it (issue #1841). The link shares the
-// account's one "link Google gave" column; a verification mark (verify_asked_at set) owns it while it is active,
-// so an appeal never overwrites one.
+// account's one "link Google gave" column, and the newest link Google gave is the one kept, as OmniRoute records
+// whichever verification or appeal link came last (open-sse/handlers/chatCore/antigravityVerificationState.ts:34-48;
+// review of PR #1862): an appeal replaces a verification mark, whose next try no longer matters once Google has
+// suspended the account.
 func (q *Queries) SetAccountAppeal(ctx context.Context, arg SetAccountAppealParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setAccountAppeal, arg.Now, arg.AppealUrl, arg.ID)
 	if err != nil {

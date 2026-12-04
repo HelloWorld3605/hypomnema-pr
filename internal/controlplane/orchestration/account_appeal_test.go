@@ -52,7 +52,7 @@ func TestAnAppealLinkIsKeptWithItsAccount(t *testing.T) {
 	assert.Equal(t, "https://accounts.google.com/verify", marked.Verification.URL)
 	assert.Empty(t, marked.AppealURL)
 
-	cleared, err := s.ClearAccountAppeal(ctx, a.ID)
+	cleared, err := s.ClearAccountAppeal(ctx, a.ID, "https://accounts.google.com/verify")
 	require.NoError(t, err)
 	assert.False(t, cleared, "a verification mark's link is not an appeal")
 
@@ -60,7 +60,14 @@ func TestAnAppealLinkIsKeptWithItsAccount(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, s.SetAccountAppeal(ctx, a.ID, "https://forms.gle/appeal"))
-	cleared, err = s.ClearAccountAppeal(ctx, a.ID)
+
+	// A call that started before a newer appeal cannot erase it (OmniRoute's antigravityVerificationState.ts:64).
+	cleared, err = s.ClearAccountAppeal(ctx, a.ID, "https://forms.gle/older")
+	require.NoError(t, err)
+	assert.False(t, cleared, "a newer appeal is kept")
+	assert.Equal(t, "https://forms.gle/appeal", listed().AppealURL)
+
+	cleared, err = s.ClearAccountAppeal(ctx, a.ID, "https://forms.gle/appeal")
 	require.NoError(t, err)
 	assert.True(t, cleared)
 	assert.Empty(t, listed().AppealURL)

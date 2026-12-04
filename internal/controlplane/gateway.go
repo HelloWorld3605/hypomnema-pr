@@ -156,6 +156,12 @@ func (g gatewayAccounts) UsedUpUntil(ctx context.Context, accountID, model strin
 	return g.subs.UsedUpUntil(ctx, accountID, model)
 }
 
+// QuotaCutoffUntil says until when a window of a model's Antigravity group is at or below the quota cutoff, two
+// percent left (issue #1841, OmniRoute's quotaPreflight.ts).
+func (g gatewayAccounts) QuotaCutoffUntil(ctx context.Context, accountID, model string) time.Time {
+	return g.subs.QuotaCutoffUntil(ctx, accountID, model)
+}
+
 func (g gatewayAccounts) NoteQuota(accountID string, left float64) {
 	g.subs.NoteQuota(accountID, left)
 }
@@ -256,7 +262,7 @@ func (g gatewayAccounts) AppealCleared(ctx context.Context, token modelgateway.A
 func subsToken(token modelgateway.AccountToken) subscription.Token {
 	return subscription.Token{
 		AccountID: token.AccountID, ExternalID: token.ExternalID, Version: token.Version,
-		VerificationRetry: token.VerificationRetry,
+		VerificationRetry: token.VerificationRetry, AppealURL: token.AppealURL,
 	}
 }
 

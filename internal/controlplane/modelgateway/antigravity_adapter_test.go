@@ -300,10 +300,11 @@ func containsModel(body, model string) bool {
 }
 
 // Scenario: Google suspends the account for its terms, or has no capacity
-// for the model. A suspended account is taken out of use for a day, with
-// Google's reason and appeal link for the owner to read, and the request is
-// served by the model's next target. A model with no capacity makes nothing
-// wait: the next request goes to the backend again.
+// for the model. A suspended account is taken out of use until the owner turns
+// it on again (CLIProxyAPI keeps the credential disabled, issue #1841), with
+// its appeal link kept on it, and the request is served by the model's next
+// target. A model with no capacity makes nothing wait: the next request goes
+// to the backend again.
 func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	t.Parallel()
 
@@ -319,12 +320,15 @@ func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	assert.Equal(t, http.StatusOK, status)
 	assert.Equal(t, answer, body) //nolint:testifylint // byte for byte: the answer is passed on, not re-encoded
 
-	until, reason := account.parked()
-	assert.WithinDuration(t, time.Now().Add(24*time.Hour), until, time.Minute)
-	assert.Equal(t, modelgateway.CoolingAuth, account.lastCode(), "Google refuses the account itself")
-	assert.Contains(t, reason, "suspended by Google")
-	assert.NotContains(t, reason, "forms.gle",
-		"the appeal link is kept on the account, never in the cooling reason or a log")
+	off, reasons := account.accountsRefused()
+	assert.Equal(t, []string{"acc_1"}, off, "the account is out of use until the owner turns it on")
+	require.Len(t, reasons, 1)
+	assert.Contains(t, reasons[0], "suspended by Google")
+	assert.NotContains(t, reasons[0], "forms.gle",
+		"the appeal link is kept on the account, never in the reason or a log")
+
+	until, _ := account.parked()
+	assert.True(t, until.IsZero(), "nothing rests it for a time: it is off")
 
 	appeal, kept := account.appeal("acc_1")
 	assert.True(t, kept, "the appeal link is kept on the account")
@@ -333,8 +337,8 @@ func TestASuspendedAccountIsTakenOutOfUseAndNoCapacityIsNot(t *testing.T) {
 	alone := newAntigravityGateway(t, suspended, &googleAccount{})
 
 	status, _, body = alone.call(t, alone.key, askFlash+`}`)
-	assert.Equal(t, http.StatusTooManyRequests, status, "the only account rests: the gateway's own 429 (#1794)")
-	assert.Contains(t, body, `"cooling_code":"auth"`)
+	assert.Equal(t, http.StatusServiceUnavailable, status, "the only account is off")
+	assert.Contains(t, body, "account_suspended")
 
 	busy, got := cloudCode(t, plain(http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE",
 	  "message":"No capacity available for model","details":[{"reason":"MODEL_CAPACITY_EXHAUSTED"}]}}`))

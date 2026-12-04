@@ -138,19 +138,30 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
 	modelReset := func(account string) Rest { return s.antigravity.modelReset(account, model) }
 
-	// One request spends a budget of upstream 429s before the refusal goes back
-	// to the caller (issue #1841, OmniRoute's antigravity429Guard.ts).
-	budget := &antigravity429Spent{max: antigravity429Budget}
-
 	// Antigravity carries no per-account prompt cache through the gateway, so it
 	// round-robins (session empty) and leans on nearQuota ranking instead.
 	// A provider whose mode is agy has its turns run by the official CLI on the nodes (issue #1867); the accounts,
 	// their order and their waits are the same.
-	attempt := func(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error) {
-		return s.antigravityAttempt(ctx, call, token, budget)
-	}
+	var attempt func(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error)
+
 	if s.usesAgy(ctx, call.upstream.Provider) {
 		attempt = s.agyAttempt
+	} else {
+		// A body Google already refused with 429 is answered locally until its
+		// block ends, whichever account is next in turn: the budget below spans
+		// the accounts, so its block does too (issue #1841, OmniRoute's
+		// antigravity429Guard.ts:17-26).
+		fingerprint := antigravity429Fingerprint(call.upstream.Provider, model, call.req.raw)
+		if remaining, strikes, blocked := s.antigravity.blocked(fingerprint, now); blocked {
+			return antigravityRefusalAnswer(remaining, strikes), nil
+		}
+
+		// One request spends a budget of upstream 429s before the refusal goes
+		// back to the caller (OmniRoute's antigravity429Guard.ts).
+		budget := &antigravity429Spent{max: antigravity429Budget, fingerprint: fingerprint}
+		attempt = func(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error) {
+			return s.antigravityAttempt(ctx, call, token, budget)
+		}
 	}
 
 	resp, err := s.underModelAccounts(ctx, antigravityRuntime, listedModel(model), "", nearQuota, modelReset,
@@ -171,13 +182,6 @@ func (s *Server) antigravityAttempt(
 	now := s.svc.clock.Now()
 	model := call.upstream.Model
 	accountID := token.AccountID
-	fingerprint := antigravity429Fingerprint(accountID, model, call.req.raw)
-
-	// A body Google already refused with 429 is answered locally until its
-	// block ends (issue #1841).
-	if remaining, strikes, blocked := s.antigravity.blocked(fingerprint, now); blocked {
-		return antigravityRefusalAnswer(remaining, strikes), nil
-	}
 
 	until, entered := s.antigravity.enter(accountID, model, now)
 	if !entered {
@@ -229,6 +233,13 @@ func (s *Server) antigravityAttempt(
 		release()
 
 		failure := antigravity.ParseFailure(resp.StatusCode, body)
+		if failure.Status == http.StatusTooManyRequests {
+			// The wait Google names in its headers comes first, its words after (issue #1841, OmniRoute's
+			// executors/antigravity.ts:1816-1835, parseRetryHeaders).
+			if at := headerReset(resp.Header, s.svc.clock.Now()); !at.IsZero() {
+				failure.RetryAfter = at.Sub(s.svc.clock.Now())
+			}
+		}
 
 		// After two upstream 429s the refusal goes back to the caller, and the
 		// body is blocked until its next try, so an identical re-send reaches
@@ -236,7 +247,8 @@ func (s *Server) antigravityAttempt(
 		if failure.Status == http.StatusTooManyRequests && budget.spend() {
 			drain(s.antigravityRefused(ctx, token, model, failure))
 
-			block, strikes := s.antigravity.rememberRefusal(fingerprint, failure.RetryAfter, s.svc.clock.Now())
+			block, strikes := s.antigravity.rememberRefusal(budget.fingerprint, failure.RetryAfter,
+				s.svc.clock.Now())
 
 			return antigravityRefusalAnswer(block, strikes), nil
 		}
@@ -349,7 +361,7 @@ func (s *Server) antigravityRefused(
 		// CLIProxyAPI's parseAntigravityTOSViolationForStatus).
 		return openAIRequestScopedError(f.Status, f.Code, f.Message)
 	case f.Reason == antigravity.ReasonTermsViolation:
-		s.antigravityPark(ctx, token, now.Add(antigravitySuspended), "suspended by Google for its terms of service", f)
+		s.antigravitySuspended(ctx, token, f)
 
 		return openAIError(http.StatusServiceUnavailable, typeServer, "account_suspended",
 			"Google has suspended the Antigravity account", 0)
@@ -563,6 +575,30 @@ func (s *Server) antigravityVerified(ctx context.Context, token AccountToken) {
 func antigravityResting() *http.Response {
 	return openAIError(http.StatusServiceUnavailable, typeServer, "account_verification_required",
 		"Google asks for the Antigravity account to be verified", 0)
+}
+
+// antigravitySuspended takes an account Google suspended for its terms
+// (a typed TOS_VIOLATION) out of use until the owner turns it on again, with
+// its appeal link kept on it, as CLIProxyAPI keeps the credential disabled
+// across restarts until the operator re-enables it
+// (sdk/cliproxy/auth/antigravity_tos_filestore_test.go:118; issue #1841,
+// review of PR #1862). Accounts that cannot be taken off rest a day instead
+// (9router-go).
+func (s *Server) antigravitySuspended(ctx context.Context, token AccountToken, f *antigravity.Failure) {
+	const reason = "suspended by Google for its terms of service"
+
+	if _, ok := s.accounts.(RefusedAccounts); ok {
+		// The link is kept on the account and shown there, never in the reason
+		// or a log (OmniRoute's antigravityVerification.ts).
+		s.antigravityAppeal(ctx, token, f.URL)
+
+		if s.takeAccountOff(ctx, antigravityRuntime, token, antigravity.ReasonTermsViolation+": "+reason) {
+			return
+		}
+	}
+
+	// antigravityPark keeps the link too.
+	s.antigravityPark(ctx, token, s.svc.clock.Now().Add(antigravitySuspended), reason, f)
 }
 
 // antigravityPark takes an account out of use until a time, with the reason

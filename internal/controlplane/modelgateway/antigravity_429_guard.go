@@ -38,12 +38,16 @@ type antigravityRefusal struct {
 	strikes int
 }
 
-// antigravity429Fingerprint is "the same request to the same account": the
-// connection, the model and the request content, as OmniRoute keys it. Per-call
-// ids are left out so a client's retry of the same body maps to the same key.
-func antigravity429Fingerprint(account, model string, body []byte) string {
+// antigravity429Fingerprint is "the same request": the provider, the model and
+// the request content. OmniRoute keys it by connection, as its budget is one
+// connection's (antigravity429Guard.ts, fingerprintAntigravityRequest); here
+// the budget spans the provider's accounts, so the key does too, or a re-send
+// would reach Google under the next account in turn (review of PR #1862).
+// Per-call ids are left out so a client's retry of the same body maps to the
+// same key.
+func antigravity429Fingerprint(provider, model string, body []byte) string {
 	sum := sha256.New()
-	sum.Write([]byte(account))
+	sum.Write([]byte(provider))
 	sum.Write([]byte{0})
 	sum.Write([]byte(model))
 	sum.Write([]byte{0})
@@ -52,9 +56,11 @@ func antigravity429Fingerprint(account, model string, body []byte) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// antigravity429Spent is one request's budget of upstream 429s.
+// antigravity429Spent is one request's budget of upstream 429s, and the
+// fingerprint its body is blocked under once the budget is spent.
 type antigravity429Spent struct {
-	max, count int
+	max, count  int
+	fingerprint string
 }
 
 // spend counts one upstream 429 and reports whether the budget is now spent.

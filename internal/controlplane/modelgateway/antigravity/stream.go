@@ -427,6 +427,9 @@ func topLevelDetails(raw json.RawMessage) []detail {
 // for, the verification or appeal link, and, for a legacy TOS_VIOLATION
 // detail, that the refusal is the request's.
 func applyDetails(f *Failure, details []detail) {
+	// help is the first official Google link of a Help detail.
+	var help string
+
 	wording := verificationWording(f.Message)
 	for _, d := range details {
 		if verificationWording(d.Reason) {
@@ -495,15 +498,24 @@ func applyDetails(f *Failure, details []detail) {
 		// Help links are generic, so only a verification challenge trusts them (OmniRoute).
 		if wording {
 			for _, link := range d.Links {
-				if f.URL != "" {
-					break
-				}
-
 				if url, ok := cloudcode.VerificationURL(link.URL); ok {
-					f.URL = url
+					if f.URL == "" {
+						f.URL = url
+					}
+
+					if help == "" {
+						help = url
+					}
 				}
 			}
 		}
+	}
+
+	// A VALIDATION_REQUIRED whose own metadata names no link is verified at the
+	// official link of its google.rpc.Help detail (OmniRoute,
+	// tests/unit/antigravity-verification-url.test.ts:38-57; review of PR #1862).
+	if f.Reason == ReasonVerification && f.ValidationURL == "" {
+		f.ValidationURL = help
 	}
 }
 

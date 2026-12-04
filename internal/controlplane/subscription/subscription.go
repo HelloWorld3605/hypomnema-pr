@@ -188,7 +188,7 @@ type Accounts interface {
 	) (orchestration.AccountVerification, error)
 	ClearAccountVerification(ctx context.Context, id string, version int) (bool, error)
 	SetAccountAppeal(ctx context.Context, id, url string) error
-	ClearAccountAppeal(ctx context.Context, id string) (bool, error)
+	ClearAccountAppeal(ctx context.Context, id, url string) (bool, error)
 	AccountCooldown(ctx context.Context, runtime, id string) (orchestration.Cooldown, bool, error)
 	EndUsageCooldown(
 		ctx context.Context, seen orchestration.Cooldown, serves func(upstream string) bool,

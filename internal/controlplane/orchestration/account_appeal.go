@@ -16,19 +16,14 @@ import (
 // (internal/runtime/executor/antigravity_executor_credits.go).
 
 // SetAccountAppeal records the link Google gave to appeal an account it
-// suspended for its terms; an empty link clears it.
+// suspended for its terms; an empty link records nothing.
 func (s *Service) SetAccountAppeal(ctx context.Context, id, url string) error {
+	if url == "" {
+		return nil
+	}
+
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		if url == "" {
-			_, err := q.ClearAccountAppeal(ctx, store.ClearAccountAppealParams{Now: now, ID: id})
-			if err != nil {
-				return fmt.Errorf("clearing the appeal link of account %s: %w", id, err)
-			}
-
-			return nil
-		}
-
-		// No row changed while a verification mark owns the link: that fact is already on the account.
+		// The newest link Google gave replaces a verification mark's (OmniRoute's antigravityVerificationState.ts).
 		_, err := q.SetAccountAppeal(ctx, store.SetAccountAppealParams{Now: now, AppealUrl: nullString(url), ID: id})
 
 		return err
@@ -36,12 +31,13 @@ func (s *Service) SetAccountAppeal(ctx context.Context, id, url string) error {
 }
 
 // ClearAccountAppeal forgets the link of an account that works again, as a new
-// sign-in does; it reports whether one was kept.
-func (s *Service) ClearAccountAppeal(ctx context.Context, id string) (bool, error) {
+// sign-in does, while it is still url, the link the working call saw; it
+// reports whether one was cleared.
+func (s *Service) ClearAccountAppeal(ctx context.Context, id, url string) (bool, error) {
 	var cleared bool
 
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
-		n, err := q.ClearAccountAppeal(ctx, store.ClearAccountAppealParams{Now: now, ID: id})
+		n, err := q.ClearAccountAppeal(ctx, store.ClearAccountAppealParams{Now: now, ID: id, Url: nullString(url)})
 		if err != nil {
 			return fmt.Errorf("clearing the appeal link of account %s: %w", id, err)
 		}
