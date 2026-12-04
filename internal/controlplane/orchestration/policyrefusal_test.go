@@ -359,7 +359,10 @@ func TestThePolicyRefusalMigrationGoesDownAndUpKeepingTheRows(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "blocked:needs_auth", w.statuses()["a"])
-	assert.Equal(t, FailureWorkerError, w.dispatchOf(refused.ID).FailureClass)
+	var failureClass string
+	require.NoError(t, w.db.QueryRowContext(ctx, "SELECT failure_class FROM dispatches WHERE id = ?", refused.ID).
+		Scan(&failureClass))
+	assert.Equal(t, string(FailureWorkerError), failureClass)
 
 	require.NoError(t, Migrate(ctx, w.db))
 	after := [3]int{

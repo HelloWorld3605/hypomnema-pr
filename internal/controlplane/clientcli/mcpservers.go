@@ -55,6 +55,14 @@ func integrationsMCPAdd(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	body.ToolsInclude, body.ToolsExclude = toolList(fs, "include"), toolList(fs, "exclude")
 
+	switch events := str(fs, "events"); events {
+	case "":
+	case "on", "off":
+		body.Events = new(events == "on")
+	default:
+		return errors.New("--events is on or off")
+	}
+
 	if file := str(fs, "headers-file"); file != "" {
 		raw, err := e.read(file)
 		if err != nil {
@@ -250,6 +258,10 @@ func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 				if m.ToolsExclude != nil {
 					line += "\tnot " + strings.Join(*m.ToolsExclude, ",")
 				}
+
+				if m.Events != nil && m.Events.On {
+					line += "\tevents " + mcpEventsState(m.Events)
+				}
 			}
 
 			if c.Chats {
@@ -259,6 +271,20 @@ func integrationsMCPList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			e.printf("%s\n", line)
 		}
 	})
+}
+
+// mcpEventsState says a server's events in words.
+func mcpEventsState(ev *openapi.McpEventsStatus) string {
+	out := string(ev.State)
+	if ev.State == openapi.McpEventsStatusStateSubscribed {
+		out += " " + strings.Join(ev.Events, ",") + " for " + strings.Join(ev.Bots, ",")
+	}
+
+	if ev.Reason != nil {
+		out += " (" + *ev.Reason + ")"
+	}
+
+	return out
 }
 
 // mcpState says a server's status in words.

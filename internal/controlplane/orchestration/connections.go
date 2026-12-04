@@ -82,8 +82,11 @@ type Connection struct {
 	// exclude list takes its own away. Empty for every other Connection.
 	ToolsInclude []string
 	ToolsExclude []string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	// Events says the owner turned on a remote MCP server's events (issue #1772, decision 20; mcpevents.go), set
+	// with SetConnectionEvents: off until he does. False for every other Connection.
+	Events    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // The access of an action (issue #567): what the account can do at the service, beside the owner's answer for it.
@@ -687,6 +690,7 @@ func connectionFromRow(r store.Connection) Connection {
 		CallTimeout:        time.Duration(r.CallTimeoutMs.Int64) * time.Millisecond,
 		ToolsInclude:       namesOf(r.ToolsInclude),
 		ToolsExclude:       namesOf(r.ToolsExclude),
+		Events:             r.Events != 0,
 		CreatedAt:          millis(r.CreatedAt), UpdatedAt: millis(r.UpdatedAt),
 	}
 }

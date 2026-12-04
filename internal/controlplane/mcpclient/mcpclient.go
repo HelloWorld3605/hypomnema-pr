@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -255,12 +256,21 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 	}
 	opts.Capabilities.AddExtension(skills.ExtensionID, nil)
+	// The client says it understands Events (events.mdx:61-75), which it uses only toward a server that offers them.
+	opts.Capabilities.AddExtension(EventsExtensionID, nil)
+	// It shows a tool's app to the owner (apps.mdx "Client (Host) Capabilities"), so a server that checks may declare
+	// its tools with their pages.
+	opts.Capabilities.AddExtension(AppsExtensionID, map[string]any{"mimeTypes": []string{AppMIMEType}})
 	if changed != nil {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}
 
 	client := mcp.NewClient(c.impl, opts)
 	if err := skills.AddMethods(client); err != nil {
+		return nil, err
+	}
+
+	if err := addEventMethods(client); err != nil {
 		return nil, err
 	}
 
@@ -668,10 +678,16 @@ func (a *authWatch) redactor() redactor {
 }
 
 func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
-	if len(a.headers) > 0 {
+	name, named := req.Context().Value(mcpNameKey{}).(string)
+
+	if len(a.headers) > 0 || named {
 		req = req.Clone(req.Context())
 		for k, v := range a.headers {
 			req.Header.Set(k, v)
+		}
+
+		if named {
+			req.Header.Set("Mcp-Name", headerName(name))
 		}
 	}
 
@@ -680,8 +696,8 @@ func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	if req.Context().Value(skillResponseLimitKey{}) != nil {
-		resp.Body = http.MaxBytesReader(nil, resp.Body, maxSkillResponseBytes)
+	if limit, ok := req.Context().Value(responseLimitKey{}).(*responseLimit); ok && limit != nil {
+		resp.Body = &limitedBody{rc: http.MaxBytesReader(nil, resp.Body, limit.bytes), exceeded: &limit.exceeded}
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -702,3 +718,27 @@ func (a *authWatch) explain(doing string, err error) error {
 
 	return &redactedError{text: a.redactor().text(wrapped.Error()), err: wrapped}
 }
+
+type responseLimitKey struct{}
+
+type responseLimit struct {
+	bytes    int64
+	exceeded atomic.Bool
+}
+
+type limitedBody struct {
+	rc       io.ReadCloser
+	exceeded *atomic.Bool
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.rc.Read(p)
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		b.exceeded.Store(true)
+	}
+
+	return n, err
+}
+
+func (b *limitedBody) Close() error { return b.rc.Close() }

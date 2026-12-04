@@ -215,6 +215,20 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		record.Attempts, record.Provider, record.UpstreamModel = i+1, a.upstream.Provider, a.upstream.Model
 		record.Status = 0
 
+		probe, retryAfter, allowed := s.modelBreakers.allow(a.upstream.Provider, a.upstream.Model)
+		if !allowed {
+			cooling.addCircuitOpen(retryAfter)
+			if !last {
+				record.movedOn(CoolingOverloaded)
+			}
+			s.logger.WarnContext(ctx, "skipping target: model circuit breaker open",
+				slog.String("event", "modelgateway.circuit_open"), slog.String("provider", a.upstream.Provider),
+				slog.String("model", model.Name), slog.String("upstream_model", a.upstream.Model),
+				slog.Duration("retry_after", retryAfter))
+
+			continue
+		}
+
 		var (
 			resp *http.Response
 			err  error
@@ -234,6 +248,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 			if chat == nil {
 				translated, terr := chatFromMessages(call.raw)
 				if terr != nil {
+					if probe {
+						s.modelBreakers.releaseProbe(a.upstream.Provider, a.upstream.Model)
+					}
 					if first != nil {
 						first.abandon(nil)
 					}
@@ -250,6 +267,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 
 		if first != nil {
 			if ctx.Err() != nil {
+				if probe {
+					s.modelBreakers.releaseProbe(a.upstream.Provider, a.upstream.Model)
+				}
 				if resp != nil {
 					_ = resp.Body.Close()
 				}
@@ -263,16 +283,23 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 
 		if err != nil {
 			if ctx.Err() != nil {
+				if probe {
+					s.modelBreakers.releaseProbe(a.upstream.Provider, a.upstream.Model)
+				}
 				record.Outcome = OutcomeClientGone
 
 				return
 			}
 			var bad *badMessagesError
 			if errors.As(err, &bad) {
+				if probe {
+					s.modelBreakers.releaseProbe(a.upstream.Provider, a.upstream.Model)
+				}
 				writeAnthropicError(w, http.StatusBadRequest, typeInvalidRequest, "", bad.Error())
 
 				return
 			}
+			s.noteBreakerOutcome(a.upstream.Provider, a.upstream.Model, probe, nil, "", err)
 			if cooling.add(err) {
 				// The code of a target whose accounts all rest is kept as a move's (issue #1335, row 6).
 				if !last {
@@ -297,6 +324,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		cooling.other = true
 
 		if !imagesOmitted && s.omitRefusedImages(ctx, resp, &call) {
+			if probe {
+				s.modelBreakers.releaseProbe(a.upstream.Provider, a.upstream.Model)
+			}
 			// The same target is asked again, without the images (issue #796).
 			drain(resp)
 
@@ -307,7 +337,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		}
 
 		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
-		if code, moves := targetMovesOn(resp); moves && !last {
+		code, moves := targetMovesOn(resp)
+		s.noteBreakerOutcome(a.upstream.Provider, a.upstream.Model, probe, resp, code, nil)
+		if moves && !last {
 			record.movedOn(code)
 			drain(resp)
 

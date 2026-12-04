@@ -125,6 +125,8 @@ type Supervisor struct {
 	running atomic.Pointer[context.Context]
 	// bg runs the Bots' background commands (background.go).
 	bg background
+	// promptWait overrides commandTimeout for prompt commands in tests when positive.
+	promptWait time.Duration
 }
 
 // New returns a Supervisor; Run starts it.

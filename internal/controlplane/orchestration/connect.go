@@ -307,6 +307,9 @@ type Offer struct {
 	// (issue #1019). Orchestration never fills them: the node API does, as it sends the offer.
 	ModelContextWindow int64 `json:"model_context_window,omitempty"`
 	ModelMaxOutput     int64 `json:"model_max_output,omitempty"`
+	// AgyCredentials is the token pair of the Antigravity account an agy worker runs under (issue #1956).
+	// Orchestration never fills it: the node API does, as it sends the offer.
+	AgyCredentials *nodeproto.AgyCredentials `json:"agy_credentials,omitempty"`
 	// Uses are the Connections the Run's workers may use; AgentKey is this
 	// Dispatch's own key to ask for their tokens. Orchestration never fills
 	// the key: the node API does, as it sends the offer.
@@ -356,9 +359,10 @@ type StopRequest struct {
 
 // Pending is what a connected node is to be told now.
 type Pending struct {
-	Offers  []Offer
-	Stops   []StopRequest
-	Answers []Question
+	Offers   []Offer
+	Stops    []StopRequest
+	Answers  []Question
+	Messages []DispatchMessage
 }
 
 // NodePending returns the node's queued Dispatches, the stops asked of it and
@@ -372,7 +376,7 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		return Pending{}, fmt.Errorf("listing queued dispatches of %s: %w", nodeID, err)
 	}
 
-	out := Pending{Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{}}
+	out := Pending{Offers: []Offer{}, Stops: []StopRequest{}, Answers: []Question{}, Messages: []DispatchMessage{}}
 
 	for _, d := range queued {
 		o, err := offerOf(ctx, q, d)
@@ -404,6 +408,15 @@ func (s *Service) NodePending(ctx context.Context, nodeID string) (Pending, erro
 		}
 
 		out.Answers = append(out.Answers, a)
+	}
+
+	msgs, err := q.ListUndeliveredMessagesOfNode(ctx, nodeID)
+	if err != nil {
+		return Pending{}, fmt.Errorf("listing messages for %s: %w", nodeID, err)
+	}
+
+	for _, row := range msgs {
+		out.Messages = append(out.Messages, dispatchMessageFromRow(row))
 	}
 
 	return out, nil

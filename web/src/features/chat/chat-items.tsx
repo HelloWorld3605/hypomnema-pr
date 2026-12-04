@@ -15,7 +15,7 @@ import {
   Wrench,
   X,
 } from "lucide-react"
-import { useState } from "react"
+import { lazy, Suspense, useState } from "react"
 
 import type { ChatMessage } from "@/api/generated/types.gen"
 import { ArtifactCard } from "@/features/artifacts/artifact-card"
@@ -38,6 +38,12 @@ import { ReplyFiles } from "./reply-files"
 import { hasDetail, outputPreview, toolDuration, toolInput, toolPhrase } from "./tool-row"
 import { WakeCard } from "./wake-card"
 import { WorkLogBlock, WorkLogButton, WorkLogDetails, WorkLogList, WorkLogRow } from "./work-log"
+
+// An MCP server's app loads its bridge, the extension's SDK, only in a chat that shows one (issue #1772), as
+// LibreChat loads a view's code apart (client/src/components/MCPUIResource/MCPAppFrame.tsx).
+const MCPAppView = lazy(() =>
+  import("@/features/mcp-apps/mcp-app-card").then((m) => ({ default: m.MCPAppView })),
+)
 
 // The rows of a conversation, drawn as t3code draws its timeline (MIT, Copyright (c) 2026 T3 Tools Inc.,
 // https://github.com/pingdotgg/t3code): the owner's message as a bubble on the right
@@ -260,9 +266,14 @@ function splitNotice(text: string): [string, string] {
 
 // Activity is pi's work between replies. One step is one row; several are a group whose header counts them, open
 // while pi works in it.
-function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
+function Activity({ steps: all, live }: { steps: Step[]; live: boolean }) {
   const [open, setOpen] = useState(false)
   const expanded = live || open
+  // The app of an MCP server's tool shows under the work, open, as a page the Bot opened does (issue #1772).
+  const steps = all.filter((s) => s.kind !== "app")
+  const apps = all.flatMap((s) =>
+    s.kind === "app" ? [<MCPAppView key={`app-${s.key}`} chat={s.chat} card={s.app} />] : [],
+  )
   // A page the Bot opened shows as a card under its work, seen when the work is folded (issue #703); so does Muse's
   // answer to a question the Bot asked it (issue #782).
   // A take the Bot started filming, of the phone or of its tab, shows as a card that follows it to the end (issues
@@ -281,6 +292,10 @@ function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
     return take ? [<TakeCard key={`take-${s.key}`} take={take} />] : []
   })
 
+  const shown = apps.length > 0 && <Suspense>{apps}</Suspense>
+
+  if (steps.length === 0) return shown
+
   if (steps.length === 1 && steps[0]) {
     return (
       <>
@@ -288,6 +303,7 @@ function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
           <StepRow step={steps[0]} />
         </WorkLogBlock>
         {pages}
+        {shown}
       </>
     )
   }
@@ -325,6 +341,7 @@ function Activity({ steps, live }: { steps: Step[]; live: boolean }) {
         </WorkLogBlock>
       )}
       {pages}
+      {shown}
     </>
   )
 }
@@ -348,7 +365,7 @@ function Chevron({ open }: { open: boolean }) {
   )
 }
 
-function StepRow({ step }: { step: Step }) {
+function StepRow({ step }: { step: Exclude<Step, { kind: "app" }> }) {
   return step.kind === "thinking" ? <ThoughtRow text={step.text} /> : <ToolRow step={step} />
 }
 

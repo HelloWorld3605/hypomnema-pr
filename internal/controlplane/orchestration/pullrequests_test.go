@@ -361,3 +361,107 @@ func TestAPullRequestReadWhileItsRunIsCanceledSettlesNothing(t *testing.T) {
 		assert.NotContains(t, wake, "Pull request "+pr)
 	}
 }
+
+// Scenario (issue #1887): FollowPullRequests records the pull request's live state (open, draft, merged, closed;
+// checks passing, failing, pending, none; review decision; last-read timestamp) on pull_request_lookups, returns it
+// on ListBoardTasks and PullRequestOfDispatch, and emits pull_request.state only when state/checks/review changes.
+func TestFollowPullRequestsRecordsStateAndEmitsOnChange(t *testing.T) {
+	t.Parallel()
+
+	const pr = "https://github.com/owner/repo/pull/78"
+
+	w := newWorld(t)
+	ctx := t.Context()
+	w.run = func() Run {
+		r, err := w.s.CreateRun(ctx, NewRun{Objective: "Ship", CreatedBy: "pi", Repo: "owner/repo"})
+		require.NoError(t, err)
+
+		return r
+	}()
+
+	task := w.tasks(NewTask{Ref: "a", Profile: "implementer", Spec: "change a"})[0]
+	_, c := w.start(task.ID)
+	require.NoError(t, w.finish(c, withPR(success("done"), pr)))
+
+	var state githost.RequestState
+	read := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		return *f.Hint, state, nil
+	}
+
+	countPREvents := func() int {
+		page, err := w.s.ListEvents(ctx, 0, EventFilter{TaskID: task.ID}, 100)
+		require.NoError(t, err)
+
+		n := 0
+		for _, e := range page.Events {
+			if e.Kind == EventPullRequestState {
+				n++
+			}
+		}
+
+		return n
+	}
+
+	// 1. Draft with pending checks -> emits 1 event.
+	t1 := w.clock.now
+	state = githost.RequestState{
+		Status: githost.RequestOpen, Draft: true, Checks: 2, Pending: []string{"test"},
+		ReviewDecision: githost.ReviewRequired,
+	}
+	require.NoError(t, w.s.FollowPullRequests(ctx, read, true))
+
+	board, _, err := w.s.ListBoardTasks(ctx, time.Time{}, 50)
+	require.NoError(t, err)
+	require.Len(t, board, 1)
+	require.NotNil(t, board[0].PullRequest)
+	assert.Equal(t, pr, board[0].PullRequest.URL)
+	assert.Equal(t, 78, board[0].PullRequest.Number)
+	assert.Equal(t, "draft", board[0].PullRequest.Status)
+	assert.Equal(t, "pending", board[0].PullRequest.Checks)
+	assert.Equal(t, "review_required", board[0].PullRequest.ReviewDecision)
+	require.NotNil(t, board[0].PullRequest.ReadAt)
+	assert.Equal(t, t1.UnixMilli(), board[0].PullRequest.ReadAt.UnixMilli())
+	assert.Equal(t, 1, countPREvents())
+
+	// 2. Same state 1 minute later -> updates read_at, emits no new event.
+	w.clock.now = w.clock.now.Add(time.Minute)
+	t2 := w.clock.now
+	require.NoError(t, w.s.FollowPullRequests(ctx, read, true))
+
+	got, ok, err := w.s.PullRequestOfDispatch(ctx, c.DispatchID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NotNil(t, got.ReadAt)
+	assert.Equal(t, t2.UnixMilli(), got.ReadAt.UnixMilli())
+	assert.Equal(t, 1, countPREvents(), "unchanged state must not spam pull_request.state events")
+
+	// 3. Ready for review, checks failing -> emits 2nd event.
+	w.clock.now = w.clock.now.Add(time.Minute)
+	state = githost.RequestState{
+		Status: githost.RequestOpen, Draft: false, Checks: 2, Failing: []string{"lint"},
+		ReviewDecision: githost.ReviewChangesRequested,
+	}
+	require.NoError(t, w.s.FollowPullRequests(ctx, read, true))
+
+	got, ok, err = w.s.PullRequestOfDispatch(ctx, c.DispatchID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "open", got.Status)
+	assert.Equal(t, "failing", got.Checks)
+	assert.Equal(t, "changes_requested", got.ReviewDecision)
+	assert.Equal(t, 2, countPREvents())
+
+	// 4. Merged via GitHub App webhook (partial update) -> status becomes merged, emits 3rd event.
+	w.clock.now = w.clock.now.Add(time.Minute)
+	n, err := w.s.SettleClosedPullRequest(ctx, githost.Request{
+		Repo: githost.Repo{Host: githost.GitHubHost, Path: "owner/repo"}, Number: 78,
+	}, githost.RequestState{Status: githost.RequestMerged})
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	got, ok, err = w.s.PullRequestOfDispatch(ctx, c.DispatchID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "merged", got.Status)
+	assert.Equal(t, 3, countPREvents())
+}

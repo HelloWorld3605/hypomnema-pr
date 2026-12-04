@@ -300,10 +300,21 @@ type artifactFrame struct {
 	artifact string
 	revision int
 	kind     artifactpack.Type
-	used     time.Time
+	// app is the MCP app whose page the address serves; empty for an artifact's.
+	app  string
+	used time.Time
 }
 
 func (f *artifactFrames) add(artifact string, revision int, kind artifactpack.Type, now time.Time) (string, error) {
+	return f.put(artifactFrame{artifact: artifact, revision: revision, kind: kind}, now)
+}
+
+// addApp gives an MCP app's page an address of its own (issue #1772, mcpapps.go), kept and bounded as a page's.
+func (f *artifactFrames) addApp(app string, now time.Time) (string, error) {
+	return f.put(artifactFrame{app: app}, now)
+}
+
+func (f *artifactFrames) put(fr artifactFrame, now time.Time) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", fmt.Errorf("making a frame's address: %w", err)
@@ -320,10 +331,10 @@ func (f *artifactFrames) add(artifact string, revision int, kind artifactpack.Ty
 
 	var oldest string
 
-	for t, fr := range f.frames {
-		if now.Sub(fr.used) > frameTTL {
+	for t, kept := range f.frames {
+		if now.Sub(kept.used) > frameTTL {
 			delete(f.frames, t)
-		} else if oldest == "" || fr.used.Before(f.frames[oldest].used) {
+		} else if oldest == "" || kept.used.Before(f.frames[oldest].used) {
 			oldest = t
 		}
 	}
@@ -332,7 +343,8 @@ func (f *artifactFrames) add(artifact string, revision int, kind artifactpack.Ty
 		delete(f.frames, oldest)
 	}
 
-	f.frames[token] = &artifactFrame{artifact: artifact, revision: revision, kind: kind, used: now}
+	fr.used = now
+	f.frames[token] = &fr
 
 	return token, nil
 }
@@ -426,7 +438,7 @@ func (s *Server) artifactFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fr, ok := s.frames.take(r.PathValue("token"), s.now())
-	if !ok {
+	if !ok || fr.app != "" {
 		answerText(w, http.StatusNotFound, "Not found.")
 
 		return

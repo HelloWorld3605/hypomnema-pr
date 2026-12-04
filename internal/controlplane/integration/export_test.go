@@ -16,3 +16,15 @@ func (s *Service) WithoutPollPauses(paused *[]time.Duration) *Service {
 
 	return s
 }
+
+// WithEventsPauses records each pause the events' loop takes between two passes, and never ends one: the test ends
+// the loop.
+func (s *Service) WithEventsPauses(paused chan<- time.Duration) *Service {
+	s.after = func(d time.Duration) <-chan time.Time {
+		paused <- d
+
+		return make(chan time.Time)
+	}
+
+	return s
+}

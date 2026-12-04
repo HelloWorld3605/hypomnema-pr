@@ -58,6 +58,21 @@ type MCPTool struct {
 	Title       string
 	Description string
 	InputSchema json.RawMessage
+	// App is the ui:// address of the page the tool declares (MCP Apps, issue #1772 decision 19), empty for none.
+	App string
+	// Visibility is whom the tool is for: the model, the app, or both (mcpclient.ToolApp).
+	Visibility []string
+}
+
+// ForModel says whether an agent is given the tool: one whose visibility leaves out the model is the app's only
+// (apps.mdx "Visibility": the host MUST NOT list it to the agent).
+func (t MCPTool) ForModel() bool { return slices.Contains(t.Visibility, mcpclient.VisibleToModel) }
+
+// ForApp says whether an app may call the tool: a native tool whose visibility names the app (apps.mdx
+// "Visibility": the host MUST reject an app's call of any other). The resource and prompt tools are Hypomnema's,
+// not the server's, and no app calls them.
+func (t MCPTool) ForApp() bool {
+	return t.Operation == "" && slices.Contains(t.Visibility, mcpclient.VisibleToApp)
 }
 
 // mcpLive is what is kept of a server the agents use: its session, which hears when its tools change, and its tools
@@ -241,13 +256,6 @@ func (l *mcpLive) fresh(now time.Time) bool {
 	return l.listing.UntilChanged || now.Before(l.listedAt.Add(l.listing.TTL))
 }
 
-// staleListing drops server capabilities from a cached listing when the server could not be reached.
-func staleListing(listing mcpclient.Listing) mcpclient.Listing {
-	listing.Capabilities = nil
-
-	return listing
-}
-
 // mcpRetryDelay is the exponential backoff after n consecutive listing failures, capped at mcpRetryMax.
 func mcpRetryDelay(failures int) time.Duration {
 	delay := mcpRetryBase
@@ -259,8 +267,8 @@ func mcpRetryDelay(failures int) time.Duration {
 }
 
 // tools are the server's tools, as kept while they are fresh, else read again. A server that cannot be read again
-// keeps the tools it last listed and backs off before trying again; while one refresh runs, concurrent callers get the
-// cached list instead of queueing on a hanging server.
+// keeps the tools and capabilities it last listed and backs off before trying again; while one refresh runs,
+// concurrent callers get the cached list instead of queueing on a hanging server.
 func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server, nowFn func() time.Time,
 ) (mcpclient.Listing, error) {
 	key := keyOf(srv)
@@ -289,10 +297,10 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 
 		if !l.retryAfter.IsZero() && now.Before(l.retryAfter) {
 			if l.listed {
-				stale := staleListing(l.listing)
+				listing := l.listing
 				l.mu.Unlock()
 
-				return stale, nil
+				return listing, nil
 			}
 
 			lastErr := l.lastErr
@@ -304,9 +312,6 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 		if wait := l.refreshing; wait != nil {
 			if l.listed {
 				cached := l.listing
-				if l.session == nil || isClosed(l.ended) {
-					cached = staleListing(cached)
-				}
 				l.mu.Unlock()
 
 				return cached, nil
@@ -386,7 +391,7 @@ func (l *mcpLive) refresh(ctx context.Context, client *mcpclient.Client, srv mcp
 	}
 
 	if l.listed && l.key == key {
-		return staleListing(l.listing), nil
+		return l.listing, nil
 	}
 
 	return mcpclient.Listing{}, err
@@ -451,9 +456,10 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
 
+		app, visibility := mcpclient.ToolApp(t)
 		out = append(out, MCPTool{
 			Name: name, Tool: t.Name, Title: listing.Hide(t.Title), Description: listing.Hide(t.Description),
-			InputSchema: schema,
+			InputSchema: schema, App: app, Visibility: visibility,
 		})
 	}
 
@@ -531,6 +537,22 @@ func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call
 	}
 
 	return res, err
+}
+
+// ReadMCPApp reads the page of a tool's app from the server mcp:<label>, over the session its tools are called on,
+// with the same credential and within its call timeout (issue #1772, decision 19).
+func (s *Service) ReadMCPApp(ctx context.Context, label, uri string) (mcpclient.App, error) {
+	_, srv, err := s.mcpConnection(ctx, label)
+	if err != nil {
+		return mcpclient.App{}, err
+	}
+
+	session, err := s.liveOf(label).open(ctx, s.mcp, srv)
+	if err != nil {
+		return mcpclient.App{}, err
+	}
+
+	return session.ReadApp(ctx, uri)
 }
 
 // checkToolFilter refuses an include or exclude list that is not a list of tools' names.

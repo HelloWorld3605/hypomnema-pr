@@ -28,7 +28,8 @@ import { useCancelTask } from "@/features/tasks/task-actions"
 import { useNow } from "@/hooks/use-now"
 import { firstLine } from "@/lib/text"
 import { waitingText } from "@/features/work/waiting"
-import { runtimeOf } from "@/features/work/work-state"
+import { PullRequestBadge } from "@/features/work/pull-request-badge"
+import { pullRequest, runtimeOf } from "@/features/work/work-state"
 import { cn } from "@/lib/utils"
 
 import {
@@ -303,9 +304,10 @@ function TaskRow({
   const title = firstLine(task.spec, 120)
   const waiting = task.status === "ready" && !asking ? waitingText(task.waiting_reason) : undefined
   const detail = liveLine(task, now) ?? waiting
+  const pr = pullRequest(task)
 
   return (
-    <li className="group/task flex min-w-0 items-center gap-0.5">
+    <li className="group/task flex min-w-0 items-center gap-1">
       <button
         type="button"
         aria-label={`Open Task ${title}: ${state.word}${detail ? `. ${detail}` : ""}`}
@@ -331,6 +333,7 @@ function TaskRow({
         </span>
         <span className={cn("shrink-0", tones[state.tone])}>{state.word}</span>
       </button>
+      {pr && <PullRequestBadge pr={pr} compact />}
       {canStop(task) && <StopTask task={task} />}
     </li>
   )

@@ -166,7 +166,9 @@ func TestTheOwnerSetsAnMCPServerToOAuth(t *testing.T) {
 
 // mcpCLIWorld is the CLI logged in as the owner to a control plane whose Integrations speak to one remote MCP server,
 // an HTTPS test server answering with handler, which the client trusts and may reach on its loopback address.
-func mcpCLIWorld(t *testing.T, handler http.Handler) (*world, *httptest.Server, *vault.Service) {
+func mcpCLIWorld(t *testing.T, handler http.Handler,
+	with ...func(*integration.Service, *orchestration.Service) *integration.Service,
+) (*world, *httptest.Server, *vault.Service) {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -194,6 +196,10 @@ func mcpCLIWorld(t *testing.T, handler http.Handler) (*world, *httptest.Server, 
 
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID, integration.MCP()).
 		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
+	for _, w := range with {
+		integrations = w(integrations, svc)
+	}
+
 	// Registered after the server's: the sessions its tools were listed in close first.
 	t.Cleanup(integrations.CloseMCP)
 
@@ -322,4 +328,43 @@ func TestTheOwnerSetsWhatEachToolOfAnMCPServerMay(t *testing.T) {
 	out, err = w.cmd(t, "integrations", "mcp", "list")
 	require.NoError(t, err)
 	assert.Contains(t, out, "\tonly query-docs,drop-index\tnot drop-index")
+}
+
+// Scenario (#1772, decision 20): the owner turns a server's events on from the terminal. The answer, the JSON and
+// the list say they are on and not subscribed yet; turned off, they are off; a word other than on or off is refused.
+func TestTheOwnerTurnsAnMCPServersEventsOnAndOff(t *testing.T) {
+	t.Parallel()
+
+	server := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, nil)
+	server.AddTool(&mcp.Tool{Name: "read", InputSchema: map[string]any{"type": "object"}},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{}, nil
+		})
+
+	w, remote, _ := mcpCLIWorld(t, mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true}), func(s *integration.Service, orch *orchestration.Service,
+	) *integration.Service {
+		return s.WithMCPEvents(orch, slog.New(slog.DiscardHandler))
+	})
+
+	var added map[string]any
+
+	w.jsonCmd(t, &added, "", "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--events", "on")
+	assert.Equal(t, map[string]any{"on": true, "state": "pending", "events": []any{}, "bots": []any{},
+		"delivered": 0.0, "skipped": 0.0}, added["mcp"].(map[string]any)["events"]) //nolint:forcetypeassert // test
+
+	out, err := w.cmd(t, "integrations", "mcp", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, "\tevents pending\n")
+
+	w.jsonCmd(t, &added, "", "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--events", "off")
+	assert.Equal(t, map[string]any{"on": false, "state": "off", "events": []any{}, "bots": []any{},
+		"delivered": 0.0, "skipped": 0.0}, added["mcp"].(map[string]any)["events"]) //nolint:forcetypeassert // test
+
+	out, err = w.cmd(t, "integrations", "mcp", "list")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "events")
+
+	_, err = w.cmd(t, "integrations", "mcp", "add", "docs", "--url", remote.URL+"/mcp", "--events", "maybe")
+	require.ErrorContains(t, err, "--events is on or off")
 }

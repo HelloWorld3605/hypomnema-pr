@@ -216,6 +216,20 @@ func (s *Server) serveResponses(
 		record.Attempts, record.Provider, record.UpstreamModel = i+1, target.Provider, target.Model
 		record.Status = 0
 
+		probe, retryAfter, allowed := s.modelBreakers.allow(target.Provider, target.Model)
+		if !allowed {
+			cooling.addCircuitOpen(retryAfter)
+			if !last {
+				record.movedOn(CoolingOverloaded)
+			}
+			s.logger.WarnContext(ctx, "skipping target: model circuit breaker open",
+				slog.String("event", "modelgateway.circuit_open"), slog.String("provider", target.Provider),
+				slog.String("model", model.Name), slog.String("upstream_model", target.Model),
+				slog.Duration("retry_after", retryAfter))
+
+			continue
+		}
+
 		var (
 			resp *http.Response
 			err  error
@@ -234,6 +248,9 @@ func (s *Server) serveResponses(
 
 		if first != nil {
 			if ctx.Err() != nil {
+				if probe {
+					s.modelBreakers.releaseProbe(target.Provider, target.Model)
+				}
 				if resp != nil {
 					_ = resp.Body.Close()
 				}
@@ -247,16 +264,23 @@ func (s *Server) serveResponses(
 
 		var bad *badMessagesError
 		if errors.As(err, &bad) {
+			if probe {
+				s.modelBreakers.releaseProbe(target.Provider, target.Model)
+			}
 			writeError(w, http.StatusBadRequest, typeInvalidRequest, "invalid_request", bad.Error())
 
 			return
 		}
 		if err != nil {
 			if ctx.Err() != nil {
+				if probe {
+					s.modelBreakers.releaseProbe(target.Provider, target.Model)
+				}
 				record.Outcome = OutcomeClientGone
 
 				return
 			}
+			s.noteBreakerOutcome(target.Provider, target.Model, probe, nil, "", err)
 			if cooling.add(err) {
 				// The code of a target whose accounts all rest is kept as a move's (issue #1335, row 6).
 				if !last {
@@ -279,7 +303,9 @@ func (s *Server) serveResponses(
 
 		record.Status = resp.StatusCode
 		// The code decides whether the next target is tried, and the record keeps it (issue #1335, rows 1 and 6).
-		if code, moves := targetMovesOn(resp); moves && !last {
+		code, moves := targetMovesOn(resp)
+		s.noteBreakerOutcome(target.Provider, target.Model, probe, resp, code, nil)
+		if moves && !last {
 			record.movedOn(code)
 			cooling.other = true
 			drain(resp)

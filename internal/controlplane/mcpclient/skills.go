@@ -35,10 +35,6 @@ const (
 	maxSkillEventBytes = (maxSkillBundleBytes+2)/3*4 + 1<<20
 )
 
-// skillResponseLimitKey limits the response before the SDK decodes it. It is
-// set only on requests made for the Skills extension.
-type skillResponseLimitKey struct{}
-
 func supportsSkills(caps *mcp.ServerCapabilities) bool {
 	settings, ok := caps.Extensions[skills.ExtensionID].(map[string]any)
 
@@ -58,7 +54,7 @@ type skillFile struct {
 }
 
 func (s *Session) callSkill(ctx context.Context, call Call, name, uri string) (Result, error) {
-	ctx = context.WithValue(ctx, skillResponseLimitKey{}, true)
+	ctx = context.WithValue(ctx, responseLimitKey{}, &responseLimit{bytes: maxSkillResponseBytes})
 	diagnostics := make(map[string]int)
 	var data map[string]any
 	var err error

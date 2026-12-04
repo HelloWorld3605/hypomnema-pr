@@ -573,6 +573,17 @@ func placeTask(ctx context.Context, q *store.Queries, p *placement, task store.T
 		return &DispatchSpec{Continue: true}, "", nil
 	}
 
+	// If the previous Dispatch failed while resuming its CLI session (e.g. codex exec resume), hand off in the same
+	// worktree on the same node with a fresh Conversation so edited files are preserved (issue #688).
+	if last, err := q.LastDispatchOfTask(ctx, task.ID); err == nil && last.ResumeFailed == 1 {
+		if prevConv, err := q.GetConversation(ctx, last.ConversationID); err == nil {
+			spec, reason := placeHandoff(p, prevConv, r, host)
+			if spec != nil || reason != "" {
+				return spec, reason, nil
+			}
+		}
+	}
+
 	spec, reason := placeNew(p, task, r, host, recentExpiries)
 
 	return spec, reason, nil

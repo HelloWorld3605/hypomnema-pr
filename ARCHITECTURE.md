@@ -26,7 +26,7 @@ flowchart TB
     BOT["Bot: pi --mode rpc in a bubblewrap box<br/>deploy/coordinator/hypomnema-pi"]
     subgraph ND["cmd/hypomnema-node run: each node"]
         D["daemon<br/>node/daemon"]
-        W["workers under a shim: Claude Code,<br/>Codex, omp, opencode (node/runner)"]
+        W["workers under a shim: Claude Code,<br/>Codex, omp, opencode, agy (node/runner)"]
     end
     PROV["subscription accounts: Codex, Claude, Antigravity;<br/>OpenAI-compatible providers"]
     EXT["Google, Lark, Superset, AWS"]
@@ -51,8 +51,8 @@ flowchart TB
 
 | Binary | Commands | What it does today |
 |---|---|---|
-| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; the other commands are the owner's and the coordinators' (below) |
-| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
+| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
+| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp, opencode and agy); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
 `HYPOMNEMA_DATABASE_PATH` (required, absolute), `HYPOMNEMA_LOG_LEVEL`, `HYPOMNEMA_LOG_FORMAT` (`json` or `text`),
@@ -2766,7 +2766,7 @@ flowchart LR
   new immutable version and points the name at it; the same source returns the current version. Providers (kind
   `anthropic`, `openai_compatible`, `claude_subscription` or `codex_subscription`, base URL, the name of where the
   API key is kept, never the key) list the models they offer. A profile and a new Task are checked when applied or
-  created: a known runtime (`claude`, `codex`, `omp`, `opencode`; `pi` is a Bot's and is refused), an effort from `low` to `max`, and a model a provider of a
+  created: a known runtime (`claude`, `codex`, `omp`, `opencode`, `agy`; `pi` is a Bot's and is refused), an effort from `low` to `max`, and a model a provider of a
   kind that runtime can use offers (found from the model when the provider is not named). A provider change that
   would leave a profile's model or runtime unserved is refused. A Task names a profile, `implementer` by default.
   The owner applies a profile, and the main Bot from its chat (Bots, above); a provider only the owner.
@@ -2784,8 +2784,9 @@ flowchart LR
   it, and a Task under it needs no account on a node. A subscription (`claude_subscription`, `codex_subscription`,
   `antigravity_subscription`) is reached through the gateway too (issue #549): every runtime may name one but
   `codex`, which names only `codex_subscription` (it speaks only `/v1/responses`, which the gateway passes on to a
-  Codex subscription alone); its Dispatch runs under the gateway with the model `<provider>/<model>`, and no
-  subscription token leaves the control plane. Such a profile is available, and its Task placed, only while the
+  Codex subscription alone), and `agy`, which names only `antigravity_subscription` and runs under one of its
+  accounts itself (issue #1956, the agy workers below); its Dispatch runs under the gateway with the model
+  `<provider>/<model>`, and no subscription token leaves the control plane but an agy worker's Antigravity pair. Such a profile is available, and its Task placed, only while the
   control plane keeps an active account of the subscription (`ReasonNoAccount` otherwise); whether that account
   cools down is the gateway's to find. Every model is named with its provider (issue #1002, owner 2026-11-20): a
   profile's `model` gives its `provider`, a Bot's and a chat's model their provider, a role-routing entry its
@@ -3651,12 +3652,12 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 6 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 7 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
     - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
-      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}`
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off]` (`PUT /integrations/mcp/connections/{name}`
       with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
       signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
       <name>`. The
@@ -3792,7 +3793,77 @@ flowchart LR
       file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
       reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
       permissions and remote files never enter runtime skill directories.
-    - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
+    - A server's events (step 7, decision 20; `integration/mcpevents.go`, `mcpclient/events.go`,
+      `orchestration/mcpevents.go`) wake the Bots given it, each in the main chat it has; an event never makes a
+      chat. The owner turns them on per server, off until then (as Hermes and fast-agent opt in): `integrations mcp
+      add <name> --events on|off`, `events` of the API, the switch of the web's server dialog, the `events` column of
+      `connections`. The control plane is the client of the Events extension (SEP-3415,
+      `io.modelcontextprotocol/events`) in its webhook mode only, as OpenClaw's `mcp-events` and Hermes. A pass at
+      start, when a server is added or changed, and when the first refresh is due (the loop sleeps until then, a
+      minute at most) subscribes each server whose events are on, that advertises the extension in 2026-07-28, and
+      that at least one Bot that may use it (`Bot.MayUse`, the rule its tools are listed by) and has a main chat can
+      be woken for, **once for each** event type it delivers by webhook whose `inputSchema` takes no arguments, with
+      the server's own credential: one subscription a type and server, whichever Bots it wakes, so a server that
+      takes one subscription a credential (`ResourceExhausted`) serves every Bot. `events/subscribe` carries
+      `Mcp-Name`, the callback `<public URL>/api/v1/integrations/mcp/events/<name>/<binding>` and a `whsec_` secret of
+      32 random bytes; the binding and the secret are sealed with the server's address and headers in
+      `conn-mcp-<name>` before the first subscribe, which the server verifies with a signed challenge, and a new
+      address or credential makes new ones. Each subscription is kept by its binding and type in
+      `mcp_event_subscriptions`, with its cursor, or without one for a type that does not replay. It asks for an
+      hour and refreshes at 80% of the lifetime granted, a minute before its end at the latest, and at its half for
+      a lifetime shorter than that; a failure is tried again after 30 s doubling to an hour, and a type the server
+      refuses for good is left out. Which Bots an event wakes is read as it arrives, so a grant taken or given
+      changes no subscription while one Bot is left; a pass that finds the events off, no Bot left to wake, or the
+      extension gone (then without any `events/*` request) ends the subscriptions while the credential is still in
+      the vault; removing the server does so first, from the subscriptions kept, so after a restart too. Without an
+      https public URL nothing is subscribed. The receiver (`POST` on that path, no session) refuses a body over
+      256 KiB (413), anything that is not uncompressed JSON (415), a binding that is not the server's, a server
+      whose events are off, or one no Bot with a main chat is given (410), and a Standard Webhooks signature that
+      does not verify over the raw body within five minutes (401); it echoes a verification's challenge, keeps a
+      gap's cursor and drops a terminated type until the next pass. An event is written as a wake-up in the main
+      chat of each Bot given the server that has one, and kept by the server, the Bot, the type and the `eventId` in
+      `mcp_event_deliveries`, with its cursor, in one transaction (`orchestration.DeliverMCPEvent`): a retry, a
+      replay from the cursor after a restart, or the same event twice wakes no Bot again (2xx is answered once it
+      is kept; 503 asks for a retry). The wake-up shows the event inside an `<mcp-event>` tag only the control plane
+      closes (fast-agent's), its data as JSON with the server's headers, tokens and signing secret hidden by the
+      tool results' redactor, escaped, then cut at 32 KiB, and says it is untrusted data that allows nothing. A
+      server wakes each Bot at most 20 times an hour, counted by the server and the Bot in `mcp_event_deliveries`,
+      which no grant change, switch or subscription change deletes (a week's rows are kept); an event over that is
+      kept and acknowledged, and the next wake-up says how many were skipped. The status's `events` (`integrations
+      mcp list`, the API's `mcp.events`, the "Events" line of the web's server card, read again every two seconds
+      while pending) says off, pending, no_bot (with the Bots that have no main chat), unsupported, subscribed with
+      the types and the Bots it wakes, or error with its reason (the server refused every type, or a subscribe
+      failed), when the first subscription ends, and the events delivered and skipped since the start. Poll and push
+      delivery (`events/poll`, `events/stream`) are not built.
+    - **Apps** (decision 19; MCP Apps, `io.modelcontextprotocol/ui`, read at modelcontextprotocol/ext-apps 87bcdc8,
+      `specification/2026-01-26/apps.mdx` and `draft/apps.mdx`). The client declares the extension with the type
+      `text/html;profile=mcp-app` (`mcpclient/apps.go`). A tool whose `_meta.ui.resourceUri` (or the older
+      `_meta["ui/resourceUri"]`) is a `ui://` address has an app; a tool whose `visibility` leaves out `model` is not
+      listed to agents, and one that leaves out `app` is not callable from its page. When a Bot's pi (not a worker)
+      calls such a tool, the control plane answers the agent as for any tool and, after, reads the page with
+      `resources/read` from the same server with the same credential: exactly one content of that type, at most
+      2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from the
+      content or else the resource listing. Another type, a larger page or none at the address is logged
+      (`agentapi.mcp_app_refused`) and changes nothing of the tool's result. A page shown is kept with the call's
+      arguments and result (at most 6 MiB in all) in `mcp_apps`, its HTML once by SHA-256 in `mcp_app_pages`, and a
+      system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as long as the chat and
+      is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
+      /chats/{id}/mcp-apps/{app}` gives the app and a token address `/api/v1/mcp-app-frames/<token>` (an hour after
+      its last use, as an artifact's frame), which serves the HTML with a header policy `sandbox allow-scripts
+      allow-forms`, `default-src 'none'`, inline script and style, the declared https/wss origins only, never
+      `'self'`, `frame-ancestors 'self'`; the frame has the same `sandbox` attribute and no `allow-same-origin`, so
+      its origin is opaque and it reaches no cookie, storage or API of the web client. The bridge is the
+      extension's `AppBridge` over `PostMessageTransport` (only the frame's own window is heard; an unknown request
+      is "method not found"): `ui/initialize` (inline only, the chat's width, a height of 80 to 4000 px),
+      then the tool's input and result, `size-changed`, `ui/open-link` (http(s) only, after the owner confirms,
+      in a new tab without referrer) and `tools/call`. A page's tool call goes to `POST
+      /chats/{id}/mcp-apps/{app}/tools/call` and is made by the control plane as the chat's Bot
+      (`agentapi.CallMCPApp`): only a tool of the app's own server that the Bot is still given, that the server's
+      include and exclude lists let through and whose visibility includes `app`, decided by the owner's allow, ask
+      or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
+      `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
+      (camera, microphone), and a rate limit on a page's calls.
+    - Not built yet (#1772, step 9): Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -4720,11 +4791,13 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
   `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
   on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
-  active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
-  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
+  connected node in the pool with the fewest accounts of its runtime (a drained node still lends its address, issue
+  #1945), and keeps it (sticky); the owner may fix one
+  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed or out of the
   pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
-  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
-  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  account whose node is unreachable is not cooled (the node failed, not the account; issue #1950, from 9router-go's
+  `failoverWithoutPark`) and the next account is tried; it never goes direct, and when none can carry the request the
+  answer is the gateway's own 429 with a 30 s rest. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
   address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
   `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
   rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node
@@ -4742,7 +4815,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`gateway_antigravity_modes`): `agy`, the default with no row (owner, 2026-12-04), or `direct`, the Cloud Code call
   above. Both use the same accounts, their tokens, their order and their waits, so switching needs no new sign-in. On
   agy the gateway picks the account as before, refreshes its token when it ends within 30 minutes
-  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, one
+  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is connected, one
   not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
   `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
@@ -8084,7 +8157,9 @@ The owner's commands:
   For a head with no Task branch or recorded worker push in that repository, the delivery queues
   `success` with “no review needed.” A quick Task gets the same exemption if its Dispatch reported
   publishing that exact head on its branch (`dispatch_effects` `git_push`), including quick docs
-  changes. On success, a quick Task is kept in `no_review_requests` so the follower can still find
+  changes, unless an earlier non-quick, non-reviewer Task also reported a push to that branch: a
+  quick Task waives nothing it continues, so the head stays pending and the control plane starts its
+  reviewer from the quick Task (`BranchHasReviewableWork`; PR #1979). On success, a quick Task is kept in `no_review_requests` so the follower can still find
   the PR after the Run finishes. A new head pushed by another Task follows that Task's review
   requirements.
   Each status is queued in `review_statuses` by PR URL and full SHA, with any deciding Task and the
@@ -8296,6 +8371,32 @@ Node (`internal/node`):
   each to its end there (node v0.6.0, profiles `omp-worker` and `opencode-worker`). A follow-up that resumes a
   session has not been tried with the real CLIs. The two CLIs were installed there by hand then; the control plane installs them on
   every node since issue #107 (above).
+- agy workers (issue #1956) run Google Antigravity's own CLI, its unmodified agent loop, on the same ACP runtime
+  (`internal/node/acp`, entry `agy`), with no gateway and no gateway key: agy signs in to Google from the node with
+  the token pair of an Antigravity account the control plane keeps, which the offer carries (`agy_credentials`, read
+  as the offer is sent, refreshed first when it ends within 30 minutes). A profile of runtime `agy` names only a
+  provider of kind `antigravity_subscription`, with the model as Google names it (`{provider: antigravity-subscription,
+  name: gemini-4-neon-high}`, not the gateway's `<provider>/<model>`). The scheduler picks the first of the control
+  plane's active Antigravity accounts, by position, that does not cool and runs no other agy worker: an account runs
+  one agy worker at a time on any node (`ListAccountsInWorkers` over the unsettled Dispatches), a Task finding none
+  waits as for a cooling account, and the gateway's own Antigravity requests (direct, agy turns and images) leave that
+  account alone meanwhile, refused as one at its limit of requests in flight (`modelgateway.AgyWorkers`); this is the
+  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. The node writes the pair
+  as agy's file token store into the Conversation's own home (`conversations/<conversation>/agy`, the gateway turns'
+  `launchSpec` variables: `HOME`/`XDG_*` there, `SSH_CONNECTION`, no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`),
+  where agy refreshes it for the worker's life; nothing goes back, and the control plane keeps refreshing its own pair.
+  It runs `agy acp --gemini-dir <home>/.gemini --app-data-dir antigravity-cli --dangerously-skip-permissions`; skills
+  go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
+  runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
+  tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
+  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. A worker that ends
+  without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
+  quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
+  `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
+  cooldown is the account's (runtime `antigravity`), which the gateway rests too. A refused sign-in is `needs_auth`;
+  anything else, the model's words included, `worker_error`. Not yet tried with a real agy and account (the
+  coordinator checks after release: one token pair in two homes, `trustedWorkspaces`, long runs under the skip flag,
+  agy's own web and image tools, which stay on).
 - The daemon (`internal/node/daemon`) says hello claiming the Dispatches it holds, listing every one it holds, and
   applies each disposition, then
   holds the socket:
@@ -9187,6 +9288,10 @@ Node (`internal/node`):
       failed or stopped one stays open.
     - The panel opens at a running worker's newest step and follows it until the reader scrolls away
       (`use-stick-to-bottom`); with a question, or for a finished Task, it opens at the top.
+    - While a Task in an open Run has an active running worker and has not been asked to stop, a composer docked at
+      the bottom of its panel (`live-message-composer.tsx`, issue #688) sends live messages via
+      `POST /tasks/{task_id}/messages` with a client idempotency key and delivery mode (`auto`, `steer`, `follow_up`,
+      `restart`), showing inline delivery status while steered messages echo into the transcript as notices.
   - Questions are answered as in t3code's pending-input panel: options as radios that 1 to 9 pick, text where the
     option takes it, Enter sends. A question to pi is shown, and the owner can take it over (forward).
   - Several panes on one screen (issue #235; `web/src/features/workbench`, after Omnigent's grid of sessions,
@@ -9644,6 +9749,10 @@ Node (`internal/node`):
 
 ## Where it runs
 
+For the live state of what a running control plane install currently has (versions, readiness, coordinator sync, tools,
+nodes, connections, open alerts), run `hypomnema doctor` (or `hypomnema doctor --json`) on the control plane host
+instead of trusting the historical setup notes below (issue #511).
+
 Since 2026-11-09, on the owner's tailnet (Tailscale). Since 2026-11-10 the control plane is also reachable from
 the internet, so that a machine created at a provider can install the node from it and connect to it:
 
@@ -9773,7 +9882,7 @@ internal/node/claude      the Claude Code runtime: credentials, worker environme
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
 internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
 internal/node/agy         the official Antigravity CLI for the gateway: warm `agy acp` workers per account home, the MCP bridge of the client's tools, `agy -p /usage`
-internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
+internal/node/acp         the ACP runtime for omp, opencode and agy: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface
 internal/node/shim        one worker kept across daemon restarts: journal, input socket, exit file
@@ -9818,6 +9927,7 @@ internal/shared/nodeproto the wire protocol between a node and the control plane
 internal/shared/platform  environment settings, slog logger, HTTP server and probes, version, clock, ids
 internal/shared/skillpack a skill in the Agent Skills format: reading an archive, checking it, its digest, the archive kept
 internal/shared/toolsmcp  Hypomnema's stdio MCP server for every agent kind: the loop, the agent API's client, generate_image's and the audio tools' files read and saved
+internal/shared/resetwait the wait a provider's notice names after "Resets in", for agy's notices on the node and the gateway
 internal/shared/release   a release's manifest, download and SHA-256 check, for the node's and the control plane's updates
 internal/shared/sqlite    SQLite opening, pragmas and file permissions; sqlitetest hands each test a copy of a migrated database
 internal/shared/workspacefs  a folder read and changed for the web: pages of entries, files, git changes, guarded writes

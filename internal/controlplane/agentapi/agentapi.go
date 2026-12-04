@@ -88,6 +88,8 @@ type Store interface {
 	ShowArtifact(ctx context.Context, by orchestration.ArtifactMaker, in orchestration.ShowArtifact,
 	) (orchestration.Artifact, bool, error)
 	ArtifactMakerOfDispatch(ctx context.Context, dispatchID string) (orchestration.ArtifactMaker, error)
+	// KeepMCPApp keeps the app of a remote MCP server's tool a Bot's pi called, in its chat (issue #1772).
+	KeepMCPApp(ctx context.Context, in orchestration.NewMCPApp) (orchestration.MCPApp, error)
 	// ToolSwitchesOfDispatch are a worker's tool switches, its profile version's (issue #536, step 7).
 	ToolSwitchesOfDispatch(ctx context.Context, dispatchID string) (agenttool.ToolSwitches, error)
 	Memories() *memorystore.Store

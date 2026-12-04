@@ -10,6 +10,25 @@ import (
 	"database/sql"
 )
 
+const branchHasReviewableWork = `-- name: BranchHasReviewableWork :one
+SELECT EXISTS (
+    SELECT 1 FROM dispatch_effects e
+    JOIN dispatches d ON d.id = e.dispatch_id
+    JOIN tasks t ON t.id = d.task_id
+    WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(?1 AS TEXT)
+      AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
+) AS reviewable
+`
+
+// Whether a Task that is not quick, and not a reviewer, reported publishing a head to branch: its work needs a
+// review, which a quick Task that continued it does not waive (issue #1977).
+func (q *Queries) BranchHasReviewableWork(ctx context.Context, branch string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, branchHasReviewableWork, branch)
+	var reviewable bool
+	err := row.Scan(&reviewable)
+	return reviewable, err
+}
+
 const endNoReviewRequest = `-- name: EndNoReviewRequest :exec
 UPDATE no_review_requests
 SET done_at = ?1

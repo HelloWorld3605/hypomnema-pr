@@ -247,6 +247,36 @@ describe("the conversation items", () => {
     expect(items[1]).toMatchObject({ text: "Here it is." })
   })
 
+  // Scenario (#1772): pi calls an MCP server's tool that declares an app. The app's message, kept while the tool
+  // ran, joins the work's group as one of its steps, so the app shows under that work; the reply after ends the
+  // group as always.
+  test("an MCP app joins the work it came of", () => {
+    const card = { id: "app_1", server: "docs", tool: "chart", title: "Downloads chart" }
+    const view = run(
+      {
+        type: "message",
+        message: msg({ role: "system", kind: "mcp_app", text: "Downloads chart", mcp_app: card }),
+      },
+      {
+        type: "message",
+        message: msg({
+          role: "tool",
+          parts: [{ type: "tool_result", id: "t1", name: "codemode" }],
+        }),
+      },
+      { type: "message", message: msg({ role: "coordinator", text: "Here is the chart." }) },
+    )
+    const items = chatItems(view)
+
+    expect(items.map((i) => i.kind)).toEqual(["activity", "reply"])
+    expect(items[0]).toMatchObject({
+      steps: [
+        { kind: "app", app: card, chat: "cht_1" },
+        { kind: "tool", name: "codemode" },
+      ],
+    })
+  })
+
   test("the stream says when it is reconnecting", () => {
     expect(run({ type: "connection", reconnecting: true }).reconnecting).toBe(true)
     expect(
