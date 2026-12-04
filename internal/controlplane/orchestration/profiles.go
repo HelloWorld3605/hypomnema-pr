@@ -227,6 +227,10 @@ type resolved struct {
 	// gatewayObserved is when the rate-limited Dispatch whose reset gatewayUntil is settled (issue #1424).
 	gatewayObserved int64
 	gatewayRoute    string
+	// rateLimitExhausted reports that this chain entry has exhausted its
+	// consecutive rate_limited retries (issue #1827) so the scheduler advances
+	// to the next entry before retrying this one again.
+	rateLimitExhausted bool
 }
 
 func resolve(ctx context.Context, q *store.Queries, task store.Task) (resolved, error) {

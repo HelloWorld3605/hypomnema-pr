@@ -855,6 +855,14 @@ const offFleet = (): AgentClis => ({
       downloads: [],
       passed: [],
     },
+    {
+      name: "pi",
+      retry: 0,
+      latest: "1.9.0",
+      target: "1.8.0",
+      downloads: [],
+      passed: [],
+    },
   ],
 })
 
@@ -883,6 +891,9 @@ test("turning the agent CLIs' updates on asks first", async () => {
   expect(within(section).getByRole("listitem", { name: "opencode" })).toHaveTextContent(
     "Last lookup failed: https://registry.npmjs.org/@opencode/cli/latest answered 503",
   )
+  const piCard = within(section).getByRole("listitem", { name: "pi" })
+  expect(piCard).toHaveTextContent("Control plane uses")
+  expect(piCard).toHaveTextContent("1.8.0")
 
   await user.click(within(section).getByRole("switch", { name: "Update automatically" }))
   const dialog = await screen.findByRole("alertdialog")

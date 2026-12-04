@@ -1655,7 +1655,7 @@ export type AgentClis = {
 };
 
 export type AgentCli = {
-  name: 'claude' | 'codex' | 'omp' | 'opencode' | 'agy';
+  name: 'claude' | 'codex' | 'omp' | 'opencode' | 'agy' | 'pi';
   /**
    * The version the owner fixed; absent for Automatic, the latest release.
    */
