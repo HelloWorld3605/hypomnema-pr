@@ -160,6 +160,16 @@ async function ownerApi(
         tools_include: body.tools_include ?? saved?.mcp?.tools_include,
         tools_exclude: body.tools_exclude ?? saved?.mcp?.tools_exclude,
       }
+      const events = body.events ?? saved?.mcp?.events?.on
+      if (events !== undefined) {
+        next.mcp.events = {
+          on: events,
+          state: events ? "pending" : "off",
+          events: [],
+          delivered: 0,
+          skipped: 0,
+        }
+      }
       servers.set(label, next)
       return reply(next)
     }
@@ -376,6 +386,51 @@ test("uses the existing policy controls for remote MCP resources and prompts", a
     "true",
   )
   await shot(page, "mcp-capabilities-never")
+})
+
+test("shows a server's events and turns them on from its dialog", async ({ page }) => {
+  const docs = server("docs", "connected")
+  docs.chats = true
+  docs.mcp!.events = {
+    on: true,
+    state: "subscribed",
+    events: ["comment.added", "page.changed"],
+    delivered: 3,
+    skipped: 2,
+    refresh_before: "2026-01-01T01:00:00Z",
+    last_event_at: "2026-01-01T00:30:00Z",
+  }
+  const quiet = server("quiet", "connected")
+  quiet.mcp!.events = { on: false, state: "off", events: [], delivered: 0, skipped: 0 }
+  const api = await ownerApi(page, [docs, quiet])
+  await page.goto("/settings/integrations")
+
+  const subscribed = card(page, "docs")
+  await expect(
+    subscribed.getByText(
+      "Subscribed · comment.added, page.changed · 3 woke Bots · 2 skipped by the rate limit",
+    ),
+  ).toBeVisible()
+  await subscribed.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-events-subscribed")
+
+  const off = card(page, "quiet")
+  await expect(off.getByText("Off", { exact: true })).toBeVisible()
+  await off.getByRole("button", { name: "Edit" }).click()
+  const edit = page.getByRole("dialog", { name: "Edit quiet" })
+  const wake = edit.getByRole("switch", { name: "Wake Bots on events" })
+  await expect(wake).not.toBeChecked()
+  await wake.click()
+  await expect(wake).toBeChecked()
+  await wake.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-events-switch")
+  await edit.getByRole("button", { name: "Save changes" }).click()
+  await expect(edit).toBeHidden()
+  await waitForNotice(page, "quiet was updated")
+  expect(api.saves.at(-1)).toMatchObject({ events: true })
+  await expect(off.getByText("On, subscribing", { exact: true })).toBeVisible()
+  await off.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-events-pending")
 })
 
 test("shows each server's state, checks failures, and uses the existing OAuth callback flow", async ({
