@@ -93,3 +93,19 @@ func TestAnAdoptedAgyTurnKeepsPendingPermission(t *testing.T) {
 	assert.Equal(t, deadline, got.Deadline.UTC())
 	assert.Equal(t, before.pendingPermissions[0].Options, got.Options)
 }
+
+// Scenario: the daemon restarts while a native agy worker is waiting on a deferred-status nudge prompt. The adopted
+// turn preserves the nudge count and work flag so the in-flight nudge response matches its JSON-RPC request id and
+// respects the two-nudge cap (issue #2023, gap 9).
+func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{rt: rt, signsIn: true, session: "s-1", nudges: 1, turnWorked: true}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.Equal(t, 1, after.nudges)
+	assert.True(t, after.turnWorked)
+	assert.Equal(t, idNudgeBase, after.activePromptID())
+}

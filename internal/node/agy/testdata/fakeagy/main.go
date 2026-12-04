@@ -239,7 +239,7 @@ func main() {
 				text = p.Prompt[0].Text
 			}
 
-			logLine("prompt " + p.SessionID)
+			logLine(fmt.Sprintf("prompt %s %q", p.SessionID, text))
 
 			cancelled := make(chan struct{})
 
@@ -342,6 +342,52 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 		end(id, "end_turn")
 	case "status-always":
 		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-then-finish":
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Done.")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "finished after nudge"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
+	case "worker-status-then-work":
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-with-tool":
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Edit file: runner.go","kind":"edit","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-with-report":
+		chunk(sid, "agent_message_chunk",
+			"Checking model and configuration in the background...\nUpdated runner.go and verified the tests.")
+		end(id, "end_turn")
+	case "worker-status-with-finish":
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "shipped fix"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
 		end(id, "end_turn")
 	case "thinking":
 		chunk(sid, "agent_thought_chunk", "let me think")
