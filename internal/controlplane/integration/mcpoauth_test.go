@@ -279,7 +279,10 @@ func TestASignInWithAnotherClientOpensAnotherSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
 
-	first := res.Last()
+	firstLists := res.Sent("tools/list")
+	require.NotEmpty(t, firstLists)
+
+	first := firstLists[len(firstLists)-1]
 	require.NotEmpty(t, first)
 
 	// The owner signs in again with a client registered by hand at the same issuer and the same address.
@@ -289,13 +292,20 @@ func TestASignInWithAnotherClientOpensAnotherSession(t *testing.T) {
 	require.NotNil(t, conn.MCP)
 	require.Equal(t, mcpclient.StateConnected, conn.MCP.State, conn.MCP.Reason)
 
-	second := res.Last()
+	afterSignIn := res.Sent("tools/list")
+	require.Len(t, afterSignIn, len(firstLists)+1, "the check of the new grant listed tools")
+
+	second := afterSignIn[len(afterSignIn)-1]
 	require.NotEqual(t, first, second, "the check of the new grant used its own token")
 
 	tools, err = w.svc.MCPTools(ctx, "docs")
 	require.NoError(t, err)
 	require.Len(t, tools, 1)
-	assert.Equal(t, second, res.Last(), "the listing uses the grant signed in with last, so another session")
+
+	afterList := res.Sent("tools/list")
+	require.Len(t, afterList, len(afterSignIn)+1, "the listing opened another session instead of reusing the old one")
+	assert.Equal(t, second, afterList[len(afterList)-1],
+		"the listing uses the grant signed in with last, so another session")
 }
 
 // Scenario (#1772, decision 4): the browser's return is the sign-in's only once, by its state. Another state finds
