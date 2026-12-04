@@ -483,6 +483,8 @@ func (r *reporter) asked() int {
 	return len(r.asks)
 }
 
+func (r *reporter) MessageAcked(_ context.Context, _ nodeproto.MessageAck) error { return nil }
+
 func (r *reporter) AnswerReceived(_ context.Context, questionID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

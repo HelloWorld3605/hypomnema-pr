@@ -2,11 +2,15 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/shared/agentconfig"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // The agents this runner drives, as data: what differs between two CLIs that
@@ -34,6 +38,10 @@ type launch struct {
 	// Skills is the folder the Dispatch's skills were placed in, which the
 	// CLI is told of when it does not find it by itself; empty without skills.
 	Skills string
+	// Credentials are the account's token pair of an agent that signs in itself (agent.signsIn), and Now the time
+	// they are written at.
+	Credentials *nodeproto.AgyCredentials
+	Now         time.Time
 }
 
 // agent is one ACP CLI.
@@ -44,6 +52,12 @@ type agent struct {
 	// skills is the folder of the Conversation's directory the Dispatch's
 	// skills are placed in (issue #21).
 	skills func(dir string) string
+	// signsIn says the CLI reaches its vendor itself, from the node, under the account whose token pair the offer
+	// carries, with no gateway and no gateway key (agy, issue #1956).
+	signsIn bool
+	// setsModel says the model is chosen with session/set_model once the session is open: agy takes none from
+	// session/new (internal/node/agy selectModel; 9router-go).
+	setsModel bool
 }
 
 var agents = map[string]agent{
@@ -53,10 +67,14 @@ var agents = map[string]agent{
 	// opencode is told of the folder in its configuration's skills, its
 	// "additional paths ... to discover skills from" (schema/src/config.ts).
 	"opencode": {prepare: prepareOpencode, skills: func(dir string) string { return filepath.Join(dir, "skills") }},
+	// agy, Google Antigravity's own CLI, runs its own agent loop under an Antigravity account (issue #1956), as Orca
+	// runs it for a chat (`agy acp`, antigravity-acp-launch-spec.ts); it reads the skills of its home's .gemini
+	// (Orca's AGY_HOME_SKILL_FOLDERS).
+	"agy": {prepare: prepareAgy, skills: agy.SkillsDir, signsIn: true, setsModel: true},
 }
 
 // Runtimes are the runtimes this runner drives.
-func Runtimes() []string { return []string{"omp", "opencode"} }
+func Runtimes() []string { return []string{"omp", "opencode", "agy"} }
 
 // prepareOmp names the gateway in models.yml of an agent directory of the
 // Conversation's own (PI_CODING_AGENT_DIR, as Orca gives an account its
@@ -157,6 +175,24 @@ func prepareOpencode(l launch) ([]string, []string, error) {
 	// configuration, and no question tool, whose forms an ACP client drops.
 	return []string{"acp"}, append(env, "OPENCODE_DISABLE_MODELS_FETCH=1", "OPENCODE_DISABLE_PROJECT_CONFIG=1",
 		"OPENCODE_ENABLE_QUESTION_TOOL=false", "OPENCODE_CLIENT=acp"), nil
+}
+
+// prepareAgy readies agy's home in the Conversation's directory, with the account's token pair written in, and
+// launches `agy acp` on it as the gateway's agy turns do (internal/node/agy launchSpec, 9router-go's agy-acp): the
+// home in HOME, the file token store, no browser, its updater off, and no approval asked. The worker's rules travel
+// in its first prompt, as every runtime's do; no GEMINI.md is written.
+func prepareAgy(l launch) ([]string, []string, error) {
+	if l.Credentials == nil {
+		return nil, nil, errors.New("the offer carries no token pair of an Antigravity account: " +
+			"an agy worker runs under an Antigravity subscription")
+	}
+
+	args, env, err := agy.WorkerHome(l.Dir, *l.Credentials, l.Now)
+	if err != nil {
+		return nil, nil, fmt.Errorf("readying agy's home: %w", err)
+	}
+
+	return args, env, nil
 }
 
 func writeFile(name, content string) error {

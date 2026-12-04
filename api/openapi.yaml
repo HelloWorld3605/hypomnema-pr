@@ -315,6 +315,30 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/messages:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    post:
+      operationId: SendTaskMessage
+      summary: Send a message to a Task's worker, steering it live while running or queuing a follow-up
+      description: >-
+        Durably records a message for a Task's worker and schedules delivery according to the mode and Task state:
+        running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or
+        mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current
+        Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the
+        same client_msg_id on the same Task returns the existing message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendTaskMessageRequest" }
+      responses:
+        "201":
+          description: The durable message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskMessage" }
+        default: { $ref: "#/components/responses/Error" }
   /dispatches/{dispatch_id}/items:
     parameters:
       - name: dispatch_id
@@ -7336,6 +7360,43 @@ components:
         note: { type: string }
         asked_by: { $ref: "#/components/schemas/Addressee" }
         created_at: { type: string, format: date-time }
+    TaskMessageMode:
+      type: string
+      enum: [auto, steer, follow_up, restart]
+      x-enum-varnames: [TaskMessageModeAuto, TaskMessageModeSteer, TaskMessageModeFollowUp, TaskMessageModeRestart]
+    TaskMessageStatus:
+      type: string
+      enum: [pending, sent, acked, promoted_followup, superseded]
+      x-enum-varnames: [TaskMessagePending, TaskMessageSent, TaskMessageAcked, TaskMessagePromotedFollowUp, TaskMessageSuperseded]
+    TaskMessageSenderKind:
+      type: string
+      enum: [owner, coordinator, task]
+      x-enum-varnames: [TaskMessageSenderOwner, TaskMessageSenderCoordinator, TaskMessageSenderTask]
+    SendTaskMessageRequest:
+      type: object
+      required: [body]
+      additionalProperties: false
+      properties:
+        body: { type: string, minLength: 1, maxLength: 20000 }
+        mode: { $ref: "#/components/schemas/TaskMessageMode" }
+        client_msg_id: { type: string, maxLength: 128 }
+    TaskMessage:
+      type: object
+      required: [seq, id, task_id, sender_kind, body, mode, status, created_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        id: { type: string }
+        task_id: { type: string }
+        dispatch_id: { type: string }
+        sender_kind: { $ref: "#/components/schemas/TaskMessageSenderKind" }
+        sender_id: { type: string }
+        body: { type: string }
+        mode: { $ref: "#/components/schemas/TaskMessageMode" }
+        status: { $ref: "#/components/schemas/TaskMessageStatus" }
+        client_msg_id: { type: string }
+        follow_up_id: { type: string }
+        created_at: { type: string, format: date-time }
+        acked_at: { type: string, format: date-time }
     TaskList:
       type: object
       required: [data]

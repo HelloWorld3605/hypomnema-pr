@@ -29,16 +29,20 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/runner"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/skills"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/resetwait"
 )
 
 // The ids of the requests a turn makes, in order.
@@ -48,7 +52,16 @@ const (
 	idPrompt     = 3
 	// idNewSession is session/new after a session could not be resumed.
 	idNewSession = 4
+	// idSetModel is session/set_model, between the session and the prompt, for an agent that takes its model so.
+	idSetModel = 5
+	// idSteerBase is the first JSON-RPC request id for `_session/steering` (issue #688).
+	idSteerBase = 1000
+	// steerReplyWait bounds how long Steer waits for an ACP agent's `_session/steering` reply.
+	steerReplyWait = 5 * time.Second
 )
+
+// jsonRPCMethodNotFound is JSON-RPC's code for a method the agent does not have.
+const jsonRPCMethodNotFound = -32601
 
 // ACPRuntime runs ACP workers.
 type ACPRuntime struct {
@@ -65,6 +78,8 @@ type ACPRuntime struct {
 	URL string
 	// Env is added to each worker's environment (tests).
 	Env []string
+	// Now is the clock agy's token files and its limits' resets are read by; nil is the wall clock.
+	Now func() time.Time
 
 	mu sync.Mutex
 }
@@ -85,12 +100,12 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 		return runner.Launch{}, fmt.Errorf("%s is not an ACP agent this node knows", o.Runtime)
 	case path == "":
 		return runner.Launch{}, fmt.Errorf("%s is not on this node's PATH", o.Runtime)
-	case o.ModelKey == "":
+	case !a.signsIn && o.ModelKey == "":
 		return runner.Launch{}, errors.New("the offer carries no key of the model gateway: " +
 			"this worker runs under a profile whose provider is the gateway")
 	case o.Model == "":
 		return runner.Launch{}, errors.New("the offer names no model")
-	case rt.URL == "":
+	case !a.signsIn && rt.URL == "":
 		return runner.Launch{}, errors.New("the node does not know its control plane's URL")
 	}
 
@@ -109,6 +124,7 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 	args, agentEnv, err := a.prepare(launch{
 		Dir: convDir, URL: strings.TrimRight(rt.URL, "/") + "/v1", Model: o.Model, API: o.ModelAPI, Effort: o.Effort,
 		ContextWindow: o.ModelContextWindow, MaxOutput: o.ModelMaxOutput, Skills: given,
+		Credentials: o.AgyCredentials, Now: rt.now(),
 	})
 	if err != nil {
 		return runner.Launch{}, err
@@ -138,7 +154,10 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 
 	return runner.Launch{
 		Format: Format, Write: write, First: [][]byte{initialize},
-		Turn: &turn{rt: rt, cwd: o.Worktree, resume: runner.Session(d), prompt: runner.Prompt(d)},
+		Turn: &turn{
+			rt: rt, cwd: o.Worktree, resume: runner.Session(d), prompt: runner.Prompt(d), signsIn: a.signsIn,
+			model: modelToSet(a, o.Model),
+		},
 	}, nil
 }
 
@@ -149,7 +168,9 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 
 	var s saved
 	if json.Unmarshal(state, &s) == nil {
-		t.session, t.done, t.failure, t.usage = s.Session, s.Done, s.Failure, s.Usage
+		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
+		t.signsIn = s.SignsIn
+		t.steeringSupported = s.SteeringSupported
 		t.text.WriteString(s.Text)
 	}
 
@@ -163,6 +184,11 @@ type saved struct {
 	Done    bool             `json:"done,omitempty"`
 	Failure string           `json:"failure,omitempty"`
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
+	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
+	// a turn ended (issue #1956).
+	Refused           string `json:"refused,omitempty"`
+	SignsIn           bool   `json:"signs_in,omitempty"`
+	SteeringSupported bool   `json:"steering_supported,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -180,13 +206,33 @@ func (rt *ACPRuntime) tools(dir string) []any {
 	}}
 }
 
-// env is the worker's whole environment: a clean one, with the gateway's key.
+// env is the worker's whole environment: a clean one, with the gateway's key when it has one.
 func (rt *ACPRuntime) env(key string) []string {
-	out := []string{keyVariable + "=" + key, "LANG=C.UTF-8"}
+	out := []string{"LANG=C.UTF-8"}
+	if key != "" {
+		out = append(out, keyVariable+"="+key)
+	}
 
 	out = append(out, runner.HostEnv()...)
 
 	return append(out, rt.Env...)
+}
+
+func (rt *ACPRuntime) now() time.Time {
+	if rt.Now != nil {
+		return rt.Now()
+	}
+
+	return time.Now()
+}
+
+// modelToSet is the model an agent is switched to once its session opens, "" for one that takes it at launch.
+func modelToSet(a agent, model string) string {
+	if !a.setsModel {
+		return ""
+	}
+
+	return model
 }
 
 // path is a CLI's binary, "" when the node has none, and whether it is the node's own copy.
@@ -225,19 +271,32 @@ type turn struct {
 	rt *ACPRuntime
 
 	// What the turn needs after the handshake: where the worker works, the
-	// session to resume, the prompt. Empty for an adopted worker, whose
-	// handshake is past.
-	cwd, resume, prompt string
+	// session to resume, the prompt, and the model to switch the session to.
+	// Empty for an adopted worker, whose handshake is past.
+	cwd, resume, prompt, model string
+	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
+	signsIn bool
 
 	mu sync.Mutex
 	// session is the agent's session id; text is the agent's last message.
 	session string
 	text    strings.Builder
-	// done says a turn completed; failure is what the CLI said when one did not.
-	done    bool
-	failure string
-	usage   *nodeproto.Usage
+	// done says a turn completed; failure is what the CLI said when one did not, and answered the words of its error
+	// answer among it.
+	done              bool
+	failure, answered string
+	usage             *nodeproto.Usage
+	steeringSupported bool
+	nextSteerID       int
+	steerWaiters      map[int]chan steerReply
 }
+
+type steerReply struct {
+	ok     bool
+	reason string
+}
+
+var _ runner.TurnSteerer = (*turn)(nil)
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	var m message
@@ -254,6 +313,13 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		t.update(ctx, w, m.Params)
 	case m.Method != "":
 		// Another request or notification of the agent's: the client offered nothing it could call.
+	case id >= idSteerBase:
+		t.steerAnswered(id, m)
+	case id == idSetModel && m.Error != nil && m.Error.Code == jsonRPCMethodNotFound:
+		// An older agy has no switch and serves its default (internal/node/agy selectModel).
+		t.sendPrompt(ctx, w)
+	case id == idSetModel && m.Error == nil:
+		t.sendPrompt(ctx, w)
 	case m.Error != nil:
 		t.refused(ctx, w, id, m.Error.Message+" "+string(m.Error.Data))
 	case id == idInitialize:
@@ -279,6 +345,96 @@ func (t *turn) Interrupt() []byte {
 	return cancel
 }
 
+// Steer sends an ACP `_session/steering` request when the agent advertised
+// `_meta.steering.supported: true` in `initialize` (omp acp-agent.ts:157,1112-1114;
+// opencode cli/src/acp/agent.ts:120-127, turn.ts:447-466) and waits for its JSON-RPC
+// reply. Returns (false, reason) to trigger a steered restart fallback when unsupported,
+// when the turn already ended, or when the agent returns promptRequired/error (issue #688).
+func (t *turn) Steer(ctx context.Context, w *runner.Worker, m nodeproto.SteerMessage) (bool, string) {
+	t.mu.Lock()
+	if !t.steeringSupported {
+		t.mu.Unlock()
+		return false, "acp agent does not advertise _session/steering"
+	}
+	if t.done || t.session == "" {
+		t.mu.Unlock()
+		return false, "acp turn is not active"
+	}
+	if t.nextSteerID < idSteerBase {
+		t.nextSteerID = idSteerBase
+	}
+	reqID := t.nextSteerID
+	t.nextSteerID++
+	if t.steerWaiters == nil {
+		t.steerWaiters = map[int]chan steerReply{}
+	}
+	ch := make(chan steerReply, 1)
+	t.steerWaiters[reqID] = ch
+	session := t.session
+	t.mu.Unlock()
+
+	req := request(reqID, "_session/steering", map[string]any{
+		"sessionId": session,
+		"prompt":    []any{map[string]any{"type": "text", "text": m.Body}},
+	})
+	if err := w.Send(ctx, req); err != nil {
+		t.mu.Lock()
+		delete(t.steerWaiters, reqID)
+		t.mu.Unlock()
+		return false, err.Error()
+	}
+
+	timer := time.NewTimer(steerReplyWait)
+	defer timer.Stop()
+
+	select {
+	case rep := <-ch:
+		return rep.ok, rep.reason
+	case <-timer.C:
+		t.mu.Lock()
+		delete(t.steerWaiters, reqID)
+		t.mu.Unlock()
+		return false, "timed out waiting for _session/steering reply"
+	case <-ctx.Done():
+		t.mu.Lock()
+		delete(t.steerWaiters, reqID)
+		t.mu.Unlock()
+		return false, ctx.Err().Error()
+	}
+}
+
+func (t *turn) steerAnswered(id int, m message) {
+	t.mu.Lock()
+	ch := t.steerWaiters[id]
+	delete(t.steerWaiters, id)
+	t.mu.Unlock()
+	if ch == nil {
+		return
+	}
+
+	if m.Error != nil {
+		ch <- steerReply{ok: false, reason: strings.TrimSpace(m.Error.Message)}
+		return
+	}
+
+	var res struct {
+		Outcome string `json:"outcome"`
+		Reason  string `json:"reason"`
+	}
+	_ = json.Unmarshal(m.Result, &res)
+
+	if res.Outcome == "promptRequired" {
+		reason := res.Reason
+		if reason == "" {
+			reason = "promptRequired"
+		}
+		ch <- steerReply{ok: false, reason: reason}
+		return
+	}
+
+	ch <- steerReply{ok: true}
+}
+
 func (t *turn) Result() runner.Result {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -293,6 +449,7 @@ func (t *turn) State() []byte {
 	//nolint:errchkjson // Strings, a bool and numbers.
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
+		Refused: t.answered, SignsIn: t.signsIn, SteeringSupported: t.steeringSupported,
 	})
 
 	return raw
@@ -309,9 +466,18 @@ func (t *turn) openSession(ctx context.Context, w *runner.Worker, result json.Ra
 				Resume json.RawMessage `json:"resume"`
 			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
+		Meta struct {
+			Steering struct {
+				Supported bool `json:"supported"`
+			} `json:"steering"`
+		} `json:"_meta"`
 	}
 
 	_ = json.Unmarshal(result, &caps)
+
+	t.mu.Lock()
+	t.steeringSupported = caps.Meta.Steering.Supported
+	t.mu.Unlock()
 
 	params := map[string]any{"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir())}
 	method := "session/new"
@@ -329,7 +495,7 @@ func (t *turn) openSession(ctx context.Context, w *runner.Worker, result json.Ra
 	w.Report(ctx, w.Send(ctx, request(idSession, method, params)))
 }
 
-// sessionOpened reports the session and sends the prompt.
+// sessionOpened switches the session to the model when the agent takes it so, then sends the prompt.
 func (t *turn) sessionOpened(ctx context.Context, w *runner.Worker, result json.RawMessage) {
 	var opened struct {
 		SessionID string `json:"sessionId"`
@@ -345,6 +511,23 @@ func (t *turn) sessionOpened(ctx context.Context, w *runner.Worker, result json.
 
 	t.mu.Lock()
 	t.session = session
+	t.mu.Unlock()
+
+	if t.model != "" {
+		w.Report(ctx, w.Send(ctx, request(idSetModel, "session/set_model", map[string]any{
+			"sessionId": session, "modelId": t.model,
+		})))
+
+		return
+	}
+
+	t.sendPrompt(ctx, w)
+}
+
+// sendPrompt reports the session and sends the prompt.
+func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
+	t.mu.Lock()
+	session := t.session
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -378,9 +561,20 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	if u := ended.Usage; u != nil {
 		t.usage = &nodeproto.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 	}
+	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
 
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
+}
+
+func (t *turn) failSteerWaitersLocked(reason string) {
+	for id, ch := range t.steerWaiters {
+		select {
+		case ch <- steerReply{ok: false, reason: reason}:
+		default:
+		}
+		delete(t.steerWaiters, id)
+	}
 }
 
 // refused handles an error answer. A session that cannot be resumed is opened
@@ -400,6 +594,8 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 
 	t.mu.Lock()
 	t.failure = strings.TrimSpace(text)
+	t.answered = t.failure
+	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
 
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
@@ -481,7 +677,12 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	t.mu.Lock()
 	failure, used, said := t.failure, t.usage, strings.TrimSpace(t.text.String())
+	refused, signsIn := t.answered, t.signsIn
 	t.mu.Unlock()
+
+	if signsIn {
+		return t.agyOutcome(ex, failure, refused, said)
+	}
 
 	if failure == "" {
 		failure = runner.FirstLine(said)
@@ -505,3 +706,54 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 
 	return f
 }
+
+// agyOutcome is an agy worker that exited without calling finish (issue #1956). agy says a used-up quota, a refused
+// sign-in or a banned account in a line after "⚠" and ends the turn as any other, so its own fault lines are read, as
+// the gateway reads them for its agy turns (#1867, #1862): a quota or a ban ends the Dispatch rate_limited with the
+// cooling code the gateway parks the account with, so that its chain moves on; a refused sign-in needs one. Anything
+// else is the worker's failure: the model's own words are never read for a limit.
+func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said string) nodeproto.Finished {
+	if failure == "" {
+		failure = runner.FirstLine(said)
+	}
+
+	f := nodeproto.Finished{Summary: failure, Exit: ex}
+
+	fault := agy.WorkerFailure(refused, said)
+	if fault == nil {
+		f.Class, f.Summary = "worker_error", strings.TrimSpace("stopped without finish: "+failure)
+
+		return f
+	}
+
+	f.Summary = "agy: " + fault.Message
+
+	switch fault.Kind {
+	case nodeproto.AgyErrQuota:
+		f.Class, f.CoolingCode = "rate_limited", "rate_limit"
+		if agyUsedUp(fault.Message) {
+			f.CoolingCode = "usage_limit"
+		}
+
+		if wait := resetwait.Parse(fault.Message); wait > 0 {
+			at := t.rt.now().Add(wait).UTC()
+			f.ResetsAt = &at
+		}
+	case nodeproto.AgyErrPolicy:
+		f.Class, f.CoolingCode = "rate_limited", "auth"
+	case nodeproto.AgyErrAuth:
+		f.Class = "needs_auth"
+	default:
+		f.Class = "worker_error"
+		f.Summary = strings.TrimSpace("stopped without finish: " + f.Summary)
+	}
+
+	return f
+}
+
+// agyQuotaWords are the words of a used-up quota, against a rate limit (Orca's ANTIGRAVITY_QUOTA_WORDS, as the
+// gateway's agyFailure reads them).
+var agyQuotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this ` +
+	`model|RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached|quota`)
+
+func agyUsedUp(message string) bool { return agyQuotaWords.MatchString(message) }

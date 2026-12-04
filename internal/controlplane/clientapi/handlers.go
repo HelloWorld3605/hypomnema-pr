@@ -395,6 +395,31 @@ func (s *Server) FollowUpTask(ctx context.Context, req openapi.FollowUpTaskReque
 	return openapi.FollowUpTask200JSONResponse(toTask(t)), nil
 }
 
+// SendTaskMessage durably sends a message to a Task's worker (issue #688),
+// steering it live while running or queuing/promoting a follow-up.
+func (s *Server) SendTaskMessage(ctx context.Context, req openapi.SendTaskMessageRequestObject,
+) (openapi.SendTaskMessageResponseObject, error) {
+	p := principal(ctx)
+
+	senderKind := orchestration.SenderOwner
+	if p.Kind == bearertoken.Coordinator || p.Kind == bearertoken.Bot {
+		senderKind = orchestration.SenderCoordinator
+	}
+
+	msg, err := s.svc.SendTaskMessage(ctx, req.TaskId, orchestration.SendMessageInput{
+		SenderKind:  senderKind,
+		SenderID:    p.ID,
+		Body:        req.Body.Body,
+		Mode:        orchestration.MessageMode(val(req.Body.Mode)),
+		ClientMsgID: val(req.Body.ClientMsgId),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.SendTaskMessage201JSONResponse(toTaskMessage(msg)), nil
+}
+
 // ListQuestions returns questions in the order they were asked.
 func (s *Server) ListQuestions(ctx context.Context, req openapi.ListQuestionsRequestObject,
 ) (openapi.ListQuestionsResponseObject, error) {

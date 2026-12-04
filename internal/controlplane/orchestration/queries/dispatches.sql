@@ -146,6 +146,13 @@ LIMIT @lim;
 UPDATE dispatches SET updated_at = @now, status = 'stopping', stop_requested_at = @now
 WHERE id = @id AND status IN ('starting', 'running');
 
+-- name: RequestSteeredStop :execrows
+UPDATE dispatches SET updated_at = @now, status = 'stopping', stop_requested_at = @now, stop_reason = @stop_reason, progress_at = @now, stalled_at = NULL
+WHERE id = @id AND status IN ('starting', 'running');
+
+-- name: MarkDispatchResumeFailed :exec
+UPDATE dispatches SET updated_at = @now, resume_failed = 1 WHERE id = @id;
+
 -- name: MarkUnknown :execrows
 UPDATE dispatches
 SET status = @to_status, unknown_cause = @unknown_cause, lease_expires_at = NULL, updated_at = @now
