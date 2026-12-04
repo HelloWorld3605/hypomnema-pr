@@ -111,6 +111,7 @@ import {
   useAccounts,
   useBindAccountEgress,
   useGatewayEgress,
+  useSetAntigravityMode,
   useSetNodeEgress,
   useSetProviderEgress,
   useTestAccountEgress,
@@ -396,6 +397,7 @@ function SubscriptionRow({
       </div>
       <ErrorAlert error={change.error} />
       <EgressControl provider={provider} />
+      <AntigravityModeControl provider={provider} />
       {groups.map((group) => (
         <WorkspaceGroupBox key={group.workspace} group={group}>
           {group.accounts.map((account) => row(account))}
@@ -722,6 +724,42 @@ function EgressControl({ provider }: { provider: Provider }) {
         disabled={change.isPending}
         onCheckedChange={(next) => change.mutate({ provider: provider.name, enabled: next })}
       />
+      <ErrorAlert error={change.error} />
+    </div>
+  )
+}
+
+// AntigravityModeControl is how an Antigravity provider's turns are served (issue #1867): by the official agy CLI on
+// the egress pool's nodes, the default, or by the control plane's direct call. Both use the same accounts, so the
+// switch needs no new sign-in. Other providers have no mode and show nothing.
+function AntigravityModeControl({ provider }: { provider: Provider }) {
+  const egress = useGatewayEgress()
+  const change = useSetAntigravityMode()
+  const mode = egress.data?.providers.find((p) => p.provider === provider.name)?.antigravity_mode
+
+  if (!mode) return null
+
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+      data-testid="antigravity-mode"
+    >
+      <label htmlFor={`antigravity-mode-${provider.name}`}>Served by</label>
+      <select
+        id={`antigravity-mode-${provider.name}`}
+        className="h-7 rounded-md border bg-transparent px-2 text-xs"
+        value={mode}
+        disabled={change.isPending}
+        onChange={(event) =>
+          change.mutate({
+            provider: provider.name,
+            mode: event.target.value === "direct" ? "direct" : "agy",
+          })
+        }
+      >
+        <option value="agy">agy on the nodes</option>
+        <option value="direct">Direct from the control plane</option>
+      </select>
       <ErrorAlert error={change.error} />
     </div>
   )

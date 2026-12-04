@@ -1,0 +1,284 @@
+package agy
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// Ported from 9router-go's internal/acp/agy/translate.go and the tool helpers of internal/acp/agy/mcp_bridge.go and
+// internal/proxy/executor/agy_acp.go (MIT).
+
+// ChatRequest is what an agy turn reads of an OpenAI chat completions body.
+type ChatRequest struct {
+	Model    string          `json:"model"`
+	Messages []ChatMessage   `json:"messages"`
+	Tools    json.RawMessage `json:"tools,omitempty"`
+}
+
+// gatewayPreamble is put before every folded prompt. agy 1.5.x sometimes answers a turn with only a "checking model
+// and configuration in the background" line and nothing after it; the preamble asks for the answer in the same
+// turn. It is the gateway's instruction, not a user message (9router-go).
+const gatewayPreamble = `[Hypomnema gateway instruction]
+Answer the request below directly and completely in THIS turn. Do not reply
+with a status note such as "checking model and configuration in the
+background" and do not defer the answer to a later message. Any progress
+notice must be followed in the same turn by the actual answer, or by a tool
+call whose result you will use to produce the answer. If you cannot answer,
+end the turn with a short error explanation.
+`
+
+// ChatMessage is one message of the chat body.
+type ChatMessage struct {
+	Role       string          `json:"role"`
+	Content    json.RawMessage `json:"content"`
+	ToolCalls  json.RawMessage `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Name       string          `json:"name,omitempty"`
+}
+
+// messageText is a message's text: a string, or the text blocks of an array. Other blocks are left out: the turn
+// is text only.
+func messageText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+
+	if json.Unmarshal(raw, &blocks) == nil {
+		var out strings.Builder
+
+		for _, b := range blocks {
+			if b.Type == "text" {
+				out.WriteString(b.Text)
+			}
+		}
+
+		return out.String()
+	}
+
+	return ""
+}
+
+// PromptBlock is one ACP content block.
+type PromptBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+// BuildPrompt folds the chat's messages into one labeled ACP prompt, after the gateway's preamble. Tool calls and
+// results are written out so agy reads a returned result as data, not as a new instruction.
+func BuildPrompt(req *ChatRequest) []PromptBlock {
+	var out strings.Builder
+
+	out.WriteString(gatewayPreamble)
+	out.WriteString("\n\n")
+
+	for _, m := range req.Messages {
+		text := messageText(m.Content)
+
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			var calls []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			}
+
+			if json.Unmarshal(m.ToolCalls, &calls) == nil {
+				for _, c := range calls {
+					text += fmt.Sprintf("\n[Tool call %s id=%s]\n%s\n", c.Function.Name, c.ID, c.Function.Arguments)
+				}
+			}
+		}
+
+		if m.Role == "tool" {
+			text = fmt.Sprintf("[Tool result id=%s]\n%s", m.ToolCallID, text)
+		}
+
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+
+		label := "User"
+
+		switch m.Role {
+		case "system", "developer":
+			label = "System"
+		case "assistant":
+			label = "Assistant"
+		case "tool":
+			label = "Tool"
+		}
+
+		out.WriteString("\n\n[" + label + "]\n" + text)
+	}
+
+	return []PromptBlock{{Type: "text", Text: out.String()}}
+}
+
+// SeedToolResults maps each tool's name to its last result in the conversation, so that agy calling a tool again
+// on a fresh session gets the result the client already sent, rather than a new call.
+func SeedToolResults(messages []ChatMessage) map[string]string {
+	byID := map[string]string{}
+	byName := map[string]string{}
+
+	for _, m := range messages {
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			var calls []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			}
+
+			if json.Unmarshal(m.ToolCalls, &calls) == nil {
+				for _, c := range calls {
+					byID[c.ID] = c.Function.Name
+				}
+			}
+		}
+
+		if m.Role == "tool" && m.ToolCallID != "" {
+			if name := byID[m.ToolCallID]; name != "" {
+				byName[name] = messageText(m.Content)
+			}
+		}
+	}
+
+	return byName
+}
+
+// ToolsFromOpenAI turns the chat's tool definitions into MCP tools.
+func ToolsFromOpenAI(raw json.RawMessage) []MCPTool {
+	if len(raw) == 0 {
+		return nil
+	}
+
+	var defs []struct {
+		Type     string `json:"type"`
+		Function struct {
+			Name        string         `json:"name"`
+			Description string         `json:"description"`
+			Parameters  map[string]any `json:"parameters"`
+		} `json:"function"`
+	}
+
+	if json.Unmarshal(raw, &defs) != nil {
+		return nil
+	}
+
+	out := make([]MCPTool, 0, len(defs))
+
+	for _, d := range defs {
+		if d.Function.Name == "" {
+			continue
+		}
+
+		schema := d.Function.Parameters
+		if schema == nil {
+			schema = map[string]any{"type": "object", "properties": map[string]any{}}
+		}
+
+		out = append(out, MCPTool{Name: d.Function.Name, Description: d.Function.Description, InputSchema: schema})
+	}
+
+	return out
+}
+
+// sessionUpdate is the part of an ACP session/update the stream needs.
+type sessionUpdate struct {
+	SessionUpdate string `json:"sessionUpdate"`
+	Content       struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+// UpdateKind is what an ACP update is to the turn.
+type UpdateKind int
+
+// The kinds of update.
+const (
+	UpdateIgnore UpdateKind = iota
+	UpdateText
+	UpdateThinking
+	UpdateToolCall
+	UpdateDone
+	UpdateError
+)
+
+// ParseUpdate reads a session/update notification, in the flat and the nested (params.update.sessionUpdate) shapes
+// seen across ACP versions.
+func ParseUpdate(raw json.RawMessage) (UpdateKind, string, error) {
+	var outer struct {
+		Update  json.RawMessage `json:"update"`
+		Type    string          `json:"type"`
+		Message string          `json:"message"`
+	}
+
+	if err := json.Unmarshal(raw, &outer); err != nil {
+		return UpdateIgnore, "", err
+	}
+
+	payload := raw
+	if len(outer.Update) > 0 {
+		payload = outer.Update
+	}
+
+	var update sessionUpdate
+	if err := json.Unmarshal(payload, &update); err != nil {
+		return UpdateIgnore, "", err
+	}
+
+	typ := update.SessionUpdate
+	if typ == "" {
+		typ = outer.Type
+	}
+
+	switch typ {
+	case "agent_message_chunk", "message_delta", "text_delta", "content_delta":
+		return UpdateText, update.Content.Text, nil
+	case "agent_thought_chunk", "thought_delta":
+		return UpdateThinking, update.Content.Text, nil
+	case "tool_call", "tool_call_update":
+		return UpdateToolCall, "", nil
+	case "message_stop", "stop", "done":
+		return UpdateDone, "", nil
+	case "error":
+		return UpdateError, outer.Message, nil
+	default:
+		return UpdateIgnore, "", nil
+	}
+}
+
+// FinalResult reads the text and the stop reason of a session/prompt answer.
+func FinalResult(raw json.RawMessage) (text, stopReason string) {
+	var result struct {
+		StopReason string `json:"stopReason"`
+		Content    []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+
+	if json.Unmarshal(raw, &result) != nil {
+		return "", ""
+	}
+
+	var out strings.Builder
+
+	for _, c := range result.Content {
+		if c.Type == "text" {
+			out.WriteString(c.Text)
+		}
+	}
+
+	return out.String(), result.StopReason
+}

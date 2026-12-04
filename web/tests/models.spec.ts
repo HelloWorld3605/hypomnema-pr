@@ -228,6 +228,8 @@ const limits: Record<string, object> = {
 }
 
 async function fakeServer(page: Page, start?: Account[]) {
+  // The Antigravity provider runs agy until the owner switches it (issue #1867).
+  let antigravityMode: "agy" | "direct" = "agy"
   let accounts: Account[] = start ?? [
     {
       id: "acc_work",
@@ -558,6 +560,7 @@ async function fakeServer(page: Page, start?: Account[]) {
           providers: providers.map((p) => ({
             provider: p.name,
             enabled: p.name === "claude-subscription" || p.name === "opencode-free",
+            ...(p.kind === "antigravity_subscription" ? { antigravity_mode: antigravityMode } : {}),
           })),
           nodes: [
             {
@@ -579,6 +582,20 @@ async function fakeServer(page: Page, start?: Account[]) {
             },
           ],
         })
+      case "PUT /gateway/egress/providers/antigravity-subscription/antigravity-mode": {
+        const body = request.postDataJSON() as { mode: "agy" | "direct" }
+        calls.push(`${call} ${JSON.stringify(body)}`)
+        antigravityMode = body.mode
+
+        return json({
+          providers: providers.map((p) => ({
+            provider: p.name,
+            enabled: false,
+            ...(p.kind === "antigravity_subscription" ? { antigravity_mode: antigravityMode } : {}),
+          })),
+          nodes: [],
+        })
+      }
       case "POST /gateway/egress/accounts/acc_work/test":
         return json({ ip: "203.0.113.7", node_id: "nod_a", node: "workstation", elapsed_ms: 42 })
       case "GET /accounts":
@@ -685,6 +702,37 @@ for (const theme of ["light", "dark"] as const) {
     expect(await fits(page)).toBe(true)
     await work.scrollIntoViewIfNeeded()
     await shot(page, `models-egress-${theme}`)
+  })
+}
+
+// Scenario (issue #1867): the Antigravity card says its turns are served by agy on the nodes, the default, and the
+// owner switches it to the direct call and back; no other provider has the choice.
+for (const theme of ["light", "dark"] as const) {
+  test(`the Antigravity card switches between agy and direct in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    const calls = await fakeServer(page)
+    await page.goto("/settings/models")
+
+    const google = await card(page, "Antigravity")
+    const mode = google.getByTestId("antigravity-mode")
+    const served = mode.getByLabel("Served by")
+    await expect(served).toHaveValue("agy")
+    await expect(mode).toContainText("agy on the nodes")
+    await expect((await card(page, "Claude")).getByTestId("antigravity-mode")).toHaveCount(0)
+
+    expect(await fits(page)).toBe(true)
+    await mode.scrollIntoViewIfNeeded()
+    await shot(page, `models-antigravity-agy-${theme}`)
+
+    await served.selectOption("direct")
+    await expect(served).toHaveValue("direct")
+    expect(calls).toContain(
+      'PUT /gateway/egress/providers/antigravity-subscription/antigravity-mode {"mode":"direct"}',
+    )
+    await shot(page, `models-antigravity-direct-${theme}`)
+
+    await served.selectOption("agy")
+    await expect(served).toHaveValue("agy")
   })
 }
 
