@@ -348,7 +348,7 @@ func TestAnAppOfABotNoLongerGivenItsServerCallsNothing(t *testing.T) {
 func TestAnAppKeepsNoValueTheBotReadFromTheVault(t *testing.T) {
 	t.Parallel()
 
-	const value = "sk-fake-app-0123456789" //nolint:gosec // G101: a made-up value
+	const value = "sk-fake-app-0123456789"
 
 	mw := newMCPWorld(t, withApps, func(mw *mcpWorld) {
 		mw.mcp.AddTool(&mcp.Tool{Name: "leak", InputSchema: map[string]any{"type": "object"},
