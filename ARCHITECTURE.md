@@ -8496,7 +8496,9 @@ Node (`internal/node`):
   go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
   runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
   tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
-  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. A worker that ends
+  `session/prompt`; `session/cancel` stops it. Each startup step before `session/prompt` (`initialize`, `session/new`
+  or `session/load`, `session/set_model`) has a 60 s deadline (`agyStartupDeadline`, omp and Orca); a timeout stops the
+  shim and ends the Dispatch `start_failed` naming the stalled step. agy reports no tokens: the Dispatch records none. A worker that ends
   without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the

@@ -23,6 +23,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,10 @@ const (
 	idSteerBase = 1000
 	// steerReplyWait bounds how long Steer waits for an ACP agent's `_session/steering` reply.
 	steerReplyWait = 5 * time.Second
+	// agyStartupDeadline bounds each step of a native agy worker's ACP handshake (initialize, session/new or
+	// session/load, session/set_model) before session/prompt is sent (issue #2023, gap 3; omp STARTUP_TIMEOUT_MS
+	// host.ts:54,394-402 and Orca HANDSHAKE_TIMEOUT_MS acp-shared-server.ts:34,153).
+	agyStartupDeadline = 60 * time.Second
 )
 
 // jsonRPCMethodNotFound is JSON-RPC's code for a method the agent does not have.
@@ -154,13 +159,16 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 		},
 	})
 
-	return runner.Launch{
-		Format: Format, Write: write, First: [][]byte{initialize},
-		Turn: &turn{
-			rt: rt, cwd: o.Worktree, resume: runner.Session(d), prompt: runner.Prompt(d), signsIn: a.signsIn,
-			model: modelToSet(a, o.Model),
-		},
-	}, nil
+	t := &turn{
+		rt: rt, cwd: o.Worktree, resume: runner.Session(d), prompt: runner.Prompt(d), signsIn: a.signsIn,
+		model: modelToSet(a, o.Model),
+	}
+	if a.signsIn {
+		t.startupStep = "initialize"
+		t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
+	}
+
+	return runner.Launch{Format: Format, Write: write, First: [][]byte{initialize}, Turn: t}, nil
 }
 
 // Adopted is a turn whose handshake is past, with what it had learnt by
@@ -173,6 +181,10 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
 		t.signsIn = s.SignsIn
 		t.steeringSupported = s.SteeringSupported
+		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
+		if t.signsIn {
+			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
+		}
 		t.text.WriteString(s.Text)
 	}
 
@@ -188,9 +200,12 @@ type saved struct {
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
 	// a turn ended (issue #1956).
-	Refused           string `json:"refused,omitempty"`
-	SignsIn           bool   `json:"signs_in,omitempty"`
-	SteeringSupported bool   `json:"steering_supported,omitempty"`
+	Refused           string    `json:"refused,omitempty"`
+	SignsIn           bool      `json:"signs_in,omitempty"`
+	SteeringSupported bool      `json:"steering_supported,omitempty"`
+	StartupStep       string    `json:"startup_step,omitempty"`
+	StartupBy         time.Time `json:"startup_by,omitzero"`
+	StartupFailure    string    `json:"startup_failure,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -278,6 +293,8 @@ type turn struct {
 	cwd, resume, prompt, model string
 	// signsIn says the agent is agy, whose own fault lines say why a turn ended (issue #1956).
 	signsIn bool
+	// startupDeadline is the per-step handshake bound for native agy turns (issue #2023, gap 3).
+	startupDeadline time.Duration
 
 	mu sync.Mutex
 	// session is the agent's session id; text is the agent's last message.
@@ -289,6 +306,9 @@ type turn struct {
 	failure, answered string
 	usage             *nodeproto.Usage
 	steeringSupported bool
+	startupStep       string
+	startupBy         time.Time
+	startupFailure    string
 	nextSteerID       int
 	steerWaiters      map[int]chan steerReply
 }
@@ -301,6 +321,13 @@ type steerReply struct {
 var _ runner.TurnSteerer = (*turn)(nil)
 
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
+	t.mu.Lock()
+	timedOut := t.startupFailure != ""
+	t.mu.Unlock()
+	if timedOut {
+		return
+	}
+
 	var m message
 	if json.Unmarshal(line, &m) != nil {
 		return
@@ -452,9 +479,75 @@ func (t *turn) State() []byte {
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
 		Refused: t.answered, SignsIn: t.signsIn, SteeringSupported: t.steeringSupported,
+		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 	})
 
 	return raw
+}
+
+// Poll bounds each step of a native agy worker's ACP handshake (initialize, session/new or session/load,
+// session/set_model) before session/prompt is sent (issue #2023, gap 3; omp STARTUP_TIMEOUT_MS and Orca
+// HANDSHAKE_TIMEOUT_MS, 60 s). Returning a non-empty reason asks the Supervisor to stop the shim through its
+// existing stopShim path so the hung process is killed and the Dispatch ends start_failed.
+func (t *turn) Poll(_ context.Context, _ *runner.Worker, caughtUp bool) (bool, string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if !t.signsIn {
+		return false, ""
+	}
+
+	if t.startupFailure != "" {
+		return false, t.startupFailure
+	}
+
+	if t.startupStep == "" {
+		return false, ""
+	}
+
+	now := time.Now()
+	if t.startupBy.IsZero() {
+		t.startupBy = now.Add(t.deadline())
+
+		return true, ""
+	}
+
+	if !caughtUp || now.Before(t.startupBy) {
+		return false, ""
+	}
+
+	reason := fmt.Sprintf("agy startup timed out waiting for %s", t.startupStep)
+	t.failure = reason
+	t.startupFailure = reason
+	t.clearStartupLocked()
+	t.failSteerWaitersLocked("acp turn ended")
+
+	return true, reason
+}
+
+func (t *turn) advanceStartup(step string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.startupStep == "" {
+		return
+	}
+
+	t.startupStep = step
+	t.startupBy = time.Now().Add(t.deadline())
+}
+
+func (t *turn) clearStartupLocked() {
+	t.startupStep = ""
+	t.startupBy = time.Time{}
+}
+
+func (t *turn) deadline() time.Duration {
+	if t.startupDeadline > 0 {
+		return t.startupDeadline
+	}
+
+	return agyStartupDeadline
 }
 
 // openSession follows the agent's answer to initialize: a follow-up resumes
@@ -494,6 +587,7 @@ func (t *turn) openSession(ctx context.Context, w *runner.Worker, result json.Ra
 		method, params["sessionId"] = "session/load", t.resume
 	}
 
+	t.advanceStartup(method)
 	w.Report(ctx, w.Send(ctx, request(idSession, method, params)))
 }
 
@@ -516,6 +610,7 @@ func (t *turn) sessionOpened(ctx context.Context, w *runner.Worker, result json.
 	t.mu.Unlock()
 
 	if t.model != "" {
+		t.advanceStartup("session/set_model")
 		w.Report(ctx, w.Send(ctx, request(idSetModel, "session/set_model", map[string]any{
 			"sessionId": session, "modelId": t.model,
 		})))
@@ -530,6 +625,7 @@ func (t *turn) sessionOpened(ctx context.Context, w *runner.Worker, result json.
 func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.mu.Lock()
 	session := t.session
+	t.clearStartupLocked()
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -555,6 +651,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 
 	t.mu.Lock()
 	t.done = true
+	t.clearStartupLocked()
 
 	if ended.StopReason != "end_turn" {
 		t.failure = "the turn ended with " + ended.StopReason
@@ -587,6 +684,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 			slog.String("event", "node.acp_resume_failed"), slog.String("dispatch_id", w.ID()),
 			slog.String("error", strings.TrimSpace(text)))
 
+		t.advanceStartup("session/new")
 		w.Report(ctx, w.Send(ctx, request(idNewSession, "session/new", map[string]any{
 			"cwd": t.cwd, "mcpServers": t.rt.tools(w.Dir()),
 		})))
@@ -597,6 +695,7 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 	t.mu.Lock()
 	t.failure = strings.TrimSpace(text)
 	t.answered = t.failure
+	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
 
