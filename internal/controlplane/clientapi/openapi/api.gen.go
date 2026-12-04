@@ -4023,7 +4023,8 @@ type AgentCLIUpdates struct {
 
 // AgentCLIs defines model for AgentCLIs.
 type AgentCLIs struct {
-	Clis []AgentCLI `json:"clis"`
+	Clis        []AgentCLI             `json:"clis"`
+	Coordinator *CoordinatorSyncStatus `json:"coordinator,omitempty"`
 
 	// On The nodes follow each CLI's choice; off, they are told this release's pins only.
 	On bool `json:"on"`
@@ -5211,6 +5212,30 @@ type ConnectionUse struct {
 
 // CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
 type CoolingCode string
+
+// CoordinatorSyncStatus defines model for CoordinatorSyncStatus.
+type CoordinatorSyncStatus struct {
+	// FixCommand One-line sudo command to sync out-of-date coordinator files and pi on the host.
+	FixCommand *string `json:"fix_command,omitempty"`
+
+	// OutOfDateFiles Managed coordinator files on the host that differ from this release's embedded copies.
+	OutOfDateFiles []string `json:"out_of_date_files"`
+
+	// PiError Why the last pi install failed; the host keeps pi_installed meanwhile.
+	PiError *string `json:"pi_error,omitempty"`
+
+	// PiInstalled The pi version currently active on the control plane host.
+	PiInstalled *string `json:"pi_installed,omitempty"`
+
+	// PiRetryAt When the host will automatically retry pi_wanted; absent when automatic retries stopped.
+	PiRetryAt *time.Time `json:"pi_retry_at,omitempty"`
+
+	// PiTries How many automatic install attempts have failed for pi_wanted.
+	PiTries *int `json:"pi_tries,omitempty"`
+
+	// PiWanted The target pi version when it differs from pi_installed or its last install failed.
+	PiWanted *string `json:"pi_wanted,omitempty"`
+}
 
 // CreatedGatewayKey defines model for CreatedGatewayKey.
 type CreatedGatewayKey struct {

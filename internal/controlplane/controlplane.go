@@ -465,6 +465,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		logger.WarnContext(ctx, "the agent CLIs' pins are not kept", slog.String("error", err.Error()))
 	}
 
+	// Sync embedded coordinator launchers/extensions and versioned pi at startup when writable (issue #1813).
+	coordSync := newCoordinatorSyncBridge(cfg, clis, logger)
+	coordSync.SyncAtStartup(ctx)
+
 	clisDone := clis.Start(ctx)
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
@@ -966,7 +970,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithMeetings(meetingWork).
 		WithWeb(modelgateway.BotWeb{MeteredWeb: metered, Chats: sup}).
 		WithWebSearch(webSearchSettings{web: webSearch, gateway: gateway}).
-		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).WithAlerting(alerts).
+		WithListening(listeningSettings{svc: listen, web: webSearch}).WithAgentCLIs(clis).
+		WithCoordinatorSync(coordSync).WithAlerting(alerts).
 		WithImages(modelgateway.BotImages{Server: gatewayServer, Gateway: gateway, Chats: sup, Logger: logger},
 			imageSettings{Service: gateway, server: gatewayServer}).
 		WithDecisions(decisionSettings{Service: gateway, server: gatewayServer}).WithGatewayEgress(egressResolver).
@@ -1218,7 +1223,8 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return
 		}
 
-		serveControl(ctx, controlListener, sup.WorkingChats, agents.ToolCalls, videoSvc.Renders, sup.BeginUpdate, logger)
+		serveControl(ctx, controlListener, sup.WorkingChats, agents.ToolCalls, videoSvc.Renders,
+			sup.BeginUpdate, coordSync, logger)
 	}()
 
 	serveErr := platform.Serve(ctx, ln, mux, logger)

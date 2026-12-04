@@ -8795,6 +8795,36 @@ components:
         clis:
           type: array
           items: { $ref: "#/components/schemas/AgentCLI" }
+        coordinator:
+          $ref: "#/components/schemas/CoordinatorSyncStatus"
+          description: The control plane host's coordinator files and pi installation status, when configured.
+    CoordinatorSyncStatus:
+      type: object
+      required: [out_of_date_files]
+      properties:
+        pi_installed:
+          type: string
+          description: The pi version currently active on the control plane host.
+        pi_wanted:
+          type: string
+          description: The target pi version when it differs from pi_installed or its last install failed.
+        pi_error:
+          type: string
+          description: Why the last pi install failed; the host keeps pi_installed meanwhile.
+        pi_tries:
+          type: integer
+          description: How many automatic install attempts have failed for pi_wanted.
+        pi_retry_at:
+          type: string
+          format: date-time
+          description: When the host will automatically retry pi_wanted; absent when automatic retries stopped.
+        out_of_date_files:
+          type: array
+          items: { type: string }
+          description: Managed coordinator files on the host that differ from this release's embedded copies.
+        fix_command:
+          type: string
+          description: One-line sudo command to sync out-of-date coordinator files and pi on the host.
     AgentCLI:
       type: object
       required: [name, retry, downloads, passed]

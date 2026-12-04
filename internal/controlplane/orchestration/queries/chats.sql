@@ -378,9 +378,10 @@ SELECT count(*) FROM chat_queue WHERE chat_id = @chat_id;
 UPDATE chats SET turn_started_at = @now, turn_token = @token, turn_cut_at = NULL WHERE id = @id;
 
 -- name: SettleChatTurn :exec
--- The turn of the pi process the token names ended: no mark, no attempts. A newer turn's mark, of another pi
--- process, stays (Hermes's compare-and-swap clear).
-UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL
+-- The turn of the pi process the token names ended: no mark, no attempts, and last_turn_at records when the model
+-- turn finished (issue #1928; separate from updated_at, which advances on incoming user messages before deliver runs).
+-- A newer turn's mark, of another pi process, stays (Hermes's compare-and-swap clear).
+UPDATE chats SET turn_started_at = NULL, turn_token = NULL, turn_attempts = 0, turn_cut_at = NULL, last_turn_at = @now
 WHERE id = @id AND turn_token = @token;
 
 -- name: ClearChatTurn :exec

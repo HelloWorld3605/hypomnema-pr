@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinatorsync"
 )
 
 // Options say which control plane is updated, from where.
@@ -48,7 +50,11 @@ type Options struct {
 	Run func(ctx context.Context, name string, args ...string) error
 	// Reports is the version a binary reports; nil runs `<binary> version`.
 	Reports func(ctx context.Context, path string) (string, error)
-	Out     io.Writer
+	// SyncCoordinator overrides coordinator file and pi syncing (for tests); nil runs coordinatorsync.
+	SyncCoordinator func(ctx context.Context, from string) error
+	// CoordinatorOpts overrides host paths for coordinatorsync (for tests); nil uses defaults.
+	CoordinatorOpts *coordinatorsync.Options
+	Out             io.Writer
 
 	// copyData copies a backup's bytes; nil: io.Copy. A test fails it as a full disk would.
 	copyData func(dst io.Writer, src io.Reader) (int64, error)
@@ -81,7 +87,31 @@ const (
 	// PathUpdate, POSTed a Begin, has the control plane write UpdatingFile itself, under the lock its pi starts take,
 	// so that no pi starts once the update has begun.
 	PathUpdate = "/update"
+	// PathCoordinatorSync serves GET (read PiTarget) and POST (report sync outcome) over control.sock so the root
+	// helper never opens the control plane's SQLite database directly (issue #1813).
+	PathCoordinatorSync = "/coordinator/sync"
 )
+
+// CoordinatorSyncTarget is the control socket's answer to GET PathCoordinatorSync.
+type CoordinatorSyncTarget struct {
+	On      bool   `json:"on"`
+	Version string `json:"version"`
+	URL     string `json:"url,omitempty"`
+	SHA512  string `json:"sha512,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Retry   int    `json:"retry,omitempty"`
+}
+
+// CoordinatorSyncReport is POSTed to PathCoordinatorSync by the root helper after syncing coordinator files and pi.
+type CoordinatorSyncReport struct {
+	PiInstalled    string    `json:"pi_installed,omitempty"`
+	PiPassed       string    `json:"pi_passed,omitempty"`
+	PiWanted       string    `json:"pi_wanted,omitempty"`
+	PiError        string    `json:"pi_error,omitempty"`
+	PiTries        int       `json:"pi_tries,omitempty"`
+	PiRetryAt      time.Time `json:"pi_retry_at,omitempty"`
+	OutOfDateFiles []string  `json:"out_of_date_files,omitempty"`
+}
 
 // Begin names the process of an update that begins: its id and its start time (marker_unix.go).
 type Begin struct {

@@ -54,15 +54,33 @@ func TestChatViaMigrationKeepsOldRowsAndSearch(t *testing.T) {
 		require.ErrorContains(t, err, "CHECK constraint failed")
 	}
 
+	ftsMatches := func(query string) []string {
+		t.Helper()
+
+		rows, err := db.QueryContext(ctx, `SELECT text FROM chat_messages_fts WHERE chat_messages_fts = ?`, query)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+
+		var found []string
+		for rows.Next() {
+			var text string
+			require.NoError(t, rows.Scan(&text))
+			found = append(found, text)
+		}
+
+		require.NoError(t, rows.Err())
+
+		return found
+	}
+
 	exec(`INSERT INTO chat_messages (chat_id, role, text, created_at, via)
 		VALUES ('cht_via', 'owner', 'new tangerine', 4, 'web')`)
-	s := New(db, &fakeClock{now: t0}, func(prefix string) string { return prefix + "_via" })
-	assert.ElementsMatch(t, []string{"old tangerine", "new tangerine"}, searched(t, s, "cht_via", "tangerine"))
+	assert.ElementsMatch(t, []string{"old tangerine", "new tangerine"}, ftsMatches(`"tangerine"`))
 
 	_, err = p.DownTo(ctx, version-1)
 	require.NoError(t, err)
 	checkOldRows()
-	assert.ElementsMatch(t, []string{"old tangerine", "new tangerine"}, searched(t, s, "cht_via", "tangerine"))
+	assert.ElementsMatch(t, []string{"old tangerine", "new tangerine"}, ftsMatches(`"tangerine"`))
 
 	for _, table := range []string{"chat_messages", "chat_queue"} {
 		var columns int

@@ -1652,6 +1652,38 @@ export type AgentClis = {
    */
   on: boolean;
   clis: Array<AgentCli>;
+  coordinator?: CoordinatorSyncStatus;
+};
+
+export type CoordinatorSyncStatus = {
+  /**
+   * The pi version currently active on the control plane host.
+   */
+  pi_installed?: string;
+  /**
+   * The target pi version when it differs from pi_installed or its last install failed.
+   */
+  pi_wanted?: string;
+  /**
+   * Why the last pi install failed; the host keeps pi_installed meanwhile.
+   */
+  pi_error?: string;
+  /**
+   * How many automatic install attempts have failed for pi_wanted.
+   */
+  pi_tries?: number;
+  /**
+   * When the host will automatically retry pi_wanted; absent when automatic retries stopped.
+   */
+  pi_retry_at?: string;
+  /**
+   * Managed coordinator files on the host that differ from this release's embedded copies.
+   */
+  out_of_date_files: Array<string>;
+  /**
+   * One-line sudo command to sync out-of-date coordinator files and pi on the host.
+   */
+  fix_command?: string;
 };
 
 export type AgentCli = {
