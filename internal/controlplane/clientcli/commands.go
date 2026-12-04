@@ -603,9 +603,24 @@ var commands = []command{
 			fs.String("repos", "", "the repositories whose work it owns, as runs create --repo takes them, separated "+
 				"by commas; \"\" for none (owner only): a Run created on one goes to its chat, and a repository has "+
 				"one owning bot")
+			fs.String("look-around", "", "on or off (owner only): a few times a day, 8 AM to 8 PM, the bot reads what "+
+				"waits on the owner and suggests up to five next steps in his Inbox; on for the main bot by default")
+			fs.String("look-around-every", "", "how often it looks around: 4h (8, 12, 16 and 20 o'clock) or 2h")
+			fs.String("look-around-focus", "", "what it looks for, in your words; \"\" for anything waiting on you")
+			fs.String("look-around-zone", "", "the IANA zone of its hours, such as Asia/Ho_Chi_Minh; \"\" for the "+
+				"control plane's")
 			jsonFlag(fs)
 		},
 		run: botsSet,
+	},
+	{
+		name: "bots look", args: "<bot>", min: 1, max: 1,
+		summary: "a bot's Look around: its setting, its next look and its last looks; --now looks around at once (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.Bool("now", false, "look around now, on or off; a look within an hour before a slot stands in for it")
+			jsonFlag(fs)
+		},
+		run: botsLook,
 	},
 	{
 		name: "bots versions", args: "<bot>", min: 1, max: 1,
