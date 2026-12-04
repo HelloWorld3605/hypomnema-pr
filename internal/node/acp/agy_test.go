@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/internal/node/agy"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -234,4 +235,86 @@ func TestHowAnAgyWorkerEnds(t *testing.T) {
 
 		require.ErrorContains(t, g.sup.Start(t.Context(), g.rt, d, newReporter()), "no token pair")
 	})
+}
+
+// Scenario (issue #2023, gap 2): a native agy worker reads `agy --version` offline before starting a turn and
+// refuses versions below 1.5.15 (Orca's outdatedBelow: older releases end the turn while subagents run) or an
+// unparseable version, failing cleanly with agy.ErrBinary before any prompt is sent or token file is written.
+func TestAnAgyWorkerRequiresMinimumVersion(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		env         []string
+		wantParts   []string
+		wantVersion string
+	}{
+		"below floor 1.5.14": {
+			env:         []string{"FAKE_AGY_VERSION=1.5.14"},
+			wantParts:   []string{"1.5.14", "1.5.15"},
+			wantVersion: "version 1.5.14",
+		},
+		"below floor 1.4.12": {
+			env:         []string{"FAKE_AGY_VERSION=1.4.12"},
+			wantParts:   []string{"1.4.12", "1.5.15"},
+			wantVersion: "version 1.4.12",
+		},
+		"unparseable": {
+			env:         []string{"FAKE_AGY_VERSION=not-a-version"},
+			wantParts:   []string{"not-a-version", "1.5.15"},
+			wantVersion: "version not-a-version",
+		},
+		"empty": {
+			env:         []string{"FAKE_AGY_VERSION="},
+			wantParts:   []string{`""`, "1.5.15"},
+			wantVersion: "version ",
+		},
+		"version command fails": {
+			env:         []string{"FAKE_AGY_VERSION=1.5.23", "FAKE_AGY_VERSION_EXIT=1"},
+			wantParts:   []string{"--version", "exited"},
+			wantVersion: "version 1.5.23",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newAgyRig(t, "worker", c.env...)
+			err := g.sup.Start(t.Context(), g.rt, g.dispatch(""), newReporter())
+			require.Error(t, err)
+			require.ErrorIs(t, err, agy.ErrBinary)
+
+			for _, part := range c.wantParts {
+				assert.Contains(t, err.Error(), part)
+			}
+
+			said := g.said()
+			assert.Contains(t, said, c.wantVersion)
+			assert.NotContains(t, said, "start acp", "acp must not start when version check fails")
+			assert.NotContains(t, said, "prompt ", "session/prompt must not be sent when version check fails")
+
+			token := filepath.Join(g.rt.Home, "conversations", "cnv_1", "agy", ".gemini", "antigravity-cli",
+				"antigravity-oauth-token")
+			_, statErr := os.Stat(token)
+			assert.True(t, os.IsNotExist(statErr), "credentials must not be written when version check fails")
+		})
+	}
+
+	for name, version := range map[string]string{
+		"at floor 1.5.15":    "1.5.15",
+		"above floor 1.5.23": "1.5.23",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newAgyRig(t, "worker", "FAKE_AGY_VERSION="+version)
+			r := g.run(g.dispatch(""))
+
+			require.Len(t, r.finished, 1)
+			assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+			assert.Equal(t, "added the button", r.finished[0].Summary)
+
+			said := g.said()
+			assert.Equal(t, 1, strings.Count(said, "version "+version+"\n"), "agy --version is called once")
+			assert.Contains(t, said, "prompt s-1")
+		})
+	}
 }
