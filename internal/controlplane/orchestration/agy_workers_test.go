@@ -248,3 +248,40 @@ func TestAgyWaitingReasonDistinguishesUsageLimitFromBusyAccounts(t *testing.T) {
 	assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
 		"held Task whose runtime rests on usage_limit also reports usage_limit")
 }
+
+// Scenario (issue #2027, review round 2): two native agy workers run on two accounts. Worker A hits an ordinary
+// rate limit (1-minute retry on its own account) while worker B hits a 3-hour usage limit on the other account.
+// A must not be marked usage_limit (nor should a fresh Task C when A's account recovers in 1 minute), while B
+// reports usage_limit because its own account is out of quota for 3 hours.
+func TestReviewHeldTaskWithOrdinaryThrottleIgnoresUnrelatedQuota(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newAgyWorld(t, 2)
+	made := w.tasks(
+		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
+		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
+		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
+	)
+
+	created := w.schedule().Created
+	require.Len(t, created, 2)
+
+	// Worker A: ordinary rate limit with 1-minute retry (default RateLimitCooldown).
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailureRateLimited}))
+
+	// Worker B: out of quota for 3 hours.
+	resets := t0.Add(3 * time.Hour)
+	require.NoError(t, w.finish(w.begin(created[1]), Outcome{
+		Class:    FailureRateLimited,
+		ResetsAt: &resets,
+		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+	}))
+
+	w.schedule()
+	assert.Empty(t, w.task(made[0].ID).WaitingReason,
+		"worker A is held on a 1-minute ordinary throttle on its own account, not usage_limit")
+	assert.Equal(t, ReasonUsageLimit, w.task(made[1].ID).WaitingReason,
+		"worker B is held on a 3-hour usage limit on its own account")
+	assert.Equal(t, ReasonAccountsCooling, w.task(made[2].ID).WaitingReason,
+		"fresh task C will run once account A's 1-minute retry ends, not usage_limit")
+}
