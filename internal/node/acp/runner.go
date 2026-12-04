@@ -55,6 +55,9 @@ const (
 	idNewSession = 4
 	// idSetModel is session/set_model, between the session and the prompt, for an agent that takes its model so.
 	idSetModel = 5
+	// idNudgeBase is the first JSON-RPC request id for deferred-status nudge prompts on a native agy session
+	// (issue #2023, gap 9).
+	idNudgeBase = 6
 	// idSteerBase is the first JSON-RPC request id for `_session/steering` (issue #688).
 	idSteerBase = 1000
 	// steerReplyWait bounds how long Steer waits for an ACP agent's `_session/steering` reply.
@@ -195,6 +198,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.steeringSupported = s.SteeringSupported
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
+		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
 			t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
@@ -221,6 +225,8 @@ type saved struct {
 	StartupBy          time.Time           `json:"startup_by,omitzero"`
 	StartupFailure     string              `json:"startup_failure,omitempty"`
 	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
+	Nudges             int                 `json:"nudges,omitempty"`
+	TurnWorked         bool                `json:"turn_worked,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -328,8 +334,12 @@ type turn struct {
 	startupBy          time.Time
 	startupFailure     string
 	pendingPermissions []pendingPermission
-	nextSteerID        int
-	steerWaiters       map[int]chan steerReply
+	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
+	// attempt invoked a tool or requested permission (issue #2023, gap 9).
+	nudges       int
+	turnWorked   bool
+	nextSteerID  int
+	steerWaiters map[int]chan steerReply
 }
 
 type steerReply struct {
@@ -376,9 +386,24 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		t.openSession(ctx, w, m.Result)
 	case id == idSession || id == idNewSession:
 		t.sessionOpened(ctx, w, m.Result)
-	case id == idPrompt:
+	case id == t.activePromptID():
 		t.turnEnded(ctx, w, m.Result)
 	}
+}
+
+func (t *turn) activePromptID() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.activePromptIDLocked()
+}
+
+func (t *turn) activePromptIDLocked() int {
+	if t.nudges == 0 {
+		return idPrompt
+	}
+
+	return idNudgeBase + t.nudges - 1
 }
 
 // Interrupt cancels the turn.
@@ -501,7 +526,7 @@ func (t *turn) State() []byte {
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
 		Refused: t.answered, SignsIn: t.signsIn, SteeringSupported: t.steeringSupported,
 		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
-		PendingPermissions: t.pendingPermissions,
+		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 	})
 
 	return raw
@@ -655,6 +680,9 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.mu.Lock()
 	session := t.session
 	t.clearStartupLocked()
+	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn.
+	t.text.Reset()
+	t.turnWorked = false
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -665,6 +693,12 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 }
 
 // turnEnded records how the turn ended and closes the agent's input, which ends it.
+//
+// For native agy workers (t.signsIn; issue #2023, gap 9), a finished turn that did no real work (no finish call,
+// no tool call or permission request) and whose only text is agy's "checking … in the background" status notice is
+// nudged on the same session up to agy.MaxDeferredStatusNudges times with agy.DeferredStatusNudgePrompt (reusing
+// agy.IsDeferredStatus; 9router-go internal/acp/agy/turn.go:225-248,463-484). If all nudges still only defer, the
+// turn fails with agy.ErrStall (worker_error).
 func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawMessage) {
 	var ended struct {
 		StopReason string `json:"stopReason"`
@@ -680,7 +714,48 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 
 	t.withdrawPendingPermissions(w)
 
+	finalText := ""
+	if t.signsIn {
+		finalText, _ = agy.FinalResult(result)
+	}
+
+	finished := false
+	if t.signsIn && w != nil {
+		_, finished, _ = bridge.Finished(bridge.Dir(w.Dir()))
+	}
+
 	t.mu.Lock()
+	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && !finished && !t.turnWorked {
+		whole := strings.TrimSpace(t.text.String() + finalText)
+		if agy.IsDeferredStatus(whole) {
+			if t.nudges < agy.MaxDeferredStatusNudges && t.session != "" {
+				t.nudges++
+				nudge := t.nudges
+				reqID := t.activePromptIDLocked()
+				session := t.session
+				t.text.Reset()
+				t.turnWorked = false
+				t.mu.Unlock()
+
+				w.Logger().InfoContext(ctx, "agy returned only a deferred status; nudging on the same session",
+					slog.String("event", "node.agy_deferred_status_nudge"), slog.String("dispatch_id", w.ID()),
+					slog.String("session", session), slog.Int("nudge", nudge))
+				w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+					"sessionId": session,
+					"prompt":    []any{map[string]any{"type": "text", "text": agy.DeferredStatusNudgePrompt}},
+				})))
+
+				return
+			}
+
+			t.failure = agy.ErrStall.Error() + ": agy kept deferring the answer to the background"
+		}
+	}
+
+	if finalText != "" && strings.TrimSpace(t.text.String()) == "" {
+		t.text.WriteString(finalText)
+	}
+
 	t.done = true
 	t.clearStartupLocked()
 
@@ -748,6 +823,10 @@ func (t *turn) permit(ctx context.Context, w *runner.Worker, m message) {
 		return
 	}
 
+	t.mu.Lock()
+	t.turnWorked = true
+	t.mu.Unlock()
+
 	if t.signsIn {
 		t.permitAgy(ctx, w, m, req)
 
@@ -797,6 +876,9 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 		t.text.WriteString(u.Update.Content.Text)
 	case "tool_call":
 		t.text.Reset() // What was said before a tool was called is not the last word.
+		t.turnWorked = true
+	case "tool_call_update":
+		t.turnWorked = true
 	}
 	t.mu.Unlock()
 }
