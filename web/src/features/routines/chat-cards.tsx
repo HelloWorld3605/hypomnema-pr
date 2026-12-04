@@ -190,7 +190,9 @@ export function RunCard({
           {run?.delivery_error && (
             <p className="mt-1.5 text-[13px] wrap-anywhere text-muted-foreground">
               {run.delivery_error}
-              {run.delivery === "unknown" && " Look in that chat before sending it again."}
+              {run.delivery === "unknown" && (
+                <span className="block">Look in that chat before sending it again.</span>
+              )}
             </p>
           )}
           {said && (
