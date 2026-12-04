@@ -7,29 +7,65 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      with:
-        package_json_file: web/package.json
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24
         package-manager-cache: false
-    # pnpm/action-setup can report success with a pnpm that prints nothing and
-    # exits 0 for every command (run 47033199638, issue #1773), so the pnpm on
-    # PATH is checked against web/package.json's packageManager before its store
-    # path is trusted. An empty store path falls back to pnpm's documented
-    # default storeDir (https://pnpm.io/settings/store#storedir) with the store
-    # version pnpm 12 appends to it, "v11" (pnpm/crates/store-dir/src/store_dir.rs
-    # at v12.14.0, STORE_VERSION), so the fallback is the path `store path`
-    # prints and keeps the cache's key; the cache steps never get an empty path.
-    - name: Resolve the pnpm cache inputs
+    # Install pnpm directly from its official GitHub Release tarball instead of
+    # pnpm/action-setup. pnpm/action-setup@v6.1.1 bootstraps pnpm 12 via `npm ci`
+    # with an optional platform package (`@pnpm/exe.<platform>`); on a transient
+    # npm timeout, npm retries for 6 minutes and silently drops the optional
+    # package, leaving a broken empty `pnpm` executable that exits 0 with no
+    # output (runs 47033199638 and 47045019123, issue #1773).
+    # Keeping PNPM_HOME at ~/setup-pnpm/node_modules/.bin preserves the existing
+    # actions/cache store path and cache key. An empty store path still falls
+    # back to pnpm's documented default storeDir with pnpm 12's STORE_VERSION
+    # ("v11", pnpm/crates/store-dir/src/store_dir.rs at v12.14.0).
+    - name: Install pnpm and resolve cache inputs
       id: pnpm_store
       shell: bash
       run: |
         want=$(node -p 'require("./web/package.json").packageManager.split("@")[1].split("+")[0]')
+        arch=$(node -p 'process.arch')
+        case "$(uname -s)" in
+          Linux) os=linux ;;
+          Darwin) os=darwin ;;
+          *)
+            echo "::error title=Unsupported OS::setup-web does not support $(uname -s)."
+            exit 1
+            ;;
+        esac
+        case "$arch" in
+          x64|arm64) ;;
+          *)
+            echo "::error title=Unsupported arch::setup-web does not support ${arch}."
+            exit 1
+            ;;
+        esac
+
+        PNPM_HOME="${HOME}/setup-pnpm/node_modules/.bin"
+        export PNPM_HOME
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+
+        url="https://github.com/pnpm/pnpm/releases/download/v${want}/pnpm-${os}-${arch}.tar.gz"
+        curl --fail --show-error --silent --location \
+          --retry 3 --retry-delay 2 --retry-all-errors \
+          --connect-timeout 15 --max-time 60 \
+          -o "$tmp/pnpm.tar.gz" "$url"
+
+        rm -rf "$PNPM_HOME"
+        mkdir -p "$PNPM_HOME"
+        tar -xzf "$tmp/pnpm.tar.gz" -C "$PNPM_HOME"
+        chmod +x "$PNPM_HOME/pnpm"
+
+        export PATH="$PNPM_HOME:$PATH"
+        echo "PNPM_HOME=$PNPM_HOME" >> "$GITHUB_ENV"
+        echo "$PNPM_HOME" >> "$GITHUB_PATH"
+
         got=$(pnpm --version 2>&1) || true
         if [ "$got" != "$want" ]; then
-          echo "::error title=pnpm is not usable::'pnpm --version' printed '${got}', expected '${want}' from web/package.json's packageManager. The pnpm that pnpm/action-setup installed is broken; see that step's log."
+          echo "::error title=pnpm is not usable::'pnpm --version' printed '${got}', expected '${want}' from web/package.json's packageManager."
           exit 1
         fi
         store=$(pnpm store path | tail -n 1) || store=
@@ -45,7 +81,7 @@ runs:
           echo "::warning title=pnpm store path was empty::'pnpm store path' printed nothing; caching pnpm's default storeDir ${store} instead."
         fi
         echo "path=$store" >> "$GITHUB_OUTPUT"
-        echo "arch=$(node -p 'process.arch')" >> "$GITHUB_OUTPUT"
+        echo "arch=$arch" >> "$GITHUB_OUTPUT"
     - name: Restore or populate the pnpm store
       if: inputs.save-cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
