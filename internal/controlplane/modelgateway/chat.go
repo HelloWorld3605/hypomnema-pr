@@ -511,9 +511,9 @@ func (s *Server) botFallbacks(ctx context.Context, key Key, model Model) []Model
 
 // tryChat tries a model's targets in order. It reports whether the last target
 // ended on a network failure or a code that moves on, including resting
-// accounts, and returns that code (issues #1335 and #1550). laterModel says a
-// Bot fallback follows the model, asked only for a Bot's stream: its attempt
-// that another follows waits botFirstEventTimeout for its first event
+// accounts, and returns that code (issues #1335, #1550 and #1916). laterModel
+// says a Bot fallback follows the model; any streamed attempt that another
+// target or fallback follows waits firstEventTimeout for its first event
 // (first_event.go).
 func (s *Server) tryChat(
 	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage, reply *chatReply,
@@ -537,8 +537,8 @@ func (s *Server) tryChat(
 		record.Status = 0
 
 		attempt, first := ctx, (*firstEvent)(nil)
-		if reply.bot && req.stream && (!last || laterModel()) {
-			attempt, first = awaitFirstEvent(ctx, botFirstEventTimeout)
+		if req.stream && (!last || laterModel()) {
+			attempt, first = awaitFirstEvent(ctx, firstEventTimeout)
 		}
 
 		resp, err := s.send(attempt, chatCall{req: req, keyID: keyID, model: model.Name}, target)
