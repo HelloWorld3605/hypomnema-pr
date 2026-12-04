@@ -38,7 +38,7 @@ func (s *Server) keepMCPApp(ctx context.Context, a agent, label string, tool int
 		return
 	}
 
-	csp, _ := json.Marshal(page.CSP)  //nolint:errchkjson // lists of strings always encode
+	csp, _ := json.Marshal(page.CSP) //nolint:errchkjson // lists of strings always encode
 	result, err := json.Marshal(res) //nolint:musttag // the SDK's type, with its own JSON names
 	if err != nil {
 		return

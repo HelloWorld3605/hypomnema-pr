@@ -183,7 +183,7 @@ func (s *Session) listedAppMeta(ctx context.Context, uri string) map[string]any 
 
 	params := &mcp.ListResourcesParams{}
 
-	for page := 0; page < maxTools; page++ {
+	for range maxTools {
 		res, err := s.cs.ListResources(ctx, params)
 		if err != nil || res == nil {
 			return nil
@@ -219,7 +219,10 @@ func IsAppType(mimeType string) bool {
 // appOrigin is an origin a page may name: https or wss, a host whose leftmost label may be *, and a port; no path,
 // no quote, no space, nothing else a policy would read as more of itself (LibreChat's APP_LINK_HOST_PATTERN,
 // client/src/utils/mcpApps.ts, and the reference host's sanitizeCspDomains, examples/basic-host/serve.ts:57-66).
-var appOrigin = regexp.MustCompile(`^(https|wss)://(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?$`)
+var appOrigin = regexp.MustCompile(`^(https|wss)://(\*\.)?` + appLabel + `(\.` + appLabel + `)*(:[0-9]{1,5})?$`)
+
+// appLabel is one label of a host name.
+const appLabel = `[a-z0-9]([a-z0-9-]*[a-z0-9])?`
 
 func appCSP(ui map[string]any) AppCSP {
 	csp, _ := ui["csp"].(map[string]any)
