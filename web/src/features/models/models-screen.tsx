@@ -772,7 +772,8 @@ function AntigravityModeControl({ provider }: { provider: Provider }) {
 function AccountEgress({ account, provider }: { account: Account; provider: string }) {
   const egress = useGatewayEgress()
   // In agy mode an account's turns run on any pool node (issue #1867), so the sticky binding does not apply.
-  const agy = egress.data?.providers.find((p) => p.provider === provider)?.antigravity_mode === "agy"
+  const agy =
+    egress.data?.providers.find((p) => p.provider === provider)?.antigravity_mode === "agy"
   const bind = useBindAccountEgress()
   const test = useTestAccountEgress()
   const nodes = egress.data?.nodes ?? []
