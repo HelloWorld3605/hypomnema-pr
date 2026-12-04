@@ -695,6 +695,7 @@ func answerAgy(g *agyRig, r *reporter, reportID, questionID string, q nodeproto.
 	}
 
 }
+
 // Scenario (issue #2023, gap 9): when a native agy worker finishes a turn emitting only a "checking … in the
 // background" status line and no real work, the runtime nudges the same session with the gateway/9router-go prompt
 // up to two times before failing. A first nudge that produces real work does not trigger a second nudge, and a turn
