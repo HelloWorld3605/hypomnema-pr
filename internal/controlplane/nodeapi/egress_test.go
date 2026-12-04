@@ -44,6 +44,9 @@ func TestAnEgressTunnelCarriesBytesBothWays(t *testing.T) {
 	p := newPlane(t)
 	socket := p.connect()
 
+	// The server takes the node's session after the dial returns; a stream opened before then is refused at once.
+	require.Eventually(t, func() bool { return p.api.Online(p.node.ID) }, 5*time.Second, 10*time.Millisecond)
+
 	type opened struct {
 		conn *EgressConn
 		err  error
