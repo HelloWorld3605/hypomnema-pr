@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 // Ported from 9router-go's internal/acp/agy/turn.go (MIT); the provider failure notices and the quota words are
@@ -37,6 +39,8 @@ type TurnEvent struct {
 	Kind     UpdateKind
 	Text     string
 	ToolCall *MCPCall
+	// Usage is the turn's consumption, on an UpdateUsage event (issue #1996).
+	Usage *nodeproto.Usage
 }
 
 // TurnOptions are one turn's account and tools.
@@ -280,7 +284,7 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			return true, classifyError(fmt.Errorf("agy: %s", text))
 		case UpdateDone:
 			return true, settle()
-		case UpdateIgnore, UpdateToolCall:
+		case UpdateIgnore, UpdateToolCall, UpdateUsage:
 			// agy calls the client's tools through the bridge; its tool_call updates are advisory.
 		}
 
@@ -328,6 +332,12 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 					}
 				default:
 					drained = true
+				}
+			}
+
+			if u := FinalUsage(res); u != nil {
+				if err := emit(TurnEvent{Kind: UpdateUsage, Usage: u}); err != nil {
+					return err
 				}
 			}
 

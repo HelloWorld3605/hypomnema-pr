@@ -201,6 +201,13 @@ func main() {
 }
 
 func end(id, stop string) {
+	// FAKE_AGY_TURN_USAGE is the usage block of a session/prompt result, as agy 1.5.x reports it.
+	if u := os.Getenv("FAKE_AGY_TURN_USAGE"); u != "" {
+		write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q,"usage":%s}}`, id, stop, u)
+
+		return
+	}
+
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 

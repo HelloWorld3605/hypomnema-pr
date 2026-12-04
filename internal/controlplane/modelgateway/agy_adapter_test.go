@@ -238,6 +238,26 @@ func TestReviewAgyUsageWithoutTokenCounts(t *testing.T) {
 	}
 }
 
+// Issue #1996: the tokens a turn reports are the request's tokens, streamed or whole, and its cost is priced from
+// them; the prompt counts the cache's parts and the thought tokens are the reasoning.
+func TestAgyTurnTokensAreRecorded(t *testing.T) {
+	t.Parallel()
+
+	turn := append(append([]nodeproto.AgyEvent{}, helloTurn[:len(helloTurn)-1]...), nodeproto.AgyEvent{
+		Kind: nodeproto.AgyDone, Tokens: &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+	})
+	nodes := &agyNodes{nodes: []string{"nod_a"}, script: answers(turn...)}
+	g, _ := newAgyGateway(t, nodes, &agyAccount{})
+
+	for _, ask := range []string{askFlash + `}`, askFlash + `,"stream":true}`} {
+		status, _, body := g.call(t, g.key, ask)
+		require.Equal(t, http.StatusOK, status, body)
+
+		assert.Equal(t, modelgateway.Tokens{Prompt: 135, Completion: 20, Cached: 30, CacheWrite: 5, Reasoning: 8},
+			g.lastUsage(t).Tokens, ask)
+	}
+}
+
 // Scenario: agy calls one of the client's tools. The turn ends as OpenAI's tool call, streamed or whole.
 func TestAToolCallOfAgyEndsTheTurnAsAToolCall(t *testing.T) {
 	t.Parallel()

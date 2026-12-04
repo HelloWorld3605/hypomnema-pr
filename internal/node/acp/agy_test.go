@@ -103,6 +103,20 @@ func (g *agyRig) said() string {
 	return string(raw)
 }
 
+// Issue #1996: the usage in agy's session/prompt result is the worker's Finished usage.
+func TestAnAgyWorkerReportsTheTurnsTokens(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker",
+		"FAKE_AGY_TURN_USAGE={\"inputTokens\":100,\"outputTokens\":20,\"cachedReadTokens\":30,"+
+			"\"cachedWriteTokens\":5,\"thoughtTokens\":8}")
+	r := g.run(g.dispatch(""))
+
+	require.Len(t, r.finished, 1)
+	assert.Equal(t, &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8},
+		r.finished[0].Usage)
+}
+
 // Scenario: an agy worker's turn that succeeds. agy runs from the node with no gateway: `agy acp` on a home of the
 // Conversation's own, which holds the account's token pair, with the file token store forced and its updater off,
 // and no gateway key in its environment. The session opens in the worktree with the tools server, is switched to
@@ -117,7 +131,7 @@ func TestAnAgyWorkerRunsUnderItsAccountFromTheNode(t *testing.T) {
 	require.Len(t, r.finished, 1)
 	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
 	assert.Equal(t, "added the button", r.finished[0].Summary)
-	assert.Nil(t, r.finished[0].Usage, "agy reports no tokens")
+	assert.Nil(t, r.finished[0].Usage, "an agy that reports no usage stays untokened")
 
 	home := filepath.Join(g.rt.Home, "conversations", "cnv_1", "agy")
 	said := g.said()

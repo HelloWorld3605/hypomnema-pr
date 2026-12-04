@@ -4809,7 +4809,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
   account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
   status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
-  is a 503 and nothing rests. agy reports no token usage: the request is recorded without token counts or a cost, not with the gateway's estimate. Text
+  is a 503 and nothing rests. agy reports each turn's usage in its `session/prompt` result (input, output, cache read and write, thought tokens), which the node sums onto the done event and the gateway records as the request's tokens and cost (issue #1996); a turn with no `usage` (an older agy) is recorded without token counts or a cost, not with the gateway's estimate. Text
   only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
   on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
   The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
@@ -8362,7 +8362,7 @@ Node (`internal/node`):
   go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
   runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
   tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
-  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. A worker that ends
+  `session/prompt`; `session/cancel` stops it. The Finished usage is the `usage` of agy's `session/prompt` result, thought tokens as reasoning (issue #1996); none from an agy that sends no `usage`. A worker that ends
   without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the

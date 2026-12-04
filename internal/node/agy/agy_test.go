@@ -146,6 +146,27 @@ func TestServeStreamsATurnAndEndsWithDone(t *testing.T) {
 	assert.Contains(t, readLog(t, log), "UPDATE=true")
 }
 
+// Issue #1996: agy's session/prompt result carries what the turn consumed; the node sends it on the done event.
+func TestServeSendsTheTurnsTokensOnDone(t *testing.T) {
+	t.Setenv("FAKE_AGY_TURN_USAGE",
+		`{"inputTokens":100,"outputTokens":20,"cachedReadTokens":30,"cachedWriteTokens":5,"thoughtTokens":8}`)
+
+	s, _ := newTestService(t, "hello")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	done := events[len(events)-1]
+	require.Equal(t, nodeproto.AgyDone, done.Kind)
+	assert.Equal(t, &nodeproto.Usage{Input: 100, Output: 20, CacheRead: 30, CacheWrite: 5, Reasoning: 8}, done.Tokens)
+}
+
+// An agy that reports no usage keeps the turn untokened.
+func TestServeLeavesAnUntokenedTurnWithoutTokens(t *testing.T) {
+	s, _ := newTestService(t, "hello")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	assert.Nil(t, events[len(events)-1].Tokens)
+}
+
 func TestServeSendsThinkingThenText(t *testing.T) {
 	s, _ := newTestService(t, "thinking")
 	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))

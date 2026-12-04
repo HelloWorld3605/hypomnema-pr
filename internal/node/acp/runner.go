@@ -546,6 +546,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 			Output     int64 `json:"outputTokens"`
 			CacheRead  int64 `json:"cachedReadTokens"`
 			CacheWrite int64 `json:"cachedWriteTokens"`
+			Thought    int64 `json:"thoughtTokens"`
 		} `json:"usage"`
 	}
 
@@ -559,7 +560,8 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 	}
 
 	if u := ended.Usage; u != nil {
-		t.usage = &nodeproto.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
+		t.usage = &nodeproto.Usage{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,
+			Reasoning: u.Thought}
 	}
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
