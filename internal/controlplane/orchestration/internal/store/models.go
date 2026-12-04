@@ -523,6 +523,18 @@ type Dispatch struct {
 	ResumeFailed     int64
 }
 
+type DispatchCheckpoint struct {
+	ID         int64
+	TaskID     string
+	DispatchID string
+	Phase      string
+	RefName    string
+	CommitOid  string
+	HeadOid    string
+	Status     string
+	CreatedAt  int64
+}
+
 type DispatchEffect struct {
 	DispatchID string
 	Seq        int64

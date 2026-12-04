@@ -298,8 +298,9 @@ func TestServeEndsATurnWithAToolCall(t *testing.T) {
 		10*time.Millisecond)
 }
 
-// The tool's result the client sent back is given to agy, which answers, rather than calling the tool again.
-func TestServeGivesASentResultToTheTool(t *testing.T) {
+// A tool called again with other arguments in a later round is a new call to the client, not the earlier result
+// of the same tool name (#1969).
+func TestServeReturnsARepeatedToolCallToTheClient(t *testing.T) {
 	s, _ := newTestService(t, "tool")
 
 	body, err := json.Marshal(map[string]any{
@@ -308,7 +309,7 @@ func TestServeGivesASentResultToTheTool(t *testing.T) {
 			{"role": "user", "content": "weather?"},
 			{"role": "assistant", "content": nil, "tool_calls": []map[string]any{{
 				"id": "call_1", "type": "function",
-				"function": map[string]any{"name": "get_weather", "arguments": `{"city":"Hanoi"}`},
+				"function": map[string]any{"name": "get_weather", "arguments": `{"city":"Paris"}`},
 			}}},
 			{"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
 		},
@@ -318,8 +319,46 @@ func TestServeGivesASentResultToTheTool(t *testing.T) {
 
 	events := serve(t, s, t.Context(), turnRequest(body))
 
-	assert.Equal(t, "the tool said: sunny", texts(events))
-	assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	assert.Equal(t, "get_weather", events[0].ToolCall.Name)
+	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
+	assert.NotEqual(t, "call_1", events[0].ToolCall.ID)
+}
+
+// A turn in which agy starts one of its own tools ends with an error.
+func TestServeEndsATurnWhenAgyRunsItsOwnTool(t *testing.T) {
+	s, log := newTestService(t, "native")
+
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.NotEmpty(t, events)
+	last := events[len(events)-1]
+	require.NotNil(t, last.Error, "%+v", events)
+	assert.Contains(t, last.Error.Message, "own tools")
+	assert.NotContains(t, texts(events), "ran it")
+	assert.Contains(t, readLog(t, log), "--agent hypomnema-relay")
+}
+
+// Only an MCP call is the client's: the title is compared whole, so a client tool named like a native kind does not
+// let agy's own read through, and the flat update shape is read too.
+func TestNativeToolStarted(t *testing.T) {
+	bridge := &MCPBridge{tools: []MCPTool{{Name: "read"}, {Name: "bash"}}}
+
+	for name, tc := range map[string]struct {
+		params string
+		native bool
+	}{
+		"native read, client tool named read": {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"Read file: /etc/passwd"}}`, true},
+		"flat native execute":                 {`{"sessionUpdate":"tool_call","kind":"execute","title":"Run command: ls"}`, true},
+		"mcp call_mcp_tool":                   {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"call_mcp_tool"}}`, false},
+		"mcp ide-tools title":                 {`{"update":{"sessionUpdate":"tool_call","kind":"execute","title":"mcp_ide-tools_bash"}}`, false},
+		"title is the client tool":            {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"read"}}`, false},
+		"kind other":                          {`{"update":{"sessionUpdate":"tool_call","kind":"other","title":"x"}}`, false},
+		"payload names a tool, title not":     {`{"update":{"kind":"execute","title":"Run: bash -c ls","rawInput":{"name":"bash"}}}`, true},
+	} {
+		assert.Equal(t, tc.native, nativeToolStarted(json.RawMessage(tc.params), bridge), name)
+	}
 }
 
 // After a turn the worker stays and a session is prepared: the next turn is served by it, on a new session.
@@ -423,7 +462,7 @@ func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
 	line := readLog(t, log)
 	home := filepath.Join(s.Home, "acc_1")
 	assert.Contains(t, line, "start acp --gemini-dir "+filepath.Join(home, ".gemini")+
-		" --app-data-dir antigravity-cli --dangerously-skip-permissions HOME="+home)
+		" --app-data-dir antigravity-cli --agent hypomnema-relay --dangerously-skip-permissions HOME="+home)
 	assert.Contains(t, line, "GEMINI_API_KEY= ")
 	assert.Contains(t, line, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
 
@@ -483,15 +522,15 @@ func TestBuildPromptFoldsTheConversation(t *testing.T) {
 	require.Len(t, blocks, 1)
 
 	for _, want := range []string{"[Hypomnema gateway instruction]", "[System]\nbe terse", "[User]\nhi",
-		"[Tool]\n[Tool result id=call_1]\nresult"} {
+		`<message role="tool" tool_call_id="call_1" name="">`, "\nresult\n</message>", continuationInstruction} {
 		assert.Contains(t, blocks[0].Text, want)
 	}
 }
 
-func TestMCPBridgeCapturesACallAndKeepsASeededOne(t *testing.T) {
+func TestMCPBridgeCapturesEveryCall(t *testing.T) {
 	bridge, err := StartMCPBridge(t.Context(), []MCPTool{
 		{Name: "lookup", InputSchema: map[string]any{}}, {Name: "get_weather", InputSchema: map[string]any{}},
-	}, map[string]string{"get_weather": "sunny"})
+	})
 	require.NoError(t, err)
 
 	defer bridge.Close() //nolint:errcheck // test
@@ -524,13 +563,13 @@ func TestMCPBridgeCapturesACallAndKeepsASeededOne(t *testing.T) {
 		t.Fatal("the call was not captured")
 	}
 
-	seeded := call("tools/call", map[string]any{"name": "get_weather", "arguments": map[string]any{}})
-	assert.Contains(t, fmt.Sprint(seeded["result"]), "sunny")
+	call("tools/call", map[string]any{"name": "lookup", "arguments": map[string]any{"q": "y"}})
 
 	select {
 	case c := <-bridge.Calls():
-		t.Fatalf("a seeded call was captured again: %+v", c)
-	case <-time.After(100 * time.Millisecond):
+		assert.JSONEq(t, `{"q":"y"}`, string(c.Args))
+	case <-time.After(time.Second):
+		t.Fatal("the repeated call was not captured")
 	}
 }
 

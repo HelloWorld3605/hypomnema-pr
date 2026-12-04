@@ -103,15 +103,23 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 
 		// The report's own word that its exit was confirmed counts whatever the hello said (issue #1548).
 		call.ConfirmsExits = call.ConfirmsExits || p.Confirmed
+		call.Checkpoint = checkpointOf(p.Checkpoint)
 
 		return nil, svc.ReportExited(ctx, call)
 	case nodeproto.ReportStopped:
+		p, err := decode[nodeproto.Stopped](r.Payload)
+		if err != nil {
+			return nil, err
+		}
+		call.Checkpoint = checkpointOf(p.Checkpoint)
+
 		return nil, svc.ReportStopped(ctx, call)
 	case nodeproto.ReportStarted:
 		p, err := decode[nodeproto.Started](r.Payload)
 		if err != nil {
 			return nil, err
 		}
+		call.Checkpoint = checkpointOf(p.Checkpoint)
 
 		return nil, svc.ReportStarted(ctx, call, p.ProcessRef, p.CLISessionRef)
 	case nodeproto.ReportEffect:
@@ -158,6 +166,7 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		if err != nil {
 			return nil, err
 		}
+		call.Checkpoint = checkpointOf(p.Checkpoint)
 
 		return nil, svc.ReportFinished(ctx, call, outcomeOf(p))
 	case nodeproto.ReportReattach:
@@ -171,6 +180,19 @@ func (s *Server) call(ctx context.Context, call orchestration.NodeCall, r nodepr
 		return s.acceptedFor(call.NodeID, acc), err
 	default:
 		return nil, fmt.Errorf("%w: unknown report kind %q", errBadPayload, r.Kind)
+	}
+}
+
+func checkpointOf(cp *nodeproto.Checkpoint) *orchestration.ReportedCheckpoint {
+	if cp == nil {
+		return nil
+	}
+
+	return &orchestration.ReportedCheckpoint{
+		Phase:     orchestration.CheckpointPhase(cp.Phase),
+		RefName:   cp.Ref,
+		CommitOID: cp.CommitOID,
+		HeadOID:   cp.HeadOID,
 	}
 }
 

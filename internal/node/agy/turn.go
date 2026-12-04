@@ -30,6 +30,9 @@ var (
 	// ErrRefusal is the model's refusal (stop reason refusal); 9router-go reads it as ErrPolicy, which here would
 	// take the account out of use for the request's content.
 	ErrRefusal = errors.New("the model refused the request")
+	// ErrNativeTool is agy starting one of its own tools: they run in the account's home, not at the client, so the
+	// turn ends (Hermes plugin design.md 3.4, which kills the run on the ACTIVE event).
+	ErrNativeTool = errors.New("agy started one of its own tools; only the client's tools may act")
 )
 
 // TurnEvent is one thing a turn shows: text, thinking or a call of a client's tool.
@@ -47,8 +50,6 @@ type TurnOptions struct {
 	Credentials Credentials
 	// MCPTools are the client's tools on the loopback bridge; none makes the turn text only.
 	MCPTools []MCPTool
-	// MCPSeeded are the results the client already sent, by tool name.
-	MCPSeeded map[string]string
 }
 
 // runTurn runs one prompt on a warm worker of the account and gives what it shows to onEvent until the turn ends.
@@ -69,7 +70,7 @@ func runTurn(ctx context.Context, pool *Pool, opts TurnOptions, bin, model strin
 		mcpServers := []any{}
 
 		if len(opts.MCPTools) > 0 {
-			bridge, err = StartMCPBridge(ctx, opts.MCPTools, opts.MCPSeeded)
+			bridge, err = StartMCPBridge(ctx, opts.MCPTools)
 			if err != nil {
 				l.dirty = true
 
@@ -280,8 +281,15 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			return true, classifyError(fmt.Errorf("agy: %s", text))
 		case UpdateDone:
 			return true, settle()
-		case UpdateIgnore, UpdateToolCall:
-			// agy calls the client's tools through the bridge; its tool_call updates are advisory.
+		case UpdateToolCall:
+			// agy calls the client's tools through the bridge, so its updates of those are advisory; one of
+			// agy's own tools acting on the node ends the turn.
+			if nativeToolStarted(note.Params, bridge) {
+				cancelPrompt()
+
+				return true, ErrNativeTool
+			}
+		case UpdateIgnore:
 		}
 
 		return false, nil
@@ -380,6 +388,58 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 			return classifyError(client.processError())
 		}
 	}
+}
+
+// nativeKinds are the ACP tool kinds that read, write or run something on the node. An MCP call is "other".
+var nativeKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true,
+	"execute": true, "fetch": true}
+
+// mcpToolTitle is how agy titles a call to the MCP server's tools: "call_mcp_tool" (Hermes) or
+// "mcp_ide-tools_<name>" (omp).
+var mcpToolTitle = regexp.MustCompile(`^(?:call_mcp_tool|mcp_ide-tools_\S+)$`)
+
+// nativeToolStarted says a tool_call update is one of agy's own tools: a kind that acts on the node whose title is
+// not an MCP call. Only the parsed title is compared, whole, never the payload.
+//
+// Adapted from oh-my-pi (MIT) packages/ai/src/providers/antigravity-cli/host.ts, #onUpdate: it takes an MCP call
+// by its title (MCP_TOOL_NAME) and ignores the rest of a tool_call.
+func nativeToolStarted(params json.RawMessage, bridge *MCPBridge) bool {
+	var outer struct {
+		Update json.RawMessage `json:"update"`
+	}
+
+	if json.Unmarshal(params, &outer) != nil {
+		return false
+	}
+
+	payload := params
+	if len(outer.Update) > 0 {
+		payload = outer.Update // the flat shape carries kind and title on params itself
+	}
+
+	var u struct {
+		Kind  string `json:"kind"`
+		Title string `json:"title"`
+	}
+
+	if json.Unmarshal(payload, &u) != nil || !nativeKinds[strings.ToLower(u.Kind)] {
+		return false
+	}
+
+	title := strings.TrimSpace(u.Title)
+	if mcpToolTitle.MatchString(title) {
+		return false
+	}
+
+	if bridge != nil {
+		for _, t := range bridge.tools {
+			if strings.EqualFold(title, t.Name) {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 // noteSession is the session an update names, "" when it names none.
@@ -590,7 +650,7 @@ func homeEnv(home string) []string {
 func acpArgs(home string) []string {
 	return []string{
 		"acp", "--gemini-dir", filepath.Join(home, ".gemini"), "--app-data-dir", "antigravity-cli",
-		"--dangerously-skip-permissions",
+		"--agent", relayAgentName, "--dangerously-skip-permissions",
 	}
 }
 

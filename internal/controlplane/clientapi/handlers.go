@@ -420,6 +420,83 @@ func (s *Server) SendTaskMessage(ctx context.Context, req openapi.SendTaskMessag
 	return openapi.SendTaskMessage201JSONResponse(toTaskMessage(msg)), nil
 }
 
+// ListTaskCheckpoints returns all turn-level hidden Git checkpoints recorded for a Task (issue #1980).
+func (s *Server) ListTaskCheckpoints(ctx context.Context, req openapi.ListTaskCheckpointsRequestObject,
+) (openapi.ListTaskCheckpointsResponseObject, error) {
+	cps, err := s.svc.ListTaskCheckpoints(ctx, req.TaskId)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]openapi.TaskCheckpoint, 0, len(cps))
+	for _, cp := range cps {
+		out = append(out, toTaskCheckpoint(cp))
+	}
+
+	return openapi.ListTaskCheckpoints200JSONResponse{Data: out}, nil
+}
+
+// DiffTaskCheckpoint asks the Task's node for the file summary and unified patch for a checkpoint (issue #1980).
+func (s *Server) DiffTaskCheckpoint(ctx context.Context, req openapi.DiffTaskCheckpointRequestObject,
+) (openapi.DiffTaskCheckpointResponseObject, error) {
+	var fromID int64
+	if req.Params.From != nil {
+		fromID = *req.Params.From
+	} else {
+		cps, err := s.svc.ListTaskCheckpoints(ctx, req.TaskId)
+		if err != nil {
+			return nil, err
+		}
+
+		idx := -1
+		for i, cp := range cps {
+			if cp.ID == req.CheckpointId {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, fmt.Errorf("%w: checkpoint %d", orchestration.ErrNotFound, req.CheckpointId)
+		}
+
+		fromID = defaultDiffBaseCheckpoint(cps, idx)
+	}
+
+	diff, err := s.svc.DiffTaskCheckpoints(ctx, req.TaskId, fromID, req.CheckpointId, val(req.Params.MaxBytes))
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.DiffTaskCheckpoint200JSONResponse(toTaskCheckpointDiff(fromID, req.CheckpointId, diff)), nil
+}
+
+func defaultDiffBaseCheckpoint(cps []orchestration.Checkpoint, targetIdx int) int64 {
+	target := cps[targetIdx]
+	if target.Phase == orchestration.CheckpointPhasePost {
+		for i := targetIdx - 1; i >= 0; i-- {
+			if cps[i].DispatchID == target.DispatchID && cps[i].Phase == orchestration.CheckpointPhasePre {
+				return cps[i].ID
+			}
+		}
+	}
+	if targetIdx > 0 {
+		return cps[targetIdx-1].ID
+	}
+
+	return target.ID
+}
+
+// RewindTask safely restores a repo-backed Task's worktree to a captured checkpoint (issue #1980).
+func (s *Server) RewindTask(ctx context.Context, req openapi.RewindTaskRequestObject,
+) (openapi.RewindTaskResponseObject, error) {
+	res, err := s.svc.RewindTask(ctx, req.TaskId, req.Body.CheckpointId)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.RewindTask200JSONResponse(toRewindTaskResponse(res)), nil
+}
+
 // ListQuestions returns questions in the order they were asked.
 func (s *Server) ListQuestions(ctx context.Context, req openapi.ListQuestionsRequestObject,
 ) (openapi.ListQuestionsResponseObject, error) {

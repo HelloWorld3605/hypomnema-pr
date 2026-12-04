@@ -209,7 +209,7 @@ func (r *reporter) end() { r.once.Do(func() { close(r.done) }) }
 
 func (r *reporter) ID() string { return "dsp_1" }
 
-func (r *reporter) Started(_ context.Context, processRef, session string) error {
+func (r *reporter) Started(_ context.Context, processRef, session string, _ *nodeproto.Checkpoint) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -236,7 +236,7 @@ func (r *reporter) Finished(_ context.Context, f nodeproto.Finished) error {
 	return nil
 }
 
-func (r *reporter) Exited(context.Context) error {
+func (r *reporter) Exited(context.Context, *nodeproto.Checkpoint) error {
 	r.mu.Lock()
 	r.exited++
 	r.mu.Unlock()
@@ -245,7 +245,7 @@ func (r *reporter) Exited(context.Context) error {
 	return nil
 }
 
-func (r *reporter) Stopped(context.Context) error {
+func (r *reporter) Stopped(context.Context, *nodeproto.Checkpoint) error {
 	r.mu.Lock()
 	r.stopped++
 	r.mu.Unlock()

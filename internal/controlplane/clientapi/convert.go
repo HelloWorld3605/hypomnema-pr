@@ -129,6 +129,49 @@ func toTaskMessage(m orchestration.DispatchMessage) openapi.TaskMessage {
 	}
 }
 
+func toTaskCheckpoint(c orchestration.Checkpoint) openapi.TaskCheckpoint {
+	return openapi.TaskCheckpoint{
+		Id:         c.ID,
+		TaskId:     c.TaskID,
+		DispatchId: c.DispatchID,
+		Phase:      openapi.TaskCheckpointPhase(c.Phase),
+		RefName:    c.RefName,
+		CommitOid:  c.CommitOID,
+		HeadOid:    c.HeadOID,
+		Status:     openapi.TaskCheckpointStatus(c.Status),
+		CreatedAt:  c.CreatedAt,
+	}
+}
+
+func toTaskCheckpointDiff(fromID, toID int64, d orchestration.CheckpointDiff) openapi.TaskCheckpointDiff {
+	files := make([]openapi.TaskCheckpointFile, 0, len(d.Files))
+	for _, f := range d.Files {
+		files = append(files, openapi.TaskCheckpointFile{
+			Path:      f.Path,
+			Additions: f.Additions,
+			Deletions: f.Deletions,
+			Binary:    f.Binary,
+		})
+	}
+
+	return openapi.TaskCheckpointDiff{
+		FromCheckpointId: fromID,
+		ToCheckpointId:   toID,
+		Patch:            d.Patch,
+		Truncated:        d.Truncated,
+		Files:            files,
+	}
+}
+
+func toRewindTaskResponse(r orchestration.RewindResult) openapi.TaskRewindResult {
+	return openapi.TaskRewindResult{
+		TaskId:           r.TaskID,
+		TargetCheckpoint: toTaskCheckpoint(r.TargetCheckpoint),
+		UndoCheckpoint:   toTaskCheckpoint(r.UndoCheckpoint),
+		AlreadyPushed:    r.AlreadyPushed,
+	}
+}
+
 func toPullRequestState(pr *orchestration.PullRequestState) *openapi.PullRequestState {
 	out := &openapi.PullRequestState{
 		Url:    pr.URL,

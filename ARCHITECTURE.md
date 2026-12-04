@@ -7414,10 +7414,11 @@ its client API, its CLI and the Bots' tools.
   are the `asked_directly` items due today. A run gets at most 15 conversations (`perRun`), direct chats and those that
   tag or name the owner first, then groups, chats with only his own new messages, mail and meetings; the rest is
   carried in the check's state, named first next time and waking the Bot even with nothing new (issue #1101). With
-  `triageDecisions` on in `thu-ky/filters.json` (off by default, on nowhere), the check asks the decision model one
-  choice question per conversation new this run and sets aside one it answers `skip` at 0.6 or more; anything else,
-  an error or 4 s without an answer leaves it as it was (issue #1216, decision 8). The check's box has no way to reach
-  the gateway yet, so on it only says so (`deploy/thu-ky/README.md`, "The triage's decision"). A conversation of
+  `triage_decisions` on in `inbox_triage_settings` (off by default), the check calls `modelgateway.Server.Decide`
+  in-process (recorded on the owner-scoped `decisions` key, issue #1728) with one choice question per conversation new
+  this run (sorting Gmail thread messages by `internalDate` oldest-first before taking the newest 50) and sets aside
+  one it answers `skip` at 0.6 or more; anything else, an error or 4 s without an answer leaves it as it was (issue
+  #1216, decision 8). A conversation of
   Zalo, WhatsApp or Telegram is named `<integration>:<label>`, the label the reads' answers give when the Bot has one account
   and its tools' schemas name none (issue #1124). After the batch, `triage` gives a priority with its reason and a
   project to each open or proposed item of its own that has none (those added before #1157; the store lets a Bot
@@ -9318,6 +9319,14 @@ Node (`internal/node`):
       the bottom of its panel (`live-message-composer.tsx`, issue #688) sends live messages via
       `POST /tasks/{task_id}/messages` with a client idempotency key and delivery mode (`auto`, `steer`, `follow_up`,
       `restart`), showing inline delivery status while steered messages echo into the transcript as notices.
+    - For repo-backed Tasks, turn-level hidden Git checkpoints (`refs/hypomnema/checkpoints/<task_id>/...`, stored in
+      `dispatch_checkpoints`, issue #1980) are exposed via `GET /tasks/{task_id}/checkpoints`,
+      `GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff`, and `POST /tasks/{task_id}/rewind` (CLI:
+      `hypomnema tasks checkpoints`, `hypomnema tasks rewind`). In `TaskPanel`, `task-checkpoints.tsx` lists `pre`,
+      `post`, and `pre_rewind` checkpoints with their status (`ready`, `stale`, `missing`), previews file/patch diffs,
+      lets the owner safely rewind a settled Task's worktree with confirmation (preserving `HEAD` with an
+      `already_pushed` notice and no force-push), and offers one-click **Undo rewind** whenever a ready `pre_rewind`
+      checkpoint exists.
   - Questions are answered as in t3code's pending-input panel: options as radios that 1 to 9 pick, text where the
     option takes it, Enter sends. A question to pi is shown, and the owner can take it over (forward).
   - Several panes on one screen (issue #235; `web/src/features/workbench`, after Omnigent's grid of sessions,
