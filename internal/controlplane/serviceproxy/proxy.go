@@ -150,6 +150,11 @@ type Proxy struct {
 
 	mu      sync.Mutex
 	waiting map[string][]chan orchestration.Approval
+	// asking counts the requests that asked for an Approval and do not wait for it yet; asked is signaled when one
+	// waits or ends. An answer given meanwhile waits for them, so a request about to wait is not also told to ask
+	// again.
+	asking int
+	asked  *sync.Cond
 	// rechecked is when each Connection's access was last read again after a 403, by "integration:label".
 	rechecked map[string]time.Time
 	// repositories are the owner/name of GitHub repositories' ids, by Connection (issue #802).
@@ -179,12 +184,15 @@ func New(cfg Config) (*Proxy, error) {
 		cfg.RunHold = DefaultRunHold
 	}
 
-	return &Proxy{
+	p := &Proxy{
 		cfg: cfg, ca: ca, waiting: map[string][]chan orchestration.Approval{}, rechecked: map[string]time.Time{},
 		ways: &connproxy.Transports{
 			Direct: cfg.Upstream, New: func() *http.Transport { return connproxy.NewTransport(handshakeTimeout) },
 		},
-	}, nil
+	}
+	p.asked = sync.NewCond(&p.mu)
+
+	return p, nil
 }
 
 // Register adds the proxy's routes to mux.
@@ -730,6 +738,18 @@ func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s session,
 		askedBy = "owner"
 	}
 
+	p.mu.Lock()
+	p.asking++
+	p.mu.Unlock()
+
+	settled := sync.OnceFunc(func() {
+		p.mu.Lock()
+		p.asking--
+		p.asked.Broadcast()
+		p.mu.Unlock()
+	})
+	defer settled()
+
 	approval, granted, err := p.cfg.Store.AskApproval(ctx, orchestration.NewApproval{
 		Integration: s.integration, Label: s.label, Action: action.ID, ActionName: action.Name,
 		DispatchID: s.caller.DispatchID, ChatID: s.chatID, RunKey: s.runKey, AttemptID: s.attempt, AskedBy: askedBy,
@@ -757,7 +777,7 @@ func (p *Proxy) ask(ctx context.Context, action Action, all []Action, s session,
 		hold = p.cfg.RunHold
 	}
 
-	decided, answered, err := p.wait(ctx, approval.ID, hold)
+	decided, answered, err := p.wait(ctx, approval.ID, hold, settled)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -839,14 +859,15 @@ func (p *Proxy) waitingMessage(a orchestration.Approval, s session) string {
 }
 
 // wait blocks until the Approval is answered or the hold ends. answered is
-// false when the hold ended first: the Approval stays open.
-func (p *Proxy) wait(ctx context.Context, id string, hold time.Duration,
+// false when the hold ended first: the Approval stays open. settled is called once the request is held.
+func (p *Proxy) wait(ctx context.Context, id string, hold time.Duration, settled func(),
 ) (decided orchestration.Approval, answered bool, err error) {
 	notified := make(chan orchestration.Approval, 1)
 
 	p.mu.Lock()
 	p.waiting[id] = append(p.waiting[id], notified)
 	p.mu.Unlock()
+	settled()
 
 	defer p.forget(id, notified)
 
@@ -905,6 +926,10 @@ func (p *Proxy) Decide(ctx context.Context, id string, approve bool, scope orche
 	}
 
 	p.mu.Lock()
+	for p.asking > 0 {
+		// A request that asked may be about to wait for this answer.
+		p.asked.Wait()
+	}
 	held := append([]chan orchestration.Approval(nil), p.waiting[id]...)
 	p.mu.Unlock()
 
