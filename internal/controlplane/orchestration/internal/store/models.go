@@ -442,6 +442,7 @@ type Connection struct {
 	ToolsInclude       sql.NullString
 	ToolsExclude       sql.NullString
 	Events             int64
+	Workers            int64
 }
 
 type ConnectionRequest struct {

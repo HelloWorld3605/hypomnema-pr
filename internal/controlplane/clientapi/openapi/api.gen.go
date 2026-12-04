@@ -5520,6 +5520,9 @@ type ConnectionUse struct {
 
 	// Proxy The proxy its requests go through: socks5://, socks5h://, http:// or https:// with a host and a port, no user or path. Empty clears it, and they go direct.
 	Proxy *string `json:"proxy,omitempty"`
+
+	// Workers For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Another kind of Connection has no such switch, and is refused.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
@@ -7380,6 +7383,9 @@ type McpServerStatus struct {
 
 	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
+
+	// Workers The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's Connections when its offer is made, its tools keeping their answers. Off for a new server.
+	Workers bool `json:"workers"`
 }
 
 // McpServerStatusAuth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
@@ -7913,6 +7919,9 @@ type NewAccountConnection struct {
 	// ToolsInclude For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 	Username     *string   `json:"username,omitempty"`
+
+	// Workers For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // NewAccountConnectionAuth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
@@ -8137,7 +8146,7 @@ type NewSignIn struct {
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
 
-	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id> of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there, or one registered at the authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
 	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientSecret With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
