@@ -21,12 +21,18 @@ import (
 )
 
 var (
-	out     = bufio.NewWriter(os.Stdout)
-	outMu   sync.Mutex
-	prompts int
-	cancels = map[string]chan struct{}{}
-	mu      sync.Mutex
+	out       = bufio.NewWriter(os.Stdout)
+	outMu     sync.Mutex
+	prompts   int
+	cancels   = map[string]chan struct{}{}
+	permResps = map[string]chan permOutcome{}
+	mu        sync.Mutex
 )
+
+type permOutcome struct {
+	Outcome  string `json:"outcome"`
+	OptionID string `json:"optionId"`
+}
 
 func write(format string, args ...any) {
 	outMu.Lock()
@@ -115,6 +121,9 @@ func main() {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result struct {
+				Outcome permOutcome `json:"outcome"`
+			} `json:"result"`
 		}
 
 		if json.Unmarshal([]byte(line), &m) != nil {
@@ -230,7 +239,7 @@ func main() {
 				text = p.Prompt[0].Text
 			}
 
-			logLine("prompt " + p.SessionID)
+			logLine(fmt.Sprintf("prompt %s %q", p.SessionID, text))
 
 			cancelled := make(chan struct{})
 
@@ -239,6 +248,19 @@ func main() {
 			mu.Unlock()
 
 			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], cancelled)
+		case "":
+			if len(m.ID) == 0 {
+				continue
+			}
+
+			mu.Lock()
+			ch := permResps[id]
+			delete(permResps, id)
+			mu.Unlock()
+
+			if ch != nil {
+				ch <- m.Result.Outcome
+			}
 		}
 	}
 }
@@ -256,6 +278,46 @@ func fakeChunks() []string {
 
 func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
 	switch mode {
+	case "permission":
+		reqRaw := os.Getenv("FAKE_AGY_PERMISSION_REQ")
+		if reqRaw == "" {
+			reqRaw = `{"sessionId":"` + sid + `","toolCall":{"toolCallId":"call_1","title":"Run command: ls","kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		}
+
+		ch := make(chan permOutcome, 1)
+
+		mu.Lock()
+		permResps["77"] = ch
+		mu.Unlock()
+
+		write(`{"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":%s}`, reqRaw)
+
+		select {
+		case resp := <-ch:
+			logLine(strings.TrimSpace("permission " + resp.Outcome + " " + resp.OptionID))
+
+			if resp.Outcome == "selected" {
+				if os.Getenv("FAKE_AGY_NO_FINISH") != "1" {
+					_ = bridge.Finish(toolsDir, bridge.Final{
+						Summary: "permission " + resp.OptionID,
+					})
+				}
+
+				end(id, "end_turn")
+
+				return
+			}
+
+			end(id, "cancelled")
+		case <-cancelled:
+			logLine("permission cancelled-by-turn")
+			end(id, "cancelled")
+		case <-time.After(90 * time.Second):
+			// Must clearly outlast the acp tests' agyPermissionWait (60 s): the runtime's deadline or the test's own
+			// assertion fails first, never this timeout hiding it.
+			logLine("permission fake-timeout")
+			end(id, "cancelled")
+		}
 	case "worker":
 		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
 			select {
@@ -307,6 +369,52 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 		end(id, "end_turn")
 	case "status-always":
 		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-then-finish":
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Done.")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "finished after nudge"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
+	case "worker-status-then-work":
+		if n == 1 {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+			end(id, "end_turn")
+
+			return
+		}
+
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Read file: main.go","kind":"read","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-with-tool":
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Edit file: runner.go","kind":"edit","status":"in_progress"}}}`, sid)
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "worker-status-with-report":
+		chunk(sid, "agent_message_chunk",
+			"Checking model and configuration in the background...\nUpdated runner.go and verified the tests.")
+		end(id, "end_turn")
+	case "worker-status-with-finish":
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{Summary: "shipped fix"}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
 		end(id, "end_turn")
 	case "thinking":
 		chunk(sid, "agent_thought_chunk", "let me think")

@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,10 +18,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
+	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
+
+// agyPermissionWait bounds every wait on the fake agy in the permission tests (the question reaching the
+// reporter and the runtime's own answer deadline). Starting the process under -race on a loaded host can take
+// seconds; a pass never waits this long, only a real hang does.
+const agyPermissionWait = 60 * time.Second
 
 // The native agy worker (issue #1956), driven with the scripted agy of internal/node/agy (testdata/fakeagy), which
 // FAKE_AGY_MODE scripts and which writes what it was asked to FAKE_AGY_LOG.
@@ -588,4 +595,417 @@ func TestReviewPlainQuotaProseInAStream(t *testing.T) {
 			assert.Nil(t, f.ResetsAt)
 		})
 	}
+}
+
+// Scenario (issue #2023, gap 8): a native agy worker does not auto-approve commands, writes, network fetches,
+// warned options, or interaction_ questions. Non-safe session/request_permission calls are raised through the
+// worker's question path (bridge + Supervisor) and agy receives the coordinator/owner's decision; safe local
+// read-only requests (kind "read" without network/URL targets, or kind "think") are auto-answered with allow_once
+// only (never widening to allow_always). When no answer arrives in time or the question is refused, the runtime
+// cancels rather than allows, records why, and the turn does not claim success.
+func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
+	t.Parallel()
+
+	t.Run("command asks and forwards decision", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_cmd","title":"Run command: git push",` +
+			`"kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow",` +
+			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = agyPermissionWait
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking a question; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for permission question")
+		}
+
+		assert.Equal(t, "coordinator", asked.ask.To)
+		assert.Contains(t, asked.ask.Text, "git push")
+		require.Len(t, asked.ask.Options, 2)
+		assert.Equal(t, "Allow", asked.ask.Options[0].Label)
+		assert.Equal(t, "Deny", asked.ask.Options[1].Label)
+
+		// Answer with Deny (option index 1); agy must receive "deny", never auto-"allow".
+		denyIdx := 1
+		answerAgy(g, r, asked.reportID, "q_perm_1", nodeproto.Question{
+			ID: "q_perm_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		waitForAgy(t, r)
+		assert.Contains(t, g.said(), "permission selected deny")
+		assert.NotContains(t, g.said(), "permission selected allow")
+	})
+
+	t.Run("interaction question asks and forwards chosen option", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"interaction_1",` +
+			`"title":"Which database should I use?","status":"pending"},"options":[` +
+			`{"optionId":"opt_sqlite","name":"SQLite","kind":"allow_once"},` +
+			`{"optionId":"opt_pg","name":"PostgreSQL","kind":"allow_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = agyPermissionWait
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking interaction question; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for interaction question")
+		}
+
+		assert.Contains(t, asked.ask.Text, "Which database should I use?")
+		require.Len(t, asked.ask.Options, 2)
+		assert.Equal(t, "SQLite", asked.ask.Options[0].Label)
+		assert.Equal(t, "PostgreSQL", asked.ask.Options[1].Label)
+
+		pgIdx := 1
+		answerAgy(g, r, asked.reportID, "q_int_1", nodeproto.Question{
+			ID: "q_int_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &pgIdx},
+		})
+
+		waitForAgy(t, r)
+		assert.Contains(t, g.said(), "permission selected opt_pg")
+	})
+
+	t.Run("network read is not auto-approved", func(t *testing.T) {
+		t.Parallel()
+
+		// agy 1.5.24 maps read_url_content to toolCall.kind "read"; a URL target reaches the network and must ask.
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_url",` +
+			`"title":"https://example.com/secret","kind":"read","status":"pending",` +
+			`"rawInput":{"url":"https://example.com/secret"}},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = agyPermissionWait
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("network read was auto-approved instead of asking; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for network read permission question")
+		}
+
+		denyIdx := 1
+		answerAgy(g, r, asked.reportID, "q_url_1", nodeproto.Question{
+			ID: "q_url_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		waitForAgy(t, r)
+		assert.Contains(t, g.said(), "permission selected deny")
+	})
+
+	t.Run("warned read is not auto-approved", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_warn","title":"Read /etc/hosts",` +
+			`"kind":"read","status":"pending"},"options":[{"optionId":"always","name":"Allow always",` +
+			`"kind":"allow_always","_meta":{"agy.security.warning":` +
+			`{"message":"Broad access outside workspace"}}},{"optionId":"allow","name":"Allow",` +
+			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = agyPermissionWait
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("warned read was auto-approved instead of asking; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for warned read permission question")
+		}
+
+		assert.Contains(t, asked.ask.Text, "Broad access outside workspace")
+
+		denyIdx := 2
+		answerAgy(g, r, asked.reportID, "q_warn_1", nodeproto.Question{
+			ID: "q_warn_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		waitForAgy(t, r)
+		assert.Contains(t, g.said(), "permission selected deny")
+	})
+
+	t.Run("safe local read is auto-answered with allow_once only", func(t *testing.T) {
+		t.Parallel()
+
+		// Offers both allow_always and allow_once: safe local read picks allow_once and never widens to allow_always.
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_read","title":"Read SKILL.md",` +
+			`"kind":"read","status":"pending","locations":[{"path":"/worktree/SKILL.md"}]},"options":[` +
+			`{"optionId":"always","name":"Allow always","kind":"allow_always"},` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Empty(t, r.asks, "safe local read must not block on a question")
+		assert.Contains(t, g.said(), "permission selected allow")
+		assert.NotContains(t, g.said(), "permission selected always")
+	})
+
+	t.Run("safe think is auto-answered with allow_once", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_think","title":"Waiting...",` +
+			`"kind":"think","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Empty(t, r.asks)
+		assert.Contains(t, g.said(), "permission selected allow")
+	})
+
+	t.Run("no answer in time cancels and fails turn", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_timeout",` +
+			`"title":"Run command: rm -rf dist","kind":"execute","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 500 * time.Millisecond
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking before timeout; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for permission question")
+		}
+
+		// Deliberately do not answer the question.
+		waitForAgy(t, r)
+
+		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
+		assert.NotContains(t, g.said(), "permission selected allow")
+		assert.True(t, bridge.Withdrawn(bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1")), asked.seq),
+			"timed-out permission question must be withdrawn")
+
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.Contains(t, f.Summary, "timed out")
+		assert.Contains(t, f.Summary, "Run command: rm -rf dist")
+	})
+
+	t.Run("refused question cancels and fails turn", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_refused",` +
+			`"title":"Edit config.yaml","kind":"edit","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = agyPermissionWait
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking; agy log:\n%s", g.said())
+		case <-time.After(agyPermissionWait):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for permission question")
+		}
+
+		g.sup.Refused("dsp_1", asked.reportID, "dispatch already waits for an answer")
+
+		waitForAgy(t, r)
+		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.Contains(t, f.Summary, "dispatch already waits for an answer")
+	})
+}
+
+// waitForAgy waits for the worker to end within agyPermissionWait; reporter.wait's 20 s is too tight for a fake agy
+// started under -race beside other tests.
+func waitForAgy(t *testing.T, r *reporter) {
+	t.Helper()
+
+	select {
+	case <-r.done:
+	case <-time.After(agyPermissionWait):
+		t.Fatal("the worker did not end")
+	}
+}
+
+// answerAgy delivers the answer to a permission question. The runner marks a question with its report id only after
+// the reporter's Ask returns, so an Asked that arrives first finds nothing to mark and the Answer would be lost;
+// both are repeated (each is idempotent) until the worker ends. One deadline, started once, bounds the whole loop:
+// when the worker has not ended by then the answer was not accepted for some other reason, and the test fails here
+// saying so instead of looping or waiting on.
+func answerAgy(g *agyRig, r *reporter, reportID, questionID string, q nodeproto.Question) {
+	g.t.Helper()
+
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+
+	deadline := time.NewTimer(agyPermissionWait)
+	defer deadline.Stop()
+
+	for {
+		g.sup.Asked("dsp_1", reportID, questionID)
+		g.sup.Answer("dsp_1", q)
+
+		select {
+		case <-r.done:
+			return
+		case <-tick.C:
+		case <-deadline.C:
+			g.t.Fatalf("the worker did not end within %s of the answer to %s being delivered; agy log:\n%s",
+				agyPermissionWait, questionID, g.said())
+		}
+	}
+}
+
+// Scenario (issue #2023, gap 9): when a native agy worker finishes a turn emitting only a "checking … in the
+// background" status line and no real work, the runtime nudges the same session with the gateway/9router-go prompt
+// up to two times before failing. A first nudge that produces real work does not trigger a second nudge, and a turn
+// that mentions background checking while also doing or reporting real work is not nudged.
+func TestAnAgyWorkerNudgesDeferredStatusTurns(t *testing.T) {
+	t.Parallel()
+
+	const wantNudge = "Continue and finish the previous request now. Provide the actual answer in this turn; " +
+		"do not defer it to the background."
+	wantNudgeLine := fmt.Sprintf("prompt s-1 %q\n", wantNudge)
+
+	t.Run("first turn defers then nudge finishes", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-status-then-finish")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Equal(t, "finished after nudge", r.finished[0].Summary)
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "session/new "), "nudges stay on the same session")
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "initial prompt plus exactly one nudge")
+		assert.Equal(t, 1, strings.Count(said, wantNudgeLine), "exact gateway/9router-go nudge prompt sent once")
+	})
+
+	t.Run("first nudge produces real work without second nudge", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-status-then-work")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "worker_error", r.finished[0].Class, r.finished[0].Summary)
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "session/new "))
+		assert.Equal(t, 2, strings.Count(said, "prompt s-1 "), "second nudge must not run after real work")
+		assert.Equal(t, 1, strings.Count(said, wantNudgeLine))
+	})
+
+	t.Run("never does work fails after two nudges", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "status-always")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		// Exhausting both nudges ends worker_error (counts toward the 3-failure breaker, no account cooldown),
+		// matching 9router-go returning ErrStall -> 502 after 2 failed nudges.
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.Empty(t, f.CoolingCode)
+		assert.Nil(t, f.ResetsAt)
+		assert.Contains(t, f.Summary, "agy returned only a status message and no answer")
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "session/new "), "nudges stay on the same session")
+		assert.Equal(t, 3, strings.Count(said, "prompt s-1 "), "initial prompt plus at most two nudges")
+		assert.Equal(t, 2, strings.Count(said, wantNudgeLine), "exact gateway/9router-go nudge prompt sent twice")
+	})
+
+	t.Run("notice plus tool call is not nudged", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-status-with-tool")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "worker_error", r.finished[0].Class, r.finished[0].Summary)
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "turn with tool work must not be nudged")
+		assert.NotContains(t, said, wantNudge)
+	})
+
+	t.Run("notice plus real text report is not nudged", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-status-with-report")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Equal(t, "worker_error", r.finished[0].Class, r.finished[0].Summary)
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "turn reporting real work must not be nudged")
+		assert.NotContains(t, said, wantNudge)
+	})
+
+	t.Run("notice plus finish is not nudged", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker-status-with-finish")
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Equal(t, "shipped fix", r.finished[0].Summary)
+
+		said := g.said()
+		assert.Equal(t, 1, strings.Count(said, "prompt s-1 "), "finished turn must not be nudged")
+		assert.NotContains(t, said, wantNudge)
+	})
 }

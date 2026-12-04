@@ -8501,11 +8501,16 @@ Node (`internal/node`):
   tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
   `session/prompt`; `session/cancel` stops it. Each startup step before `session/prompt` (`initialize`, `session/new`
   or `session/load`, `session/set_model`) has a 60 s deadline (`agyStartupDeadline`, omp and Orca); a timeout stops the
-  shim and ends the Dispatch `start_failed` naming the stalled step. agy reports no tokens: the Dispatch records none.
-  Each `agent_message_chunk` is classified on its own as it arrives (`agy.ChunkFailure`, reusing the gateway's
-  quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"` account/auth/ban banners, plus Orca's and Hermes's
-  anchored non-`"⚠"` vendor notices, bounded by 2048-byte and whole-line/blank-line guards, and kept across daemon
-  adoption in `saved.Fault`); a worker that ends without `finish`
+  shim and ends the Dispatch `start_failed` naming the stalled step. Mid-turn `session/request_permission` requests
+  from agy are never auto-approved for commands, writes, network targets, warned options (`agy.security.warning`), or
+  `interaction_` questions (Orca `antigravity-dialect.ts`); only strictly local read-only kinds (`read` without a
+  URL/network target, and `think`) are auto-answered with `allow_once` alone (never `allow_always`). Every other
+  permission or choice is raised through the worker's bridge question path to the coordinator (or owner) and canceled
+  with `session/cancel` and a recorded failure reason if refused or unanswered within 165 s (`agyPermissionDeadline`,
+  omp). agy reports no tokens: the Dispatch records none. Each `agent_message_chunk` is classified on its own as it
+  arrives (`agy.ChunkFailure`, reusing the gateway's quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"`
+  account/auth/ban banners, plus Orca's and Hermes's anchored non-`"⚠"` vendor notices, bounded by 2048-byte and
+  whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
   uses that chunk fault or falls back to `agy.WorkerFailure` on the joined text since the last tool call: a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
