@@ -167,6 +167,17 @@ var commands = []command{
 		run: tasksFollowUp,
 	},
 	{
+		name: "tasks send", args: "<task_id> [message]", min: 1, max: -1,
+		summary: "send a message to a Task's worker: steer it live while running or queue a follow-up",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("mode", "", "auto (default), steer, follow_up or restart")
+			fs.String("message-file", "", "read the message from this file, or - for standard input")
+			fs.String("client-msg-id", "", "idempotency id; repeating a send with the same id returns the existing message")
+			jsonFlag(fs)
+		},
+		run: tasksSend,
+	},
+	{
 		name: "questions", summary: "open questions from workers",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("to", "owner", "owner or coordinator")
@@ -390,6 +401,8 @@ var commands = []command{
 			fs.String("exclude", "", "the server's tools agents are not given, comma-separated; empty takes none "+
 				"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>, which "+
 				"asks you until `integrations actions set` sets it")
+			fs.String("events", "", "on or off: whether the server's events wake the Bots given it in their main "+
+				"chats, at most 20 times an hour (default: a new server starts off; one added again keeps its own)")
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,

@@ -183,7 +183,7 @@ func (s *Server) antigravityAttempt(
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	until, entered := s.antigravity.enter(accountID, model, now)
+	until, entered := s.antigravityEnter(ctx, accountID, model, now)
 	if !entered {
 		message, wait := "the Antigravity account is at its limit of requests in flight", time.Second
 		if !until.IsZero() {

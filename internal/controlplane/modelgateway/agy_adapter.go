@@ -10,13 +10,13 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/antigravity"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+	"github.com/kl3inIT/hypomnema/internal/shared/resetwait"
 )
 
 // Antigravity through the official agy CLI on the owner's nodes (issue #1867), beside the direct call of
@@ -182,7 +182,7 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 	model := call.upstream.Model
 	accountID := token.AccountID
 
-	until, entered := s.antigravity.enter(accountID, model, now)
+	until, entered := s.antigravityEnter(ctx, accountID, model, now)
 	if !entered {
 		message, wait := "the Antigravity account is at its limit of requests in flight", time.Second
 		if !until.IsZero() {
@@ -487,7 +487,7 @@ func agyFailure(f *nodeproto.AgyError) *antigravity.Failure {
 
 		return &antigravity.Failure{
 			Status: http.StatusTooManyRequests, Code: "RESOURCE_EXHAUSTED", Message: message, Reason: reason,
-			RetryAfter: resetWait(f.Message),
+			RetryAfter: resetwait.Parse(f.Message),
 		}
 	case nodeproto.AgyErrPolicy:
 		return &antigravity.Failure{
@@ -508,66 +508,6 @@ func agyFailure(f *nodeproto.AgyError) *antigravity.Failure {
 // agyQuotaWords are the words of a used-up quota (Orca's ANTIGRAVITY_QUOTA_WORDS).
 var agyQuotaWords = regexp.MustCompile(`(?i)individual quota reached|exhausted your (?:quota|capacity) on this ` +
 	`model|RESOURCE_EXHAUSTED|exceeded your current quota|quota exceeded for|usage limit reached`)
-
-// Orca's reset lead and one part of the wait after it ("Resets in 2h30m0s", "retry in 3 hours, and 5 minutes"):
-// provider-reset-wait.ts. Go's expressions have no look-ahead: a unit followed by a letter is checked after the
-// match, and as the longer names come first, no shorter one could have matched there either.
-var (
-	resetLead = regexp.MustCompile(`(?i)\b(?:resets? (?:in|after)|retry in)\s+`)
-	resetPart = regexp.MustCompile(`(?i)^(\d{1,9}(?:\.\d{1,12})?)\s*(milliseconds?|ms|days?|d|hours?|hrs?|h|minutes?|` +
-		`mins?|m|seconds?|secs?|s)`)
-	resetGlue = regexp.MustCompile(`(?i)^(?:\s*,)?(?:\s*and)?\s*`)
-)
-
-// resetWait is the wait a notice names after its reset lead, at most six parts; zero when it names none.
-func resetWait(text string) time.Duration {
-	lead := resetLead.FindStringIndex(text)
-	if lead == nil {
-		return 0
-	}
-
-	rest := text[lead[1]:]
-
-	var total time.Duration
-
-	for range 6 {
-		m := resetPart.FindStringSubmatchIndex(rest)
-		if m == nil || m[1] < len(rest) && isLetter(rest[m[1]]) {
-			break
-		}
-
-		n, err := strconv.ParseFloat(rest[m[2]:m[3]], 64)
-		if err != nil {
-			break
-		}
-
-		total += time.Duration(n * float64(resetUnit(rest[m[4]:m[5]])))
-		rest = rest[m[1]:]
-		rest = rest[len(resetGlue.FindString(rest)):]
-	}
-
-	return total
-}
-
-func isLetter(b byte) bool { return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' }
-
-// resetUnit is one unit's length, as Orca's unitMs: milliseconds first, then minutes before the other m.
-func resetUnit(unit string) time.Duration {
-	u := strings.ToLower(unit)
-
-	switch {
-	case u == "ms" || strings.HasPrefix(u, "milli"):
-		return time.Millisecond
-	case strings.HasPrefix(u, "mi") || u == "m":
-		return time.Minute
-	case strings.HasPrefix(u, "d"):
-		return 24 * time.Hour
-	case strings.HasPrefix(u, "h"):
-		return time.Hour
-	default:
-		return time.Second
-	}
-}
 
 // agyTranslation turns the node's events into OpenAI's chat chunks, as 9router-go's executor builds them
 // (agy_acp.go): text as content, thinking as reasoning_content, the tool calls as tool_calls deltas with an index,

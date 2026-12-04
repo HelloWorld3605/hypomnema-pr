@@ -111,6 +111,24 @@ func toTaskDetail(t orchestration.Task, d *orchestration.Dispatch, fs []orchestr
 	return out
 }
 
+func toTaskMessage(m orchestration.DispatchMessage) openapi.TaskMessage {
+	return openapi.TaskMessage{
+		Seq:         m.Seq,
+		Id:          m.ID,
+		TaskId:      m.TaskID,
+		DispatchId:  ptr(m.DispatchID),
+		SenderKind:  openapi.TaskMessageSenderKind(m.SenderKind),
+		SenderId:    ptr(m.SenderID),
+		Body:        m.Body,
+		Mode:        openapi.TaskMessageMode(m.Mode),
+		Status:      openapi.TaskMessageStatus(m.Status),
+		ClientMsgId: ptr(m.ClientMsgID),
+		FollowUpId:  ptr(m.FollowUpID),
+		CreatedAt:   m.CreatedAt,
+		AckedAt:     m.AckedAt,
+	}
+}
+
 func toPullRequestState(pr *orchestration.PullRequestState) *openapi.PullRequestState {
 	out := &openapi.PullRequestState{
 		Url:    pr.URL,

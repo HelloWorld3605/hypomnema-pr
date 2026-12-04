@@ -68,6 +68,7 @@ type Reporter interface {
 	// Withdraw takes a question out of the outbox if it waits there: its ask was withdrawn (issue #1553, Q4).
 	Withdraw(ctx context.Context, reportID string) error
 	AnswerReceived(ctx context.Context, questionID string) error
+	MessageAcked(ctx context.Context, ack nodeproto.MessageAck) error
 	PublishedHead(ctx context.Context, head nodeproto.PublishedHead) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
 	Exited(ctx context.Context) error
@@ -90,6 +91,8 @@ type Runner interface {
 	Release(id string)
 	// Answer passes an answer to the worker that asked.
 	Answer(id string, q nodeproto.Question)
+	// Steer delivers a live message to a running worker (issue #688).
+	Steer(id string, m nodeproto.SteerMessage)
 	// Asked tells the worker the id of the question it asked with reportID.
 	Asked(id, reportID, questionID string)
 	// Refused tells the worker the control plane refused for good the question it asked with reportID, and why
@@ -927,7 +930,7 @@ func (d *Daemon) sendReport(r nodeproto.Report) {
 func waitsForStart(r nodeproto.Report) bool {
 	switch r.Kind {
 	case nodeproto.ReportEffect, nodeproto.ReportPublishedHead, nodeproto.ReportQuestion, nodeproto.ReportAnswerAck,
-		nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:
+		nodeproto.ReportMessageAck, nodeproto.ReportFinished, nodeproto.ReportExited, nodeproto.ReportStopped:
 		return true
 	default:
 		return false
@@ -979,7 +982,9 @@ func (d *Daemon) held(ctx context.Context, r nodeproto.Report) bool {
 // epoch, it would be refused as stale. It holds only when the control plane said asks_across_epochs (Q6). From: the
 // start hold (#1444, waitsForStart).
 func waitsForReattach(r nodeproto.Report) bool {
-	return r.Kind == nodeproto.ReportQuestion || r.Kind == nodeproto.ReportAnswerAck
+	return r.Kind == nodeproto.ReportQuestion ||
+		r.Kind == nodeproto.ReportAnswerAck ||
+		r.Kind == nodeproto.ReportMessageAck
 }
 
 // withdrawn says a queued question's ask was withdrawn, checked just before it is sent: it is taken out of the

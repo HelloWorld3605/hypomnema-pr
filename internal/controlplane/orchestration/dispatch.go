@@ -107,6 +107,9 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		recovery = last.Recovery == 1
 		r.handoff = last.Handoff == 1
 	}
+	if last.ResumeFailed == 1 {
+		r.handoff = true
+	}
 
 	followUp, err := pendingFollowUp(ctx, q, task.ID)
 	if err != nil {
@@ -215,6 +218,8 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 			return "", "", false, err
 		}
 
+		p.hold(latest.Runtime, latest.AccountRef)
+
 		return latest.ID, latest.NodeID, false, nil
 	}
 
@@ -233,6 +238,8 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 	if err := p.checkAccount(spec.Runtime, spec.AccountRef); err != nil {
 		return "", "", false, err
 	}
+
+	p.hold(spec.Runtime, spec.AccountRef)
 
 	if open {
 		if err := closeConversation(ctx, q, now, latest.ID, CloseSuperseded); err != nil {
@@ -418,8 +425,21 @@ func (s *Service) Heartbeat(ctx context.Context, call NodeCall) (Beat, error) {
 			answers = append(answers, question)
 		}
 
+		var messages []DispatchMessage
+		if DispatchStatus(d.Status) == DispatchRunning {
+			msgRows, err := q.ListUndeliveredMessagesOfDispatch(ctx, nullString(d.ID))
+			if err != nil {
+				return Beat{}, fmt.Errorf("reading the messages for %s: %w", d.ID, err)
+			}
+
+			messages = make([]DispatchMessage, 0, len(msgRows))
+			for _, mr := range msgRows {
+				messages = append(messages, dispatchMessageFromRow(mr))
+			}
+		}
+
 		return Beat{
-			LeaseExpiresAt: millis(lease), Answers: answers,
+			LeaseExpiresAt: millis(lease), Answers: answers, Messages: messages,
 			// A stop that was not confirmed in time is asked again with every beat until it is (issue #1548; Omnara
 			// sends an accepted terminate the daemon has not applied again, machine_daemon_reconciliation_store.go:650-656).
 			StopRequested: DispatchStatus(d.Status) == DispatchStopping || DispatchStatus(d.Status) == DispatchStopUnknown,
@@ -655,6 +675,14 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 			return s.settleGated(ctx, q, now, d, o)
 		}
 
+		if o.ResumeFailed && o.Class == FailureWorkerError {
+			if err := q.MarkDispatchResumeFailed(ctx, store.MarkDispatchResumeFailedParams{Now: now, ID: d.ID}); err != nil {
+				return fmt.Errorf("marking resume failure on %s: %w", d.ID, err)
+			}
+
+			d.ResumeFailed = 1
+		}
+
 		if err := s.settle(ctx, q, now, d, to, o.Class, &o.Result, o.ResetsAt, true); err != nil {
 			return err
 		}
@@ -679,6 +707,10 @@ func validOutcome(o Outcome) error {
 		return fmt.Errorf("%w: a success needs a summary", ErrInvalid)
 	case o.Class == FailureLost:
 		return fmt.Errorf("%w: only the control plane settles a dispatch as lost", ErrInvalid)
+	case o.Result.CoolingCode != "" && o.Class != FailureRateLimited:
+		return fmt.Errorf("%w: only a rate_limited dispatch names why its account cools", ErrInvalid)
+	case !slices.Contains([]string{"", CoolingRateLimit, CoolingUsageLimit, CoolingAuth}, o.Result.CoolingCode):
+		return fmt.Errorf("%w: unknown cooling code %q", ErrInvalid, o.Result.CoolingCode)
 	default:
 		return nil
 	}
@@ -706,7 +738,12 @@ func (s *Service) settleGated(ctx context.Context, q *store.Queries, now int64, 
 		return err
 	}
 
-	return transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedGate, "")
+	if err := transitionTask(ctx, q, now, d.TaskID, TaskBlocked, BlockedGate, ""); err != nil {
+		return err
+	}
+
+	_, err = s.promoteMessagesToFollowUpTx(ctx, q, now, d)
+	return err
 }
 
 // ReattachDispatch is a node that came back (a laptop that slept) proving its
@@ -958,8 +995,30 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 ) error {
 	switch to {
 	case DispatchSucceeded:
-		return s.completeTask(ctx, q, now, d.TaskID, result.Summary)
+		if err := s.completeTask(ctx, q, now, d.TaskID, result.Summary); err != nil {
+			return err
+		}
+
+		// A message that arrived while the worker was finishing (or was queued with mode=follow_up) is promoted
+		// atomically to a follow-up so no message is lost (issue #688).
+		_, err := s.promoteMessagesToFollowUpTx(ctx, q, now, d)
+		return err
 	case DispatchCanceled:
+		if d.StopReason.String == StopReasonSteeredRestart {
+			promoted, err := s.promoteMessagesToFollowUpTx(ctx, q, now, d)
+			if err != nil {
+				return err
+			}
+
+			if promoted {
+				return nil
+			}
+		}
+
+		if err := q.SupersedePendingMessagesOfDispatch(ctx, nullString(d.ID)); err != nil {
+			return fmt.Errorf("superseding pending messages of %s: %w", d.ID, err)
+		}
+
 		return cancelNow(ctx, q, now, d.TaskID)
 	case DispatchGated:
 		// settleGated opens the Gate and blocks the Task.
@@ -969,6 +1028,15 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case DispatchAbandoned:
 		return s.countFailure(ctx, q, now, d.TaskID, FailureLost)
 	case DispatchFailed:
+		if d.ResumeFailed == 1 && class == FailureWorkerError {
+			// A resumed session failed before completing a turn (e.g. codex exec resume): close the Conversation
+			// and fall back to the hand-off path in the same worktree without counting toward the breaker (issue #688).
+			if err := closeConversation(ctx, q, now, d.ConversationID, CloseInterrupted); err != nil {
+				return err
+			}
+
+			return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
+		}
 	default:
 		return fmt.Errorf("%w: dispatch %s cannot settle as %s", ErrConflict, d.ID, to)
 	}
@@ -979,12 +1047,17 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
-		until := now + RateLimitCooldown.Milliseconds()
+		code := CoolingRateLimit
+		if result != nil && result.CoolingCode != "" {
+			code = result.CoolingCode
+		}
+
+		until := now + coolingFor(code).Milliseconds()
 		if resetsAt != nil {
 			until = max(resetsAt.UnixMilli(), now)
 		}
 
-		if err := coolAccount(ctx, q, now, d.ID, conv, until); err != nil {
+		if err := coolAccount(ctx, q, now, d.ID, conv, until, code); err != nil {
 			return err
 		}
 
@@ -1050,20 +1123,36 @@ func stalledAttempts(ctx context.Context, q *store.Queries, taskID string) (bool
 	return true, nil
 }
 
+// coolingFor is how long an account cools for a code when its worker named no reset.
+func coolingFor(code string) time.Duration {
+	switch code {
+	case CoolingUsageLimit:
+		return UsageLimitCooldown
+	case CoolingAuth:
+		return SuspendedCooldown
+	default:
+		return RateLimitCooldown
+	}
+}
+
 // coolAccount cools an account down after a rate limit, on every node. A
 // long cooldown that leaves its runtime with no free account is escalated.
+// The account of a worker that signs in itself is the control plane's, under
+// its own runtime: the gateway rests it too (agy, issue #1956).
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
-	until int64,
+	until int64, code string,
 ) error {
 	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
 	}
 
+	runtime, _ := accountsOf(conv.Runtime)
+
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: conv.Runtime, AccountRef: conv.AccountRef, Until: until, Code: CoolingRateLimit,
+		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code,
 		Reason: string(FailureRateLimited),
 	}); err != nil {
-		return fmt.Errorf("cooling down %s/%s: %w", conv.Runtime, conv.AccountRef, err)
+		return fmt.Errorf("cooling down %s/%s: %w", runtime, conv.AccountRef, err)
 	}
 
 	after := now + AccountCoolingAlert.Milliseconds()
@@ -1071,9 +1160,9 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 		return nil
 	}
 
-	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: conv.Runtime, After: after})
+	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: runtime, After: after})
 	if err != nil {
-		return fmt.Errorf("counting free accounts of %s: %w", conv.Runtime, err)
+		return fmt.Errorf("counting free accounts of %s: %w", runtime, err)
 	}
 
 	if free > 0 {

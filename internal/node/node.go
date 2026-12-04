@@ -263,7 +263,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		go phone.Run(ctx)
 	}
 
-	// The agents that speak ACP share one runtime (issue #107).
+	// The agents that speak ACP share one runtime (issues #107, #1956).
 	acpRuntime := &acp.ACPRuntime{Home: home, Exe: exe, Paths: paths, Managed: managed, URL: cfg.URL}
 	claudeRuntime := &claude.ClaudeRuntime{Home: home, Exe: exe, URL: cfg.URL}
 	claudeRuntime.SetCLI(claudePath, managed["claude"])
@@ -274,17 +274,19 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	byRuntime, err := registry(
 		entry{"claude", claudeRuntime}, entry{"codex", codexRuntime},
 		entry{"omp", acpRuntime}, entry{"opencode", acpRuntime},
+		// agy runs its own agent loop under an Antigravity account, from this node (issue #1956).
+		entry{"agy", acpRuntime},
 	)
 	if err != nil {
 		return err
 	}
 
+	decoders := map[string]func() transcript.Decoder{
+		claude.Format: claude.NewDecoder, codex.Format: codex.NewDecoder, acp.Format: acp.NewDecoder,
+	}
 	// Workers' transcripts go to the control plane beside their reports, whatever the runtime (issues #43, #157).
 	transcripts := &transcript.Forwarder{
-		Home: home, Logger: logger,
-		Decoders: map[string]func() transcript.Decoder{
-			claude.Format: claude.NewDecoder, codex.Format: codex.NewDecoder, acp.Format: acp.NewDecoder,
-		},
+		Home: home, Logger: logger, Decoders: decoders,
 	}
 
 	// Workers get their Dispatch's temp directory as /tmp where bubblewrap can make the namespace (issue #895);
@@ -315,7 +317,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	all := runners{
 		supervisor: &runner.Supervisor{
 			Home: home, SocketHome: socketHome, Exe: exe, URL: cfg.URL, Logger: logger, Isolation: isolation,
-			Memory: memory, Tagged: runner.TaggedProcesses,
+			Memory: memory, Tagged: runner.TaggedProcesses, Decoders: decoders,
 			Worktrees: worktree.Maker{Root: home, Logger: logger, GitTimeout: timeout, GitGrace: grace},
 		},
 		byRuntime: byRuntime, transcripts: transcripts, skills: skills.Cache{

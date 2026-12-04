@@ -21,7 +21,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
+import {
+  Field,
+  FieldContent,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -31,6 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { said } from "@/lib/said"
 
 import { useRefreshConnectionActions, useRefreshServices } from "./use-integrations"
@@ -115,6 +122,7 @@ function McpServerForm({
   const [include] = useState(() => status?.tools_include?.join(", ") ?? "")
   const [exclude] = useState(() => status?.tools_exclude?.join(", ") ?? "")
   const [chats, setChats] = useState(false)
+  const [events, setEvents] = useState(status?.events?.on ?? false)
   const [error, setError] = useState<unknown>()
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -139,6 +147,7 @@ function McpServerForm({
     } else {
       body.chats = chats
     }
+    if (events !== (status?.events?.on ?? false)) body.events = events
 
     if (auth !== "none") {
       const names = data.getAll("header-name").map((value) => String(value).trim())
@@ -272,6 +281,16 @@ function McpServerForm({
             ) : (
               <UseInChatsField id={`${formId}-chats`} on={chats} onChange={setChats} />
             )}
+            <Field orientation="horizontal">
+              <FieldContent>
+                <FieldLabel htmlFor={`${formId}-events`}>Wake Bots on events</FieldLabel>
+                <FieldDescription>
+                  Each event the server sends wakes the Bots given it, in their main chats, at most
+                  20 times an hour.
+                </FieldDescription>
+              </FieldContent>
+              <Switch id={`${formId}-events`} checked={events} onCheckedChange={setEvents} />
+            </Field>
             <ErrorAlert error={error} />
           </FieldGroup>
         </form>

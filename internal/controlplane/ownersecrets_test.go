@@ -219,7 +219,7 @@ func TestTheOwnerReadsASecretsValue(t *testing.T) {
 	assert.Equal(t, "host", reads[0].TokenID, "a read on the host is recorded too")
 }
 
-func TestTelegramCredentialsAreWriteOnlyInTheVault(t *testing.T) {
+func TestTelegramCredentialsAreWriteOnlyOnTheOwnerReveal(t *testing.T) {
 	t.Parallel()
 
 	a := newVaultAPI(t)

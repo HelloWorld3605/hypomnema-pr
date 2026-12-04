@@ -229,13 +229,18 @@ SELECT sqlc.embed(chat_messages),
        CAST(coalesce(approvals.standing, 0) AS INTEGER)  AS approval_standing,
        CAST(coalesce(approvals.title, '') AS TEXT)       AS approval_title,
        CAST(coalesce(approvals.action_name, '') AS TEXT) AS approval_action_name,
-       CAST(coalesce(approvals.decided_at, 0) AS INTEGER) AS approval_decided_at
+       CAST(coalesce(approvals.decided_at, 0) AS INTEGER) AS approval_decided_at,
+       CAST(coalesce(mcp_apps.id, '') AS TEXT)           AS mcp_app_id,
+       CAST(coalesce(mcp_apps.label, '') AS TEXT)        AS mcp_app_label,
+       CAST(coalesce(mcp_apps.tool, '') AS TEXT)         AS mcp_app_tool,
+       CAST(coalesce(mcp_apps.title, '') AS TEXT)        AS mcp_app_title
 FROM chat_messages
 LEFT JOIN events ON chat_messages.kind = 'wake' AND events.seq = chat_messages.event_seq
 LEFT JOIN artifacts ON chat_messages.kind = 'artifact' AND artifacts.message_seq = chat_messages.seq
 LEFT JOIN artifact_revisions ON artifact_revisions.artifact_id = artifacts.id
     AND artifact_revisions.revision = artifacts.revision
 LEFT JOIN approvals ON chat_messages.kind = 'approval' AND approvals.id = chat_messages.approval_id
+LEFT JOIN mcp_apps ON chat_messages.kind = 'mcp_app' AND mcp_apps.message_seq = chat_messages.seq
 WHERE chat_messages.chat_id = @chat_id AND chat_messages.seq > @after AND chat_messages.seq < @before
 ORDER BY chat_messages.seq
 LIMIT @lim;

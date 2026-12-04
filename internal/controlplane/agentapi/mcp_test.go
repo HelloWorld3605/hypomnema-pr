@@ -47,6 +47,9 @@ type mcpWorld struct {
 	mcp     *mcp.Server
 	connect func(label string)
 	hold    time.Duration
+	// integrations speaks to the server; url is its address.
+	integrations *integration.Service
+	url          string
 
 	mu    sync.Mutex
 	calls []string // the tools the server ran
@@ -63,6 +66,7 @@ func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 	var api *agentapi.Server
 
 	mw.world = newWorldWith(t, 0, func(a *agentapi.Server) { api = a })
+	mw.api = api
 
 	mw.mcp = mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
 		PageSize: 1,
@@ -132,6 +136,8 @@ func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
 	// Registered after the server's: its sessions close first.
 	t.Cleanup(integrations.CloseMCP)
+
+	mw.integrations, mw.url = integrations, remote.URL
 
 	mw.connect = func(label string) {
 		t.Helper()

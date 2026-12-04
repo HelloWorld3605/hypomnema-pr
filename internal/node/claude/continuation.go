@@ -29,8 +29,12 @@ type continuation struct {
 // result (src/claude_agent_sdk/_internal/query.py, _on_session_state).
 func (t *turn) armIdle(now time.Time) {
 	staleHints := t.result != nil && t.result.Queued > 0 || len(t.toolCalls) > 0
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
 	held := t.wait.Held && t.result != nil
-	if !held && !t.noticeIdle() || !t.wait.CloseBy.IsZero() || t.background ||
+	if !held && !t.noticeIdleLocked() || !t.wait.CloseBy.IsZero() || t.background ||
 		t.wait.Active || t.wait.Running || (staleHints && !t.wait.Idle) {
 		t.wait.IdleAt = time.Time{}
 	} else if t.wait.IdleAt.IsZero() {
@@ -41,33 +45,45 @@ func (t *turn) armIdle(now time.Time) {
 	}
 }
 
-// noticeIdle says Claude Code went idle after an empty notification's result with no real result: no turn follows.
-func (t *turn) noticeIdle() bool {
+// noticeIdleLocked says Claude Code went idle after an empty notification's result with no real result: no turn follows.
+func (t *turn) noticeIdleLocked() bool {
 	return t.notice != nil && t.result == nil && t.wait.Idle
 }
 
 func (t *turn) closeInput(ctx context.Context, w *runner.Worker, now time.Time) {
-	if (t.wait.Held || t.noticeIdle()) && t.wait.CloseBy.IsZero() {
+	t.mu.Lock()
+	t.inputClosed = true
+	if (t.wait.Held || t.noticeIdleLocked()) && t.wait.CloseBy.IsZero() {
 		t.wait.CloseBy = now.Add(t.closeGrace)
 	}
+	t.mu.Unlock()
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
 }
 
 func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool, string) {
 	now := time.Now()
+
+	t.mu.Lock()
 	reason := t.wait.Failure
+	closeBy := t.wait.CloseBy
+	idleAt := t.wait.IdleAt
+	t.mu.Unlock()
+
 	switch {
 	case reason != "":
 		return false, reason
-	case !t.wait.CloseBy.IsZero() && !now.Before(t.wait.CloseBy):
+	case !closeBy.IsZero() && !now.Before(closeBy):
 		reason = "Claude Code did not exit after its input was closed"
-	case caughtUp && !t.wait.IdleAt.IsZero() && !now.Before(t.wait.IdleAt):
+	case caughtUp && !idleAt.IsZero() && !now.Before(idleAt):
 		t.closeInput(ctx, w, now)
 		t.armIdle(now)
 		return true, ""
 	default:
 		return false, ""
 	}
+
+	t.mu.Lock()
 	t.wait.Failure = reason
+	t.mu.Unlock()
 	return true, reason
 }

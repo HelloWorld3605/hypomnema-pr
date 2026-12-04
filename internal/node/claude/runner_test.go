@@ -407,7 +407,8 @@ func (r *reporter) Ask(context.Context, int, nodeproto.Ask) (string, error) { re
 func (r *reporter) QueuedAsks(context.Context) ([]nodeproto.Report, error)  { return nil, nil }
 func (r *reporter) Withdraw(context.Context, string) error                  { return nil }
 
-func (r *reporter) AnswerReceived(context.Context, string) error { return nil }
+func (r *reporter) AnswerReceived(context.Context, string) error             { return nil }
+func (r *reporter) MessageAcked(context.Context, nodeproto.MessageAck) error { return nil }
 
 func (r *reporter) PublishedHead(context.Context, nodeproto.PublishedHead) error { return nil }
 

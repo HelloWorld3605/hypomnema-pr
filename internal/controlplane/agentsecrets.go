@@ -47,11 +47,11 @@ func (a agentSecrets) Names(ctx context.Context) ([]agentapi.SecretName, error) 
 	return out, nil
 }
 
-// Read opens one secret for an agent. Telegram's two credentials stay write-only for everyone, the owner included
-// (#1380), as on the Vault API.
+// Read opens one secret for an agent. Telegram's two credentials are readable like every other secret (owner,
+// 2026-12-03); only the owner's reveal path refuses them.
 func (a agentSecrets) Read(ctx context.Context, name string, by orchestration.SecretReadBy,
 ) (map[string]string, error) {
-	opened, err := openOwnerSecret(ctx, a.vault, name)
+	opened, err := a.vault.Open(ctx, name)
 	if err != nil {
 		return nil, secretError(err)
 	}

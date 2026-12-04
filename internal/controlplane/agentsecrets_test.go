@@ -25,7 +25,7 @@ const (
 // Scenario (issue #1785): a Bot and a worker read secrets from a real vault through the control plane's wiring, the
 // sudo password included. Each read is recorded before the value is returned, and the value is masked from then on:
 // in the log too. The owner lists the reads on the client API, which a coordinator's token may not; Telegram's
-// credentials stay write-only. A control plane that starts again masks every value agents read before.
+// credentials are readable like the rest. A control plane that starts again masks every value agents read before.
 func TestAgentsReadTheVaultRecordedAndMasked(t *testing.T) {
 	t.Parallel()
 
@@ -66,8 +66,20 @@ func TestAgentsReadTheVaultRecordedAndMasked(t *testing.T) {
 	_, err = secrets.Read(ctx, "sudo-zm", worker)
 	require.NoError(t, err)
 
-	_, err = secrets.Read(ctx, telegram.APIHashSecret, worker)
-	require.ErrorIs(t, err, orchestration.ErrForbidden)
+	// Telegram's credentials are readable by agents like every other secret (owner, 2026-12-03).
+	botRead := orchestration.SecretReadBy{ //nolint:gosec // G101: a reader's name, no credential
+		TokenID: "bot vmap in chat cht_1", Actor: orchestration.SecretReadByBot, Tool: true, Bot: "bot_vmap",
+		ChatID: "cht_1",
+	}
+
+	for _, by := range []orchestration.SecretReadBy{botRead, worker} {
+		got, err := secrets.Read(ctx, telegram.APIHashSecret, by)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{vault.KeyValue: "fake-telegram-hash"}, got)
+	}
+
+	logger.Info("telegram said fake-telegram-hash")
+	assert.NotContains(t, logs.String(), "fake-telegram-hash")
 
 	logger.Info("worker said " + fakeSudo + " and " + fakeNonprodKey)
 	assert.NotContains(t, logs.String(), fakeSudo)
@@ -80,9 +92,9 @@ func TestAgentsReadTheVaultRecordedAndMasked(t *testing.T) {
 	assert.NotContains(t, raw, fakeNonprodKey)
 
 	reads, _ := body["data"].([]any)
-	require.Len(t, reads, 2, "the refused read is not a read")
+	require.Len(t, reads, 4, "each read is a row, the Telegram ones too")
 	newest, _ := reads[0].(map[string]any)
-	assert.Equal(t, "sudo-zm", newest["secret"])
+	assert.Equal(t, telegram.APIHashSecret, newest["secret"])
 	assert.Equal(t, "dispatch", newest["actor"])
 	assert.Equal(t, "dsp_1", newest["dispatch_id"])
 	assert.Equal(t, true, newest["tool"])

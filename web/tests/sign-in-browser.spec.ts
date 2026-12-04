@@ -265,23 +265,28 @@ async function settled(page: Page, server: { of: (type: string) => Record<string
   await page.waitForFunction(
     `document.getAnimations().every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity)`,
   )
+  // The box's resize, the server's new frame at that size and its painting follow one another over the socket; a
+  // loaded CI runner took more than the default 5 s for them at the Muse dialog (run 47292000244, shard 4/8).
   await expect
-    .poll(async () => {
-      const last = server.of("resize").at(-1)
-      const now = await box(page)
+    .poll(
+      async () => {
+        const last = server.of("resize").at(-1)
+        const now = await box(page)
 
-      const drawn = await page.evaluate<number[]>(
-        "(() => { const c = document.querySelector('[role=dialog] canvas'); return [c.width, c.height] })()",
-      )
+        const drawn = await page.evaluate<number[]>(
+          "(() => { const c = document.querySelector('[role=dialog] canvas'); return [c.width, c.height] })()",
+        )
 
-      return (
-        last?.own === true &&
-        last.width === now.width &&
-        last.height === now.height &&
-        drawn[0] === now.width &&
-        drawn[1] === now.height
-      )
-    })
+        return (
+          last?.own === true &&
+          last.width === now.width &&
+          last.height === now.height &&
+          drawn[0] === now.width &&
+          drawn[1] === now.height
+        )
+      },
+      { timeout: 15_000 },
+    )
     .toBe(true)
 
   return box(page)

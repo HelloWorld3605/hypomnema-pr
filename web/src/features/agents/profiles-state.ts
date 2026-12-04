@@ -11,13 +11,15 @@ export function runtimeName(runtime: string) {
   if (runtime === "claude") return "Claude Code"
   if (runtime === "codex") return "Codex"
   if (runtime === "opencode") return "OpenCode"
+  if (runtime === "agy") return "Antigravity CLI"
 
   return runtime
 }
 
 // The runtimes a profile may name, as the server knows them (orchestration/profiles.go, runtimeProviders): the
-// workers' CLIs. pi runs a Bot on the server and is not a profile's (issue #169).
-export const runtimes = ["claude", "codex", "omp", "opencode"] as const
+// workers' CLIs, agy among them under an Antigravity subscription (issue #1956). pi runs a Bot on the server and is
+// not a profile's (issue #169).
+export const runtimes = ["claude", "codex", "omp", "opencode", "agy"] as const
 export const routingRoles = ["implementer", "planner", "explorer", "reviewer"]
 
 // savedAgo says how long ago a version was saved, or nothing for one with no time: the starting profiles were

@@ -1,0 +1,237 @@
+package acp
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/node/statedb"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+)
+
+// The native agy worker (issue #1956), driven with the scripted agy of internal/node/agy (testdata/fakeagy), which
+// FAKE_AGY_MODE scripts and which writes what it was asked to FAKE_AGY_LOG.
+
+var fakeAgyBuild = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "fakeagy-")
+	if err != nil {
+		return "", err
+	}
+
+	path := filepath.Join(dir, "agy")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+
+	//nolint:gosec // The test's own scripted agy.
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", path, "../agy/testdata/fakeagy")
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", &buildError{err: err, out: string(out)}
+	}
+
+	return path, nil
+})
+
+type buildError struct {
+	err error
+	out string
+}
+
+func (e *buildError) Error() string { return "building the fake agy: " + e.err.Error() + ": " + e.out }
+
+// agyRig is a rig whose agy is the scripted one, in a mode, at a fixed time.
+type agyRig struct {
+	*rig
+
+	log string
+	now time.Time
+}
+
+func newAgyRig(t *testing.T, mode string, env ...string) *agyRig {
+	t.Helper()
+
+	fake, err := fakeAgyBuild()
+	require.NoError(t, err)
+
+	g := newRig(t, "")
+	log := filepath.Join(t.TempDir(), "agy.log")
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+
+	g.rt.Paths = map[string]string{"agy": fake}
+	g.rt.Env = append([]string{"FAKE_AGY_MODE=" + mode, "FAKE_AGY_LOG=" + log}, env...)
+	g.rt.Now = func() time.Time { return now }
+
+	return &agyRig{rig: g, log: log, now: now}
+}
+
+// dispatch is an agy Dispatch: an Antigravity account's token pair, no gateway key.
+func (g *agyRig) dispatch(session string) statedb.Dispatch {
+	d := g.rig.dispatch("agy", session)
+	d.Offer.AccountRef, d.Offer.Model, d.Offer.ModelKey, d.Offer.Effort = "acc_ag1", "gemini-4-neon-high", "", ""
+	d.Offer.AgyCredentials = &nodeproto.AgyCredentials{
+		AccessToken: "ya29.worker", RefreshToken: "1//refresh", Expiry: g.now.Add(time.Hour),
+	}
+
+	return d
+}
+
+func (g *agyRig) run(d statedb.Dispatch) *reporter {
+	g.t.Helper()
+
+	r := newReporter()
+	require.NoError(g.t, g.sup.Start(g.t.Context(), g.rt, d, r))
+	r.wait(g.t)
+
+	return r
+}
+
+func (g *agyRig) said() string {
+	g.t.Helper()
+
+	raw, err := os.ReadFile(g.log)
+	require.NoError(g.t, err)
+
+	return string(raw)
+}
+
+// Scenario: an agy worker's turn that succeeds. agy runs from the node with no gateway: `agy acp` on a home of the
+// Conversation's own, which holds the account's token pair, with the file token store forced and its updater off,
+// and no gateway key in its environment. The session opens in the worktree with the tools server, is switched to
+// the offer's model (agy takes none from session/new), and the prompt follows; finish's report ends it.
+func TestAnAgyWorkerRunsUnderItsAccountFromTheNode(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker")
+	r := g.run(g.dispatch(""))
+
+	assert.Equal(t, []string{"shim s-1"}, r.started)
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+	assert.Equal(t, "added the button", r.finished[0].Summary)
+	assert.Nil(t, r.finished[0].Usage, "agy reports no tokens")
+
+	home := filepath.Join(g.rt.Home, "conversations", "cnv_1", "agy")
+	said := g.said()
+
+	assert.Contains(t, said, "start acp --gemini-dir "+filepath.Join(home, ".gemini")+
+		" --app-data-dir antigravity-cli --dangerously-skip-permissions HOME="+home)
+	assert.Contains(t, said, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
+	assert.Contains(t, said, "UPDATE=true")
+	assert.Contains(t, said, "GATEWAY_KEY=\n", "no gateway key reaches agy")
+	assert.Contains(t, said, "session/new s-1 cwd="+g.worktree+" tools=")
+	assert.Contains(t, said, "set_model gemini-4-neon-high")
+	assert.Less(t, strings.Index(said, "set_model"), strings.Index(said, "prompt s-1"),
+		"the model is set before the prompt")
+
+	//nolint:gosec // The test's own home.
+	token, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"))
+	require.NoError(t, err)
+	assert.Contains(t, string(token), `"access_token":"ya29.worker"`)
+	assert.Contains(t, string(token), `"refresh_token":"1//refresh"`)
+}
+
+// Scenario: a follow-up Dispatch of an agy Conversation loads its session (agy offers loadSession, not resume), and
+// is switched to the model again before its prompt.
+func TestAFollowUpOfAnAgyWorkerLoadsItsSession(t *testing.T) {
+	t.Parallel()
+
+	g := newAgyRig(t, "worker")
+	r := g.run(g.dispatch("s-7"))
+
+	assert.Equal(t, []string{"shim s-7"}, r.started)
+	require.Len(t, r.finished, 1)
+	assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+
+	said := g.said()
+	assert.Contains(t, said, "session/load s-7")
+	assert.NotContains(t, said, "session/new")
+	assert.Contains(t, said, "set_model gemini-4-neon-high")
+}
+
+// Scenario: how an agy worker that does not finish ends. agy says a used-up quota or a banned account in a line after
+// "⚠" and ends its turn as any other: the quota ends the Dispatch rate_limited with usage_limit until the reset it
+// names, the ban rate_limited with auth, as the gateway parks an account for the same words, so that the chain moves
+// on; a refused sign-in needs one. The model's own words are the worker's failure, and a model the account does not
+// offer fails the start.
+func TestHowAnAgyWorkerEnds(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		mode, banner, class, code string
+		reset                     time.Duration
+	}{
+		"quota": {
+			mode: "banner", banner: "⚠ Individual quota reached. Resets in 1h.", class: "rate_limited",
+			code: "usage_limit", reset: time.Hour,
+		},
+		"terms": {
+			mode:   "banner",
+			banner: "⚠ Gemini has been disabled in this account for violation of Terms of Service.",
+			class:  "rate_limited", code: "auth",
+		},
+		"sign-in": {mode: "banner", banner: "⚠ Unauthorized: invalid_grant", class: "needs_auth"},
+		"words":   {mode: "banner", banner: "I could not finish: the quota of my patience ran out.", class: "worker_error"},
+		// The session is refused its model before any prompt: the worker never started.
+		"model": {mode: "unknown-model", class: "start_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newAgyRig(t, c.mode, "FAKE_AGY_BANNER="+c.banner)
+			r := g.run(g.dispatch(""))
+
+			require.Len(t, r.finished, 1)
+
+			f := r.finished[0]
+			assert.Equal(t, c.class, f.Class, f.Summary)
+			assert.Equal(t, c.code, f.CoolingCode)
+
+			if c.reset == 0 {
+				assert.Nil(t, f.ResetsAt)
+
+				return
+			}
+
+			require.NotNil(t, f.ResetsAt)
+			assert.Equal(t, g.now.Add(c.reset), *f.ResetsAt)
+		})
+	}
+
+	t.Run("stopped", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "slow")
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		require.Eventually(t, func() bool {
+			raw, _ := os.ReadFile(g.log)
+
+			return strings.Contains(string(raw), "prompt s-1")
+		}, 10*time.Second, 20*time.Millisecond)
+
+		g.sup.Stop("dsp_1")
+		r.wait(t)
+		assert.Equal(t, 1, r.stopped)
+		assert.Contains(t, g.said(), "cancel s-1")
+	})
+
+	t.Run("no account", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker")
+		d := g.dispatch("")
+		d.Offer.AgyCredentials = nil
+
+		require.ErrorContains(t, g.sup.Start(t.Context(), g.rt, d, newReporter()), "no token pair")
+	})
+}

@@ -74,7 +74,7 @@ func appendContentTools(out []MCPTool, conn orchestration.Connection, listing mc
 
 		out = append(out, MCPTool{
 			Name: name, Tool: id, Operation: spec.operation, Title: spec.title,
-			Description: spec.description, InputSchema: spec.schema,
+			Description: spec.description, InputSchema: spec.schema, Visibility: []string{mcpclient.VisibleToModel},
 		})
 	}
 

@@ -60,7 +60,18 @@ func reviewTaskOfGitHubHead(ctx context.Context, q *store.Queries, repo, branch,
 	})
 	switch {
 	case err == nil:
-		return pusher.ID, pusher.Branch == branch && pusher.Kind == "quick" && !reviewerProfile(pusher.Profile), nil
+		quick := pusher.Branch == branch && pusher.Kind == "quick" && !reviewerProfile(pusher.Profile)
+		if quick {
+			// A quick Task waives nothing it continues: work an earlier Task pushed to the branch needs its review.
+			reviewable, err := q.BranchHasReviewableWork(ctx, branch)
+			if err != nil {
+				return "", false, err
+			}
+
+			quick = !reviewable
+		}
+
+		return pusher.ID, quick, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", false, err
 	}

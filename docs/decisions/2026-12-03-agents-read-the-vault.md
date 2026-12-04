@@ -39,8 +39,9 @@ per secret.
   submitted content without returning any stored vault value. Pi writes the replacement from `message_end` and
   can use the original from its process memory during that turn. Pi's `context` hook transforms a request copy,
   as OpenClaw substitutes sentinels just before a request (`docs/gateway/secrets/runtime-model.md:42-49`).
-- Telegram's two application credentials stay write-only for everyone, the owner included, as issue #1380 made
-  them. Connections and the model gateway use their secrets as before.
+- Telegram's two application credentials are readable by Bots and workers through `secret_read` like every other
+  secret, and masked like it (owner, 2026-12-03). Only the owner's reveal path (the Vault API's `/value` and
+  `secrets show`) and the Settings card keep them write-only, as issue #1380 made them. Connections and the model gateway use their secrets as before.
 
 ## Alternatives considered
 

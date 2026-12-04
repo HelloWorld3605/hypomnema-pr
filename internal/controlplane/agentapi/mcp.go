@@ -46,6 +46,8 @@ const maxArgumentsShown = 4000
 type RemoteMCP interface {
 	MCPTools(ctx context.Context, label string) ([]integration.MCPTool, error)
 	CallMCP(ctx context.Context, label string, call mcpclient.Call) (mcpclient.Result, error)
+	// ReadMCPApp reads the page of a tool's app from its server (issue #1772, decision 19).
+	ReadMCPApp(ctx context.Context, label, uri string) (mcpclient.App, error)
 }
 
 // WithRemoteMCP gives agents the tools of the remote MCP servers their Connections name; without it, none.
@@ -108,6 +110,11 @@ func (s *Server) mcpToolList(ctx context.Context, a agent) []agenttool.BrowserTo
 		}
 
 		for _, t := range tools {
+			// A tool for the app only is never an agent's (apps.mdx "Visibility").
+			if !t.ForModel() {
+				continue
+			}
+
 			out = append(out, agenttool.BrowserTool{Name: t.Name, Description: t.Description,
 				InputSchema: t.InputSchema})
 		}
@@ -117,12 +124,15 @@ func (s *Server) mcpToolList(ctx context.Context, a agent) []agenttool.BrowserTo
 }
 
 // mcpCall runs a remote server's tool for an agent that may use its server now, once the owner's answer for the tool
-// lets it, and answers each of the server's requests for input on the owner's card.
+// lets it, and answers each of the server's requests for input on the owner's card. A tool that declares an app is
+// shown with it in a Bot's chat (issue #1772, decision 19); the agent is answered the same either way.
 func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked agenttool.BrowserCall) {
 	ctx := r.Context()
 	label, _ := integration.MCPToolLabel(asked.Tool)
 
-	tool, ok, err := s.mcpToolOf(ctx, a, label, asked.Tool)
+	tool, ok, err := s.mcpToolOf(ctx, a, label, func(t integration.MCPTool) bool {
+		return t.Name == asked.Tool && t.ForModel()
+	})
 	if err != nil {
 		s.fail(w, r, err)
 
@@ -144,20 +154,47 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		return
 	}
 
-	if s.judge == nil {
-		answerTool(w, "the tools of MCP servers are not set up on this control plane", true)
-
-		return
-	}
-
 	// The owner's approval and a server's own call timeout (up to five minutes) take longer than the server's write
 	// timeout, within their own bounds, as a send does (messagingCall).
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	canonical, _ := json.Marshal(object) //nolint:errchkjson // a decoded JSON object always encodes
+
+	res, failure, err := s.runMCP(ctx, a, r, label, tool, canonical)
+	if err != nil {
+		s.answerErr(w, r, err)
+
+		return
+	}
+
+	if failure != "" {
+		answerTool(w, failure, true)
+
+		return
+	}
+
+	if tool.App != "" && a.isBotPi() {
+		s.keepMCPApp(ctx, a, label, tool, canonical, res)
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	answer(w, res)
+}
+
+// runMCP calls a server's tool for an agent once the owner's answer for it lets it, answering each of the server's
+// requests for input on the owner's card: the tool's result, or what the agent is told when it did not run or
+// failed (a refusal, the server's error), or an error of the control plane. opened is the agent's request, whose
+// credential the service proxy reads again after a wait; nil for an app's call, made by the control plane.
+func (s *Server) runMCP(ctx context.Context, a agent, opened *http.Request, label string, tool integration.MCPTool,
+	canonical []byte,
+) (*mcp.CallToolResult, string, error) {
+	if s.judge == nil {
+		return nil, "the tools of MCP servers are not set up on this control plane", nil
+	}
+
 	hash := sha256.Sum256([]byte(strings.Join([]string{label, tool.Tool, string(canonical)}, "\x00")))
 
-	if refusal, err := s.judgeMCP(ctx, r, a, serviceproxy.Act{
+	if refusal, err := s.judgeMCP(ctx, opened, a, serviceproxy.Act{
 		Integration: integration.MCPID, Label: label, Action: tool.Tool, Subject: label,
 		Fields: []orchestration.Field{
 			{Label: "Server", Value: orchestration.Use(integration.MCPID, label)},
@@ -166,9 +203,7 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		},
 		Hash: hex.EncodeToString(hash[:]),
 	}); err != nil || refusal != "" {
-		s.answerMCPRefusal(w, r, refusal, err)
-
-		return
+		return nil, refusal, err
 	}
 
 	// Which agent used which server's tool, and never its arguments or what it answered.
@@ -177,18 +212,14 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		slog.String("tool", tool.Tool))
 
 	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
-	if tool.Operation != "" {
+	if tool.Operation != "" && opened != nil {
 		// The approval may have waited while the owner took back this Connection.
-		may, err := s.May(ctx, r, integration.MCPID, label)
+		may, err := s.May(ctx, opened, integration.MCPID, label)
 		if err != nil {
-			s.fail(w, r, err)
-
-			return
+			return nil, "", err
 		}
 		if !may {
-			answerTool(w, "Refused: this agent may no longer use "+orchestration.Use(integration.MCPID, label), true)
-
-			return
+			return nil, "Refused: this agent may no longer use " + orchestration.Use(integration.MCPID, label), nil
 		}
 	}
 
@@ -207,38 +238,31 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 				slog.String("event", "agentapi.mcp_call_failed"),
 				slog.String("connection", orchestration.Use(integration.MCPID, label)),
 				slog.String("tool", tool.Tool), slog.String("error", err.Error()))
-			answerTool(w, err.Error(), true)
 
-			return
+			return nil, err.Error(), nil
 		}
 
 		if res.Input == nil {
-			w.Header().Set("Cache-Control", "no-store")
-			answer(w, res.Tool)
-
-			return
+			return res.Tool, "", nil
 		}
 
 		if round == maxInputRounds {
-			answerTool(w, fmt.Sprintf("%s asked for input %d times and was given up on; it did not finish",
-				tool.Tool, maxInputRounds), true)
-
-			return
+			return nil, fmt.Sprintf("%s asked for input %d times and was given up on; it did not finish",
+				tool.Tool, maxInputRounds), nil
 		}
 
-		answers, refusal, err := s.mcpInput(ctx, r, a, label, tool.Tool, canonical, res.Input)
+		answers, refusal, err := s.mcpInput(ctx, opened, a, label, tool.Tool, canonical, res.Input)
 		if err != nil || refusal != "" {
-			s.answerMCPRefusal(w, r, refusal, err)
-
-			return
+			return nil, refusal, err
 		}
 
 		call.Answers, call.State = answers, res.Input.State
 	}
 }
 
-// mcpToolOf is the tool an agent's tool's name is, when the agent may use its server now.
-func (s *Server) mcpToolOf(ctx context.Context, a agent, label, name string) (integration.MCPTool, bool, error) {
+// mcpToolOf is the tool of the server mcp:<label> that is wanted, when the agent may use that server now.
+func (s *Server) mcpToolOf(ctx context.Context, a agent, label string, wanted func(integration.MCPTool) bool,
+) (integration.MCPTool, bool, error) {
 	if s.remote == nil || !a.hasAgentTools() {
 		return integration.MCPTool{}, false, nil
 	}
@@ -258,7 +282,7 @@ func (s *Server) mcpToolOf(ctx context.Context, a agent, label, name string) (in
 		return integration.MCPTool{}, false, err
 	}
 
-	i := slices.IndexFunc(tools, func(t integration.MCPTool) bool { return t.Name == name })
+	i := slices.IndexFunc(tools, wanted)
 	if i < 0 {
 		return integration.MCPTool{}, false, nil
 	}
@@ -268,8 +292,8 @@ func (s *Server) mcpToolOf(ctx context.Context, a agent, label, name string) (in
 
 // judgeMCP decides an act of a server's Connection for the agent: a refusal the agent is told, or nothing when it
 // may be done now.
-func (s *Server) judgeMCP(ctx context.Context, r *http.Request, a agent, act serviceproxy.Act) (string, error) {
-	act.Caller, act.ChatID, act.Opened = a.proxyCaller(), a.chatID, r
+func (s *Server) judgeMCP(ctx context.Context, opened *http.Request, a agent, act serviceproxy.Act) (string, error) {
+	act.Caller, act.ChatID, act.Opened = a.proxyCaller(), a.chatID, opened
 
 	err := s.judge.Judge(ctx, act)
 
@@ -281,22 +305,11 @@ func (s *Server) judgeMCP(ctx context.Context, r *http.Request, a agent, act ser
 	return "", err
 }
 
-// answerMCPRefusal tells the agent why a call did not run.
-func (s *Server) answerMCPRefusal(w http.ResponseWriter, r *http.Request, refusal string, err error) {
-	if err != nil {
-		s.answerErr(w, r, err)
-
-		return
-	}
-
-	answerTool(w, refusal, true)
-}
-
 // mcpInput asks the owner what a server asks before its tool goes on, on his approval card, and gives the answers it
 // is called again with: an elicitation accepted, with the defaults its form names. What an approval cannot answer is
 // refused: Sampling and Roots, which no client of Hypomnema's offers (deprecated in 2026-07-28, SEP-2577), and a form
 // that asks a field with no default.
-func (s *Server) mcpInput(ctx context.Context, r *http.Request, a agent, label, tool string, arguments []byte,
+func (s *Server) mcpInput(ctx context.Context, opened *http.Request, a agent, label, tool string, arguments []byte,
 	input *mcpclient.InputRequired,
 ) (mcp.InputResponseMap, string, error) {
 	answers := mcp.InputResponseMap{}
@@ -369,7 +382,7 @@ func (s *Server) mcpInput(ctx context.Context, r *http.Request, a agent, label, 
 		subject = fields[0].Value
 	}
 
-	refusal, err := s.judgeMCP(ctx, r, a, serviceproxy.Act{
+	refusal, err := s.judgeMCP(ctx, opened, a, serviceproxy.Act{
 		Integration: integration.MCPID, Label: label, Action: tool + serviceproxy.MCPInputSuffix, Subject: subject,
 		Fields: append([]orchestration.Field{
 			{Label: "Server", Value: orchestration.Use(integration.MCPID, label)},

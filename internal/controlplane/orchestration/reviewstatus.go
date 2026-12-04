@@ -181,7 +181,16 @@ func quickHead(ctx context.Context, q *store.Queries, taskID, branch, head strin
 		return false, fmt.Errorf("reading the task that pushed %s to %s: %w", head, branch, err)
 	}
 
-	return pusher.ID == taskID && pusher.Kind == "quick", nil
+	if pusher.ID != taskID || pusher.Kind != "quick" {
+		return false, nil
+	}
+
+	reviewable, err := q.BranchHasReviewableWork(ctx, branch)
+	if err != nil {
+		return false, fmt.Errorf("reading whether branch %s has work to review: %w", branch, err)
+	}
+
+	return !reviewable, nil
 }
 
 // findNoReview finds row's pull request, queues success on its open head, and says whether row is done.

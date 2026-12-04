@@ -236,6 +236,61 @@ func tasksFollowUp(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
+// tasksSend sends a durable message to a Task's worker (issue #688), steering
+// a running worker live or queuing/promoting a follow-up.
+func tasksSend(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	var body string
+
+	switch {
+	case str(fs, "message-file") != "":
+		var err error
+		if body, err = e.text(fs, "message"); err != nil {
+			return err
+		}
+	case len(fs.Args()) == 2 && fs.Arg(1) == "-":
+		var err error
+		if body, err = e.read("-"); err != nil {
+			return err
+		}
+	default:
+		body = strings.Join(fs.Args()[1:], " ")
+	}
+
+	if strings.TrimSpace(body) == "" {
+		return fmt.Errorf("%w: hypomnema tasks send <task_id> <message> or --message-file <file>", ErrUsage)
+	}
+
+	req := openapi.SendTaskMessageRequest{
+		Body:        body,
+		ClientMsgId: optional(fs, "client-msg-id"),
+	}
+	if mode := str(fs, "mode"); mode != "" {
+		value := openapi.TaskMessageMode(mode)
+		req.Mode = &value
+	}
+
+	resp, err := e.api.SendTaskMessageWithResponse(ctx, fs.Arg(0), req)
+	if err != nil {
+		return fmt.Errorf("sending the message: %w", err)
+	}
+
+	if resp.JSON201 == nil {
+		return apiError("sending the message", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	msg := resp.JSON201
+
+	return e.print(fs, msg, func() {
+		if msg.Status == openapi.TaskMessagePromotedFollowUp && val(msg.FollowUpId) != "" {
+			e.printf("message %s sent to task %s (%s, follow-up %s)\n", msg.Id, msg.TaskId, msg.Status, val(msg.FollowUpId))
+
+			return
+		}
+
+		e.printf("message %s sent to task %s (%s, mode %s)\n", msg.Id, msg.TaskId, msg.Status, msg.Mode)
+	})
+}
+
 // tasksList prints the board: GET /tasks.
 func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	params := &openapi.ListTasksParams{}

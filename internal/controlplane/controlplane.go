@@ -394,7 +394,11 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
 		integration.Zalo(), integration.Telegram(), integration.MCP()).
-		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL)
+		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL).WithMCPEvents(svc, logger)
+	// The servers' events (issue #1772, decision 20): their deliveries, signed with the secret the control plane gave
+	// each server, which is their only credential, as GitHub's above; and the passes that keep them subscribed.
+	mux.HandleFunc("POST "+integration.MCPEventsPath+"{label}/{binding}", integrations.ServeMCPEvents)
+	go integrations.RunMCPEvents(ctx)
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
@@ -479,7 +483,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
 		WithModelKeys(workerKeys.Key).
-		WithModelSizes(workerKeys.Sizes).
+		WithModelSizes(workerKeys.Sizes).WithAgyCredentials(subscriptions.AgyCredentials).
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
@@ -704,6 +708,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
 		Agy:                agy,
+		AgyWorkers:         svc,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the
@@ -963,7 +968,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithMachines(machineMgr).WithTerminals(nodeTerminals(nodes)).WithDevices(nodes).
 		WithWorkspaces(nodes.Files, bots).WithChatFiles(newChatFiles(cfg.ChatRmCommand)).
 		WithSecrets(ownerSecrets{vault: secrets, referrers: referrers}).
-		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).
+		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).WithMCPApps(agents).
 		WithInboxChats(secretaryChats).
 		WithApprovals(proxy).WithRelay(proxy).WithLarkChannels(larkSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).
