@@ -176,10 +176,31 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		slog.String("agent", a.name), slog.String("connection", orchestration.Use(integration.MCPID, label)),
 		slog.String("tool", tool.Tool))
 
-	call := mcpclient.Call{Tool: tool.Tool, Arguments: canonical}
+	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
+	if tool.Operation != "" {
+		// The approval may have waited while the owner took back this Connection.
+		may, err := s.May(ctx, r, integration.MCPID, label)
+		if err != nil {
+			s.fail(w, r, err)
+
+			return
+		}
+		if !may {
+			answerTool(w, "Refused: this agent may no longer use "+orchestration.Use(integration.MCPID, label), true)
+
+			return
+		}
+	}
 
 	for round := 0; ; round++ {
 		res, err := s.remote.CallMCP(ctx, label, call)
+		if len(res.SkillDiagnostics) > 0 {
+			s.logger.WarnContext(ctx, "MCP skills were dropped",
+				slog.String("event", "agentapi.mcp_skills_dropped"),
+				slog.String("connection", orchestration.Use(integration.MCPID, label)),
+				slog.Any("reasons", res.SkillDiagnostics))
+		}
+
 		if err != nil {
 			// The client's error holds no value of the server's headers (mcpclient's redaction).
 			s.logger.WarnContext(ctx, "an MCP server's tool could not be called",

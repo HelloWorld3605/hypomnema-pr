@@ -831,3 +831,164 @@ func TestARestingFreeJevSaysTheModelRests(t *testing.T) {
 	assert.Equal(t, "opencode-free/jev-1.13-free", u.Model)
 	assert.NotEqual(t, modelgateway.OutcomeNoAccount, u.Outcome)
 }
+
+// Scenario (issue #1717): no OpenRouter key was added and OpenCode's free Jev rests after a 429 FreeUsageLimitError.
+// On the default order, Jev's gateway-synthesized rest answer must not hide the missing OpenRouter key: the caller
+// gets 503 no_account with the hint to add a key, while a caller naming Jev directly still gets 429 model_resting.
+func TestARestingFreeJevDoesNotHideAMissingOpenRouterKey(t *testing.T) {
+	t.Parallel()
+
+	upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{})
+	free := newDecisionUpstream(t, map[string]http.HandlerFunc{
+		"jev-1.13-free": plain(http.StatusTooManyRequests,
+			`{"type":"error","error":{"type":"FreeUsageLimitError","message":"Rate limit exceeded. Please try again later."}}`),
+	})
+	g := newDecisionGatewayWith(t, upstream, free, &accounts{none: true})
+
+	// First request hits upstream Jev, gets its real 429 refusal, and puts Jev into rest.
+	status, _, body := g.decide(t, g.key, decisionAsk(""))
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, "FreeUsageLimitError")
+	assert.Equal(t, []string{"jev-1.13-free"}, free.asked())
+
+	// Second request on the default order: Jev rests, OpenRouter has no key -> 503 no_account, not 429 model_resting.
+	status, _, body = g.decide(t, g.key, decisionAsk(""))
+	assert.Equal(t, http.StatusServiceUnavailable, status, body)
+	assert.Contains(t, body, "no_account")
+	assert.Contains(t, body, "add an API key on the Models page")
+	assert.NotContains(t, body, "model_resting")
+	assert.Equal(t, []string{"jev-1.13-free"}, free.asked(), "the resting free Jev is not asked again")
+
+	u := g.lastUsage(t)
+	assert.Equal(t, modelgateway.OutcomeNoAccount, u.Outcome)
+	assert.Equal(t, http.StatusServiceUnavailable, u.Status)
+
+	// Naming the resting free Jev directly still answers 429 model_resting.
+	status, header, body := g.decide(t, g.key, decisionAsk("opencode-free/jev-1.13-free"))
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, "model_resting")
+	assert.NotEmpty(t, header.Get("Retry-After"))
+}
+
+// Scenario (issue #1717): a literal % (such as "100%", "%ZZ", or a trailing "%") in a refusal body must not stop a
+// URL-escaped API key elsewhere in the same string from being redacted from the response, usage row, and rest reason.
+func TestAPlainPercentDoesNotBypassEscapedKeyRedaction(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		body         string
+		wantContains string
+	}{
+		{
+			name:         "JSON with 100% before escaped key",
+			body:         `{"error":{"message":"100% failed for key acc%65ss-0","code":402}}`,
+			wantContains: "100% failed",
+		},
+		{
+			name:         "JSON with invalid %ZZ and trailing %",
+			body:         `{"error":{"message":"%ZZ acc%65ss-0 50%","code":402}}`,
+			wantContains: "%ZZ",
+		},
+		{
+			name:         "JSON with double percent before escaped key",
+			body:         `{"error":{"message":"quota %%61ccess-0 exceeded","code":402}}`,
+			wantContains: "quota",
+		},
+		{
+			name:         "plain text with 100% and escaped key",
+			body:         `100% limit for acc%65ss-0`,
+			wantContains: "100% limit",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+				"typesafe/jev-1.13": plain(http.StatusPaymentRequired, tc.body),
+			})
+			subs := &accounts{}
+			g := newDecisionGateway(t, upstream, subs)
+
+			status, _, body := g.decide(t, g.key, decisionAsk("openrouter/typesafe/jev-1.13"))
+			assert.Equal(t, http.StatusPaymentRequired, status)
+			assert.NotContains(t, body, "access-0", "raw key must not reach caller")
+			assert.NotContains(t, body, "acc%65ss-0", "escaped key must not reach caller")
+			assert.NotContains(t, body, "%61ccess-0", "escaped key must not reach caller")
+			assert.Contains(t, body, tc.wantContains)
+
+			u := g.lastUsage(t)
+			assert.NotContains(t, u.Error, "access-0", "raw key must not reach usage row")
+			assert.NotContains(t, u.Error, "acc%65ss-0", "escaped key must not reach usage row")
+			assert.NotContains(t, u.Error, "%61ccess-0", "escaped key must not reach usage row")
+
+			reason := subs.lastReason()
+			assert.NotContains(t, reason, "access-0", "raw key must not reach rest reason")
+			assert.NotContains(t, reason, "acc%65ss-0", "escaped key must not reach rest reason")
+			assert.NotContains(t, reason, "%61ccess-0", "escaped key must not reach rest reason")
+		})
+	}
+}
+
+// Scenario (issue #1717): the caller cancels while an upstream error body is still being read. The usage row records
+// client_gone (not upstream_error), and the account is not cooled.
+func TestCancelWhileReadingDecisionErrorBodyRecordsClientGone(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		model string
+	}{
+		{name: "OpenRouter", model: "openrouter/typesafe/jev-1.13"},
+		{name: "OpenCode Free", model: "opencode-free/jev-1.13-free"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			started := make(chan struct{})
+			slowError := func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"error":{"message":"partial`)
+
+				if f, ok := w.(http.Flusher); ok {
+					f.Flush()
+				}
+
+				close(started)
+				<-r.Context().Done()
+			}
+
+			upstream := newDecisionUpstream(t, map[string]http.HandlerFunc{
+				"typesafe/jev-1.13": slowError,
+			})
+			free := newDecisionUpstream(t, map[string]http.HandlerFunc{
+				"jev-1.13-free": slowError,
+			})
+			subs := &accounts{}
+			g := newDecisionGatewayWith(t, upstream, free, subs)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			go func() {
+				<-started
+				cancel()
+			}()
+
+			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/systemone",
+				bytes.NewBufferString(decisionAsk(tc.model)))
+			req.Header.Set("Authorization", "Bearer "+g.key)
+			req.Header.Set("Content-Type", "application/json")
+
+			rec := httptest.NewRecorder()
+			g.mux.ServeHTTP(rec, req)
+
+			u := g.lastUsage(t)
+			assert.Equal(t, modelgateway.OutcomeClientGone, u.Outcome)
+			assert.True(t, subs.cooledUntil().IsZero(), "client cancel must not cool the account")
+		})
+	}
+}

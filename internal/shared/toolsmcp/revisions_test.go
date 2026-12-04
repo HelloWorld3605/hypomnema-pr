@@ -58,9 +58,26 @@ func serveTo(t *testing.T, version string, changed func()) *mcp.ClientSession {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}
 
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "cli", Version: "1"}, opts).
-		Connect(t.Context(), &mcp.IOTransport{Reader: toClient, Writer: fromClient},
-			&mcp.ClientSessionOptions{ProtocolVersion: version})
+	client := mcp.NewClient(&mcp.Implementation{Name: "cli", Version: "1"}, opts)
+
+	acked := make(chan struct{}, 1)
+	if changed != nil {
+		client.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "notifications/subscriptions/acknowledged" {
+					select {
+					case acked <- struct{}{}:
+					default:
+					}
+				}
+
+				return next(ctx, method, req)
+			}
+		})
+	}
+
+	session, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: toClient, Writer: fromClient},
+		&mcp.ClientSessionOptions{ProtocolVersion: version})
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
@@ -69,6 +86,18 @@ func serveTo(t *testing.T, version string, changed func()) *mcp.ClientSession {
 
 		require.NoError(t, <-done)
 	})
+
+	// Under 2026-07-28 (SEP-2575), Connect starts subscriptions/listen on a background goroutine without waiting for
+	// the server to register it (go-sdk mcp/client.go:357, awaitSubscriptionsListen). Wait for its acknowledgment
+	// before returning so a tool call right after Connect cannot race ahead of the listen registration (as go-sdk's
+	// own tests do in mcp/mcp_test.go:2859-2868, 3022).
+	if changed != nil && session.InitializeResult().ProtocolVersion >= "2026-07-28" {
+		select {
+		case <-acked:
+		case <-time.After(10 * time.Second):
+			t.Fatal("subscriptions/listen was not acknowledged")
+		}
+	}
 
 	return session
 }

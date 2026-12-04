@@ -191,6 +191,7 @@ func (e Addressee) Valid() bool {
 
 // Defines values for AgentCLIName.
 const (
+	AgentCLINameAgy      AgentCLIName = "agy"
 	AgentCLINameClaude   AgentCLIName = "claude"
 	AgentCLINameCodex    AgentCLIName = "codex"
 	AgentCLINameOmp      AgentCLIName = "omp"
@@ -200,6 +201,8 @@ const (
 // Valid indicates whether the value is a known member of the AgentCLIName enum.
 func (e AgentCLIName) Valid() bool {
 	switch e {
+	case AgentCLINameAgy:
+		return true
 	case AgentCLINameClaude:
 		return true
 	case AgentCLINameCodex:
@@ -1050,6 +1053,42 @@ func (e ErrorCode) Valid() bool {
 	}
 }
 
+// Defines values for GatewayAntigravityModeChoiceMode.
+const (
+	GatewayAntigravityModeChoiceModeAgy    GatewayAntigravityModeChoiceMode = "agy"
+	GatewayAntigravityModeChoiceModeDirect GatewayAntigravityModeChoiceMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the GatewayAntigravityModeChoiceMode enum.
+func (e GatewayAntigravityModeChoiceMode) Valid() bool {
+	switch e {
+	case GatewayAntigravityModeChoiceModeAgy:
+		return true
+	case GatewayAntigravityModeChoiceModeDirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GatewayEgressProviderAntigravityMode.
+const (
+	GatewayEgressProviderAntigravityModeAgy    GatewayEgressProviderAntigravityMode = "agy"
+	GatewayEgressProviderAntigravityModeDirect GatewayEgressProviderAntigravityMode = "direct"
+)
+
+// Valid indicates whether the value is a known member of the GatewayEgressProviderAntigravityMode enum.
+func (e GatewayEgressProviderAntigravityMode) Valid() bool {
+	switch e {
+	case GatewayEgressProviderAntigravityModeAgy:
+		return true
+	case GatewayEgressProviderAntigravityModeDirect:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for GatewayEndpoint.
 const (
 	GatewayEndpointAudio     GatewayEndpoint = "audio"
@@ -1506,6 +1545,27 @@ func (e MachineProviderKind) Valid() bool {
 	}
 }
 
+// Defines values for McpServerStatusAuth.
+const (
+	McpServerStatusAuthHeaders McpServerStatusAuth = "headers"
+	McpServerStatusAuthNone    McpServerStatusAuth = "none"
+	McpServerStatusAuthOauth   McpServerStatusAuth = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the McpServerStatusAuth enum.
+func (e McpServerStatusAuth) Valid() bool {
+	switch e {
+	case McpServerStatusAuthHeaders:
+		return true
+	case McpServerStatusAuthNone:
+		return true
+	case McpServerStatusAuthOauth:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for McpServerStatusState.
 const (
 	McpServerStatusStateConnected     McpServerStatusState = "connected"
@@ -1758,6 +1818,27 @@ func (e MessagingMessageMediaType) Valid() bool {
 	case MessagingMessageMediaTypeSticker:
 		return true
 	case MessagingMessageMediaTypeVideo:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NewAccountConnectionAuth.
+const (
+	NewAccountConnectionAuthHeaders NewAccountConnectionAuth = "headers"
+	NewAccountConnectionAuthNone    NewAccountConnectionAuth = "none"
+	NewAccountConnectionAuthOauth   NewAccountConnectionAuth = "oauth"
+)
+
+// Valid indicates whether the value is a known member of the NewAccountConnectionAuth enum.
+func (e NewAccountConnectionAuth) Valid() bool {
+	switch e {
+	case NewAccountConnectionAuthHeaders:
+		return true
+	case NewAccountConnectionAuthNone:
+		return true
+	case NewAccountConnectionAuthOauth:
 		return true
 	default:
 		return false
@@ -5309,6 +5390,14 @@ type FollowUp struct {
 	Note      string    `json:"note"`
 }
 
+// GatewayAntigravityModeChoice defines model for GatewayAntigravityModeChoice.
+type GatewayAntigravityModeChoice struct {
+	Mode GatewayAntigravityModeChoiceMode `json:"mode"`
+}
+
+// GatewayAntigravityModeChoiceMode defines model for GatewayAntigravityModeChoice.Mode.
+type GatewayAntigravityModeChoiceMode string
+
 // GatewayEgress defines model for GatewayEgress.
 type GatewayEgress struct {
 	// Nodes Every node that still exists.
@@ -5343,10 +5432,16 @@ type GatewayEgressNode struct {
 
 // GatewayEgressProvider defines model for GatewayEgressProvider.
 type GatewayEgressProvider struct {
+	// AntigravityMode For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+	AntigravityMode *GatewayEgressProviderAntigravityMode `json:"antigravity_mode,omitempty"`
+
 	// Enabled Whether the provider's subscription accounts leave through the pool.
 	Enabled  bool   `json:"enabled"`
 	Provider string `json:"provider"`
 }
+
+// GatewayEgressProviderAntigravityMode For an Antigravity provider: agy, its turns run by the official agy CLI on the pool's nodes (the default), or direct, the control plane's Cloud Code call (issue #1867). Absent for any other provider.
+type GatewayEgressProviderAntigravityMode string
 
 // GatewayEgressSwitch defines model for GatewayEgressSwitch.
 type GatewayEgressSwitch struct {
@@ -6167,7 +6262,7 @@ type Integration struct {
 	Connections []IntegrationConnection `json:"connections"`
 	Id          string                  `json:"id"`
 
-	// Kind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
+	// Kind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with, or its OAuth sign-in (issue #1772).
 	Kind IntegrationKind `json:"kind"`
 	Name string          `json:"name"`
 
@@ -6178,7 +6273,7 @@ type Integration struct {
 	Unready *string `json:"unready,omitempty"`
 }
 
-// IntegrationKind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
+// IntegrationKind How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with, or its OAuth sign-in (issue #1772).
 type IntegrationKind string
 
 // IntegrationConnection One account of an Integration the owner signed in, under a label.
@@ -6568,6 +6663,9 @@ type MainChatRequest struct {
 
 // McpServerStatus A remote MCP server's status, for a Connection of kind mcp (issue #1772, decision 11); its address is the Connection's address. connected answered and listed its tools; needs_sign_in refused its credential (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken to, for the reason given.
 type McpServerStatus struct {
+	// Auth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
+	Auth McpServerStatusAuth `json:"auth"`
+
 	// CallTimeoutSeconds How long one tool call may take.
 	CallTimeoutSeconds int `json:"call_timeout_seconds"`
 
@@ -6579,6 +6677,9 @@ type McpServerStatus struct {
 
 	// Headers The names of the headers it is sent with, such as Authorization. Their values are never answered.
 	Headers []string `json:"headers"`
+
+	// Issuer For OAuth, the authorization server whose sign-in it uses, once known.
+	Issuer *string `json:"issuer,omitempty"`
 
 	// Protocol The MCP revision it spoke: 2026-07-28, or 2025-11-25 and older.
 	Protocol *string `json:"protocol,omitempty"`
@@ -6596,6 +6697,9 @@ type McpServerStatus struct {
 	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 }
+
+// McpServerStatusAuth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
+type McpServerStatusAuth string
 
 // McpServerStatusState defines model for McpServerStatus.State.
 type McpServerStatusState string
@@ -7087,6 +7191,9 @@ type NewAccountConnection struct {
 	AppId     *string `json:"app_id,omitempty"`
 	AppSecret *string `json:"app_secret,omitempty"`
 
+	// Auth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+	Auth *NewAccountConnectionAuth `json:"auth,omitempty"`
+
 	// CallTimeoutSeconds For an MCP server, how long one tool call may take; 0 is 60, absent keeps the one the label has.
 	CallTimeoutSeconds *int `json:"call_timeout_seconds,omitempty"`
 
@@ -7120,6 +7227,9 @@ type NewAccountConnection struct {
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 	Username     *string   `json:"username,omitempty"`
 }
+
+// NewAccountConnectionAuth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+type NewAccountConnectionAuth string
 
 // NewAccountImport defines model for NewAccountImport.
 type NewAccountImport struct {
@@ -7339,6 +7449,12 @@ type NewSignIn struct {
 
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
+
+	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+	ClientId *string `json:"client_id,omitempty"`
+
+	// ClientSecret With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
+	ClientSecret *string `json:"client_secret,omitempty"`
 
 	// Flow For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
 	Flow  *NewSignInFlow `json:"flow,omitempty"`
@@ -11100,6 +11216,9 @@ type SetGatewayEgressNodeJSONRequestBody = GatewayEgressSwitch
 // SetGatewayEgressProviderJSONRequestBody defines body for SetGatewayEgressProvider for application/json ContentType.
 type SetGatewayEgressProviderJSONRequestBody = GatewayEgressSwitch
 
+// SetGatewayAntigravityModeJSONRequestBody defines body for SetGatewayAntigravityMode for application/json ContentType.
+type SetGatewayAntigravityModeJSONRequestBody = GatewayAntigravityModeChoice
+
 // SetImageOrderJSONRequestBody defines body for SetImageOrder for application/json ContentType.
 type SetImageOrderJSONRequestBody = ImageOrder
 
@@ -12905,6 +13024,24 @@ type ClientInterface interface {
 	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
 	SetGatewayEgressProvider(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityModeWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityMode(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
 	// Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -13905,7 +14042,7 @@ type ClientInterface interface {
 
 	// BeginIntegrationSignInWithBody Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -13914,7 +14051,7 @@ type ClientInterface interface {
 
 	// BeginIntegrationSignIn Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -18182,6 +18319,44 @@ func (c *Client) SetGatewayEgressProvider(ctx context.Context, provider string, 
 	return c.Client.Do(req)
 }
 
+// SetGatewayAntigravityModeWithBody Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *Client) SetGatewayAntigravityModeWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayAntigravityModeRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *Client) SetGatewayAntigravityMode(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayAntigravityModeRequest(c.Server, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 //
 // Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -20462,7 +20637,7 @@ func (c *Client) SyncMessagingFromPhone(ctx context.Context, integration Integra
 
 // BeginIntegrationSignInWithBody Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes any type of body and a specified content type.
 //
@@ -20481,7 +20656,7 @@ func (c *Client) BeginIntegrationSignInWithBody(ctx context.Context, integration
 
 // BeginIntegrationSignIn Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -29282,6 +29457,53 @@ func NewSetGatewayEgressProviderRequestWithBody(server string, provider string, 
 	}
 
 	operationPath := fmt.Sprintf("/gateway/egress/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetGatewayAntigravityModeRequest calls the generic SetGatewayAntigravityMode builder with application/json body
+func NewSetGatewayAntigravityModeRequest(server string, provider string, body SetGatewayAntigravityModeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetGatewayAntigravityModeRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetGatewayAntigravityModeRequestWithBody constructs an http.Request for the SetGatewayAntigravityMode method, with any body, and a specified content type
+func NewSetGatewayAntigravityModeRequestWithBody(server string, provider string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/providers/%s/antigravity-mode", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -41161,6 +41383,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
 	SetGatewayEgressProviderWithResponse(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error)
 
+	// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityModeWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error)
+
+	// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	//
+	// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+	SetGatewayAntigravityModeWithResponse(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error)
+
 	// GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
 	// Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -42245,7 +42485,7 @@ type ClientWithResponsesInterface interface {
 
 	// BeginIntegrationSignInWithBodyWithResponse Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -42254,7 +42494,7 @@ type ClientWithResponsesInterface interface {
 
 	// BeginIntegrationSignInWithResponse Start signing an account in, as a Connection under a label; only the owner
 	//
-	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+	// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -49400,6 +49640,47 @@ func (r SetGatewayEgressProviderResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetGatewayEgressProviderResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetGatewayAntigravityModeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetGatewayAntigravityModeResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetGatewayAntigravityModeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetGatewayAntigravityModeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetGatewayAntigravityModeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetGatewayAntigravityModeResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -62655,6 +62936,36 @@ func (c *ClientWithResponses) SetGatewayEgressProviderWithResponse(ctx context.C
 	return ParseSetGatewayEgressProviderResponse(rsp)
 }
 
+// SetGatewayAntigravityModeWithBodyWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *ClientWithResponses) SetGatewayAntigravityModeWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error) {
+	rsp, err := c.SetGatewayAntigravityModeWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayAntigravityModeResponse(rsp)
+}
+
+// SetGatewayAntigravityModeWithResponse Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+//
+// Both modes use the same accounts and their sign-in, so switching needs no new login. agy runs on the nodes of the egress pool that are active and connected.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider}/antigravity-mode (the `SetGatewayAntigravityMode` operationId).
+func (c *ClientWithResponses) SetGatewayAntigravityModeWithResponse(ctx context.Context, provider string, body SetGatewayAntigravityModeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayAntigravityModeResponse, error) {
+	rsp, err := c.SetGatewayAntigravityMode(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayAntigravityModeResponse(rsp)
+}
+
 // GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 //
 // Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -64507,7 +64818,7 @@ func (c *ClientWithResponses) SyncMessagingFromPhoneWithResponse(ctx context.Con
 
 // BeginIntegrationSignInWithBodyWithResponse Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -64522,7 +64833,7 @@ func (c *ClientWithResponses) BeginIntegrationSignInWithBodyWithResponse(ctx con
 
 // BeginIntegrationSignInWithResponse Start signing an account in, as a Connection under a label; only the owner
 //
-// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
+// Answers with a link the owner opens in a browser on any machine. After consent the browser ends on an address that does not load; that address completes the sign-in. For a remote MCP server whose auth is oauth (the Integration mcp, issue #1772), the link is its authorization server's, the browser comes back to the control plane's page, which only the owner's session opens, and completing waits for that, for ten minutes; `client_id` and `client_secret` name a client registered there by hand. A label that exists is signed in again and takes the new services. With `app`, the owner signs in to an app Integration (Lark) as himself through the app of that Connection: the answer has a `user_code` he enters on the page the link opens, and completing waits for it. Such a user Connection acts as the owner and is used only by the owner's token and by a Bot given it, on the owner's own turn. For an Integration of kind device (WhatsApp) the answer has no link but a `qr_code` the owner scans with his phone; linking a label again replaces its device.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -71011,6 +71322,32 @@ func ParseSetGatewayEgressProviderResponse(rsp *http.Response) (*SetGatewayEgres
 	}
 
 	response := &SetGatewayEgressProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetGatewayAntigravityModeResponse parses an HTTP response from a SetGatewayAntigravityModeWithResponse call
+func ParseSetGatewayAntigravityModeResponse(rsp *http.Response) (*SetGatewayAntigravityModeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetGatewayAntigravityModeResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
@@ -78887,6 +79224,9 @@ type ServerInterface interface {
 	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
 	// (PUT /gateway/egress/providers/{provider})
 	SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request, provider string)
+	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	// (PUT /gateway/egress/providers/{provider}/antigravity-mode)
+	SetGatewayAntigravityMode(w http.ResponseWriter, r *http.Request, provider string)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(w http.ResponseWriter, r *http.Request)
@@ -83259,6 +83599,32 @@ func (siw *ServerInterfaceWrapper) SetGatewayEgressProvider(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetGatewayEgressProvider(w, r, provider)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetGatewayAntigravityMode operation middleware
+func (siw *ServerInterfaceWrapper) SetGatewayAntigravityMode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetGatewayAntigravityMode(w, r, provider)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -90656,6 +91022,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/egress", wrapper.GetGatewayEgress)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/providers/{provider}", wrapper.SetGatewayEgressProvider)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/providers/{provider}/antigravity-mode", wrapper.SetGatewayAntigravityMode)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/nodes/{node_id}", wrapper.SetGatewayEgressNode)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/accounts/{account_id}", wrapper.BindAccountEgress)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/egress/accounts/{account_id}/test", wrapper.TestAccountEgress)
@@ -95580,6 +95947,29 @@ type SetGatewayEgressProviderResponseObject interface {
 type SetGatewayEgressProvider200JSONResponse GatewayEgress
 
 func (response SetGatewayEgressProvider200JSONResponse) VisitSetGatewayEgressProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetGatewayAntigravityModeRequestObject struct {
+	Provider string `json:"provider"`
+	Body     *SetGatewayAntigravityModeJSONRequestBody
+}
+
+type SetGatewayAntigravityModeResponseObject interface {
+	VisitSetGatewayAntigravityModeResponse(w http.ResponseWriter) error
+}
+
+type SetGatewayAntigravityMode200JSONResponse GatewayEgress
+
+func (response SetGatewayAntigravityMode200JSONResponse) VisitSetGatewayAntigravityModeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -105098,6 +105488,9 @@ type StrictServerInterface interface {
 	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
 	// (PUT /gateway/egress/providers/{provider})
 	SetGatewayEgressProvider(ctx context.Context, request SetGatewayEgressProviderRequestObject) (SetGatewayEgressProviderResponseObject, error)
+	// SetGatewayAntigravityMode Serve an Antigravity provider's turns by the official agy CLI on the nodes, or by the direct Cloud Code call (issue #1867); only the owner
+	// (PUT /gateway/egress/providers/{provider}/antigravity-mode)
+	SetGatewayAntigravityMode(ctx context.Context, request SetGatewayAntigravityModeRequestObject) (SetGatewayAntigravityModeResponseObject, error)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(ctx context.Context, request GetImagesRequestObject) (GetImagesResponseObject, error)
@@ -109267,6 +109660,39 @@ func (sh *strictHandler) SetGatewayEgressProvider(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetGatewayEgressProviderResponseObject); ok {
 		if err := validResponse.VisitSetGatewayEgressProviderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetGatewayAntigravityMode operation middleware
+func (sh *strictHandler) SetGatewayAntigravityMode(w http.ResponseWriter, r *http.Request, provider string) {
+	var request SetGatewayAntigravityModeRequestObject
+
+	request.Provider = provider
+
+	var body SetGatewayAntigravityModeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetGatewayAntigravityMode(ctx, request.(SetGatewayAntigravityModeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetGatewayAntigravityMode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetGatewayAntigravityModeResponseObject); ok {
+		if err := validResponse.VisitSetGatewayAntigravityModeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

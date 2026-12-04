@@ -194,6 +194,14 @@ const limits: Record<string, object> = {
     ],
     read_at: iso(now - 20_000),
   },
+  // A subscription's week is used up (review of PR #1829): the bar says which window rests, and its reset.
+  acc_week: {
+    windows: [
+      { name: "5 hours", used_percent: 20, resets_at: iso(now + 2 * 3600_000) },
+      { name: "week", used_percent: 100, resets_at: iso(now + 4 * 86_400_000) },
+    ],
+    read_at: iso(now - 20_000),
+  },
   // An Antigravity account counts its quota per group of models, a five-hour and a weekly window each (issue #576).
   acc_trial: {
     windows: [
@@ -220,6 +228,8 @@ const limits: Record<string, object> = {
 }
 
 async function fakeServer(page: Page, start?: Account[]) {
+  // The Antigravity provider runs agy until the owner switches it (issue #1867).
+  let antigravityMode: "agy" | "direct" = "agy"
   let accounts: Account[] = start ?? [
     {
       id: "acc_work",
@@ -550,6 +560,7 @@ async function fakeServer(page: Page, start?: Account[]) {
           providers: providers.map((p) => ({
             provider: p.name,
             enabled: p.name === "claude-subscription" || p.name === "opencode-free",
+            ...(p.kind === "antigravity_subscription" ? { antigravity_mode: antigravityMode } : {}),
           })),
           nodes: [
             {
@@ -571,6 +582,20 @@ async function fakeServer(page: Page, start?: Account[]) {
             },
           ],
         })
+      case "PUT /gateway/egress/providers/antigravity-subscription/antigravity-mode": {
+        const body = request.postDataJSON() as { mode: "agy" | "direct" }
+        calls.push(`${call} ${JSON.stringify(body)}`)
+        antigravityMode = body.mode
+
+        return json({
+          providers: providers.map((p) => ({
+            provider: p.name,
+            enabled: false,
+            ...(p.kind === "antigravity_subscription" ? { antigravity_mode: antigravityMode } : {}),
+          })),
+          nodes: [],
+        })
+      }
       case "POST /gateway/egress/accounts/acc_work/test":
         return json({ ip: "203.0.113.7", node_id: "nod_a", node: "workstation", elapsed_ms: 42 })
       case "GET /accounts":
@@ -680,6 +705,37 @@ for (const theme of ["light", "dark"] as const) {
   })
 }
 
+// Scenario (issue #1867): the Antigravity card says its turns are served by agy on the nodes, the default, and the
+// owner switches it to the direct call and back; no other provider has the choice.
+for (const theme of ["light", "dark"] as const) {
+  test(`the Antigravity card switches between agy and direct in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    const calls = await fakeServer(page)
+    await page.goto("/settings/models")
+
+    const google = await card(page, "Antigravity")
+    const mode = google.getByTestId("antigravity-mode")
+    const served = mode.getByLabel("Served by")
+    await expect(served).toHaveValue("agy")
+    await expect(mode).toContainText("agy on the nodes")
+    await expect((await card(page, "Claude")).getByTestId("antigravity-mode")).toHaveCount(0)
+
+    expect(await fits(page)).toBe(true)
+    await mode.scrollIntoViewIfNeeded()
+    await shot(page, `models-antigravity-agy-${theme}`)
+
+    await served.selectOption("direct")
+    await expect(served).toHaveValue("direct")
+    expect(calls).toContain(
+      'PUT /gateway/egress/providers/antigravity-subscription/antigravity-mode {"mode":"direct"}',
+    )
+    await shot(page, `models-antigravity-direct-${theme}`)
+
+    await served.selectOption("agy")
+    await expect(served).toHaveValue("agy")
+  })
+}
+
 // Scenario (issue #1305, row 6): the OpenCode Go keys rest, each for its own reason. Each card says why in words,
 // with when it ends, and keeps the provider's own words as the badge's title: a 5-hour limit used up is a usage
 // limit, never a refused key. A refused key is the owner's to fix and says so louder.
@@ -750,6 +806,46 @@ for (const theme of ["light", "dark"] as const) {
     await shot(page, `models-resting-unknown-${theme}`)
   })
 }
+
+// Scenario (review of PR #1829): a subscription's week is used up and its reset is four days out. The server
+// names the reset through the account's ordinary cooling, whose reason says the week; the Models page shows the
+// weekly reset and its day, with the week kept as the badge's title.
+test("an account waiting for its weekly reset says so", async ({ page }) => {
+  const resets = new Date(now + 4 * 86_400_000)
+  resets.setSeconds(0, 0)
+  const when = `${new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(resets)}, ${new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(resets)}`
+
+  await fakeServer(page, [
+    {
+      id: "acc_week",
+      runtime: "claude",
+      label: "work",
+      status: "active",
+      position: 1,
+      created_at: added,
+      email: "owner@example.com",
+      plan: "max",
+      sign_in: "active",
+      cooling_until: resets.toISOString(),
+      cooling_code: "usage_limit",
+      cooling_reason: "The weekly usage window is used up.",
+    },
+  ])
+  await page.goto("/settings/models")
+
+  const claude = await card(page, "Claude")
+  const work = claude.getByLabel("Claude account work")
+  await expect(work.getByTitle("The weekly usage window is used up.")).toHaveText(
+    `Usage limit, resets ${when}`,
+  )
+  // The bar names the window that is used up, so the state says "weekly" on the page itself, not only in the title.
+  await expect(work.getByTestId("limits")).toContainText("Week")
+  await expect(work.getByTestId("limits")).toContainText(`resets ${when}`)
+
+  expect(await fits(page)).toBe(true)
+  await claude.scrollIntoViewIfNeeded()
+  await shot(page, "models-weekly-reset")
+})
 
 // Scenario: the gateway rests an account whose sign-in was refused, or whose credits are spent, for the usage wait
 // (issue #1335, row 4): nothing changes until the owner acts, so its row says what to do, "Sign in again" or "Add

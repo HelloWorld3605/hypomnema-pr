@@ -126,50 +126,114 @@ func (a *Alerting) Source(ctx context.Context, name string) (SourceStatus, error
 	return a.status(r, s, time.Now()), nil
 }
 
+// errConnectionChanged signals that an omitted Connection changed between pre-check and the write transaction.
+var errConnectionChanged = errors.New("alerting source connection changed concurrently")
+
 // SetSource switches a registered source on or off and names its Connection and Bot, after checking them: the
 // Connection must exist and be of the source's Integration, and a source that takes one is on only with one; the Bot
 // must exist. A Connection that is not changed is checked only when the source is switched on, so a source whose
-// Connection was removed can still be switched off. Switching a source on reads nothing at once: its first read comes
-// on its schedule.
+// Connection was removed can still be switched off. Omitted fields are preserved inside the write transaction so
+// concurrent updates do not overwrite each other. Switching a source on reads nothing at once: its first read comes on
+// its schedule.
 func (a *Alerting) SetSource(ctx context.Context, name string, change SourceChange) (SourceStatus, error) {
 	r, ok := a.registry.get(name)
 	if !ok {
 		return SourceStatus{}, fmt.Errorf("%w: %q", ErrUnknownSource, name)
 	}
 
-	current, err := a.store.GetSource(ctx, name)
-	if err != nil && !errors.Is(err, storeerr.ErrNotFound) {
-		return SourceStatus{}, err
-	}
-
-	set := current.SourceSettings
-	set.Name, set.Enabled = name, change.Enabled
-
+	var connPtr *string
 	if change.Connection != nil {
-		set.Connection = strings.TrimSpace(*change.Connection)
+		c := strings.TrimSpace(*change.Connection)
+		connPtr = &c
 	}
 
+	var botPtr *string
 	if change.Bot != nil {
-		set.Bot = strings.TrimSpace(*change.Bot)
+		b := strings.TrimSpace(*change.Bot)
+		botPtr = &b
 	}
 
-	if set.Enabled || set.Connection != current.Connection {
-		if err := a.checkConnection(ctx, r.source, set); err != nil {
+	if connPtr != nil {
+		if err := a.checkConnection(ctx, r.source, alertingstore.SourceSettings{
+			Name: name, Enabled: change.Enabled, Connection: *connPtr,
+		}); err != nil {
 			return SourceStatus{}, err
 		}
 	}
 
-	if set.Bot != "" && set.Bot != current.Bot {
-		if err := a.checkBot(ctx, set.Bot); err != nil {
+	var (
+		checkedConn bool
+		validConn   string
+	)
+
+	if connPtr == nil && change.Enabled {
+		current, err := a.store.GetSource(ctx, name)
+		if err != nil && !errors.Is(err, storeerr.ErrNotFound) {
+			return SourceStatus{}, err
+		}
+
+		if err := a.checkConnection(ctx, r.source, alertingstore.SourceSettings{
+			Name: name, Enabled: true, Connection: current.Connection,
+		}); err != nil {
+			return SourceStatus{}, err
+		}
+
+		checkedConn, validConn = true, current.Connection
+	}
+
+	if botPtr != nil && *botPtr != "" {
+		if err := a.checkBot(ctx, *botPtr); err != nil {
 			return SourceStatus{}, err
 		}
 	}
 
-	if err := a.store.SetSource(ctx, set); err != nil {
-		return SourceStatus{}, err
-	}
+	for {
+		var observedConn string
 
-	return a.Source(ctx, name)
+		updated, err := a.store.UpdateSource(ctx, name, func(
+			current alertingstore.SourceSettings,
+		) (alertingstore.SourceSettings, error) {
+			next := current
+			next.Name, next.Enabled = name, change.Enabled
+
+			if connPtr != nil {
+				next.Connection = *connPtr
+			}
+
+			if botPtr != nil {
+				next.Bot = *botPtr
+			}
+
+			if connPtr == nil && next.Enabled && (!checkedConn || next.Connection != validConn) {
+				observedConn = next.Connection
+
+				return alertingstore.SourceSettings{}, errConnectionChanged
+			}
+
+			return next, nil
+		})
+		if errors.Is(err, errConnectionChanged) {
+			if err := ctx.Err(); err != nil {
+				return SourceStatus{}, err
+			}
+
+			if err := a.checkConnection(ctx, r.source, alertingstore.SourceSettings{
+				Name: name, Enabled: true, Connection: observedConn,
+			}); err != nil {
+				return SourceStatus{}, err
+			}
+
+			checkedConn, validConn = true, observedConn
+
+			continue
+		}
+
+		if err != nil {
+			return SourceStatus{}, err
+		}
+
+		return a.status(r, updated, time.Now()), nil
+	}
 }
 
 func (a *Alerting) checkConnection(ctx context.Context, s Source, set alertingstore.SourceSettings) error {

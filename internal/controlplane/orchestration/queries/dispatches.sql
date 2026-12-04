@@ -296,3 +296,10 @@ UPDATE tasks SET not_before = NULL, updated_at = @now WHERE id = @id AND not_bef
 
 -- name: DeleteExpiredCooldowns :execrows
 DELETE FROM account_cooldowns WHERE until <= @now;
+
+-- name: PushedOtherHeadSince :one
+-- Whether a node reported pushing branch to a commit other than sha after since: what a read of its pull request
+-- found before then is no longer its head (issue #1801).
+SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
+WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(@branch AS TEXT)
+  AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(@sha AS TEXT) AND created_at > @since;

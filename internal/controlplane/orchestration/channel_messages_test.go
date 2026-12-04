@@ -222,3 +222,48 @@ func TestNewThroughAChannelIsMarkedDoneInTheWriteThatStartsTheChatOver(t *testin
 	require.NoError(t, err)
 	assert.NotEqual(t, started.ChatID, idle.ChatID)
 }
+
+// Scenario (issue #1745): a mention in an unlisted group adds the group and
+// marks the pending message done in the same write, so replaying the message
+// after the group is removed is refused and does not re-add the group.
+func TestUnlistedGroupMentionIsMarkedDoneInTheWriteThatAddsTheGroup(t *testing.T) {
+	t.Parallel()
+
+	w := newSeedWorld(t)
+	ctx := t.Context()
+	store := w.s.Channels()
+
+	//nolint:gosec // G101: the name of a vault secret, not a credential
+	_, err := store.SetChannel(ctx, channelstore.Channel{
+		Name: "lark", AppID: "cli_a", Secret: "lark-channel-lark", Bot: DefaultBotID,
+		Mode: channelstore.ChannelOwner, OwnerID: "ou_owner", Enabled: true,
+	})
+	require.NoError(t, err)
+
+	first, err := store.KeepChannelMessage(ctx, "lark", "om_unlisted", []byte(`{"message":{}}`))
+	require.NoError(t, err)
+	require.True(t, first)
+
+	require.NoError(t, store.JoinChannelGroupFrom(ctx, "lark", "oc_unlisted", "", "om_unlisted"))
+
+	pending, err := store.PendingChannelMessages(ctx, "lark")
+	require.NoError(t, err)
+	assert.Empty(t, pending, "the message is done")
+
+	groups, err := store.ChannelGroups(ctx, "lark")
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	assert.Equal(t, "oc_unlisted", groups[0].ChatID)
+
+	require.NoError(t, store.LeaveChannelGroup(ctx, "lark", "oc_unlisted"))
+
+	err = store.JoinChannelGroupFrom(ctx, "lark", "oc_unlisted", "", "om_unlisted")
+	require.ErrorIs(t, err, ErrChannelMessageDone)
+
+	err = store.JoinChannelGroupFrom(ctx, "lark", "oc_never", "", "om_never_kept")
+	require.ErrorIs(t, err, ErrChannelMessageDone)
+
+	groups, err = store.ChannelGroups(ctx, "lark")
+	require.NoError(t, err)
+	assert.Empty(t, groups, "replaying a done or unknown message does not add a group")
+}

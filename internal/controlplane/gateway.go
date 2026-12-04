@@ -34,7 +34,8 @@ const gatewayUsage = "gateway models apply FILE | gateway models list | gateway 
 	"gateway keys show-value <key id> | " +
 	"gateway antigravity-rewrites list | gateway antigravity-rewrites set FILE | " +
 	"gateway egress list | gateway egress on|off <provider> | gateway egress node on|off <node> | " +
-	"gateway egress bind <account> <node|auto> | " +
+	"gateway egress bind <account> <node|auto> | gateway antigravity-mode list | " +
+	"gateway antigravity-mode <provider> agy|direct | " +
 	"gateway usage [--limit N] | gateway usage --by provider|account [--period 24h|7d|30d|90d|12m]"
 
 // gatewaySecrets gives the gateway a provider's key from the vault. A
@@ -57,11 +58,39 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 	}
 }
 
+// restoreLimitHistory keeps what the gateway's history last stored of the accounts' windows, before the service
+// serves its first request: a restarted control plane then still keeps a used-up window's account out until its
+// reset, as the running one does (issue #1826).
+func restoreLimitHistory(
+	ctx context.Context, subs *subscription.Service, gateway *modelgateway.Service, logger *slog.Logger,
+) {
+	readings, err := gateway.StoredLimitReadings(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "the subscription limit history was not read back",
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	restored := make([]subscription.LimitReading, 0, len(readings))
+	for _, r := range readings {
+		restored = append(restored, subscription.LimitReading{
+			AccountID: r.AccountID, WindowName: r.WindowName, UsedPercent: r.UsedPercent,
+			ResetsAt: r.ResetsAt, ReadAt: r.ReadAt,
+		})
+	}
+
+	subs.RestoreLimitReadings(restored)
+}
+
 // gatewayAccounts gives the gateway's built-in providers the accounts logged
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
-var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+var (
+	_ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+	_ modelgateway.LimitRefresher    = gatewayAccounts{}
+)
 
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
@@ -133,6 +162,12 @@ func (g gatewayAccounts) NoteQuota(accountID string, left float64) {
 
 func (g gatewayAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
 	g.subs.NoteAnswer(runtime, accountID, h)
+}
+
+// RefreshLimits reads an account's limits now, throttled, after a used-up
+// window named no reset (issue #1826).
+func (g gatewayAccounts) RefreshLimits(ctx context.Context, accountID string) error {
+	return g.subs.RefreshLimits(ctx, accountID)
 }
 
 // Serves says an account can still be sent a request for a model (issue #814).
@@ -418,6 +453,10 @@ func (o *owner) gatewayCommand(ctx context.Context, args []string) error {
 
 	if len(args) >= 2 && args[0] == "egress" {
 		return o.gatewayEgressCommand(ctx, args[1:], usage)
+	}
+
+	if len(args) >= 2 && args[0] == "antigravity-mode" {
+		return o.gatewayAntigravityMode(ctx, args[1:], usage)
 	}
 
 	if len(args) < 2 {
@@ -885,6 +924,52 @@ func millis(d *time.Duration) string {
 	}
 
 	return d.Round(time.Millisecond).String()
+}
+
+// gatewayAntigravityMode is `gateway antigravity-mode …` (issue #1867): how each Antigravity provider's turns are
+// served, by agy on the nodes (the default) or by the direct call.
+func (o *owner) gatewayAntigravityMode(ctx context.Context, args []string, usage error) error {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		providers, err := o.svc.Profiles().ListProviders(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, p := range providers {
+			if p.Kind != profilestore.ProviderAntigravitySubscription {
+				continue
+			}
+
+			mode, err := o.svc.AntigravityModeOf(ctx, p.Name)
+			if err != nil {
+				return err
+			}
+
+			o.printf("%s\t%s\n", p.Name, mode)
+		}
+
+		return nil
+	case len(args) == 2:
+		p, err := o.svc.Profiles().GetProvider(ctx, args[0])
+		if err != nil {
+			return err
+		}
+
+		if p.Kind != profilestore.ProviderAntigravitySubscription {
+			return fmt.Errorf("%w: %s is not an Antigravity provider", orchestration.ErrInvalid, p.Name)
+		}
+
+		if err := o.svc.SetAntigravityMode(ctx, p.Name, args[1]); err != nil {
+			return err
+		}
+
+		o.printf("%s is served by %s\n", p.Name, args[1])
+
+		return nil
+	default:
+		return usage
+	}
 }
 
 // gatewayEgressCommand is `gateway egress …` (issue #1825): the per-provider switch, a node's place in the pool, and

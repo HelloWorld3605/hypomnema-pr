@@ -61,7 +61,7 @@ type Project struct {
 
 // Projects lists the departments, in the sidebar's order.
 func (s *Store) Projects(ctx context.Context) ([]Project, error) {
-	rows, err := store.New(s.db).ListDepartments(ctx)
+	rows, err := s.read().ListDepartments(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing the departments: %w", err)
 	}

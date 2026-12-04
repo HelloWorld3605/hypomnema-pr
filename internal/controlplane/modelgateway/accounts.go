@@ -69,7 +69,8 @@ const (
 const statusOverloaded = 529
 
 // movesOn reports whether an answer of one account sends the request to the
-// next: the statuses 9router-go retries on another account.
+// next: the statuses 9router-go retries on another account, plus Anthropic's
+// 529 (statusOverloaded), which classifyFailure reads as overloaded.
 func movesOn(status int) bool {
 	switch status {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusTooManyRequests,
@@ -390,6 +391,24 @@ func (s *Server) modelOf(ctx context.Context, name string) (Model, error) {
 	}
 
 	return model, err
+}
+
+// refreshLimits reads an account's subscription limits after a used-up window
+// named no reset, so the next request is not spent on an account still out
+// (issue #1826). The read's throttle is the subscription service's own, as
+// 9router-go's RefreshCodexQuota is throttled (internal/handlers/chat/
+// codex_quota.go:191-230); a Subscriptions without the read changes nothing.
+func (s *Server) refreshLimits(ctx context.Context, account string) {
+	refresher, ok := s.accounts.(LimitRefresher)
+	if !ok {
+		return
+	}
+
+	if err := refresher.RefreshLimits(ctx, account); err != nil {
+		s.logger.DebugContext(ctx, "reading an account's limits after a refusal",
+			slog.String("event", "modelgateway.limits_after_refusal_failed"),
+			slog.String("account_id", account), slog.String("error", err.Error()))
+	}
 }
 
 // modelNotServed is the answer when every account's list is known and none

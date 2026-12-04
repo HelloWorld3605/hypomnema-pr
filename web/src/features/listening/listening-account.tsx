@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Check, ClipboardPaste, LogIn, LogOut, ShieldAlert, UserRound } from "lucide-react"
-import { useId, useState } from "react"
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react"
 
 import "@/api/client"
 import { getListeningQueryKey } from "@/api/generated/@tanstack/react-query.gen"
@@ -189,39 +189,60 @@ function SignInDialog({ source, again }: { source: ListeningSource; again: boole
   const [waiting, setWaiting] = useState<string | null>(null)
   const [done, setDone] = useState(false)
 
+  const attempt = useRef(0)
+
   const start = useMutation({
     mutationFn: async () => {
+      const run = attempt.current
       await startListeningSignIn({ path: { source: source.name } })
+      return run
     },
-    onSuccess: () => setOpened(true),
+    onSuccess: (run) => {
+      if (run === attempt.current) setOpened(true)
+    },
   })
 
   // One check each time the owner says he signed in, never on a timer: Agent-Reach waits for the user to say the
   // sign-in is done, then runs the action again (sessions.md:10, 29; issue #1383).
   const check = useMutation({
     mutationFn: async () => {
+      const run = attempt.current
       const { data } = await checkListeningSignIn({
         path: { source: source.name },
         body: { label: label.trim() || undefined },
       })
-      return data
+      return { run, data }
     },
-    onSuccess: (data) => {
+    onSuccess: ({ run, data }) => {
+      if (data.done) {
+        void queryClient.invalidateQueries({ queryKey: getListeningQueryKey() })
+        said(`${source.label}'s account is signed in`)
+      }
+      if (run !== attempt.current) return
       if (!data.done) {
         setWaiting(data.waiting ?? null)
         return
       }
       setDone(true)
-      void queryClient.invalidateQueries({ queryKey: getListeningQueryKey() })
-      said(`${source.label}'s account is signed in`)
-      // Closed as the owner closes it, so that the next sign-in starts at its first step (issue #1558).
-      setTimeout(() => change(false), 1200)
     },
   })
+
+  const close = useEffectEvent(() => change(false))
+
+  // Closed as the owner closes it, so that the next sign-in starts at its first step (issue #1558).
+  // Kept in an effect on open and done so closing the dialog or unmounting cancels the timer (issue #1681).
+  useEffect(() => {
+    if (!open || !done) return
+
+    const timer = setTimeout(() => close(), 1200)
+
+    return () => clearTimeout(timer)
+  }, [open, done])
 
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      attempt.current += 1
       setOpened(false)
       setDone(false)
       setWaiting(null)

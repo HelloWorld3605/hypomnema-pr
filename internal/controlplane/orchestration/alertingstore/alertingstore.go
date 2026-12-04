@@ -177,23 +177,33 @@ const MaxRecent = 500
 
 // Store keeps the alerting layer's rows.
 type Store struct {
-	db    *sql.DB
-	clock platform.Clock
-	newID func(prefix string) string
+	db     *sql.DB
+	readDB *sql.DB
+	clock  platform.Clock
+	newID  func(prefix string) string
 	// signal wakes the orchestration's event readers after each commit.
 	signal func()
 }
 
 // New returns the Store over the orchestration database.
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, signal func()) *Store {
-	return &Store{db: db, clock: clock, newID: newID, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, newID: newID, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
 	return storeutil.Write(ctx, s.db, s.clock, s.signal, fn)
 }
 
-func (s *Store) read() *store.Queries { return store.New(s.db) }
+func (s *Store) read() *store.Queries { return store.New(s.readDB) }
 
 // Observe opens a finding for the observation's fingerprint in state, pending or firing, when none is open, and
 // otherwise updates the open one's title, severity, labels, blocks and last seen, leaving its state. It says whether
@@ -461,6 +471,58 @@ func (s *Store) SetSource(ctx context.Context, set SourceSettings) error {
 
 		return nil
 	})
+}
+
+// UpdateSource reads and writes a source's settings in one transaction so concurrent updates preserve omitted fields.
+// When the source was never set, fn receives SourceSettings{Name: name}. Returning an error from fn aborts without
+// writing. fn runs under the SQLite write lock and must not access the database.
+func (s *Store) UpdateSource(
+	ctx context.Context, name string, fn func(current SourceSettings) (SourceSettings, error),
+) (Source, error) {
+	if name == "" {
+		return Source{}, fmt.Errorf("%w: a source needs its name", storeerr.ErrInvalid)
+	}
+
+	var updated store.AlertingSource
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		current := SourceSettings{Name: name}
+
+		row, err := q.GetAlertingSource(ctx, name)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("reading source %s: %w", name, err)
+		default:
+			current = sourceFromRow(row).SourceSettings
+		}
+
+		next, err := fn(current)
+		if err != nil {
+			return err
+		}
+
+		next.Name = name
+
+		if err := q.UpsertAlertingSource(ctx, store.UpsertAlertingSourceParams{
+			Name: next.Name, Enabled: boolInt(next.Enabled), Connection: next.Connection,
+			Bot: sql.NullString{String: next.Bot, Valid: next.Bot != ""}, Now: now,
+		}); err != nil {
+			return fmt.Errorf("setting source %s: %w", name, err)
+		}
+
+		updated, err = q.GetAlertingSource(ctx, name)
+		if err != nil {
+			return fmt.Errorf("reading updated source %s: %w", name, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Source{}, err
+	}
+
+	return sourceFromRow(updated), nil
 }
 
 // GetSource returns a source, or storeerr.ErrNotFound when it was never set.

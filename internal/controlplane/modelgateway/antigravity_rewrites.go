@@ -19,7 +19,7 @@ type Rewrite struct {
 // AntigravityRewrites are the owner's rules for the Antigravity system instruction, in order. The list is empty by
 // default; Hypomnema ships none.
 func (s *Service) AntigravityRewrites(ctx context.Context) ([]Rewrite, error) {
-	rows, err := store.New(s.db).ListAntigravityRewrites(ctx)
+	rows, err := s.read().ListAntigravityRewrites(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading the Antigravity rewrites: %w", err)
 	}

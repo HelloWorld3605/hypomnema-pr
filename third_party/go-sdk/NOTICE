@@ -219,9 +219,10 @@ the full license text.
 
 Used under the Apache License, Version 2.0, and the MIT License for the parts
 not relicensed (the transition note above), as a Go module:
-github.com/modelcontextprotocol/go-sdk v1.9.0 at a6e937f (go.mod).
+github.com/modelcontextprotocol/go-sdk v1.9.1-0.20261201105409-723d70e80d81 (go.mod).
 
 What is used from it (issue #1772): its mcp package is the control plane's
 client of remote MCP servers (internal/controlplane/mcpclient: server/discover,
 the 2025-11-25 initialize, streamable HTTP, MRTR results) and the server of
-Hypomnema's own tools (internal/shared/toolsmcp), for Bots and workers.
+Hypomnema's own tools (internal/shared/toolsmcp), for Bots and workers. Its
+extensions/skills package handles SEP-2640 messages and file verification.

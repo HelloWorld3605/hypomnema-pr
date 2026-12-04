@@ -26,7 +26,7 @@ type ImageProviderSetting struct {
 
 // ImageSettings are the image providers in the order they are asked.
 func (s *Service) ImageSettings(ctx context.Context) ([]ImageProviderSetting, error) {
-	rows, err := store.New(s.db).ListGatewayImageProviders(ctx)
+	rows, err := s.read().ListGatewayImageProviders(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading the image providers' settings: %w", err)
 	}
@@ -124,7 +124,7 @@ type ImageCount struct {
 // ImageCounts are each provider's image requests of the UTC day and month
 // now is in, from the usage rows (an image call is one).
 func (s *Service) ImageCounts(ctx context.Context, now time.Time) (map[string]ImageCount, error) {
-	q := store.New(s.db)
+	q := s.read()
 	month := monthStart(now)
 	day := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
 

@@ -23,6 +23,18 @@ const (
 // Limits implements LimitReader: the windows of each group the account's quota is counted in, as the summary
 // gives them.
 func (a *Antigravity) Limits(ctx context.Context, token Token) ([]Window, error) {
+	// On agy, the quota is agy's own /usage on a node, as Orca reads it, and no Cloud Code call is made (issue #1867).
+	if a.usage != nil {
+		envelope, ok, err := a.usage.ReadUsage(ctx, token.AccountID)
+		if err != nil {
+			return nil, err
+		}
+
+		if ok {
+			return usageWindows(envelope)
+		}
+	}
+
 	var (
 		answer quotaSummary
 		failed []error

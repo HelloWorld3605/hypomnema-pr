@@ -137,7 +137,61 @@ type goRefusalAccounts struct {
 	refused []modelgateway.AccountToken
 }
 
+func (a *goRefusalAccounts) refusedIDs() []string {
+	ids := make([]string, len(a.refused))
+	for i, token := range a.refused {
+		ids[i] = token.AccountID
+	}
+	return ids
+}
+
+func (a *goRefusalAccounts) Token(ctx context.Context, runtime, session string, skip ...string) (
+	modelgateway.AccountToken, error,
+) {
+	a.mu.Lock()
+	refused := a.refusedIDs()
+	a.mu.Unlock()
+
+	return a.accounts.Token(ctx, runtime, session, append(slices.Clone(skip), refused...)...)
+}
+
+func (a *goRefusalAccounts) FirstFree(
+	ctx context.Context, _ string, modelReset func(string) modelgateway.Rest,
+) (modelgateway.Rest, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	refused := a.refusedIDs()
+	ids := a.ids
+	if len(ids) == 0 {
+		ids = []string{"acc_1"}
+	}
+	var first modelgateway.Rest
+	for _, id := range ids {
+		if slices.Contains(refused, id) {
+			continue
+		}
+		rest := modelgateway.Rest{Until: a.cooled[id], Code: a.codes[id], Reason: a.reasons[id]}
+		if a.paidOnly(ctx, id) {
+			rest = modelgateway.Rest{}
+		}
+		if modelReset != nil && modelReset(id).Until.After(rest.Until) {
+			rest = modelReset(id)
+		}
+		if !rest.Until.After(time.Now()) || a.keepCooling || a.none {
+			return modelgateway.Rest{}, nil
+		}
+		if first.Until.IsZero() || rest.Until.Before(first.Until) {
+			first = rest
+		}
+	}
+	return first, nil
+}
+
 func (a *goRefusalAccounts) MarkTokenRefused(_ context.Context, token modelgateway.AccountToken) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	a.refused = append(a.refused, token)
 	return nil
 }

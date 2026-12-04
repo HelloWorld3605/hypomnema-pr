@@ -21,7 +21,7 @@ import (
 
 // AudioSettings reads what the owner set, for each request.
 func (s *Service) AudioSettings(ctx context.Context) (speech.Settings, error) {
-	rows, err := store.New(s.db).ListGatewayAudioProviders(ctx)
+	rows, err := s.read().ListGatewayAudioProviders(ctx)
 	if err != nil {
 		return speech.Settings{}, fmt.Errorf("reading the audio providers' settings: %w", err)
 	}
@@ -250,7 +250,7 @@ type AudioCount struct {
 // model, else speech, whichever model the owner chose then); a request no
 // provider was asked for is no provider's.
 func (s *Service) AudioCounts(ctx context.Context, now time.Time) (map[string]map[string]AudioCount, error) {
-	q := store.New(s.db)
+	q := s.read()
 	month := monthStart(now)
 	day := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
 

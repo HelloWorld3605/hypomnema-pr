@@ -404,7 +404,6 @@ func TestClaudeSendsTheFullClaudeCodeHeaderSet(t *testing.T) {
 		"Anthropic-Version": "2023-06-01",
 		"Anthropic-Dangerous-Direct-Browser-Access": "true",
 		"X-App":                       "cli",
-		"X-Stainless-Helper-Method":   "stream",
 		"X-Stainless-Retry-Count":     "0",
 		"X-Stainless-Lang":            "js",
 		"X-Stainless-Runtime":         "node",

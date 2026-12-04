@@ -19,11 +19,14 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/coder/safedial"
+	"github.com/modelcontextprotocol/go-sdk/extensions/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -57,6 +60,15 @@ type Server struct {
 	URL string
 	// Headers are sent with every request: an API key, a bearer token. Their values are secrets.
 	Headers map[string]string
+	// Issuer names the authorization server whose sign-in OAuth gives the access token of; empty without OAuth.
+	Issuer string
+	// OAuthClient is the client the OAuth grant was issued to, without its secret: with Issuer and URL it names the
+	// grant, so another client at the same address and issuer opens another session. Empty without a grant.
+	OAuthClient string `json:"oauth_client,omitempty"`
+	// OAuth gives the access token sent as Authorization: Bearer, for a server signed in to with OAuth (oauth.go).
+	OAuth Tokens `json:"-"`
+	// Secrets are more values no text shown may hold: the access token in use, a client's secret.
+	Secrets []string `json:"-"`
 	// ConnectTimeout and CallTimeout are the server's own; zero is the default.
 	ConnectTimeout time.Duration
 	CallTimeout    time.Duration
@@ -69,6 +81,9 @@ func (s Server) connectTimeout() time.Duration {
 
 	return DefaultConnectTimeout
 }
+
+// Timeout is the server's connect timeout: its own, or the default.
+func (s Server) Timeout() time.Duration { return s.connectTimeout() }
 
 func (s Server) callTimeout() time.Duration {
 	if s.CallTimeout > 0 {
@@ -190,7 +205,9 @@ type connected struct {
 	session  *Session
 	protocol string
 	tools    []*mcp.Tool
-	err      error
+	// redact hides what the session sent: its headers, its secrets and the access tokens it was given.
+	redact redactor
+	err    error
 }
 
 // await runs a connect and gives up on it when ctx ends, as Coder's awaitConnect (mcpclient.go:625-649): the SDK's
@@ -226,7 +243,7 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 	transport := guarded.Clone()
 	transport.ResponseHeaderTimeout = max(srv.connectTimeout(), srv.callTimeout())
 
-	auth := &authWatch{base: transport, headers: maps.Clone(srv.Headers)}
+	auth := &authWatch{base: transport, headers: maps.Clone(srv.Headers), secrets: slices.Clone(srv.Secrets)}
 	httpClient := *c.http
 	httpClient.Transport = auth
 
@@ -237,11 +254,15 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 		// mcp/mrtr.go:20-30).
 		MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true},
 	}
+	opts.Capabilities.AddExtension(skills.ExtensionID, nil)
 	if changed != nil {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}
 
 	client := mcp.NewClient(c.impl, opts)
+	if err := skills.AddMethods(client); err != nil {
+		return nil, err
+	}
 
 	mcpTransport := &mcp.StreamableClientTransport{
 		Endpoint: srv.URL, HTTPClient: &httpClient,
@@ -250,6 +271,14 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 		// Coder's agent does, since the SDK opens it on a context the connect timeout does not end
 		// (agent/x/agentmcp/manager.go:940-950).
 		DisableStandaloneSSE: changed == nil,
+		// A skill file is base64 in one event, and the SDK resolves this at
+		// Connect, before the server's capabilities are known. Every session
+		// therefore carries the size that fits a bundle at SEP-2640's limit;
+		// it stays a fixed cap, not one raised to the response limit.
+		MaxEventSize: int(maxSkillEventBytes),
+	}
+	if srv.OAuth != nil {
+		mcpTransport.OAuthHandler = &tokenHandler{tokens: srv.OAuth, watch: auth}
 	}
 
 	cs, err := client.Connect(ctx, mcpTransport, nil)
@@ -293,6 +322,10 @@ func (s *Session) Close() error {
 
 // Tools reads the server's tools, every page, bounded by ctx.
 func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
+	if s.contentOnly() {
+		return nil, nil
+	}
+
 	var out []*mcp.Tool
 
 	for tool, err := range s.cs.Tools(ctx, nil) {
@@ -317,19 +350,48 @@ func (s *Session) Tools(ctx context.Context) ([]*mcp.Tool, error) {
 // Listing is a server's tools as listed, and how long the list may be kept (issue #1772, decision 10).
 type Listing struct {
 	Tools []*mcp.Tool
+	// Capabilities are those advertised by the session that produced the listing.
+	Capabilities *mcp.ServerCapabilities
 	// TTL is how long the list is fresh, 2026-07-28's ttlMs (SEP-2549), the least of its pages': zero is stale at
 	// once, as the SDK's own cache takes it (mcp/cache.go). UntilChanged says the revision has no TTL (2025-11-25):
 	// the list is kept until the server says it changed, as the clients of that revision keep it.
 	TTL          time.Duration
 	UntilChanged bool
+	// redactor hides every credential the responses that listed the tools carried, which the session noted as it
+	// sent them: the token a refresh replaced too, not only the one the vault has now.
+	redactor redactor
 }
+
+// Supports reports whether the server advertised the capability for op.
+func (l Listing) Supports(op ContentOperation) bool { return op.supported(l.Capabilities) }
+
+func (s *Session) contentOnly() bool {
+	caps := s.capabilities()
+
+	return caps.Tools == nil && (caps.Resources != nil || caps.Prompts != nil)
+}
+
+// Hide is text with what the responses that listed these tools carried of a credential hidden, whatever its length:
+// a tool's name, title or description, shown to an agent. It is the version that answered, so a cached list stays
+// hidden when the vault's token rotates.
+func (l Listing) Hide(text string) string { return l.redactor.hide(text) }
+
+// HideJSON is v as JSON, each text in it hidden as Hide does, but for the fields that say what a part is (its type):
+// a tool's schema, shown to an agent.
+func (l Listing) HideJSON(v any) (json.RawMessage, error) { return hideJSON(l.redactor, v) }
 
 // List reads the server's tools, every page, within the server's connect timeout, with how long they may be kept.
 func (s *Session) List(ctx context.Context) (Listing, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.server.connectTimeout())
 	defer cancel()
 
-	out := Listing{UntilChanged: s.Protocol() < "2026-07-28"}
+	out := Listing{UntilChanged: s.Protocol() < "2026-07-28", Capabilities: s.capabilities()}
+	if s.contentOnly() {
+		out.UntilChanged = true // The capabilities are fixed for this session.
+
+		return out, nil
+	}
+
 	params := &mcp.ListToolsParams{}
 
 	for page := 0; ; page++ {
@@ -356,6 +418,8 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 		}
 
 		if res.NextCursor == "" {
+			out.redactor = s.auth.redactor()
+
 			return out, nil
 		}
 
@@ -367,19 +431,12 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 	}
 }
 
-// Hide is text with what it holds of the headers sent to the server hidden, whatever its length: a tool's name or
-// description, shown to an agent.
-func (s Server) Hide(text string) string { return newRedactor(s.Headers).hide(text) }
-
-// HideJSON is v as JSON, each text in it hidden as Hide does, but for the fields that say what a part is (its type):
-// a tool's schema, shown to an agent.
-func (s Server) HideJSON(v any) (json.RawMessage, error) {
+func hideJSON(r redactor, v any) (json.RawMessage, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
 
-	r := newRedactor(s.Headers)
 	if len(r.needles) == 0 {
 		return raw, nil
 	}
@@ -396,9 +453,12 @@ func (s Server) HideJSON(v any) (json.RawMessage, error) {
 // InputRequired, by its ids, and the state it gave back.
 type Call struct {
 	Tool      string
+	Operation ContentOperation
 	Arguments json.RawMessage
 	Answers   mcp.InputResponseMap
 	State     string
+	// ConnectionLabel is the host-assigned origin of a skill.
+	ConnectionLabel string
 }
 
 // Result is what a call gave: the tool's result, or the input the server asks for before it runs.
@@ -407,6 +467,8 @@ type Result struct {
 	Tool *mcp.CallToolResult
 	// Input is what the server asks for (resultType input_required); nil when the tool ran.
 	Input *InputRequired
+	// SkillDiagnostics counts dropped entries by fixed reason. It contains no remote text.
+	SkillDiagnostics map[string]int
 }
 
 // InputRequired is a server's request for input before a call can go on (SEP-2322, MRTR): what it asks, by the
@@ -442,6 +504,10 @@ func (s *Session) Call(ctx context.Context, call Call) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.server.callTimeout())
 	defer cancel()
 
+	if call.Operation != "" {
+		return s.callContent(ctx, call)
+	}
+
 	params := &mcp.CallToolParams{
 		Name: call.Tool, InputResponses: call.Answers, RequestState: call.State,
 	}
@@ -454,7 +520,7 @@ func (s *Session) Call(ctx context.Context, call Call) (Result, error) {
 		return Result{}, s.auth.explain("calling "+call.Tool, err)
 	}
 
-	r := newRedactor(s.server.Headers)
+	r := s.auth.redactor()
 
 	if res.NeedsInput() || len(res.InputRequests) > 0 || res.RequestState != "" {
 		input := inputOf(res)
@@ -539,13 +605,13 @@ func (c *Client) Check(ctx context.Context, srv Server) Status {
 			return connected{err: err}
 		}
 
-		return connected{tools: tools, protocol: s.Protocol()}
+		return connected{tools: tools, protocol: s.Protocol(), redact: s.auth.redactor()}
 	})
 	if got.err != nil {
 		return failed(ctx, got.err)
 	}
 
-	r := newRedactor(srv.Headers)
+	r := got.redact
 	names := make([]string, 0, len(got.tools))
 
 	for _, t := range got.tools {
@@ -575,7 +641,30 @@ func failed(ctx context.Context, err error) Status {
 type authWatch struct {
 	base    http.RoundTripper
 	headers map[string]string
+	secrets []string
 	refused atomic.Bool
+
+	// mu guards sent, the access tokens the session was given to send, which a server's error may echo.
+	mu   sync.Mutex
+	sent []string
+}
+
+// note keeps an access token the session sends.
+func (a *authWatch) note(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if !slices.Contains(a.sent, token) {
+		a.sent = append(a.sent, token)
+	}
+}
+
+// redactor hides the headers sent, the secrets and every access token the session was given.
+func (a *authWatch) redactor() redactor {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return newRedactor(a.headers, append(slices.Clone(a.secrets), a.sent...)...)
 }
 
 func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -587,11 +676,19 @@ func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	resp, err := a.base.RoundTrip(req)
-	if err == nil && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
+	if err != nil {
+		return nil, err
+	}
+
+	if req.Context().Value(skillResponseLimitKey{}) != nil {
+		resp.Body = http.MaxBytesReader(nil, resp.Body, maxSkillResponseBytes)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		a.refused.Store(true)
 	}
 
-	return resp, err
+	return resp, nil
 }
 
 // explain wraps an error of the SDK's: ErrSignInRequired when the server refused the credential. Its text holds no
@@ -603,5 +700,5 @@ func (a *authWatch) explain(doing string, err error) error {
 
 	wrapped := fmt.Errorf("%s: %w", doing, err)
 
-	return &redactedError{text: newRedactor(a.headers).text(wrapped.Error()), err: wrapped}
+	return &redactedError{text: a.redactor().text(wrapped.Error()), err: wrapped}
 }

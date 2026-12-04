@@ -124,8 +124,9 @@ type ChannelChat struct {
 
 // Store keeps the Channels.
 type Store struct {
-	db    *sql.DB
-	clock platform.Clock
+	db     *sql.DB
+	readDB *sql.DB
+	clock  platform.Clock
 	// signal wakes the orchestration's event readers after each commit.
 	signal func()
 }
@@ -133,7 +134,16 @@ type Store struct {
 // New returns the Store over the orchestration database. signal is the
 // root's, called after each commit as for every other write.
 func New(db *sql.DB, clock platform.Clock, signal func()) *Store {
-	return &Store{db: db, clock: clock, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
@@ -141,7 +151,7 @@ func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) 
 }
 
 func (s *Store) read() *store.Queries {
-	return store.New(s.db)
+	return store.New(s.readDB)
 }
 
 func channelFromRow(r store.Channel) Channel {
@@ -722,11 +732,41 @@ func channelGroupFromRow(r store.ChannelGroup) ChannelGroup {
 	}
 }
 
+// ErrChannelMessageDone is a Channel's message already handled, or no longer kept.
+var ErrChannelMessageDone = fmt.Errorf("%w: the channel's message was handled already", storeerr.ErrConflict)
+
 // JoinChannelGroup records a group the Channel's bot is in. A name Lark
 // gives replaces the one kept; an empty one keeps it. A group already known
 // keeps whether it is on.
 func (s *Store) JoinChannelGroup(ctx context.Context, channel, chatID, name string) error {
 	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		return q.UpsertChannelGroup(ctx, store.UpsertChannelGroupParams{
+			Channel: channel, ExternalChatID: chatID, Name: strings.TrimSpace(name), Now: now,
+		})
+	}); err != nil {
+		return fmt.Errorf("recording Lark group %s of channel %s: %w", chatID, channel, err)
+	}
+
+	return nil
+}
+
+// JoinChannelGroupFrom records a group the Channel's bot was mentioned in and
+// marks that pending message done in the same write (issue #1745), so a stop
+// or resync right after cannot replay the message and re-add a group the bot
+// has left. It fails with ErrChannelMessageDone when messageID is not pending.
+func (s *Store) JoinChannelGroupFrom(ctx context.Context, channel, chatID, name, messageID string) error {
+	if err := s.write(ctx, func(q *store.Queries, now int64) error {
+		done, err := q.FinishChannelMessage(ctx, store.FinishChannelMessageParams{
+			Channel: channel, MessageID: messageID,
+		})
+		if err != nil {
+			return fmt.Errorf("finishing message %s of channel %s: %w", messageID, channel, err)
+		}
+
+		if done != 1 {
+			return fmt.Errorf("%w: message %s of channel %s", ErrChannelMessageDone, messageID, channel)
+		}
+
 		return q.UpsertChannelGroup(ctx, store.UpsertChannelGroupParams{
 			Channel: channel, ExternalChatID: chatID, Name: strings.TrimSpace(name), Now: now,
 		})

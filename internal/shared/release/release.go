@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -88,13 +89,14 @@ func Newer(a, b string) bool {
 	return false
 }
 
-// get asks for url and returns its answer when its status is 200. An answer whose status is not an HTTP status, as
-// GitHub's asset host answers 618 to a signed link that has expired, is asked again from url after each of
+// get asks for rawURL and returns its answer when its status is 200. An answer whose status is not an HTTP status, as
+// GitHub's asset host answers 618 to a signed link that has expired, is asked again from rawURL after each of
 // retryWaits; every other status is an error at once (issue #1628, after Memry PR 1623 and mise PR 16283). A status
-// error names the tries and records each redirect hop, never a URL, a query or a token.
-func get(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
-	if !AllowedURL(url) {
-		return nil, fmt.Errorf("release URL %q is not https", url)
+// error names the tries and records each redirect hop, never a URL, a query or a token; transport errors strip any
+// query, fragment or userinfo from the URL (issue #1641).
+func get(ctx context.Context, client *http.Client, rawURL string) (*http.Response, error) {
+	if !AllowedURL(rawURL) {
+		return nil, fmt.Errorf("release URL %q is not https", redactURL(rawURL))
 	}
 
 	if client == nil {
@@ -104,14 +106,14 @@ func get(ctx context.Context, client *http.Client, url string) (*http.Response, 
 	var tries []string
 
 	for try := 1; ; try++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
-			return nil, fmt.Errorf("building the request for %s: %w", url, err)
+			return nil, fmt.Errorf("building the request for %s: %w", redactURL(rawURL), sanitizeURLError(err))
 		}
 
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("fetching %s: %w", url, err)
+			return nil, fmt.Errorf("fetching %s: %w", redactURL(rawURL), sanitizeURLError(err))
 		}
 
 		if resp.StatusCode == http.StatusOK {
@@ -150,6 +152,55 @@ func wait(ctx context.Context, d time.Duration) error {
 // named names what req asks for, its file and its host, without the rest of its URL.
 func named(req *http.Request) string {
 	return path.Base(req.URL.Path) + " from " + req.URL.Host
+}
+
+// redactURL strips query parameters, fragments, and userinfo from a URL so signed asset links never reach an error
+// message or log (issue #1641).
+func redactURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+
+	if u, err := url.Parse(raw); err == nil {
+		u.User = nil
+		u.RawQuery = ""
+		u.ForceQuery = false
+		u.Fragment = ""
+		u.RawFragment = ""
+
+		return u.String()
+	}
+
+	// If parsing failed (e.g. an invalid percent-escape in the query), cut off query/fragment and try again.
+	clean, _, _ := strings.Cut(raw, "#")
+	clean, _, _ = strings.Cut(clean, "?")
+
+	if u, err := url.Parse(clean); err == nil {
+		u.User = nil
+		u.RawQuery = ""
+		u.ForceQuery = false
+		u.Fragment = ""
+		u.RawFragment = ""
+
+		return u.String()
+	}
+
+	return "<redacted URL>"
+}
+
+// sanitizeURLError rebuilds any *url.Error in err with its URL redacted so Go's net/http transport errors do not
+// leak signed redirect links (issue #1641).
+func sanitizeURLError(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+
+	return &url.Error{
+		Op:  urlErr.Op,
+		URL: redactURL(urlErr.URL),
+		Err: sanitizeURLError(urlErr.Err),
+	}
 }
 
 func count(n int, one, many string) string {
@@ -250,7 +301,7 @@ func ReadManifest(ctx context.Context, client *http.Client, url string) (Manifes
 	}
 
 	if err := scanner.Err(); err != nil {
-		return Manifest{}, fmt.Errorf("reading the release manifest: %w", err)
+		return Manifest{}, fmt.Errorf("reading the release manifest: %w", sanitizeURLError(err))
 	}
 
 	switch {
@@ -289,11 +340,11 @@ func Download(ctx context.Context, client *http.Client, m Manifest, path string)
 	}
 
 	if err != nil {
-		return fmt.Errorf("downloading %s: %w", m.URL, err)
+		return fmt.Errorf("downloading %s: %w", redactURL(m.URL), sanitizeURLError(err))
 	}
 
 	if n > MaxBinaryBytes {
-		return fmt.Errorf("the download from %s is larger than %d bytes", m.URL, MaxBinaryBytes)
+		return fmt.Errorf("the download from %s is larger than %d bytes", redactURL(m.URL), MaxBinaryBytes)
 	}
 
 	if got := hex.EncodeToString(sum.Sum(nil)); got != m.SHA256 {

@@ -21,6 +21,7 @@ type modelCooling struct {
 	first time.Time
 	// code is why the account free first rests (issue #1305).
 	code      CoolingCode
+	reason    string
 	notServed bool
 	other     bool
 }
@@ -30,7 +31,7 @@ func (c *modelCooling) add(err error) bool {
 	switch {
 	case errors.As(err, &cooling):
 		if c.first.IsZero() || cooling.Until.Before(c.first) {
-			c.first, c.code = cooling.Until, cooling.Code
+			c.first, c.code, c.reason = cooling.Until, cooling.Code, cooling.Reason
 		}
 		return true
 	case errors.Is(err, ErrNoAccount):
@@ -48,7 +49,9 @@ func (c *modelCooling) add(err error) bool {
 // coolingResponse is the answer when no target of a model answered and none failed otherwise: 429 until the first
 // account is free again, or, when no target cools and no account's list has the model on one, 404 model_not_served
 // (issue #814); nil otherwise.
-func (s *Server) coolingResponse(ctx context.Context, route string, c modelCooling, record *Usage) *http.Response {
+func (s *Server) coolingResponse(
+	ctx context.Context, route string, c modelCooling, record *Usage, asked int,
+) *http.Response {
 	if c.other {
 		return nil
 	}
@@ -68,9 +71,23 @@ func (s *Server) coolingResponse(ctx context.Context, route string, c modelCooli
 	now := s.svc.clock.Now()
 	s.recordModelCooling(ctx, route, record.Model, c.first, now)
 
+	var refusal string
+	if sv, ok := ctx.Value(servedKey{}).(*served); ok {
+		refusal = sv.refusal
+	}
 	noteServed(ctx, "")
 	record.Status, record.Outcome = http.StatusTooManyRequests, OutcomeNoAccount
-	record.Error = accountsCoolingMessage
+	switch {
+	case refusal != "":
+		record.Error = refusal
+		if asked > 0 {
+			record.Tokens.estimate(asked, 0)
+		}
+	case c.reason != "":
+		record.Error = clip(c.reason, maxErrorText)
+	default:
+		record.Error = accountsCoolingMessage
+	}
 
 	return accountCoolingResponse(route, c.first, c.code, now)
 }

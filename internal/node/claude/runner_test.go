@@ -246,8 +246,14 @@ func emitNotice(out *json.Encoder, mode string) bool {
 		// No real turn follows: the CLI goes idle and waits for input.
 		emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 	}
+	if mode == "notice" {
+		// Give the supervisor time to read the notice and close stdin if it failed to skip it, so the close cannot
+		// race behind the permission request that follows (issue #1642).
+		time.Sleep(500 * time.Millisecond)
+		return false
+	}
 
-	return mode != "notice"
+	return true
 }
 
 func emitInterimResult(out *json.Encoder, mode string) {
@@ -442,10 +448,20 @@ type rig struct {
 	worktree string
 }
 
+func socketTestHome(t *testing.T) string {
+	t.Helper()
+
+	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+
+	return home
+}
+
 func newRig(t *testing.T, mode string) *rig {
 	t.Helper()
 
-	home := t.TempDir()
+	home := socketTestHome(t)
 
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -725,6 +741,7 @@ func TestEmptyTaskNotificationResultKeepsInputOpen(t *testing.T) {
 	g := newRig(t, "notice")
 	r := newReporter("dsp_1")
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	t.Cleanup(func() { g.sup.Release(r.ID()) })
 	r.wait(t)
 
 	require.Len(t, r.finished, 1)
@@ -745,6 +762,7 @@ func TestOtherNotificationResultsCloseInput(t *testing.T) {
 			g := newRig(t, mode)
 			r := newReporter("dsp_1")
 			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+			t.Cleanup(func() { g.sup.Release(r.ID()) })
 			r.wait(t)
 
 			require.Len(t, r.finished, 1)

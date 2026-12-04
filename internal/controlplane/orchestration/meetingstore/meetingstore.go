@@ -225,6 +225,7 @@ type Settings struct {
 // Store keeps the meetings.
 type Store struct {
 	db     *sql.DB
+	readDB *sql.DB
 	clock  platform.Clock
 	newID  func(prefix string) string
 	signal func()
@@ -232,14 +233,23 @@ type Store struct {
 
 // New returns the Store over the orchestration database.
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, signal func()) *Store {
-	return &Store{db: db, clock: clock, newID: newID, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, newID: newID, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
 	return storeutil.Write(ctx, s.db, s.clock, s.signal, fn)
 }
 
-func (s *Store) read() *store.Queries { return store.New(s.db) }
+func (s *Store) read() *store.Queries { return store.New(s.readDB) }
 
 // NewMeeting is a recording the owner uploaded.
 type NewMeeting struct {

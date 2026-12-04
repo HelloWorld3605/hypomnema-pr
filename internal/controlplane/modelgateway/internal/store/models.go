@@ -112,3 +112,11 @@ type GatewayUsageDaily struct {
 	NoAccount             int64
 	PolicyRefusals        int64
 }
+
+type SubscriptionLimitReading struct {
+	AccountID   string
+	WindowName  string
+	UsedPercent float64
+	ResetsAt    sql.NullInt64
+	ReadAt      int64
+}

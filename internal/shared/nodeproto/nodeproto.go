@@ -46,6 +46,9 @@ const (
 	// PathEgress is the WebSocket a node opens for one egress tunnel (issue #1825), with the stream it was given as
 	// ?stream=: the control plane's model requests leave through it to the address the message names.
 	PathEgress = "/node/v1/egress"
+	// PathAgy is the WebSocket a node opens for one turn of the official Antigravity CLI (issue #1867), with the
+	// stream it was given as ?stream=: the control plane sends one AgyRequest and reads AgyEvents until the last.
+	PathAgy = "/node/v1/agy"
 )
 
 // TakeSumHeader carries an uploaded file's SHA-256, in hex.
@@ -176,6 +179,9 @@ const (
 	// TypeEgressOpen asks the node to open an egress tunnel to an address (issue #1825); the node opens a
 	// connection to PathEgress, as it does to PathTerminal for a terminal, and forwards bytes both ways.
 	TypeEgressOpen Type = "egress_open"
+	// TypeAgyOpen asks the node to serve one Antigravity turn or quota reading with its `agy` (issue #1867); the
+	// node opens a connection to PathAgy, as it does to PathEgress for a tunnel.
+	TypeAgyOpen Type = "agy_open"
 )
 
 // Message is one envelope.
@@ -477,6 +483,100 @@ type TerminalOpen struct {
 type EgressOpen struct {
 	StreamID string `json:"stream_id"`
 	Addr     string `json:"addr"`
+}
+
+// AgyOpen asks a node to open an agy stream (issue #1867).
+type AgyOpen struct {
+	StreamID string `json:"stream_id"`
+}
+
+// The kinds of an AgyRequest.
+const (
+	// AgyTurn runs one chat turn on `agy acp`.
+	AgyTurn = "turn"
+	// AgyUsage reads the account's quota with `agy -p /usage`.
+	AgyUsage = "usage"
+)
+
+// MaxAgyRequestBytes bounds the one message of a request on an agy stream: a whole conversation as OpenAI's chat
+// body.
+const MaxAgyRequestBytes = 32 << 20
+
+// AgyRequest is the first and only message the control plane sends on an agy stream. The control plane owns the
+// account's tokens and their refresh; the node writes the snapshot into the account's own home for agy to read and
+// sends nothing of it back.
+type AgyRequest struct {
+	Kind        string          `json:"kind"`
+	AccountID   string          `json:"account_id"`
+	Credentials AgyCredentials  `json:"credentials"`
+	Model       string          `json:"model,omitempty"`
+	Body        json.RawMessage `json:"body,omitempty"`
+}
+
+// AgyCredentials is an Antigravity account's OAuth pair, as agy's file token store keeps it.
+type AgyCredentials struct {
+	AccessToken  string    `json:"access_token"`
+	RefreshToken string    `json:"refresh_token"`
+	Expiry       time.Time `json:"expiry"`
+}
+
+// The kinds of an AgyEvent.
+const (
+	AgyText     = "text"
+	AgyThinking = "thinking"
+	// AgyToolCall ends the turn with a call of one of the client's tools.
+	AgyToolCall = "tool_call"
+	// AgyDone ends a turn that answered.
+	AgyDone = "done"
+	// AgyFailed ends a turn or a reading that failed; Error says why.
+	AgyFailed = "error"
+	// AgyUsageRead carries `agy -p /usage`'s output and ends the reading.
+	AgyUsageRead = "usage"
+)
+
+// The kinds of an AgyError, from 9router-go's agy errors (internal/acp/agy/turn.go).
+const (
+	// AgyErrAuth: agy needs a new sign-in, or Google refused the token.
+	AgyErrAuth = "auth"
+	// AgyErrQuota: the account's quota or rate limit; the message keeps agy's words, with its "Resets in".
+	AgyErrQuota = "quota"
+	// AgyErrPolicy: the account is disabled or banned, or has no license.
+	AgyErrPolicy = "policy"
+	// AgyErrRefusal: the model refused the request (stop reason refusal); nothing of the account is at fault.
+	AgyErrRefusal = "refusal"
+	// AgyErrStall: agy only ever said it checks something in the background.
+	AgyErrStall = "stall"
+	// AgyErrNoModel: the account does not offer the model.
+	AgyErrNoModel = "no_model"
+	// AgyErrBusy: every agy worker of the node is taken and the wait ran out; nothing of the account is at fault.
+	AgyErrBusy = "busy"
+	// AgyErrUnavailable: the node has no agy it can run, or one too old.
+	AgyErrUnavailable = "unavailable"
+	// AgyErrFailed: any other failure.
+	AgyErrFailed = "failed"
+)
+
+// AgyEvent is one message the node sends on an agy stream.
+type AgyEvent struct {
+	Kind     string           `json:"kind"`
+	Text     string           `json:"text,omitempty"`
+	ToolCall *AgyToolCallPart `json:"tool_call,omitempty"`
+	Error    *AgyError        `json:"error,omitempty"`
+	// Usage is agy's print envelope of /usage, as it wrote it.
+	Usage json.RawMessage `json:"usage,omitempty"`
+}
+
+// AgyToolCallPart is a call agy made to one of the client's tools, as OpenAI's tool_calls name it.
+type AgyToolCallPart struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// AgyError is why an agy turn or reading failed.
+type AgyError struct {
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
 }
 
 // FilesRequest asks a node about a file or folder of one of its worktrees

@@ -355,9 +355,17 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-web-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-web-${{ runner.os }}-
+          key: go-web-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            go-web-${{ runner.os }}-${{ runner.arch }}-
+            go-web-${{ runner.os }}-
+      # Populate the full module cache before Playwright starts `go run ./tests/server` so a partial cache never forces
+      # live proxy downloads inside Playwright's webServer (issue #1459).
+      - name: Download Go modules
+        timeout-minutes: 5
+        run: go mod download
       - name: make web-install
+        timeout-minutes: 5
         run: make web-install
       # Chromium is kept between runs, as t3code's CI keeps it: downloading it and running apt on every run was
       # most of this job, and a stalled download held a pull request for minutes.

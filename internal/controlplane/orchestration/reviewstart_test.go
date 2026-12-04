@@ -1,0 +1,812 @@
+package orchestration
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/githost"
+)
+
+// The heads of the pull request in the scenarios of issue #1801: first is pushed when the author finishes, second by
+// its fix round.
+const (
+	firstHead  = "bb0eaebac2b5be9cd87746dc05be515f99e96335"
+	secondHead = "c0ffee00c2b5be9cd87746dc05be515f99e96335"
+	startedPR  = "https://github.com/kl3inIT/hypomnema/pull/1760"
+)
+
+// reviewWorld is a world with an open Run on kl3inIT/hypomnema in a chat, and the pull request the follower reads:
+// its state is pr, which a scenario changes.
+type reviewWorld struct {
+	*world
+
+	chat string
+	pr   githost.RequestState
+}
+
+func newReviewWorld(t *testing.T) *reviewWorld {
+	t.Helper()
+
+	w := &reviewWorld{world: newWorld(t)}
+	chat, err := w.s.CreateChat(t.Context(), "", "Ship the fix")
+	require.NoError(t, err)
+	w.chat = chat.ID
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{
+		Objective: "Ship the fix", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(t, err)
+
+	return w
+}
+
+// green is the pull request open at head, its required check passed at t0 and CodeRabbit's as said: "" for no
+// check, "pending" while it reviews, else its conclusion.
+func green(head, codeRabbit string) githost.RequestState {
+	st := githost.RequestState{
+		Status: githost.RequestOpen, Head: head, Branch: "hyp/x", Checks: 1, Completed: t0.UTC().Format(time.RFC3339),
+	}
+
+	switch codeRabbit {
+	case "pending":
+		st.Pending = []string{codeRabbitCheck}
+	case "FAILURE", "CANCELLED": //nolint:misspell // GitHub's value
+		// Without a required check every check is judged, CodeRabbit's too (githost.ciOf).
+		st.Failing = []string{codeRabbitCheck}
+	}
+
+	return st
+}
+
+// author runs a Task of kind until it succeeds with the pull request.
+func (w *reviewWorld) author(kind, spec string) Task {
+	w.t.Helper()
+
+	task := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Kind: kind, Spec: spec})[0]
+	_, c := w.start(task.ID)
+	require.NoError(w.t, w.finish(c, withPR(success("Opened the pull request; a review comes first."), startedPR)))
+
+	return task
+}
+
+// follow runs the follower's minute pass over the pull request as it is now.
+func (w *reviewWorld) follow() {
+	w.t.Helper()
+
+	read := func(_ context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+		require.True(w.t, ok)
+		r.Repo = f.Repo
+
+		return r, w.pr, nil
+	}
+	require.NoError(w.t, w.s.FollowPullRequests(w.t.Context(), read, true))
+}
+
+// reviews are the reviewer Tasks of the Run, in order.
+func (w *reviewWorld) reviews() []Task {
+	w.t.Helper()
+
+	tasks, err := w.s.ListTasks(w.t.Context(), w.run.ID)
+	require.NoError(w.t, err)
+
+	var out []Task
+
+	for _, t := range tasks {
+		if reviewerProfile(t.Profile) {
+			out = append(out, t)
+		}
+	}
+
+	return out
+}
+
+// Scenario (issue #1801, PR #1760): a narrow Task's pull request goes green with no review. While its CI runs
+// nothing is created; once it is green the control plane creates exactly one reviewer Task, review_of the author in
+// the same Run, with the spec the review reference gives; later passes and the GitHub App's delivery add none.
+func TestAGreenHeadOfANarrowTasksPullRequestGetsOneReviewerTask(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	author := w.author("narrow", "Fix the duplicate retry; preserve the response shape.")
+
+	w.pr = green(firstHead, "")
+	w.pr.Pending = []string{"Required"}
+	w.follow()
+	assert.Empty(t, w.reviews(), "no review while its CI runs")
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	w.follow()
+
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+	started, err := w.s.StartReviewOf(t.Context(), r, func(context.Context) (githost.RequestState, error) {
+		return w.pr, nil
+	})
+	require.NoError(t, err)
+	assert.Zero(t, started, "the delivery after the pass adds none")
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1, "exactly one reviewer Task")
+	review := reviews[0]
+	assert.Equal(t, "reviewer", review.Profile)
+	assert.Equal(t, "narrow", review.Kind)
+	assert.Equal(t, w.run.ID, review.RunID)
+	assert.Equal(t, TaskReady, review.Status)
+	assert.True(t, strings.HasPrefix(review.Spec, "Review pull request: "+startedPR+"\nHead: "+firstHead+"\n"),
+		review.Spec)
+	assert.Contains(t, review.Spec, "## The spec the change was made from (Task "+author.ID+")\n\n"+
+		"Fix the duplicate retry; preserve the response shape.")
+	assert.NotContains(t, review.Spec, "Opened the pull request", "round 1 gets no author's report")
+
+	row, err := w.s.read().GetTask(t.Context(), review.ID)
+	require.NoError(t, err)
+	assert.NotEmpty(t, row.AuthorVendor, "review_of: the scheduler excludes the author's vendor")
+
+	// No other vendor's entry can run it in this world: it waits like any Task, and says why (#1424).
+	w.schedule()
+	waiting := w.task(review.ID)
+	assert.Equal(t, TaskReady, waiting.Status)
+	assert.NotEmpty(t, waiting.WaitingReason, "the Run shows why it waits")
+}
+
+// Scenario (issue #1801): a quick Task's pull request needs green CI and no worker review: it gets none.
+func TestAQuickTasksGreenPullRequestGetsNoReviewer(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("quick", "Rename the setting.")
+	w.pr = green(firstHead, "")
+	w.follow()
+	assert.Empty(t, w.reviews())
+}
+
+// Scenario (issue #1801): the author pushes a new head while the review of the old one has not run yet. The newer
+// head supersedes it: the old reviewer Task is canceled and one for the new head is created.
+func TestANewPushSupersedesTheOlderReview(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("broad", "Refactor the callers.")
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	old := w.reviews()[0]
+
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 2)
+	assert.Equal(t, TaskCanceled, w.task(old.ID).Status, "the older head's review is superseded")
+	assert.Contains(t, reviews[1].Spec, "Head: "+secondHead)
+	assert.Equal(t, TaskReady, reviews[1].Status)
+
+	w.follow()
+	assert.Len(t, w.reviews(), 2, "one reviewer Task per head")
+}
+
+// Scenario (issue #1801; owner, 2026-12-03: "coderabbit bỏ qua là bỏ qua coderabbit luôn"): CodeRabbit skipped,
+// rate limited, failed, canceled or absent does not hold the review; only its review in progress on the head is
+// waited for, and only for codeRabbitWait after the rest of the CI ended.
+func TestCodeRabbitHoldsTheReviewOnlyWhileItReviewsWithinTheBound(t *testing.T) {
+	t.Parallel()
+
+	now := t0
+	for _, c := range []string{"", "SKIPPED", "NEUTRAL", "FAILURE", "CANCELLED"} { //nolint:misspell // GitHub's value
+		assert.Equal(t, reviewDueNow, reviewDue(green(firstHead, c), now), "CodeRabbit %q", c)
+	}
+
+	inProgress := green(firstHead, "pending")
+	assert.Equal(t, reviewWaiting, reviewDue(inProgress, now))
+	assert.Equal(t, reviewWaiting, reviewDue(inProgress, now.Add(codeRabbitWait-time.Second)))
+	assert.Equal(t, reviewDueNow, reviewDue(inProgress, now.Add(codeRabbitWait)), "the bound passed")
+
+	red := green(firstHead, "")
+	red.Failing = []string{"Required"}
+	assert.Equal(t, reviewNotDue, reviewDue(red, now))
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	w.pr = inProgress
+	w.follow()
+	assert.Empty(t, w.reviews(), "CodeRabbit reviews the head")
+
+	w.clock.now = t0.Add(codeRabbitWait)
+	w.follow()
+	assert.Len(t, w.reviews(), 1, "started at the bound without CodeRabbit")
+}
+
+// Scenario (issue #1801): the coordinator created the reviewer Task of the head itself, before the control plane
+// saw it green, as its guide said until now; or one without its head. Neither is duplicated.
+func TestAReviewerTaskTheCoordinatorCreatedIsNotDuplicated(t *testing.T) {
+	t.Parallel()
+
+	for name, spec := range map[string]string{
+		"at the head":     "Review pull request: " + startedPR + "\nHead: " + firstHead[:8] + "\n\nReview it.",
+		"without a head":  "Review pull request: " + startedPR + "\n\nReview it.",
+		"in another case": "Review the PR " + startedPR + "\nHead: " + firstHead,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newReviewWorld(t)
+			author := w.author("narrow", "Fix it.")
+			w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow", ReviewOf: author.ID, Spec: spec})
+
+			w.pr = green(firstHead, "")
+			w.follow()
+			assert.Len(t, w.reviews(), 1)
+		})
+	}
+}
+
+// Scenario (issue #1801): a head that already has a verdict, from a review of another Run, gets no reviewer Task.
+func TestAHeadWithAVerdictGetsNoReviewer(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	other := w.run
+	w.run = newRun(t, w.s)
+	earlier := w.tasks(NewTask{Ref: "review", Profile: "reviewer",
+		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead})[0]
+	finishReview(w.world, earlier.ID, "Verdict: correct\nHead: "+firstHead+"\nEvidence: test-verified", nil)
+
+	w.run = other
+	w.author("narrow", "Fix it.")
+	w.pr = green(firstHead, "")
+	w.follow()
+	assert.Empty(t, w.reviews())
+}
+
+// Scenario (issue #1801, the review reference's step 7): a review found the change incorrect; the author fixed it
+// in a follow-up and pushed a new head that went green. The next round's reviewer Task carries the earlier review
+// and the author's answer word for word, the head that review covered, and medium effort.
+func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	author := w.author("narrow", "Fix it.")
+	// The first round, as the coordinator made it (this world's reviewer runs on the author's own node).
+	first := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow",
+		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead})[0]
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+
+	verdict := "Verdict: incorrect\nHead: " + firstHead + "\n[P1] the retry still doubles the request."
+	finishReview(w.world, first.ID, verdict, nil)
+
+	w.advance(time.Minute)
+	_, err := w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, verdict)
+	require.NoError(t, err)
+	next, err := w.create(author.ID, DispatchSpec{Continue: true})
+	require.NoError(t, err)
+	acc, err := w.s.AcceptDispatch(t.Context(), w.call(next, 0))
+	require.NoError(t, err)
+	c := w.call(next, acc.Epoch)
+	require.NoError(t, w.s.ReportStarted(t.Context(), c, "pid:43@2", "sess_1"))
+	require.NoError(t, w.finish(c, withPR(success("Fixed the doubled retry and added its test."), startedPR)))
+
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 2)
+	spec := reviews[1].Spec
+	assert.Contains(t, spec, "Head: "+secondHead)
+	assert.Contains(t, spec, "## Earlier review (Task "+first.ID+")\n\n"+verdict)
+	assert.Contains(t, spec, "## The author's answer (Task "+author.ID+")\n\nFixed the doubled retry and added its test.")
+	assert.Contains(t, spec, "## Reviewed head\nTask "+first.ID+" gave the verdict incorrect at head "+firstHead)
+	assert.Equal(t, "medium", reviews[1].Effort)
+}
+
+// Scenario (issue #1801): the reviewer Task cannot be created (here the reviewer profile is gone). The coordinator is
+// told once for that head, with why, never left to find out; the next pass does not tell it again.
+func TestAReviewThatCannotBeCreatedIsToldOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	author := w.author("narrow", "Fix it.")
+	require.NoError(t, w.s.Profiles().DeleteProfile(t.Context(), "reviewer"))
+	_, err := w.s.WakeChats(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, w.s.MarkDelivered(t.Context(), w.chat, 1<<40))
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	w.follow()
+	assert.Empty(t, w.reviews())
+
+	wakes := undeliveredWakes(t, w.world, w.chat)
+	require.Len(t, wakes, 1, "told once")
+	assert.Contains(t, wakes[0], "The control plane could not create the review of pull request "+startedPR+
+		" at head "+firstHead[:12]+", of task "+author.ID)
+}
+
+// Scenario (issue #1801): the control plane started the review of a head; the coordinator, following the guide as it
+// read it before, asks for the same review. It is refused, naming the Task that reviews it; once that Task ended, a
+// new review of that head is the verdict rule's to judge (reviewedHead).
+func TestTheCoordinatorCannotDuplicateAReviewUnderway(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	started := w.reviews()[0]
+
+	_, err := w.s.CreateTasks(t.Context(), w.run.ID, []NewTask{{Ref: "again", Profile: "reviewer", Kind: "narrow",
+		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead[:12]}})
+	require.ErrorIs(t, err, ErrConflict)
+	require.ErrorContains(t, err, "review Task "+started.ID+" already reviews "+startedPR)
+
+	require.NoError(t, w.s.CancelTask(t.Context(), started.ID))
+	w.tasks(NewTask{Ref: "again", Profile: "reviewer", Kind: "narrow",
+		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead[:12]})
+}
+
+// The heads after secondHead in the scenarios of review round 1 of PR #1809.
+const (
+	thirdHead  = "d00d0000c2b5be9cd87746dc05be515f99e96335"
+	fourthHead = "e00e0000c2b5be9cd87746dc05be515f99e96335"
+)
+
+// coordinatorReview is a reviewer Task of the pull request at head, as the coordinator creates one by hand.
+func (w *reviewWorld) coordinatorReview(head string) Task {
+	w.t.Helper()
+
+	return w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow",
+		Spec: "Review pull request: " + startedPR + "\nHead: " + head})[0]
+}
+
+// reviewEscalations counts the `review` escalations written.
+func (w *reviewWorld) reviewEscalations() int {
+	w.t.Helper()
+
+	var n int
+	require.NoError(w.t, w.db.QueryRowContext(w.t.Context(), `SELECT count(*) FROM events
+		WHERE kind = 'escalation' AND json_extract(payload, '$.kind') = 'review'`).Scan(&n))
+
+	return n
+}
+
+// Scenario (review round 1 of PR #1809, P1 1): the minute's pass reads the pull request at its first head; before
+// it acts, the GitHub App's delivery for the new head created that head's review. The pass's read is stale: it
+// neither cancels the new head's review nor makes one for the old head, and a later pass leaves things so.
+func TestAStaleReadNeverOvertakesTheReviewOfANewerHead(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+
+	// A first pass finds the pull request while its CI runs.
+	w.pr = green(firstHead, "")
+	w.pr.Pending = []string{"Required"}
+	w.follow()
+	require.Empty(t, w.reviews())
+
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		// GitHub answered the first head; meanwhile the author pushed, CI went green and the App saw it.
+		w.advance(time.Second)
+		_, err := w.s.StartReviewOf(ctx, r, func(context.Context) (githost.RequestState, error) {
+			return green(secondHead, ""), nil
+		})
+		require.NoError(t, err)
+		w.advance(time.Second)
+
+		r.Repo = f.Repo
+
+		return r, green(firstHead, ""), nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1, "no review of the old head")
+	assert.Equal(t, TaskReady, reviews[0].Status, "the new head's review is not canceled")
+	assert.Contains(t, reviews[0].Spec, "Head: "+secondHead)
+
+	w.pr = green(secondHead, "")
+	w.follow()
+	assert.Len(t, w.reviews(), 1)
+}
+
+// Scenario (review round 1 of PR #1809, P1 1): the head moved while the older head's review has not run. Whether the
+// new head's CI still runs, or the coordinator already made its review, the older head's review is superseded.
+func TestANewHeadPendingOrCoveredSupersedesTheOlderReview(t *testing.T) {
+	t.Parallel()
+
+	for _, covered := range []bool{false, true} {
+		t.Run(map[bool]string{false: "pending", true: "covered"}[covered], func(t *testing.T) {
+			t.Parallel()
+
+			w := newReviewWorld(t)
+			w.author("narrow", "Fix it.")
+			w.pr = green(firstHead, "")
+			w.follow()
+			require.Len(t, w.reviews(), 1)
+			old := w.reviews()[0]
+
+			w.advance(time.Minute)
+			w.pr = green(secondHead, "")
+			if covered {
+				w.coordinatorReview(secondHead)
+			} else {
+				w.pr.Pending = []string{"Required"}
+			}
+
+			w.advance(time.Minute)
+			w.follow()
+			assert.Equal(t, TaskCanceled, w.task(old.ID).Status, "superseded")
+			assert.Len(t, w.reviews(), 1+map[bool]int{false: 0, true: 1}[covered], "nothing added")
+		})
+	}
+}
+
+// Scenario (review round 1 of PR #1809, P1 2): a review recorded its verdict on the first head and was sent a
+// follow-up to review it again, as the review reference's step 6 says when only the body changed. The author then
+// pushed a new head. The reviewer Task that holds a verdict is never canceled; the new head gets its own review.
+func TestAReviewWithAVerdictIsNeverSupersededByANewHead(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	first := w.coordinatorReview(firstHead)
+	finishReview(w.world, first.ID, "Verdict: incorrect\nHead: "+firstHead+"\n[P1] evidence missing", nil)
+	_, err := w.s.FollowUpTask(t.Context(), first.ID, AddressCoordinator, "The body now has the output.")
+	require.NoError(t, err)
+	require.Equal(t, TaskReady, w.task(first.ID).Status)
+
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	assert.Equal(t, TaskReady, w.task(first.ID).Status, "a review with a verdict is not canceled")
+	assert.Len(t, w.reviews(), 2, "the new head gets its review")
+}
+
+// Scenario (review round 1 of PR #1809, P1 3; issue #871): three rounds ended incorrect and the owner's Inbox holds
+// the review limit item. A new green head gets no fourth review from the control plane, and the owner's item stays
+// open: only the owner's "one more round", which the coordinator carries out by hand, starts a fourth round.
+func TestTheThirdIncorrectRoundHoldsTheAutomaticReview(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+
+	for _, head := range []string{firstHead, secondHead, thirdHead} {
+		w.advance(time.Minute)
+		review := w.coordinatorReview(head)
+		finishReview(w.world, review.ID, "Verdict: incorrect\nHead: "+head+"\n[P1] the retry doubles.", nil)
+	}
+
+	items, err := w.s.read().OpenReviewStallTodosOfRun(t.Context(), w.run.ID)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "the owner's review limit item")
+
+	w.advance(time.Minute)
+	w.pr = green(fourthHead, "")
+	w.follow()
+
+	assert.Len(t, w.reviews(), 3, "no fourth round from the control plane")
+	items, err = w.s.read().OpenReviewStallTodosOfRun(t.Context(), w.run.ID)
+	require.NoError(t, err)
+	assert.Len(t, items, 1, "the owner's item stays open")
+}
+
+// Scenario (review round 1 of PR #1809, P1 4): a Task of a second open Run continues the author's branch, so both
+// Runs follow the same pull request. Its green head gets one reviewer, in the Run of the Task that pushed last, and
+// the coordinator of the first Run cannot add another for that head.
+func TestOneHeadGetsOneReviewerAcrossOpenRuns(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	author := w.author("narrow", "Fix it.")
+	first := w.run
+
+	var err error
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{Objective: "Fix more", CreatedBy: "pi", Repo: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+	w.advance(time.Minute)
+	more := w.tasks(NewTask{Ref: "more", Profile: "implementer", Kind: "narrow", Continues: author.ID,
+		Spec: "Fix the rest."})[0]
+	_, c := w.start(more.ID)
+	require.NoError(t, w.finish(c, withPR(success("Pushed the rest."), startedPR)))
+
+	w.pr = green(firstHead, "")
+	w.follow()
+
+	var reviews []Task
+	for _, run := range []string{first.ID, w.run.ID} {
+		tasks, err := w.s.ListTasks(t.Context(), run)
+		require.NoError(t, err)
+		for _, task := range tasks {
+			if reviewerProfile(task.Profile) {
+				reviews = append(reviews, task)
+			}
+		}
+	}
+	require.Len(t, reviews, 1, "one reviewer for the head across the Runs")
+	assert.Equal(t, w.run.ID, reviews[0].RunID, "in the Run of the Task that pushed last")
+	assert.Contains(t, reviews[0].Spec, "## The spec the change was made from (Task "+author.ID+")")
+
+	_, err = w.s.CreateTasks(t.Context(), first.ID, []NewTask{{Ref: "again", Profile: "reviewer", Kind: "narrow",
+		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead}})
+	require.ErrorIs(t, err, ErrConflict)
+	assert.ErrorContains(t, err, "review Task "+reviews[0].ID+" already reviews")
+}
+
+// Scenario (review round 1 of PR #1809, P1 5; issue #1801 point 3): the control plane created the reviewer Task, but
+// no reviewer entry of another vendor can run it. It waits, showing why, and the coordinator is told once for that
+// head, however many passes find it waiting.
+func TestAReviewNoReviewerCanRunIsToldOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	_, err := w.s.WakeChats(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, w.s.MarkDelivered(t.Context(), w.chat, 1<<40))
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	review := w.reviews()[0]
+
+	w.schedule()
+	w.advance(time.Minute)
+	w.schedule()
+
+	assert.NotEmpty(t, w.task(review.ID).WaitingReason)
+	assert.Equal(t, 1, w.reviewEscalations(), "told once")
+
+	var wake string
+	for _, text := range undeliveredWakes(t, w.world, w.chat) {
+		if strings.Contains(text, "review") && strings.Contains(text, review.ID) {
+			wake = text
+		}
+	}
+	assert.Contains(t, wake, "The review Task "+review.ID+" of pull request "+startedPR+" at head "+firstHead[:12]+
+		" waits")
+}
+
+// Scenario (review round 2 of PR #1809, P1 1): the GitHub App read the second head while its CI ran and superseded
+// the first head's review; the minute's read was made before that read and still answers the first head, green. The
+// stale read must not create the first head's review again, even though the second head's review cannot start yet.
+func TestAStaleReadCannotRecreateTheOldHeadsReview(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	superseded := w.reviews()[0]
+
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		w.advance(time.Second)
+		pending := green(secondHead, "")
+		pending.Pending = []string{"Required"}
+		_, err := w.s.StartReviewOf(ctx, r, func(context.Context) (githost.RequestState, error) {
+			return pending, nil
+		})
+		require.NoError(t, err)
+		w.advance(time.Second)
+		r.Repo = f.Repo
+
+		return r, green(firstHead, ""), nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	assert.Len(t, w.reviews(), 1, "the stale read creates no review of the old head")
+	assert.Equal(t, TaskCanceled, w.task(superseded.ID).Status, "the newer head superseded it")
+
+	// The second head's own green read starts its review; the first head's stays canceled.
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 2)
+	assert.Equal(t, TaskReady, reviews[1].Status)
+	assert.Contains(t, reviews[1].Spec, "Head: "+secondHead)
+}
+
+// Scenario (review round 2 of PR #1809, P1 1, the `continues` path): a Task that continues the author's branch is
+// still running, so the new head's review waits for that Task's own read. The older head's review is superseded
+// anyway, never left able to run.
+func TestARunningContinuationStillSupersedesTheOlderReview(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	author := w.author("narrow", "Fix it.")
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	old := w.reviews()[0]
+
+	w.advance(time.Minute)
+	more := w.tasks(NewTask{Ref: "more", Profile: "implementer", Kind: "narrow", Continues: author.ID,
+		Spec: "Fix the rest."})[0]
+	w.start(more.ID)
+
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+
+	assert.Equal(t, TaskCanceled, w.task(old.ID).Status, "the newer head supersedes the older review")
+	assert.Len(t, w.reviews(), 1, "the continuation's own read starts its review")
+}
+
+// Scenario (review round 2 of PR #1809, P1 2): the owner pressed Cancel Task on a green head's review. No pass
+// starts it again for that head. A review the control plane itself superseded is not the owner's cancel: the head
+// it named gets its review when it is the newest the host answers again.
+func TestAnOwnerCanceledReviewIsNotStartedAgain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("owner", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		w.author("narrow", "Fix it.")
+		w.pr = green(firstHead, "")
+		w.follow()
+		require.Len(t, w.reviews(), 1)
+		require.NoError(t, w.s.CancelTask(t.Context(), w.reviews()[0].ID))
+
+		w.advance(time.Minute)
+		w.follow()
+		w.follow()
+		assert.Len(t, w.reviews(), 1, "the owner canceled this head's review")
+	})
+
+	t.Run("superseded", func(t *testing.T) {
+		t.Parallel()
+
+		w := newReviewWorld(t)
+		w.author("narrow", "Fix it.")
+		w.pr = green(firstHead, "")
+		w.follow()
+		require.Len(t, w.reviews(), 1)
+		first := w.reviews()[0]
+
+		w.advance(time.Minute)
+		w.pr = green(secondHead, "")
+		w.follow()
+		require.Len(t, w.reviews(), 2)
+		require.Equal(t, TaskCanceled, w.task(first.ID).Status)
+
+		w.advance(time.Minute)
+		w.pr = green(firstHead, "")
+		w.follow()
+
+		reviews := w.reviews()
+		require.Len(t, reviews, 3, "the superseded head gets its review back")
+		assert.Equal(t, TaskReady, reviews[2].Status)
+		assert.Contains(t, reviews[2].Spec, "Head: "+firstHead)
+	})
+}
+
+// Scenario (issue #1842, P1 1): two GitHub App reads observe the same head C while its CI runs; a minute's pass
+// started between them reads an older head B green and returns last. The second App read must refresh when C was
+// observed, so the older pass cannot pass the comparison and create a review Task for B.
+func TestARepeatedReadOfTheSameHeadRefreshesItsObservedTime(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+
+	pendingC := green(thirdHead, "")
+	pendingC.Pending = []string{"Required"}
+
+	// Initial pass finds the pull request at head C waiting for CI (t0).
+	w.pr = pendingC
+	w.follow()
+	assert.Empty(t, w.reviews())
+
+	// First App read at t1 observes head C still waiting for CI.
+	w.advance(time.Second)
+	_, err := w.s.StartReviewOf(t.Context(), r, func(context.Context) (githost.RequestState, error) {
+		return pendingC, nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, w.reviews())
+
+	// Minute pass starts at t2; before it returns stale head B green, a second App read at t3 observes head C again.
+	w.advance(time.Second)
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		w.advance(time.Second)
+		_, err := w.s.StartReviewOf(ctx, r, func(context.Context) (githost.RequestState, error) {
+			return pendingC, nil
+		})
+		require.NoError(t, err)
+		w.advance(time.Second)
+		r.Repo = f.Repo
+
+		return r, green(secondHead, ""), nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	assert.Empty(t, w.reviews(), "the slower pass holding older head B creates no review")
+
+	// Once head C goes green, its own read starts its review.
+	w.advance(time.Minute)
+	w.pr = green(thirdHead, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+	assert.Equal(t, TaskReady, reviews[0].Status)
+	assert.Contains(t, reviews[0].Spec, "Head: "+thirdHead)
+}
+
+// Scenario (issue #1842, P1 2): the owner cancels a running review of head A; before the node confirms the stop, a
+// pass reads head B. The head change must not record the already-canceling review in review_superseded, so when the
+// stop confirms and head A returns, the owner's cancel stands and head A gets no new review.
+func TestAHeadChangeWhileAnOwnerCanceledReviewStopsKeepsTheOwnersCancel(t *testing.T) {
+	t.Parallel()
+
+	w := &reviewWorld{world: roleWorld(t)}
+	chat, err := w.s.CreateChat(t.Context(), "", "Ship the fix")
+	require.NoError(t, err)
+	w.chat = chat.ID
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{
+		Objective: "Ship the fix", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(t, err)
+
+	author := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Kind: "narrow", Spec: "Fix it."})[0]
+	authorDispatches := w.schedule().Created
+	require.Len(t, authorDispatches, 1)
+	require.NoError(t, w.finish(w.begin(authorDispatches[0]),
+		withPR(success("Opened the pull request; a review comes first."), startedPR)))
+	require.Equal(t, TaskSucceeded, w.task(author.ID).Status)
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	first := w.reviews()[0]
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	d := w.dispatchOf(created[0])
+	c := w.begin(d.ID)
+
+	require.NoError(t, w.s.CancelTask(t.Context(), first.ID))
+	require.Equal(t, TaskRunning, w.task(first.ID).Status)
+	require.Equal(t, DispatchStopping, w.dispatchOf(d.ID).Status)
+
+	// Head moves to B while the node is still stopping head A's review.
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 2)
+	assert.Contains(t, w.reviews()[1].Spec, "Head: "+secondHead)
+
+	// The node confirms the stop; head A's review is now canceled.
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
+	require.Equal(t, TaskCanceled, w.task(first.ID).Status)
+
+	// Head A returns (e.g. revert / force-push): the owner's cancel still holds.
+	w.advance(time.Minute)
+	w.pr = green(firstHead, "")
+	w.follow()
+
+	assert.Len(t, w.reviews(), 2, "head A's review is not recreated after the owner canceled it")
+}

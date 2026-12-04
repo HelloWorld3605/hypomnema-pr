@@ -330,11 +330,13 @@ func Migrate(ctx context.Context, cfg Config, stdout io.Writer) error {
 func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	logger := platform.NewLogger(stdout, cfg.Log, binary)
 
-	db, err := sqlite.Open(ctx, cfg.Database)
+	pool, err := sqlite.OpenDB(ctx, cfg.Database)
 	if err != nil {
 		return err
 	}
-	defer db.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+	defer pool.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+
+	db, readDB := pool.WriteDB(), pool.ReadDB()
 
 	if err := orchestration.CheckSchema(ctx, db); err != nil {
 		return err
@@ -343,6 +345,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithReadDB(readDB),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
 	publishBuiltinSkills(ctx, svc, logger)
 
@@ -351,9 +354,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer cancel(nil)
 
 	mux := http.NewServeMux()
-	platform.RegisterHealth(mux, sqlite.Ready(db), logger)
+	platform.RegisterHealth(mux, sqlite.Ready(readDB), logger)
 	referrers := secretReferrers(svc)
-	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers).WithReadDB(readDB)
 	svc.WithShareVault(secrets.Copies())
 
 	// The account each git host token belongs to is read at its host once, so workers commit as it (issue #991).
@@ -381,7 +384,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
 		integration.Zalo(), integration.Telegram(), integration.MCP()).
-		WithMCP(mcpclient.New(platform.Version, nil))
+		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL)
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
@@ -444,11 +447,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// list at once (issue #1752); its loop starts below.
 	vendor, servedLimits := gatewayVendorModels(subscriptions, svc, logger, "")
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
-		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
+		gatewaySecrets(secrets)).WithReadDB(readDB).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
+	restoreLimitHistory(ctx, subscriptions, gateway, logger)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.
@@ -474,6 +478,10 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer relayProxy.Close(ctx) //nolint:errcheck // Closing at shutdown.
 	egressResolver := gatewayegress.New(svc, nodes, egressProviderOf(svc), platform.SystemClock{}, cfg.EgressIPURL)
 	subscriptions.WithEgress(egressAccountDialer{resolver: egressResolver})
+	// Antigravity's turns and quota through agy on the nodes (issue #1867), while its provider's mode is agy.
+	agy := agyNodes{svc: svc, nodes: nodes}
+	subscriptions.WithAgyUsage(agyUsage{agyNodes: agy, subs: subscriptions, providerOf: egressProviderOf(svc),
+		logger: logger})
 	// One API for every agent's tools: a worker with its Dispatch's key, the coordinator with its token.
 	agents := agentapi.New(svc, func(ctx context.Context, id, label string) (agentapi.Token, error) {
 		token, err := integrations.Token(ctx, id, label)
@@ -681,6 +689,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Speech:             voice,
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
+		Agy:                agy,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the

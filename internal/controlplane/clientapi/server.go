@@ -391,6 +391,9 @@ func (s *Server) Register(mux *http.ServeMux) error {
 	// The GitHub App's pages, in the owner's browser (issue #1262).
 	s.registerGitHubAppPages(mux)
 
+	// An MCP server's OAuth sign-in: the metadata document and the callback (issue #1772).
+	s.registerMCPOAuthPages(mux)
+
 	// The contract's JSON answers go gzipped to a client that accepts it (issue #1129): a long chat's newest page of
 	// history, mostly tool results, is five times smaller on the wire (218 KB to 41 KB), which a slow link takes
 	// seconds to bring. Kubernetes' API server gzips its JSON answers by default (APIResponseCompression), through the

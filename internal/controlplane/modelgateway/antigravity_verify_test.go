@@ -23,17 +23,29 @@ type verifyingAccounts struct {
 	googleAccount
 
 	vmu sync.Mutex
-	// marks are the links each marked account was given, in order; verifying are the accounts whose next try has
-	// come; cleared are the accounts Verified was called for.
-	marks     map[string][]string
-	verifying []string
-	cleared   []string
+	// marks are the links each marked account was given, in order; verifyRetry is verify_retry_at (separate from
+	// account_cooldowns, queries/nodes.sql:169); verifying are the accounts whose next try has come; cleared are the
+	// accounts Verified was called for.
+	marks       map[string][]string
+	verifyRetry map[string]time.Time
+	verifying   []string
+	cleared     []string
 }
 
 func (a *verifyingAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
 ) (modelgateway.AccountToken, error) {
-	token, err := a.googleAccount.Token(ctx, runtime, session, skip...)
+	now := time.Now()
+	a.vmu.Lock()
+	var resting []string
+	for id, until := range a.verifyRetry {
+		if until.After(now) {
+			resting = append(resting, id)
+		}
+	}
+	a.vmu.Unlock()
+
+	token, err := a.googleAccount.Token(ctx, runtime, session, append(slices.Clone(skip), resting...)...)
 
 	a.vmu.Lock()
 	defer a.vmu.Unlock()
@@ -47,24 +59,20 @@ func (a *verifyingAccounts) NeedsVerification(
 	_ context.Context, token modelgateway.AccountToken, url, _ string,
 ) (time.Time, error) {
 	id := token.AccountID
+	retry := time.Now().Add(10 * time.Minute)
+
 	a.vmu.Lock()
+	defer a.vmu.Unlock()
+
 	if a.marks == nil {
 		a.marks = map[string][]string{}
 	}
-
-	a.marks[id] = append(a.marks[id], url)
-	a.vmu.Unlock()
-
-	retry := time.Now().Add(10 * time.Minute)
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if a.cooled == nil {
-		a.cooled, a.waits = map[string]time.Time{}, map[string][]time.Duration{}
+	if a.verifyRetry == nil {
+		a.verifyRetry = map[string]time.Time{}
 	}
 
-	a.cooled[id] = retry
+	a.marks[id] = append(a.marks[id], url)
+	a.verifyRetry[id] = retry
 
 	return retry, nil
 }
@@ -73,9 +81,9 @@ func (a *verifyingAccounts) NeedsVerification(
 func (a *verifyingAccounts) TokenAfterRefusal(
 	ctx context.Context, refused modelgateway.AccountToken,
 ) (modelgateway.AccountToken, error) {
-	a.mu.Lock()
-	resting := a.cooled[refused.AccountID].After(time.Now())
-	a.mu.Unlock()
+	a.vmu.Lock()
+	resting := a.verifyRetry[refused.AccountID].After(time.Now())
+	a.vmu.Unlock()
 
 	if resting {
 		return modelgateway.AccountToken{}, fmt.Errorf("%w: account %s", modelgateway.ErrAccountResting, refused.AccountID)
@@ -256,12 +264,13 @@ func TestReview826RestingRetryMustReleaseOriginalAccount(t *testing.T) {
 
 	for attempt := range 3 {
 		status, _, body := gateway.call(t, gateway.key, askFlash+`}`)
-		require.Equal(t, http.StatusTooManyRequests, status, body, "the only account rests: the gateway's own 429 (#1794)")
+		require.Equal(t, http.StatusServiceUnavailable, status, body)
+		assert.Contains(t, body, "account_verification_required")
 		require.Equal(t, attempt+1, got.calls())
 
-		account.mu.Lock()
-		delete(account.cooled, "acc_1")
-		account.mu.Unlock()
+		account.vmu.Lock()
+		delete(account.verifyRetry, "acc_1")
+		account.vmu.Unlock()
 	}
 
 	status, _, body := gateway.call(t, gateway.key, askFlash+`}`)
@@ -283,10 +292,10 @@ func (a markedAfterPick) Token(
 }
 
 func (a markedAfterPick) CheckVerification(_ context.Context, token modelgateway.AccountToken) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.vmu.Lock()
+	defer a.vmu.Unlock()
 
-	if a.cooled[token.AccountID].After(time.Now()) {
+	if a.verifyRetry[token.AccountID].After(time.Now()) {
 		return modelgateway.ErrAccountResting
 	}
 

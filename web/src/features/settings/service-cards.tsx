@@ -185,6 +185,77 @@ const about: Record<string, { name: string; holds: string; Mark: Mark }> = {
 
 const serviceName = (id: string) => about[id]?.name ?? id
 
+function serviceReady(service: Integration) {
+  if (service.kind === "device") return !service.unready
+  return service.kind !== "oauth" || Boolean(service.client_id)
+}
+
+export function ConnectService({
+  service,
+  trigger,
+}: {
+  service: Integration
+  trigger: ReactElement
+}) {
+  switch (service.kind) {
+    case "app":
+      return <ConnectAppDialog service={service} trigger={trigger} />
+    case "account":
+      return <ConnectAccountDialog service={service} trigger={trigger} />
+    case "role":
+      return <ConnectRoleDialog service={service} trigger={trigger} />
+    case "device":
+      if (serviceReady(service)) return <LinkDeviceDialog service={service} trigger={trigger} />
+      if (service.id === "telegram") {
+        return <LinkDeviceDialog service={service} setup="setup" trigger={trigger} />
+      }
+      break
+    case "oauth":
+      if (serviceReady(service)) return <SignInDialog service={service} trigger={trigger} />
+      break
+  }
+
+  return (
+    <Dialog>
+      <DialogTrigger render={trigger} />
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Set up {service.name}</DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <ServiceSetup service={service} />
+        </DialogPanel>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ServiceSetup({ service }: { service: Integration }) {
+  if (service.id === "telegram") {
+    return <p>Set up your Telegram API credentials to link your account.</p>
+  }
+  if (service.unready) {
+    return (
+      <p>
+        {`${service.name}: ${service.unready}. `}
+        <Link to="/settings/vault" className="text-foreground underline underline-offset-4">
+          Open the Vault
+        </Link>
+      </p>
+    )
+  }
+  return (
+    <>
+      <p>
+        {`${service.name} signs in with an OAuth client you create once. Give its file to Hypomnema from a terminal:`}
+      </p>
+      <code className="font-mono break-all text-foreground">
+        hypomnema integrations client set {service.id} --client-file &lt;file&gt;
+      </code>
+    </>
+  )
+}
+
 function ServiceMark({ id }: { id: string }) {
   const Mark = about[id]?.Mark ?? Plug
 
@@ -220,7 +291,7 @@ export function ServiceCard({ service }: { service: Integration }) {
   // A device whose service needs more than the owner's phone (Telegram's api_id and api_hash in the vault, issue
   // #1184) is not set up until the server says nothing is missing.
   const telegram = device && service.id === "telegram"
-  const ready = device ? !service.unready : account || app || role || Boolean(service.client_id)
+  const ready = serviceReady(service)
   // The owner may sign in to an app service as himself through one of its apps (issue #468): a user Connection.
   const apps = service.connections.filter((c) => !c.app)
   const add = (
@@ -254,8 +325,7 @@ export function ServiceCard({ service }: { service: Integration }) {
         </CardTitle>
         <CardAction wrap>
           <span className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-            {account && <ConnectAccountDialog service={service} trigger={add} />}
-            {app && <ConnectAppDialog service={service} trigger={add} />}
+            {ready && <ConnectService service={service} trigger={add} />}
             {app && apps.length > 0 && (
               <UserSignInDialog
                 service={service}
@@ -267,8 +337,6 @@ export function ServiceCard({ service }: { service: Integration }) {
                 }
               />
             )}
-            {role && <ConnectRoleDialog service={service} trigger={add} />}
-            {device && ready && <LinkDeviceDialog service={service} trigger={add} />}
             {telegram && (
               <LinkDeviceDialog
                 service={service}
@@ -279,9 +347,6 @@ export function ServiceCard({ service }: { service: Integration }) {
                   </Button>
                 }
               />
-            )}
-            {!app && !account && !role && !device && service.client_id && (
-              <SignInDialog service={service} trigger={add} />
             )}
             <Badge variant={accounts > 0 && !needsSignIn ? "success" : "warning"}>
               {!ready
@@ -306,25 +371,7 @@ export function ServiceCard({ service }: { service: Integration }) {
       {!ready && (
         <CardContent>
           <div className="flex flex-col gap-2 border-t pt-3 text-xs text-muted-foreground">
-            {telegram ? (
-              <p>Set up your Telegram API credentials to link your account.</p>
-            ) : service.unready ? (
-              <p>
-                {`${service.name}: ${service.unready}. `}
-                <Link to="/settings/vault" className="text-foreground underline underline-offset-4">
-                  Open the Vault
-                </Link>
-              </p>
-            ) : (
-              <>
-                <p>
-                  {`${service.name} signs in with an OAuth client you create once. Give its file to Hypomnema from a terminal:`}
-                </p>
-                <code className="font-mono text-foreground">
-                  hypomnema integrations client set {service.id} --client-file &lt;file&gt;
-                </code>
-              </>
-            )}
+            <ServiceSetup service={service} />
           </div>
         </CardContent>
       )}
@@ -2111,7 +2158,7 @@ function ProxyDialog({
   )
 }
 
-function ChatsSwitch({
+export function ChatsSwitch({
   service,
   connection,
 }: {

@@ -134,7 +134,10 @@ func TestAnOverloadOnEveryAccountIsOneErrorAndARowWithItsFlags(t *testing.T) {
 
 			usage := g.lastUsage(t)
 			assert.Equal(t, modelgateway.OutcomeNoAccount, usage.Outcome)
+			assert.Equal(t, overloadedText+" (moderation: prompt.omnimod.protection_type=omnimod)", usage.Error)
 			assert.Zero(t, usage.Tokens.Completion, "a refusal's frames are no output")
+			assert.Positive(t, usage.Tokens.Prompt)
+			assert.True(t, usage.Tokens.Estimated)
 		})
 	}
 }

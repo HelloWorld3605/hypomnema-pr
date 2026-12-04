@@ -663,6 +663,10 @@ func (s *Service) waitShowing(ctx context.Context, q *store.Queries, now int64, 
 		return nil
 	}
 
+	if err := reviewWaits(ctx, q, now, task, shown); err != nil {
+		return err
+	}
+
 	return s.unplaceable(ctx, q, now, task, reason, out)
 }
 

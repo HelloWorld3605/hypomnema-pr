@@ -33,7 +33,7 @@ func ConnectionLabelList(labels []string) string {
 
 // CheckSourceAccount checks that a named account still exists before sending a reply.
 func (s *Store) CheckSourceAccount(ctx context.Context, src Source) error {
-	return checkSourceAccount(ctx, store.New(s.db), src)
+	return checkSourceAccount(ctx, s.read(), src)
 }
 
 func checkSourceAccount(ctx context.Context, q *store.Queries, src Source) error {

@@ -369,6 +369,7 @@ type antigravityWorld struct {
 	vault  *vault.Service
 	subs   *subscription.Service
 	orch   *orchestration.Service
+	vendor *subscription.Antigravity
 }
 
 func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
@@ -394,6 +395,7 @@ func newAntigravityWorld(t *testing.T, secret string) *antigravityWorld {
 		CodeAssistHosts: []string{base + "/daily", base + "/prod"}, ManifestURL: base + "/manifest.yml",
 	}, w.clock)
 	vendor.PollWithoutWaiting()
+	w.vendor = vendor
 	w.subs = subscription.New(orch, w.vault, w.clock, slog.New(slog.DiscardHandler), vendor)
 
 	return w

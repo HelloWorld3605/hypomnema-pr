@@ -382,12 +382,32 @@ sequenceDiagram
     N->>CP: final report
     Note over CP: the Dispatch settles and its gateway key is revoked,<br/>the Task succeeds, fails, or is blocked by a Gate
     CP-->>C: a wake-up in the chat whose pi made the Run
-    C->>CP: finish the Run
+    Note over CP: the Run finishes by itself once its Tasks and pull requests ended
 ```
 
 - Runs and Tasks: create a Run, create Tasks with dependencies, cancel or reopen a Task, follow one up, finish or
   cancel a Run. A Task becomes ready when all its dependencies succeeded; a failed or canceled Task blocks every
   Task downstream of it; reopening a failed Task resets its failure count and unblocks them.
+- A Run finishes by itself (issue #1802, `orchestration/autofinish.go`; Linear moves an issue to Done when its pull
+  request merges; Orca waits a grace period before it cleans up and re-drives pending reports when a coordinator
+  binds, `6c6a59a5a43`). `FinishSettledRuns` finishes an open Run with at least one Task, in one transaction that
+  reads every condition again: all Tasks ended; no owner question and no review stall; every pull request of the
+  Run (`pull_request_lookups` of any Dispatch of any Task, and the evidence of any non-review report) has a last
+  `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
+  `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
+  repository's name, which the App lower-cases and a report keeps as the owner writes it); a pull request found for
+  a Dispatch of a Task that ended other than succeeded (failed or canceled) is still read and settled on that
+  Dispatch, by the minute's pass
+  (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
+  canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
+  (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
+  whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
+  runs no CI would hold the Run for ever); and the Run is quiet for 5 minutes (no event, no wake-up written or
+  given to its coordinator) with no wake-up still waiting in its chat. So a coordinator that is busy, or woken by a
+  Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
+  each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
+  (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
+  request that is not followed (no token) keeps its Run open for the coordinator or the owner.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from
@@ -2989,7 +3009,9 @@ flowchart LR
       time never loses to one with a time), but a read that found the pull request merged or
       closed never wins so, and a reopen's pending stands;
       `pull_request` `closed` marks it merged or closed and settles a followed pull request (#1053) without reading
-      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest.
+      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest. `check_suite` or
+      `workflow_run` `completed` on a pull request the follower follows also reads it once and may start its
+      review (issue #1801, below).
     - **CI on the base after a merge** (issue #1780, `githubapp/mergedci.go`, `orchestration/mergedci.go`): a
       followed pull request's `pull_request` escalation that says it merged keeps the branch it merged into
       (`base`) and the commit its merge made there (`merge_commit`), from the delivery's `base.ref` and
@@ -3546,13 +3568,15 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    step 1 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 6 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
-    - `hypomnema integrations mcp add <name> --url URL [--headers-file FILE|-] [--connect-timeout 10s]
-      [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}` with `address`, `headers`,
-      `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp list`, `integrations mcp rm <name>`. The
+    - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off]` (`PUT /integrations/mcp/connections/{name}`
+      with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
+      signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
+      <name>`. The
       headers file is one `Name: value` a line, as curl's `-H @file`; a name or value Go's HTTP transport would not
       send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
       as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
@@ -3562,7 +3586,12 @@ flowchart LR
       headers' names are ever answered. A name added again keeps the headers and timeouts not given (a timeout of 0
       is the default). A new server starts off for chats. A removal deletes the secret after the Connection (the
       vault keeps a secret a Connection names); when that fails it says so, and the next removal deletes it.
-    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
+    - In Settings → Integrations, **Add integration** searches Services, MCP servers and Git hosts and opens
+      their existing connection forms or the remote server form. Each MCP card shows the last check, discovered
+      tool names and the include/exclude filter. Edit keeps the label and leaves the stored header values
+      write-only. The card uses the existing owner actions API and approval choices. OAuth opens the server's
+      authorization page and waits for the existing callback.
+    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` at commit `723d70e8`, notice in
       `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
       `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server
       answers only that, as the SDK's `Client.Connect` does. A server's request for input (MRTR, `resultType:
@@ -3572,6 +3601,49 @@ flowchart LR
       request after 30 s; a call 1 s to 5 min; the columns `connect_timeout_ms` and `call_timeout_ms` of `connections`), as Coder's
       `mcpclient.go`; the connect is given up on from outside, as Coder's `awaitConnect`, since the SDK detaches its
       requests from their context.
+    - Auth is one of `none`, `headers` or `oauth` (`--auth`, and `auth` of the API; absent keeps the label's, and a
+      new server is `headers` when it is given some, else `none`). `none` sends no credential and clears the
+      headers; `headers` sends the headers; `oauth` keeps the headers but `Authorization`, which is the token. An
+      edit that keeps a server's address and auth keeps its issuer and the client its sign-in was made with, so its
+      sign-in; a change of address or auth forgets them, since the new one may have another authorization server and
+      another grant.
+    - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so the SDK is pinned and
+      covered by the tests of `mcpclient` and `integration` against a fake authorization server). Discovery reads
+      the server's 401 `WWW-Authenticate`: the `resource_metadata` it names (RFC 9728), else the well-known address
+      at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
+      metadata the SDK reads (RFC 8414, then OpenID Connect discovery) and which must offer PKCE S256. A server that
+      answers without a credential needs no sign-in; one that answers 5xx is down, and its status is `error` with
+      that answer, not a sign-in requirement. The client is Hypomnema's Client ID Metadata Document when the
+      authorization server says `client_id_metadata_document_supported`, else a client the owner registered by hand
+      (`--client-id`, its secret `--client-secret-file`); dynamic client registration is never used, deprecated in
+      MCP 2026-07-28. The link asks for a code with PKCE S256, a `state` and the `resource` (RFC 8707); the browser
+      comes back to `/api/v1/integrations/mcp/oauth/callback`, a page only the owner's web session or owner token
+      opens, whose `state` finds the attempt once (ten minutes at most), and whose `iss` is required and must be the
+      authorization server discovery found (RFC 9207). A wrong state, a wrong or missing `iss`, another authorization
+      server, or a server whose address, headers, auth or issuer changed while the browser was away is refused
+      before the code is exchanged.
+    - The metadata document is served to anyone, an authorization server fetching it without a sign-in, at
+      `/api/v1/integrations/mcp/oauth/client-metadata` on the public URL and cached an hour: its `client_id` is that
+      address, its name Hypomnema, its one `redirect_uri` `/api/v1/integrations/mcp/oauth/callback` on the same
+      origin, the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
+      `none` (a public client). The public URL is `HYPOMNEMA_PUBLIC_URL`; without one, or one that is not https,
+      there is no metadata document and the owner registers a client by hand.
+    - A grant is the owner's sign-in at one authorization server, with one client, for one server's address (the
+      resource indicator of RFC 8707). Its tokens are kept in the vault as `mcp-oauth-<hash of the issuer, the client
+      id and the address>`—a token set when the server gave a refresh token, a bare access token otherwise—beside the
+      client they were issued to (`mcp-client-<hash of the issuer and client id>`, with its secret when it has one, and
+      the client last signed in with at the issuer for a later sign-in given none). A grant is sent only to its own
+      address and refreshed only with its own client; every Bot and worker given that server use it (decision 5). A
+      server already connected takes an existing grant only when issuer, client and address all match, on its check;
+      one at another address of the same issuer needs its own sign-in. A refresh happens only when needed: the access
+      token is within two minutes of its expiry, or a server refused it with a 401 (one retry with the new token). It
+      is one at a time per grant through `vault.Refresh`, which lets one caller exchange the refresh token and the
+      others take its answer. A refresh the authorization server refuses for good (`invalid_grant`, `invalid_client`,
+      or a second refusal after a refresh) marks the tokens as needing a sign-in and no further refresh is tried: the
+      status is `needs_sign_in`, its reason ending `sign in with hypomnema integrations mcp signin <name>`. No token,
+      code, verifier or client secret is in an error, a status, an event or the log: a token endpoint's refusal is
+      repeated by its status and error code only, and the client's redactor hides what was sent, including a token a
+      refresh replaced, so a cached tool list stays hidden when the vault's token rotates.
     - Every dial goes through Coder's safedial (notice in `third_party/safedial`): https only; loopback, private,
       link-local and the other special-use addresses are refused at the dialer, by name after resolving it and on
       each redirect, which must also stay on its origin.
@@ -3612,12 +3684,32 @@ flowchart LR
       stream of a 2025-11-25 one carries its `notifications/tools/list_changed`. The tools are kept for the server's
       `ttlMs` (the least of its pages'; 0 is stale at once), or, in 2025-11-25, which has none, until the server says
       they changed; then they are read again. A server that cannot be read again keeps the tools it last listed. A
-      changed address, header or timeout opens another session. When a session ends, the next read opens a new
-      one and refreshes the list. `integrations check` also invalidates the list, and removal closes the session.
+      changed address, header, timeout or OAuth grant (its issuer or client) opens another session. When a session
+      ends, the next read opens a new one and refreshes the list. `integrations check` also invalidates the list, and
+      removal closes the session.
       Agents hear of a changed list through `toolsmcp`'s `tools/list_changed`, sent when
       the list it last answered differs after a call.
-    - Not built yet (#1772, steps 3 to 9): OAuth, the web page (the Services group leaves the Integration out until
-      then), resources and prompts, skills, events, apps, and Context7 on zm.
+    - A server advertising resources offers `<label>__list_resources` and `<label>__read_resource`. A server
+      advertising prompts offers `<label>__list_prompts` and `<label>__get_prompt`. Native tools keep their
+      names on a collision. Each capability tool uses its own action and filter ID, such as
+      `read_resource#capability`, and asks by default. Calls use the Connection's MCP session, credentials and
+      call timeout. A resource URI is sent back to that server as an identifier. List calls follow the server's
+      pages within the same item bound as the tool inventory. Results are credential-redacted JSON in a tool
+      text block marked as untrusted, limited to 64 KiB of JSON. Prompt roles stay inside that data. Protocol
+      metadata is dropped and binary bodies are omitted.
+    - A server advertising SEP-2640 skills and resources offers `<label>__list_skills` and `<label>__get_skill`.
+      These use the same Connection grants, filters and action approvals as the other capabilities.
+      Listing gives candidate metadata from `skills/list`, with names scoped by server label and qualified by
+      URI when a name repeats. Getting a candidate by name or SKILL.md URI uses `skills/get` and reads its
+      static files from the same server through `resources/read`. The control plane accepts bundles up to
+      SEP-2640's 512 files and 16 MiB, checks each file's SHA-256 digest and the SKILL.md frontmatter before
+      returning any of its text, and returns at most 64 KiB of redacted JSON to the model. Only SKILL.md is
+      decoded as text; a supporting file served as a blob is omitted as binary, as are other resource blobs.
+      The streamable HTTP transport bounds one SSE event at 4/3 of 16 MiB plus an envelope, since base64 puts a
+      file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
+      reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
+      permissions and remote files never enter runtime skill directories.
+    - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
@@ -4424,9 +4516,13 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
 - While serving, successful limits calls and windows parsed from Codex and Claude answer headers feed a bounded
   background writer (issue #1504). `subscription_limit_readings` stores the internal account ID, window name, used
   percent, optional reset time and reading time. SQLite appends the first reading and later changes, with a
-  two-second tolerance for reset times. It compares against committed rows, including after restart. The writer
-  drops failed writes and readings it cannot queue, with rate-limited warnings. The gateway's daily purge keeps 31
-  days of history. Account and model selection do not read the table.
+  two-second tolerance for reset times; a later reset of the same reading within that tolerance replaces the stored
+  one, so a header's whole-second reset does not hide the finer reset the limits endpoint gives (issue #1826). It
+  compares against committed rows, including after restart. The writer drops failed writes and readings it cannot
+  queue, with rate-limited warnings. The gateway's daily purge keeps 31 days of history. At startup the control
+  plane reads the last stored reading of each window of each account and keeps it as what it knew, before the first
+  request, so a restart does not forget an exhausted window still ahead of its reset (issue #1826); account and
+  model selection do not read the table while serving.
 - A login makes an account, or gives new tokens to the account that already has the vendor's id (Codex: the
   ChatGPT account id, read with the email and the plan from the id token; Antigravity: Google's id of the user, with
   the tier as the plan and the project) and the same email, case aside. The email is asked too since issue #326:
@@ -4550,6 +4646,38 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   refreshes and post-login checks leave through the account's node too (subscription's `WithEgress`). The accounts
   page shows each account's node and tests it through `POST /gateway/egress/accounts/{id}/test`, which returns the
   address the provider would see; `hypomnema gateway egress` sets the switch, a node's place and an account's binding.
+- Antigravity through the official agy CLI on the nodes (issue #1867; ported from 9router-go's agy-acp provider,
+  `internal/acp/agy/*` and `internal/proxy/executor/agy_acp.go`, with Orca's launch, quota notices and usage reading,
+  `src/main/antigravity`, `src/main/acp/acp-dialects/antigravity-*.ts`,
+  `src/main/rate-limits/providers/antigravity/antigravity-usage-*.ts`). Each Antigravity provider has a mode
+  (`gateway_antigravity_modes`): `agy`, the default with no row (owner, 2026-12-04), or `direct`, the Cloud Code call
+  above. Both use the same accounts, their tokens, their order and their waits, so switching needs no new sign-in. On
+  agy the gateway picks the account as before, refreshes its token when it ends within 30 minutes
+  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, the
+  one running the fewest turns first (four places each): it asks on the node's socket (`agy_open`), the node presents
+  `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
+  `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
+  2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
+  account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
+  no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
+  one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --dangerously-skip-permissions` worker per account
+  home (at most four, idle 5 minutes, handshake 30 s, 32 waiters for 30 s; a changed token pair replaces the worker),
+  refuses an agy older than 1.5.5 (Orca), and runs `initialize`, `session/new` with the client's tools on a loopback MCP
+  bridge, `session/set_model` (agy ignores `session/new`'s model) and `session/prompt`, folding the conversation into
+  one labelled prompt after a gateway preamble; a call of one of the client's tools ends the turn as OpenAI's
+  `tool_calls` and cancels the prompt, and the tool's result sent back is given to agy by name. agy reports faults as
+  `⚠` text then `end_turn`: the leading text is held until real output, and a fault line is classified (auth, quota
+  with its "Resets in", ban or licence, refusal, unknown model, stall after two nudges for a "checking in the
+  background" line). The gateway maps them to the direct path's handling: a quota waits for the reset (or 30 minutes),
+  a ban takes the account out of use for 24 hours, a refused token is refreshed once and the turn sent again, then the
+  account rests for a new sign-in; a refusal and an unknown model rest nothing. A failure before the first event is a
+  status the gateway fails over on, never a 200. A node without agy is left out for 10 minutes; with no node the answer
+  is a 503 and nothing rests. agy reports no token usage: the request is recorded with the gateway's estimate. Text
+  only: images are not sent. On agy an account's limits are `agy -p /usage --output-format json --print-timeout 20s`
+  on a node (never `--disable-slash-commands`), its groups' 5-hour and weekly buckets read as the direct summary's.
+  The control plane still logs accounts in, refreshes them and reads their model lists through Cloud Code. `agy` is one
+  of the fleet's agent CLIs (below); `hypomnema gateway antigravity-mode` and the Antigravity card's "Served by" set
+  the mode.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
@@ -4782,13 +4910,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issue #854),
   and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
   - The body is passed on as sent but for the model's name (`modelgateway/claude`, `PassThrough`). A client that is
-    Claude Code (`X-App: cli`, a `claude-cli/` User-Agent, a `claude-code-` beta, a `metadata.user_id`) keeps its
-    `anthropic-*`, `x-stainless-*`, `x-claude-code-*`, User-Agent and Accept headers, with `oauth-2025-04-20` added
-    to its betas; any other gets the chat route's disguise (billing block, identity, its system in the first user
-    turn with its cache breakpoints kept, a user id), the chat route's cache breakpoints (its system, last tool and
-    last message, a top-level `cache_control` moved onto that message; issue #524, as CLIProxyAPI places its own on
-    a request it disguises) and Claude Code's headers with the betas it asked for. Tools are never renamed. Breakpoints past Anthropic's four, a top-level `cache_control` counted, are removed as on the
-    chat route (issue #504).
+    Claude Code is detected by CLIProxyAPI's strong signals (`X-App: cli`, a plausible `claude-cli/` User-Agent, a
+    `claude-code-` beta and a valid `metadata.user_id`; count_tokens omits the last, and the measured Haiku helpers
+    that omit the beta are recognized too). It keeps its body and headers, and the gateway completes what a client
+    pointed at a gateway omits: `oauth-2025-04-20` and the first-party betas, the billing turn fields, `cch`,
+    `diagnostics.previous_message_id`, and `X-Claude-Code-Request-Class`/`-Prompt-Id`/`-Sandy-Plover`. Any other
+    client gets the chat route's disguise (billing block, identity, its system in the first user turn with its
+    cache breakpoints kept, a user id), the chat route's cache breakpoints (its system, last tool and last message, a
+    top-level `cache_control` moved onto that message; issue #524, as CLIProxyAPI places its own on a request it
+    disguises) and the conditional beta list; its unknown betas are forwarded. Tools are never renamed. Breakpoints
+    past Anthropic's four, a top-level `cache_control` counted, are removed as on the chat route (issue #504).
+    count_tokens sends the fixed four-beta profile, no `X-Stainless-Timeout`, no turn headers, and drops `metadata`,
+    `context_management` and `diagnostics`; the caller's system is not relocated into messages yet.
   - `stream` stays as the client sent it; a stream goes back line for line, a whole answer as it came. The usage is
     read from `message_start` and `message_delta`, or the answer's `usage`; `count_tokens` records none.
   - The session is `X-Claude-Code-Session-Id`, else one per gateway key. The account, a refused token, a usage
@@ -5108,14 +5241,22 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     minutes, after a rate limit or an overload (the count is in memory and an answer clears it); 1 hour, the usage
     wait, after a refused key or sign-in (`auth`) or spent credits (`billing`), or the provider's reset when later
     (at most 2 hours), never a shorter `Retry-After`, since nothing changes until the owner signs in again or pays
+    (issue #1826: a Claude or Codex subscription window used up whose reset the vendor itself names rests until
+    exactly that reset, with no 2-hour cap, as 9router-go keeps a named quota end, `internal/handlers/chat/
+    codex_quota.go:88-95` and `retry_after.go:50-67`; before an account is picked, the latest reading of its 5-hour
+    or weekly window at 100 % with a reset still ahead keeps it out through the same account cooling, so no request
+    is spent on it, an absent window blocking nothing, as 9router-go's `IsCodexConnectionExhausted`
+    (`codex_quota.go:88-95`) and its model pre-filter; a used-up window whose refusal names no reset gets one
+    throttled limits read, like `RefreshCodexQuota`, `codex_quota.go:191-230`)
     (issue #1335; OpenClaw's billing off-time; the same for an image model's rest and an Antigravity model's wait on
     a spent credits balance), and the Models page's account card
     says what to do, "Sign in again" ("Add a new key" for an OpenCode key) or, only when a code or the words say
     credits or a balance are spent, "Add credits" (else "Payment or workspace problem"; a Codex billing code is kept
     before its words, issue #1414); 2 minutes after another 401, 402 or 403; 30 seconds after another 5xx. A Claude account rests by its code (issue #1335):
     `usage_limit` (the unified status `rejected`, or a 429 whose words name its 5-hour or weekly limit) until
-    Anthropic's unified reset, or the hour when none is named; `rate_limit` the short doubling
-    wait, or the `Retry-After` it names, never the window's reset that every answer carries.
+    the latest of Anthropic's unified and its 5-hour and 7-day resets, the week's when the week is what ran out
+    (issue #1826), or the hour when none is named; `rate_limit` the short doubling wait, or the `Retry-After` it
+    names, never the window's reset that every answer carries.
   - A call that its caller ends is no failure of the account: a call of the in-process `Complete` ended by its own
     deadline or cancel (issue #1620), and a request on an HTTP route (`/v1/chat/completions`, `/v1/messages` and its
     `count_tokens`, `/v1/responses`) whose client leaves (issue #1621). When the read of the answer fails because the
@@ -5348,9 +5489,20 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     Anthropic's official CLI for Claude." — and the client's own system text is moved under the first user turn as a
     `<system-reminder>`, so Anthropic's classifier reads a Claude Code prefix; a `metadata.user_id` stable per token;
     the client's tools renamed with an `_ide` suffix among the twenty Claude Code decoy tools, undone in the answer.
+  - The wire is CLIProxyAPI's request builder ported in full (issue #1840, `claude/signing.go`, `beta.go`,
+    `billing.go`, `device.go`, `detect.go`, `wire.go`): the billing block's `cch` is signed per request (xxHash64
+    over the final body with the model string emptied and `max_tokens`/`fallbacks`/`fallback_credit_token` left out,
+    seed `0x4D659218E32A3268`), as a real Claude OAuth credential always signs; `Anthropic-Beta` is the ordered,
+    conditional 2.1.321 table (each capability only for the model or body that sends it); the first-party turn
+    fields (`cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`) carry continuity
+    across turns (a tool continuation keeps the prompt id and advances the turn index; a new user prompt advances
+    the prompt index); `diagnostics.previous_message_id` follows it; and one device profile per account is learned
+    only from a confirmed Claude Code client, its platform pinned to MacOS/arm64, so User-Agent and `cc_version`
+    agree. The rest of the disguise and cache placement below is Hypomnema's earlier port.
   - Prompt caching, as the Codex adapter has it: the billing block's fingerprint is deterministic (CLIProxyAPI
-    `computeFingerprint`, not 9router-go's random build and body hash) so the prompt's top is byte-identical between
-    turns, and the cache breakpoints Claude Code sets go on — the system prefix, the last tool, the last message
+    `computeFingerprint`, not 9router-go's random build and body hash); only its five `cch` digits change per
+    request, and api.anthropic.com strips the block, so the cached prefix is unaffected. The cache breakpoints Claude
+    Code sets go on — the system prefix, the last tool, the last message
     (pi/omp `applyAnthropicCacheControl`); the system's is on the last block of the client's own system (its last
     reminder), not on Claude Code's identity line, so a new conversation reads that prompt from the cache, and a
     client that marked its system keeps its own instead (issue #520, omp `applyHeadCaching`), each kept an hour (`ttl: 1h`, with `extended-cache-ttl-2025-04-11` among
@@ -5373,8 +5525,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     client's name again, then the finish reason and, in a stream, a last chunk with no choices and the usage (as the
     Codex stream ends; before issue #389 a stream carried none and was recorded as estimated), which counts the
     cache read and written as prompt tokens and says each.
-  - Not built: uTLS fingerprinting, a signed `cch`, header order and casing forced over the wire, model-specific
-    thinking tables, several accounts rotated.
+  - Not built: uTLS fingerprinting, header order and casing forced over the wire, the currentDate reminder and
+    CLIProxyAPI's mid-conversation system placement, its MCP tool aliasing, model-specific thinking tables, several
+    accounts rotated.
 - `opencode-go` (kind `opencode_go`, issue #854, seeded by migration 00120;
   [research](docs/research/2026-11-18-opencode-go-provider.md)) serves OpenCode Go, OpenCode's subscription for open
   models, as `opencode-go/<model>` under the Go keys the owner added as accounts (above). The owner chose no limit on
@@ -7720,9 +7873,10 @@ The owner's commands:
   and the owner told the verdict and findings, without adding a Task. Once an important GitHub pull request's
   author Task succeeds, the coordinator requests a CodeRabbit review through `gh api` at most once an hour
   across the owner's repositories (#1339). The service proxy sends this REST comment with the GitHub Connection
-  token and the owner's standing approval. The coordinator waits for a completed review on the head before
-  dispatching the reviewer, except on a CodeRabbit rate limit or its own hourly limit. A failed or cancelled
-  review gets one retry under the same limit. A fix head gets an incremental request only if a Critical or Major
+  token and the owner's standing approval. CodeRabbit never holds the review (issue #1801; owner, 2026-12-03): the
+  control plane creates the reviewer Task (below) and waits only for a CodeRabbit review in progress on the head,
+  for at most 30 minutes; the coordinator reads CodeRabbit's check on the current head before any request, and
+  when it skipped, was rate limited, failed, was canceled or is missing, CodeRabbit is not asked for that head. A fix head gets an incremental request only if a Critical or Major
   finding was fixed. The reviewer answers findings against the head. CodeRabbit is never a merge condition.
   The model is the profile's unless the owner names one, and a profile or model that cannot be served is
   reported, not replaced. The skill's files hold no source comments, since a coordinator turn reads them whole;
@@ -7773,6 +7927,51 @@ The owner's commands:
   `## Reviewed head` section appended to its spec, naming the Task, verdict and head of the latest one and asking
   for that verdict's findings and `git diff <reviewed_sha>..<head>`. A spec without `Head:` is not refused.
   Verdicts given before the migration that adds `review_verdicts` are not recorded.
+  The control plane creates the reviewer Task of a green pull request itself (issue #1801,
+  `orchestration/reviewstart.go`), where only the coordinator did before and a green pull request could wait for
+  it for hours (PR #1760); CodeRabbit reviews every pull request on open and each push without being asked, and
+  Omnigent Polly's review step is fixed in its workflow (`examples/polly/config.yaml:182-199`). Both the
+  follower's minute pass, for a followed pull request that is open and not settled, and the GitHub App's
+  `check_suite` or `workflow_run` `completed` on a followed pull request (one more read with the App's token,
+  `githubapp.reviewIfGreen`, then `orchestration.StartReviewOf`) look at its head, each noting when it asked the
+  host (`readAt`). A read of a head is kept in `review_heads` with when it was made, and only a read made before
+  a later read of another head, before a reviewer Task of another head was created, or before a node reported
+  pushing another head of the branch (`dispatch_effects` `git_push`), is stale: it changes nothing. Whenever the
+  newest read finds an open head, green or not, a reviewer Task of an open Run for that pull request at an older
+  head that has not ended and has recorded no verdict is canceled, its id kept in `review_superseded` with the
+  newer head, even when the newer head's review cannot start yet (its CI still runs, or a continuation still
+  pushes); one with a verdict was reopened by a follow-up (the review reference's step 6) and is kept. The reviewer Task is created when the followed Task is `narrow` or `broad` (a `quick` one gets none), the
+  pull request is open at a full SHA, no Task of an open Run that has not ended pushes to its branch and none
+  pushed to it after the followed Task (it is then that Task's), its CI is green as a wait judges it
+  (`githost.ciOf`: every check of the head ended, the required ones, or all when none is, passed) with CodeRabbit's
+  check left aside, no verdict of any Run covers the head, and no reviewer Task of an open Run names that pull
+  request at that head, or names it without a head and has not ended: one reviewer Task per head across the open
+  Runs, the head kept in its spec's `Head:` line, as Orca reports one CI result per head, deduplicated by each
+  check's run id (`src/main/github/pr-watch/pr-check-occurrence.ts:72-117`). A review Task of that head canceled by
+  the owner or the coordinator covers it: the control plane never starts that head again (the coordinator may, if
+  the owner asks). A canceled review the control plane made itself has a `review_superseded` row, and is not that
+  head's review: the head gets one when it is the newest read again. After `maxReviewRounds` (3) reviews of the pull
+  request ended `incorrect`, the last among them, or while the owner's Inbox holds its open review limit item, the
+  automatic path creates nothing and leaves that item alone (issue #871): only the owner's "one more round",
+  carried out by the coordinator, starts another. A CodeRabbit check still running holds it until 30 minutes after
+  the rest of the head's CI ended (`codeRabbitWait`, from CodeRabbit's docs: its reviews "may take 7 to 30+
+  minutes", `docs.coderabbit.ai/cli/cursor-integration`); any other CodeRabbit state holds nothing. The pass
+  decides on what the store holds and writes only when it has something to do, deciding again in the
+  transaction that writes, which also reads again that the Run is open, the Task succeeded with the Dispatch read
+  and its report is not settled. The new Task is added as the coordinator would: profile `reviewer`, the author's
+  kind, `review_of` the followed Task (so the scheduler excludes its vendor), in its Run, spec `Review pull
+  request: <url>`, `Head: <sha>`, a line saying the control plane started it, and the spec the change was made from
+  (of the Task it continues, if any); from the second round, with a verdict on an earlier head, also `## Earlier
+  review (Task <id>)` with that review's summary and, when the author finished after it, `## The author's answer
+  (Task <id>)` with its report, word for word, at `medium` effort, and `## Reviewed head` from the verdict rule. It
+  waits like any Task, its waiting reason saying why (#1424); when a reviewer Task naming a pull request and a
+  head waits for a reason that does not end by itself (no node, no reviewer entry of another vendor), the
+  scheduler writes one `escalation` of kind `review` (`state` `waiting`) on it for that head, which wakes the Run's
+  chat. When the Task cannot be created at all (a profile gone, an author whose vendor cannot be told), one such
+  escalation in `state` `not_started` (`pull_request`, `head`, `reason`) is written on the author Task for that
+  head. The coordinator's `Still disputed` section is not written by the control plane. Creating a reviewer-profile
+  Task whose spec names a pull request and a `Head:` that a reviewer Task of an open Run, not ended, already reviews
+  is refused (409) naming that Task, whoever made either.
   The control plane posts a commit status `review` on the head a verdict covers (issue #1279,
   `orchestration/reviewstatus.go`, after claude-code-action's `agent-approval-check`, a commit status on the head
   made a required check): `success` for `correct` ("correct: reviewed by Task <id>"), `failure` for `incorrect` or
@@ -7878,7 +8077,8 @@ Node (`internal/node`):
   the control plane records them as at hello. A release file that is no archive is the command itself; a release
   file may be up to 512 MB (omp's is 286 MB), or the size the control plane names with it. An older node is not
   told: it would fetch omp every 5 minutes and fail.
-- The node keeps its own copies of the four agent CLIs, Claude Code, Codex, omp and opencode, not pi
+- The node keeps its own copies of the agent CLIs, Claude Code, Codex, omp and opencode, and agy, which serves the
+  gateway's Antigravity turns (issue #1867), not pi
   (`internal/node/agentcli`, issue #919, after Orca's managed runtimes and OpenMausBot's engine updates). A tool the
   control plane names with one of their names is installed by it, not as an Integration's tool: into
   `tools/<name>/.download-*/`, checked there, then renamed whole to `tools/<name>/<version>/`. The checks are the
@@ -7922,7 +8122,9 @@ Node (`internal/node`):
   omp's GitHub release `vX.Y.Z` and `SHA256SUMS.txt`; opencode's `@opencode/cli` `latest` on npm and each
   system's `@opencode/cli-<target>` package, its `dist.integrity` SHA-512 as hex and the tarball's size from a
   HEAD, else from a ranged GET's `Content-Range` (npm answers a HEAD without a length; Orca's
-  `runtime-download-size.ts`). A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
+  `runtime-download-size.ts`); agy's manifest for each platform, as its installer reads it
+  (`<release server>/manifests/<os>_<arch>.json`: version, a `.tar.gz` whose `antigravity` is the command, and its
+  SHA-512), every platform naming the same version, 1.5.5 or later (issue #1867). A tag or version that is not `X.Y.Z`, a GitHub draft or prerelease, a missing checksum or one that disagrees
   with GitHub's own asset digest fails the lookup. A failed or slow lookup keeps the last good release and records
   why (`agent_clis.lookup_error`). Each release found is kept in `agent_cli_releases` with its files by system, and
   this release's own pins of omp and opencode are kept there at start. Nodes are told, at hello and in each
@@ -9476,6 +9678,7 @@ internal/node/runner      the Supervisor: every worker's shim, journal and offse
 internal/node/claude      the Claude Code runtime: credentials, worker environment, stream-JSON, permission replies, outcome, and its transcript decoder
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
 internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
+internal/node/agy         the official Antigravity CLI for the gateway: warm `agy acp` workers per account home, the MCP bridge of the client's tools, `agy -p /usage`
 internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface

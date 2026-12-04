@@ -12,7 +12,7 @@ import {
   UserRound,
   Wrench,
 } from "lucide-react"
-import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react"
 
 import "@/api/client"
 import {
@@ -293,14 +293,30 @@ function AddAccountDialog({ again }: { again?: MuseAccount }) {
   const [done, setDone] = useState(false)
   const [failed, setFailed] = useState<unknown>(null)
 
+  const attempt = useRef(0)
+
   const start = useMutation({
     mutationFn: async () => {
+      const run = attempt.current
       await startMuseSignIn()
+      return run
     },
-    onSuccess: () => setOpened(true),
+    onSuccess: (run) => {
+      if (run === attempt.current) setOpened(true)
+    },
   })
 
   const close = useEffectEvent(() => change(false))
+
+  // Closed as the owner closes it, so that the next sign-in starts at its first step (issue #1558).
+  // Kept in an effect on open and done so closing the dialog or unmounting cancels the timer (issue #1681).
+  useEffect(() => {
+    if (!open || !done) return
+
+    const timer = setTimeout(() => close(), 1200)
+
+    return () => clearTimeout(timer)
+  }, [open, done])
 
   // Every two seconds while the tab is open, until the sign-in is kept: each answer is set from its callback.
   useEffect(() => {
@@ -323,8 +339,6 @@ function AddAccountDialog({ again }: { again?: MuseAccount }) {
             ? `${again.label} is signed in again`
             : `${data.account?.label ?? "The account"} is added`,
         )
-        // Closed as the owner closes it, so that the next sign-in starts at its first step (issue #1558).
-        setTimeout(() => close(), 1200)
       } catch (err) {
         if (!stopped) setFailed(err)
       }
@@ -340,6 +354,7 @@ function AddAccountDialog({ again }: { again?: MuseAccount }) {
   function change(next: boolean) {
     setOpen(next)
     if (!next) {
+      attempt.current += 1
       setOpened(false)
       setDone(false)
       setWaiting(null)

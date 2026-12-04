@@ -85,7 +85,7 @@ func (s *Service) RecordWebCall(ctx context.Context, c WebCall) error {
 // The worker may use an earlier key. Both attribute usage to the same Dispatch.
 // It returns an error wrapping ErrNotFound when there is no live key.
 func (s *Service) DispatchKey(ctx context.Context, dispatchID string) (Key, error) {
-	row, err := store.New(s.db).GetLiveGatewayKeyOfDispatch(ctx, sql.NullString{String: dispatchID, Valid: true})
+	row, err := s.read().GetLiveGatewayKeyOfDispatch(ctx, sql.NullString{String: dispatchID, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Key{}, fmt.Errorf("%w: dispatch %s has no gateway key", ErrNotFound, dispatchID)
 	}
@@ -101,7 +101,7 @@ func (s *Service) DispatchKey(ctx context.Context, dispatchID string) (Key, erro
 // voice message a Channel hears before the chat's pi starts is recorded on
 // it. An error wrapping ErrNotFound when the chat never had one.
 func (s *Service) ChatKey(ctx context.Context, chatID string) (Key, error) {
-	row, err := store.New(s.db).GetLatestGatewayKeyOfChat(ctx, sql.NullString{String: chatID, Valid: true})
+	row, err := s.read().GetLatestGatewayKeyOfChat(ctx, sql.NullString{String: chatID, Valid: true})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Key{}, fmt.Errorf("%w: chat %s has no gateway key", ErrNotFound, chatID)
 	}
