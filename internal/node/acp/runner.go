@@ -87,6 +87,8 @@ type ACPRuntime struct {
 	Now func() time.Time
 	// startupDeadline overrides agyStartupDeadline in tests; zero uses agyStartupDeadline.
 	startupDeadline time.Duration
+	// permissionDeadline overrides agyPermissionDeadline in tests; zero uses agyPermissionDeadline.
+	permissionDeadline time.Duration
 
 	mu sync.Mutex
 }
