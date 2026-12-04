@@ -146,22 +146,115 @@ func start(ctx context.Context, s *Supervisor, chatID string, modelArgs []string
 	return p, nil
 }
 
+// stateProbeTimeout bounds a get_state probe used to reconcile whether pi is working after a timed-out prompt
+// (issue #1965), as t3code's get_state probe (packages/provider-pi/src/server/adapter.ts:2242, 2_000 ms).
+const stateProbeTimeout = 2 * time.Second
+
+// alreadyProcessingError is the substring pi returns when a raw prompt arrives while session.isStreaming is true
+// (pi packages/coding-agent/src/core/agent-session.ts:2245).
+const alreadyProcessingError = "Agent is already processing"
+
+func isAlreadyProcessing(errText string) bool {
+	return strings.Contains(errText, alreadyProcessingError)
+}
+
+func (s *Supervisor) promptTimeout() time.Duration {
+	if s.promptWait > 0 {
+		return s.promptWait
+	}
+
+	return commandTimeout
+}
+
 // send gives pi a message carrying the chat rows seqs: a prompt when idle, a steer while it works, which pi reads
 // after the tool calls that run and before its next model call (rpc-commands.md): the supervisor sends only what the
 // owner sent now while pi works (issue #497). It says whether pi has read it: a steer pi queued is read later
 // (steers.go).
 func (p *proc) send(ctx context.Context, text string, seqs []int64) (bool, error) {
+	working := p.isWorking()
+
 	cmd := map[string]any{"type": "prompt", "message": text}
-	if p.isWorking() {
+	if working {
 		cmd["streamingBehavior"] = "steer"
 	}
 
-	r, err := p.exchange(ctx, cmd, commandTimeout, seqs)
-	if err != nil {
-		return false, err
+	timeout := p.s.promptTimeout()
+
+	r, id, timedOut, err := p.exchange(ctx, cmd, timeout, seqs)
+	if err == nil {
+		return dispositionOf(r.Data) != "queued", nil
 	}
 
-	return dispositionOf(r.Data) != "queued", nil
+	// pi authoritatively reports isStreaming via this refusal when our local working state lagged behind
+	// (pi agent-session.ts:2242-2246; issue #1965). activity.go already reconciled working in stdout order
+	// before delivering r, so kick once so owner messages retry as steer while non-owner messages wait for
+	// agent_settled, instead of tight-looping raw prompt retries.
+	if !working && !r.Success && isAlreadyProcessing(r.Error) {
+		p.s.cfg.Logger.WarnContext(ctx, "pi was already processing; reconciled working state",
+			slog.String("event", "coordinator.working_reconciled"), slog.String("chat_id", p.chatID))
+		p.s.settled()
+
+		return false, nil
+	}
+
+	if timedOut {
+		return false, p.reconcilePromptTimeout(ctx, id, timeout, err)
+	}
+
+	return false, err
+}
+
+// reconcilePromptTimeout checks pi's actual state after a prompt timed out (issue #1965): pi's _startRun sets
+// isStreaming before awaiting pre-prompt _checkCompaction and extensions (_prepareRun, agent-session.ts:1958-2020),
+// while rpc-mode.ts invokes prompt asynchronously so get_state remains responsive (rpc-mode.ts:415, 466-482).
+// Probing get_state (as t3code adapter.ts:2242 and orca rpc-protocol.ts:20-21) lets us reconcile working state
+// instead of tight-looping raw prompt retries.
+func (p *proc) reconcilePromptTimeout(ctx context.Context, id string, timeout time.Duration, err error) error {
+	// activity.go applies setWorking(true) in stdout order when get_state reports working, before any
+	// subsequent agent_settled can clear it.
+	if p.probeWorking(ctx) {
+		p.s.cfg.Logger.WarnContext(ctx, "prompt timed out while pi is working; reconciled working state",
+			slog.String("event", "coordinator.working_reconciled"), slog.String("chat_id", p.chatID),
+			slog.Duration("timeout", timeout))
+
+		return nil
+	}
+
+	p.mu.Lock()
+	_, stillCarried := p.carrying[id]
+	if stillCarried {
+		p.uncarry(id, false)
+	}
+	p.mu.Unlock()
+
+	if !stillCarried {
+		return nil
+	}
+
+	return err
+}
+
+// probeWorking queries pi's get_state to see whether it is currently streaming or compacting
+// (pi rpc-mode.ts:466-482; orca rpc-protocol.ts:13-15, 20-21; t3code adapter.ts:2831-2832).
+func (p *proc) probeWorking(ctx context.Context) bool {
+	r, err := p.callWithin(ctx, map[string]any{"type": "get_state"}, stateProbeTimeout)
+	if err != nil {
+		return false
+	}
+
+	return stateIsWorking(r.Data)
+}
+
+func stateIsWorking(data json.RawMessage) bool {
+	var state struct {
+		IsStreaming  bool `json:"isStreaming"`
+		IsCompacting bool `json:"isCompacting"`
+	}
+	if json.Unmarshal(data, &state) != nil {
+		return false
+	}
+
+	return state.IsStreaming || state.IsCompacting
 }
 
 // call writes one command and waits for its response.
@@ -172,15 +265,19 @@ func (p *proc) call(ctx context.Context, cmd map[string]any) (response, error) {
 // callWithin is call with its own bound on the wait, for a command that takes
 // long, such as a compaction.
 func (p *proc) callWithin(ctx context.Context, cmd map[string]any, timeout time.Duration) (response, error) {
-	return p.exchange(ctx, cmd, timeout, nil)
+	r, _, _, err := p.exchange(ctx, cmd, timeout, nil)
+
+	return r, err
 }
 
 // exchange writes one command and waits for its response; a prompt carries the chat rows seqs (steers.go).
+// On timeout with seqs != nil, carrying[id] is left in place so the caller can reconcile via get_state before
+// uncarrying it.
 func (p *proc) exchange(ctx context.Context, cmd map[string]any, timeout time.Duration, seqs []int64,
-) (r response, err error) {
+) (r response, id string, timedOut bool, err error) {
 	p.mu.Lock()
 	p.nextID++
-	id := "hyp-" + strconv.Itoa(p.nextID)
+	id = "hyp-" + strconv.Itoa(p.nextID)
 	ch := make(chan response, 1)
 	p.waiting[id] = ch
 
@@ -193,7 +290,7 @@ func (p *proc) exchange(ctx context.Context, cmd map[string]any, timeout time.Du
 		p.mu.Lock()
 		delete(p.waiting, id)
 
-		if seqs != nil {
+		if seqs != nil && !timedOut {
 			p.uncarry(id, err == nil)
 		}
 		p.mu.Unlock()
@@ -203,19 +300,19 @@ func (p *proc) exchange(ctx context.Context, cmd map[string]any, timeout time.Du
 
 	line, err := json.Marshal(cmd)
 	if err != nil {
-		return response{}, fmt.Errorf("encoding a command: %w", err)
+		return response{}, id, false, fmt.Errorf("encoding a command: %w", err)
 	}
 
 	if _, err := p.stdin.Write(append(line, '\n')); err != nil {
-		return response{}, fmt.Errorf("writing to pi: %w", err)
+		return response{}, id, false, fmt.Errorf("writing to pi: %w", err)
 	}
 
-	answered := func(r response) (response, error) {
+	answered := func(r response) (response, string, bool, error) {
 		if !r.Success {
-			return r, fmt.Errorf("pi refused %s: %s", cmd["type"], r.Error)
+			return r, id, false, fmt.Errorf("pi refused %s: %s", cmd["type"], r.Error)
 		}
 
-		return r, nil
+		return r, id, false, nil
 	}
 
 	select {
@@ -231,11 +328,13 @@ func (p *proc) exchange(ctx context.Context, cmd map[string]any, timeout time.Du
 		default:
 		}
 
-		return response{}, fmt.Errorf("pi exited: %s", p.stderrTail())
+		return response{}, id, false, fmt.Errorf("pi exited: %s", p.stderrTail())
 	case <-ctx.Done():
-		return response{}, ctx.Err()
+		return response{}, id, false, ctx.Err()
 	case <-time.After(timeout):
-		return response{}, fmt.Errorf("pi did not answer %s in %s", cmd["type"], timeout)
+		timedOut = true
+
+		return response{}, id, true, fmt.Errorf("pi did not answer %s in %s", cmd["type"], timeout)
 	}
 }
 
