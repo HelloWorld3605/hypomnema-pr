@@ -126,9 +126,6 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 
 		resp, err := s.send(ctx, call, target)
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil, callerGone(ctx, record)
-			}
 			if cooling.add(err) {
 				// The code of a target whose accounts all rest is kept as a move's (issue #1335, row 6).
 				if !last {
@@ -136,6 +133,9 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 				}
 
 				continue
+			}
+			if ctx.Err() != nil {
+				return nil, callerGone(ctx, record)
 			}
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
@@ -191,7 +191,7 @@ func (s *Server) complete(ctx context.Context, call chatCall, model Model, recor
 		return body, nil
 	}
 
-	if resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record); resp != nil {
+	if resp := s.coolingResponse(ctx, "/v1/chat/completions", cooling, record, len(call.req.raw)); resp != nil {
 		_ = resp.Body.Close()
 		return nil, &CompletionError{Status: resp.StatusCode, Message: record.Error}
 	}

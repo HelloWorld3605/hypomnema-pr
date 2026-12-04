@@ -76,6 +76,39 @@ func (s *Server) SetGatewayEgressProvider(ctx context.Context, req openapi.SetGa
 	return openapi.SetGatewayEgressProvider200JSONResponse(state), nil
 }
 
+// SetGatewayAntigravityMode serves an Antigravity provider's turns by agy on the nodes or by the direct call
+// (issue #1867). The accounts and their sign-in are the same in both.
+func (s *Server) SetGatewayAntigravityMode(ctx context.Context, req openapi.SetGatewayAntigravityModeRequestObject,
+) (openapi.SetGatewayAntigravityModeResponseObject, error) {
+	if req.Body == nil {
+		return nil, fmt.Errorf("%w: the mode is missing", orchestration.ErrInvalid)
+	}
+
+	p, err := s.svc.Profiles().GetProvider(ctx, req.Provider)
+	if errors.Is(err, orchestration.ErrNotFound) {
+		return nil, fmt.Errorf("%w: provider %s", orchestration.ErrNotFound, req.Provider)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if p.Kind != profilestore.ProviderAntigravitySubscription {
+		return nil, fmt.Errorf("%w: %s is not an Antigravity provider", orchestration.ErrInvalid, p.Name)
+	}
+
+	if err := s.svc.SetAntigravityMode(ctx, p.Name, string(req.Body.Mode)); err != nil {
+		return nil, err
+	}
+
+	state, err := s.gatewayEgressState(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return openapi.SetGatewayAntigravityMode200JSONResponse(state), nil
+}
+
 // SetGatewayEgressNode leaves a node in or out of the pool.
 func (s *Server) SetGatewayEgressNode(ctx context.Context, req openapi.SetGatewayEgressNodeRequestObject,
 ) (openapi.SetGatewayEgressNodeResponseObject, error) {
@@ -189,9 +222,25 @@ func (s *Server) gatewayEgressState(ctx context.Context) (openapi.GatewayEgress,
 		on[sw.Provider] = sw.Enabled
 	}
 
+	modes, err := s.svc.AntigravityModes(ctx)
+	if err != nil {
+		return openapi.GatewayEgress{}, err
+	}
+
 	for _, p := range providers {
-		state.Providers = append(state.Providers,
-			openapi.GatewayEgressProvider{Provider: p.Name, Enabled: on[p.Name]})
+		out := openapi.GatewayEgressProvider{Provider: p.Name, Enabled: on[p.Name]}
+
+		if p.Kind == profilestore.ProviderAntigravitySubscription {
+			// A provider never switched runs agy (issue #1867).
+			mode := openapi.GatewayEgressProviderAntigravityModeAgy
+			if modes[p.Name] == orchestration.AntigravityDirect {
+				mode = openapi.GatewayEgressProviderAntigravityModeDirect
+			}
+
+			out.AntigravityMode = &mode
+		}
+
+		state.Providers = append(state.Providers, out)
 	}
 
 	nodes, err := s.svc.EgressNodes(ctx)

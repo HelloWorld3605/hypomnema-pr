@@ -1,0 +1,428 @@
+package agy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Ported from 9router-go's internal/acp/agy/pool.go (MIT). The minimum version is Orca's
+// (src/main/antigravity/antigravity-host-acp.ts, ANTIGRAVITY_HOST_ACP_MINIMUM_VERSION and
+// isCompatibleAntigravityHostAcp).
+
+// The warm pool's bounds: a hard total of workers and an idle time, so an account no longer used does not keep its
+// agy process.
+const (
+	poolMaxWorkers   = 4
+	poolIdleTTL      = 5 * time.Minute
+	poolHandshakeTTL = 30 * time.Second
+)
+
+// MinimumVersion is the oldest agy shown to run a chat on a home it is given (--gemini-dir) (Orca, checked on 1.5.5,
+// 1.5.13 and 1.5.16).
+const MinimumVersion = "1.5.5"
+
+// acpServerName is what agy calls itself in initialize's agentInfo (Orca's isCompatibleAntigravityHostAcp).
+const acpServerName = "Antigravity ACP Server"
+
+// poolEntry is one initialized agy worker and the session it serves next. sid "" means none is prepared: a turn
+// with tools never takes one, as its MCP bridge is the turn's own. Fields are guarded by Pool.mu, except while the
+// entry is leased (inUse), when the lease holder owns client and dir.
+type poolEntry struct {
+	key         string
+	config      string // account home and binary
+	client      *Client
+	dir         *AccountDir
+	sid         string
+	preparedFor string // the model the prepared session was opened with
+	model       string // the model the next refill opens a session with
+	credKey     string
+	gen         uint64 // bumped on lease; a refill of an older one is dropped
+	lastUsed    time.Time
+	inUse       bool
+}
+
+// Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy
+// 1.5.14, 9router-go); a warm worker with a prepared session pays only session/prompt.
+type Pool struct {
+	mu      sync.Mutex
+	entries map[string]*poolEntry
+	nextKey int
+	max     int
+	ttl     time.Duration
+	// command builds an agy process for an account's home; the Service's launch.
+	command func(bin string, dir *AccountDir) commandSpec
+	now     func() time.Time
+}
+
+// NewPool is a warm pool with 9router-go's bounds for the zero values.
+func NewPool(maxWorkers int, ttl time.Duration) *Pool {
+	if maxWorkers <= 0 {
+		maxWorkers = poolMaxWorkers
+	}
+
+	if ttl <= 0 {
+		ttl = poolIdleTTL
+	}
+
+	return &Pool{entries: make(map[string]*poolEntry), max: maxWorkers, ttl: ttl, command: launchSpec, now: time.Now}
+}
+
+func poolConfig(root, bin string) string { return root + "\x00" + bin }
+
+func credKey(o TurnOptions) string {
+	return o.Credentials.AccessToken + "\x00" + o.Credentials.RefreshToken
+}
+
+// lease is a checked-out worker; release is called once and drops a dirty worker.
+type lease struct {
+	pool  *Pool
+	entry *poolEntry
+	sid   string // the prepared session, "" when the turn opens its own
+	dirty bool   // a fault was seen: the worker is never given out again
+}
+
+// acquire returns a warm worker of the account, spawning one when none is free. A worker whose credential pair
+// changed is replaced: it read the old one.
+func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string) (*lease, error) {
+	dir, err := NewAccountDir(opts.AccountRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	config := poolConfig(dir.Root, bin)
+	ck := credKey(opts)
+
+	p.mu.Lock()
+	p.sweepLocked()
+
+	for _, e := range p.entries {
+		if e.config != config || e.inUse || !e.alive() {
+			continue
+		}
+
+		if e.credKey != ck {
+			p.removeLocked(e)
+
+			continue
+		}
+
+		e.inUse = true
+		e.gen++
+		e.model = model
+
+		sid := ""
+		if len(opts.MCPTools) == 0 && e.preparedFor == model {
+			sid = e.sid
+		}
+
+		e.sid, e.preparedFor = "", ""
+		p.mu.Unlock()
+
+		return &lease{pool: p, entry: e, sid: sid}, nil
+	}
+
+	if len(p.entries) >= p.max {
+		p.evictOldestIdleLocked()
+	}
+
+	if len(p.entries) >= p.max {
+		p.mu.Unlock()
+
+		return nil, fmt.Errorf("%w: the warm pool is full", ErrBusy)
+	}
+
+	p.nextKey++
+	e := &poolEntry{
+		key: fmt.Sprintf("%s#%d", config, p.nextKey), config: config, dir: dir, credKey: ck, model: model,
+		inUse: true, lastUsed: p.now(),
+	}
+	p.entries[e.key] = e
+	p.mu.Unlock()
+
+	if err := p.spawn(ctx, e, opts, bin); err != nil {
+		p.mu.Lock()
+		delete(p.entries, e.key)
+		p.mu.Unlock()
+
+		_ = dir.Clear()
+
+		return nil, err
+	}
+
+	return &lease{pool: p, entry: e}, nil
+}
+
+// spawn writes the credentials, starts the worker and runs initialize within the handshake's bound. The process
+// belongs to the pool, not to the turn, so it is not tied to the turn's context.
+func (p *Pool) spawn(ctx context.Context, e *poolEntry, opts TurnOptions, bin string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := e.dir.WriteCredentials(opts.Credentials, p.now()); err != nil {
+		return err
+	}
+
+	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), poolHandshakeTTL)
+	defer cancel()
+
+	client, err := Start(p.command(bin, e.dir).acp())
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrBinary, err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		client.Close()
+
+		return err
+	}
+
+	res, err := client.Call(hctx, "initialize", map[string]any{
+		"protocolVersion":    1,
+		"clientInfo":         map[string]any{"name": "hypomnema", "version": "1.0"},
+		"clientCapabilities": map[string]any{},
+	})
+	if err != nil {
+		client.Close()
+
+		return classifyError(err)
+	}
+
+	if err := compatible(res); err != nil {
+		client.Close()
+
+		return err
+	}
+
+	e.client = client
+
+	return nil
+}
+
+// compatible checks initialize's answer names agy at MinimumVersion or later (Orca's isCompatibleAntigravityHostAcp).
+func compatible(res json.RawMessage) error {
+	var init struct {
+		AgentInfo struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"agentInfo"`
+	}
+
+	if err := json.Unmarshal(res, &init); err != nil {
+		return fmt.Errorf("%w: initialize answered %w", ErrBinary, err)
+	}
+
+	if init.AgentInfo.Name != acpServerName {
+		return fmt.Errorf("%w: the ACP server is %q, not agy", ErrBinary, init.AgentInfo.Name)
+	}
+
+	if !versionAtLeast(init.AgentInfo.Version, MinimumVersion) {
+		return fmt.Errorf("%w: agy %s is older than %s", ErrBinary, init.AgentInfo.Version, MinimumVersion)
+	}
+
+	return nil
+}
+
+// versionAtLeast compares two dotted versions; a version that does not parse is not at least anything.
+func versionAtLeast(version, minimum string) bool {
+	a, okA := parseVersion(version)
+	b, okB := parseVersion(minimum)
+
+	if !okA || !okB {
+		return false
+	}
+
+	for i := range 3 {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+
+	return true
+}
+
+func parseVersion(v string) ([3]int, bool) {
+	var out [3]int
+
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+
+		out[i] = n
+	}
+
+	return out, true
+}
+
+// newSession opens a session on the leased worker. mcpServers must be an array (agy refuses an object with
+// -32602). agy 1.5.23 opens the session on the account's default model and ignores session/new's model, so the
+// switch (session/set_model) is what serves the model asked for (9router-go, live capture 2026-12-03).
+func (l *lease) newSession(ctx context.Context, model string, mcpServers []any) (string, error) {
+	sid, err := openSession(ctx, l.entry.client, l.entry.dir.Root, model, mcpServers)
+	if err != nil && ctx.Err() == nil {
+		// Only the agent's faults poison the worker, never the caller leaving.
+		l.dirty = true
+	}
+
+	return sid, err
+}
+
+func openSession(ctx context.Context, client *Client, cwd, model string, mcpServers []any) (string, error) {
+	// ACP's session/new names the session's working folder (cwd); 9router-go leaves it out, Orca and the ACP
+	// schema give it. The account's own home is the only folder the worker has.
+	res, err := client.Call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": mcpServers, "model": model})
+	if err != nil {
+		return "", classifyError(err)
+	}
+
+	var session struct {
+		SessionID string `json:"sessionId"`
+	}
+
+	if err := json.Unmarshal(res, &session); err != nil || session.SessionID == "" {
+		return "", fmt.Errorf("agy: session/new returned no sessionId")
+	}
+
+	if err := selectModel(ctx, client, session.SessionID, model); err != nil {
+		return "", err
+	}
+
+	return session.SessionID, nil
+}
+
+// release returns a healthy worker to the pool and prepares its next session in the background; a dirty or dead
+// one is dropped.
+func (l *lease) release() {
+	p, e := l.pool, l.entry
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if l.dirty || !e.alive() {
+		p.removeLocked(e)
+
+		return
+	}
+
+	e.inUse = false
+	e.lastUsed = p.now()
+
+	if e.sid == "" {
+		go p.refill(e, e.gen)
+	}
+}
+
+// removeLocked ends a worker and clears its credential files. The caller holds p.mu.
+func (p *Pool) removeLocked(e *poolEntry) {
+	if p.entries[e.key] == e {
+		delete(p.entries, e.key)
+	}
+
+	if e.client != nil {
+		e.client.Close()
+	}
+
+	_ = e.dir.Clear()
+}
+
+// refill opens the next text-only session, so the following turn skips session/new. gen drops a refill that lands
+// on a worker leased since. A failure leaves sid empty; the next turn then opens its own.
+func (p *Pool) refill(e *poolEntry, gen uint64) {
+	p.mu.Lock()
+	if e.inUse || e.gen != gen || !e.alive() || e.sid != "" {
+		p.mu.Unlock()
+
+		return
+	}
+
+	client, model, cwd := e.client, e.model, e.dir.Root
+	p.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), poolHandshakeTTL)
+	defer cancel()
+
+	sid, err := openSession(ctx, client, cwd, model, []any{})
+	if err != nil {
+		return
+	}
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if !e.inUse && e.gen == gen && e.alive() && e.sid == "" {
+		e.sid = sid
+		e.preparedFor = model
+	}
+}
+
+func (e *poolEntry) alive() bool { return e.client != nil && e.client.alive() }
+
+// sweepLocked drops dead and idle workers. The caller holds p.mu.
+func (p *Pool) sweepLocked() {
+	now := p.now()
+
+	for _, e := range p.entries {
+		if e.inUse {
+			continue
+		}
+
+		if !e.alive() || now.Sub(e.lastUsed) > p.ttl {
+			p.removeLocked(e)
+		}
+	}
+}
+
+// evictOldestIdleLocked makes room for another account when the pool is full.
+func (p *Pool) evictOldestIdleLocked() {
+	var oldest *poolEntry
+
+	for _, e := range p.entries {
+		if e.inUse {
+			continue
+		}
+
+		if oldest == nil || e.lastUsed.Before(oldest.lastUsed) {
+			oldest = e
+		}
+	}
+
+	if oldest != nil {
+		p.removeLocked(oldest)
+	}
+}
+
+// Sweep drops idle workers now; the daemon calls it now and then so an idle account's worker ends on time.
+func (p *Pool) Sweep() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.sweepLocked()
+}
+
+// Close ends every worker.
+func (p *Pool) Close() {
+	p.mu.Lock()
+	entries := p.entries
+	p.entries = make(map[string]*poolEntry)
+	p.mu.Unlock()
+
+	for _, e := range entries {
+		if e.client != nil {
+			e.client.Close()
+		}
+
+		_ = e.dir.Clear()
+	}
+}

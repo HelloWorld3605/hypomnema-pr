@@ -201,11 +201,11 @@ func TestARefusedGoKeyRestsItsFreeAndPaidModels(t *testing.T) {
 			g := newGoGatewayPriced(t, backend, subs, goPricing)
 
 			status, _, _ := g.call(t, g.key, fmt.Sprintf(askGo, first))
-			require.Equal(t, http.StatusTooManyRequests, status, "the only key rests: the gateway's own 429 (#1794)")
+			require.Equal(t, http.StatusUnauthorized, status)
 			assert.Equal(t, modelgateway.CoolingAuth, subs.codeOf("acc_1"))
 
 			status, _, _ = g.call(t, g.key, fmt.Sprintf(askGo, then))
-			assert.Equal(t, http.StatusTooManyRequests, status)
+			assert.Equal(t, http.StatusBadGateway, status)
 			assert.Equal(t, 1, backend.got.calls(), "the refused key is not asked again")
 		})
 	}

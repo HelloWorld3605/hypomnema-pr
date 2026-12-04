@@ -89,6 +89,8 @@ type Antigravity struct {
 	clock    platform.Clock
 	identity *cloudcode.Identity
 	after    func(time.Duration) <-chan time.Time
+	// usage reads the quota on a node with agy when the provider is on agy (issue #1867); nil: always direct.
+	usage AgyUsage
 }
 
 // NewAntigravity returns the Vendor for Antigravity.

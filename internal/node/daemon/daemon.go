@@ -152,6 +152,14 @@ type Config struct {
 	Takes Takes
 	// LeaseEvery is how often a running Dispatch's lease is renewed; zero: LeaseEvery.
 	LeaseEvery time.Duration
+	// Agy serves the model gateway's Antigravity turns with the official CLI (issue #1867); nil: the node answers
+	// that it has none.
+	Agy Agy
+}
+
+// Agy serves one agy request (internal/node/agy.Service).
+type Agy interface {
+	Serve(ctx context.Context, req nodeproto.AgyRequest, emit func(nodeproto.AgyEvent) error) error
 }
 
 // Phone is the phone a node holds (issue #417); *device.Manager is the

@@ -292,7 +292,7 @@ func (s *Server) serveResponses(
 		return
 	}
 
-	if resp := s.coolingResponse(ctx, r.URL.Path, cooling, record); resp != nil {
+	if resp := s.coolingResponse(ctx, r.URL.Path, cooling, record, len(raw)); resp != nil {
 		relayCooling(w, resp)
 		_ = resp.Body.Close()
 		return

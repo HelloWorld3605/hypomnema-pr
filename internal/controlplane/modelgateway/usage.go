@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/policyrefusal"
@@ -75,7 +77,8 @@ type Usage struct {
 	CoolingCode CoolingCode
 	// MovedOnReason is each failure the request moved on from when it gave no answer to keep, a network failure or a
 	// missed first event (issue #1550), in attempt order joined by "; ", such as `provider of model "primary": no
-	// first event for 2m; provider of model "backup": connection closed`; empty when it moved on from none.
+	// first event for 2m; provider of model "backup": connection closed`; repeated reasons are counted (`×N`) and a
+	// missed first-event deadline is kept within the stored limit (issue #1817); empty when it moved on from none.
 	MovedOnReason string
 	// Refusal is RefusalPolicy when the provider refused the request for its safety policy (issue #1413), with the
 	// account that served it in AccountID; empty otherwise.
@@ -181,7 +184,7 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 			CostMicros: nullable(u.CostMicros), PricedModel: u.PricedModel, AudioMs: u.Audio.Milliseconds(),
 			Characters: u.Characters, WebSearches: u.WebSearches, Images: u.Images, TtftMs: ttftMs(u.TTFT),
 			VideoID: u.VideoID, VideoRev: int64(u.VideoRev), CoolingCode: string(u.CoolingCode), Refusal: u.Refusal,
-			MovedOnReason: clip(u.MovedOnReason, maxErrorText), Now: now,
+			MovedOnReason: clipMovedOnReason(u.MovedOnReason, maxErrorText), Now: now,
 		}); err != nil {
 			return fmt.Errorf("recording usage: %w", err)
 		}
@@ -192,6 +195,88 @@ func (s *Service) recordUsage(ctx context.Context, u Usage) error {
 
 		return nil
 	})
+}
+
+// clipMovedOnReason compacts a request's moved-on reasons to fit within limit runes: identical reasons are counted in
+// first-seen order (`reason ×N`), and if the joined reasons still exceed limit, any missed first-event deadline that
+// clipping would drop is kept at the end within the limit (issue #1817).
+func clipMovedOnReason(raw string, limit int) string {
+	if raw == "" {
+		return ""
+	}
+
+	entries := countMovedOnReasons(raw)
+	joined := strings.Join(entries, movedOnSeparator)
+	if utf8.RuneCountInString(joined) <= limit {
+		return joined
+	}
+
+	sepRunes := utf8.RuneCountInString(movedOnSeparator)
+	var kept, lostDeadlines []string
+	offset := 0
+	for i, entry := range entries {
+		if i > 0 {
+			offset += sepRunes
+		}
+		offset += utf8.RuneCountInString(entry)
+		if offset > limit && strings.Contains(entry, errNoFirstEvent.Error()) {
+			lostDeadlines = append(lostDeadlines, entry)
+			continue
+		}
+		kept = append(kept, entry)
+	}
+
+	if len(lostDeadlines) == 0 {
+		return clip(joined, limit)
+	}
+
+	suffix := lostDeadlines[0]
+	suffixRunes := utf8.RuneCountInString(suffix)
+	for _, d := range lostDeadlines[1:] {
+		add := sepRunes + utf8.RuneCountInString(d)
+		if suffixRunes+add+sepRunes+1 > limit {
+			break
+		}
+		suffix += movedOnSeparator + d
+		suffixRunes += add
+	}
+
+	prefixLimit := limit - sepRunes - suffixRunes - 1
+	prefix := strings.Join(kept, movedOnSeparator)
+	if prefixLimit <= 0 || prefix == "" {
+		return clip(suffix, limit)
+	}
+	if utf8.RuneCountInString(prefix) <= prefixLimit {
+		return prefix + movedOnSeparator + suffix
+	}
+
+	return clip(prefix, prefixLimit) + movedOnSeparator + suffix
+}
+
+func countMovedOnReasons(raw string) []string {
+	parts := strings.Split(raw, movedOnSeparator)
+	order := make([]string, 0, len(parts))
+	counts := make(map[string]int, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if counts[part] == 0 {
+			order = append(order, part)
+		}
+		counts[part]++
+	}
+
+	out := make([]string, 0, len(order))
+	for _, reason := range order {
+		if counts[reason] > 1 {
+			out = append(out, fmt.Sprintf("%s ×%d", reason, counts[reason]))
+		} else {
+			out = append(out, reason)
+		}
+	}
+
+	return out
 }
 
 const dayMs = int64(24 * time.Hour / time.Millisecond)

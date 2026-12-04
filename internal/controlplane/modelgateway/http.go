@@ -70,6 +70,9 @@ type Config struct {
 	// EgressRelayProxy gives the loopback proxy URL the OpenCode Free relay dials for a node (issue #1825); nil or
 	// empty: the relay goes direct.
 	EgressRelayProxy func(nodeID string) string
+	// Agy is the nodes that run Antigravity's turns with the official agy CLI (issue #1867); nil: every Antigravity
+	// turn is a direct call.
+	Agy AgyNodes
 }
 
 // Server serves the gateway's HTTP API.
@@ -119,6 +122,8 @@ type Server struct {
 	// egressClients are the per-node clients, by node and base client.
 	egressMu      sync.Mutex
 	egressClients map[egressClientKey]*http.Client
+	// agy runs Antigravity's turns on the nodes (issue #1867); nil: direct.
+	agy *agyState
 }
 
 // NewServer returns the gateway's HTTP API over a Service.
@@ -194,6 +199,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		egress:           cfg.Egress,
 		egressRelayProxy: cfg.EgressRelayProxy,
 		egressClients:    map[egressClientKey]*http.Client{},
+		agy:              newAgyState(cfg.Agy),
 	}
 }
 

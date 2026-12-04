@@ -36,6 +36,7 @@ import {
   getAccountLimits,
   hideProviderModel,
   setGatewayEgressNode,
+  setGatewayAntigravityMode,
   setGatewayEgressProvider,
   showProviderModel,
   testAccountEgress,
@@ -284,6 +285,17 @@ export function useSetProviderEgress() {
   return useMutation({
     mutationFn: ({ provider, enabled }: { provider: string; enabled: boolean }) =>
       setGatewayEgressProvider({ path: { provider }, body: { enabled } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useSetAntigravityMode serves an Antigravity provider by agy on the nodes or by the direct call (issue #1867).
+export function useSetAntigravityMode() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ provider, mode }: { provider: string; mode: "agy" | "direct" }) =>
+      setGatewayAntigravityMode({ path: { provider }, body: { mode } }),
     onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
   })
 }

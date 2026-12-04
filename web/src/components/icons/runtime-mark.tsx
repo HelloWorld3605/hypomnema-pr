@@ -79,6 +79,7 @@ const names: Record<string, string> = {
   pi: "pi",
   omp: "omp",
   opencode: "opencode",
+  agy: "Antigravity CLI",
 }
 
 export function RuntimeMark({ runtime, className }: { runtime: string; className?: string }) {
