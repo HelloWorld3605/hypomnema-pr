@@ -2362,6 +2362,32 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SecretValue" }
         default: { $ref: "#/components/responses/Error" }
+  /secret-reads:
+    get:
+      operationId: ListSecretReads
+      summary: Who read the vault's values, newest first; only the owner
+      description: >-
+        Every read of a secret's value is recorded before the value is
+        returned: by the owner (his token or web session), the control plane
+        host, a Bot's pi in a chat, or a worker's Dispatch with its Run
+        (issue #1785). A read through the agents' secret tool marks the value
+        to be masked as `***` in chats, transcripts, events, logs and tools'
+        answers. The value is never part of a record.
+      parameters:
+        - name: secret
+          in: query
+          description: Only the reads of this secret.
+          schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,62}$" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500 }
+      responses:
+        "200":
+          description: The reads.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecretReadList" }
+        default: { $ref: "#/components/responses/Error" }
   /repos:
     get:
       operationId: ListRepos
@@ -9435,6 +9461,34 @@ components:
           type: object
           additionalProperties: { type: string }
           description: The secret's values by key; a generic secret has one, under "value".
+    SecretReadList:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/SecretRead" }
+    SecretRead:
+      type: object
+      required: [id, secret, actor, tool, token_id, bot, chat_id, run_id, dispatch_id, at]
+      properties:
+        id: { type: integer, format: int64 }
+        secret: { type: string }
+        actor:
+          type: string
+          enum: [owner, host, bot, dispatch]
+          description: Who read it.
+        tool:
+          type: boolean
+          description: Read through the agents' secret tool; its value is masked from then on.
+        token_id:
+          type: string
+          description: The owner's token or session, the Bot's pi, the Dispatch, or "host".
+        bot: { type: string, description: The Bot whose pi read it; empty otherwise. }
+        chat_id: { type: string, description: The chat it was read in; empty otherwise. }
+        run_id: { type: string, description: The Run of the Dispatch that read it; empty otherwise. }
+        dispatch_id: { type: string, description: The Dispatch that read it; empty otherwise. }
+        at: { type: string, format: date-time }
     NewSecretValue:
       type: object
       additionalProperties: false

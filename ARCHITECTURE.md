@@ -51,8 +51,8 @@ flowchart TB
 
 | Binary | Commands | What it does today |
 |---|---|---|
-| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
-| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp, opencode and agy); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
+| `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci`, `secret` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
+| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
 `HYPOMNEMA_DATABASE_PATH` (required, absolute), `HYPOMNEMA_LOG_LEVEL`, `HYPOMNEMA_LOG_FORMAT` (`json` or `text`),
@@ -2244,7 +2244,8 @@ sequenceDiagram
     `client.json` holds pi's own token; when it cannot write the file pi does not start. A server that fails to
     start leaves the Bot without the tools: pi says so only as a line of its UI (`MCP servers need attention`, an
     RPC `notify` the supervisor does not read), so the turn is not failed (OpenClaw fails it; not built).
-  - Not built: pi extensions other than the image eviction (above) and a Bot's own skills (issues #659 and #366; each needs a design first), a
+  - Not built: pi extensions other than image eviction, background, read run and secret masking, a Bot's
+    own skills (issues #659 and #366; each needs a design first), a
     per-Bot switch for the right to manage Bots, rules of what a new Bot inherits, the Bot coordinator deleting a
     profile (only the owner does, below), a Bot on another CLI than pi; a network namespace, an egress gate, and a Unix
     user or a container per Bot (issue #260).
@@ -4505,9 +4506,9 @@ back. Every stored kind keeps `revoked_at`, `revoke_reason` and `last_used_at`, 
 |---|---|---|---|---|
 | Owner | owner Client token (laptop CLI, `hypomnema mcp`); Web session | `client_tokens`, `web_sessions`: SHA-256 | everything | the token when revoked; the session 30 days after its last use, at sign-out or a new password |
 | Coordinator | coordinator Client token | `client_tokens`: SHA-256 | create and change its own Runs, read the rest; never decide an Approval or change a setting | when revoked |
-| Bot (the main Bot too) | Bot token, one a pi process, bound to one chat | memory: SHA-256 | work in that chat with the Connections it was given; never decide an Approval (`clientapi/policy.go`), mint or widen a credential, change a setting | when its pi ends, its coordinator token is revoked, or its chat or Bot is deleted |
+| Bot (the main Bot too) | Bot token, one a pi process, bound to one chat | memory: SHA-256 | work in that chat with the Connections it was given, and read every vault secret (recorded, masked); never decide an Approval (`clientapi/policy.go`), mint or widen a credential, change a setting | when its pi ends, its coordinator token is revoked, or its chat or Bot is deleted |
 | Routine | the run's Bot token and Run key (`hyp_run_v1_`, legacy `hrk_`) | memory; `routine_runs.key_hash` | as a Bot, without a chat | when the run ends |
-| Worker | its Dispatch's Session key, Gateway key and repository token | `agent_sessions`, `gateway_keys`: SHA-256; the token from the vault, in the offer | the Connections its Run was given | when the Dispatch settles, the coordinator token that created its Run is revoked, or its node is removed |
+| Worker | its Dispatch's Session key, Gateway key and repository token | `agent_sessions`, `gateway_keys`: SHA-256; the token from the vault, in the offer | the Connections its Run was given, and every vault secret (recorded, masked) | when the Dispatch settles, the coordinator token that created its Run is revoked, or its node is removed |
 | Owner's tools | owner-made Gateway key | `gateway_keys`: SHA-256 and a copy sealed in the vault | the models and endpoints it names | when revoked |
 | Node | Node token (`hyp_node_v1_`, legacy `hyn_`) | `node_tokens`: SHA-256 | take offers and report; not the client API | when revoked or its node is removed |
 | Share viewer | Share link | `artifact_shares`: SHA-256 and a copy sealed in the vault | view one artifact | when the owner revokes it or its chat is deleted |
@@ -4575,8 +4576,53 @@ environment, with no proxy on the node ([decision, 2026-11-13](docs/decisions/20
   refused, and nothing on a node has such an operation. The control plane's own wiring
   (`internal/controlplane/ownersecrets.go`) stands between the API and the vault. For Telegram's write-only
   credentials, see "Telegram" above.
-- Each read of a value is a row of `secret_reads` (the secret's name and the token, or `host`; never the value). It
-  is not in the event log, which every token reads. Nothing shows these rows yet.
+- Each read of a value is a row of `secret_reads`: the secret's name, the token (or `host`), who read it (`owner`,
+  `host`, `bot`, `dispatch`), whether it was through the agents' secret tool, and the Bot and chat, or the Dispatch
+  and its Run; never the value. It is not in the event log, which every token reads. The owner lists the rows,
+  newest first, on `GET /secret-reads` (`?secret=`, `limit`; owner-only) and with `hypomnema secret reads`; no web
+  page shows them.
+- Every Bot (the main Bot too) and every worker reads every secret, the sudo passwords included, with no grant per
+  Run or per secret ([issue #1785](https://github.com/kl3inIT/hypomnema/issues/1785),
+  [decision](docs/decisions/2026-12-03-agents-read-the-vault.md)). The agent API's tools `secret_list` (names, kinds
+  and the names of their values, never a value) and `secret_read` (`name`, `key` for one value of a token set)
+  reach a Bot's pi, a worker and the owner's tools; the coordinator token, a Routine's script and a Routine's read
+  run get neither. `hypomnema secret list`, `secret get <name> [--key K]` (the value on standard output, as Coder's
+  `external-auth access-token`) and `secret run <name> --env VAR [--key K] -- <command>` (the value in that
+  command's environment only, never an argument, and without the agent's key) call the same tools: a Bot's pi with
+  its token, the owner with his, a worker through the `hypomnema` script the node puts first on its PATH with
+  `HYPOMNEMA_AGENT_URL` and `HYPOMNEMA_AGENT_KEY` (`internal/node/githubapp`'s `PrepareCLI`, or the GitHub App's
+  scripts). The control plane's wiring (`internal/controlplane/agentsecrets.go`) opens the secret, records the read,
+  registers its values with the masker, then answers. Telegram's application credentials are read like any other secret here; only the owner's reveal path keeps them write-only.
+- A value an agent read is masked as `***` (`internal/controlplane/secretmask`, after GitHub Actions' runner's
+  `SecretMasker`): any non-empty value and each non-empty line of it, trimmed, however short, with their JSON and
+  URL forms, overlapping matches as one mask. In a JSON document only string values are masked, never keys, numbers
+  or structure. A token set's `scope` is not masked. Where it is masked:
+  - chat messages, text and parts (so a Bot's tool results), and the owner's queued messages (orchestration); a
+    background command's wake-up, its output's start masked as the end of a cut text (`Tail`); an artifact's title
+    and text files, with opaque files and paths containing a read value refused while the masker is active;
+  - a node's reports, in orchestration's write of each and after its receipt's hash was taken from the report as
+    sent, so a report sent again gets its receipt whatever was registered meanwhile: transcript items (text and tool
+    input strings, a piece of a value before the node's cut note masked with `Head`), questions, results, effects and
+    the events made from them;
+  - the live frames of a Bot's turn (coordinator): each text and thinking block goes through a `Stream`, which holds
+    back what may still become a value, so a value pi writes across two deltas is never sent whole; a tool's output
+    is masked before it is cut at 16 KiB;
+  - the memory tool's writes and every tool's answer but `secret_read`'s own (agentapi), and every line of the
+    control plane's log, a list or a struct written as text included.
+- The extension `pi-secret-mask.mts` (`deploy/coordinator`) sends session content to
+  `POST /agent/v1/secrets/mask` with Pi's token. It receives only its redacted input. Pi saves the redacted message
+  from `message_end`, keeping protocol fields such as role and tool call ID. For the current turn, Pi's
+  `context` and `tool_call` hooks can use the original from process memory. The originals are dropped when the
+  turn settles. If redaction fails, Pi saves a notice in place of the content. Compaction reads the redacted
+  messages. Worker-side session files are on their nodes.
+- The masker is memory only. Each tool read records the vault's version ID and verifies it still exists before
+  returning the value. On startup the masker opens that exact version. Deleting a secret or pruning a spent
+  token set preserves a read version's sealed envelope when it has a chat or Dispatch context
+  (`vault_mask_versions`, after Vault KV v2's soft delete and destroy). Only startup masking and vault key
+  rewrapping use these retired envelopes. The scheduler destroys them when no referencing chat, Dispatch
+  output, or Dispatch still able to report within the transcript retention window remains. A result, question,
+  effect or activity line can outlive the transcript and keep the envelope longer. The audit keeps the version
+  ID. Normal reads and provider refreshes still use the live vault.
 - `hypomnema secrets show <name>` on the control plane host prints a value and records the read.
 - A provider names a secret as `vault:<name>` in its `api_key_ref`; the model gateway opens that secret for each request it sends there. Deleting a
   secret is refused while a provider or an account names it.
@@ -7473,6 +7519,7 @@ bytes that came with the end first), the calls still running canceled first, as 
 | `audio_transcribe`, `audio_speak` (issue #723) | every runtime | both | both |
 | `muse_ask`, `muse_chats`, `muse_messages` (Muse, above) | every runtime, while the Muse page's switch is on | yes, while on | yes, while on |
 | `listen_search` (Social listening, above) | every runtime | yes | yes |
+| `secret_list`, `secret_read` (the vault, below; issue #1785) | every secret | every secret, not in a Routine's read run | every secret |
 | `superset_dashboards`, `superset_dashboard`, `superset_chart_data`, `superset_filter_values`, `superset_api` (Superset, above) | with a Superset Connection its Run was given | with one on for chats and on its Bot's list | all Superset Connections |
 | `whatsapp_*`, `zalo_*` (Messaging, above) | no | for its Bot's Connections, reads on the owner's turn | all messaging Connections, sends follow the same approval policy |
 | the browser's (agent-browser) | yes, its Dispatch's tab | yes, its chat's tab (issue #536, step 4) | yes, its own tab per token |
@@ -9845,6 +9892,7 @@ internal/controlplane/modelgateway  the model gateway: the OpenAI-compatible API
 internal/controlplane/modelgateway/claude  the Claude subscription's formats at the gateway
 internal/controlplane/modelgateway/prices  the price book and what models.dev says of a model (its window, output, inputs, effort); its generator in gen/
 internal/controlplane/nodeapi  the node API: hello and the node WebSocket
+internal/controlplane/secretmask  the values agents read from the vault masked as *** in what the control plane keeps and logs
 internal/controlplane/selfupdate  the control plane updating itself from a release (unix)
 internal/controlplane/serviceproxy  the one service proxy: an account's token added to an agent's request, the actions' answers, Approvals, the record
 internal/controlplane/skillssh  search of skills.sh and its audits, as the skills CLI does
@@ -9876,7 +9924,7 @@ internal/node/device      the phone a node holds: pinned SDK parts, the AVD, Xvf
 internal/node/workertools the worker's MCP server: ask, finish and memory, and the tools the control plane lists (the shared browser's, the gateway's, the phone's), on toolsmcp
 internal/node/worktree    bare mirrors and git worktrees per Task
 internal/node/gitssh      `hypomnema-node gitssh`, git's ssh for a repository cloned over SSH with the control plane's key
-internal/node/githubapp   a worker's gh, git credential helper and `hypomnema ci wait` with fresh tokens of the owner's GitHub App
+internal/node/githubapp   a worker's gh, git credential helper and `hypomnema ci wait` with fresh tokens of the owner's GitHub App; every worker's `hypomnema secret`
 internal/controlplane/cloudcode  what is presented to Google's Cloud Code backend: its hosts, the Antigravity IDE's user agent and version
 internal/controlplane/coordinator  the supervisor of pi, the coordinator: one pi in RPC mode per chat
 internal/controlplane/meetings  the meetings' work: the recording kept on disk, transcription, the notes' prompt and its checks, speaker suggestions, a meeting recorded live (its tracks, their audio mixed into one WAV, its end)

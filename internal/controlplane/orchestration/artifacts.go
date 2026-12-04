@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,8 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/artifactpack"
@@ -111,9 +115,16 @@ func (s *Service) ShowArtifact(ctx context.Context, by ArtifactMaker, in ShowArt
 		return Artifact{}, false, fmt.Errorf("%w: only a Bot shows an artifact", ErrForbidden)
 	}
 
+	title, pack, err := s.maskArtifact(title, in.Pack)
+	if err != nil {
+		return Artifact{}, false, err
+	}
+
+	in.Pack = pack
+
 	id, changed := in.ID, false
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		if in.ID == "" {
 			made, err := s.newArtifact(ctx, q, by, title, in.Pack, now)
 			id, changed = made, err == nil
@@ -134,6 +145,47 @@ func (s *Service) ShowArtifact(ctx context.Context, by ArtifactMaker, in ShowArt
 	a, err := s.GetArtifact(ctx, id)
 
 	return a, changed, err
+}
+
+// maskArtifact keeps a value an agent read from the vault out of an artifact (issue #1785): its title and its text
+// files are masked. Reject opaque files and paths that would need rewriting, since rewriting a path would break
+// links to the file. The exact-value masking follows GitHub Actions' runner.
+func (s *Service) maskArtifact(title string, p artifactpack.Pack) (string, artifactpack.Pack, error) {
+	if s.mask.Len() == 0 {
+		return title, p, nil
+	}
+
+	title = s.mask.String(title)
+
+	files := slices.Clone(p.Files)
+	changed := false
+
+	for i, f := range files {
+		if s.mask.Found([]byte(f.Path)) {
+			return "", artifactpack.Pack{}, fmt.Errorf("%w: an artifact path contains a vault value", ErrInvalid)
+		}
+
+		if artifactpack.PageDownload(f.Path) || http.DetectContentType(f.Data) == "application/pdf" ||
+			!utf8.Valid(f.Data) || bytes.IndexByte(f.Data, 0) >= 0 {
+			return "", artifactpack.Pack{}, fmt.Errorf("%w: artifact file %s cannot be filtered as text", ErrInvalid, f.Path)
+		}
+
+		if s.mask.Found(f.Data) {
+			files[i].Data = []byte(s.mask.String(string(f.Data)))
+			changed = true
+		}
+	}
+
+	if !changed {
+		return title, p, nil
+	}
+
+	masked, err := artifactpack.Check(files)
+	if err != nil {
+		return "", artifactpack.Pack{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+
+	return title, masked, nil
 }
 
 // ErrNoChat is a worker whose Run has no chat to show an artifact in: the owner made the Run, or deleted its chat.

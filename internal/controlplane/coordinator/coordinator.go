@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 )
 
 // Defaults.
@@ -45,6 +46,9 @@ const (
 
 // Config says how to start pi for a chat.
 type Config struct {
+	// Mask hides the vault's values agents read in the live frames of a chat (issue #1785); the kept messages are
+	// masked where they are kept. nil hides none.
+	Mask *secretmask.Masker
 	// Command starts pi in RPC mode for the chat id appended to it, such as
 	// [sudo -n -u coordinator /usr/local/bin/hypomnema-pi]. Empty disables
 	// the coordinator: chats keep their messages and nothing answers.

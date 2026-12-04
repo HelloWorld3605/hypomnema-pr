@@ -629,26 +629,75 @@ func (s *Service) ConnectionsUsingSecret(ctx context.Context, secret string) ([]
 	return out, nil
 }
 
-// SecretRead is one time a secret's value was read: by which token, and
-// when. The value is never part of it.
-type SecretRead struct {
-	Secret string
-	// TokenID is the token that read it, or "host" for the command run on
-	// the control plane host.
-	TokenID string
-	At      time.Time
+// The actors that read a secret's value (issue #1785).
+const (
+	// SecretReadByOwner is the owner's token or web session: the client API, or his own tools.
+	SecretReadByOwner = "owner"
+	// SecretReadByHost is `secrets show` on the control plane host.
+	SecretReadByHost = "host"
+	// SecretReadByBot is a Bot's pi, through its secret tool.
+	SecretReadByBot = "bot"
+	// SecretReadByDispatch is a worker, through its secret tool.
+	SecretReadByDispatch = "dispatch"
+)
+
+// SecretReadBy is who read a secret's value and where: the token (or "host"), the kind of actor, whether it was
+// through the agents' secret tool, and the Bot and chat, or the Dispatch, it was read in. The Run is read from the
+// Dispatch when the read is kept.
+type SecretReadBy struct {
+	TokenID    string
+	Actor      string
+	Tool       bool
+	Bot        string
+	ChatID     string
+	DispatchID string
+	// VersionID is the vault's version that was read, which the masker opens again at start; empty when unknown.
+	VersionID string
 }
 
-// RecordSecretRead writes that a token read a secret's value (issue #108),
-// as Infisical records a `get-secret` audit event. It is kept apart from the
-// event log, which every token reads.
-func (s *Service) RecordSecretRead(ctx context.Context, secret, tokenID string) error {
+// SecretRead is one time a secret's value was read: by whom, where and when. The value is never part of it.
+type SecretRead struct {
+	ID     int64
+	Secret string
+	SecretReadBy
+	RunID string
+	At    time.Time
+}
+
+// RecordSecretRead writes that a secret's value was read (issues #108, #1785), as Infisical records a `get-secret`
+// audit event, before the value is answered. It is kept apart from the event log, which every token reads.
+func (s *Service) RecordSecretRead(ctx context.Context, secret string, by SecretReadBy) error {
+	switch by.Actor {
+	case SecretReadByOwner, SecretReadByHost, SecretReadByBot, SecretReadByDispatch:
+	default:
+		return fmt.Errorf("%w: unknown reader %q of secret %q", ErrInvalid, by.Actor, secret)
+	}
+
+	tool := int64(0)
+	if by.Tool {
+		tool = 1
+	}
+
 	return s.write(ctx, func(q *store.Queries, now int64) error {
-		return q.InsertSecretRead(ctx, store.InsertSecretReadParams{Secret: secret, TokenID: tokenID, Now: now})
+		if by.Tool && by.VersionID != "" {
+			exists, err := q.SecretReadVersionExists(ctx, by.VersionID)
+			if err != nil {
+				return fmt.Errorf("checking the version read: %w", err)
+			}
+
+			if !exists {
+				return fmt.Errorf("%w: the secret version was removed before the read was recorded", ErrNotFound)
+			}
+		}
+
+		return q.InsertSecretRead(ctx, store.InsertSecretReadParams{
+			Secret: secret, TokenID: by.TokenID, Actor: by.Actor, Tool: tool, Bot: by.Bot, ChatID: by.ChatID,
+			DispatchID: by.DispatchID, VersionID: by.VersionID, Now: now,
+		})
 	})
 }
 
-// SecretReads returns the latest reads of a secret's value, newest first.
+// SecretReads returns the latest reads of a secret's value, or of every secret's when secret is empty, newest first.
 func (s *Service) SecretReads(ctx context.Context, secret string, limit int) ([]SecretRead, error) {
 	rows, err := s.read().ListSecretReads(ctx, store.ListSecretReadsParams{Secret: secret, Lim: int64(limit)})
 	if err != nil {
@@ -657,7 +706,36 @@ func (s *Service) SecretReads(ctx context.Context, secret string, limit int) ([]
 
 	out := make([]SecretRead, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SecretRead{Secret: r.Secret, TokenID: r.TokenID, At: millis(r.CreatedAt)})
+		out = append(out, SecretRead{
+			ID: r.ID, Secret: r.Secret, RunID: r.RunID, At: millis(r.CreatedAt),
+			SecretReadBy: SecretReadBy{
+				TokenID: r.TokenID, Actor: r.Actor, Tool: r.Tool == 1, Bot: r.Bot, ChatID: r.ChatID,
+				DispatchID: r.DispatchID,
+			},
+		})
+	}
+
+	return out, nil
+}
+
+// ReadVersion is a secret read through the secret tool, and the vault's version of it that was read; VersionID is
+// empty for a read recorded without one.
+type ReadVersion struct {
+	Secret    string
+	VersionID string
+}
+
+// SecretsReadByTool names the secrets, and their versions, an agent read through its secret tool, whose values the
+// control plane masks in what it keeps (issue #1785); it masks them again from these when it starts.
+func (s *Service) SecretsReadByTool(ctx context.Context) ([]ReadVersion, error) {
+	rows, err := s.read().ListSecretsReadByTool(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing the secrets agents read: %w", err)
+	}
+
+	out := make([]ReadVersion, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ReadVersion{Secret: r.Secret, VersionID: r.VersionID})
 	}
 
 	return out, nil

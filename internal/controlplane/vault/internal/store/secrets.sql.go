@@ -48,6 +48,19 @@ func (q *Queries) DeleteSecretVersionsBefore(ctx context.Context, arg DeleteSecr
 	return err
 }
 
+const destroyUnusedMaskVersions = `-- name: DestroyUnusedMaskVersions :exec
+DELETE FROM vault_mask_versions
+WHERE NOT EXISTS (
+    SELECT 1 FROM vault_mask_read_contexts r
+    WHERE r.version_id = vault_mask_versions.id AND (r.settled_at IS NULL OR r.settled_at >= ?1)
+)
+`
+
+func (q *Queries) DestroyUnusedMaskVersions(ctx context.Context, settledBefore sql.NullInt64) error {
+	_, err := q.db.ExecContext(ctx, destroyUnusedMaskVersions, settledBefore)
+	return err
+}
+
 const getSecretByID = `-- name: GetSecretByID :one
 SELECT id, name, kind, metadata, current_version_id, created_at, updated_at, login_required_at FROM secrets WHERE id = ?1
 `
@@ -224,6 +237,32 @@ func (q *Queries) GetSecretsByName(ctx context.Context, names []string) ([]Secre
 	return items, nil
 }
 
+const getVersionForMask = `-- name: GetVersionForMask :one
+SELECT id, secret_id, version_number, payload_keys, encryption_scheme, key_id, encrypted_dek, encrypted_dek_nonce, nonce, ciphertext, access_token_expires_at, created_at, secret_kind, mask_only FROM vault_versions_for_crypto WHERE id = ?1
+`
+
+func (q *Queries) GetVersionForMask(ctx context.Context, id string) (VaultVersionsForCrypto, error) {
+	row := q.db.QueryRowContext(ctx, getVersionForMask, id)
+	var i VaultVersionsForCrypto
+	err := row.Scan(
+		&i.ID,
+		&i.SecretID,
+		&i.VersionNumber,
+		&i.PayloadKeys,
+		&i.EncryptionScheme,
+		&i.KeyID,
+		&i.EncryptedDek,
+		&i.EncryptedDekNonce,
+		&i.Nonce,
+		&i.Ciphertext,
+		&i.AccessTokenExpiresAt,
+		&i.CreatedAt,
+		&i.SecretKind,
+		&i.MaskOnly,
+	)
+	return i, err
+}
+
 const insertSecret = `-- name: InsertSecret :exec
 INSERT INTO secrets (id, name, kind, metadata, current_version_id, created_at, updated_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
@@ -318,35 +357,18 @@ func (q *Queries) InsertSecretVersion(ctx context.Context, arg InsertSecretVersi
 }
 
 const listSecretVersions = `-- name: ListSecretVersions :many
-SELECT v.id, v.secret_id, v.version_number, v.payload_keys, v.encryption_scheme, v.key_id, v.encrypted_dek, v.encrypted_dek_nonce, v.nonce, v.ciphertext, v.access_token_expires_at, v.created_at, s.kind AS secret_kind FROM secret_versions v JOIN secrets s ON s.id = v.secret_id
-ORDER BY v.secret_id, v.version_number
+SELECT id, secret_id, version_number, payload_keys, encryption_scheme, key_id, encrypted_dek, encrypted_dek_nonce, nonce, ciphertext, access_token_expires_at, created_at, secret_kind, mask_only FROM vault_versions_for_crypto ORDER BY secret_id, version_number
 `
 
-type ListSecretVersionsRow struct {
-	ID                   string
-	SecretID             string
-	VersionNumber        int64
-	PayloadKeys          string
-	EncryptionScheme     string
-	KeyID                string
-	EncryptedDek         []byte
-	EncryptedDekNonce    []byte
-	Nonce                []byte
-	Ciphertext           []byte
-	AccessTokenExpiresAt sql.NullInt64
-	CreatedAt            int64
-	SecretKind           string
-}
-
-func (q *Queries) ListSecretVersions(ctx context.Context) ([]ListSecretVersionsRow, error) {
+func (q *Queries) ListSecretVersions(ctx context.Context) ([]VaultVersionsForCrypto, error) {
 	rows, err := q.db.QueryContext(ctx, listSecretVersions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSecretVersionsRow{}
+	items := []VaultVersionsForCrypto{}
 	for rows.Next() {
-		var i ListSecretVersionsRow
+		var i VaultVersionsForCrypto
 		if err := rows.Scan(
 			&i.ID,
 			&i.SecretID,
@@ -361,6 +383,7 @@ func (q *Queries) ListSecretVersions(ctx context.Context) ([]ListSecretVersionsR
 			&i.AccessTokenExpiresAt,
 			&i.CreatedAt,
 			&i.SecretKind,
+			&i.MaskOnly,
 		); err != nil {
 			return nil, err
 		}
@@ -422,6 +445,29 @@ type ReleaseSecretRefreshLeaseParams struct {
 
 func (q *Queries) ReleaseSecretRefreshLease(ctx context.Context, arg ReleaseSecretRefreshLeaseParams) error {
 	_, err := q.db.ExecContext(ctx, releaseSecretRefreshLease, arg.SecretID, arg.OwnerToken)
+	return err
+}
+
+const rewrapMaskVersion = `-- name: RewrapMaskVersion :exec
+UPDATE vault_mask_versions SET key_id = ?1, encrypted_dek = ?2,
+                               encrypted_dek_nonce = ?3
+WHERE id = ?4
+`
+
+type RewrapMaskVersionParams struct {
+	KeyID             string
+	EncryptedDek      []byte
+	EncryptedDekNonce []byte
+	ID                string
+}
+
+func (q *Queries) RewrapMaskVersion(ctx context.Context, arg RewrapMaskVersionParams) error {
+	_, err := q.db.ExecContext(ctx, rewrapMaskVersion,
+		arg.KeyID,
+		arg.EncryptedDek,
+		arg.EncryptedDekNonce,
+		arg.ID,
+	)
 	return err
 }
 

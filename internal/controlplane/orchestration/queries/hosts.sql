@@ -130,11 +130,27 @@ SELECT * FROM connections ORDER BY integration, created_at, label;
 -- name: ListConnectionsOf :many
 SELECT * FROM connections WHERE integration = @integration ORDER BY created_at, label;
 
+-- name: SecretReadVersionExists :one
+-- A read can race deletion or refresh. Do not release a value unless its version is still in the vault when
+-- its audit row commits. A later removal can then retain the sealed version using that same row.
+SELECT CAST(EXISTS (SELECT 1 FROM secret_versions WHERE id = @id) AS BOOLEAN);
+
 -- name: InsertSecretRead :exec
-INSERT INTO secret_reads (secret, token_id, created_at) VALUES (@secret, @token_id, @now);
+-- A worker's read names its Dispatch's Run, read from the Dispatch in the same write.
+INSERT INTO secret_reads (secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, version_id, created_at)
+VALUES (@secret, @token_id, @actor, @tool, @bot, @chat_id,
+        COALESCE((SELECT t.run_id FROM dispatches d JOIN tasks t ON t.id = d.task_id WHERE d.id = @dispatch_id), ''),
+        @dispatch_id, @version_id, @now);
 
 -- name: ListSecretReads :many
-SELECT * FROM secret_reads WHERE secret = @secret ORDER BY id DESC LIMIT @lim;
+-- The newest reads, of one secret or, with an empty name, of all.
+SELECT id, secret, token_id, actor, tool, bot, chat_id, run_id, dispatch_id, created_at FROM secret_reads
+WHERE secret = @secret OR @secret = '' ORDER BY id DESC LIMIT @lim;
+
+-- name: ListSecretsReadByTool :many
+-- The secrets, and the versions of them, an agent read through its tool, whose values are masked.
+SELECT DISTINCT secret, version_id FROM secret_reads WHERE tool = 1 ORDER BY secret, version_id;
+
 
 -- name: ListConnectionsBySecret :many
 SELECT * FROM connections WHERE secret = @secret ORDER BY integration, label;

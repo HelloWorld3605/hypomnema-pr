@@ -942,8 +942,11 @@ func (s *Service) AddChatMessages(ctx context.Context, chatID string, msgs ...Ne
 		for i, m := range msgs {
 			var stored sql.NullString
 			if m.Parts != nil {
-				stored = sql.NullString{String: string(m.Parts), Valid: true}
+				stored = sql.NullString{String: string(s.mask.JSON(m.Parts)), Valid: true}
 			}
+
+			// A value an agent read from the vault is kept as *** (issue #1785).
+			m.Text = s.mask.String(m.Text)
 
 			files, err := keptAttachments(m.Attachments)
 			if err != nil {

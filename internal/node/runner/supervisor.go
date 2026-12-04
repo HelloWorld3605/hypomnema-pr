@@ -517,7 +517,9 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 
 	var (
-		hostEnv       []string
+		hostEnv []string
+		// appCLI says the GitHub App's scripts, `hypomnema` among them, were written.
+		appCLI        bool
 		preCheckpoint *nodeproto.Checkpoint
 	)
 
@@ -541,7 +543,7 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 				return err
 			}
 
-			hostEnv = append(githubapp.WithoutHostToken(hostEnv), app...)
+			hostEnv, appCLI = append(githubapp.WithoutHostToken(hostEnv), app...), true
 		}
 
 		maker := s.Worktrees
@@ -554,6 +556,17 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		preCheckpoint = s.captureTurnCheckpoint(ctx, d.ID, o, "pre")
 	} else if err := os.MkdirAll(o.Worktree, 0o700); err != nil {
 		return fmt.Errorf("making the worktree: %w", err)
+	}
+
+	// Every worker reads the vault's secrets with `hypomnema secret` and its Dispatch's key (issue #1785); the App's
+	// offer has written that command already.
+	if !appCLI && s.URL != "" && o.AgentKey != "" {
+		cli, err := githubapp.PrepareCLI(dir, s.Exe, s.URL, o.AgentKey, PathOf(hostEnv))
+		if err != nil {
+			return err
+		}
+
+		hostEnv = append(hostEnv, cli...)
 	}
 
 	spec, err := launch.Write(dir, hostEnv)
