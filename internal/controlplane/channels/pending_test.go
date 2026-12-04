@@ -185,9 +185,12 @@ func TestACardsAnswerIsNotHandledAgainAfterAStop(t *testing.T) {
 
 	w.asks.ask(orchestration.Question{ID: "q_1", Text: "What should the page be called?"})
 	require.Eventually(t, func() bool {
-		_, ok := w.lark.askedCard("ask-1")
+		if _, ok := w.lark.askedCard("ask-1"); !ok {
+			return false
+		}
+		_, err := w.orch.Channels().QuestionCardByMessage(t.Context(), main, "om_ask-1")
 
-		return ok
+		return err == nil
 	}, eventual, tick)
 
 	w.asks.failFinishing(1)

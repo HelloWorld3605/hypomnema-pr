@@ -1285,9 +1285,12 @@ func TestTheOwnerAnswersAWorkersQuestionOnItsCard(t *testing.T) {
 
 	w.asks.ask(orchestration.Question{ID: "q_2", Text: "What should the page be called?"})
 	require.Eventually(t, func() bool {
-		_, ok := w.lark.askedCard("ask-2")
+		if _, ok := w.lark.askedCard("ask-2"); !ok {
+			return false
+		}
+		_, err := w.orch.Channels().QuestionCardByMessage(t.Context(), main, "om_ask-2")
 
-		return ok
+		return err == nil
 	}, eventual, tick)
 
 	open, _ := w.lark.askedCard("ask-2")
