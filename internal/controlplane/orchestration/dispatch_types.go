@@ -317,6 +317,9 @@ const (
 	// EscalationMergedCI: the CI on the base of a Task's merged pull request ended, at its merge commit or a later
 	// commit that contains it (issue #1780, mergedci.go).
 	EscalationMergedCI EscalationKind = "merged_ci"
+	// EscalationReview: the control plane could not create the reviewer Task of a green pull request's head (issue
+	// #1801, reviewstart.go); once per Task and head.
+	EscalationReview EscalationKind = "review"
 )
 
 // Reasons a Task is unplaceable.
