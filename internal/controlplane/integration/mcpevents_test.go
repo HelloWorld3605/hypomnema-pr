@@ -776,8 +776,7 @@ func TestAServerThatDropsEventsIsForgotten(t *testing.T) {
 	assert.Equal(t, integration.EventsUnsupported, ev.State)
 	assert.Empty(t, ev.Events)
 
-	cursors, err := w.orch.MCPEventSubscriptions(ctx, strings.TrimPrefix(sub.url,
-		eventsPublic+integration.MCPEventsPath+"docs/"))
+	cursors, err := w.orch.MCPEventSubscriptions(ctx, "docs")
 	require.NoError(t, err)
 	assert.Empty(t, cursors)
 
