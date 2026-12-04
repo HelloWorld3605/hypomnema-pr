@@ -490,7 +490,7 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 		// An issuer the authorization server sends without advertising it is checked (checkIssuer), not refused:
 		// RFC 9207 §2.4 asks a client to compare any iss it is sent.
 		AcceptUnadvertisedIss: true,
-		Client:              c.http,
+		Client:                c.http,
 		// The tokens are kept by the caller, not by the handler, which lives for this sign-in only.
 		NewTokenSource: func(_ context.Context, c *oauth2.Config, t *oauth2.Token) (oauth2.TokenSource, error) {
 			mu.Lock()

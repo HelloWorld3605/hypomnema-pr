@@ -432,7 +432,7 @@ func TestASignInRegistersAClientOnceAndComesBackToTheServersOwnCallback(t *testi
 
 	_, err = w.svc.CompleteMCPCallback(ctx, "", back)
 	require.ErrorIs(t, err, integration.ErrSignInFailed)
-	assert.ErrorContains(t, err, "another callback")
+	require.ErrorContains(t, err, "another callback")
 	assert.Len(t, w.as.Exchanges(), exchanged, "the code is never exchanged")
 	assert.NotContains(t, w.stored(), "never-shown")
 

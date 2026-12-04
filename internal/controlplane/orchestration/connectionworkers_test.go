@@ -18,8 +18,8 @@ func TestAnMCPServerOnForWorkersReachesEveryDispatchUntilTurnedOff(t *testing.T)
 	ctx := t.Context()
 
 	for _, c := range []Connection{
-		{Integration: MCPIntegration, Label: "library-docs", Secret: "conn-mcp-library-docs"},
-		{Integration: MCPIntegration, Label: "designs", Secret: "conn-mcp-designs"},
+		{Integration: MCPIntegration, Label: "library-docs", Secret: "s-docs"},
+		{Integration: MCPIntegration, Label: "designs", Secret: "s-designs"},
 		{Integration: "google", Label: "work", Account: "sam@example.com", Secret: "conn-google-work"},
 	} {
 		_, err := w.s.SaveServiceConnection(ctx, c, nil)

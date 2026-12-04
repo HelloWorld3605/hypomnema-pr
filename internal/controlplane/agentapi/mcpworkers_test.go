@@ -3,7 +3,6 @@ package agentapi_test
 import (
 	"context"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -119,5 +118,5 @@ func TestTheContext7LineIsShownOnlyToAnAgentWithItsTools(t *testing.T) {
 
 	block := guide(given)
 	assert.NotContains(t, block, "Context7", "one of its tools is excluded")
-	assert.False(t, strings.Contains(block, "docs__query-docs"))
+	assert.NotContains(t, block, "docs__query-docs")
 }

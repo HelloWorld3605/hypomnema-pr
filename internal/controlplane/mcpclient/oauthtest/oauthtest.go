@@ -55,10 +55,10 @@ type AuthServer struct {
 	registrations int
 	redirects     map[string][]string
 	codes         map[string]consent
-	access    map[string]bool
-	refresh   map[string]string
-	refreshes int
-	exchanges []url.Values
+	access        map[string]bool
+	refresh       map[string]string
+	refreshes     int
+	exchanges     []url.Values
 }
 
 // consent is an authorization the browser gave: what its code is bound to.
