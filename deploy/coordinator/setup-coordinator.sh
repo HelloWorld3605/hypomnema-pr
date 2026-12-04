@@ -3,17 +3,12 @@
 #
 #   sudo sh setup-coordinator.sh <control plane user> <this directory, with the hypomnema binary added>
 #
-# It creates the coordinator user, installs Node and pi for it, the root-owned launchers (hypomnema-pi for a chat,
-# hypomnema-routine for a Routine's script, issue #211, hypomnema-chat-rm for a deleted chat's files, issue #484,
-# hypomnema-background for a Bot's background command, issue #1084) and a
-# sudoers rule that lets the control plane's user run, as the coordinator, only those launchers and the helper of the
-# Bots' folders (issue #255: `hypomnema files serve` with its root, which reads a Bot's folder and, for the owner, changes it, issue #297), a coordinator token in a
-# file of mode 0600, and the coordinator skill. The launchers read the token's address and run their setup with it;
-# pi and a Routine's script run in a bubblewrap box
-# (setup-box.sh, issues #260 and #211) with a token of their own and never see this one. No secret is passed on a
-# command line or printed. Run it again to update pi
-# (package.json and package-lock.json here, which Dependabot updates), the launcher, the binary or the
-# instructions; the existing token is kept.
+# It creates the coordinator user, sets up bubblewrap/AppArmor, lingering and Node, installs /usr/local/bin/hypomnema,
+# delegates the root-owned launchers, extensions, AGENTS.md and versioned pi install to
+# `/usr/local/bin/hypomnema update coordinator` (issue #1813), writes the sudoers rule limited to those launchers and
+# `hypomnema files serve`, creates the initial coordinator token (0600), and installs the coordinator tools and skills.
+# Subsequent updates of launchers, extensions, AGENTS.md and pi are handled automatically by the control plane and
+# `hypomnema-update.timer` (`internal/controlplane/coordinatorsync`). This script stays for first-time host setup only.
 #
 # pi reaches its model through the control plane's model gateway (issue #20). Nothing of that is set up here
 # (issue #204): the launcher writes pi's models.json as pi starts, from the providers that are the gateway, and the
@@ -45,30 +40,21 @@ echo "== the coordinator's user manager"
 # coordinator never logs in, so its manager runs only while it lingers; OpenClaw leaves lingering to its user.
 loginctl enable-linger coordinator
 
-echo "== node and pi"
+echo "== node"
 if [ ! -x /opt/hypomnema-node/bin/node ]; then
   cp -a "$node_src" /opt/hypomnema-node
   chown -R root:root /opt/hypomnema-node
   chmod -R a+rX /opt/hypomnema-node
 fi
-# pi's exact version and its dependencies come from the lockfile here.
-install -o coordinator -g coordinator -m 0644 "$src/package.json" "$src/package-lock.json" "$home/pi/"
-sudo -u coordinator -H sh -c "cd '$home/pi' && PATH=/opt/hypomnema-node/bin:/usr/bin:/bin npm ci --omit=dev \
-  --no-fund --no-audit >/dev/null"
-sudo -u coordinator -H env PATH=/opt/hypomnema-node/bin:/usr/bin:/bin "$home/pi/node_modules/.bin/pi" --version
 
-echo "== launcher, binary, instructions"
-install -o root -g root -m 0755 "$src/hypomnema-pi" /usr/local/bin/hypomnema-pi
-install -o root -g root -m 0755 "$src/hypomnema-routine" /usr/local/bin/hypomnema-routine
-install -o root -g root -m 0755 "$src/hypomnema-chat-rm" /usr/local/bin/hypomnema-chat-rm
-install -o root -g root -m 0755 "$src/hypomnema-background" /usr/local/bin/hypomnema-background
+echo "== binary, launchers, extensions, instructions, and versioned pi"
 install -o root -g root -m 0755 "$src/hypomnema" /usr/local/bin/hypomnema
-# pi's image extension (issue #675), which hypomnema-pi gives every chat's pi with --extension.
-install -d -o root -g root -m 0755 /usr/local/lib/hypomnema
-install -o root -g root -m 0644 "$src/pi-image-eviction.mts" /usr/local/lib/hypomnema/pi-image-eviction.mts
-install -o root -g root -m 0644 "$src/pi-read-run.mts" /usr/local/lib/hypomnema/pi-read-run.mts
-install -o root -g root -m 0644 "$src/pi-background.mts" /usr/local/lib/hypomnema/pi-background.mts
-install -o coordinator -g coordinator -m 0600 "$src/AGENTS.md" "$home/agent/AGENTS.md"
+cp_cp_home="${CP_HOME:-$cp_home/hypomnema-cp}"
+if [ -d "$cp_cp_home/data" ]; then
+  /usr/local/bin/hypomnema update coordinator --user "$cp_user" --home "$cp_cp_home"
+else
+  /usr/local/bin/hypomnema update coordinator
+fi
 
 echo "== tools of the integrations and the documents environment"
 # The pinned tools (gws for Google), checked against their checksums, and the scripts pi calls them by. Installed as

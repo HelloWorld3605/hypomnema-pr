@@ -37,6 +37,10 @@ const (
 	maxMCPToolFilter = 1000
 	// maxMCPToolNameLen is the longest name of a tool an include or exclude list names (MCP's, SEP-986).
 	maxMCPToolNameLen = 128
+	// mcpRetryBase is how long a failed listing waits before trying a server again, doubling on each failure up to
+	// mcpRetryMax, so a hanging server does not stall every listing.
+	mcpRetryBase = 5 * time.Second
+	mcpRetryMax  = 5 * time.Minute
 )
 
 // notToolNameChar is what a model API refuses in a tool's name: Coder replaces it with _ (aibridge/mcp/tool.go,
@@ -59,8 +63,10 @@ type MCPTool struct {
 // mcpLive is what is kept of a server the agents use: its session, which hears when its tools change, and its tools
 // as last listed.
 type mcpLive struct {
-	// mu orders the connects and listings of the server: one at a time.
+	// mu guards the fields below; it is never held across network I/O (Watch, List, Call).
 	mu sync.Mutex
+	// closed is set by forgetLive so an in-flight connect closes its session instead of keeping it.
+	closed bool
 	// key says which address, headers and timeouts the session was opened with: another opens another.
 	key     string
 	session *mcpclient.Session
@@ -69,6 +75,12 @@ type mcpLive struct {
 	listing  mcpclient.Listing
 	listedAt time.Time
 	listed   bool
+	// refreshing is non-nil while one goroutine is refreshing this server's list, and closed when it finishes.
+	refreshing chan struct{}
+	// failures counts consecutive listing failures; retryAfter is when the next refresh may run.
+	failures   int
+	retryAfter time.Time
+	lastErr    error
 	// changed says the server said its tools changed since they were last listed.
 	changed atomic.Bool
 }
@@ -96,8 +108,13 @@ func (s *Service) forgetLive(label string) {
 
 	if ok {
 		l.mu.Lock()
-		l.close()
+		l.closed = true
+		old := l.detach()
 		l.mu.Unlock()
+
+		if old != nil {
+			_ = old.Close()
+		}
 	}
 }
 
@@ -117,7 +134,12 @@ func (s *Service) CloseMCP() {
 
 // listAgain makes a server's tools be read again at the next listing: the owner's "Check again".
 func (s *Service) listAgain(label string) {
-	s.liveOf(label).changed.Store(true)
+	l := s.liveOf(label)
+	l.changed.Store(true)
+
+	l.mu.Lock()
+	l.failures, l.retryAfter, l.lastErr = 0, time.Time{}, nil
+	l.mu.Unlock()
 }
 
 // keyOf names the address, headers, timeouts and OAuth grant a session is opened with, without keeping a header's
@@ -129,27 +151,40 @@ func keyOf(srv mcpclient.Server) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// close ends the session and forgets the tools; l.mu is held.
-func (l *mcpLive) close() {
-	if l.session != nil {
-		_ = l.session.Close()
-	}
-
+// detach clears the session and forgets the tools, returning any session to close outside l.mu; l.mu is held.
+func (l *mcpLive) detach() *mcpclient.Session {
+	old := l.session
 	l.session, l.listed, l.key = nil, false, ""
+
+	return old
 }
 
 // open is the server's session, opened when there is none or when it was opened with another address, headers,
-// timeouts or OAuth grant; l.mu is held.
+// timeouts or OAuth grant. It never holds l.mu across network I/O.
 func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server) (*mcpclient.Session,
 	error,
 ) {
-	if key := keyOf(srv); key != l.key {
-		l.close()
+	key := keyOf(srv)
+
+	var old *mcpclient.Session
+
+	l.mu.Lock()
+	if key != l.key {
+		old = l.detach()
 		l.key = key
+		l.failures, l.retryAfter, l.lastErr = 0, time.Time{}, nil
 	}
 
 	if l.session != nil && !isClosed(l.ended) {
-		return l.session, nil
+		session := l.session
+		l.mu.Unlock()
+
+		return session, nil
+	}
+	l.mu.Unlock()
+
+	if old != nil {
+		_ = old.Close()
 	}
 
 	session, err := client.Watch(ctx, srv, func() { l.changed.Store(true) })
@@ -158,7 +193,25 @@ func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpcli
 	}
 
 	ended := make(chan struct{})
+
+	l.mu.Lock()
+	if l.closed || l.key != key {
+		l.mu.Unlock()
+		_ = session.Close()
+
+		return nil, errors.New("MCP server session was replaced while connecting")
+	}
+
+	if l.session != nil && !isClosed(l.ended) {
+		existing := l.session
+		l.mu.Unlock()
+		_ = session.Close()
+
+		return existing, nil
+	}
+
 	l.session, l.ended = session, ended
+	l.mu.Unlock()
 
 	// A session that ends hears no more notices: the tools kept until a notice are read again, in a new session.
 	go func() {
@@ -188,16 +241,106 @@ func (l *mcpLive) fresh(now time.Time) bool {
 	return l.listing.UntilChanged || now.Before(l.listedAt.Add(l.listing.TTL))
 }
 
-// tools are the server's tools, as kept while they are fresh, else read again. A server that cannot be read again
-// keeps the tools it last listed, as a client keeps a server's tools until it reconnects: its calls say why they fail.
-func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server, now time.Time,
-) (mcpclient.Listing, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// staleListing drops server capabilities from a cached listing when the server could not be reached.
+func staleListing(listing mcpclient.Listing) mcpclient.Listing {
+	listing.Capabilities = nil
 
-	if keyOf(srv) == l.key && l.fresh(now) {
-		return l.listing, nil
+	return listing
+}
+
+// mcpRetryDelay is the exponential backoff after n consecutive listing failures, capped at mcpRetryMax.
+func mcpRetryDelay(failures int) time.Duration {
+	delay := mcpRetryBase
+	for i := 1; i < failures && delay < mcpRetryMax; i++ {
+		delay *= 2
 	}
+
+	return min(delay, mcpRetryMax)
+}
+
+// tools are the server's tools, as kept while they are fresh, else read again. A server that cannot be read again
+// keeps the tools it last listed and backs off before trying again; while one refresh runs, concurrent callers get the
+// cached list instead of queueing on a hanging server.
+func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server, nowFn func() time.Time,
+) (mcpclient.Listing, error) {
+	key := keyOf(srv)
+
+	for {
+		now := nowFn()
+
+		l.mu.Lock()
+		if key != l.key {
+			old := l.detach()
+			l.key = key
+			l.failures, l.retryAfter, l.lastErr = 0, time.Time{}, nil
+			if old != nil {
+				l.mu.Unlock()
+				_ = old.Close()
+				continue
+			}
+		}
+
+		if l.fresh(now) {
+			listing := l.listing
+			l.mu.Unlock()
+
+			return listing, nil
+		}
+
+		if !l.retryAfter.IsZero() && now.Before(l.retryAfter) {
+			if l.listed {
+				stale := staleListing(l.listing)
+				l.mu.Unlock()
+
+				return stale, nil
+			}
+
+			lastErr := l.lastErr
+			l.mu.Unlock()
+
+			return mcpclient.Listing{}, lastErr
+		}
+
+		if wait := l.refreshing; wait != nil {
+			if l.listed {
+				cached := l.listing
+				if l.session == nil || isClosed(l.ended) {
+					cached = staleListing(cached)
+				}
+				l.mu.Unlock()
+
+				return cached, nil
+			}
+			l.mu.Unlock()
+
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return mcpclient.Listing{}, ctx.Err()
+			}
+		}
+
+		done := make(chan struct{})
+		l.refreshing = done
+		l.mu.Unlock()
+
+		return l.refresh(ctx, client, srv, key, nowFn, done)
+	}
+}
+
+// refresh opens or reuses the server's session and lists its tools without holding l.mu across network I/O.
+func (l *mcpLive) refresh(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server, key string,
+	nowFn func() time.Time, done chan struct{},
+) (mcpclient.Listing, error) {
+	defer func() {
+		l.mu.Lock()
+		if l.refreshing == done {
+			l.refreshing = nil
+		}
+		l.mu.Unlock()
+		close(done)
+	}()
 
 	session, err := l.open(ctx, client, srv)
 	if err == nil {
@@ -206,21 +349,44 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 
 		var listing mcpclient.Listing
 		if listing, err = session.List(ctx); err == nil {
-			l.listing, l.listedAt, l.listed = listing, now, true
+			now := nowFn()
+
+			l.mu.Lock()
+			if !l.closed && l.key == key {
+				l.listing, l.listedAt, l.listed = listing, now, true
+				l.failures, l.retryAfter, l.lastErr = 0, time.Time{}, nil
+			}
+			l.mu.Unlock()
 
 			return listing, nil
 		}
 
 		// A session that failed is opened again next time.
-		_ = session.Close()
-		l.session = nil
+		var toClose *mcpclient.Session
+
+		l.mu.Lock()
+		if l.session == session {
+			toClose = session
+			l.session = nil
+		}
+		l.mu.Unlock()
+
+		if toClose != nil {
+			_ = toClose.Close()
+		}
 	}
 
-	if l.listed {
-		stale := l.listing
-		stale.Capabilities = nil
+	l.mu.Lock()
+	defer l.mu.Unlock()
 
-		return stale, nil
+	if !l.closed && l.key == key && !errors.Is(ctx.Err(), context.Canceled) {
+		l.failures++
+		l.lastErr = err
+		l.retryAfter = nowFn().Add(mcpRetryDelay(l.failures))
+	}
+
+	if l.listed && l.key == key {
+		return staleListing(l.listing), nil
 	}
 
 	return mcpclient.Listing{}, err
@@ -258,7 +424,7 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 		return nil, err
 	}
 
-	listing, err := s.liveOf(label).tools(ctx, s.mcp, srv, s.clock.Now())
+	listing, err := s.liveOf(label).tools(ctx, s.mcp, srv, s.clock.Now)
 	if err != nil {
 		return nil, err
 	}
@@ -342,10 +508,7 @@ func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call
 
 	l := s.liveOf(label)
 
-	l.mu.Lock()
 	session, err := l.open(ctx, s.mcp, srv)
-	l.mu.Unlock()
-
 	if err != nil {
 		return mcpclient.Result{}, err
 	}
@@ -353,12 +516,18 @@ func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call
 	call.ConnectionLabel = label
 	res, err := session.Call(ctx, call)
 	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		var toClose *mcpclient.Session
+
 		l.mu.Lock()
 		if l.session == session {
-			_ = session.Close()
+			toClose = session
 			l.session = nil
 		}
 		l.mu.Unlock()
+
+		if toClose != nil {
+			_ = toClose.Close()
+		}
 	}
 
 	return res, err

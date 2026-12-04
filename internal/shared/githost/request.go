@@ -2,6 +2,7 @@ package githost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,11 +38,12 @@ type RequestState struct {
 	AutoMerge bool
 	Conflict  bool
 	Failed    []string
-	// Checks counts the checks of the head a wait for its CI judges (issue #1262): the required ones, or every
-	// one when none is required. Failing names those that failed, each by its newest run. Pending names every
-	// check of the head still running, required or not, as `gh pr checks --watch` without --required waits for
-	// all of them, and every workflow run of the head not completed yet, by its workflow's name, a queued one
-	// before its first check run exists too (issue #1456). Read on GitHub only.
+	// Checks counts the checks of the head a wait for its CI judges (issue #1262): on GitHub, the required ones, or
+	// every one when none is required; on GitLab, the merge request's head_pipeline when one exists (issue #1820).
+	// Failing names those that failed, each by its newest run. Pending names every check of the head still running,
+	// required or not, as `gh pr checks --watch` without --required waits for all of them, and every workflow run of
+	// the head not completed yet, by its workflow's name, a queued one before its first check run exists too (issue
+	// #1456).
 	Checks  int
 	Pending []string
 	Failing []string
@@ -693,7 +695,9 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		SourceBranch string `json:"source_branch"`
 		AutoMerge    bool   `json:"merge_when_pipeline_succeeds"`
 		HeadPipeline *struct {
-			Status string `json:"status"`
+			Status     string `json:"status"`
+			FinishedAt string `json:"finished_at"`
+			UpdatedAt  string `json:"updated_at"`
 		} `json:"head_pipeline"`
 	}
 
@@ -712,8 +716,19 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		state.Status = RequestOpen
 	}
 
-	if mr.HeadPipeline != nil && (mr.HeadPipeline.Status == "failed" || mr.HeadPipeline.Status == "canceled") {
-		state.Failed = []string{"pipeline"}
+	if mr.HeadPipeline != nil && mr.HeadPipeline.Status != "" {
+		state.Checks = 1
+
+		switch mr.HeadPipeline.Status {
+		case "success":
+			state.Completed = cmp.Or(mr.HeadPipeline.FinishedAt, mr.HeadPipeline.UpdatedAt)
+		case "failed", "canceled":
+			state.Failed = []string{"pipeline"}
+			state.Failing = []string{"pipeline"}
+			state.Completed = cmp.Or(mr.HeadPipeline.FinishedAt, mr.HeadPipeline.UpdatedAt)
+		default:
+			state.Pending = []string{"pipeline"}
+		}
 	}
 
 	return state, nil

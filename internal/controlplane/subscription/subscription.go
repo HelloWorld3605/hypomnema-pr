@@ -177,6 +177,7 @@ type Accounts interface {
 	) (time.Time, error)
 	SetAccountPlan(ctx context.Context, id, email, plan string) error
 	CoolAccount(ctx context.Context, runtime, id string, until time.Time, code, reason string) error
+	ReplaceUsageCooldown(ctx context.Context, runtime, id string, until time.Time, reason string) error
 	TakeWorkspaceOff(ctx context.Context, runtime, accountID, reason string) (orchestration.WorkspaceOff, error)
 	TakeAccountOff(
 		ctx context.Context, runtime, accountID string, refused orchestration.RefusedToken, reason string,
@@ -496,10 +497,11 @@ func (s *Service) list(ctx context.Context) ([]Account, error) {
 		// (internal/handlers/chat/codex_quota.go:88-95, antigravity_quota.go:352-356).
 		if a.Runtime == claudeRuntime || a.Runtime == codexRuntime {
 			if window, ok := s.exhaustedWindow(account.ID, now); ok &&
-				(account.CoolingUntil == nil || window.ResetsAt.After(*account.CoolingUntil)) {
+				(account.CoolingUntil == nil || window.ResetsAt.After(*account.CoolingUntil) ||
+					(account.CoolingCode == usageLimitCode && window.ResetsAt.Equal(*account.CoolingUntil))) {
 				until := window.ResetsAt
 				account.CoolingUntil, account.CoolingCode = &until, usageLimitCode
-				account.CoolingReason = "The " + windowWords(window.Name) + " usage window is used up."
+				account.CoolingReason = exhaustedWindowReason(window.Name)
 			}
 		}
 
@@ -507,6 +509,11 @@ func (s *Service) list(ctx context.Context) ([]Account, error) {
 	}
 
 	return out, nil
+}
+
+// exhaustedWindowReason is the Models card cooldown reason for a used-up window.
+func exhaustedWindowReason(name string) string {
+	return "The " + windowWords(name) + " usage window is used up."
 }
 
 // windowWords names a used-up window as the page says it: the week is

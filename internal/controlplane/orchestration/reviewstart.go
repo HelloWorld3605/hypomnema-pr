@@ -93,11 +93,16 @@ func reviewDue(st githost.RequestState, now time.Time) reviewStart {
 	}
 
 	ended, err := time.Parse(time.RFC3339, st.Completed)
-	if err == nil && now.Sub(ended) < codeRabbitWait {
+	if err != nil {
+		// No other check has ended yet (for example, the rollup only has CodeRabbit running): not green.
+		return reviewNotDue
+	}
+
+	if now.Sub(ended) < codeRabbitWait {
 		return reviewWaiting
 	}
 
-	// The bound passed, or no other check said when it ended: CodeRabbit does not hold the review.
+	// The bound passed: CodeRabbit does not hold the review.
 	return reviewDueNow
 }
 
@@ -160,7 +165,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		return plan, notFound(err, "task", f.TaskID)
 	}
 
-	if plan.author.Kind != "narrow" && plan.author.Kind != "broad" {
+	if readOnlyProfile(plan.author.Profile) || (plan.author.Kind != "narrow" && plan.author.Kind != "broad") {
 		return plan, nil
 	}
 
@@ -296,6 +301,15 @@ func pushedSinceRead(ctx context.Context, q *store.Queries, author store.Task, r
 	return pushed > 0, nil
 }
 
+// readOnlyProfile reports whether profile is a read-only role (reviewer, planner, explorer) that never pushes
+// commits or opens a pull request: a planner or explorer given `continues` on a branch with a pull request is not
+// its author and does not push to it (issue #1820).
+func readOnlyProfile(profile string) bool {
+	return reviewerProfile(profile) ||
+		profile == "planner" || strings.HasPrefix(profile, "planner-") ||
+		profile == "explorer" || strings.HasPrefix(profile, "explorer-")
+}
+
 // anotherTaskPushes says whether another Task of an open Run pushes to author's branch: it has not ended, or it
 // succeeded after author did (its own read then starts the review of the head it pushed).
 func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task) (bool, error) {
@@ -308,7 +322,7 @@ func anotherTaskPushes(ctx context.Context, q *store.Queries, author store.Task)
 
 	for _, t := range pushers {
 		switch {
-		case t.ID == author.ID || reviewerProfile(t.Profile):
+		case t.ID == author.ID || readOnlyProfile(t.Profile):
 		case !TaskStatus(t.Status).terminal():
 			return true, nil
 		case t.Status == string(TaskSucceeded) && t.FinishedAt.Int64 > author.FinishedAt.Int64:

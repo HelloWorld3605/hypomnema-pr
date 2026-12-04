@@ -381,3 +381,20 @@ func TestPiDoesNotStartWithoutItsTokenOrItsBox(t *testing.T) {
 	assert.Contains(t, stderr, "bubblewrap is not installed")
 	assert.Empty(t, seen["args"], "pi did not run outside a box")
 }
+
+// Scenario (issue #1813): when $home/pi/current points to a versioned pi directory, hypomnema-pi resolves the
+// symlink once before entering bwrap and binds that versioned directory read-only so switching current mid-chat
+// leaves the running chat pinned to its version.
+func TestVersionedPiResolvesCurrentSymlink(t *testing.T) {
+	t.Parallel()
+	needBox(t)
+
+	w := newBoxWorld(t, bwrapPath)
+	verDir := filepath.Join(w.home, "pi", "versions", "1.8.0")
+	write(t, filepath.Join(verDir, "node_modules", ".bin", "pi"), "#!/bin/sh\necho \"pi_bin=$(command -v pi)\"\n", 0o700)
+	require.NoError(t, os.Symlink(filepath.Join("versions", "1.8.0"), filepath.Join(w.home, "pi", "current")))
+
+	seen, stderr, err := w.start(t, "hyp_bot_v1_mine\n")
+	require.NoError(t, err, stderr)
+	assert.Equal(t, filepath.Join(verDir, "node_modules", ".bin", "pi"), seen["pi_bin"])
+}

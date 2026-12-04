@@ -20,6 +20,19 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 )
 
+type fakeCoordinatorSync struct {
+	target selfupdate.CoordinatorSyncTarget
+	got    selfupdate.CoordinatorSyncReport
+}
+
+func (f *fakeCoordinatorSync) Target(context.Context) (selfupdate.CoordinatorSyncTarget, error) {
+	return f.target, nil
+}
+
+func (f *fakeCoordinatorSync) Report(_ context.Context, rep selfupdate.CoordinatorSyncReport) {
+	f.got = rep
+}
+
 // Scenario (issue #716): the control socket, next to the database, answers which chats' turns run, to the control
 // plane's user alone. A socket left by an earlier run is replaced, and the socket goes when the control plane stops.
 func TestTheControlSocketSaysWhichTurnsRun(t *testing.T) {
@@ -58,11 +71,15 @@ func TestTheControlSocketSaysWhichTurnsRun(t *testing.T) {
 		return mark()
 	}
 
+	coordSync := &fakeCoordinatorSync{
+		target: selfupdate.CoordinatorSyncTarget{On: true, Version: "1.8.0", URL: "https://example/pi.tgz", SHA512: "abc"},
+	}
+
 	go func() {
 		defer close(done)
 
 		serveControl(ctx, ln, func() []string { return []string{"cht_a"} }, func() int { return 2 },
-			func() int { return 1 }, begin, slog.New(slog.NewTextHandler(t.Output(), nil)))
+			func() int { return 1 }, begin, coordSync, slog.New(slog.NewTextHandler(t.Output(), nil)))
 	}()
 
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
@@ -107,6 +124,32 @@ func TestTheControlSocketSaysWhichTurnsRun(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, "an update with no process is refused")
+
+	// Coordinator sync IPC: GET returns PiTarget, POST records report.
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://control"+selfupdate.PathCoordinatorSync, nil)
+	require.NoError(t, err)
+
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var gotTarget selfupdate.CoordinatorSyncTarget
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&gotTarget))
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, coordSync.target, gotTarget)
+
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost,
+		"http://control"+selfupdate.PathCoordinatorSync,
+		strings.NewReader(`{"pi_installed":"1.8.0","pi_passed":"1.8.0"}`))
+	require.NoError(t, err)
+
+	resp, err = client.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, "1.8.0", coordSync.got.PiInstalled)
+	assert.Equal(t, "1.8.0", coordSync.got.PiPassed)
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
