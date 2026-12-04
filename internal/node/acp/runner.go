@@ -198,8 +198,7 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.session, t.done, t.failure, t.answered, t.usage = s.Session, s.Done, s.Failure, s.Refused, s.Usage
 		t.signsIn = s.SignsIn
 		t.resuming = s.Resuming
-		t.sessionLostNotice = s.SessionLostNotice
-		t.contextOverflowNotice = s.ContextOverflowNotice
+		t.replyNotice = s.ReplyNotice
 		t.steeringSupported = s.SteeringSupported
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
 		t.pendingPermissions = s.PendingPermissions
@@ -223,18 +222,17 @@ type saved struct {
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
 	// a turn ended (issue #1956).
-	Refused               string              `json:"refused,omitempty"`
-	SignsIn               bool                `json:"signs_in,omitempty"`
-	Resuming              bool                `json:"resuming,omitempty"`
-	SessionLostNotice     bool                `json:"session_lost_notice,omitempty"`
-	ContextOverflowNotice bool                `json:"context_overflow_notice,omitempty"`
-	SteeringSupported     bool                `json:"steering_supported,omitempty"`
-	StartupStep           string              `json:"startup_step,omitempty"`
-	StartupBy             time.Time           `json:"startup_by,omitzero"`
-	StartupFailure        string              `json:"startup_failure,omitempty"`
-	PendingPermissions    []pendingPermission `json:"pending_permissions,omitempty"`
-	Nudges                int                 `json:"nudges,omitempty"`
-	TurnWorked            bool                `json:"turn_worked,omitempty"`
+	Refused            string              `json:"refused,omitempty"`
+	SignsIn            bool                `json:"signs_in,omitempty"`
+	Resuming           bool                `json:"resuming,omitempty"`
+	ReplyNotice        string              `json:"reply_notice,omitempty"`
+	SteeringSupported  bool                `json:"steering_supported,omitempty"`
+	StartupStep        string              `json:"startup_step,omitempty"`
+	StartupBy          time.Time           `json:"startup_by,omitzero"`
+	StartupFailure     string              `json:"startup_failure,omitempty"`
+	PendingPermissions []pendingPermission `json:"pending_permissions,omitempty"`
+	Nudges             int                 `json:"nudges,omitempty"`
+	TurnWorked         bool                `json:"turn_worked,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -336,16 +334,18 @@ type turn struct {
 	text    strings.Builder
 	// done says a turn completed; failure is what the CLI said when one did not, and answered the words of its error
 	// answer among it.
-	done                  bool
-	failure, answered     string
-	sessionLostNotice     bool
-	contextOverflowNotice bool
-	usage                 *nodeproto.Usage
-	steeringSupported     bool
-	startupStep           string
-	startupBy             time.Time
-	startupFailure        string
-	pendingPermissions    []pendingPermission
+	done              bool
+	failure, answered string
+	// replyNotice holds the trailing agy structured failure notice chunk when the last non-whitespace chunk
+	// matched agy.IsSessionFailureNotice; cleared by any subsequent non-notice text, tool_call, or nudge so
+	// earlier prose or quoted examples in Markdown never latch (issue #2023, gap 7).
+	replyNotice        string
+	usage              *nodeproto.Usage
+	steeringSupported  bool
+	startupStep        string
+	startupBy          time.Time
+	startupFailure     string
+	pendingPermissions []pendingPermission
 	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
 	// attempt invoked a tool or requested permission (issue #2023, gap 9).
 	nudges       int
@@ -537,9 +537,8 @@ func (t *turn) State() []byte {
 	raw, _ := json.Marshal(saved{
 		Session: t.session, Text: t.text.String(), Done: t.done, Failure: t.failure, Usage: t.usage,
 		Refused: t.answered, SignsIn: t.signsIn, Resuming: t.resuming || t.resume != "",
-		SessionLostNotice: t.sessionLostNotice, ContextOverflowNotice: t.contextOverflowNotice,
-		SteeringSupported: t.steeringSupported,
-		StartupStep:       t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
+		ReplyNotice: t.replyNotice, SteeringSupported: t.steeringSupported,
+		StartupStep: t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
 		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 	})
 
@@ -748,6 +747,7 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 				reqID := t.activePromptIDLocked()
 				session := t.session
 				t.text.Reset()
+				t.replyNotice = ""
 				t.turnWorked = false
 				t.mu.Unlock()
 
@@ -804,7 +804,7 @@ func (t *turn) failSteerWaitersLocked(reason string) {
 func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text string) {
 	if id == idSession && t.resume != "" {
 		if t.signsIn {
-			if agySessionLostError(text) || contextwindow.Exceeded(text) {
+			if agy.IsSessionLostError(text) || contextwindow.Exceeded(text) {
 				t.failResumed(ctx, w, text)
 
 				return
@@ -915,20 +915,18 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 
 	switch u.Update.Kind {
 	case "agent_message_chunk":
-		t.text.WriteString(u.Update.Content.Text)
-		if t.signsIn {
-			if isAgySessionLostNotice(u.Update.Content.Text) {
-				t.sessionLostNotice = true
-			}
-
-			if isAgyContextOverflowNotice(u.Update.Content.Text) {
-				t.contextOverflowNotice = true
+		chunk := u.Update.Content.Text
+		t.text.WriteString(chunk)
+		if t.signsIn && strings.TrimSpace(chunk) != "" {
+			if agy.IsSessionFailureNotice(chunk) {
+				t.replyNotice = strings.TrimSpace(chunk)
+			} else {
+				t.replyNotice = ""
 			}
 		}
 	case "tool_call":
 		t.text.Reset() // What was said before a tool was called is not the last word.
-		t.sessionLostNotice = false
-		t.contextOverflowNotice = false
+		t.replyNotice = ""
 		t.turnWorked = true
 	case "tool_call_update":
 		t.turnWorked = true
@@ -945,11 +943,11 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	failure, used, said := t.failure, t.usage, strings.TrimSpace(t.text.String())
 	refused, signsIn := t.answered, t.signsIn
 	resuming := t.resuming || t.resume != ""
-	lostNotice, overflowNotice := t.sessionLostNotice, t.contextOverflowNotice
+	replyNotice := t.replyNotice
 	t.mu.Unlock()
 
 	if signsIn {
-		return t.agyOutcome(ex, failure, refused, said, resuming, lostNotice, overflowNotice)
+		return t.agyOutcome(ex, failure, refused, said, replyNotice, resuming)
 	}
 
 	if failure == "" {
@@ -980,8 +978,8 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 // the gateway reads them for its agy turns (#1867, #1862): a quota or a ban ends the Dispatch rate_limited with the
 // cooling code the gateway parks the account with, so that its chain moves on; a refused sign-in needs one. Anything
 // else is the worker's failure: the model's own words are never read for a limit.
-func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said string,
-	resuming, lostNotice, overflowNotice bool,
+func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said, replyNotice string,
+	resuming bool,
 ) nodeproto.Finished {
 	if failure == "" {
 		failure = runner.FirstLine(said)
@@ -992,7 +990,7 @@ func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said string,
 	fault := agy.WorkerFailure(refused, said)
 	if fault == nil {
 		f.Class, f.Summary = "worker_error", strings.TrimSpace("stopped without finish: "+failure)
-		markAgySessionSignals(&f, refused, said, resuming, lostNotice, overflowNotice)
+		markAgySessionSignals(&f, refused, said, replyNotice, resuming)
 
 		return f
 	}
@@ -1017,83 +1015,25 @@ func (t *turn) agyOutcome(ex nodeproto.Exit, failure, refused, said string,
 	default:
 		f.Class = "worker_error"
 		f.Summary = strings.TrimSpace("stopped without finish: " + f.Summary)
-		markAgySessionSignals(&f, refused, said, resuming, lostNotice, overflowNotice)
+		markAgySessionSignals(&f, refused, said, replyNotice, resuming)
 	}
 
 	return f
 }
 
-func markAgySessionSignals(f *nodeproto.Finished, refused, said string,
-	resuming, lostNotice, overflowNotice bool,
-) {
+func markAgySessionSignals(f *nodeproto.Finished, refused, said, replyNotice string, resuming bool) {
 	// ContextOverflow matches codex/runner.go:338: any turn whose session outgrew the context window closes the
 	// Conversation with CloseContextOverflow while still counting toward the breaker.
-	f.ContextOverflow = overflowNotice || contextwindow.Exceeded(refused) || isAgyContextOverflowNotice(said)
+	f.ContextOverflow = contextwindow.Exceeded(refused) ||
+		agy.IsContextOverflowNotice(replyNotice) ||
+		agy.IsContextOverflowNotice(said)
 	// ResumeFailed matches codex/runner.go:341 and Orca's replacesPoisonedSession/sessionLossNeedsResume
 	// (antigravity-dialect.ts:259-278, acp-structured-child-lifecycle.ts:319): only a resumed turn sets it, so a
 	// persistently failing fresh session still trips the control plane's breaker instead of looping forever.
 	f.ResumeFailed = resuming && !f.ContextOverflow &&
-		(lostNotice || agySessionLostError(refused) || isAgySessionLostNotice(said))
-}
-
-// Orca's agy lost/poisoned session patterns (src/main/acp/acp-dialects/antigravity-dialect.ts:166-180,208-225,
-// 259-278; antigravity-executor-error.ts:17,19-20,24). A blank line in a reply notice marks assistant prose.
-var (
-	agyBlankLine              = regexp.MustCompile(`\r?\n[ \t]*\r?\n`)
-	agyCorruptedThoughtStatus = regexp.MustCompile(`\b(?:INVALID_ARGUMENT|code 400|Error 400)\b`)
-	agyPlaceholderModelError  = regexp.MustCompile(`\bunknown model key MODEL_PLACEHOLDER_[A-Za-z0-9_]+\b`)
-)
-
-func isAgyNotice(text string) bool {
-	s := strings.TrimSpace(text)
-	if s == "" {
-		return false
-	}
-
-	if strings.HasPrefix(s, "Agent connection was lost and could not be re-established:") {
-		return true
-	}
-
-	if agyBlankLine.MatchString(s) {
-		return false
-	}
-
-	return strings.HasPrefix(s, "⚠") ||
-		strings.HasPrefix(s, "Agent execution error:") ||
-		strings.HasPrefix(s, "Failed to rebuild agent") ||
-		strings.HasPrefix(s, "failed to construct executor:")
-}
-
-func isCorruptedThoughtSignature(text string) bool {
-	return strings.Contains(strings.ToLower(text), "corrupted thought signature") &&
-		agyCorruptedThoughtStatus.MatchString(text)
-}
-
-// agySessionLostError matches JSON-RPC error text from agy (session/resume, session/load, or session/prompt)
-// showing the session was lost or poisoned (Orca antigravity-dialect.ts:259-269).
-func agySessionLostError(text string) bool {
-	if text == "" {
-		return false
-	}
-
-	lower := strings.ToLower(text)
-
-	return strings.Contains(lower, "session not found") ||
-		strings.Contains(lower, "failed to rebuild agent") ||
-		strings.Contains(lower, "failed to construct executor: plan model not specified") ||
-		isCorruptedThoughtSignature(text) ||
-		agyPlaceholderModelError.MatchString(text)
-}
-
-// isAgySessionLostNotice matches an agy reply notice (agent_message_chunk) showing the session was lost or
-// poisoned, while ignoring ordinary assistant prose (Orca antigravity-dialect.ts:208-225,270-275).
-func isAgySessionLostNotice(text string) bool {
-	return isAgyNotice(text) && agySessionLostError(text)
-}
-
-// isAgyContextOverflowNotice matches an agy reply notice reporting context exhaustion while ignoring prose.
-func isAgyContextOverflowNotice(text string) bool {
-	return isAgyNotice(text) && contextwindow.Exceeded(text)
+		(agy.IsSessionLostError(refused) ||
+			agy.IsSessionLostNotice(replyNotice) ||
+			agy.IsSessionLostNotice(said))
 }
 
 // agyQuotaWords are the words of a used-up quota, against a rate limit (Orca's ANTIGRAVITY_QUOTA_WORDS, as the

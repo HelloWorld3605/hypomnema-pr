@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/kl3inIT/hypomnema/internal/shared/contextwindow"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
@@ -145,4 +147,72 @@ func WorkerFailure(refused, said string) *nodeproto.AgyError {
 	}
 
 	return failure(err)
+}
+
+// Orca's agy lost/poisoned session patterns (src/main/acp/acp-dialects/antigravity-dialect.ts:166-180,208-225,
+// 259-278; antigravity-executor-error.ts:17,19-20,24-28,88-94).
+var (
+	corruptedThoughtStatus = regexp.MustCompile(`\b(?:INVALID_ARGUMENT|code 400|Error 400)\b`)
+	placeholderModelError  = regexp.MustCompile(`\bunknown model key MODEL_PLACEHOLDER_[A-Za-z0-9_]+\b`)
+	missingPlanModelNotice = regexp.MustCompile(
+		`^(?:\x{26a0} )?failed to construct executor: plan model not specified(?:; you must specify a valid model)?$`)
+)
+
+const rebuildFailureNoticePrefix = "Agent connection was lost and could not be re-established: " +
+	"Failed to rebuild agent: "
+
+// IsProviderFailureNotice reports whether text is one of agy's structured "⚠ " provider failure notices (Orca's
+// isAntigravityProviderFailureNotice, antigravity-executor-error.ts:88-94), reusing the gateway's
+// googleRPCStatusError, executorOrRequestError and blankLine matchers in turn.go:489-496. Arbitrary "⚠" or "⚠️"
+// Markdown prose is rejected.
+func IsProviderFailureNotice(text string) bool {
+	s := strings.TrimSpace(text)
+	if !strings.HasPrefix(s, "⚠ ") || blankLine.MatchString(s) {
+		return false
+	}
+
+	return googleRPCStatusError.MatchString(s) || executorOrRequestError.MatchString(s)
+}
+
+// IsSessionFailureNotice reports whether a reply chunk or whole reply is one of agy's structured notices that can
+// carry a session-loss, poisoned-session, or context-overflow failure: a structured provider failure notice
+// (IsProviderFailureNotice), Orca's rebuild-failure turn notice (antigravity-dialect.ts:209), or Orca's
+// missing-plan-model notice (antigravity-executor-error.ts:19-20).
+func IsSessionFailureNotice(text string) bool {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return false
+	}
+
+	return IsProviderFailureNotice(s) ||
+		strings.HasPrefix(s, rebuildFailureNoticePrefix) ||
+		missingPlanModelNotice.MatchString(s)
+}
+
+// IsSessionLostError reports whether JSON-RPC error text from agy (session/resume, session/load, or session/prompt)
+// indicates the session was lost or poisoned (Orca antigravity-dialect.ts:259-269).
+func IsSessionLostError(text string) bool {
+	if text == "" {
+		return false
+	}
+
+	lower := strings.ToLower(text)
+
+	return strings.Contains(lower, "session not found") ||
+		strings.Contains(lower, "failed to rebuild agent") ||
+		strings.Contains(lower, "failed to construct executor: plan model not specified") ||
+		(strings.Contains(lower, "corrupted thought signature") && corruptedThoughtStatus.MatchString(text)) ||
+		placeholderModelError.MatchString(text)
+}
+
+// IsSessionLostNotice reports whether an agy reply notice (agent_message_chunk or whole reply) indicates the session
+// was lost or poisoned, while rejecting ordinary assistant prose (Orca antigravity-dialect.ts:208-225,270-275).
+func IsSessionLostNotice(text string) bool {
+	return IsSessionFailureNotice(text) && IsSessionLostError(text)
+}
+
+// IsContextOverflowNotice reports whether an agy reply notice reports context-window exhaustion, while rejecting
+// ordinary assistant prose.
+func IsContextOverflowNotice(text string) bool {
+	return IsProviderFailureNotice(text) && contextwindow.Exceeded(text)
 }
