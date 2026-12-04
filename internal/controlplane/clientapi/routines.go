@@ -58,7 +58,8 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 	out := openapi.Routine{
 		Id: r.ID, Bot: r.Bot, Name: r.Name, Kind: openapi.RoutineKind(r.Kind), Prompt: opt(r.Prompt),
 		Access: openapi.RoutineAccess(r.Access),
-		Script: opt(r.Script), ScriptText: opt(r.ScriptText), EveryMinutes: ptr(r.EveryMinutes), Cron: opt(r.Cron),
+		Script: opt(r.Script), ScriptText: opt(r.ScriptText), BuiltinCheck: opt(r.BuiltinCheck),
+		EveryMinutes: ptr(r.EveryMinutes), Cron: opt(r.Cron),
 		Timezone: opt(r.Timezone), Schedule: routinestore.ScheduleWords(r),
 		Sentence:       routinestore.RoutineSentence(r, bot.Name),
 		TimeoutSeconds: int(r.Timeout.Seconds()), State: openapi.RoutineState(r.State),
@@ -147,6 +148,9 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	if b.Access != nil && tok.Kind != bearertoken.Owner {
 		return nil, fmt.Errorf("%w: only the owner sets routine access", errForbidden)
 	}
+	if b.BuiltinCheck != nil && tok.Kind != bearertoken.Owner {
+		return nil, fmt.Errorf("%w: only the owner sets a built-in pre-run check", errForbidden)
+	}
 	if b.Access != nil && !b.Access.Valid() {
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
@@ -159,7 +163,8 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	r, err := s.svc.Routines().PutRoutine(ctx, routinestore.RoutineSpec{
 		Bot: req.BotId, Name: req.Routine, Kind: routinestore.RoutineKind(b.Kind),
 		Prompt: val(b.Prompt), Access: string(val(b.Access)),
-		Script: val(b.Script), ScriptText: val(b.ScriptText), EveryMinutes: val(b.EveryMinutes), Cron: val(b.Cron),
+		Script: val(b.Script), ScriptText: val(b.ScriptText), BuiltinCheck: val(b.BuiltinCheck),
+		EveryMinutes: val(b.EveryMinutes), Cron: val(b.Cron),
 		Timezone: val(b.Timezone), TimeoutSeconds: val(b.TimeoutSeconds), Summary: val(b.Summary),
 		ChatID: chat,
 		// A run's result goes to the chat the Routine was made in unless the owner chose none.

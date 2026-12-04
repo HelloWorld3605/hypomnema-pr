@@ -215,7 +215,7 @@ func (s *Service) Usage(ctx context.Context, period string, offset time.Duration
 	last := now.Add(offset).Truncate(p.Bucket).Add(-offset)
 	origin := last.Add(-time.Duration(count-1) * p.Bucket)
 
-	q := store.New(s.db)
+	q := s.read()
 	report := UsageReport{Since: origin, Until: now, Bucket: p.Bucket}
 
 	totals, err := q.UsageTotals(ctx, origin.UnixMilli())
@@ -396,7 +396,7 @@ func (s *Service) UsageRequests(
 		limit = 50
 	}
 
-	rows, err := store.New(s.db).ListUsageRequests(ctx, store.ListUsageRequestsParams{
+	rows, err := s.read().ListUsageRequests(ctx, store.ListUsageRequestsParams{
 		Since: s.clock.Now().Add(-p.Span).UnixMilli(), FailedOnly: flag(failedOnly),
 		RowLimit: int64(limit + 1), RowOffset: int64(max(offset, 0)),
 	})

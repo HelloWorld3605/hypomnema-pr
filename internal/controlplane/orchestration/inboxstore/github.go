@@ -281,7 +281,7 @@ func (s *Store) ReviewAttempt(ctx context.Context, repository string, number int
 ) (string, error) {
 	source := fmt.Sprintf("%s#%d", strings.ToLower(repository), number)
 
-	row, err := store.New(s.db).LatestTodoOfSource(ctx, store.LatestTodoOfSourceParams{
+	row, err := s.read().LatestTodoOfSource(ctx, store.LatestTodoOfSourceParams{
 		SourceKind: FromGitHub, SourceID: source,
 	})
 

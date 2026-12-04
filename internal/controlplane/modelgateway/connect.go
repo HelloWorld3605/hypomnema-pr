@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/internal/store"
 	"github.com/kl3inIT/hypomnema/internal/shared/agentconfig"
 )
 
@@ -61,7 +60,7 @@ func (s *Service) ToolConfig(ctx context.Context, keyID string, tool Tool, model
 		return ToolConfig{}, fmt.Errorf("%w: the base URL is an absolute http or https address", ErrInvalid)
 	}
 
-	row, err := liveOwnerKey(ctx, store.New(s.db), keyID)
+	row, err := liveOwnerKey(ctx, s.read(), keyID)
 	if err != nil {
 		return ToolConfig{}, err
 	}
@@ -71,7 +70,7 @@ func (s *Service) ToolConfig(ctx context.Context, keyID string, tool Tool, model
 		return ToolConfig{}, err
 	}
 
-	if key, err = withRouting(ctx, store.New(s.db), key, row.OwnAccounts == 1); err != nil {
+	if key, err = withRouting(ctx, s.read(), key, row.OwnAccounts == 1); err != nil {
 		return ToolConfig{}, err
 	}
 

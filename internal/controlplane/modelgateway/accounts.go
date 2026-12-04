@@ -162,12 +162,12 @@ func newAccountState() *accountState {
 // the exact model on a connection (open-sse/services/accountFallback/
 // exactModelLock.ts lockExactModel). A later rest only lengthens it; it
 // keeps why (code, issue #1305).
-func (a *accountState) rest(account, model string, until time.Time, code CoolingCode) {
+func (a *accountState) rest(account, model string, until time.Time, code CoolingCode, reason string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	if key := account + "\x00" + model; until.After(a.rests[key].Until) {
-		a.rests[key] = Rest{Until: until, Code: code}
+		a.rests[key] = Rest{Until: until, Code: code, Reason: reason}
 	}
 }
 

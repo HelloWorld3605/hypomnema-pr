@@ -137,9 +137,10 @@ type Placement interface {
 // Store keeps the profiles, their versions, the role routing, and the
 // providers and models they name.
 type Store struct {
-	db    *sql.DB
-	clock platform.Clock
-	newID func(prefix string) string
+	db     *sql.DB
+	readDB *sql.DB
+	clock  platform.Clock
+	newID  func(prefix string) string
 	// signal wakes the orchestration's event readers after each commit.
 	signal func()
 	// placement says whether a worker can start under a profile; nil says
@@ -151,7 +152,16 @@ type Store struct {
 // are the root's: ids are made and commits signaled as for every other
 // write.
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, signal func()) *Store {
-	return &Store{db: db, clock: clock, newID: newID, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, newID: newID, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 // WithPlacement lets the store say of each profile it reads whether a worker
@@ -167,7 +177,7 @@ func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) 
 }
 
 func (s *Store) read() *store.Queries {
-	return store.New(s.db)
+	return store.New(s.readDB)
 }
 
 func nullString(s string) sql.NullString {

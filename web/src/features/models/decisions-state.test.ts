@@ -9,6 +9,7 @@ import {
   curlOf,
   decisionState,
   exampleAsk,
+  paidTryNote,
   usageText,
 } from "./decisions-state"
 import { until } from "./models-state"
@@ -127,5 +128,34 @@ describe("the example", () => {
     expect(costText(0)).toBe("Free")
     expect(costText(0.0000157)).toBe("$0.0000157")
     expect(costText(undefined)).toBe("Not said")
+  })
+
+  it("warns when Try can reach a paid model in the order", () => {
+    const freeReady = link({
+      model: "opencode-free/jev-1.13-free",
+      model_name: "Jev 1.13 Free",
+      free: true,
+      state: "ready",
+      accounts: undefined,
+    })
+    const freeResting = link({
+      model: "openrouter/perplexity/pplx-decider-v1.3:free",
+      model_name: "Perplexity: Decider V1.3 (free)",
+      free: true,
+      state: "resting",
+    })
+    const paidReady = link({ free: false, state: "ready" })
+    const paidUnset = link({ free: false, state: "not_set_up", accounts: 0 })
+
+    expect(paidTryNote(undefined)).toBeUndefined()
+    expect(paidTryNote([freeReady, paidUnset])).toBeUndefined()
+    expect(paidTryNote([freeReady, paidReady])).toEqual({
+      kind: "may",
+      text: "May fall back to paid TypeSafe: Jev 1.13 if earlier free models cannot answer.",
+    })
+    expect(paidTryNote([freeResting, paidReady])).toEqual({
+      kind: "will",
+      text: "Will ask paid TypeSafe: Jev 1.13 (no free model is ready).",
+    })
   })
 })

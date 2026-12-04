@@ -405,9 +405,10 @@ const (
 
 // Store keeps the Inbox.
 type Store struct {
-	db    *sql.DB
-	clock platform.Clock
-	newID func(prefix string) string
+	db     *sql.DB
+	readDB *sql.DB
+	clock  platform.Clock
+	newID  func(prefix string) string
 	// signal wakes the orchestration's event readers after each commit.
 	signal func()
 	// sent reads the messages the owner sent in his own accounts' chats, the evidence that he answered; nil reads
@@ -430,17 +431,30 @@ func (s *Store) WithSent(sent Sent) *Store {
 // New returns the Store over the orchestration database. signal is the root's, called after each commit as for
 // every other write.
 func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, signal func()) *Store {
-	return &Store{db: db, clock: clock, newID: newID, signal: signal}
+	return &Store{db: db, readDB: db, clock: clock, newID: newID, signal: signal}
+}
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Store) WithReadDB(db *sql.DB) *Store {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
 }
 
 func (s *Store) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
 	return storeutil.Write(ctx, s.db, s.clock, s.signal, fn)
 }
 
+func (s *Store) read() *store.Queries {
+	return store.New(s.readDB)
+}
+
 // snapshot runs fn over one transaction, so what it reads in several queries is one state of the database (an item
 // and its history, a page and its total). The transaction writes nothing and is rolled back.
 func (s *Store) snapshot(ctx context.Context, fn func(q *store.Queries) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return fmt.Errorf("beginning a read: %w", err)
 	}
@@ -1248,7 +1262,7 @@ func (s *Store) List(ctx context.Context, f Filter, cursor string, limit int) (P
 // or in review with a pending Approval, or his own and overdue, or his own with a reply drafted for him to send
 // (issue #1004), or his own "log in again" item (issue #1093). List's NeedsYou filter is the same predicate.
 func (s *Store) NeedsYou(ctx context.Context, now time.Time) (int, error) {
-	n, err := store.New(s.db).CountTodos(ctx, store.CountTodosParams{
+	n, err := s.read().CountTodos(ctx, store.CountTodosParams{
 		AnyState: 1, Now: now.UnixMilli(), NeedsYou: 1, StaleBefore: now.Add(-StaleAfter).UnixMilli(),
 	})
 	if err != nil {

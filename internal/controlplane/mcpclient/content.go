@@ -42,6 +42,8 @@ func (op ContentOperation) supported(caps *mcp.ServerCapabilities) bool {
 		return caps.Resources != nil
 	case ListPrompts, GetPrompt:
 		return caps.Prompts != nil
+	case ListSkills, GetSkill:
+		return supportsSkills(caps)
 	default:
 		return false
 	}
@@ -65,11 +67,19 @@ func (s *Session) callContent(ctx context.Context, call Call) (Result, error) {
 		return Result{}, errors.New("invalid MCP resource or prompt arguments")
 	}
 
+	if call.Operation == ListSkills || call.Operation == GetSkill {
+		return s.callSkill(ctx, call, args.Name, args.URI)
+	}
+
 	data, err := s.content(ctx, call.Operation, args.URI, args.Name, args.Arguments)
 	if err != nil {
 		return Result{}, s.auth.explain(string(call.Operation), err)
 	}
 
+	return s.contentResult(data)
+}
+
+func (s *Session) contentResult(data map[string]any) (Result, error) {
 	text, err := s.auth.redactor().contentJSON(data)
 	if err != nil {
 		return Result{}, err

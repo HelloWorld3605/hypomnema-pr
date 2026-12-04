@@ -18,7 +18,8 @@ import (
 // theDecisions keeps the decision order in memory; the catalog is the gateway's three models of the default order
 // and OpenRouter's free LingDT, and a model outside it is refused as the gateway refuses it.
 type theDecisions struct {
-	order []string
+	order   []string
+	catalog map[string]modelgateway.DecisionModel
 }
 
 var decisionCatalog = map[string]modelgateway.DecisionModel{
@@ -37,9 +38,14 @@ var decisionCatalog = map[string]modelgateway.DecisionModel{
 }
 
 func (d *theDecisions) DecisionModels(context.Context) ([]modelgateway.DecisionModel, error) {
+	cat := d.catalog
+	if cat == nil {
+		cat = decisionCatalog
+	}
+
 	out := make([]modelgateway.DecisionModel, 0, len(d.order))
 	for _, m := range d.order {
-		out = append(out, decisionCatalog[m])
+		out = append(out, cat[m])
 	}
 
 	return out, nil
@@ -104,4 +110,26 @@ func TestTheOwnerOrdersTheDecisionModelsFromTheTerminal(t *testing.T) {
 
 	_, err = w.cmd(t, "decisions", "order")
 	require.Error(t, err, "the order names at least one model")
+}
+
+// Scenario: a model whose provider was removed is listed as unavailable; the CLI does not label it "no key needed".
+func TestUnavailableDecisionModelIsNotLabeledKeyless(t *testing.T) {
+	t.Parallel()
+
+	d := &theDecisions{
+		order: []string{"gone/jev-1.13"},
+		catalog: map[string]modelgateway.DecisionModel{
+			"gone/jev-1.13": {
+				Name: "gone/jev-1.13", Provider: "gone", Unavailable: `no provider "gone"`,
+			},
+		},
+	}
+	w := newWorldWith(t, nil, func(s *clientapi.Server) { s.WithDecisions(d) })
+	w.login(t, bearertoken.Owner)
+
+	out, err := w.cmd(t, "decisions")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "no key needed")
+	assert.Equal(t, "1\tgone/jev-1.13\tunavailable\tno provider \"gone\"\t-\t"+
+		"today 0 answered, 0 failed; this month 0 answered, 0 failed\n", out)
 }

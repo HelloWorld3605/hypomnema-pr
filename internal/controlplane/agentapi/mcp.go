@@ -194,6 +194,13 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 
 	for round := 0; ; round++ {
 		res, err := s.remote.CallMCP(ctx, label, call)
+		if len(res.SkillDiagnostics) > 0 {
+			s.logger.WarnContext(ctx, "MCP skills were dropped",
+				slog.String("event", "agentapi.mcp_skills_dropped"),
+				slog.String("connection", orchestration.Use(integration.MCPID, label)),
+				slog.Any("reasons", res.SkillDiagnostics))
+		}
+
 		if err != nil {
 			// The client's error holds no value of the server's headers (mcpclient's redaction).
 			s.logger.WarnContext(ctx, "an MCP server's tool could not be called",

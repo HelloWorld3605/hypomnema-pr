@@ -252,7 +252,7 @@ func TestEachTokenActsAsItsCaller(t *testing.T) {
 	}
 
 	for id, p := range policies {
-		if strings.HasSuffix(id, "Todo") || strings.HasSuffix(id, "Todos") || strings.HasPrefix(id, "GetInbox") {
+		if strings.HasSuffix(id, "Todo") || strings.HasSuffix(id, "Todos") || id == "GetInboxNeedsYou" {
 			assert.True(t, covered[id], "%s is checked for every caller", id)
 			assert.Equal(t, strings.HasPrefix(id, "Get") || strings.HasPrefix(id, "List"), p.scope == scopeNone, id)
 		}

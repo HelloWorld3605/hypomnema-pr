@@ -1,17 +1,18 @@
 -- name: InsertRoutine :exec
-INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone,
-                      timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by, undo,
-                      created_at, updated_at, access)
-VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @every_minutes, @anchor_at, @cron, @timezone,
-        @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now, @now, @access);
+INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, every_minutes, anchor_at,
+                      cron, timezone, timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by,
+                      undo, created_at, updated_at, access)
+VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @builtin_check, @every_minutes, @anchor_at, @cron,
+        @timezone, @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now,
+        @now, @access);
 
 -- name: UpdateRoutine :exec
 -- What a Routine runs, when, and where its result goes; its state and its count of failures stay.
 UPDATE routines
-SET kind = @kind, prompt = @prompt, script = @script, script_text = @script_text, every_minutes = @every_minutes,
-    anchor_at = @anchor_at, cron = @cron, timezone = @timezone, timeout_seconds = @timeout_seconds,
-    revision = @revision, summary = @summary, chat_id = @chat_id, announce = @announce, next_run_at = @next_run_at,
-    undo = @undo, updated_at = @now, access = @access
+SET kind = @kind, prompt = @prompt, script = @script, script_text = @script_text, builtin_check = @builtin_check,
+    every_minutes = @every_minutes, anchor_at = @anchor_at, cron = @cron, timezone = @timezone,
+    timeout_seconds = @timeout_seconds, revision = @revision, summary = @summary, chat_id = @chat_id,
+    announce = @announce, next_run_at = @next_run_at, undo = @undo, updated_at = @now, access = @access
 WHERE id = @id;
 
 -- name: SetRoutineAccess :exec
@@ -71,12 +72,12 @@ INSERT INTO chat_messages (chat_id, role, kind, text, to_coordinator, created_at
 VALUES (@chat_id, 'system', 'wake', @text, 1, @now, @read_run);
 
 -- name: InsertRoutineRun :exec
--- The run keeps a copy of what its Routine was when it started: its access, its prompt and its script (#1023), and
--- the run a restart cut that it catches up (#1170).
+-- The run keeps a copy of what its Routine was when it started: its access, its prompt, its script and its built-in
+-- pre-check (#1023, #1814), and the run a restart cut that it catches up (#1170).
 INSERT INTO routine_runs (id, routine_id, started_by, state, started_at, chat_id, access, prompt, script, script_text,
-                          timeout_seconds, resumes_run_id)
+                          builtin_check, timeout_seconds, resumes_run_id)
 VALUES (@id, @routine_id, @started_by, 'running', @now, @chat_id, @access, @prompt, @script, @script_text,
-        @timeout_seconds, @resumes_run_id);
+        @builtin_check, @timeout_seconds, @resumes_run_id);
 
 -- name: TakeRoutineResume :exec
 -- The run that starts is the catch-up of the run a restart cut: no other run is (#1170).

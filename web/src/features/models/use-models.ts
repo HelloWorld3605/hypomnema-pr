@@ -199,11 +199,15 @@ export function useDecisions() {
   return useQuery({ ...getDecisionsOptions(), refetchInterval: 30_000 })
 }
 
-// useShowDecisions shows the models the server answered a change with: the body of their read.
+// useShowDecisions shows the models the server answered a change with: the body of their read, cancelling any
+// in-flight GET so a stale poll cannot overwrite the saved order.
 export function useShowDecisions() {
   const queryClient = useQueryClient()
 
-  return (decisions: Decisions) => queryClient.setQueryData(getDecisionsQueryKey(), decisions)
+  return async (decisions: Decisions) => {
+    await queryClient.cancelQueries({ queryKey: getDecisionsQueryKey(), exact: true })
+    queryClient.setQueryData(getDecisionsQueryKey(), decisions)
+  }
 }
 
 // The audio providers and each kind's order. A key's rest ends on its own, so they are read again now and then while

@@ -166,6 +166,7 @@ type Referrers func(ctx context.Context, ref string) ([]string, error)
 // Service performs the vault's operations.
 type Service struct {
 	db        *sql.DB
+	readDB    *sql.DB
 	clock     platform.Clock
 	newID     func(prefix string) string
 	keyring   *Keyring
@@ -184,10 +185,21 @@ func New(
 	db *sql.DB, clock platform.Clock, newID func(prefix string) string, keyring *Keyring, referrers Referrers,
 ) *Service {
 	return &Service{
-		db: db, clock: clock, newID: newID, keyring: keyring, referrers: referrers,
+		db: db, readDB: db, clock: clock, newID: newID, keyring: keyring, referrers: referrers,
 		refreshing: map[string]*refreshCall{},
 	}
 }
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Service) WithReadDB(db *sql.DB) *Service {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
+}
+
+func (s *Service) read() *store.Queries { return store.New(s.readDB) }
 
 // write runs fn in one transaction, as orchestration does: the connection
 // opens every transaction with BEGIN IMMEDIATE (internal/shared/sqlite).
@@ -445,7 +457,7 @@ func DeleteByVersionTx(ctx context.Context, tx *sql.Tx, versionID string) error 
 
 // Get describes one secret.
 func (s *Service) Get(ctx context.Context, name string) (Secret, error) {
-	q := store.New(s.db)
+	q := s.read()
 
 	row, current, err := currentVersion(ctx, q, name)
 	if err != nil {
@@ -464,7 +476,7 @@ func (s *Service) GetAll(ctx context.Context, names []string) (map[string]Secret
 		return out, nil
 	}
 
-	q := store.New(s.db)
+	q := s.read()
 
 	rows, err := q.GetSecretsByName(ctx, names)
 	if err != nil {
@@ -505,7 +517,7 @@ func (s *Service) GetAll(ctx context.Context, names []string) (map[string]Secret
 
 // List describes every secret, by name.
 func (s *Service) List(ctx context.Context) ([]Secret, error) {
-	q := store.New(s.db)
+	q := s.read()
 
 	rows, err := q.ListSecrets(ctx)
 	if err != nil {
@@ -538,7 +550,7 @@ func (s *Service) Open(ctx context.Context, name string) (Opened, error) {
 		return Opened{}, ErrNotConfigured
 	}
 
-	row, current, err := currentVersion(ctx, store.New(s.db), name)
+	row, current, err := currentVersion(ctx, s.read(), name)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -552,7 +564,7 @@ func (s *Service) OpenAll(ctx context.Context, names ...string) (map[string]Open
 		return nil, ErrNotConfigured
 	}
 
-	q := store.New(s.db)
+	q := s.read()
 
 	rows, err := q.GetSecretsByName(ctx, names)
 	if err != nil {
@@ -590,7 +602,7 @@ func (s *Service) OpenVersion(ctx context.Context, versionID string) (Opened, er
 		return Opened{}, ErrNotConfigured
 	}
 
-	q := store.New(s.db)
+	q := s.read()
 	version, err := q.GetSecretVersion(ctx, versionID)
 	if err != nil {
 		return Opened{}, notFound(err, versionID)

@@ -189,6 +189,7 @@ type Providers func(ctx context.Context, name string) (ProviderInfo, error)
 // Service performs the gateway's operations.
 type Service struct {
 	db        *sql.DB
+	readDB    *sql.DB
 	clock     platform.Clock
 	newID     func(prefix string) string
 	providers Providers
@@ -211,8 +212,19 @@ type Service struct {
 func New(
 	db *sql.DB, clock platform.Clock, newID func(prefix string) string, providers Providers, secrets Secrets,
 ) *Service {
-	return &Service{db: db, clock: clock, newID: newID, providers: providers, secrets: secrets}
+	return &Service{db: db, readDB: db, clock: clock, newID: newID, providers: providers, secrets: secrets}
 }
+
+// WithReadDB routes read-only queries to db for WAL concurrency (issue #1895).
+func (s *Service) WithReadDB(db *sql.DB) *Service {
+	if db != nil {
+		s.readDB = db
+	}
+
+	return s
+}
+
+func (s *Service) read() *store.Queries { return store.New(s.readDB) }
 
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
 	return s.writeTx(ctx, func(tx *sql.Tx, now int64) error { return fn(store.New(tx), now) })
@@ -425,7 +437,7 @@ func subscriptionModelOf(p ProviderInfo, upstream string) Model {
 
 // GetModel returns one model with its targets: a row of the gateway's table, or a model of a subscription.
 func (s *Service) GetModel(ctx context.Context, name string) (Model, error) {
-	q := store.New(s.db)
+	q := s.read()
 
 	row, err := q.GetGatewayModel(ctx, name)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -546,7 +558,7 @@ func (s *Service) WithServedFree(free func(ctx context.Context, kind, upstream s
 }
 
 func (s *Service) tableModels(ctx context.Context) ([]Model, error) {
-	q := store.New(s.db)
+	q := s.read()
 
 	rows, err := q.ListGatewayModels(ctx)
 	if err != nil {
@@ -877,7 +889,7 @@ func (s *Service) RevokeDispatchKeys(ctx context.Context, dispatchID string) err
 
 // DispatchesWithKeys lists the Dispatches that have a key that still works.
 func (s *Service) DispatchesWithKeys(ctx context.Context) ([]string, error) {
-	rows, err := store.New(s.db).ListDispatchesWithGatewayKeys(ctx)
+	rows, err := s.read().ListDispatchesWithGatewayKeys(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("listing the dispatches with keys: %w", err)
 	}
@@ -987,7 +999,7 @@ func (s *Service) addKey(ctx context.Context, name string, models []string, owne
 }
 
 func (s *Service) getKey(ctx context.Context, id string) (Key, error) {
-	q := store.New(s.db)
+	q := s.read()
 
 	row, err := q.GetGatewayKey(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1008,7 +1020,7 @@ func (s *Service) getKey(ctx context.Context, id string) (Key, error) {
 
 // ListKeys returns every key, revoked ones included, by name.
 func (s *Service) ListKeys(ctx context.Context) ([]Key, error) {
-	q := store.New(s.db)
+	q := s.read()
 
 	rows, err := q.ListGatewayKeys(ctx)
 	if err != nil {
@@ -1112,7 +1124,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (Key, error) 
 		return Key{}, fmt.Errorf("%w: not a gateway key", ErrUnauthorized)
 	}
 
-	row, err := store.New(s.db).GetGatewayKeyByHash(ctx, bearertoken.Hash(secret))
+	row, err := s.read().GetGatewayKeyByHash(ctx, bearertoken.Hash(secret))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Key{}, ErrUnauthorized
 	}
@@ -1140,7 +1152,7 @@ func (s *Service) Authenticate(ctx context.Context, secret string) (Key, error) 
 		return Key{}, err
 	}
 
-	return withRouting(ctx, store.New(s.db), k, row.OwnAccounts == 1)
+	return withRouting(ctx, s.read(), k, row.OwnAccounts == 1)
 }
 
 // ModelsFor returns the models a key may use, by name: what GET /v1/models
