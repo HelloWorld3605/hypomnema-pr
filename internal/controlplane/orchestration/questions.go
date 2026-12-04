@@ -145,6 +145,9 @@ func (s *Service) AskQuestion(ctx context.Context, call NodeCall, a Ask) (string
 			return "", err
 		}
 
+		// Masked after the receipt's hash was taken from the question as sent (secretmasking.go).
+		a := s.maskAsk(a)
+
 		if DispatchStatus(d.Status) != DispatchRunning {
 			return "", fmt.Errorf("%w: dispatch %s is %s, not running", ErrConflict, d.ID, d.Status)
 		}

@@ -24,6 +24,7 @@ bwrap=/usr/bin/bwrap
 images=/usr/local/lib/hypomnema/pi-image-eviction.mts
 read_files=/usr/local/lib/hypomnema/pi-read-run.mts
 background=/usr/local/lib/hypomnema/pi-background.mts
+secrets=/usr/local/lib/hypomnema/pi-secret-mask.mts
 
 home="$user_home/.hypomnema-coordinator"
 
@@ -174,6 +175,10 @@ else
   [ -r "$background" ] || fail "pi's background extension $background is not installed (setup-coordinator.sh installs it)"
   set -- "$@" --extension "$background"
 fi
+
+# Redact messages before pi saves them. Its request-only copy is restored before image eviction runs.
+[ -r "$secrets" ] || fail "pi's secret extension $secrets is not installed (setup-coordinator.sh installs it)"
+set -- "$@" --extension "$secrets"
 
 # pi's extension that keeps a chat full of images under the model gateway's request limit (issue #675): before each
 # call it sends the oldest tool images as a line of text once the images are over 24 MB, as Hermes does, and leaves

@@ -56,6 +56,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/inboxstore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/memorystore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/superset"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
@@ -182,6 +183,10 @@ type Server struct {
 	// botFiles reads a Bot's folder, so that a file its Inbox comment names counts as its work only when it is
 	// there (issue #1206, botfiles.go); nil reads none.
 	botFiles BotFiles
+	// secrets is the vault's secrets for every Bot and worker (issue #1785, secrets.go); nil gives none.
+	secrets Secrets
+	// mask hides the values agents read from the vault in the tools' answers (issue #1785); nil hides none.
+	mask *secretmask.Masker
 	// remote is the remote MCP servers' tools (issue #1772, mcp.go); nil gives none.
 	remote RemoteMCP
 	logger *slog.Logger
@@ -229,6 +234,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+agenttool.PathGitHubPRCreateToken, s.githubToken)
 	mux.HandleFunc("GET "+agenttool.PathCIWait, s.ciWait)
 	mux.HandleFunc("POST "+agenttool.PathBackground, s.background)
+	mux.HandleFunc("POST "+agenttool.PathSecretMask, s.secretMask)
 }
 
 // agent is who asks: what it is called in the log, and which Connections of

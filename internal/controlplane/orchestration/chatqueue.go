@@ -84,7 +84,7 @@ func (s *Service) QueueChatMessage(ctx context.Context, chatID string, m NewChat
 		senderID, senderName := senderColumns(m.Sender)
 
 		row, err := q.InsertChatQueued(ctx, store.InsertChatQueuedParams{
-			ChatID: chatID, Text: m.Text, Attachments: files, SenderID: senderID, SenderName: senderName,
+			ChatID: chatID, Text: s.mask.String(m.Text), Attachments: files, SenderID: senderID, SenderName: senderName,
 			Via: nullString(string(m.Via)), Now: now,
 		})
 		if err != nil {
