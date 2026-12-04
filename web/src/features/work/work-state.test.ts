@@ -197,6 +197,37 @@ test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits an
   ).toBe(0)
 })
 
+// Scenario (issue #2027 P1 1): a ready Task waiting on busy accounts (waiting_reason: "accounts_cooling") or a
+// plain rate_limited failure without a usage_limit cooling code does not count as needsYou; an explicit
+// usage_limit wait does.
+test("busy accounts_cooling does not count as needsYou while usage_limit does", () => {
+  const busy = boardCards(
+    board([task("busy", "run_1", { status: "ready", waiting_reason: "accounts_cooling" })], [open]),
+  )
+  expect(busy[0]?.column).toBe("work")
+  expect(needsYou(busy)).toBe(0)
+
+  const quota = boardCards(
+    board([task("quota", "run_1", { status: "ready", waiting_reason: "usage_limit" })], [open]),
+  )
+  expect(quota[0]?.column).toBe("you")
+  expect(needsYou(quota)).toBe(1)
+
+  const plainRateLimit = boardCards(
+    board(
+      [
+        task("rl", "run_1", {
+          status: "failed",
+          latest_dispatch: dispatch({ status: "failed", failure_class: "rate_limited" }),
+        }),
+      ],
+      [open],
+    ),
+  )
+  expect(plainRateLimit[0]?.column).toBe("failed")
+  expect(needsYou(plainRateLimit)).toBe(0)
+})
+
 test("only the review at the cap is a waiting-for-you item", () => {
   const review = task("review", "run_1", {
     status: "succeeded",

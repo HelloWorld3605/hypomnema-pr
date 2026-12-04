@@ -205,3 +205,44 @@ func TestAnAgyProfileNamesAnAntigravitySubscription(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "antigravity", accounts)
 }
+
+// Scenario (issue #2027): an agy Task waiting while an account is busy running another native worker keeps
+// waiting_reason "accounts_cooling" (not a usage limit), whereas once every agy account rests on usage_limit
+// the waiting Task reports "usage_limit".
+func TestAgyWaitingReasonDistinguishesUsageLimitFromBusyAccounts(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newAgyWorld(t, 2)
+	made := w.tasks(
+		NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"},
+		NewTask{Ref: "b", Profile: "agy-worker", Spec: "b"},
+		NewTask{Ref: "c", Profile: "agy-worker", Spec: "c"},
+	)
+
+	created := w.schedule().Created
+	require.Len(t, created, 2)
+
+	// One account hits usage_limit while the second is still busy running its native worker: the third Task waits
+	// on an account that will free on its own, not on a usage limit.
+	resets := t0.Add(3 * time.Hour)
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{
+		Class:  FailureRateLimited,
+		ResetsAt: &resets,
+		Result: Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+	}))
+
+	w.schedule()
+	assert.Equal(t, ReasonAccountsCooling, w.task(made[2].ID).WaitingReason,
+		"one busy account still frees on its own")
+
+	// Once the second account also rests on usage_limit, every agy account is out of quota.
+	require.NoError(t, w.finish(w.begin(created[1]), Outcome{
+		Class:  FailureRateLimited,
+		ResetsAt: &resets,
+		Result: Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+	}))
+
+	w.schedule()
+	assert.Equal(t, CoolingUsageLimit, w.task(made[2].ID).WaitingReason,
+		"all accounts resting on usage_limit reports usage_limit")
+}
