@@ -241,7 +241,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 	host := hostOf(run, task)
 
-	held, stale, err := heldByRateLimit(ctx, q, p, task, r)
+	held, stale, heldUsageLimit, err := heldByRateLimit(ctx, q, p, task, r)
 	if err != nil {
 		return err
 	}
@@ -271,9 +271,16 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		}
 		if spec == nil {
 			// Its not_before holds it; why it waits on its entry was said when it was set, and stays the first line.
-			// The other lines are made again each pass, so an entry the chain no longer has is not named.
+			// When unset (or downgrading out of usage_limit), follow the holding Dispatch's own account and cooldown
+			// length rather than the runtime group (issue #2027). The other lines are made again each pass.
 			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
-			first = or(first, p.coolingWaitReason(r))
+			heldReason := ReasonAccountsCooling
+			if heldUsageLimit {
+				heldReason = ReasonUsageLimit
+			}
+			if first == "" || (first == ReasonUsageLimit && !heldUsageLimit) {
+				first = heldReason
+			}
 			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
 			if err != nil || (!task.WaitingReason.Valid && shown == first && first != ReasonUsageLimit) {
 				return err
@@ -316,7 +323,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			if spec == nil {
 				cooling := p.gatewayCoolingUntil(r) != 0
-				shown := or(reason, p.coolingWaitReason(r))
+				shown := or(reason, taskCoolingWaitReason(ctx, q, p, task, r))
 				if cooling {
 					shown = ReasonAccountsCooling
 					if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
@@ -810,22 +817,54 @@ func or(a, b string) string {
 // serve since (placement.freedSince), with no Dispatch of the model asking yet (issue #1424). A back-off after another
 // failure is not one: the Task is not listed while it waits (ListSchedulableTasks).
 func heldByRateLimit(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved,
-) (held, stale bool, err error) {
+) (held, stale, usageLimit bool, err error) {
 	if !task.NotBefore.Valid || task.NotBefore.Int64 <= p.now {
-		return false, false, nil
+		return false, false, false, nil
 	}
 	last, err := q.LastDispatchOfTask(ctx, task.ID)
 	if err != nil {
-		return false, false, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
+		return false, false, false, fmt.Errorf("reading the last dispatch of task %s: %w", task.ID, err)
 	}
 	if FailureClass(last.FailureClass.String) != FailureRateLimited {
-		return true, false, nil
+		return true, false, false, nil
 	}
 	if r.moved {
-		return true, true, nil // the wait was for the entry the routing moved it from (issue #1446)
+		return true, true, false, nil // the wait was for the entry the routing moved it from (issue #1446)
 	}
 	since := last.SettledAt.Int64
-	return true, r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since), nil
+	stale = r.gateway && p.freedSince(r.accounts, since) && p.mayAsk(r.model, since)
+	if !stale && !r.gateway && task.NotBefore.Int64-p.now > RateLimitCooldown.Milliseconds() {
+		usageLimit = heldOnUsageLimit(ctx, q, p, last)
+	}
+	return true, stale, usageLimit, nil
+}
+
+// heldOnUsageLimit reports whether the rate-limited Dispatch holding a Task via not_before hit a usage limit on its
+// own account and that account still rests on CoolingUsageLimit beyond a short retry (issue #2027).
+func heldOnUsageLimit(ctx context.Context, q *store.Queries, p *placement, last store.Dispatch) bool {
+	res, ok := dispatchResult(last)
+	if !ok || res.CoolingCode != CoolingUsageLimit {
+		return false
+	}
+	conv, err := q.GetConversation(ctx, last.ConversationID)
+	if err != nil {
+		return false
+	}
+	return p.accountOnUsageLimit(conv.Runtime, conv.AccountRef)
+}
+
+// taskCoolingWaitReason follows a Task's own account when it continues an open Conversation, and the runtime's
+// worker accounts otherwise (issue #2027).
+func taskCoolingWaitReason(ctx context.Context, q *store.Queries, p *placement, task store.Task, r resolved) string {
+	if !r.gateway && !r.moved {
+		if conv, open, err := openConversation(ctx, q, task.ID); err == nil && open {
+			if p.accountOnUsageLimit(conv.Runtime, conv.AccountRef) {
+				return ReasonUsageLimit
+			}
+			return ReasonAccountsCooling
+		}
+	}
+	return p.coolingWaitReason(r)
 }
 
 // placeEarlierEntry places a Task that waits on an entry of its chain past the first on the first earlier entry that

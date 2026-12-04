@@ -285,3 +285,27 @@ func TestReviewHeldTaskWithOrdinaryThrottleIgnoresUnrelatedQuota(t *testing.T) {
 	assert.Equal(t, ReasonAccountsCooling, w.task(made[2].ID).WaitingReason,
 		"fresh task C will run once account A's 1-minute retry ends, not usage_limit")
 }
+
+// Scenario (issue #2027, review round 2 P2): a native agy Task hits a 3-hour usage limit and is held on its own
+// account while a second account is still free. Because the Task must continue on its own account, it reports
+// usage_limit even though the other account is usable.
+func TestReviewQuotaOnOwnAccountWithAnotherUsableAccount(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newAgyWorld(t, 2)
+	made := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "a"})
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+
+	resets := t0.Add(3 * time.Hour)
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{
+		Class:    FailureRateLimited,
+		ResetsAt: &resets,
+		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+	}))
+
+	w.schedule()
+	assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
+		"held Task waits on its own account's 3-hour usage limit even when another account is free")
+}
