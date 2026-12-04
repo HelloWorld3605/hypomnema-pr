@@ -240,3 +240,32 @@ func TestOpenDBCloseClosesBothPools(t *testing.T) {
 	require.Error(t, pool.WriteDB().PingContext(t.Context()))
 	require.Error(t, pool.ReadDB().PingContext(t.Context()))
 }
+
+// OpenReadOnly opens an existing database without creating a missing file and refuses writes.
+func TestOpenReadOnly(t *testing.T) {
+	t.Parallel()
+
+	missing := filepath.Join(t.TempDir(), "missing.db")
+	_, err := sqlite.OpenReadOnly(t.Context(), sqlite.Config{Path: missing})
+	require.Error(t, err)
+	_, statErr := os.Stat(missing)
+	require.True(t, os.IsNotExist(statErr), "OpenReadOnly must not create a missing database file")
+
+	path := filepath.Join(t.TempDir(), "existing.db")
+	rw, err := sqlite.Open(t.Context(), sqlite.Config{Path: path})
+	require.NoError(t, err)
+	_, err = rw.ExecContext(t.Context(), "CREATE TABLE item (val TEXT); INSERT INTO item VALUES ('ok')")
+	require.NoError(t, err)
+	require.NoError(t, rw.Close())
+
+	ro, err := sqlite.OpenReadOnly(t.Context(), sqlite.Config{Path: path})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ro.Close() })
+
+	var got string
+	require.NoError(t, ro.QueryRowContext(t.Context(), "SELECT val FROM item").Scan(&got))
+	assert.Equal(t, "ok", got)
+
+	_, err = ro.ExecContext(t.Context(), "INSERT INTO item VALUES ('nope')")
+	require.Error(t, err)
+}

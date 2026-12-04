@@ -4,6 +4,7 @@
 //
 //	hypomnema migrate                          bring the database schema up to this version
 //	hypomnema serve                            serve the APIs and run the scheduler until SIGINT or SIGTERM
+//	hypomnema doctor [--json]                  inspect the running install read-only and report its health (#511)
 //	hypomnema nodes add <name> [--max N]       register a node; prints its token once
 //	hypomnema nodes list
 //	hypomnema nodes drain|resume|rm <node>     stop new work on it, take work again, or remove it
@@ -87,7 +88,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
-var errUsage = errors.New("usage: hypomnema migrate | serve | version | " +
+var errUsage = errors.New("usage: hypomnema migrate | serve | doctor [--json] | version | " +
 	"nodes add|list|drain|resume|rm|rename|set|token | machines providers|create | accounts add|login|list|refresh|rm | " +
 	"tokens add|list|revoke | users add|passwd|list | secrets keygen|add|list|rotate|rm|rewrap | push regenerate-keys | " +
 	"gateway models|keys … | login --url URL --token-file FILE | run --repo owner/name <objective> | " +
