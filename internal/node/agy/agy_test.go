@@ -949,3 +949,76 @@ func TestReviewDefaultWaiterCapIncludesAccountQueue(t *testing.T) {
 	assert.Equal(t, "working", texts(waitTurn(t, running)))
 	assert.Equal(t, "working", texts(waitTurn(t, waiting)))
 }
+
+// Regression for issue #2026: agy 1.5.24 loads custom agents from a flat <geminiDir>/config/agents/<name>.md file
+// (omp host.ts:939-943) and strips session/new mcpServers tools whenever a custom --agent is active, exposing only
+// tools served over --ide-mcp-port (omp host.ts:885-894, mcp-bridge.ts). Any stale directory-form agent from an
+// earlier release is removed on spawn.
+func TestServeFlatRelayAgentAndIDEMCPBridge(t *testing.T) {
+	s, log := newTestService(t, "flat-only")
+
+	legacyDir := filepath.Join(s.Home, "acc_1", ".gemini", "config", "agents", relayAgentName)
+	require.NoError(t, os.MkdirAll(legacyDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "agent.md"), []byte("stale"), 0o600))
+
+	body, err := json.Marshal(map[string]any{
+		"model":    "gemini-3.8-flash-high",
+		"messages": []map[string]any{{"role": "user", "content": "weather?"}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "parameters": map[string]any{"type": "object"},
+		}}},
+	})
+	require.NoError(t, err)
+
+	events := serve(t, s, t.Context(), turnRequest(body))
+
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	assert.Equal(t, "get_weather", events[0].ToolCall.Name)
+	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
+	assert.Equal(t, nodeproto.AgyDone, events[1].Kind)
+
+	flatPath := filepath.Join(s.Home, "acc_1", ".gemini", "config", "agents", relayAgentName+".md")
+	//nolint:gosec // The test's own temp folder.
+	raw, err := os.ReadFile(flatPath)
+	require.NoError(t, err)
+
+	for _, want := range []string{
+		"name: " + relayAgentName,
+		"mainAgent: true",
+		"subagent: false",
+		"tools: []",
+		"inheritCustomizations: false",
+		"excludeDefaultComponents: true",
+	} {
+		assert.Contains(t, string(raw), want)
+	}
+
+	assert.NotContains(t, string(raw), "inheritMcp: false")
+
+	_, err = os.Stat(legacyDir)
+	assert.ErrorIs(t, err, os.ErrNotExist, "stale directory-form relay agent should be removed")
+
+	said := readLog(t, log)
+	assert.Contains(t, said, "--ide-mcp-port ")
+	assert.Contains(t, said, "mcp=0")
+}
+
+// Regression for issue #2026: when agy reports that the relay agent was not found and fell back to the default
+// agent, the turn must fail as a setup error before any prompt runs, and the worker is dropped.
+func TestServeFailsWhenAgyFallsBackFromRelayAgent(t *testing.T) {
+	s, log := newTestService(t, "missing-agent")
+
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1, "%+v", events)
+	require.Equal(t, nodeproto.AgyFailed, events[0].Kind)
+	require.NotNil(t, events[0].Error)
+	assert.Contains(t, events[0].Error.Message, relayAgentName)
+	assert.NotContains(t, readLog(t, log), "prompt s-1", "must not run a prompt on the default agent")
+
+	s.pool.mu.Lock()
+	workers := len(s.pool.entries)
+	s.pool.mu.Unlock()
+	assert.Equal(t, 0, workers, "a worker that fell back to default must not stay in the pool")
+}
