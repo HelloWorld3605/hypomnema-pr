@@ -741,6 +741,141 @@ func TestBuildRequestTranslatesThinking(t *testing.T) {
 	}
 }
 
+// Scenario: models that deprecated sampling parameters (Opus 4.7/4.8/5.x,
+// Sonnet 5.x, Haiku 5.5, Fable 5.x, Mythos 5.x) omit temperature and top_p both
+// with and without thinking, while Opus 4.6, Sonnet 4.6, and older models
+// preserve existing sampling behavior (issue #1914).
+func TestBuildRequestStripsDeprecatedSampling(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		model    string
+		extra    string
+		wantTemp any // nil: omitted
+		wantTopP any // nil: omitted
+	}{
+		{
+			name:  "opus 5.5 without thinking omits temperature and top_p",
+			model: "claude-opus-5-5",
+			extra: `"temperature":0.2,"top_p":0.9`,
+		},
+		{
+			name:  "opus 5.5 with thinking omits temperature and top_p",
+			model: "claude-opus-5-5",
+			extra: `"reasoning_effort":"high","temperature":0.2,"top_p":0.9`,
+		},
+		{
+			name:  "dotted opus 5.5 omits temperature",
+			model: "claude-opus-5.5",
+			extra: `"temperature":0.5`,
+		},
+		{
+			name:  "opus 5 without thinking omits temperature",
+			model: "claude-opus-5",
+			extra: `"temperature":0.3`,
+		},
+		{
+			name:  "opus 4.8 with thinking omits temperature",
+			model: "claude-opus-4-8",
+			extra: `"reasoning_effort":"medium","temperature":0.3`,
+		},
+		{
+			name:  "opus 4.7 omits temperature even at default 1",
+			model: "claude-opus-4-7",
+			extra: `"temperature":1`,
+		},
+		{
+			name:  "sonnet 5.5 omits temperature and top_p",
+			model: "claude-sonnet-5-5",
+			extra: `"reasoning_effort":"high","temperature":0.4,"top_p":0.8`,
+		},
+		{
+			name:  "haiku 5.5 omits temperature",
+			model: "claude-haiku-5-5",
+			extra: `"temperature":0.2`,
+		},
+		{
+			name:  "fable 5.1 omits temperature",
+			model: "claude-fable-5-1",
+			extra: `"reasoning_effort":"high","temperature":0.2`,
+		},
+		{
+			name:  "mythos 5.1 omits temperature",
+			model: "claude-mythos-5-1",
+			extra: `"temperature":0.2`,
+		},
+		{
+			name:     "opus 4.6 without thinking keeps temperature and top_p",
+			model:    "claude-opus-4-6",
+			extra:    `"temperature":0.2,"top_p":0.9`,
+			wantTemp: float64(0.2),
+			wantTopP: float64(0.9),
+		},
+		{
+			name:     "opus 4.6 with thinking pins temperature to 1 and drops top_p",
+			model:    "claude-opus-4-6",
+			extra:    `"reasoning_effort":"high","temperature":0.2,"top_p":0.9`,
+			wantTemp: float64(1),
+		},
+		{
+			name:     "sonnet 4.6 without thinking keeps temperature",
+			model:    "claude-sonnet-4-6",
+			extra:    `"temperature":0`,
+			wantTemp: float64(0),
+		},
+		{
+			name:     "sonnet 4.5 without thinking keeps temperature and top_p",
+			model:    "claude-sonnet-4-5-20250929",
+			extra:    `"temperature":0.3,"top_p":0.85`,
+			wantTemp: float64(0.3),
+			wantTopP: float64(0.85),
+		},
+		{
+			name:     "sonnet 4.5 with thinking pins temperature to 1 and drops top_p",
+			model:    "claude-sonnet-4-5-20250929",
+			extra:    `"reasoning_effort":"high","temperature":0.3,"top_p":0.85`,
+			wantTemp: float64(1),
+		},
+		{
+			name:  "sonnet 4.5 with thinking and no sampling params does not inject temperature",
+			model: "claude-sonnet-4-5-20250929",
+			extra: `"reasoning_effort":"high"`,
+		},
+		{
+			name:     "haiku 4.5 without thinking keeps temperature",
+			model:    "claude-haiku-4-5-20251001",
+			extra:    `"temperature":0.7`,
+			wantTemp: float64(0.7),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			built, err := claude.BuildRequest(
+				[]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}],`+tc.extra+`}`),
+				claude.Options{Model: tc.model, Plain: true})
+			require.NoError(t, err)
+
+			body := decode(t, built)
+
+			if tc.wantTemp == nil {
+				assert.NotContains(t, body, "temperature")
+			} else {
+				assert.Equal(t, tc.wantTemp, body["temperature"])
+			}
+
+			if tc.wantTopP == nil {
+				assert.NotContains(t, body, "top_p")
+			} else {
+				assert.Equal(t, tc.wantTopP, body["top_p"])
+			}
+		})
+	}
+}
+
 // event wraps a Messages SSE payload as one data frame.
 func msg(payload string) []byte { return []byte(payload) }
 
