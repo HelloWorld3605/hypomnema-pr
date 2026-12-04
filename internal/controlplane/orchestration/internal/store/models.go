@@ -1202,35 +1202,37 @@ type RoleRouting struct {
 }
 
 type Routine struct {
-	ID             string
-	BotID          string
-	Name           string
-	Kind           string
-	Prompt         string
-	Script         string
-	ScriptText     string
-	EveryMinutes   sql.NullInt64
-	AnchorAt       sql.NullInt64
-	Cron           sql.NullString
-	Timezone       sql.NullString
-	TimeoutSeconds int64
-	Revision       int64
-	State          string
-	PausedReason   string
-	Summary        string
-	ChatID         sql.NullString
-	Announce       int64
-	NextRunAt      sql.NullInt64
-	Failures       int64
-	AlertedAt      sql.NullInt64
-	Skipped        int64
-	LastSkippedAt  sql.NullInt64
-	CreatedBy      string
-	Undo           sql.NullString
-	CreatedAt      int64
-	UpdatedAt      int64
-	Access         string
-	ResumeRunID    sql.NullString
+	ID              string
+	BotID           string
+	Name            string
+	Kind            string
+	Prompt          string
+	Script          string
+	ScriptText      string
+	EveryMinutes    sql.NullInt64
+	AnchorAt        sql.NullInt64
+	Cron            sql.NullString
+	Timezone        sql.NullString
+	TimeoutSeconds  int64
+	Revision        int64
+	State           string
+	PausedReason    string
+	Summary         string
+	ChatID          sql.NullString
+	Announce        int64
+	NextRunAt       sql.NullInt64
+	Failures        int64
+	AlertedAt       sql.NullInt64
+	Skipped         int64
+	LastSkippedAt   sql.NullInt64
+	CreatedBy       string
+	Undo            sql.NullString
+	CreatedAt       int64
+	UpdatedAt       int64
+	Access          string
+	ResumeRunID     sql.NullString
+	Deliver         string
+	DeliverRevision int64
 }
 
 type RoutineGrant struct {
@@ -1262,6 +1264,9 @@ type RoutineRun struct {
 	ScriptText     string
 	TimeoutSeconds int64
 	ResumesRunID   sql.NullString
+	Delivery       string
+	DeliveryTo     string
+	DeliveryError  string
 }
 
 type Run struct {

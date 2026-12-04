@@ -40,6 +40,8 @@ func routineFlags(fs *flag.FlagSet) {
 	fs.String("access", "", "full or read (owner only; read is for a prompt, and its check reads as its runs do)")
 	fs.String("chat", "", "the chat the routine is made in: where its results and a failure are told")
 	fs.Bool("quiet", false, "a run's result is not told in that chat")
+	fs.String("deliver", "", "owner only: send a script routine's output to whatsapp:<label>:<chat id> by itself, "+
+		"without asking each time, instead of to its chat; none to stop (default: keep what it has)")
 	jsonFlag(fs)
 }
 
@@ -147,6 +149,8 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 		case "quiet":
 			announce := !boolean(fs, "quiet")
 			set.Announce = &announce
+		case "deliver":
+			set.Deliver = &v
 		}
 	})
 
@@ -195,6 +199,15 @@ func printRun(e *env, r openapi.RoutineRun) {
 	if r.Error != "" {
 		e.printf("  %s\n", r.Error)
 	}
+
+	if r.Delivery != nil {
+		delivery := fmt.Sprintf("  %s to %s", strings.ReplaceAll(string(*r.Delivery), "_", " "), val(r.DeliveryTo))
+		if failure := val(r.DeliveryError); failure != "" {
+			delivery += ": " + failure
+		}
+
+		e.printf("%s\n", delivery)
+	}
 }
 
 func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
@@ -218,11 +231,24 @@ func printRoutine(e *env, bots map[string]string, r *openapi.Routine) {
 
 	if chat := val(r.ChatId); chat != "" && r.Access != openapi.Read {
 		told := "its results are told there"
-		if !r.Announce {
+
+		switch {
+		case val(r.Deliver) != "":
+			told = "an output not delivered is told there"
+		case !r.Announce:
 			told = "its results are not told there"
 		}
 
 		e.printf("made in chat %s; %s\n", chat, told)
+	}
+
+	if to := val(r.Deliver); to != "" {
+		if val(r.DeliverApproved) {
+			e.printf("delivers its output to %s by itself; a delivered output is not told in its chat\n", to)
+		} else {
+			e.printf("delivers nothing to %s: it changed since the owner set it; set it again with --deliver %s\n",
+				to, to)
+		}
 	}
 
 	if r.CanUndo {

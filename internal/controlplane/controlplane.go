@@ -813,9 +813,12 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	})
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
+	// A script Routine's output goes to the WhatsApp chat the owner set for it, judged by the service proxy as
+	// whatsapp_send is (issue #1890).
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
-		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Tokens:  botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		Deliver: routines.Messaging{Judge: proxy, Send: integrations.Send, Bots: svc},
 	})
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)

@@ -17,6 +17,7 @@ package routines
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,8 +30,10 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinator"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 )
 
 const (
@@ -49,6 +52,8 @@ const (
 	// timedOut is the exit code of coreutils' timeout, which the launcher
 	// runs the script under.
 	timedOut = 124
+	// deliverTimeout bounds one delivery of a run's output outside Hypomnema.
+	deliverTimeout = 2 * time.Minute
 )
 
 // Store is what the runner keeps that spans the Routines and other records,
@@ -70,6 +75,7 @@ type Store interface {
 // Routines is what the runner keeps of the Routines alone
 // (orchestration.Service.Routines(), issue #404).
 type Routines interface {
+	GetRoutine(ctx context.Context, id string) (routinestore.Routine, error)
 	DeleteRoutine(ctx context.Context, id string) (*routinestore.RoutineRun, error)
 	UndoRoutine(ctx context.Context, id string) (routinestore.Routine, bool, *routinestore.RoutineRun, error)
 	LiveRoutineRuns(ctx context.Context) ([]routinestore.StartedRun, error)
@@ -91,6 +97,13 @@ type Coordinator interface {
 // except a Channel through which he already reads the chat named.
 type Owner interface {
 	TellOwner(ctx context.Context, bot, chatID, title, text string)
+}
+
+// Deliverer sends a script run's output to its Routine's destination outside Hypomnema (issue #1890). An error that
+// is a *serviceproxy.RefusedError, or any other, records the run not delivered; one that wraps messaging.ErrMaybeSent
+// records it unknown.
+type Deliverer interface {
+	Deliver(ctx context.Context, routine routinestore.Routine, runID, text string) error
 }
 
 // Exec runs a command until it ends, or until ctx ends, which stops it,
@@ -122,8 +135,11 @@ type Config struct {
 	// the launcher then runs no script.
 	Tokens Tokens
 	// Owner tells the owner of repeated failures; nil tells nobody there.
-	Owner  Owner
-	Logger *slog.Logger
+	Owner Owner
+	// Deliver sends a script run's output to its Routine's destination outside Hypomnema; nil sends nothing, and a
+	// run of a Routine that has a destination records that it was not delivered.
+	Deliver Deliverer
+	Logger  *slog.Logger
 	// Now is the clock a prompt run's limit is read on; time.Now when nil.
 	Now func() time.Time
 	// Exec runs a script's command; the real one when nil. Tests set it.
@@ -508,7 +524,78 @@ func (r *Runner) runScript(ctx context.Context, s routinestore.StartedRun) {
 	}
 
 	// A check that woke nobody ends here, succeeded, with what it printed kept on the run and told nowhere (finish).
-	r.finish(record, s.Run.ID, result)
+	r.finish(record, s.Run.ID, r.deliver(record, s, result))
+}
+
+// deliver sends what a script Routine's run printed to the Routine's destination outside Hypomnema, when it has one,
+// and records how that went on the result (issue #1890, after OpenClaw's announce of a script job's output,
+// docs/automation/cron-jobs/delivery.md). Only a script Routine's succeeded run is delivered: a prompt Routine's
+// words are a model's, and its check prints for its Bot. The destination is the Routine's as it is now; the owner's
+// approval of it holds for the Routine as he set it, so a run of a script changed since, or a Routine changed since,
+// is not delivered and says why. An empty output sends nothing; a send the service proxy refuses, the owner's never
+// among them, is not delivered; one whose answer was lost is unknown.
+func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result routinestore.RunResult,
+) routinestore.RunResult {
+	if result.State != routinestore.RunSucceeded || s.Run.Prompt != "" {
+		return result
+	}
+
+	now, err := r.routines.GetRoutine(ctx, s.Routine.ID)
+	if err != nil || now.Deliver.None() {
+		// A Routine removed meanwhile: its run ends into nothing (finish).
+		return result
+	}
+
+	result.DeliveryTo = now.Deliver.String()
+	text, refusal := routinestore.DeliverableText(result.Output)
+
+	switch {
+	case !now.DeliverApproved || now.Kind != routinestore.RoutineScript || now.Script != s.Run.Script ||
+		now.ScriptText != s.Run.ScriptText:
+		refusal = fmt.Sprintf("the routine changed since the owner set where it delivers; he approves it again with "+
+			"`hypomnema routines set %s --bot %s --deliver %s`, or stops it with --deliver none", now.Name, now.Bot,
+			now.Deliver)
+	case refusal != "":
+	case text == "":
+		result.Delivery = routinestore.DeliveryEmpty
+
+		return result
+	case r.cfg.Deliver == nil:
+		refusal = "this control plane delivers nothing outside Hypomnema"
+	}
+
+	if refusal != "" {
+		result.Delivery, result.DeliveryError = routinestore.DeliveryNotDelivered, refusal
+
+		return result
+	}
+
+	sending, cancel := context.WithTimeout(ctx, deliverTimeout)
+	defer cancel()
+
+	result.Delivery, result.DeliveryError = deliveryOf(r.cfg.Deliver.Deliver(sending, now, s.Run.ID, text))
+
+	r.cfg.Logger.InfoContext(ctx, "a routine's output was delivered", slog.String("event", "routines.delivered"),
+		slog.String("routine", now.ID), slog.String("run", s.Run.ID), slog.String("to", result.DeliveryTo),
+		slog.String("delivery", result.Delivery), slog.String("error", result.DeliveryError))
+
+	return result
+}
+
+// deliveryOf reads how a send ended.
+func deliveryOf(err error) (delivery, failure string) {
+	var refused *serviceproxy.RefusedError
+
+	switch {
+	case err == nil:
+		return routinestore.DeliveryDelivered, ""
+	case errors.As(err, &refused):
+		return routinestore.DeliveryNotDelivered, refused.Message
+	case errors.Is(err, messaging.ErrMaybeSent):
+		return routinestore.DeliveryUnknown, err.Error()
+	}
+
+	return routinestore.DeliveryNotDelivered, err.Error()
 }
 
 // wakes reads whether a prompt Routine's script, which succeeded, wakes its
@@ -731,9 +818,23 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 	// A prompt run that has no chat is one whose check woke nobody: it is told nowhere (issue #656; Hermes,
 	// cron/scheduler.py L2279-2290, a silent success). Which it is, is the run's own snapshot: a Routine changed
 	// meanwhile does not tell what a check, which may have read only, printed (issue #1071).
+	// An output delivered outside goes only there (OpenClaw, docs/automation/cron-jobs/delivery.md L44: delivery to a
+	// different chat writes the result only in the destination); one that was not, or may not have been, is told to
+	// the owner in the chat with why, whether or not the Routine announces (issue #1890).
 	quiet := run.Prompt != "" && run.ChatID == ""
-	if out := strings.TrimSpace(run.Output); run.State == routinestore.RunSucceeded && routine.Announce && out != "" &&
-		!quiet {
+	out := strings.TrimSpace(run.Output)
+
+	switch {
+	case run.Delivery == routinestore.DeliveryNotDelivered:
+		r.tellOwner(ctx, routine, "A routine's output was not delivered", fmt.Sprintf("Routine %q ran (%s), but what "+
+			"it printed was not delivered to %s: %s\n\n%s", routine.Name, run.ID, run.DeliveryTo, run.DeliveryError, out),
+			run.ID)
+	case run.Delivery == routinestore.DeliveryUnknown:
+		r.tellOwner(ctx, routine, "A routine's delivery is unknown", fmt.Sprintf("Routine %q ran (%s); whether what "+
+			"it printed reached %s is unknown: %s. Look in that chat before sending it again.\n\n%s", routine.Name,
+			run.ID, run.DeliveryTo, run.DeliveryError, out), run.ID)
+	case run.DeliveryTo != "":
+	case run.State == routinestore.RunSucceeded && routine.Announce && out != "" && !quiet:
 		r.tell(ctx, routine.ChatID, fmt.Sprintf("Routine %q ran (%s):\n\n%s", routine.Name, run.ID, out),
 			routine.ID, run.ID)
 	}
@@ -747,7 +848,7 @@ func (r *Runner) finish(ctx context.Context, runID string, result routinestore.R
 	case settled.Alert:
 		r.alert(ctx, routine, "A routine keeps failing", fmt.Sprintf("Routine %q of %s failed %d times in a row. "+
 			"The last: %s\n\nRead it with `hypomnema routines show %s`.", routine.Name, r.botName(ctx, routine.Bot),
-			routine.Failures, run.Error, routine.ID))
+			routine.Failures, cmp.Or(run.Error, run.DeliveryError), routine.ID))
 	}
 }
 
@@ -770,6 +871,20 @@ func (r *Runner) alert(ctx context.Context, routine routinestore.Routine, title,
 	if r.cfg.Owner != nil {
 		r.cfg.Owner.TellOwner(ctx, routine.Bot, routine.ChatID, title, text)
 	}
+}
+
+// tellOwner tells the owner of a run in the chat the Routine was made in, or through the Bot's Lark Channels when it
+// has none.
+func (r *Runner) tellOwner(ctx context.Context, routine routinestore.Routine, title, text, runID string) {
+	if routine.ChatID == "" {
+		if r.cfg.Owner != nil {
+			r.cfg.Owner.TellOwner(ctx, routine.Bot, "", title, text)
+		}
+
+		return
+	}
+
+	r.tell(ctx, routine.ChatID, text, routine.ID, runID)
 }
 
 func (r *Runner) tell(ctx context.Context, chatID, text, routineID, runID string) {

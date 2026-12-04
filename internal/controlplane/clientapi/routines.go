@@ -40,11 +40,19 @@ func (s *Server) WithRoutines(r Routines) *Server {
 var errNoRoutines = fmt.Errorf("%w: this control plane runs no routines", orchestration.ErrUnavailable)
 
 func toRoutineRun(r routinestore.RoutineRun) openapi.RoutineRun {
-	return openapi.RoutineRun{
+	out := openapi.RoutineRun{
 		Id: r.ID, RoutineId: r.RoutineID, StartedBy: openapi.RoutineRunStartedBy(r.StartedBy),
 		State: openapi.RoutineRunState(r.State), StartedAt: r.StartedAt, EndedAt: r.EndedAt, ExitCode: r.ExitCode,
-		Output: r.Output, Error: r.Error, ChatId: opt(r.ChatID),
+		Output: r.Output, Error: r.Error, ChatId: opt(r.ChatID), DeliveryTo: opt(r.DeliveryTo),
+		DeliveryError: opt(r.DeliveryError),
 	}
+
+	if r.Delivery != "" {
+		delivery := openapi.RoutineRunDelivery(r.Delivery)
+		out.Delivery = &delivery
+	}
+
+	return out
 }
 
 // routine is a Routine as the API shows it: with its schedule in words, its
@@ -66,6 +74,10 @@ func (s *Server) routine(ctx context.Context, r routinestore.Routine) (openapi.R
 		NextRunAt: r.NextRunAt, Failures: r.Failures, Skipped: r.Skipped, LastSkippedAt: r.LastSkippedAt,
 		CreatedBy: r.CreatedBy, CanUndo: r.CanUndo, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		Grants: []openapi.RoutineGrant{},
+	}
+
+	if !r.Deliver.None() {
+		out.Deliver, out.DeliverApproved = opt(r.Deliver.String()), &r.DeliverApproved
 	}
 
 	runs, err := s.svc.Routines().ListRoutineRuns(ctx, r.ID, 1)
@@ -151,6 +163,11 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		return nil, fmt.Errorf("%w: routine access is full or read", orchestration.ErrInvalid)
 	}
 
+	deliver, err := s.routineDestination(ctx, tok, b.Deliver)
+	if err != nil {
+		return nil, err
+	}
+
 	chat, err := chatOf(tok, val(b.ChatId))
 	if err != nil {
 		return nil, err
@@ -164,6 +181,7 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 		ChatID: chat,
 		// A run's result goes to the chat the Routine was made in unless the owner chose none.
 		Announce: b.Announce == nil || *b.Announce,
+		Deliver:  deliver,
 	}, routinestore.RoutineAuthor{
 		Bot: tok.Kind != bearertoken.Owner, FromRun: val(b.FromRoutine) != "" || tok.Routine != "",
 	})
@@ -177,6 +195,34 @@ func (s *Server) PutRoutine(ctx context.Context, req openapi.PutRoutineRequestOb
 	}
 
 	return openapi.PutRoutine200JSONResponse(shown), nil
+}
+
+// routineDestination reads the destination a request sets: only the owner's token sets one, since setting it is his
+// standing approval of what the Routine sends there (issue #1890; OpenClaw takes delivery fields from the job's
+// trusted creator, src/cron/delivery-defaults.ts L24-31). A Bot's, a coordinator's and a worker's are refused. It
+// names a Connection the owner has. nil keeps what the Routine has.
+func (s *Server) routineDestination(ctx context.Context, tok orchestration.Token, raw *string,
+) (*routinestore.Destination, error) {
+	if raw == nil {
+		return nil, nil //nolint:nilnil // No destination asked is an answer: the Routine keeps its own.
+	}
+
+	if tok.Kind != bearertoken.Owner {
+		return nil, fmt.Errorf("%w: only the owner sets where a routine delivers", errForbidden)
+	}
+
+	to, err := routinestore.ParseDestination(*raw)
+	if err != nil {
+		return nil, err
+	}
+
+	if !to.None() {
+		if _, err := s.svc.ConnectionOf(ctx, to.Integration, to.Label); err != nil {
+			return nil, err
+		}
+	}
+
+	return &to, nil
 }
 
 func (s *Server) PatchRoutine(ctx context.Context, req openapi.PatchRoutineRequestObject,

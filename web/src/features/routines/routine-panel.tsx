@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import { FixButton, StatusMark } from "./parts"
 import { errorText } from "@/lib/server-error"
 import {
+  deliverWords,
   kindLine,
   lastWhen,
   lasted,
@@ -246,6 +247,15 @@ function Facts({ routine }: { routine: Routine }) {
       "Results",
       routine.access === "read" ? (
         "Each run’s chat only"
+      ) : routine.deliver ? (
+        <span key="results" data-testid="routine-deliver">
+          Sent to {deliverWords(routine.deliver)} by itself
+          <span className="block text-xs text-muted-foreground">
+            {routine.deliver_approved
+              ? "As you set it, without asking each time. One not sent is told in its chat."
+              : "Not sent: it changed since you set it. Set it again to send."}
+          </span>
+        </span>
       ) : routine.chat_id && routine.announce ? (
         <Link
           key="results"

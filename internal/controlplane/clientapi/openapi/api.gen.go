@@ -2361,6 +2361,30 @@ func (e RoutineKind) Valid() bool {
 	}
 }
 
+// Defines values for RoutineRunDelivery.
+const (
+	RoutineRunDeliveryDelivered    RoutineRunDelivery = "delivered"
+	RoutineRunDeliveryEmpty        RoutineRunDelivery = "empty"
+	RoutineRunDeliveryNotDelivered RoutineRunDelivery = "not_delivered"
+	RoutineRunDeliveryUnknown      RoutineRunDelivery = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the RoutineRunDelivery enum.
+func (e RoutineRunDelivery) Valid() bool {
+	switch e {
+	case RoutineRunDeliveryDelivered:
+		return true
+	case RoutineRunDeliveryEmpty:
+		return true
+	case RoutineRunDeliveryNotDelivered:
+		return true
+	case RoutineRunDeliveryUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoutineRunStartedBy.
 const (
 	Manual   RoutineRunStartedBy = "manual"
@@ -8101,7 +8125,7 @@ type Routine struct {
 	// Access Full is the default. Read lets a prompt-only Routine read the owner's accounts without acting.
 	Access RoutineAccess `json:"access"`
 
-	// Announce A run's answer or a script's output goes to the chat it was made in.
+	// Announce A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside (deliver).
 	Announce bool `json:"announce"`
 
 	// Bot The id of the Bot whose Routine it is.
@@ -8115,9 +8139,15 @@ type Routine struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	// CreatedBy owner or bot.
-	CreatedBy    string  `json:"created_by"`
-	Cron         *string `json:"cron,omitempty"`
-	EveryMinutes *int    `json:"every_minutes,omitempty"`
+	CreatedBy string  `json:"created_by"`
+	Cron      *string `json:"cron,omitempty"`
+
+	// Deliver Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890): <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+	Deliver *string `json:"deliver,omitempty"`
+
+	// DeliverApproved The owner's approval of the destination holds: what the Routine runs, and when, has not changed since he set it. When false, nothing is delivered until he sets it again.
+	DeliverApproved *bool `json:"deliver_approved,omitempty"`
+	EveryMinutes    *int  `json:"every_minutes,omitempty"`
 
 	// Failures The runs that failed in a row.
 	Failures int `json:"failures"`
@@ -8191,9 +8221,18 @@ type RoutineList struct {
 // RoutineRun defines model for RoutineRun.
 type RoutineRun struct {
 	// ChatId A prompt run's chat.
-	ChatId  *string    `json:"chat_id,omitempty"`
-	EndedAt *time.Time `json:"ended_at,omitempty"`
-	Error   string     `json:"error"`
+	ChatId *string `json:"chat_id,omitempty"`
+
+	// Delivery How the output went to the Routine's destination outside Hypomnema; absent when it delivers nowhere. unknown is a send whose answer was lost: it may be in the chat. empty is an output with nothing to send.
+	Delivery *RoutineRunDelivery `json:"delivery,omitempty"`
+
+	// DeliveryError Why it was not delivered, or why it is unknown.
+	DeliveryError *string `json:"delivery_error,omitempty"`
+
+	// DeliveryTo The destination it was for: whatsapp:<label>:<chat id>.
+	DeliveryTo *string    `json:"delivery_to,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	Error      string     `json:"error"`
 
 	// ExitCode A script's exit code.
 	ExitCode *int   `json:"exit_code,omitempty"`
@@ -8210,6 +8249,9 @@ type RoutineRun struct {
 	// State waiting is waiting for the owner's answer to an Approval; canceled is ended by his no, or by the Routine's removal.
 	State RoutineRunState `json:"state"`
 }
+
+// RoutineRunDelivery How the output went to the Routine's destination outside Hypomnema; absent when it delivers nowhere. unknown is a send whose answer was lost: it may be in the chat. empty is an output with nothing to send.
+type RoutineRunDelivery string
 
 // RoutineRunStartedBy By the schedule or by hand.
 type RoutineRunStartedBy string
@@ -8267,7 +8309,10 @@ type RoutineSettings struct {
 	ChatId *string `json:"chat_id,omitempty"`
 
 	// Cron Five fields; needs timezone.
-	Cron         *string `json:"cron,omitempty"`
+	Cron *string `json:"cron,omitempty"`
+
+	// Deliver Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, whatsapp:<label>:<chat id>, which is his standing approval of what it sends there; none delivers nowhere. Absent keeps what the Routine has.
+	Deliver      *string `json:"deliver,omitempty"`
 	EveryMinutes *int    `json:"every_minutes,omitempty"`
 
 	// FromRoutine The Routine whose run asks, when one does; it is refused.

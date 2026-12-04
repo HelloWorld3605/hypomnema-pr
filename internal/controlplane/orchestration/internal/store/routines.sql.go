@@ -195,7 +195,7 @@ func (q *Queries) DetachRoutinesFromChat(ctx context.Context, chatID string) err
 }
 
 const dueRoutines = `-- name: DueRoutines :many
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id FROM routines WHERE state = 'on' AND next_run_at IS NOT NULL AND next_run_at <= ?1
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, deliver, deliver_revision FROM routines WHERE state = 'on' AND next_run_at IS NOT NULL AND next_run_at <= ?1
 ORDER BY next_run_at, id
 `
 
@@ -239,6 +239,8 @@ func (q *Queries) DueRoutines(ctx context.Context, now sql.NullInt64) ([]Routine
 			&i.UpdatedAt,
 			&i.Access,
 			&i.ResumeRunID,
+			&i.Deliver,
+			&i.DeliverRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -288,17 +290,21 @@ func (q *Queries) ExpireApprovalsOfRoutineRun(ctx context.Context, arg ExpireApp
 }
 
 const finishRoutineRun = `-- name: FinishRoutineRun :execrows
-UPDATE routine_runs SET state = ?1, ended_at = ?2, exit_code = ?3, output = ?4, error = ?5
-WHERE id = ?6 AND state IN ('running', 'waiting')
+UPDATE routine_runs SET state = ?1, ended_at = ?2, exit_code = ?3, output = ?4, error = ?5,
+    delivery = ?6, delivery_to = ?7, delivery_error = ?8
+WHERE id = ?9 AND state IN ('running', 'waiting')
 `
 
 type FinishRoutineRunParams struct {
-	State    string
-	Now      sql.NullInt64
-	ExitCode sql.NullInt64
-	Output   string
-	Error    string
-	ID       string
+	State         string
+	Now           sql.NullInt64
+	ExitCode      sql.NullInt64
+	Output        string
+	Error         string
+	Delivery      string
+	DeliveryTo    string
+	DeliveryError string
+	ID            string
 }
 
 // A run ends once: only one that is still going or waiting.
@@ -309,6 +315,9 @@ func (q *Queries) FinishRoutineRun(ctx context.Context, arg FinishRoutineRunPara
 		arg.ExitCode,
 		arg.Output,
 		arg.Error,
+		arg.Delivery,
+		arg.DeliveryTo,
+		arg.DeliveryError,
 		arg.ID,
 	)
 	if err != nil {
@@ -318,7 +327,7 @@ func (q *Queries) FinishRoutineRun(ctx context.Context, arg FinishRoutineRunPara
 }
 
 const getRoutine = `-- name: GetRoutine :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id FROM routines WHERE id = ?1
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, deliver, deliver_revision FROM routines WHERE id = ?1
 `
 
 func (q *Queries) GetRoutine(ctx context.Context, id string) (Routine, error) {
@@ -354,12 +363,14 @@ func (q *Queries) GetRoutine(ctx context.Context, id string) (Routine, error) {
 		&i.UpdatedAt,
 		&i.Access,
 		&i.ResumeRunID,
+		&i.Deliver,
+		&i.DeliverRevision,
 	)
 	return i, err
 }
 
 const getRoutineByName = `-- name: GetRoutineByName :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id FROM routines WHERE bot_id = ?1 AND name = ?2
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, deliver, deliver_revision FROM routines WHERE bot_id = ?1 AND name = ?2
 `
 
 type GetRoutineByNameParams struct {
@@ -400,12 +411,14 @@ func (q *Queries) GetRoutineByName(ctx context.Context, arg GetRoutineByNamePara
 		&i.UpdatedAt,
 		&i.Access,
 		&i.ResumeRunID,
+		&i.Deliver,
+		&i.DeliverRevision,
 	)
 	return i, err
 }
 
 const getRoutineRun = `-- name: GetRoutineRun :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE id = ?1
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE id = ?1
 `
 
 func (q *Queries) GetRoutineRun(ctx context.Context, id string) (RoutineRun, error) {
@@ -429,6 +442,9 @@ func (q *Queries) GetRoutineRun(ctx context.Context, id string) (RoutineRun, err
 		&i.ScriptText,
 		&i.TimeoutSeconds,
 		&i.ResumesRunID,
+		&i.Delivery,
+		&i.DeliveryTo,
+		&i.DeliveryError,
 	)
 	return i, err
 }
@@ -436,9 +452,10 @@ func (q *Queries) GetRoutineRun(ctx context.Context, id string) (RoutineRun, err
 const insertRoutine = `-- name: InsertRoutine :exec
 INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone,
                       timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by, undo,
-                      created_at, updated_at, access)
+                      created_at, updated_at, access, deliver, deliver_revision)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-        ?12, 'on', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19, ?20)
+        ?12, 'on', ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19, ?20,
+        ?21, 1)
 `
 
 type InsertRoutineParams struct {
@@ -462,6 +479,7 @@ type InsertRoutineParams struct {
 	Undo           sql.NullString
 	Now            int64
 	Access         string
+	Deliver        string
 }
 
 func (q *Queries) InsertRoutine(ctx context.Context, arg InsertRoutineParams) error {
@@ -486,6 +504,7 @@ func (q *Queries) InsertRoutine(ctx context.Context, arg InsertRoutineParams) er
 		arg.Undo,
 		arg.Now,
 		arg.Access,
+		arg.Deliver,
 	)
 	return err
 }
@@ -608,7 +627,7 @@ func (q *Queries) ListDecidedApprovalsOfRoutineRun(ctx context.Context, routineR
 }
 
 const listLiveRoutineRuns = `-- name: ListLiveRoutineRuns :many
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE state IN ('running', 'waiting') ORDER BY started_at, id
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE state IN ('running', 'waiting') ORDER BY started_at, id
 `
 
 func (q *Queries) ListLiveRoutineRuns(ctx context.Context) ([]RoutineRun, error) {
@@ -638,6 +657,9 @@ func (q *Queries) ListLiveRoutineRuns(ctx context.Context) ([]RoutineRun, error)
 			&i.ScriptText,
 			&i.TimeoutSeconds,
 			&i.ResumesRunID,
+			&i.Delivery,
+			&i.DeliveryTo,
+			&i.DeliveryError,
 		); err != nil {
 			return nil, err
 		}
@@ -691,7 +713,7 @@ func (q *Queries) ListRoutineGrants(ctx context.Context, routineID string) ([]Ro
 }
 
 const listRoutineRuns = `-- name: ListRoutineRuns :many
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE routine_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?3 OFFSET ?2
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE routine_id = ?1 ORDER BY started_at DESC, id DESC LIMIT ?3 OFFSET ?2
 `
 
 type ListRoutineRunsParams struct {
@@ -728,6 +750,9 @@ func (q *Queries) ListRoutineRuns(ctx context.Context, arg ListRoutineRunsParams
 			&i.ScriptText,
 			&i.TimeoutSeconds,
 			&i.ResumesRunID,
+			&i.Delivery,
+			&i.DeliveryTo,
+			&i.DeliveryError,
 		); err != nil {
 			return nil, err
 		}
@@ -743,7 +768,7 @@ func (q *Queries) ListRoutineRuns(ctx context.Context, arg ListRoutineRunsParams
 }
 
 const listRoutines = `-- name: ListRoutines :many
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id FROM routines
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, deliver, deliver_revision FROM routines
 WHERE (CAST(?1 AS TEXT) = '' OR bot_id = ?1)
   AND (CAST(?2 AS TEXT) = '' OR chat_id = ?2)
 ORDER BY created_at, id
@@ -794,6 +819,8 @@ func (q *Queries) ListRoutines(ctx context.Context, arg ListRoutinesParams) ([]R
 			&i.UpdatedAt,
 			&i.Access,
 			&i.ResumeRunID,
+			&i.Deliver,
+			&i.DeliverRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -809,7 +836,7 @@ func (q *Queries) ListRoutines(ctx context.Context, arg ListRoutinesParams) ([]R
 }
 
 const liveRoutineRunOfChat = `-- name: LiveRoutineRunOfChat :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE chat_id = ?1 AND state IN ('running', 'waiting')
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE chat_id = ?1 AND state IN ('running', 'waiting')
 `
 
 // The live run a chat was opened for; a chat is one run's.
@@ -834,12 +861,15 @@ func (q *Queries) LiveRoutineRunOfChat(ctx context.Context, chatID sql.NullStrin
 		&i.ScriptText,
 		&i.TimeoutSeconds,
 		&i.ResumesRunID,
+		&i.Delivery,
+		&i.DeliveryTo,
+		&i.DeliveryError,
 	)
 	return i, err
 }
 
 const liveRoutineRunOfKey = `-- name: LiveRoutineRunOfKey :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE key_hash = ?1 AND state IN ('running', 'waiting')
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE key_hash = ?1 AND state IN ('running', 'waiting')
 `
 
 // The live run whose launcher was given the key with this digest.
@@ -864,12 +894,15 @@ func (q *Queries) LiveRoutineRunOfKey(ctx context.Context, keyHash sql.NullStrin
 		&i.ScriptText,
 		&i.TimeoutSeconds,
 		&i.ResumesRunID,
+		&i.Delivery,
+		&i.DeliveryTo,
+		&i.DeliveryError,
 	)
 	return i, err
 }
 
 const liveRunOfRoutine = `-- name: LiveRunOfRoutine :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE routine_id = ?1 AND state IN ('running', 'waiting')
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE routine_id = ?1 AND state IN ('running', 'waiting')
 `
 
 // The run of a Routine that is still going or waits for the owner; there is at most one.
@@ -894,6 +927,9 @@ func (q *Queries) LiveRunOfRoutine(ctx context.Context, routineID string) (Routi
 		&i.ScriptText,
 		&i.TimeoutSeconds,
 		&i.ResumesRunID,
+		&i.Delivery,
+		&i.DeliveryTo,
+		&i.DeliveryError,
 	)
 	return i, err
 }
@@ -930,7 +966,7 @@ func (q *Queries) ResumeRoutineRun(ctx context.Context, id string) (int64, error
 }
 
 const routineRunOfChat = `-- name: RoutineRunOfChat :one
-SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id FROM routine_runs WHERE chat_id = ?1 ORDER BY started_at DESC LIMIT 1
+SELECT id, routine_id, started_by, state, started_at, ended_at, exit_code, output, error, chat_id, key_hash, access, prompt, script, script_text, timeout_seconds, resumes_run_id, delivery, delivery_to, delivery_error FROM routine_runs WHERE chat_id = ?1 ORDER BY started_at DESC LIMIT 1
 `
 
 // The run a chat was opened for, live or ended.
@@ -955,6 +991,9 @@ func (q *Queries) RoutineRunOfChat(ctx context.Context, chatID sql.NullString) (
 		&i.ScriptText,
 		&i.TimeoutSeconds,
 		&i.ResumesRunID,
+		&i.Delivery,
+		&i.DeliveryTo,
+		&i.DeliveryError,
 	)
 	return i, err
 }
@@ -1079,29 +1118,31 @@ UPDATE routines
 SET kind = ?1, prompt = ?2, script = ?3, script_text = ?4, every_minutes = ?5,
     anchor_at = ?6, cron = ?7, timezone = ?8, timeout_seconds = ?9,
     revision = ?10, summary = ?11, chat_id = ?12, announce = ?13, next_run_at = ?14,
-    undo = ?15, updated_at = ?16, access = ?17
-WHERE id = ?18
+    undo = ?15, updated_at = ?16, access = ?17, deliver = ?18, deliver_revision = ?19
+WHERE id = ?20
 `
 
 type UpdateRoutineParams struct {
-	Kind           string
-	Prompt         string
-	Script         string
-	ScriptText     string
-	EveryMinutes   sql.NullInt64
-	AnchorAt       sql.NullInt64
-	Cron           sql.NullString
-	Timezone       sql.NullString
-	TimeoutSeconds int64
-	Revision       int64
-	Summary        string
-	ChatID         sql.NullString
-	Announce       int64
-	NextRunAt      sql.NullInt64
-	Undo           sql.NullString
-	Now            int64
-	Access         string
-	ID             string
+	Kind            string
+	Prompt          string
+	Script          string
+	ScriptText      string
+	EveryMinutes    sql.NullInt64
+	AnchorAt        sql.NullInt64
+	Cron            sql.NullString
+	Timezone        sql.NullString
+	TimeoutSeconds  int64
+	Revision        int64
+	Summary         string
+	ChatID          sql.NullString
+	Announce        int64
+	NextRunAt       sql.NullInt64
+	Undo            sql.NullString
+	Now             int64
+	Access          string
+	Deliver         string
+	DeliverRevision int64
+	ID              string
 }
 
 // What a Routine runs, when, and where its result goes; its state and its count of failures stay.
@@ -1124,6 +1165,8 @@ func (q *Queries) UpdateRoutine(ctx context.Context, arg UpdateRoutineParams) er
 		arg.Undo,
 		arg.Now,
 		arg.Access,
+		arg.Deliver,
+		arg.DeliverRevision,
 		arg.ID,
 	)
 	return err

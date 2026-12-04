@@ -1,9 +1,10 @@
 -- name: InsertRoutine :exec
 INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone,
                       timeout_seconds, state, summary, chat_id, announce, next_run_at, created_by, undo,
-                      created_at, updated_at, access)
+                      created_at, updated_at, access, deliver, deliver_revision)
 VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @every_minutes, @anchor_at, @cron, @timezone,
-        @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now, @now, @access);
+        @timeout_seconds, 'on', @summary, @chat_id, @announce, @next_run_at, @created_by, @undo, @now, @now, @access,
+        @deliver, 1);
 
 -- name: UpdateRoutine :exec
 -- What a Routine runs, when, and where its result goes; its state and its count of failures stay.
@@ -11,7 +12,7 @@ UPDATE routines
 SET kind = @kind, prompt = @prompt, script = @script, script_text = @script_text, every_minutes = @every_minutes,
     anchor_at = @anchor_at, cron = @cron, timezone = @timezone, timeout_seconds = @timeout_seconds,
     revision = @revision, summary = @summary, chat_id = @chat_id, announce = @announce, next_run_at = @next_run_at,
-    undo = @undo, updated_at = @now, access = @access
+    undo = @undo, updated_at = @now, access = @access, deliver = @deliver, deliver_revision = @deliver_revision
 WHERE id = @id;
 
 -- name: SetRoutineAccess :exec
@@ -122,7 +123,8 @@ UPDATE routine_runs SET key_hash = @key_hash WHERE id = @id AND state = 'running
 
 -- name: FinishRoutineRun :execrows
 -- A run ends once: only one that is still going or waiting.
-UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error
+UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error,
+    delivery = @delivery, delivery_to = @delivery_to, delivery_error = @delivery_error
 WHERE id = @id AND state IN ('running', 'waiting');
 
 -- name: WaitRoutineRun :execrows

@@ -126,3 +126,35 @@ func TestTelegramSendsAreApprovedAsWhatsAppSendsAre(t *testing.T) {
 		})
 	}
 }
+
+// Scenario (issue #1890): a send the owner approved standing, a Routine's delivery to the destination he set, runs
+// without asking where the action asks; where he set it to never it is still refused, and nothing waits for him.
+func TestAPreapprovedSendSkipsAskingButNotNever(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t, 50*time.Millisecond)
+	ctx := t.Context()
+
+	_, err := w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "whatsapp", Label: "main", Account: "+999 66 1 0001", Secret: "conn-whatsapp-main",
+	}, nil)
+	require.NoError(t, err)
+
+	send := func() error {
+		return w.proxy.Judge(ctx, serviceproxy.Act{
+			Caller:      serviceproxy.Caller{Name: "routine rtn_1 of bot b1", Bot: "b1"},
+			Integration: serviceproxy.WhatsAppID, Label: "main", Action: "whatsapp.send", Subject: "SecondBite",
+			Fields: []orchestration.Field{{Label: "Text", Value: "12 đơn"}}, Hash: "h-stats", Preapproved: true,
+		})
+	}
+
+	require.NoError(t, send(), "whatsapp.send asks by default; the owner's standing approval answers it")
+	assert.Empty(t, w.approvals(orchestration.ApprovalPending))
+
+	require.NoError(t, w.svc.SetActionPolicy(ctx, "whatsapp", "main", "whatsapp.send", orchestration.PolicyNever))
+
+	var refused *serviceproxy.RefusedError
+	require.ErrorAs(t, send(), &refused)
+	assert.Contains(t, refused.Message, `the owner set "Send a message as you" to never for whatsapp:main`)
+	assert.Empty(t, w.approvals(orchestration.ApprovalPending))
+}

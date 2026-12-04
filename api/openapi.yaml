@@ -12227,7 +12227,20 @@ components:
         chat_id: { type: string, description: The chat it was made in. }
         announce:
           type: boolean
-          description: A run's answer or a script's output goes to the chat it was made in.
+          description: >-
+            A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside
+            (deliver).
+        deliver:
+          type: string
+          description: >-
+            Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890):
+            <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us; absent for none. A
+            delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+        deliver_approved:
+          type: boolean
+          description: >-
+            The owner's approval of the destination holds: what the Routine runs, and when, has not changed since he
+            set it. When false, nothing is delivered until he sets it again.
         next_run_at: { type: string, format: date-time }
         failures: { type: integer, description: The runs that failed in a row. }
         skipped:
@@ -12291,6 +12304,13 @@ components:
         announce:
           type: boolean
           description: Whether a run's result goes to that chat; it does when absent.
+        deliver:
+          type: string
+          maxLength: 256
+          description: >-
+            Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside
+            Hypomnema, whatsapp:<label>:<chat id>, which is his standing approval of what it sends there; none
+            delivers nowhere. Absent keeps what the Routine has.
         from_routine:
           type: string
           maxLength: 64
@@ -12342,6 +12362,14 @@ components:
         output: { type: string, description: "The end of what a script printed, or a prompt run's answer." }
         error: { type: string }
         chat_id: { type: string, description: A prompt run's chat. }
+        delivery:
+          type: string
+          enum: [delivered, not_delivered, unknown, empty]
+          description: >-
+            How the output went to the Routine's destination outside Hypomnema; absent when it delivers nowhere.
+            unknown is a send whose answer was lost: it may be in the chat. empty is an output with nothing to send.
+        delivery_to: { type: string, description: "The destination it was for: whatsapp:<label>:<chat id>." }
+        delivery_error: { type: string, description: "Why it was not delivered, or why it is unknown." }
     RoutineRunList:
       type: object
       required: [data, total]

@@ -31,8 +31,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	// The time zones are in the binary: a Routine's cron expression names one,
 	// and the server may carry none.
@@ -63,6 +66,96 @@ const (
 	AccessFull = "full"
 	AccessRead = "read"
 )
+
+// The delivery of a run to its Routine's destination outside Hypomnema (issue #1890), as OpenClaw records an
+// announce's (docs/automation/cron-jobs/delivery.md: Delivered, Not delivered, Unknown, and an empty output whose
+// send is suppressed with deliverySuppressionReason "empty"). A run of a Routine that delivers nowhere records none.
+const (
+	DeliveryDelivered    = "delivered"
+	DeliveryNotDelivered = "not_delivered"
+	DeliveryUnknown      = "unknown"
+	DeliveryEmpty        = "empty"
+)
+
+// DeliverNone is what the owner gives to deliver nowhere.
+const DeliverNone = "none"
+
+// DeliverIntegrations are the Integrations a Routine delivers to: WhatsApp alone for now (issue #1890, "Left out":
+// Zalo, Telegram and Lark take the same field later).
+var DeliverIntegrations = []string{"whatsapp"}
+
+// MaxDeliveredText bounds what a run delivers, in characters: Hermes's WhatsApp limit
+// (gateway/platforms/whatsapp_common.py L57-58, MAX_MESSAGE_LENGTH 4096, "practical UX limit, not the ~65K protocol
+// max"). A longer output is not delivered, rather than cut or split.
+const MaxDeliveredText = 4096
+
+// Destination is a chat outside Hypomnema a script Routine's output is delivered to (issue #1890), through the
+// owner's Connection named by Integration and Label: OpenClaw's delivery.channel, accountId and to
+// (src/cron/delivery-defaults.ts L52-76). The zero Destination is none.
+type Destination struct {
+	Integration string
+	Label       string
+	Chat        string
+}
+
+// None says the Routine delivers nowhere outside.
+func (d Destination) None() bool { return d == Destination{} }
+
+// String is the destination as the owner writes it, "whatsapp:main:<chat id>"; empty for none.
+func (d Destination) String() string {
+	if d.None() {
+		return ""
+	}
+
+	return d.Integration + ":" + d.Label + ":" + d.Chat
+}
+
+// ParseDestination reads a destination as the owner writes it, <integration>:<label>:<chat>; "none", or nothing, is
+// none.
+func ParseDestination(s string) (Destination, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == DeliverNone {
+		return Destination{}, nil
+	}
+
+	d := destinationOf(s)
+
+	switch {
+	case !slices.Contains(DeliverIntegrations, d.Integration):
+		return Destination{}, fmt.Errorf("%w: a routine delivers to %s:<label>:<chat id>, or none",
+			storeerr.ErrInvalid, strings.Join(DeliverIntegrations, ", "))
+	case d.Label == "" || d.Chat == "" || len(d.Label) > 64 || len(d.Chat) > 128 ||
+		strings.ContainsFunc(d.Label+d.Chat, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
+		return Destination{}, fmt.Errorf("%w: a destination is <integration>:<label>:<chat id>, such as "+
+			"whatsapp:main:120363000000000000@g.us", storeerr.ErrInvalid)
+	}
+
+	return d, nil
+}
+
+// destinationOf splits a destination that was checked when it was kept.
+func destinationOf(s string) Destination {
+	if s == "" {
+		return Destination{}
+	}
+
+	integration, rest, _ := strings.Cut(s, ":")
+	label, chat, _ := strings.Cut(rest, ":")
+
+	return Destination{Integration: integration, Label: label, Chat: chat}
+}
+
+// DeliverableText is what a run's output delivers: the output trimmed, or why it is not delivered. Empty text with
+// no reason sends nothing (OpenClaw's empty suppression).
+func DeliverableText(output string) (text, refusal string) {
+	text = strings.TrimSpace(output)
+
+	if n := utf8.RuneCountInString(text); n > MaxDeliveredText {
+		return "", fmt.Sprintf("the output is %d characters; a delivered message is at most %d", n, MaxDeliveredText)
+	}
+
+	return text, ""
+}
 
 // RoutineState says whether a Routine runs.
 type RoutineState string
@@ -180,6 +273,12 @@ type Routine struct {
 	// when Announce is set.
 	ChatID   string
 	Announce bool
+	// Deliver is where a script Routine's output goes outside Hypomnema, the owner's choice (issue #1890); a
+	// delivered output is not told in ChatID too (OpenClaw, docs/automation/cron-jobs/delivery.md L44).
+	// DeliverApproved says the owner's approval of it holds: he set it at the Routine's revision, and nothing it
+	// runs, or when, changed since (as a RoutineGrant).
+	Deliver         Destination
+	DeliverApproved bool
 	// NextRunAt is nil for a Routine that does not run.
 	NextRunAt *time.Time
 	// Failures counts the runs that failed in a row.
@@ -224,6 +323,11 @@ type RoutineRun struct {
 	// ResumesRunID is the run a restart of the control plane cut that this run catches up, and is told of (issue
 	// #1170); empty for any other run.
 	ResumesRunID string
+	// Delivery is how the run's output went to its Routine's destination (DeliveryDelivered and the others), to
+	// DeliveryTo, with the error of one not delivered or unknown; empty when the Routine delivers nowhere.
+	Delivery      string
+	DeliveryTo    string
+	DeliveryError string
 }
 
 // RoutineSpec is what a Routine is made or changed with.
@@ -242,6 +346,9 @@ type RoutineSpec struct {
 	Summary        string      `json:"summary,omitempty"`
 	ChatID         string      `json:"chat_id,omitempty"`
 	Announce       bool        `json:"announce"`
+	// Deliver is a new destination, the owner's alone; nil keeps the one the Routine has, as a Bot's change and an
+	// undo do. It is never in an undo's record.
+	Deliver *Destination `json:"-"`
 }
 
 // RoutineAuthor is who makes or changes a Routine.
@@ -290,6 +397,12 @@ type RunResult struct {
 	// Interrupted says the run was ended by a restart of the control plane:
 	// it is recorded as failed and is no failure of the Routine.
 	Interrupted bool
+	// Delivery, DeliveryTo and DeliveryError record how a succeeded run's output went to its Routine's destination
+	// (issue #1890). Not delivered counts as a failure of the Routine, as a failed run does; unknown is neither a
+	// failure nor a recovery (OpenClaw, delivery.md: "unknown delivery outcomes do not establish recovery").
+	Delivery      string
+	DeliveryTo    string
+	DeliveryError string
 }
 
 // Settled is what a run's end did to its Routine.
@@ -380,6 +493,7 @@ func routineFromRow(r store.Routine) Routine {
 		Failures: int(r.Failures), Skipped: int(r.Skipped), LastSkippedAt: storeutil.OptionalMillis(r.LastSkippedAt),
 		CreatedBy: r.CreatedBy, CanUndo: undoOf(r) != nil, ResumeRunID: r.ResumeRunID.String,
 		CreatedAt: storeutil.Millis(r.CreatedAt), UpdatedAt: storeutil.Millis(r.UpdatedAt),
+		Deliver: destinationOf(r.Deliver), DeliverApproved: r.Deliver != "" && r.DeliverRevision == r.Revision,
 	}
 }
 
@@ -414,6 +528,7 @@ func routineRunFromRow(r store.RoutineRun) RoutineRun {
 		Output: r.Output, Error: r.Error, ChatID: r.ChatID.String, Access: r.Access,
 		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText,
 		Timeout: time.Duration(r.TimeoutSeconds) * time.Second, ResumesRunID: r.ResumesRunID.String,
+		Delivery: r.Delivery, DeliveryTo: r.DeliveryTo, DeliveryError: r.DeliveryError,
 	}
 
 	if r.ExitCode.Valid {
@@ -664,6 +779,10 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 		return Routine{}, fmt.Errorf("%w: a routine's run cannot make or change routines", storeerr.ErrConflict)
 	case by.Bot && n.Access != "":
 		return Routine{}, fmt.Errorf("%w: only the owner sets routine access", storeerr.ErrInvalid)
+	case by.Bot && n.Deliver != nil:
+		// Setting a destination is the owner's standing approval of what the Routine sends there (issue #1890; OpenClaw
+		// takes delivery fields from the job's trusted creator, src/cron/delivery-defaults.ts L24-31).
+		return Routine{}, fmt.Errorf("%w: only the owner sets where a routine delivers", storeerr.ErrInvalid)
 	case by.Bot && n.ChatID == "":
 		return Routine{}, fmt.Errorf("%w: a bot makes a routine from the chat it works in", storeerr.ErrInvalid)
 	}
@@ -682,6 +801,10 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 				n.Access = AccessFull
 			}
 
+			if err := deliversScript(n, Destination{}); err != nil {
+				return err
+			}
+
 			return insertRoutine(ctx, q, now, id, n, sched, by)
 		}
 
@@ -698,6 +821,10 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 			if n.Access == AccessRead && n.Kind != RoutinePrompt {
 				return fmt.Errorf("%w: set access to full before making it a script alone", storeerr.ErrInvalid)
 			}
+		}
+
+		if err := deliversScript(n, destinationOf(row.Deliver)); err != nil {
+			return err
 		}
 
 		return updateRoutine(ctx, q, now, row, n, sched, by.Bot)
@@ -732,6 +859,23 @@ func (s *Store) SetRoutineAccess(ctx context.Context, id, access string) (Routin
 	}
 
 	return s.GetRoutine(ctx, id)
+}
+
+// deliversScript refuses a destination outside Hypomnema for a Routine that is not a script alone: only what a
+// script printed is delivered, never words a model wrote (issue #1890; OpenClaw's command and script jobs announce
+// their output). had is the destination the Routine has, which a spec without one keeps.
+func deliversScript(n RoutineSpec, had Destination) error {
+	to := had
+	if n.Deliver != nil {
+		to = *n.Deliver
+	}
+
+	if !to.None() && n.Kind != RoutineScript {
+		return fmt.Errorf("%w: only a script routine's output is delivered outside Hypomnema; set its destination "+
+			"to none first", storeerr.ErrInvalid)
+	}
+
+	return nil
 }
 
 // routineRefs checks that a spec's Bot and chat exist, and for a Bot that
@@ -806,8 +950,17 @@ func insertRoutine(ctx context.Context, q *store.Queries, now int64, id string, 
 		ScriptText: n.ScriptText, EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: anchor, Cron: nullString(n.Cron),
 		Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds), Summary: n.Summary,
 		ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce), NextRunAt: nullTime(sched.next(storeutil.Millis(now))),
-		CreatedBy: author, Undo: undo, Now: now, Access: n.Access,
+		CreatedBy: author, Undo: undo, Now: now, Access: n.Access, Deliver: deliverOf(n.Deliver),
 	})
+}
+
+// deliverOf is a spec's destination as it is kept; none when it names none.
+func deliverOf(d *Destination) string {
+	if d == nil {
+		return ""
+	}
+
+	return d.String()
 }
 
 // updateRoutine changes a Routine to a spec. byBot records what undoes it.
@@ -820,7 +973,7 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: row.AnchorAt, Cron: nullString(n.Cron),
 		Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds), Revision: row.Revision,
 		Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce), NextRunAt: row.NextRunAt,
-		Now: now, Access: n.Access,
+		Now: now, Access: n.Access, Deliver: row.Deliver, DeliverRevision: row.DeliverRevision,
 	}
 
 	if !sameSchedule(before, n) {
@@ -843,6 +996,15 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 			RoutineID: row.ID, Revision: p.Revision,
 		}); err != nil {
 			return fmt.Errorf("ending the grants of routine %s: %w", row.ID, err)
+		}
+	}
+
+	// The owner's destination is his approval of the Routine as it is after this change. A change without one keeps
+	// the destination and the revision it was approved at: a new revision leaves that approval stale (issue #1890).
+	if n.Deliver != nil {
+		p.Deliver, p.DeliverRevision = n.Deliver.String(), p.Revision
+		if n.Deliver.None() {
+			p.DeliverRevision = 0
 		}
 	}
 
@@ -1362,6 +1524,7 @@ func EndRunTx(ctx context.Context, q *store.Queries, now int64, runID string, r 
 	n, err := q.FinishRoutineRun(ctx, store.FinishRoutineRunParams{
 		ID: runID, State: string(r.State), Now: sql.NullInt64{Int64: now, Valid: true},
 		ExitCode: nullCode(r.ExitCode), Output: KeptOutput(r.Output), Error: r.Error,
+		Delivery: r.Delivery, DeliveryTo: r.DeliveryTo, DeliveryError: r.DeliveryError,
 	})
 	if err != nil {
 		return fmt.Errorf("ending run %s: %w", runID, err)
@@ -1435,7 +1598,12 @@ func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 	switch {
 	case r.State == RunStopped:
 		return nil
-	case r.State == RunSucceeded:
+	case r.State == RunSucceeded && r.Delivery == DeliveryUnknown:
+		// A send that may or may not have reached the chat is neither a failure nor a recovery (OpenClaw,
+		// docs/automation/cron-jobs/delivery.md: "Skipped runs and unknown delivery outcomes do not establish
+		// recovery").
+		return nil
+	case r.State == RunSucceeded && r.Delivery != DeliveryNotDelivered:
 		p.Failures, p.AlertedAt = 0, sql.NullInt64{}
 	case r.Interrupted:
 		// The run is no failure. Its time was missed: the Routine is due now, and its next run is told what was cut
@@ -1464,7 +1632,7 @@ func settleRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 		if p.Failures >= RoutinePauseAfter && on {
 			p.State, p.NextRunAt, out.Paused = string(RoutinePaused), sql.NullInt64{}, true
 			p.PausedReason = fmt.Sprintf("paused after %d failed runs in a row; the last: %s", p.Failures,
-				firstLine(r.Error))
+				firstLine(cmp.Or(r.Error, r.DeliveryError)))
 		}
 	}
 

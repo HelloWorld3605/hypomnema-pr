@@ -212,6 +212,14 @@ func routineLine(r routinestore.Routine, bot string, last *routinestore.RoutineR
 		line += " (" + r.PausedReason + ")"
 	}
 
+	if !r.Deliver.None() {
+		// The owner's destination, which a Bot neither sets nor changes (issue #1890).
+		line += "; the owner has its output delivered to " + r.Deliver.String()
+		if !r.DeliverApproved {
+			line += " once he sets it again since the routine changed"
+		}
+	}
+
 	if r.NextRunAt != nil {
 		line += "; next " + at(*r.NextRunAt)
 	}
@@ -231,6 +239,13 @@ func runWords(run routinestore.RoutineRun) string {
 
 	if run.Error != "" {
 		words += ": " + run.Error
+	}
+
+	if run.Delivery != "" {
+		words += "; delivery " + strings.ReplaceAll(run.Delivery, "_", " ")
+		if run.DeliveryError != "" {
+			words += ": " + run.DeliveryError
+		}
 	}
 
 	return words
@@ -446,7 +461,11 @@ func (s *Server) runRoutine(ctx context.Context, a agent, name string) (string, 
 		slog.String("agent", a.name), slog.String("routine", r.ID), slog.String("run", run.ID))
 
 	text := fmt.Sprintf("Run %s of routine %s started; it goes on in the background.", run.ID, r.Name)
-	if r.Announce && r.ChatID != "" {
+	switch {
+	case !r.Deliver.None():
+		text += " What it prints is delivered to " + r.Deliver.String() + " when it ends, as the owner set; a " +
+			"delivery that fails is told in the chat the Routine was made in."
+	case r.Announce && r.ChatID != "":
 		text += " Its result is added to the chat the Routine was made in when it ends."
 	}
 

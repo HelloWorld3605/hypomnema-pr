@@ -589,6 +589,76 @@ test("a Routine's panel shows its facts, script, grants and runs, and its run's 
     })
 })
 
+// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group. Its panel says where it sends
+// by itself, and each run what became of its output: delivered, not delivered with why, or maybe delivered. Once it
+// changed since he set the destination, it says it sends nothing until he sets it again.
+test("a Routine that delivers outside shows where it sends and each run's delivery", async ({
+  page,
+}) => {
+  const group = "whatsapp:main:120363430613150037@g.us"
+  const stats: Routine = {
+    ...sync,
+    name: "secondbite-daily",
+    script: "daily-stats.sh",
+    script_text:
+      "#!/bin/sh\n# Yesterday's SecondBite numbers, in Vietnamese.\nsecondbite-stats --yesterday\n",
+    sentence:
+      "Every day at 8:00 Ho Chi Minh time, coordinator runs the script daily-stats.sh: the SecondBite numbers for the group.",
+    schedule: "every day at 8:00 Ho Chi Minh time",
+    announce: true,
+    created_by: "owner",
+    grants: [],
+    deliver: group,
+    deliver_approved: true,
+  }
+  const runs = [
+    run("rrn_3", {
+      output: "SecondBite hôm qua: 12 đơn, 48 suất, 31 người",
+      delivery: "delivered",
+      delivery_to: group,
+    }),
+    run("rrn_2", {
+      started_at: minutes(-1460),
+      output: "SecondBite hôm qua: 9 đơn",
+      delivery: "not_delivered",
+      delivery_to: group,
+      delivery_error: "whatsapp: the session is not connected now; try again later",
+    }),
+    run("rrn_1", {
+      started_at: minutes(-2900),
+      output: "SecondBite hôm qua: 15 đơn",
+      delivery: "unknown",
+      delivery_to: group,
+      delivery_error: "timed out waiting for message send response",
+    }),
+  ]
+  await fakeServer(page, [{ ...stats, last_run: runs[0] }], { runs })
+  await page.goto("/routines?open=rtn_sync")
+
+  const panel = page.getByRole("complementary", { name: "Routine" })
+  await expect(panel.getByTestId("routine-deliver")).toContainText(
+    "Sent to WhatsApp main · 120363430613150037@g.us by itself",
+  )
+  await expect(panel.getByTestId("run").first()).toContainText("Delivered: SecondBite hôm qua")
+  await expect(panel.getByTestId("run").nth(1)).toContainText(
+    "Not delivered: whatsapp: the session",
+  )
+  await expect(panel.getByTestId("run").nth(2)).toContainText("Maybe delivered")
+  expect(await fits(page)).toBe(true)
+  await shot(page, "routine-deliver")
+
+  await panel.getByText("3 of 3 shown").scrollIntoViewIfNeeded()
+  await shot(page, "routine-deliver-runs")
+
+  await page.unrouteAll()
+  await fakeServer(page, [{ ...stats, deliver_approved: false, last_run: runs[0] }], { runs })
+  await page.goto("/routines?open=rtn_sync")
+  await expect(page.getByTestId("routine-deliver")).toContainText(
+    "Not sent: it changed since you set it. Set it again to send.",
+  )
+  await shot(page, "routine-deliver-stale")
+})
+
 // Scenario: the owner makes a Routine from the page. The quick choices say the schedule in words with its next
 // three runs; a schedule the server refuses says why; a script shows its file and its text.
 test("a Routine is made from the form, with its schedule in words and its next runs", async ({

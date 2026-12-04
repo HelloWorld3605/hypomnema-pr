@@ -4839,9 +4839,17 @@ export type Routine = {
    */
   chat_id?: string;
   /**
-   * A run's answer or a script's output goes to the chat it was made in.
+   * A run's answer or a script's output goes to the chat it was made in, unless it is delivered outside (deliver).
    */
   announce: boolean;
+  /**
+   * Where a script Routine's output is delivered outside Hypomnema, set by the owner (issue #1890): <integration>:<label>:<chat id>, such as whatsapp:main:120363000000000000@g.us; absent for none. A delivered output is not told in the chat the Routine was made in; one that was not delivered is.
+   */
+  deliver?: string;
+  /**
+   * The owner's approval of the destination holds: what the Routine runs, and when, has not changed since he set it. When false, nothing is delivered until he sets it again.
+   */
+  deliver_approved?: boolean;
   next_run_at?: string;
   /**
    * The runs that failed in a row.
@@ -4910,6 +4918,10 @@ export type RoutineSettings = {
    */
   announce?: boolean;
   /**
+   * Only the owner may set this field (issue #1890). Where a script Routine's output is delivered outside Hypomnema, whatsapp:<label>:<chat id>, which is his standing approval of what it sends there; none delivers nowhere. Absent keeps what the Routine has.
+   */
+  deliver?: string;
+  /**
    * The Routine whose run asks, when one does; it is refused.
    */
   from_routine?: string;
@@ -4970,6 +4982,18 @@ export type RoutineRun = {
    * A prompt run's chat.
    */
   chat_id?: string;
+  /**
+   * How the output went to the Routine's destination outside Hypomnema; absent when it delivers nowhere. unknown is a send whose answer was lost: it may be in the chat. empty is an output with nothing to send.
+   */
+  delivery?: 'delivered' | 'not_delivered' | 'unknown' | 'empty';
+  /**
+   * The destination it was for: whatsapp:<label>:<chat id>.
+   */
+  delivery_to?: string;
+  /**
+   * Why it was not delivered, or why it is unknown.
+   */
+  delivery_error?: string;
 };
 
 export type RoutineRunList = {

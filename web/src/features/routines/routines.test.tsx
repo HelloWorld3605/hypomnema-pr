@@ -501,6 +501,73 @@ test("a Routine's panel shows its facts, script, Approval, grants and runs a pag
   )
 })
 
+// Scenario (issue #1890): a script Routine the owner has deliver to a WhatsApp group shows where it sends, and each
+// run says what became of its output: delivered, not delivered with why, or maybe delivered. One changed since he set
+// the destination says it sends nothing until he sets it again.
+test("a Routine that delivers outside shows where, and each run's delivery", async () => {
+  const group = "whatsapp:main:120363000000000001@g.us"
+  server(
+    [
+      routine("rtn_stats", {
+        script: "stats.sh",
+        deliver: group,
+        deliver_approved: true,
+        last_run: run("rrn_3"),
+      }),
+    ],
+    {
+      runs: [
+        run("rrn_3", {
+          routine_id: "rtn_stats",
+          output: "Hôm qua: 12 đơn",
+          delivery: "delivered",
+          delivery_to: group,
+        }),
+        run("rrn_2", {
+          routine_id: "rtn_stats",
+          started_at: minutes(-80),
+          delivery: "not_delivered",
+          delivery_to: group,
+          delivery_error: "whatsapp: the session is not connected now",
+        }),
+        run("rrn_1", {
+          routine_id: "rtn_stats",
+          started_at: minutes(-140),
+          delivery: "unknown",
+          delivery_to: group,
+          delivery_error: "timed out",
+        }),
+      ],
+    },
+  )
+  open("/routines?open=rtn_stats")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  const p = within(panel)
+  expect(await p.findByTestId("routine-deliver")).toHaveTextContent(
+    "Sent to WhatsApp main · 120363000000000001@g.us by itself",
+  )
+  const lines = (await p.findAllByTestId("run")).map((r) => r.textContent)
+  expect(lines[0]).toContain("Delivered: Hôm qua: 12 đơn")
+  expect(lines[1]).toContain("Not delivered: whatsapp: the session is not connected now")
+  expect(lines[2]).toContain("Maybe delivered")
+})
+
+test("a Routine changed since its destination was set says it sends nothing", async () => {
+  server([
+    routine("rtn_changed", {
+      deliver: "whatsapp:main:120363000000000001@g.us",
+      deliver_approved: false,
+    }),
+  ])
+  open("/routines?open=rtn_changed")
+
+  const panel = await screen.findByRole("complementary", { name: "Routine" })
+  expect(await within(panel).findByTestId("routine-deliver")).toHaveTextContent(
+    "Not sent: it changed since you set it. Set it again to send.",
+  )
+})
+
 // Scenario: the owner makes a Routine from the page: weekdays at 7:30 in Ho Chi Minh City, a prompt. The form shows
 // the server's words and next three runs, and refuses a schedule the server refuses before it is sent.
 test("a Routine is made from the form with a quick choice, its words and next runs from the server", async () => {

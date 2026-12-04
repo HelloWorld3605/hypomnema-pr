@@ -2501,6 +2501,30 @@ flowchart LR
     the Routine was made in, unless the owner chose none (`announce` false, `--quiet`). A Routine made without a
     chat tells its result nowhere, and neither does a check that woke nobody, nor a turn that ended without text. The message names its run in a part (`routine_run`, with the Routine's id),
     which the web draws as the run's card; its text is for every other reader.
+  - **Delivery outside** (issue #1890; OpenClaw's announce of a script job's output,
+    `docs/automation/cron-jobs/delivery.md`, `src/cron/delivery-defaults.ts`; Hermes's cron delivery to a platform,
+    `cron/delivery_outcome.py`). The owner may give a script Routine a destination outside Hypomnema,
+    `deliver` = `whatsapp:<label>:<chat id>` (`hypomnema routines set … --deliver whatsapp:main:<group id>`, kept in
+    `routines.deliver`); `--deliver none` takes it away, and a change that names none keeps it. Only the owner's
+    token sets or changes it: a Bot's pi, a coordinator's and a worker's are refused (403), and the store refuses a
+    Bot's change that names one; the Connection must exist. Only a script Routine has one, so no model writes what
+    is sent. Setting it is the owner's standing approval of that Routine's sends there, for the Routine as it is
+    then (`deliver_revision`, the rule of the grants below): a change of what it runs or when, by a Bot or by him,
+    leaves the destination but not the approval (`deliver_approved` false), and a run whose script differs from the
+    Routine's is not delivered either, until he sets it again; a new destination is approved by being set. When a
+    script run succeeds, the runner (`routines.Runner.deliver`) trims what it printed and sends it: nothing when it
+    is empty (`empty`), not delivered when it is longer than 4,096 characters (Hermes's WhatsApp limit;
+    references split instead), else through `routines.Messaging`, which has the service proxy judge it as
+    `whatsapp_send`'s act is (`serviceproxy.Act` with `Preapproved`: `ask` passes without an approval card,
+    `never` and the owner-read-only rule still refuse) and then sends it with the owner's WhatsApp. The run records
+    `delivery` (`delivered`, `not_delivered` with `delivery_error`, `unknown` when WhatsApp's answer was lost,
+    `messaging.ErrMaybeSent`, or `empty`) and `delivery_to`. A delivered output goes only there, not to the Routine's
+    chat too (OpenClaw, `delivery.md` L44); one not delivered, or unknown, is told in that chat with why and the
+    output (through the Bot's Lark Channels when it has no chat), whether or not the Routine announces. Not
+    delivered counts as a failed run of the Routine (alert after 2, pause after 10, below); unknown is neither a
+    failure nor a recovery (OpenClaw). A Bot's own `whatsapp_send` off the owner's turn keeps #748's rule: the
+    destination approves nothing else. `hypomnema routines show`, the Bot's `routines` tool and the web's panel
+    show the destination and each run's delivery.
   - **Who makes one.** The owner and a Bot use the same operation, `PUT /bots/{name}/routines/{routine}`
     (`hypomnema routines set`), and the Routine is on at once (OpenMausBot, `routine-requests.ts` `submit`). A
     Bot's pi does it with its `routines` tool (issue #536, see "An agent's tools"), which calls the same store

@@ -339,3 +339,69 @@ func TestOnlyTheOwnerSetsWhatABotDoesWithHisAccounts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, read, *got.JSON200.OwnerAccounts)
 }
+
+// Scenario (issue #1890): only the owner sets where a Routine's output is delivered outside Hypomnema, since setting
+// it is his standing approval of what the Routine sends there. A Bot's pi, the coordinator and a worker are refused;
+// the owner's names a Connection he has, is shown on the Routine with its approval, and a Bot's later change without
+// one keeps it. Absent, a change keeps it; none takes it away.
+func TestOnlyTheOwnerSetsWhereARoutineDelivers(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	ctx := t.Context()
+	owner, _ := w.token("owner", bearertoken.Owner)
+	coordinator, _ := w.token("pi-coordinator", bearertoken.Coordinator)
+	chat, err := w.svc.CreateChat(ctx, "", "")
+	require.NoError(t, err)
+	pi := w.piToken("pi-coordinator", chat.ID, orchestration.DefaultBotID)
+	worker, err := w.svc.AddAgentSession(ctx, "dsp_1", []string{"whatsapp:main"})
+	require.NoError(t, err)
+
+	_, err = w.svc.SaveServiceConnection(ctx, orchestration.Connection{
+		Integration: "whatsapp", Label: "main", Account: "+84 900 000 001", Secret: "conn-whatsapp-main",
+	}, nil)
+	require.NoError(t, err)
+
+	script, text, minutes := "stats.sh", "#!/bin/sh\necho 12\n", 1440
+	group := "whatsapp:main:120363000000000001@g.us"
+	spec := openapi.RoutineSettings{
+		Kind: openapi.Script, Script: &script, ScriptText: &text, EveryMinutes: &minutes, ChatId: &chat.ID,
+		Deliver: &group,
+	}
+
+	for name, c := range map[string]*openapi.ClientWithResponses{
+		"a bot's pi": pi, "the coordinator": coordinator, "a worker": w.client(worker),
+	} {
+		refused, err := c.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+		require.NoError(t, err)
+		assert.Contains(t, []int{http.StatusForbidden, http.StatusUnauthorized}, refused.StatusCode(), name)
+	}
+
+	unknown := "whatsapp:other:120363000000000001@g.us"
+	spec.Deliver = &unknown
+	missing, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, missing.StatusCode(), "a Connection he does not have")
+
+	spec.Deliver = &group
+	made, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, made.StatusCode(), string(made.Body))
+	assert.Equal(t, group, *made.JSON200.Deliver)
+	assert.True(t, *made.JSON200.DeliverApproved)
+
+	spec.Deliver, spec.ChatId = nil, nil
+	summary := "the numbers for Laura"
+	spec.Summary = &summary
+	kept, err := pi.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, kept.StatusCode(), string(kept.Body))
+	assert.Equal(t, group, *kept.JSON200.Deliver, "a Bot's change keeps the owner's destination")
+
+	none := routinestore.DeliverNone
+	spec.Deliver, spec.ChatId = &none, &chat.ID
+	cleared, err := owner.PutRoutineWithResponse(ctx, orchestration.DefaultBotID, "daily-stats", spec)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, cleared.StatusCode(), string(cleared.Body))
+	assert.Nil(t, cleared.JSON200.Deliver)
+}
