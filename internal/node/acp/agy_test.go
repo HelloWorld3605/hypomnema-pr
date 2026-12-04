@@ -477,6 +477,16 @@ func TestAnAgyWorkerClassifiesFaultLinesPerChunk(t *testing.T) {
 			code:        "usage_limit",
 			wantSummary: "Usage Limit Reached",
 		},
+		"quota notice survives later disconnect auth fault": {
+			chunks: []string{
+				"⚠ Individual quota reached. Resets in 1h.",
+				"Agent connection was lost and could not be re-established: Failed to rebuild agent: UNAUTHENTICATED (code 401)",
+			},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			reset:       time.Hour,
+			wantSummary: "Individual quota reached. Resets in 1h.",
+		},
 		"long warning prose mentioning quota is not a fault": {
 			chunks: []string{"⚠ Note: " + strings.Repeat("quota discussion in prose. ", 100)},
 			class:  "worker_error",

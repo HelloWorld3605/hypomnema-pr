@@ -244,7 +244,7 @@ func TestChunkFailure(t *testing.T) {
 		},
 		{
 			"oversized agent execution error rejected",
-			"Agent execution error: " + strings.Repeat("quota ", 400),
+			"Agent execution error: Agent execution terminated due to error. " + strings.Repeat("quota ", 400),
 			"",
 		},
 		{
@@ -252,6 +252,24 @@ func TestChunkFailure(t *testing.T) {
 			"The log showed Agent connection was lost and could not be re-established: EOF",
 			"",
 		},
+		{
+			"warning note prose naming quota rejected",
+			"⚠ Note: check your quota setting before rerunning.",
+			"",
+		},
+		{
+			"warning prose naming resource exhausted rejected",
+			"⚠ Your app got RESOURCE_EXHAUSTED; retry in 1m.",
+			"",
+		},
+		{
+			"prose starting with agent execution error rejected",
+			"Agent execution error: the quota retry is covered by tests.",
+			"",
+		},
+		{"anchored quota exhausted banner", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
+		{"anchored sign-in banner", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
+		{"anchored no-license banner", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
 	}
 
 	for _, tt := range tests {

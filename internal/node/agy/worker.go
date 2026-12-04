@@ -116,9 +116,9 @@ func WorkerHome(home string, creds Credentials, now time.Time) (args, env []stri
 // AGY_HOME_SKILL_FOLDERS, antigravity-chat-user-skills.ts).
 func SkillsDir(home string) string { return filepath.Join(home, ".gemini", "skills") }
 
-// ChunkFailure classifies one reply chunk of a native agy worker against the shared notice rules (the gateway's
-// isAgentDiagnostic plus Orca's and Hermes's non-"⚠" vendor fault lines), using the gateway's classifyError and
-// failure mapping. Returns nil for ordinary model text.
+// ChunkFailure classifies one reply chunk of a native agy worker against the anchored notice rules (the gateway's
+// quota and provider-failure "⚠" rules, anchored single-line "⚠" account/auth/ban banners, plus Orca's and Hermes's
+// non-"⚠" vendor fault lines), using the gateway's classifyError and failure mapping. Returns nil for ordinary text.
 func ChunkFailure(chunk string) *nodeproto.AgyError {
 	if !isReplyNotice(chunk) {
 		return nil

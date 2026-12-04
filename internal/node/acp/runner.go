@@ -780,7 +780,7 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 	case "agent_message_chunk":
 		if t.signsIn {
 			if fault := agy.ChunkFailure(u.Update.Content.Text); fault != nil {
-				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed || fault.Kind != nodeproto.AgyErrFailed {
+				if t.fault == nil || t.fault.Kind == nodeproto.AgyErrFailed {
 					t.fault = fault
 				}
 

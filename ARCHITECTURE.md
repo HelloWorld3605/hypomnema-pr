@@ -8503,8 +8503,9 @@ Node (`internal/node`):
   or `session/load`, `session/set_model`) has a 60 s deadline (`agyStartupDeadline`, omp and Orca); a timeout stops the
   shim and ends the Dispatch `start_failed` naming the stalled step. agy reports no tokens: the Dispatch records none.
   Each `agent_message_chunk` is classified on its own as it arrives (`agy.ChunkFailure`, reusing the gateway's
-  `isAgentDiagnostic` rules plus Orca's non-`"⚠"` lines and Hermes's usage-limit digest, bounded by length and
-  whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
+  quota/provider-failure `"⚠"` rules, anchored single-line `"⚠"` account/auth/ban banners, plus Orca's and Hermes's
+  anchored non-`"⚠"` vendor notices, bounded by 2048-byte and whole-line/blank-line guards, and kept across daemon
+  adoption in `saved.Fault`); a worker that ends without `finish`
   uses that chunk fault or falls back to `agy.WorkerFailure` on the joined text since the last tool call: a used-up
   quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
   `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
