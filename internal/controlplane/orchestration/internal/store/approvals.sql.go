@@ -368,6 +368,76 @@ func (q *Queries) ListApprovalsByMatch(ctx context.Context, arg ListApprovalsByM
 	return items, nil
 }
 
+const listPendingApprovals = `-- name: ListPendingApprovals :many
+SELECT id, integration, label, "action", action_name, dispatch_id, task_id, run_id, chat_id, asked_by, title, payload, match_hash, status, scope, used_at, created_at, decided_at, routine_id, routine_run_id, standing, expired, attempt_id FROM approvals
+WHERE status = 'pending'
+  AND (CAST(?1 AS TEXT) = '' OR chat_id = ?1)
+  AND (CAST(?2 AS TEXT) = '' OR task_id = ?2)
+  AND (CAST(?3 AS TEXT) = '' OR routine_id = ?3)
+ORDER BY created_at DESC, id DESC
+LIMIT ?4
+`
+
+type ListPendingApprovalsParams struct {
+	ChatID    string
+	TaskID    string
+	RoutineID string
+	MaxRows   int64
+}
+
+// Pending Approvals, the newest first, using the partial index approvals_pending (issue #1897).
+func (q *Queries) ListPendingApprovals(ctx context.Context, arg ListPendingApprovalsParams) ([]Approval, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingApprovals,
+		arg.ChatID,
+		arg.TaskID,
+		arg.RoutineID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Approval{}
+	for rows.Next() {
+		var i Approval
+		if err := rows.Scan(
+			&i.ID,
+			&i.Integration,
+			&i.Label,
+			&i.Action,
+			&i.ActionName,
+			&i.DispatchID,
+			&i.TaskID,
+			&i.RunID,
+			&i.ChatID,
+			&i.AskedBy,
+			&i.Title,
+			&i.Payload,
+			&i.MatchHash,
+			&i.Status,
+			&i.Scope,
+			&i.UsedAt,
+			&i.CreatedAt,
+			&i.DecidedAt,
+			&i.RoutineID,
+			&i.RoutineRunID,
+			&i.Standing,
+			&i.Expired,
+			&i.AttemptID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openQuestionOfDispatch = `-- name: OpenQuestionOfDispatch :one
 SELECT id FROM questions WHERE dispatch_id = ?1 AND status = 'open' AND addressed_to = 'owner'
 ORDER BY created_at DESC LIMIT 1

@@ -311,6 +311,78 @@ func (q *Queries) ListDueReminders(ctx context.Context, now int64) ([]ListDueRem
 	return items, nil
 }
 
+const listOpenQuestions = `-- name: ListOpenQuestions :many
+SELECT id, dispatch_id, task_id, run_id, mode, addressed_to, text, options, status, cancel_reason, answer, answered_by, answered_at, delivered_at, remind_at, created_at, updated_at, header, more FROM questions
+WHERE status = 'open'
+  AND (CAST(?1 AS TEXT) = '' OR run_id = ?1)
+  AND (CAST(?2 AS TEXT) = '' OR run_id IN (SELECT runs.id FROM runs WHERE runs.chat_id = ?2))
+  AND (CAST(?3 AS TEXT) = '' OR task_id = ?3)
+  AND (CAST(?4 AS TEXT) = '' OR dispatch_id = ?4)
+  AND (CAST(?5 AS TEXT) = '' OR addressed_to = ?5)
+ORDER BY created_at, id
+LIMIT ?6
+`
+
+type ListOpenQuestionsParams struct {
+	RunID       string
+	ChatID      string
+	TaskID      string
+	DispatchID  string
+	AddressedTo string
+	MaxRows     int64
+}
+
+// Open questions in the order they were asked, using the partial index questions_open (issue #1897).
+func (q *Queries) ListOpenQuestions(ctx context.Context, arg ListOpenQuestionsParams) ([]Question, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenQuestions,
+		arg.RunID,
+		arg.ChatID,
+		arg.TaskID,
+		arg.DispatchID,
+		arg.AddressedTo,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Question{}
+	for rows.Next() {
+		var i Question
+		if err := rows.Scan(
+			&i.ID,
+			&i.DispatchID,
+			&i.TaskID,
+			&i.RunID,
+			&i.Mode,
+			&i.AddressedTo,
+			&i.Text,
+			&i.Options,
+			&i.Status,
+			&i.CancelReason,
+			&i.Answer,
+			&i.AnsweredBy,
+			&i.AnsweredAt,
+			&i.DeliveredAt,
+			&i.RemindAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Header,
+			&i.More,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQuestions = `-- name: ListQuestions :many
 SELECT id, dispatch_id, task_id, run_id, mode, addressed_to, text, options, status, cancel_reason, answer, answered_by, answered_at, delivered_at, remind_at, created_at, updated_at, header, more FROM questions
 WHERE (CAST(?1 AS TEXT) = '' OR run_id = ?1)
@@ -320,6 +392,7 @@ WHERE (CAST(?1 AS TEXT) = '' OR run_id = ?1)
   AND (CAST(?5 AS TEXT) = '' OR addressed_to = ?5)
   AND (CAST(?6 AS TEXT) = '' OR status = ?6)
 ORDER BY created_at, id
+LIMIT ?7
 `
 
 type ListQuestionsParams struct {
@@ -329,6 +402,7 @@ type ListQuestionsParams struct {
 	DispatchID  string
 	AddressedTo string
 	Status      string
+	MaxRows     int64
 }
 
 // Empty filters match everything; chat_id keeps the questions of the Runs of that chat.
@@ -340,6 +414,7 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 		arg.DispatchID,
 		arg.AddressedTo,
 		arg.Status,
+		arg.MaxRows,
 	)
 	if err != nil {
 		return nil, err
