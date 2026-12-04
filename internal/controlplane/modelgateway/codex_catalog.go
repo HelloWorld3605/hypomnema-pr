@@ -390,8 +390,11 @@ func codexCatalogEntry(name string, order int, upstream, kind string, r Resolved
 	if w := r.ContextWindow.Value; w != nil {
 		entry.set("context_window", *w)
 
-		if entry.int64("max_context_window") < *w {
+		maxW := entry.int64("max_context_window")
+		if maxW < *w {
 			entry.set("max_context_window", *w)
+		} else if maxW > MaxContextWindow {
+			entry.set("max_context_window", MaxContextWindow)
 		}
 	}
 
