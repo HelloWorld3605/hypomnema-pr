@@ -62,6 +62,8 @@ const (
 	ChatContinued ChatKind = "continued"
 	// ChatCut says a restart cut the turn and it is not continued.
 	ChatCut ChatKind = "cut"
+	// ChatMCPApp shows the app of a remote MCP server's tool a Bot called (issue #1772, decision 19, mcpapps.go).
+	ChatMCPApp ChatKind = "mcp_app"
 )
 
 // Limits on chats.
@@ -288,6 +290,8 @@ type ChatMessage struct {
 	Attachments []ChatAttachment
 	// Artifact is what an artifact's message shows (issue #402); nil for other messages.
 	Artifact *ArtifactCard
+	// MCPApp is the app an mcp_app message shows (issue #1772); nil for other messages.
+	MCPApp *MCPAppCard
 	// ApprovalID is the Approval an approval row answers (issue #465); empty for other messages and older rows.
 	ApprovalID string
 	// Approval is that Approval as it was answered, read with the message; nil where the message is read for pi.
@@ -714,7 +718,9 @@ func (s *Service) deleteChatTx(ctx context.Context, tx *sql.Tx, q *store.Queries
 		func(ctx context.Context, id string) error { return channelstore.DeleteChannelChatOfChatTx(ctx, q, id) },
 		// An Inbox item's own chat is no more (issue #1111): the next hand-over opens another.
 		func(ctx context.Context, id string) error { return q.ClearTodoChats(ctx, nullString(id)) },
-		q.ClearMainChat, q.DeleteArtifactsOfChat, q.DeleteChatQueue, q.DeleteChatMessages, q.DeleteChat,
+		q.ClearMainChat, q.DeleteArtifactsOfChat, q.DeleteMCPAppsOfChat,
+		func(ctx context.Context, _ string) error { return q.DeleteUnusedMCPAppPages(ctx) },
+		q.DeleteChatQueue, q.DeleteChatMessages, q.DeleteChat,
 	}
 
 	// The sealed copies of its links' tokens go with the links its artifacts take (issue #996).
@@ -1045,6 +1051,10 @@ func listChatMessages(ctx context.Context, q *store.Queries, chatID string, afte
 
 		if r.ApprovalStatus != "" {
 			m.Approval = chatApproval(r)
+		}
+
+		if r.McpAppID != "" {
+			m.MCPApp = &MCPAppCard{ID: r.McpAppID, Label: r.McpAppLabel, Tool: r.McpAppTool, Title: r.McpAppTitle}
 		}
 
 		out = append(out, m)

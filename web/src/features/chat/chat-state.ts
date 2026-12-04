@@ -6,6 +6,7 @@ import type {
   ChatPart,
   ChatToolActivity,
   ChatWake,
+  McpAppCard,
   QueuedChatMessage,
   SetupChange,
 } from "@/api/generated/types.gen"
@@ -191,10 +192,12 @@ export type ChatItem =
 // the conversation where the Bot made them.
 export type Setup = { id: string; at: string; change?: SetupChange }
 
-// One step of pi's work: a thought, or a tool with its result (absent while it runs).
+// One step of pi's work: a thought, a tool with its result (absent while it runs), or the app of an MCP server's
+// tool it called, shown under its work (issue #1772).
 export type Step =
   | { kind: "thinking"; key: string; text: string }
   | { kind: "tool"; key: string; name: string; args?: Record<string, unknown>; result?: ChatPart }
+  | { kind: "app"; key: string; chat: string; app: McpAppCard }
 
 // What the owner did in this page that the stream does not carry: the messages sent and not kept yet, shown at once
 // as t3code's optimisticUserMessages.ts.
@@ -257,6 +260,12 @@ export function chatItems(view: ChatView, local: Local = {}, setups: Setup[] = [
         items.push({ kind: "owner", key, message: m })
         break
       case "system":
+        // An MCP server's app is part of pi's work: kept while its tool ran, it joins the work's group, as a page
+        // the Bot opened does (issue #1772).
+        if (m.kind === "mcp_app" && m.mcp_app) {
+          step({ kind: "app", key, chat: m.chat_id, app: m.mcp_app }, `a${key}`)
+          break
+        }
         close()
         if (m.kind === "stopped") {
           items.push({ kind: "stopped", key, message: m })

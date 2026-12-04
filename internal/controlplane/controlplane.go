@@ -961,7 +961,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithMachines(machineMgr).WithTerminals(nodeTerminals(nodes)).WithDevices(nodes).
 		WithWorkspaces(nodes.Files, bots).WithChatFiles(newChatFiles(cfg.ChatRmCommand)).
 		WithSecrets(ownerSecrets{vault: secrets, referrers: referrers}).
-		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).
+		WithIntegrations(integrations).WithMessaging(integrations).WithInboxSender(ownerReplies).WithMCPApps(agents).
 		WithInboxChats(secretaryChats).
 		WithApprovals(proxy).WithRelay(proxy).WithLarkChannels(larkSettings).
 		WithSkillSources(skillsource.NewGitHub(&http.Client{Timeout: 2 * time.Minute})).

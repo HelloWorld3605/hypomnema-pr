@@ -383,12 +383,12 @@ type ChatMessage struct {
 	ApprovalID    sql.NullString
 	SenderID      sql.NullString
 	SenderName    sql.NullString
-	Kind          string
 	ReadRun       int64
 	Recall        sql.NullString
 	WakeBy        sql.NullString
 	WakeTodo      sql.NullString
 	Via           sql.NullString
+	Kind          string
 }
 
 type ChatMessagesFt struct {
@@ -917,6 +917,29 @@ type MachineProvider struct {
 	Options     string
 	CreatedAt   int64
 	UpdatedAt   int64
+}
+
+type McpApp struct {
+	ID            string
+	ChatID        string
+	BotID         string
+	MessageSeq    int64
+	Label         string
+	Tool          string
+	Title         string
+	ResourceUri   string
+	PageSha256    string
+	Csp           string
+	PrefersBorder sql.NullInt64
+	ToolInput     string
+	ToolResult    string
+	CreatedAt     int64
+}
+
+type McpAppPage struct {
+	Sha256 string
+	Size   int64
+	Html   string
 }
 
 type McpEventDelivery struct {

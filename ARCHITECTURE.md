@@ -3808,7 +3808,35 @@ flowchart LR
       the types and the Bots it wakes, or error with its reason (the server refused every type, or a subscribe
       failed), when the first subscription ends, and the events delivered and skipped since the start. Poll and push
       delivery (`events/poll`, `events/stream`) are not built.
-    - Not built yet (#1772, steps 8 and 9): apps and Context7 on zm.
+    - **Apps** (decision 19; MCP Apps, `io.modelcontextprotocol/ui`, read at modelcontextprotocol/ext-apps 87bcdc8,
+      `specification/2026-01-26/apps.mdx` and `draft/apps.mdx`). The client declares the extension with the type
+      `text/html;profile=mcp-app` (`mcpclient/apps.go`). A tool whose `_meta.ui.resourceUri` (or the older
+      `_meta["ui/resourceUri"]`) is a `ui://` address has an app; a tool whose `visibility` leaves out `model` is not
+      listed to agents, and one that leaves out `app` is not callable from its page. When a Bot's pi (not a worker)
+      calls such a tool, the control plane answers the agent as for any tool and, after, reads the page with
+      `resources/read` from the same server with the same credential: exactly one content of that type, at most
+      2 MiB, UTF-8, the server's headers hidden in it, its `_meta.ui` (CSP origins, `prefersBorder`) from the
+      content or else the resource listing. Another type, a larger page or none at the address is logged
+      (`agentapi.mcp_app_refused`) and changes nothing of the tool's result. A page shown is kept with the call's
+      arguments and result (at most 6 MiB in all) in `mcp_apps`, its HTML once by SHA-256 in `mcp_app_pages`, and a
+      system message of kind `mcp_app` in the chat (`orchestration.KeepMCPApp`); it lives as long as the chat and
+      is deleted with it. The web chat shows it under pi's work (`web/src/features/mcp-apps`): `GET
+      /chats/{id}/mcp-apps/{app}` gives the app and a token address `/api/v1/mcp-app-frames/<token>` (an hour after
+      its last use, as an artifact's frame), which serves the HTML with a header policy `sandbox allow-scripts
+      allow-forms`, `default-src 'none'`, inline script and style, the declared https/wss origins only, never
+      `'self'`, `frame-ancestors 'self'`; the frame has the same `sandbox` attribute and no `allow-same-origin`, so
+      its origin is opaque and it reaches no cookie, storage or API of the web client. The bridge is the
+      extension's `AppBridge` over `PostMessageTransport` (only the frame's own window is heard; an unknown request
+      is "method not found"): `ui/initialize` (inline only, the chat's width, a height of 80 to 4000 px),
+      then the tool's input and result, `size-changed`, `ui/open-link` (http(s) only, after the owner confirms,
+      in a new tab without referrer) and `tools/call`. A page's tool call goes to `POST
+      /chats/{id}/mcp-apps/{app}/tools/call` and is made by the control plane as the chat's Bot
+      (`agentapi.CallMCPApp`): only a tool of the app's own server that the Bot is still given, that the server's
+      include and exclude lists let through and whose visibility includes `app`, decided by the owner's allow, ask
+      or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
+      `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
+      (camera, microphone), and a rate limit on a page's calls.
+    - Not built yet (#1772, step 9): Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token

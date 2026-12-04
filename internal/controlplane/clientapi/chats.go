@@ -362,6 +362,10 @@ func toChatMessage(m orchestration.ChatMessage) openapi.ChatMessage {
 	out.Artifact = toArtifactCard(m.Artifact)
 	out.ApprovalId = opt(m.ApprovalID)
 
+	if a := m.MCPApp; a != nil {
+		out.McpApp = &openapi.MCPAppCard{Id: a.ID, Server: a.Label, Tool: a.Tool, Title: a.Title}
+	}
+
 	if a := m.Approval; a != nil {
 		out.Approval = &openapi.ChatApproval{
 			Title: a.Title, ActionName: a.ActionName, Status: openapi.ApprovalStatus(a.Status), DecidedAt: a.DecidedAt,

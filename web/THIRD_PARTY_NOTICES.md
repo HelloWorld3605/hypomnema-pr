@@ -180,6 +180,11 @@ Each adapted file names its source.
   steps (`src/components/chain-of-thought.tsx`) are adapted from AI Elements' packages/elements/src/
   chain-of-thought.tsx (https://github.com/vercel/ai-elements, Apache License 2.0, Copyright 2023 Vercel, Inc.);
   the file says what was changed.
+- An MCP app's height bounds and their clamp (`src/features/mcp-apps/mcp-app-state.ts`, issue #1772) are adapted
+  from LibreChat's client/src/utils/mcpApps.ts (`MIN_APP_VIEW_HEIGHT`, `MAX_APP_VIEW_HEIGHT`, `clampAppViewHeight`)
+  at 7e8c879 (https://github.com/danny-avila/LibreChat, MIT, Copyright (c) 2026 LibreChat). See
+  [LibreChat](#librechat). The app's bridge is the MCP Apps extension's own `AppBridge`, a dependency
+  (`@modelcontextprotocol/ext-apps`, MIT), not copied.
 - The YAML editor of an agent (`src/features/agents/yaml-editor.tsx`, `monaco-environment.ts`, `yaml.worker.js`)
   is adapted from Omnara (frontend/apps/web/src/components/agents/AgentConfigYamlEditor.tsx,
   monacoEnvironment.ts, yaml.worker.js, and src/styles/editor.ts), Apache License 2.0.
@@ -728,6 +733,32 @@ OpenMausBot's license:
   components/common/projects/priority-selector.tsx, components/layout/sidebar/create-new-issue/priority-selector.tsx
   and project-selector.tsx, components/layout/headers/projects/filter.tsx, components/layout/command-palette.tsx),
   MIT, Copyright (c) 2025 lndev-ui | Circle Template; each file keeps the notice.
+
+## LibreChat
+
+```text
+MIT License
+
+Copyright (c) 2026 LibreChat
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## OpenClaw
 

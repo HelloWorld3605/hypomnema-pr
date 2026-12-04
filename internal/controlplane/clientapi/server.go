@@ -89,8 +89,11 @@ type Server struct {
 	meetingTickets meetingTickets
 	// trackIdle ends a track that sends no audio for this long; zero: meetingIdle. Tests shorten it.
 	trackIdle time.Duration
-	// frames are the addresses folder pages' files load from in their locked frames (issue #402).
+	// frames are the addresses folder pages' files load from in their locked frames (issue #402), and MCP apps'
+	// pages (issue #1772).
 	frames artifactFrames
+	// mcpApps runs the tools an MCP app's page calls (mcpapps.go); nil: none.
+	mcpApps MCPApps
 	// browser is the browser every agent shares; nil when the control plane has none.
 	browser Browser
 	views   viewTickets
@@ -384,6 +387,9 @@ func (s *Server) Register(mux *http.ServeMux) error {
 	// A folder page's files, for its sandboxed frame, which sends no sign-in: the token in the address is the
 	// permission (issue #402).
 	mux.HandleFunc(artifactFilesPath+"{token}/{path...}", s.artifactFiles)
+
+	// An MCP app's page, for its sandboxed frame, which sends no sign-in either (issue #1772, mcpapps.go).
+	mux.HandleFunc(mcpAppFramesPath+"{token}", s.mcpAppFrame)
 
 	// A view-only link's files (issue #745), checked against the link on every request, as a frame's are.
 	mux.HandleFunc(sharesPath+"{token}/files/{rev}/{path...}", s.shareFiles)
