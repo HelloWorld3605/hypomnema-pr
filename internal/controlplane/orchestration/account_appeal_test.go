@@ -9,8 +9,7 @@ import (
 )
 
 // Scenario (issue #1841): the link Google gives to appeal a suspended account is kept on the account and listed
-// with it, never in a log. An active verification mark owns that one link, so an appeal does not overwrite it; a
-// call that works clears the appeal, and a new sign-in does too.
+// with it, never in a log; a call that works clears it, and clearing it leaves a verification mark's link alone.
 func TestAnAppealLinkIsKeptWithItsAccount(t *testing.T) {
 	t.Parallel()
 
@@ -44,10 +43,9 @@ func TestAnAppealLinkIsKeptWithItsAccount(t *testing.T) {
 	assert.Equal(t, "https://forms.gle/appeal", listed().AppealURL)
 	assert.Nil(t, listed().Verification, "an appeal is not a verification mark")
 
-	// A verification mark owns the link; the appeal cannot overwrite it, and clearing an appeal leaves it.
+	// A verification mark that came after takes the link; clearing an appeal leaves the mark's.
 	_, err = s.MarkAccountVerification(ctx, a.ID, 0, "https://accounts.google.com/verify", "verify", time.Hour)
 	require.NoError(t, err)
-	require.NoError(t, s.SetAccountAppeal(ctx, a.ID, "https://forms.gle/other"))
 
 	marked := listed()
 	require.NotNil(t, marked.Verification)
@@ -88,4 +86,31 @@ func TestSigningInAgainClearsAnAppealLink(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, all, 1)
 	assert.Empty(t, all[0].AppealURL)
+}
+
+// Scenario (issue #1841, review of PR #1862): Google wanted an account verified, and the gateway's next try under it
+// is refused with a typed TOS_VIOLATION and a link to appeal. The newest link Google gave is the one kept and shown,
+// as OmniRoute records whichever verification or appeal link came last on the connection
+// (open-sse/handlers/chatCore/antigravityVerificationState.ts:34-48): the account is listed with the appeal, no longer
+// with a Verify mark. On the reviewed head the appeal was dropped while the mark stood.
+func TestAnAppealOnAnAccountToVerifyIsKept(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s, _, _ := newTestService(t)
+
+	a, err := s.SaveAccountLogin(ctx, AccountLogin{
+		Runtime: "antigravity", ExternalID: "google-1", Label: "google",
+	}, func(id string) string { return "vault:" + id })
+	require.NoError(t, err)
+
+	_, err = s.MarkAccountVerification(ctx, a.ID, 0, "https://accounts.google.com/verify", "verify", time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, s.SetAccountAppeal(ctx, a.ID, "https://forms.gle/appeal"))
+
+	all, err := s.ListAccounts(ctx)
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+	assert.Equal(t, "https://forms.gle/appeal", all[0].AppealURL, "the appeal link is kept")
+	assert.Nil(t, all[0].Verification, "the newer appeal replaces the mark's link")
 }

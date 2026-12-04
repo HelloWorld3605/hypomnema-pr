@@ -486,3 +486,24 @@ func TestOwnerReplacementsRewriteTheSystemInstruction(t *testing.T) {
 		map[string]any{"text": "You are Hermes Agent, who is that?"},
 	}}}, request["contents"], "the user turn keeps the flagged phrase")
 }
+
+// Scenario (ported from OmniRoute, tests/unit/antigravity-verification-url.test.ts:38-57; review of PR #1862): a
+// VALIDATION_REQUIRED whose link is in a google.rpc.Help detail gives that link as the Verify link, which the
+// account's mark keeps; the same Help link on an error that is no verification challenge gives none.
+func TestAVerificationsHelpLinkIsItsValidationURL(t *testing.T) {
+	t.Parallel()
+
+	const link = "https://accounts.google.com/signin/continue?sarp=1&continue=https://x.example"
+
+	withReason := antigravity.ParseFailure(http.StatusForbidden, []byte(`{"error":{"message":"Forbidden","details":[
+	  {"reason":"VALIDATION_REQUIRED"},
+	  {"@type":"type.googleapis.com/google.rpc.Help","links":[{"url":"`+link+`"}]}]}}`))
+	assert.Equal(t, antigravity.ReasonVerification, withReason.Reason)
+	assert.Equal(t, link, withReason.URL)
+	assert.Equal(t, link, withReason.ValidationURL)
+
+	unrelated := antigravity.ParseFailure(http.StatusForbidden, []byte(`{"error":{"message":"Quota exceeded",
+	  "details":[{"@type":"type.googleapis.com/google.rpc.Help","links":[{"url":"`+link+`"}]}]}}`))
+	assert.Empty(t, unrelated.URL)
+	assert.Empty(t, unrelated.ValidationURL)
+}

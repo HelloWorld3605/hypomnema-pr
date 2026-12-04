@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -642,4 +643,41 @@ func TestAnAntigravityImageGoesToAnAccountServedItsModel(t *testing.T) {
 
 	header, _ := got.last(t)
 	assert.Equal(t, "Bearer fake-token-g_ultra", header.Get("Authorization"))
+}
+
+// Scenario (issue #1841, review of PR #1862, TestReviewLegacyImage403StopsOnTheFirstAccount): Antigravity's image
+// model refuses the first of two accounts with a legacy 403 whose detail names TOS_VIOLATION with no
+// google.rpc.ErrorInfo type. As for chat, the refusal is the request's (CLIProxyAPI's
+// parseAntigravityTOSViolationForStatus, commit 5cbb1255): it goes back to the caller after that one call, the
+// second account is not tried, and nothing of the account changes. On the reviewed head the image went on to the
+// second account and came back 200.
+func TestReviewLegacyImage403StopsOnTheFirstAccount(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+
+	backend, got := imageBackend(t, "/v1internal:generateContent", func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			answerWith(http.StatusForbidden, `{"error":{"code":403,"status":"PERMISSION_DENIED",`+
+				`"message":"This service has been disabled in this account for violation of Terms of Service.",`+
+				`"details":[{"reason":"TOS_VIOLATION"}]}}`)(w, r)
+
+			return
+		}
+
+		answerWith(http.StatusOK, antigravityImageAnswer)(w, r)
+	})
+	subs := &imageAccounts{all: []imageAccount{
+		{id: "g_1", runtime: "antigravity", project: "p"}, {id: "g_2", runtime: "antigravity", project: "p"},
+	}}
+	g := newImageGateway(t, subs, "", backend.URL)
+
+	status, _, body := g.post(t, "/v1/images/generations", g.key, `{"prompt":"a fox","model":"antigravity/auto"}`)
+	assert.Equal(t, http.StatusForbidden, status, body)
+	assert.Equal(t, 1, got.calls(), "the second account is not tried")
+	assert.Empty(t, subs.cooled(), "nothing of the account changes")
+
+	rests, err := g.server.ImageRests(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, rests["antigravity"], "no account's image quota rests")
 }
