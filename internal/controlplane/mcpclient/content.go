@@ -20,7 +20,12 @@ const (
 )
 
 // maxContentBytes bounds the JSON data returned by a resource or prompt operation.
-const maxContentBytes = 64 << 10
+// maxContentResponseBytes bounds the HTTP wire response before the SDK decodes it:
+// JSON escaping can expand text up to sixfold, plus room for the MCP envelope.
+const (
+	maxContentBytes         = 64 << 10
+	maxContentResponseBytes = 7 * maxContentBytes
+)
 
 var errContentTooLarge = errors.New("the MCP server's result is too large")
 
@@ -71,8 +76,14 @@ func (s *Session) callContent(ctx context.Context, call Call) (Result, error) {
 		return s.callSkill(ctx, call, args.Name, args.URI)
 	}
 
-	data, err := s.content(ctx, call.Operation, args.URI, args.Name, args.Arguments)
+	limit := &responseLimit{bytes: maxContentResponseBytes}
+	data, err := s.content(context.WithValue(ctx, responseLimitKey{}, limit),
+		call.Operation, args.URI, args.Name, args.Arguments)
 	if err != nil {
+		if limit.exceeded.Load() {
+			return Result{}, errContentTooLarge
+		}
+
 		return Result{}, s.auth.explain(string(call.Operation), err)
 	}
 
@@ -170,6 +181,10 @@ func collectContent[T any](ctx context.Context, list func(context.Context, strin
 		}
 
 		for _, item := range items {
+			if err := checkContentBudget(item, maxContentBytes-size); err != nil {
+				return nil, err
+			}
+
 			raw, err := json.Marshal(item)
 			if err != nil {
 				return nil, err
@@ -200,6 +215,10 @@ func collectContent[T any](ctx context.Context, list func(context.Context, strin
 
 // contentJSON renders server content as JSON text, with no protocol metadata, attachments, or role promotion.
 func (r redactor) contentJSON(data map[string]any) ([]byte, error) {
+	if err := checkContentBudget(data, maxContentBytes); err != nil {
+		return nil, err
+	}
+
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return nil, err
@@ -220,12 +239,224 @@ func (r redactor) contentJSON(data map[string]any) ([]byte, error) {
 
 	omitContentMetadata(tree)
 
-	raw, err = json.Marshal(r.walk(tree, false))
+	redacted := r.walk(tree, false)
+	if err := checkContentBudget(redacted, maxContentBytes); err != nil {
+		return nil, err
+	}
+
+	raw, err = json.Marshal(redacted)
 	if len(raw) > maxContentBytes {
 		return nil, errContentTooLarge
 	}
 
 	return raw, err
+}
+
+// checkContentBudget rejects values whose fields already exceed limit bytes before json.Marshal allocates.
+func checkContentBudget(v any, limit int) error {
+	if limit < 0 {
+		return errContentTooLarge
+	}
+
+	remaining := limit
+
+	return consumeBudget(v, &remaining)
+}
+
+func chargeBudget(remaining *int, n int) error {
+	if n > *remaining {
+		return errContentTooLarge
+	}
+
+	*remaining -= n
+
+	return nil
+}
+
+func base64Len(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+
+	return ((len(b) + 2) / 3) * 4
+}
+
+func consumeBudget(v any, remaining *int) error {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case string:
+		return chargeBudget(remaining, len(x))
+	case []byte:
+		return chargeBudget(remaining, base64Len(x))
+	case json.RawMessage:
+		return chargeBudget(remaining, len(x))
+	case []json.RawMessage:
+		for _, raw := range x {
+			if err := chargeBudget(remaining, len(raw)+1); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	case map[string]any:
+		return consumeMapBudget(x, remaining)
+	case mcp.Meta:
+		return consumeMapBudget(x, remaining)
+	case []any:
+		for _, elem := range x {
+			if err := consumeBudget(elem, remaining); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	case *mcp.Resource:
+		if x == nil {
+			return nil
+		}
+		n := len(x.URI) + len(x.Name) + len(x.Title) + len(x.Description) + len(x.MIMEType)
+		if err := chargeBudget(remaining, n); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case *mcp.Prompt:
+		if x == nil {
+			return nil
+		}
+		if err := chargeBudget(remaining, len(x.Name)+len(x.Title)+len(x.Description)); err != nil {
+			return err
+		}
+		for _, arg := range x.Arguments {
+			if arg == nil {
+				continue
+			}
+			if err := chargeBudget(remaining, len(arg.Name)+len(arg.Title)+len(arg.Description)); err != nil {
+				return err
+			}
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case []*mcp.ResourceContents:
+		for _, c := range x {
+			if err := consumeResourceContentsBudget(c, remaining); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	case *mcp.ResourceContents:
+		return consumeResourceContentsBudget(x, remaining)
+	case []*mcp.PromptMessage:
+		for _, m := range x {
+			if m == nil {
+				continue
+			}
+			if err := chargeBudget(remaining, len(m.Role)); err != nil {
+				return err
+			}
+			if err := consumeBudget(m.Content, remaining); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	case *mcp.TextContent:
+		if x == nil {
+			return nil
+		}
+		if err := chargeBudget(remaining, len(x.Text)); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case *mcp.ImageContent:
+		if x == nil {
+			return nil
+		}
+		if err := chargeBudget(remaining, len(x.MIMEType)+base64Len(x.Data)); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case *mcp.AudioContent:
+		if x == nil {
+			return nil
+		}
+		if err := chargeBudget(remaining, len(x.MIMEType)+base64Len(x.Data)); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case mcp.AudioContent:
+		if err := chargeBudget(remaining, len(x.MIMEType)+base64Len(x.Data)); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case *mcp.EmbeddedResource:
+		if x == nil {
+			return nil
+		}
+		if err := consumeResourceContentsBudget(x.Resource, remaining); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case *mcp.ResourceLink:
+		if x == nil {
+			return nil
+		}
+		n := len(x.URI) + len(x.Name) + len(x.Title) + len(x.Description) + len(x.MIMEType)
+		if err := chargeBudget(remaining, n); err != nil {
+			return err
+		}
+
+		return consumeMapBudget(x.Meta, remaining)
+	case []skillCandidate:
+		for _, c := range x {
+			if err := chargeBudget(remaining, len(c.Name)+len(c.URI)+len(c.Description)); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	case []skillFile:
+		for _, f := range x {
+			if err := chargeBudget(remaining, len(f.Path)+len(f.Text)); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	default:
+		return nil
+	}
+}
+
+func consumeMapBudget(m map[string]any, remaining *int) error {
+	for k, val := range m {
+		if err := chargeBudget(remaining, len(k)); err != nil {
+			return err
+		}
+		if err := consumeBudget(val, remaining); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func consumeResourceContentsBudget(c *mcp.ResourceContents, remaining *int) error {
+	if c == nil {
+		return nil
+	}
+	if err := chargeBudget(remaining, len(c.URI)+len(c.MIMEType)+len(c.Text)+base64Len(c.Blob)); err != nil {
+		return err
+	}
+
+	return consumeMapBudget(c.Meta, remaining)
 }
 
 func omitContentMetadata(v any) {

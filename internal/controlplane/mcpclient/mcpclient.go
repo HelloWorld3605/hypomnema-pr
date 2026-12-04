@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -680,8 +681,8 @@ func (a *authWatch) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 
-	if req.Context().Value(skillResponseLimitKey{}) != nil {
-		resp.Body = http.MaxBytesReader(nil, resp.Body, maxSkillResponseBytes)
+	if limit, ok := req.Context().Value(responseLimitKey{}).(*responseLimit); ok && limit != nil {
+		resp.Body = &limitedBody{rc: http.MaxBytesReader(nil, resp.Body, limit.bytes), exceeded: &limit.exceeded}
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -702,3 +703,27 @@ func (a *authWatch) explain(doing string, err error) error {
 
 	return &redactedError{text: a.redactor().text(wrapped.Error()), err: wrapped}
 }
+
+type responseLimitKey struct{}
+
+type responseLimit struct {
+	bytes    int64
+	exceeded atomic.Bool
+}
+
+type limitedBody struct {
+	rc       io.ReadCloser
+	exceeded *atomic.Bool
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.rc.Read(p)
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		b.exceeded.Store(true)
+	}
+
+	return n, err
+}
+
+func (b *limitedBody) Close() error { return b.rc.Close() }
