@@ -394,28 +394,46 @@ func streamPromptOnce(ctx context.Context, client *Client, sid string, prompt []
 var nativeKinds = map[string]bool{"read": true, "edit": true, "delete": true, "move": true, "search": true,
 	"execute": true, "fetch": true}
 
-// nativeToolStarted says a tool_call update is one of agy's own tools: a kind that acts on the node, which does
-// not name call_mcp_tool or one of the client's tools.
+// mcpToolTitle is how agy titles a call to the MCP server's tools: "call_mcp_tool" (Hermes) or
+// "mcp_ide-tools_<name>" (omp).
+var mcpToolTitle = regexp.MustCompile(`^(?:call_mcp_tool|mcp_ide-tools_\S+)$`)
+
+// nativeToolStarted says a tool_call update is one of agy's own tools: a kind that acts on the node whose title is
+// not an MCP call. Only the parsed title is compared, whole, never the payload.
+//
+// Adapted from oh-my-pi (MIT) packages/ai/src/providers/antigravity-cli/host.ts, #onUpdate: it takes an MCP call
+// by its title (MCP_TOOL_NAME) and ignores the rest of a tool_call.
 func nativeToolStarted(params json.RawMessage, bridge *MCPBridge) bool {
-	var p struct {
-		Update struct {
-			Kind  string `json:"kind"`
-			Title string `json:"title"`
-		} `json:"update"`
+	var outer struct {
+		Update json.RawMessage `json:"update"`
 	}
 
-	if json.Unmarshal(params, &p) != nil || !nativeKinds[strings.ToLower(p.Update.Kind)] {
+	if json.Unmarshal(params, &outer) != nil {
 		return false
 	}
 
-	raw := strings.ToLower(string(params))
-	if strings.Contains(raw, "call_mcp_tool") {
+	payload := params
+	if len(outer.Update) > 0 {
+		payload = outer.Update // the flat shape carries kind and title on params itself
+	}
+
+	var u struct {
+		Kind  string `json:"kind"`
+		Title string `json:"title"`
+	}
+
+	if json.Unmarshal(payload, &u) != nil || !nativeKinds[strings.ToLower(u.Kind)] {
+		return false
+	}
+
+	title := strings.TrimSpace(u.Title)
+	if mcpToolTitle.MatchString(title) {
 		return false
 	}
 
 	if bridge != nil {
 		for _, t := range bridge.tools {
-			if strings.Contains(raw, strings.ToLower(t.Name)) {
+			if strings.EqualFold(title, t.Name) {
 				return false
 			}
 		}

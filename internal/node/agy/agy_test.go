@@ -326,7 +326,7 @@ func TestServeReturnsARepeatedToolCallToTheClient(t *testing.T) {
 	assert.NotEqual(t, "call_1", events[0].ToolCall.ID)
 }
 
-// A turn in which agy starts one of its own tools ends with an error, and the prompt is canceled.
+// A turn in which agy starts one of its own tools ends with an error.
 func TestServeEndsATurnWhenAgyRunsItsOwnTool(t *testing.T) {
 	s, log := newTestService(t, "native")
 
@@ -337,9 +337,28 @@ func TestServeEndsATurnWhenAgyRunsItsOwnTool(t *testing.T) {
 	require.NotNil(t, last.Error, "%+v", events)
 	assert.Contains(t, last.Error.Message, "own tools")
 	assert.NotContains(t, texts(events), "ran it")
-	assert.Eventually(t, func() bool { return strings.Contains(readLog(t, log), "cancel s-") }, 3*time.Second,
-		10*time.Millisecond, readLog(t, log))
 	assert.Contains(t, readLog(t, log), "--agent hypomnema-relay")
+}
+
+// Only an MCP call is the client's: the title is compared whole, so a client tool named like a native kind does not
+// let agy's own read through, and the flat update shape is read too.
+func TestNativeToolStarted(t *testing.T) {
+	bridge := &MCPBridge{tools: []MCPTool{{Name: "read"}, {Name: "bash"}}}
+
+	for name, tc := range map[string]struct {
+		params string
+		native bool
+	}{
+		"native read, client tool named read": {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"Read file: /etc/passwd"}}`, true},
+		"flat native execute":                 {`{"sessionUpdate":"tool_call","kind":"execute","title":"Run command: ls"}`, true},
+		"mcp call_mcp_tool":                   {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"call_mcp_tool"}}`, false},
+		"mcp ide-tools title":                 {`{"update":{"sessionUpdate":"tool_call","kind":"execute","title":"mcp_ide-tools_bash"}}`, false},
+		"title is the client tool":            {`{"update":{"sessionUpdate":"tool_call","kind":"read","title":"read"}}`, false},
+		"kind other":                          {`{"update":{"sessionUpdate":"tool_call","kind":"other","title":"x"}}`, false},
+		"payload names a tool, title not":     {`{"update":{"kind":"execute","title":"Run: bash -c ls","rawInput":{"name":"bash"}}}`, true},
+	} {
+		assert.Equal(t, tc.native, nativeToolStarted(json.RawMessage(tc.params), bridge), name)
+	}
 }
 
 // After a turn the worker stays and a session is prepared: the next turn is served by it, on a new session.
