@@ -1,6 +1,7 @@
 package zalo
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -89,10 +90,17 @@ func TestQueuedMediaRetriesAndRecordsFailures(t *testing.T) {
 			name: "DNS timeout", attempts: retry,
 			transportErr: &net.DNSError{Err: "i/o timeout", Name: "cdn.example.test", IsTimeout: true},
 		},
-		{name: "HTTP 202", status: http.StatusAccepted, attempts: retry[:1]},
+		{name: "HTTP 202 throughout", status: http.StatusAccepted, attempts: retry, reason: "HTTP 202"},
+		{name: "HTTP 202 then success", status: http.StatusAccepted, thenOK: true, attempts: retry[:2]},
+		{name: "HTTP 400", status: http.StatusBadRequest, attempts: retry[:1], reason: "HTTP 400"},
+		{name: "non-public link", attempts: retry[:1], transportErr: errNotPublic, reason: errNotPublic.Error()},
 		{
-			name: "no IPv6 route", attempts: retry[:1],
+			name: "no IPv6 route", attempts: retry[:1], reason: syscall.EHOSTUNREACH.Error(),
 			transportErr: &net.OpError{Op: "dial", Net: "tcp6", Err: syscall.EHOSTUNREACH},
+		},
+		{
+			name: "network unreachable", attempts: retry[:1], reason: syscall.ENETUNREACH.Error(),
+			transportErr: &net.OpError{Op: "dial", Net: "tcp6", Err: syscall.ENETUNREACH},
 		},
 	}
 
@@ -204,5 +212,148 @@ func TestMediaRetriesARecordedFailure(t *testing.T) {
 		data, err := os.ReadFile(path) //nolint:gosec // The download wrote this path under the test's temporary directory.
 		require.NoError(t, err)
 		assert.Equal(t, testPhoto, string(data))
+	})
+}
+
+func TestPreferIPv4Dialer(t *testing.T) {
+	noIPv4 := &net.DNSError{Err: "no such host", Name: "cdn.example.test", IsNotFound: true}
+	noRoute := &net.OpError{Op: "dial", Net: "tcp6", Err: syscall.EHOSTUNREACH}
+	refused := &net.OpError{Op: "dial", Net: "tcp4", Err: syscall.ECONNREFUSED}
+
+	t.Run("prefers tcp4 when IPv4 succeeds", func(t *testing.T) {
+		var tried []string
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+
+		dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			return c1, nil
+		})
+
+		conn, err := dial(t.Context(), "tcp", "cdn.example.test:443")
+		require.NoError(t, err)
+		assert.Equal(t, c1, conn)
+		assert.Equal(t, []string{"tcp4"}, tried)
+	})
+
+	t.Run("falls back to tcp6 when tcp4 fails", func(t *testing.T) {
+		var tried []string
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+
+		dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			if network == "tcp4" {
+				return nil, noIPv4
+			}
+
+			return c1, nil
+		})
+
+		conn, err := dial(t.Context(), "tcp", "cdn.example.test:443")
+		require.NoError(t, err)
+		assert.Equal(t, c1, conn)
+		assert.Equal(t, []string{"tcp4", "tcp6"}, tried)
+	})
+
+	t.Run("surfaces tcp4 error when both fail on dual-stack host", func(t *testing.T) {
+		var tried []string
+		dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			if network == "tcp4" {
+				return nil, refused
+			}
+
+			return nil, noRoute
+		})
+
+		_, err := dial(t.Context(), "tcp", "cdn.example.test:443")
+		require.ErrorIs(t, err, syscall.ECONNREFUSED)
+		assert.Equal(t, []string{"tcp4", "tcp6"}, tried)
+	})
+
+	t.Run("surfaces tcp6 unreachable error on IPv6-only host", func(t *testing.T) {
+		var tried []string
+		dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			if network == "tcp4" {
+				return nil, noIPv4
+			}
+
+			return nil, noRoute
+		})
+
+		_, err := dial(t.Context(), "tcp", "cdn.example.test:443")
+		require.ErrorIs(t, err, syscall.EHOSTUNREACH)
+		assert.Equal(t, []string{"tcp4", "tcp6"}, tried)
+	})
+
+	t.Run("does not fall back on errNotPublic", func(t *testing.T) {
+		var tried []string
+		dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			return nil, errNotPublic
+		})
+
+		_, err := dial(t.Context(), "tcp", "internal.example.test:443")
+		require.ErrorIs(t, err, errNotPublic)
+		assert.Equal(t, []string{"tcp4"}, tried)
+	})
+
+	t.Run("passes literal IPs and explicit networks through", func(t *testing.T) {
+		for _, tc := range []struct{ network, addr string }{
+			{network: "tcp", addr: "[2001:db8::1]:443"},
+			{network: "tcp", addr: "203.0.113.1:443"},
+			{network: "tcp6", addr: "cdn.example.test:443"},
+		} {
+			var tried []string
+			dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+				tried = append(tried, network)
+				return nil, noRoute
+			})
+
+			_, err := dial(t.Context(), tc.network, tc.addr)
+			require.ErrorIs(t, err, syscall.EHOSTUNREACH)
+			assert.Equal(t, []string{tc.network}, tried)
+		}
+	})
+
+	t.Run("stops before tcp6 when context is canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var tried []string
+		dial := preferIPv4(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			cancel()
+
+			return nil, context.Canceled
+		})
+
+		_, err := dial(ctx, "tcp", "cdn.example.test:443")
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, []string{"tcp4"}, tried)
+	})
+}
+
+func TestDownloadQueuedSilencesCanceledContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		acc, job := keptPhoto(t, func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		acc.svc.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			acc.downloadQueued(ctx, job)
+		}()
+
+		synctest.Wait()
+		cancel()
+		<-done
+
+		assert.Empty(t, logs.String(), "shutdown cancellation should not warn")
 	})
 }

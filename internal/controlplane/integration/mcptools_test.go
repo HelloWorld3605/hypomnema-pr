@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,4 +267,134 @@ func TestACallGoesOutWithTheKeptHeaderWhichTheAgentNeverSees(t *testing.T) {
 	text := res.Tool.Content[0].(*mcp.TextContent).Text //nolint:forcetypeassert // test
 	assert.Equal(t, "you sent [REDACTED]", text, "the server was sent the key, and its answer does not show it")
 	assert.NotContains(t, text, "ctx7-secret")
+}
+
+// Scenario (#1819): while a hanging MCP server stalls one refresh, concurrent listings return the cached tools
+// immediately instead of queueing on the lock; after the refresh times out, subsequent listings back off until the
+// retry window elapses and recover once the server answers again.
+func TestAHangingServerServesCachedToolsWhileRefreshingAndBacksOff(t *testing.T) {
+	t.Parallel()
+
+	var (
+		hanging     atomic.Bool
+		hangCalls   atomic.Int32
+		hangEntered = make(chan struct{}, 4)
+		release     = make(chan struct{})
+	)
+
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+			c.TTLMs = 0
+		},
+	})
+	mcpSrv.AddTool(&mcp.Tool{Name: "query-docs", InputSchema: map[string]any{"type": "object"}},
+		func(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+		})
+
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv },
+		&mcp.StreamableHTTPOptions{Stateless: true})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+
+		var msg struct {
+			Method string `json:"method"`
+		}
+
+		_ = json.Unmarshal(body, &msg)
+
+		if hanging.Load() && msg.Method == "tools/list" {
+			hangCalls.Add(1)
+			select {
+			case hangEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+
+			return
+		}
+
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+
+	base, ok := srv.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	w := newWorld(t)
+	svc := integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.MCP()).
+		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
+	t.Cleanup(svc.CloseMCP)
+
+	_, err := svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{URL: srv.URL})
+	require.NoError(t, err)
+
+	// Warm the cache.
+	tools, err := svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	require.Equal(t, []string{"docs__query-docs"}, names(tools))
+
+	// Make the server hang on the next listing.
+	hanging.Store(true)
+
+	// Start one refresh that will block on the hanging server until its own deadline expires.
+	refreshCtx, cancelRefresh := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancelRefresh()
+
+	refreshDone := make(chan []integration.MCPTool, 1)
+	go func() {
+		got, gotErr := svc.MCPTools(refreshCtx, "docs")
+		if gotErr == nil {
+			refreshDone <- got
+		} else {
+			refreshDone <- nil
+		}
+	}()
+
+	select {
+	case <-hangEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh never reached the hanging server")
+	}
+
+	// While the refresh is stuck on the hanging server, a concurrent caller gets the cached list immediately without
+	// hitting the server again.
+	concurrentCtx, cancelConcurrent := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancelConcurrent()
+
+	got, err := svc.MCPTools(concurrentCtx, "docs")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"docs__query-docs"}, names(got))
+	assert.Equal(t, int32(1), hangCalls.Load(), "concurrent caller must not start a second refresh")
+
+	// Wait for the stalled refresh to time out and return the stale cached list.
+	select {
+	case refreshed := <-refreshDone:
+		assert.Equal(t, []string{"docs__query-docs"}, names(refreshed))
+	case <-time.After(5 * time.Second):
+		t.Fatal("stalled refresh did not finish")
+	}
+
+	// During the backoff window, subsequent listings return the cached list immediately without hitting the server.
+	got, err = svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"docs__query-docs"}, names(got))
+	assert.Equal(t, int32(1), hangCalls.Load(), "listing during backoff must not hit the server")
+
+	// Once the server recovers and the backoff window passes, listing refreshes and picks up new tools.
+	hanging.Store(false)
+	mcpSrv.AddTool(&mcp.Tool{Name: "after-recovery", InputSchema: map[string]any{"type": "object"}},
+		func(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+		})
+	w.clock.advance(6 * time.Second)
+
+	got, err = svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"docs__after-recovery", "docs__query-docs"}, names(got))
 }

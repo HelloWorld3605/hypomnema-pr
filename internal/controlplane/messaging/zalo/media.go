@@ -87,11 +87,15 @@ func (a *account) startMedia(ctx context.Context) {
 }
 
 func (a *account) downloadQueued(ctx context.Context, job mediaJob) {
-	ctx, cancel := context.WithTimeout(ctx, mediaTimeout)
+	dlCtx, cancel := context.WithTimeout(ctx, mediaTimeout)
 	defer cancel()
 
-	if _, err := a.download(ctx, job); err != nil && !errors.Is(err, errNoMessage) {
-		a.svc.log.WarnContext(ctx, "zalo: a file could not be downloaded", slog.String("message", job.id),
+	if _, err := a.download(dlCtx, job); err != nil && !errors.Is(err, errNoMessage) {
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			return
+		}
+
+		a.svc.log.WarnContext(dlCtx, "zalo: a file could not be downloaded", slog.String("message", job.id),
 			slog.String("error", err.Error()))
 	}
 }
@@ -278,6 +282,7 @@ type httpStatusError int
 func (e httpStatusError) Error() string { return fmt.Sprintf("HTTP %d", e) }
 
 func (e httpStatusError) serverError() bool { return e >= 500 && e < 600 }
+func (e httpStatusError) clientError() bool { return e >= 400 && e < 500 }
 
 // fetchWithRetry follows Hermes's two increasing waits within the caller's download deadline.
 func (s *Service) fetchWithRetry(ctx context.Context, url string, limit int64) ([]byte, string, error) {
@@ -298,7 +303,7 @@ func (s *Service) fetchWithRetry(ctx context.Context, url string, limit int64) (
 
 func retryableMediaError(err error) bool {
 	if status, ok := errors.AsType[httpStatusError](err); ok {
-		return status == http.StatusTooManyRequests || status.serverError()
+		return status == http.StatusAccepted || status == http.StatusTooManyRequests || status.serverError()
 	}
 	if dns, ok := errors.AsType[*net.DNSError](err); ok {
 		return !dns.IsNotFound && dns.IsTimeout
@@ -314,8 +319,14 @@ func mediaFailureReason(err error) string {
 	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
 		return dns.Error()
 	}
-	if status, ok := errors.AsType[httpStatusError](err); ok && status.serverError() {
-		return status.Error()
+	if status, ok := errors.AsType[httpStatusError](err); ok {
+		if status == http.StatusAccepted || status.serverError() ||
+			(status.clientError() && status != http.StatusTooManyRequests) {
+			return status.Error()
+		}
+	}
+	if errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, errNotPublic) {
+		return err.Error()
 	}
 	_, gone := errors.AsType[goneError](err)
 	_, large := errors.AsType[tooLargeError](err)
@@ -426,7 +437,7 @@ func newHTTP() *http.Client {
 
 	transport := http.DefaultTransport.(*http.Transport).Clone() //nolint:forcetypeassert // The standard library's.
 	transport.Proxy = nil
-	transport.DialContext = dialer.DialContext
+	transport.DialContext = preferIPv4(dialer.DialContext)
 
 	return &http.Client{
 		Transport: transport,
@@ -438,6 +449,50 @@ func newHTTP() *http.Client {
 			return nil
 		},
 	}
+}
+
+type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// preferIPv4 dials IPv4 before IPv6 for "tcp" hostnames so a host without IPv6 routing reaches dual-stack CDNs
+// without hitting EHOSTUNREACH/ENETUNREACH, while still falling back to IPv6 for IPv6-only hosts.
+func preferIPv4(dial dialFunc) dialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if network != "tcp" {
+			return dial(ctx, network, addr)
+		}
+
+		if host, _, err := net.SplitHostPort(addr); err == nil {
+			if _, err := netip.ParseAddr(host); err == nil {
+				return dial(ctx, network, addr)
+			}
+		}
+
+		conn, err4 := dial(ctx, "tcp4", addr)
+		if err4 == nil || errors.Is(err4, errNotPublic) || ctx.Err() != nil {
+			return conn, err4
+		}
+
+		conn6, err6 := dial(ctx, "tcp6", addr)
+		if err6 == nil {
+			return conn6, nil
+		}
+
+		if isNoIPv4Address(err4) {
+			return nil, err6
+		}
+
+		return nil, err4
+	}
+}
+
+func isNoIPv4Address(err error) bool {
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsNotFound {
+		return true
+	}
+
+	_, addrErr := errors.AsType[*net.AddrError](err)
+
+	return addrErr
 }
 
 // forgetFiles removes an account's kept files, when its link is ended.

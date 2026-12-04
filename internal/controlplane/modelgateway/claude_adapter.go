@@ -241,9 +241,10 @@ func claudeCode(failure *claude.Failure, h http.Header) CoolingCode {
 		return CoolingUsageLimit
 	}
 
-	// A 429 whose words name the window it used up, its 5-hour or weekly limit (issue #1335, row 3, "or a named
-	// window"; review of PR #1342).
-	if failure.Status == http.StatusTooManyRequests && claudeWindowText.MatchString(failure.Message) {
+	// A 429 (or SSE rate_limit_error) whose words name the window it used up, its 5-hour or weekly limit (issue #1335,
+	// row 3, "or a named window"; review of PR #1342; issue #1835).
+	if (failure.Status == http.StatusTooManyRequests || failure.Type == "rate_limit_error") &&
+		claudeWindowText.MatchString(failure.Message) {
 		return CoolingUsageLimit
 	}
 
@@ -276,7 +277,11 @@ func (s *Server) claudeAnswer(
 			}
 
 			if rest {
-				s.claudeCool(ctx, token, failure, claudeCode(failure, nil), false)
+				code := claudeCode(failure, nil)
+				s.claudeCool(ctx, token, failure, code, false)
+				if code == CoolingUsageLimit {
+					s.refreshLimits(ctx, token.AccountID)
+				}
 			}
 
 			return claudeRefusal(failure, now)
