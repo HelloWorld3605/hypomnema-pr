@@ -2512,6 +2512,59 @@ flowchart LR
     the Routine was made in, unless the owner chose none (`announce` false, `--quiet`). A Routine made without a
     chat tells its result nowhere, and neither does a check that woke nobody, nor a turn that ended without text. The message names its run in a part (`routine_run`, with the Routine's id),
     which the web draws as the run's card; its text is for every other reader.
+  - **Delivery outside** (issue #1890; OpenClaw's announce of a script job's output,
+    `docs/automation/cron-jobs/delivery.md`, `src/cron/delivery-defaults.ts`; Hermes's cron delivery to a platform,
+    `cron/delivery_outcome.py`). The owner may give a script Routine a list of destinations outside Hypomnema,
+    each `<integration>:<label>:<chat id>` with the integration `whatsapp` or `zalo` (`hypomnema routines set …
+    --deliver whatsapp:main:<group id> --deliver zalo:main:<group id>`, the flag repeated or the targets joined by
+    commas, as Hermes's `_resolve_delivery_targets` reads a job's `deliver`; a target named twice is kept once). The
+    list is kept in `routines.deliver`, joined by commas, and the API's `deliver` is an array. `--deliver none`
+    clears it. Omitting the flag keeps the stored list. Only the owner's token sets or changes it: a Bot's pi, a
+    coordinator's and a worker's are refused (403), and the store refuses a Bot's change that names one; each
+    Connection must exist. Only a script Routine has one, so no model writes what is sent. Setting it is the owner's
+    standing approval of that Routine's sends to exactly that list, for the Routine as it is then
+    (`deliver_revision`, the rule of the grants below): a change of what it runs or when, by a Bot or by him,
+    leaves the list but not the approval (`deliver_approved` false), and a run whose script differs from the
+    Routine's is not delivered either, until he sets it again. Before its sends a run claims them against the list it
+    read (`BeginRoutineDelivery` matches `deliver`, order included, and the revisions), so a list changed meanwhile
+    sends to no target; the list and its revision are read again right before each send (the text and the file
+    when they go apart), and the service proxy judges each send, so a list cleared or changed, or a policy set to
+    `never`, while the run delivers stops every send not yet started, recorded not delivered with why (OpenClaw
+    checks a standing grant when it is used, `operator-approval-standing-grants.worker.ts`). When a script run succeeds, the runner (`routines.Runner.deliver`) trims what it printed
+    and sends it to each target in turn: nothing when it is empty (`empty`), not delivered when it is longer than
+    4,096 characters (Hermes's WhatsApp limit; references split instead), else through `routines.Messaging`, which
+    has the service proxy judge each send as `whatsapp_send`'s or `zalo_send`'s act is (`serviceproxy.Act` with
+    `Preapproved`, action `<integration>.send`: `ask` passes without an approval card, `never` and the
+    owner-read-only rule still refuse) and then sends it with the owner's WhatsApp or Zalo
+    (`messaging/zalo/send.go`). A target that fails is recorded on its own and the others still go.
+  - **A delivered file** (issue #1890, row 8; Hermes's `extract_media` in `gateway/platforms/base.py`, OpenClaw's
+    `MEDIA:` lines limited to the allowed local roots, `docs/tools/index.md`). A script run has an output
+    directory, `$HYPOMNEMA_ROUTINE_OUTPUT` (`$run/out` in the launcher, the only directory of the run's folder the
+    box may write). The script writes one file there and names it on a line `MEDIA:<path>` of its output; the
+    line is taken out of the text sent. After a script that succeeded, the launcher, outside the box, runs
+    `hypomnema routines attach <routine> --run-file <key> --from <dir>` with the coordinator's token, which reads
+    the directory through `os.Root`, so a link that leads outside it is refused, and posts the file, or why there
+    is none, to `POST /routines/{id}/attachment` (`AttachRoutineFile`, the coordinator's token only, the run named
+    by its key; the runner keeps it in memory for that run). A path outside the directory, a second file, a
+    missing or unreadable file, or a file over the channel's bound (50 MiB for WhatsApp, after OpenClaw's
+    `DEFAULT_WHATSAPP_MEDIA_MAX_MB`, and for Zalo, `messaging/zalo/media.go`) is not delivered, with the reason;
+    nothing is cut. No `MEDIA:` line sends the text alone. WhatsApp sends the file as a document with the text as
+    its caption when the caption fits; Zalo, whose bridge sends a file and a text as two messages, gets the text
+    first and then the file.
+  - **Delivery records.** Each target gets its record in `routine_runs.deliveries` (JSON: `to`, `delivery`,
+    `error`): `delivered`, `not_delivered` with the error, `unknown` when the answer was lost
+    (`messaging.ErrMaybeSent`: WhatsApp's receipt, or a Zalo send whose bridge answer timed out or ended), or
+    `empty`. The records are written before the sends with no outcome and filled in as each send ends; if the
+    control plane restarts first, a target with none is unknown, the run keeps its script result and gets no
+    catch-up (Hermes, `cron/delivery_queue.py`). The run's `delivery` sums them: not delivered if any is, else
+    unknown if any is, else delivered, else empty. A delivered output goes only to the destinations (OpenClaw,
+    `delivery.md` L44). A target not delivered or unknown is told in the Routine's chat with why and the output
+    (through the Bot's Lark Channels when it has no chat), whether or not the Routine announces. Not delivered
+    counts as a failed run of the Routine (alert after 2, pause after 10, below); unknown is neither a failure nor
+    a recovery (OpenClaw). A Bot's own `whatsapp_send` off the owner's turn keeps #748's rule: the list approves
+    nothing else. The CLI, the Bot's `routines` tool and the web show the list with each target's last outcome
+    (`last_deliveries` of the newest run that delivered); the Routine's history shows each run's records, and the
+    chat card shows which target failed or is unknown and why.
   - **Who makes one.** The owner and a Bot use the same operation, `PUT /bots/{name}/routines/{routine}`
     (`hypomnema routines set`), and the Routine is on at once (OpenMausBot, `routine-requests.ts` `submit`). A
     Bot's pi does it with its `routines` tool (issue #536, see "An agent's tools"), which calls the same store
