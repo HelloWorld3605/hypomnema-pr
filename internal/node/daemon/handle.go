@@ -88,6 +88,8 @@ func (d *Daemon) handle(ctx context.Context, msg nodeproto.Message) error {
 		return d.openTerminal(msg.Payload)
 	case nodeproto.TypeFilesRequest:
 		return d.answerFiles(msg.Payload) //nolint:contextcheck // answered on the daemon's own context
+	case nodeproto.TypeCheckpointRequest:
+		return d.answerCheckpoint(msg.Payload) //nolint:contextcheck // answered on the daemon's own context
 	case nodeproto.TypeDeviceStart, nodeproto.TypeDeviceStop:
 		d.phone(msg.Type)
 
@@ -330,7 +332,7 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 	for !d.diskWorkers.TryRLock() {
 		select {
 		case <-ctx.Done():
-			_ = d.worker(h.ID).Stopped(d.base) //nolint:contextcheck // report with the uncanceled daemon context
+			_ = d.worker(h.ID).Stopped(d.base, nil) //nolint:contextcheck // report with the uncanceled daemon context
 			return nil
 		case <-time.After(50 * time.Millisecond):
 		}
@@ -343,14 +345,14 @@ func (d *Daemon) startAccepted(ctx context.Context, h statedb.Dispatch) error {
 		}
 	}
 	if ctx.Err() != nil {
-		_ = d.worker(h.ID).Stopped(d.base) //nolint:contextcheck // report with the uncanceled daemon context
+		_ = d.worker(h.ID).Stopped(d.base, nil) //nolint:contextcheck // report with the uncanceled daemon context
 		return nil
 	}
 	err := d.runner.Start(ctx, h, d.worker(h.ID))
 	if ctx.Err() != nil && d.base.Err() == nil {
 		switch {
 		case err != nil:
-			_ = d.worker(h.ID).Stopped(d.base) //nolint:contextcheck // report with the uncanceled daemon context
+			_ = d.worker(h.ID).Stopped(d.base, nil) //nolint:contextcheck // report with the uncanceled daemon context
 		case d.wasReleased(h.ID):
 			// The control plane took the Dispatch back while it started: its worker is released, never stopped, so
 			// no stop retries the kill of its scope (N4; review round 1 of PR #1709).
@@ -455,8 +457,8 @@ func (w *Worker) reportAs(ctx context.Context, reportID, kind string, payload an
 	return r.ReportID, nil
 }
 
-// Started reports the worker's process and its CLI session.
-func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) error {
+// Started reports the worker's process, its CLI session, and optional pre-turn checkpoint.
+func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string, cp *nodeproto.Checkpoint) error {
 	h, err := w.d.db.Get(ctx, w.id)
 	if err != nil {
 		return err
@@ -464,7 +466,9 @@ func (w *Worker) Started(ctx context.Context, processRef, cliSessionRef string) 
 
 	r := nodeproto.Report{
 		ReportID: w.d.newID("rep"), Kind: nodeproto.ReportStarted, DispatchID: w.id, Epoch: h.Epoch,
-		Payload: mustJSON(nodeproto.Started{ProcessRef: processRef, CLISessionRef: cliSessionRef}),
+		Payload: mustJSON(nodeproto.Started{
+			ProcessRef: processRef, CLISessionRef: cliSessionRef, Checkpoint: cp,
+		}),
 	}
 	if err := w.d.db.Start(ctx, processRef, r); err != nil {
 		return err
@@ -522,12 +526,18 @@ func (w *Worker) finish(ctx context.Context, f nodeproto.Finished) error {
 // Exited reports that the worker's process ended without a final report.
 // The report says it was queued from a confirmed exit record, which is what the Runner reports from (review
 // round 1 of PR #1709), so a later hello's confirms_exits covers it and never an earlier release's.
-func (w *Worker) Exited(ctx context.Context) error {
-	return w.end(ctx, nodeproto.ReportExited, nodeproto.Exited{Confirmed: true})
+func (w *Worker) Exited(ctx context.Context, cp *nodeproto.Checkpoint) error {
+	return w.end(ctx, nodeproto.ReportExited, nodeproto.Exited{Confirmed: true, Checkpoint: cp})
 }
 
 // Stopped confirms a requested stop.
-func (w *Worker) Stopped(ctx context.Context) error { return w.end(ctx, nodeproto.ReportStopped, nil) }
+func (w *Worker) Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error {
+	if cp != nil {
+		return w.end(ctx, nodeproto.ReportStopped, nodeproto.Stopped{Checkpoint: cp})
+	}
+
+	return w.end(ctx, nodeproto.ReportStopped, nil)
+}
 
 // end queues the final report; End stamps it with the epoch held as the worker ends.
 func (w *Worker) end(ctx context.Context, kind string, payload any) error {

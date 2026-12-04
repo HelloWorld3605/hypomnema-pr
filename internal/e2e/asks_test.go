@@ -152,7 +152,7 @@ func TestAQuestionRelayedTwiceIsAskedOnce(t *testing.T) {
 	task := w.task()
 
 	worker := r.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 
 	first, err := worker.Ask(t.Context(), 4, askedQuestion())
@@ -175,7 +175,7 @@ func TestAWithdrawnQuestionIsNeverAsked(t *testing.T) {
 	task := w.task()
 
 	worker := first.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.startRecorded(worker.ID())
 	require.NoError(t, stop())
 

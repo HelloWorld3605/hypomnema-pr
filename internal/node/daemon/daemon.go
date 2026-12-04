@@ -28,6 +28,7 @@ import (
 
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/node/terminal"
+	"github.com/kl3inIT/hypomnema/internal/node/worktree"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
@@ -59,7 +60,7 @@ var errLeaseRefused = errors.New("the control plane refused a lease heartbeat")
 // daemon's.
 type Reporter interface {
 	ID() string
-	Started(ctx context.Context, processRef, cliSessionRef string) error
+	Started(ctx context.Context, processRef, cliSessionRef string, cp *nodeproto.Checkpoint) error
 	// Ask queues the question the worker asked as bridge question seq, under a report id derived from it (issue
 	// #1553, Q5), and returns that id.
 	Ask(ctx context.Context, seq int, a nodeproto.Ask) (string, error)
@@ -71,8 +72,8 @@ type Reporter interface {
 	MessageAcked(ctx context.Context, ack nodeproto.MessageAck) error
 	PublishedHead(ctx context.Context, head nodeproto.PublishedHead) error
 	Finished(ctx context.Context, f nodeproto.Finished) error
-	Exited(ctx context.Context) error
-	Stopped(ctx context.Context) error
+	Exited(ctx context.Context, cp *nodeproto.Checkpoint) error
+	Stopped(ctx context.Context, cp *nodeproto.Checkpoint) error
 }
 
 // Runner runs workers. Its methods return quickly, but for Start; what a
@@ -158,6 +159,14 @@ type Config struct {
 	// Agy serves the model gateway's Antigravity turns with the official CLI (issue #1867); nil: the node answers
 	// that it has none.
 	Agy Agy
+	// Checkpoints diffs and restores hidden Git checkpoints in a worktree (issue #1980); nil: unsupported.
+	Checkpoints Checkpoints
+}
+
+// Checkpoints performs hidden Git checkpoint diff and restore operations on a worktree (worktree.Maker).
+type Checkpoints interface {
+	DiffCheckpoints(ctx context.Context, path, fromRef, toRef string, maxBytes int) (worktree.CheckpointDiff, error)
+	RestoreCheckpoint(ctx context.Context, path, targetRef, preRewindRef string) (worktree.RestoreResult, error)
 }
 
 // Agy serves one agy request (internal/node/agy.Service).

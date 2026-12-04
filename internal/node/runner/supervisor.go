@@ -261,6 +261,8 @@ type Worker struct {
 	started          bool
 	startFailure     string
 	stoppedUnstarted bool
+	// preCheckpoint holds the best-effort hidden Git snapshot captured before the shim launched (issue #1980).
+	preCheckpoint *nodeproto.Checkpoint
 	// startCause is the cancel cause of the context the worker's start ran with, nil while it is not canceled (nil
 	// for an adopted worker): read whenever it is asked, it says whether a release or the daemon's shutdown canceled
 	// the start (spared).
@@ -346,7 +348,7 @@ func (w *Worker) Started(ctx context.Context, session string) {
 		}
 	}
 
-	if err := w.r.Started(ctx, "shim:"+strconv.Itoa(pid), session); err != nil {
+	if err := w.r.Started(ctx, "shim:"+strconv.Itoa(pid), session, w.preCheckpoint); err != nil {
 		w.startFailed(ctx, err)
 		return
 	}
@@ -514,7 +516,10 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		return err
 	}
 
-	var hostEnv []string
+	var (
+		hostEnv       []string
+		preCheckpoint *nodeproto.Checkpoint
+	)
 
 	if o.Repo != "" {
 		// The node's own clone and fetch use a fresh token of the owner's GitHub App when the offer is the App's,
@@ -545,6 +550,8 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 		if err := maker.Ensure(ctx, src, startBranch(o), o.TaskID, o.Worktree); err != nil {
 			return err
 		}
+
+		preCheckpoint = s.captureTurnCheckpoint(ctx, d.ID, o, "pre")
 	} else if err := os.MkdirAll(o.Worktree, 0o700); err != nil {
 		return fmt.Errorf("making the worktree: %w", err)
 	}
@@ -605,7 +612,10 @@ func (s *Supervisor) Start(ctx context.Context, rt Runtime, d statedb.Dispatch, 
 	}
 	started = true
 
-	w := &Worker{id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o}
+	w := &Worker{
+		id: d.ID, dir: dir, socketDir: socketDir, pid: pid, r: r, turn: launch.Turn, offer: o,
+		preCheckpoint: preCheckpoint,
+	}
 	w.startCause = cancelCause(ctx)
 	s.initLoopGuard(w, launch.Format)
 
@@ -1765,6 +1775,8 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	s.setEmptying(w, true)
 	s.forget(w)
 
+	postCheckpoint := s.captureTurnCheckpoint(ctx, w.id, w.offer, "post")
+
 	w.mu.Lock()
 	stopping := w.stopping
 	w.mu.Unlock()
@@ -1786,7 +1798,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	kills := max(exit.OOMKills, s.scopeKills(w))
 	if kills > 0 && !stopping {
 		ex.Reason = nodeproto.ExitOOMKilled
-		s.endedForMemory(ctx, w, started, oomSummary(kills), ex, res)
+		s.endedForMemory(ctx, w, started, oomSummary(kills), ex, res, postCheckpoint)
 
 		return
 	}
@@ -1796,7 +1808,7 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	w.mu.Unlock()
 
 	if uncontained != "" && !stopping {
-		s.endedUncontained(ctx, w, started, uncontained, ex, res)
+		s.endedUncontained(ctx, w, started, uncontained, ex, res, postCheckpoint)
 
 		return
 	}
@@ -1806,13 +1818,13 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	w.mu.Unlock()
 
 	if loopHalted != "" && !stopping {
-		s.endedForToolLoop(ctx, w, started, loopHalted, ex, res)
+		s.endedForToolLoop(ctx, w, started, loopHalted, ex, res, postCheckpoint)
 
 		return
 	}
 
 	if stopping {
-		w.Report(ctx, w.r.Stopped(ctx))
+		w.Report(ctx, w.r.Stopped(ctx, postCheckpoint))
 
 		return
 	}
@@ -1835,16 +1847,21 @@ func (s *Supervisor) ended(ctx context.Context, w *Worker, exit shim.Exit) {
 	switch {
 	case !started && (!res.Done || unqueued):
 		summary := FirstLine(w.startFailure, res.Failure, exit.Error, stderr(w.dir))
-		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{Class: "start_failed", Summary: summary, Exit: ex}))
+		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
+			Class: "start_failed", Summary: summary, Exit: ex, Checkpoint: postCheckpoint,
+		}))
 	case finished:
 		w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
 			Summary: final.Summary, Evidence: final.Evidence, Gate: final.Gate, Exit: ex, Usage: res.Usage,
+			Checkpoint: postCheckpoint,
 		}))
 	case !res.Done && res.Failure == "":
 		// No result and nothing said: the outcome is unknown.
-		w.Report(ctx, w.r.Exited(ctx))
+		w.Report(ctx, w.r.Exited(ctx, postCheckpoint))
 	default:
-		w.Report(ctx, w.r.Finished(ctx, w.turn.Outcome(ex)))
+		out := w.turn.Outcome(ex)
+		out.Checkpoint = postCheckpoint
+		w.Report(ctx, w.r.Finished(ctx, out))
 	}
 }
 
@@ -1916,7 +1933,7 @@ func (s *Supervisor) emptyAfterEnd(ctx context.Context, w *Worker, held string, 
 // then what the worker said, its finish report's summary and evidence included. A worker killed before its CLI said
 // it started did run: it is reported started first, so it does not end as a start that failed.
 func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool, oom string, ex nodeproto.Exit,
-	res Result,
+	res Result, postCP *nodeproto.Checkpoint,
 ) {
 	// An adopted worker counts as started on the node, but the control plane may not have been told: an earlier
 	// daemon may have ended before its started report went (review round 2). It is said again; a control plane
@@ -1925,10 +1942,10 @@ func (s *Supervisor) endedForMemory(ctx context.Context, w *Worker, started bool
 	case !started:
 		w.Started(ctx, "")
 	case w.adopted:
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), ""))
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
-	f := nodeproto.Finished{Class: "worker_error", Exit: ex, Usage: res.Usage}
+	f := nodeproto.Finished{Class: "worker_error", Exit: ex, Usage: res.Usage, Checkpoint: postCP}
 	said := res.Failure
 
 	final, finished, err := bridge.Finished(bridge.Dir(w.dir))
@@ -2077,17 +2094,17 @@ func (s *Supervisor) scopeKills(w *Worker) int64 {
 // workers' slice (review round 3): it failed, and says why. As after a kill for memory, the control plane is told it
 // started first, which it refuses when it knew.
 func (s *Supervisor) endedUncontained(ctx context.Context, w *Worker, started bool, why string, ex nodeproto.Exit,
-	res Result,
+	res Result, postCP *nodeproto.Checkpoint,
 ) {
 	switch {
 	case !started:
 		w.Started(ctx, "")
 	case w.adopted:
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), ""))
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
 	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
-		Class: "worker_error", Exit: ex, Usage: res.Usage,
+		Class: "worker_error", Exit: ex, Usage: res.Usage, Checkpoint: postCP,
 		Summary: "the worker could not be moved into " + nodeproto.WorkerSlice + ": " + why,
 	}))
 }
@@ -2183,17 +2200,17 @@ func (s *Supervisor) observeJournalLine(ctx context.Context, w *Worker, line []b
 // endedForToolLoop reports a worker halted by the live tool-loop guard as worker_error with the
 // explicit loop reason (issue #1989), mirroring endedForMemory and endedUncontained.
 func (s *Supervisor) endedForToolLoop(ctx context.Context, w *Worker, started bool, why string, ex nodeproto.Exit,
-	res Result,
+	res Result, postCP *nodeproto.Checkpoint,
 ) {
 	switch {
 	case !started:
 		w.Started(ctx, "")
 	case w.adopted:
-		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), ""))
+		w.Report(ctx, w.r.Started(ctx, "shim:"+strconv.Itoa(w.shimPID()), "", w.preCheckpoint))
 	}
 
 	w.Report(ctx, w.r.Finished(ctx, nodeproto.Finished{
-		Class: "worker_error", Exit: ex, Usage: res.Usage, Summary: why,
+		Class: "worker_error", Exit: ex, Usage: res.Usage, Summary: why, Checkpoint: postCP,
 	}))
 }
 

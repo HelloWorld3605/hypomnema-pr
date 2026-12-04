@@ -64,6 +64,8 @@ type Service struct {
 	shareVault ShareVault
 	// shareViews are the openings of links not written yet (issue #996).
 	shareViews *shareViews
+	// checkpointRPC asks connected nodes to diff or restore hidden worktree checkpoints (issue #1980).
+	checkpointRPC CheckpointRPC
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,

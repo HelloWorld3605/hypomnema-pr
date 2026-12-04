@@ -477,17 +477,15 @@ func (s *Service) ReportStarted(ctx context.Context, call NodeCall, processRef, 
 			return err
 		}
 
-		if cliSessionRef == "" {
-			return nil
+		if cliSessionRef != "" {
+			if err := q.SetCLISessionRef(ctx, store.SetCLISessionRefParams{
+				CliSessionRef: nullString(cliSessionRef), Now: now, ID: d.ConversationID,
+			}); err != nil {
+				return fmt.Errorf("recording the CLI session of %s: %w", d.ID, err)
+			}
 		}
 
-		if err := q.SetCLISessionRef(ctx, store.SetCLISessionRefParams{
-			CliSessionRef: nullString(cliSessionRef), Now: now, ID: d.ConversationID,
-		}); err != nil {
-			return fmt.Errorf("recording the CLI session of %s: %w", d.ID, err)
-		}
-
-		return nil
+		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
 }
 
@@ -536,7 +534,11 @@ func (s *Service) ReportStopped(ctx context.Context, call NodeCall) error {
 		case DispatchCanceled:
 			return nil
 		case DispatchStopping, DispatchStopUnknown:
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		default:
 			return fmt.Errorf("%w: dispatch %s is %s; no stop was requested", ErrConflict, d.ID, d.Status)
 		}
@@ -556,7 +558,11 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 
 		switch DispatchStatus(d.Status) {
 		case DispatchStopping:
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		case DispatchStopUnknown:
 			// A stop that was not confirmed in time is confirmed only by an exit that is (issue #1548, N2): an exit an
 			// earlier release queued may be one it assumed.
@@ -565,9 +571,17 @@ func (s *Service) ReportExited(ctx context.Context, call NodeCall) error {
 					ErrConflict, d.ID, d.Status)
 			}
 
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		case DispatchStarting, DispatchRunning:
-			return markUnknown(ctx, q, now, d, DispatchUnknown, UnknownExitedUnreported)
+			if err := markUnknown(ctx, q, now, d, DispatchUnknown, UnknownExitedUnreported); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		default:
 			return fmt.Errorf("%w: dispatch %s is %s", ErrConflict, d.ID, d.Status)
 		}
@@ -650,7 +664,11 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		// does (ReportExited; Orca's workerReportRefusal and observeWorkerEnd's settleWorkerStop): the Task is
 		// canceled, or fails with the loop guard's reason and runs again by the breaker's rules (issue #1496).
 		if st == DispatchStopping {
-			return s.settleStopped(ctx, q, now, d)
+			if err := s.settleStopped(ctx, q, now, d); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		}
 
 		if !slices.Contains(reportable[st], o.Class) {
@@ -658,7 +676,11 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		}
 
 		if o.Gate != nil {
-			return s.settleGated(ctx, q, now, d, o)
+			if err := s.settleGated(ctx, q, now, d, o); err != nil {
+				return err
+			}
+
+			return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 		}
 
 		if o.ResumeFailed && o.Class == FailureWorkerError {
@@ -676,10 +698,12 @@ func (s *Service) ReportFinished(ctx context.Context, call NodeCall, o Outcome) 
 		// A session that outgrew the window fails again when resumed (issue #1052): the next Dispatch opens a new
 		// Conversation. The failure still counts toward the breaker, so a Task that overflows each time stops.
 		if o.ContextOverflow && o.Class == FailureWorkerError {
-			return closeConversation(ctx, q, now, d.ConversationID, CloseContextOverflow)
+			if err := closeConversation(ctx, q, now, d.ConversationID, CloseContextOverflow); err != nil {
+				return err
+			}
 		}
 
-		return nil
+		return recordReportedCheckpoint(ctx, q, now, d.TaskID, d.ID, call.Checkpoint)
 	})
 }
 

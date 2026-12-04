@@ -481,6 +481,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
+	svc.WithCheckpointRPC(nodes)
 	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
 	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
 	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
