@@ -34,11 +34,21 @@ type Scheduled struct {
 	Escalations []Escalation
 }
 
-// Schedule makes one pass in one transaction.
+// Schedule makes one pass in one transaction. When ReadDB shows no schedulable
+// tasks, it returns without acquiring a BEGIN IMMEDIATE write transaction.
 func (s *Service) Schedule(ctx context.Context) (Scheduled, error) {
 	out := Scheduled{Created: []string{}, Escalations: []Escalation{}}
 
-	err := s.write(ctx, func(q *store.Queries, now int64) error {
+	ready, err := s.read().ListSchedulableTasks(ctx, s.clock.Now().UnixMilli())
+	if err != nil {
+		return Scheduled{}, fmt.Errorf("scheduling: listing ready tasks: %w", err)
+	}
+
+	if len(ready) == 0 {
+		return out, nil
+	}
+
+	err = s.write(ctx, func(q *store.Queries, now int64) error {
 		p, err := loadPlacement(ctx, q, now)
 		if err != nil {
 			return err
@@ -719,11 +729,11 @@ func (s *Service) unplaceable(ctx context.Context, q *store.Queries, now int64, 
 	return nil
 }
 
-// Loop runs Reap and then Schedule every ScheduleEvery and whenever a commit
-// signals, until ctx ends. A signal from its own pass is dropped; the next
-// tick covers any commit that came during the pass.
+// Loop runs Reap and then Schedule every ScheduleEvery and whenever a
+// scheduler-relevant commit signals, until ctx ends. A signal from its own
+// pass is dropped; the next tick covers any commit that came during the pass.
 func (s *Service) Loop(ctx context.Context) error {
-	wake := s.Subscribe(ctx)
+	wake := s.SubscribeTopics(ctx, TopicOrchestration, TopicProfiles)
 	tick := time.NewTicker(ScheduleEvery)
 
 	defer tick.Stop()
