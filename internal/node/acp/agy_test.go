@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
+	"github.com/kl3inIT/hypomnema/internal/node/bridge"
 	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
@@ -385,5 +386,274 @@ func TestAnAgyWorkerTimesOutAStalledHandshake(t *testing.T) {
 		require.Len(t, r.finished, 1)
 		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
 		assert.Equal(t, "added the button", r.finished[0].Summary)
+	})
+}
+
+// Scenario (issue #2023, gap 8): a native agy worker does not auto-approve commands, writes, network fetches,
+// warned options, or interaction_ questions. Non-safe session/request_permission calls are raised through the
+// worker's question path (bridge + Supervisor) and agy receives the coordinator/owner's decision; safe local
+// read-only requests (kind "read" without network/URL targets, or kind "think") are auto-answered with allow_once
+// only (never widening to allow_always). When no answer arrives in time or the question is refused, the runtime
+// cancels rather than allows, records why, and the turn does not claim success.
+func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
+	t.Parallel()
+
+	t.Run("command asks and forwards decision", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_cmd","title":"Run command: git push",` +
+			`"kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow",` +
+			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 10 * time.Second
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking a question; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for permission question")
+		}
+
+		assert.Equal(t, "coordinator", asked.ask.To)
+		assert.Contains(t, asked.ask.Text, "git push")
+		require.Len(t, asked.ask.Options, 2)
+		assert.Equal(t, "Allow", asked.ask.Options[0].Label)
+		assert.Equal(t, "Deny", asked.ask.Options[1].Label)
+
+		// Answer with Deny (option index 1); agy must receive "deny", never auto-"allow".
+		denyIdx := 1
+		g.sup.Asked("dsp_1", asked.reportID, "q_perm_1")
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_perm_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		r.wait(t)
+		assert.Contains(t, g.said(), "permission selected deny")
+		assert.NotContains(t, g.said(), "permission selected allow")
+	})
+
+	t.Run("interaction question asks and forwards chosen option", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"interaction_1",` +
+			`"title":"Which database should I use?","status":"pending"},"options":[` +
+			`{"optionId":"opt_sqlite","name":"SQLite","kind":"allow_once"},` +
+			`{"optionId":"opt_pg","name":"PostgreSQL","kind":"allow_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 10 * time.Second
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking interaction question; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for interaction question")
+		}
+
+		assert.Contains(t, asked.ask.Text, "Which database should I use?")
+		require.Len(t, asked.ask.Options, 2)
+		assert.Equal(t, "SQLite", asked.ask.Options[0].Label)
+		assert.Equal(t, "PostgreSQL", asked.ask.Options[1].Label)
+
+		pgIdx := 1
+		g.sup.Asked("dsp_1", asked.reportID, "q_int_1")
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_int_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &pgIdx},
+		})
+
+		r.wait(t)
+		assert.Contains(t, g.said(), "permission selected opt_pg")
+	})
+
+	t.Run("network read is not auto-approved", func(t *testing.T) {
+		t.Parallel()
+
+		// agy 1.5.24 maps read_url_content to toolCall.kind "read"; a URL target reaches the network and must ask.
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_url",` +
+			`"title":"https://example.com/secret","kind":"read","status":"pending",` +
+			`"rawInput":{"url":"https://example.com/secret"}},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 10 * time.Second
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("network read was auto-approved instead of asking; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for network read permission question")
+		}
+
+		denyIdx := 1
+		g.sup.Asked("dsp_1", asked.reportID, "q_url_1")
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_url_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		r.wait(t)
+		assert.Contains(t, g.said(), "permission selected deny")
+	})
+
+	t.Run("warned read is not auto-approved", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_warn","title":"Read /etc/hosts",` +
+			`"kind":"read","status":"pending"},"options":[{"optionId":"always","name":"Allow always",` +
+			`"kind":"allow_always","_meta":{"agy.security.warning":` +
+			`{"message":"Broad access outside workspace"}}},{"optionId":"allow","name":"Allow",` +
+			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 10 * time.Second
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("warned read was auto-approved instead of asking; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for warned read permission question")
+		}
+
+		assert.Contains(t, asked.ask.Text, "Broad access outside workspace")
+
+		denyIdx := 2
+		g.sup.Asked("dsp_1", asked.reportID, "q_warn_1")
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_warn_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		r.wait(t)
+		assert.Contains(t, g.said(), "permission selected deny")
+	})
+
+	t.Run("safe local read is auto-answered with allow_once only", func(t *testing.T) {
+		t.Parallel()
+
+		// Offers both allow_always and allow_once: safe local read picks allow_once and never widens to allow_always.
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_read","title":"Read SKILL.md",` +
+			`"kind":"read","status":"pending","locations":[{"path":"/worktree/SKILL.md"}]},"options":[` +
+			`{"optionId":"always","name":"Allow always","kind":"allow_always"},` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Empty(t, r.asks, "safe local read must not block on a question")
+		assert.Contains(t, g.said(), "permission selected allow")
+		assert.NotContains(t, g.said(), "permission selected always")
+	})
+
+	t.Run("safe think is auto-answered with allow_once", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_think","title":"Waiting...",` +
+			`"kind":"think","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Empty(t, r.asks)
+		assert.Contains(t, g.said(), "permission selected allow")
+	})
+
+	t.Run("no answer in time cancels and fails turn", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_timeout",` +
+			`"title":"Run command: rm -rf dist","kind":"execute","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 500 * time.Millisecond
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking before timeout; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for permission question")
+		}
+
+		// Deliberately do not answer the question.
+		r.wait(t)
+
+		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
+		assert.NotContains(t, g.said(), "permission selected allow")
+		assert.True(t, bridge.Withdrawn(bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1")), asked.seq),
+			"timed-out permission question must be withdrawn")
+
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.Contains(t, f.Summary, "timed out")
+		assert.Contains(t, f.Summary, "Run command: rm -rf dist")
+	})
+
+	t.Run("refused question cancels and fails turn", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_refused",` +
+			`"title":"Edit config.yaml","kind":"edit","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 10 * time.Second
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("runtime ended without asking; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for permission question")
+		}
+
+		g.sup.Refused("dsp_1", asked.reportID, "dispatch already waits for an answer")
+
+		r.wait(t)
+		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.Contains(t, f.Summary, "dispatch already waits for an answer")
 	})
 }

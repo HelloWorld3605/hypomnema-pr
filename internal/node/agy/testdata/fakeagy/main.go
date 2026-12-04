@@ -21,12 +21,18 @@ import (
 )
 
 var (
-	out     = bufio.NewWriter(os.Stdout)
-	outMu   sync.Mutex
-	prompts int
-	cancels = map[string]chan struct{}{}
-	mu      sync.Mutex
+	out       = bufio.NewWriter(os.Stdout)
+	outMu     sync.Mutex
+	prompts   int
+	cancels   = map[string]chan struct{}{}
+	permResps = map[string]chan permOutcome{}
+	mu        sync.Mutex
 )
+
+type permOutcome struct {
+	Outcome  string `json:"outcome"`
+	OptionID string `json:"optionId"`
+}
 
 func write(format string, args ...any) {
 	outMu.Lock()
@@ -115,6 +121,9 @@ func main() {
 			ID     json.RawMessage `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result struct {
+				Outcome permOutcome `json:"outcome"`
+			} `json:"result"`
 		}
 
 		if json.Unmarshal([]byte(line), &m) != nil {
@@ -239,6 +248,19 @@ func main() {
 			mu.Unlock()
 
 			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], cancelled)
+		case "":
+			if len(m.ID) == 0 {
+				continue
+			}
+
+			mu.Lock()
+			ch := permResps[id]
+			delete(permResps, id)
+			mu.Unlock()
+
+			if ch != nil {
+				ch <- m.Result.Outcome
+			}
 		}
 	}
 }
@@ -249,6 +271,44 @@ func end(id, stop string) {
 
 func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
 	switch mode {
+	case "permission":
+		reqRaw := os.Getenv("FAKE_AGY_PERMISSION_REQ")
+		if reqRaw == "" {
+			reqRaw = `{"sessionId":"` + sid + `","toolCall":{"toolCallId":"call_1","title":"Run command: ls","kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		}
+
+		ch := make(chan permOutcome, 1)
+
+		mu.Lock()
+		permResps["77"] = ch
+		mu.Unlock()
+
+		write(`{"jsonrpc":"2.0","id":77,"method":"session/request_permission","params":%s}`, reqRaw)
+
+		select {
+		case resp := <-ch:
+			logLine(strings.TrimSpace("permission " + resp.Outcome + " " + resp.OptionID))
+
+			if resp.Outcome == "selected" {
+				if os.Getenv("FAKE_AGY_NO_FINISH") != "1" {
+					_ = bridge.Finish(toolsDir, bridge.Final{
+						Summary: "permission " + resp.OptionID,
+					})
+				}
+
+				end(id, "end_turn")
+
+				return
+			}
+
+			end(id, "cancelled")
+		case <-cancelled:
+			logLine("permission cancelled-by-turn")
+			end(id, "cancelled")
+		case <-time.After(15 * time.Second):
+			logLine("permission fake-timeout")
+			end(id, "cancelled")
+		}
 	case "worker":
 		if delay, err := time.ParseDuration(os.Getenv("FAKE_AGY_PROMPT_DELAY")); err == nil && delay > 0 {
 			select {
