@@ -8,8 +8,9 @@
 -- A look's suggestion is an Inbox item of a new source kind, look. SQLite cannot change a column's check in place:
 -- todos is rebuilt from its definition now, that of 00212 (its Up, every source kind it allows), in the same order;
 -- its events and the review limits that name an item (review_stall_todos) are kept aside and put back, as 00212
--- does. No other table has a foreign key to todos, and neither table has a trigger. Down puts back 00212's
--- definition and drops only the look items, with their events and the items marked their duplicates.
+-- does, and its indexes are made again, todos_open_due of 00239 included. No other table has a foreign key to
+-- todos, and neither table has a trigger. Down puts back 00212's definition with the same indexes and drops only the
+-- look items, with their events and the items marked their duplicates.
 
 -- +goose Up
 
@@ -183,6 +184,9 @@ CREATE INDEX todos_attempt ON todos (work_attempt) WHERE work_attempt IS NOT NUL
 CREATE INDEX todos_work ON todos (work_kind, work_id) WHERE work_kind IS NOT NULL;
 CREATE INDEX todos_chat ON todos (chat_id) WHERE chat_id IS NOT NULL;
 CREATE INDEX todos_project ON todos (project_id) WHERE project_id IS NOT NULL;
+-- 00239's partial index of the to-dos not closed, which the rebuild drops with the table (issue #1897).
+CREATE INDEX todos_open_due ON todos (coalesce(due_at, 9223372036854775807), created_at, id)
+    WHERE state NOT IN ('done', 'dropped', 'duplicate');
 
 CREATE TABLE todo_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -339,6 +343,9 @@ CREATE INDEX todos_attempt ON todos (work_attempt) WHERE work_attempt IS NOT NUL
 CREATE INDEX todos_work ON todos (work_kind, work_id) WHERE work_kind IS NOT NULL;
 CREATE INDEX todos_chat ON todos (chat_id) WHERE chat_id IS NOT NULL;
 CREATE INDEX todos_project ON todos (project_id) WHERE project_id IS NOT NULL;
+-- 00239's partial index of the to-dos not closed, which the rebuild drops with the table (issue #1897).
+CREATE INDEX todos_open_due ON todos (coalesce(due_at, 9223372036854775807), created_at, id)
+    WHERE state NOT IN ('done', 'dropped', 'duplicate');
 
 CREATE TABLE todo_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

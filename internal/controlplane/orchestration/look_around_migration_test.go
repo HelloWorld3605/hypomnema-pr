@@ -75,7 +75,8 @@ func TestMigrationMakesALookASourceOfItems(t *testing.T) {
 
 		for _, index := range []string{
 			"todos_idempotency", "todos_state_due", "todos_duplicate_of", "todos_approval", "todos_attempt",
-			"todos_work", "todos_chat", "todos_project", "todo_events_todo", "look_runs_bot", "look_runs_running",
+			"todos_work", "todos_chat", "todos_project", "todos_open_due", "todo_events_todo", "look_runs_bot",
+			"look_runs_running",
 		} {
 			var n int
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'index'
