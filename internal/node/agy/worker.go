@@ -1,17 +1,97 @@
 package agy
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
+// WorkerMinimumVersion is the oldest agy a native worker runs on: releases older than 1.5.15 end the turn while
+// subagents are still running, and releases before 1.5.10 do not keep session/prompt open for backgrounded commands
+// (Orca's ANTIGRAVITY_ACP_DIALECT.outdatedBelow, src/main/acp/acp-dialects/antigravity-dialect.ts:253-256). The
+// gateway keeps MinimumVersion (1.5.5), which only needs --gemini-dir home isolation for single-turn chat relay.
+const WorkerMinimumVersion = "1.5.15"
+
+const (
+	// workerVersionTimeout bounds `agy --version` before a worker turn starts (matches node.go's versionTimeout).
+	workerVersionTimeout = 10 * time.Second
+	// maxVersionOutput caps what `agy --version` may print so a broken binary cannot exhaust memory.
+	maxVersionOutput = 4 << 10
+	// maxVersionShown bounds how much of an unparseable version line goes into an error message.
+	maxVersionShown = 80
+)
+
 // The native agy worker (issue #1956): agy's own agent loop, driven over ACP by internal/node/acp as omp and opencode
 // are, on a home of its Conversation's own. What it shares with the gateway's turns is here: the launch on a home,
-// the token files, and how agy's fault lines read.
+// the token files, the version check, and how agy's fault lines read.
+
+// CheckWorkerVersion runs `bin --version` once offline and refuses a binary older than WorkerMinimumVersion or one
+// whose version does not parse, reusing the gateway's version parser (parseVersion, versionAtLeast; fail-closed as
+// Orca's isCompatibleAntigravityHostAcp and hasReachedAppVersion). Errors wrap ErrBinary.
+func CheckWorkerVersion(ctx context.Context, bin string, env []string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	vctx, cancel := context.WithTimeout(ctx, workerVersionTimeout)
+	defer cancel()
+
+	var stdout bytes.Buffer
+
+	cmd := exec.CommandContext(vctx, bin, "--version")
+	cmd.Stdout = &capped{w: &stdout, left: maxVersionOutput}
+	cmd.WaitDelay = time.Second
+
+	base := env
+	if len(base) == 0 {
+		base = os.Environ()
+	}
+
+	cmd.Env = append(slices.Clone(base), "AGY_CLI_DISABLE_AUTO_UPDATE=true", "BROWSER="+noBrowser())
+
+	if runErr := cmd.Run(); runErr != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		var exit *exec.ExitError
+
+		switch {
+		case errors.Is(vctx.Err(), context.DeadlineExceeded):
+			return fmt.Errorf("%w: agy --version did not answer within %s", ErrBinary, workerVersionTimeout)
+		case errors.As(runErr, &exit):
+			return fmt.Errorf("%w: agy --version exited with %s", ErrBinary, exit.ProcessState)
+		default:
+			return fmt.Errorf("%w: running agy --version: %w", ErrBinary, runErr)
+		}
+	}
+
+	version := strings.TrimSpace(firstLine(stdout.String()))
+	if _, ok := parseVersion(version); !ok {
+		shown := version
+		if runes := []rune(shown); len(runes) > maxVersionShown {
+			shown = string(runes[:maxVersionShown]) + "…"
+		}
+
+		return fmt.Errorf("%w: agy --version returned unparseable version %q (need at least %s)",
+			ErrBinary, shown, WorkerMinimumVersion)
+	}
+
+	if !versionAtLeast(version, WorkerMinimumVersion) {
+		return fmt.Errorf("%w: agy %s is older than %s", ErrBinary, version, WorkerMinimumVersion)
+	}
+
+	return nil
+}
 
 // WorkerHome readies an agy worker's home: the account's token pair written into it, which agy refreshes there for
 // the worker's life, and the arguments and variables of `agy acp` on it (launchSpec's), to set over the worker's own

@@ -89,7 +89,7 @@ var _ runner.Runtime = (*ACPRuntime)(nil)
 // Prepare checks the offer and writes the CLI's configuration in the
 // Conversation's directory; the turn opens the conversation, and the rest
 // follows from the agent's answers.
-func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Launch, error) {
+func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.Launch, error) {
 	o := d.Offer
 
 	a, known := agents[o.Runtime]
@@ -103,10 +103,19 @@ func (rt *ACPRuntime) Prepare(_ context.Context, d statedb.Dispatch) (runner.Lau
 	case !a.signsIn && o.ModelKey == "":
 		return runner.Launch{}, errors.New("the offer carries no key of the model gateway: " +
 			"this worker runs under a profile whose provider is the gateway")
+	case a.signsIn && o.AgyCredentials == nil:
+		return runner.Launch{}, errors.New("the offer carries no token pair of an Antigravity account: " +
+			"an agy worker runs under an Antigravity subscription")
 	case o.Model == "":
 		return runner.Launch{}, errors.New("the offer names no model")
 	case !a.signsIn && rt.URL == "":
 		return runner.Launch{}, errors.New("the node does not know its control plane's URL")
+	}
+
+	if a.checkVersion != nil {
+		if err := a.checkVersion(ctx, path, rt.env("")); err != nil {
+			return runner.Launch{}, err
+		}
 	}
 
 	convDir := filepath.Join(rt.Home, "conversations", o.ConversationID, o.Runtime)
