@@ -172,6 +172,30 @@ func openMemory(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
+// OpenReadOnly opens an existing SQLite database in read-only mode (mode=ro,
+// query_only=ON) without creating the file or its directory.
+func OpenReadOnly(ctx context.Context, cfg Config) (*sql.DB, error) {
+	path := cfg.Path
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("database path %q must be absolute", path)
+	}
+
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("inspecting the database: %w", err)
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("database %q must be a regular file, not a link or directory", path)
+	}
+
+	if err := validatePrivateFile(path); err != nil {
+		return nil, err
+	}
+
+	return openReadOnly(ctx, path)
+}
+
 func openReadOnly(ctx context.Context, path string) (*sql.DB, error) {
 	db := openCachedDB(readOnlyDSN(path))
 

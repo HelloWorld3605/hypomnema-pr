@@ -94,6 +94,8 @@ func (r *fakeRunner) Answer(id string, q nodeproto.Question) {
 func (r *fakeRunner) ItemsAcked(nodeproto.ItemsAck) {}
 
 // Withdrawn says a question's ask was withdrawn, as withdraw recorded it.
+func (r *fakeRunner) Steer(string, nodeproto.SteerMessage) {}
+
 func (r *fakeRunner) Withdrawn(_, reportID string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

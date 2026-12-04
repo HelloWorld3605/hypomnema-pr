@@ -473,7 +473,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 
 	nodes := nodeapi.New(svc, logger).WithHostTokens(tokens.Credential).WithGitHubApp(app.OfferIdentity).
 		WithModelKeys(workerKeys.Key).
-		WithModelSizes(workerKeys.Sizes).
+		WithModelSizes(workerKeys.Sizes).WithAgyCredentials(subscriptions.AgyCredentials).
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
@@ -698,6 +698,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Egress:             egressResolver,
 		EgressRelayProxy:   relayProxy.URL,
 		Agy:                agy,
+		AgyWorkers:         svc,
 	})
 	gatewayServer.Register(mux)
 	// The subscriptions the owner logged in search too, through the gateway's calls to them (issue #354); the

@@ -62,8 +62,6 @@ type Pool struct {
 	nextKey int
 	max     int
 	ttl     time.Duration
-	// wait is how long a turn waits for its account's worker (the Manager's wait).
-	wait time.Duration
 	// command builds an agy process for an account's home; the Service's launch.
 	command func(bin string, dir *AccountDir) commandSpec
 	now     func() time.Time
@@ -81,11 +79,11 @@ func NewPool(maxWorkers int, ttl time.Duration) *Pool {
 
 	return &Pool{
 		entries: make(map[string]*poolEntry), homes: make(map[string]chan struct{}), max: maxWorkers, ttl: ttl,
-		wait: managerWait, command: launchSpec, now: time.Now,
+		command: launchSpec, now: time.Now,
 	}
 }
 
-// claim waits until no turn of the account runs on its home, within the pool's wait, and holds the home until the
+// claim waits until no turn of the account runs on its home, within ctx, which the Manager's Admit bounded, and holds the home until the
 // returned func is called; a turn still running then is ErrBusy, which the gateway passes over for another node.
 func (p *Pool) claim(ctx context.Context, root string) (func(), error) {
 	abs, err := filepath.Abs(root)
@@ -103,14 +101,9 @@ func (p *Pool) claim(ctx context.Context, root string) (func(), error) {
 
 	p.mu.Unlock()
 
-	timer := time.NewTimer(p.wait)
-	defer timer.Stop()
-
 	select {
 	case home <- struct{}{}:
 		return sync.OnceFunc(func() { <-home }), nil
-	case <-timer.C:
-		return nil, fmt.Errorf("%w: a turn of the account runs on this node's agy", ErrBusy)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

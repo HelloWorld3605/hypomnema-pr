@@ -363,3 +363,64 @@ func TestGitLabHeadPipelineChecks(t *testing.T) {
 		Status: RequestOpen, Head: "0123abcd",
 	}, read(`null`))
 }
+
+// Scenario (issue #1887): ReadRequest reads draft status and review decision on GitHub, and draft/work_in_progress on
+// GitLab, so the Work board and CLI can show the full HostedReviewState shape.
+func TestReadRequestDraftAndReviewDecision(t *testing.T) {
+	t.Parallel()
+
+	ghBody := func(draft bool, decision string) string {
+		return `{"data":{"repository":{"pullRequest":{"state":"OPEN","isDraft":` +
+			strconv.FormatBool(draft) + `,"reviewDecision":"` + decision +
+			`","mergeable":"MERGEABLE","headRefOid":"abc","commits":{"nodes":[]}}}}}`
+	}
+
+	gh := Request{Repo: Repo{Host: GitHubHost, Path: "kl3inIT/hypomnema"}, Number: 1887}
+	for _, tc := range []struct {
+		name     string
+		body     string
+		draft    bool
+		decision ReviewDecision
+	}{
+		{
+			name:     "draft with review required",
+			body:     ghBody(true, "REVIEW_REQUIRED"),
+			draft:    true,
+			decision: ReviewRequired,
+		},
+		{
+			name:     "approved",
+			body:     ghBody(false, "APPROVED"),
+			draft:    false,
+			decision: ReviewApproved,
+		},
+		{
+			name:     "changes requested",
+			body:     ghBody(false, "CHANGES_REQUESTED"),
+			draft:    false,
+			decision: ReviewChangesRequested,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ReadRequest(t.Context(), &http.Client{Transport: &answering{body: tc.body}}, GitHub, gh, "tok")
+			require.NoError(t, err)
+			assert.Equal(t, tc.draft, got.Draft)
+			assert.Equal(t, tc.decision, got.ReviewDecision)
+		})
+	}
+
+	gl := Request{Repo: Repo{Host: "gitlab.company.example", Path: "team/app"}, Number: 9}
+	got, err := ReadRequest(t.Context(), &http.Client{Transport: &answering{
+		body: `{"state":"opened","draft":true,"has_conflicts":false,"sha":"0123abcd","head_pipeline":null}`,
+	}}, GitLab, gl, "tok")
+	require.NoError(t, err)
+	assert.True(t, got.Draft)
+
+	got, err = ReadRequest(t.Context(), &http.Client{Transport: &answering{
+		body: `{"state":"opened","work_in_progress":true,"has_conflicts":false,"sha":"0123abcd","head_pipeline":null}`,
+	}}, GitLab, gl, "tok")
+	require.NoError(t, err)
+	assert.True(t, got.Draft)
+}

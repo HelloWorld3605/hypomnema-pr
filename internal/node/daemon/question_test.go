@@ -29,6 +29,7 @@ func (r *askRunner) Stop(string)                                             {}
 func (r *askRunner) Release(string)                                          {}
 func (r *askRunner) Answer(string, nodeproto.Question)                       {}
 func (r *askRunner) Withdrawn(string, string) bool                           { return false }
+func (r *askRunner) Steer(string, nodeproto.SteerMessage)                    {}
 func (r *askRunner) ItemsAcked(nodeproto.ItemsAck)                           {}
 
 func (r *askRunner) Asked(_, reportID, questionID string) {

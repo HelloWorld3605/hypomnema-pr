@@ -25,8 +25,13 @@ import (
 
 // TestMain lets the test binary play pi: `<test binary> fake-pi <chat>`.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "fake-pi" {
-		os.Exit(fakePi())
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "fake-pi":
+			os.Exit(fakePi())
+		case "fake-pi-retry":
+			os.Exit(fakePiRetry())
+		}
 	}
 
 	os.Exit(m.Run())

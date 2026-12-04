@@ -335,15 +335,18 @@ type event struct {
 	} `json:"origin,omitempty"`
 }
 
-// turn is one stream-JSON turn. Its lines come from one goroutine, and it is
-// read once the worker exited.
+// turn is one stream-JSON turn. Its lines come from one goroutine; Steer may
+// run from the Supervisor's FIFO drainer goroutine, so mu guards inputClosed
+// and wait state shared with Steer.
 type turn struct {
-	result     *event
-	limited    *time.Time
-	background bool
-	toolCalls  map[string]*json.RawMessage
-	wait       continuation
-	closeGrace time.Duration
+	mu          sync.Mutex
+	inputClosed bool
+	result      *event
+	limited     *time.Time
+	background  bool
+	toolCalls   map[string]*json.RawMessage
+	wait        continuation
+	closeGrace  time.Duration
 	// toolsDown is the tools server's status when it failed to start.
 	toolsDown string
 	// notice is an empty task-notification result that came before any real one (issue #1604): it ends no turn,
@@ -351,13 +354,19 @@ type turn struct {
 	notice *event
 }
 
+var _ runner.TurnSteerer = (*turn)(nil)
+
 func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	var e event
 	if json.Unmarshal(line, &e) != nil {
 		return
 	}
-	if e.Type != "keep_alive" && !t.wait.Idle {
-		t.wait.IdleAt = time.Time{}
+	if e.Type != "keep_alive" {
+		t.mu.Lock()
+		if !t.wait.Idle {
+			t.wait.IdleAt = time.Time{}
+		}
+		t.mu.Unlock()
 	}
 
 	switch {
@@ -375,10 +384,13 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 			}
 		}
 	case e.Type == "control_request":
+		t.mu.Lock()
 		t.wait.Idle = false
 		t.wait.Active = true
+		t.mu.Unlock()
 		permission(ctx, w, e)
 	case e.Type == "system" && e.Subtype == "session_state_changed":
+		t.mu.Lock()
 		switch e.State {
 		case "idle":
 			t.wait.Idle = true
@@ -392,6 +404,7 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 			t.wait.Idle = false
 			t.wait.Running = true
 		}
+		t.mu.Unlock()
 	case e.Type == "system" && e.Subtype == "background_tasks_changed" && e.Tasks != nil:
 		t.background = false
 		for _, task := range e.Tasks {
@@ -402,13 +415,17 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		}
 	case e.Type == "assistant" || e.Type == "user":
 		if e.Type == "assistant" && e.Parent == "" {
+			t.mu.Lock()
 			t.wait.Idle = false
 			t.wait.Active = true
+			t.mu.Unlock()
 		}
 		t.trackTools(ctx, w, e)
 	case e.Type == "stream_event" && e.Parent == "":
+		t.mu.Lock()
 		t.wait.Idle = false
 		t.wait.Active = true
+		t.mu.Unlock()
 	case e.Type == "result":
 		t.onResult(ctx, w, e)
 	case e.Type == "rate_limit_event" && e.RateLimit != nil && e.RateLimit.Status == "rejected":
@@ -427,12 +444,16 @@ func (t *turn) onResult(ctx context.Context, w *runner.Worker, e event) {
 	}
 
 	t.result = &e
+	t.mu.Lock()
 	t.wait.Active = false
+	t.mu.Unlock()
 	if !e.IsError && !strings.HasPrefix(e.Subtype, "error") && (t.background || e.Queued > 0) {
 		_, finished, err := bridge.Finished(bridge.Dir(w.Dir()))
 		w.Report(ctx, err)
 		if !finished {
+			t.mu.Lock()
 			t.wait.Held = true
+			t.mu.Unlock()
 			return
 		}
 	}
@@ -486,6 +507,40 @@ func (t *turn) Interrupt() []byte {
 	return []byte(`{"type":"control_request","request_id":"stop","request":{"subtype":"interrupt"}}`)
 }
 
+// Steer sends a mid-turn user message over Claude Code's open stream-JSON stdin.
+// Uses priority:"next" (not "now", which cancels in-flight tools as a user refusal;
+// t3code ClaudeAdapterV2.ts:15362-15375) and carries m.ID as uuid (issue #688).
+func (t *turn) Steer(ctx context.Context, w *runner.Worker, m nodeproto.SteerMessage) (bool, string) {
+	t.mu.Lock()
+	closed := t.inputClosed || !t.wait.CloseBy.IsZero()
+	if !closed {
+		t.wait.Idle = false
+		t.wait.Active = true
+		t.wait.IdleAt = time.Time{}
+	}
+	t.mu.Unlock()
+
+	if closed {
+		return false, "claude stdin already closed"
+	}
+
+	raw, err := json.Marshal(map[string]any{
+		"type":     "user",
+		"priority": "next",
+		"uuid":     m.ID,
+		"message":  map[string]any{"role": "user", "content": m.Body},
+	})
+	if err != nil {
+		return false, err.Error()
+	}
+
+	if err := w.Send(ctx, raw); err != nil {
+		return false, err.Error()
+	}
+
+	return true, ""
+}
+
 func (t *turn) Result() runner.Result {
 	res := t.final()
 	if res == nil {
@@ -501,10 +556,14 @@ func (t *turn) final() *event {
 }
 
 func (t *turn) State() []byte {
+	t.mu.Lock()
+	wait := t.wait
+	t.mu.Unlock()
+
 	//nolint:errchkjson // The event as it was decoded, and a time.
 	raw, _ := json.Marshal(saved{
 		Result: t.result, Notice: t.notice, Limited: t.limited, ToolsDown: t.toolsDown,
-		Background: t.background, ToolCalls: t.toolCalls, Wait: t.wait,
+		Background: t.background, ToolCalls: t.toolCalls, Wait: wait,
 	})
 
 	return raw
@@ -528,9 +587,13 @@ func (t *turn) Outcome(ex nodeproto.Exit) nodeproto.Finished {
 	f := nodeproto.Finished{Summary: res.Result, Exit: ex, Usage: usage(res)}
 	lower := strings.ToLower(res.Result)
 
+	t.mu.Lock()
+	waitFailure := t.wait.Failure
+	t.mu.Unlock()
+
 	switch {
-	case t.wait.Failure != "":
-		f.Class, f.Summary = "worker_error", t.wait.Failure
+	case waitFailure != "":
+		f.Class, f.Summary = "worker_error", waitFailure
 	case t.toolsDown != "":
 		f.Class = "worker_error"
 		f.Summary = "the worker's tools server (" + workertools.Name + ") did not start: its status was " + t.toolsDown

@@ -241,13 +241,6 @@ func (l *mcpLive) fresh(now time.Time) bool {
 	return l.listing.UntilChanged || now.Before(l.listedAt.Add(l.listing.TTL))
 }
 
-// staleListing drops server capabilities from a cached listing when the server could not be reached.
-func staleListing(listing mcpclient.Listing) mcpclient.Listing {
-	listing.Capabilities = nil
-
-	return listing
-}
-
 // mcpRetryDelay is the exponential backoff after n consecutive listing failures, capped at mcpRetryMax.
 func mcpRetryDelay(failures int) time.Duration {
 	delay := mcpRetryBase
@@ -259,8 +252,8 @@ func mcpRetryDelay(failures int) time.Duration {
 }
 
 // tools are the server's tools, as kept while they are fresh, else read again. A server that cannot be read again
-// keeps the tools it last listed and backs off before trying again; while one refresh runs, concurrent callers get the
-// cached list instead of queueing on a hanging server.
+// keeps the tools and capabilities it last listed and backs off before trying again; while one refresh runs,
+// concurrent callers get the cached list instead of queueing on a hanging server.
 func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server, nowFn func() time.Time,
 ) (mcpclient.Listing, error) {
 	key := keyOf(srv)
@@ -289,10 +282,10 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 
 		if !l.retryAfter.IsZero() && now.Before(l.retryAfter) {
 			if l.listed {
-				stale := staleListing(l.listing)
+				listing := l.listing
 				l.mu.Unlock()
 
-				return stale, nil
+				return listing, nil
 			}
 
 			lastErr := l.lastErr
@@ -304,9 +297,6 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 		if wait := l.refreshing; wait != nil {
 			if l.listed {
 				cached := l.listing
-				if l.session == nil || isClosed(l.ended) {
-					cached = staleListing(cached)
-				}
 				l.mu.Unlock()
 
 				return cached, nil
@@ -386,7 +376,7 @@ func (l *mcpLive) refresh(ctx context.Context, client *mcpclient.Client, srv mcp
 	}
 
 	if l.listed && l.key == key {
-		return staleListing(l.listing), nil
+		return l.listing, nil
 	}
 
 	return mcpclient.Listing{}, err

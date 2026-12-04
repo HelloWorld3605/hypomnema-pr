@@ -167,6 +167,17 @@ var commands = []command{
 		run: tasksFollowUp,
 	},
 	{
+		name: "tasks send", args: "<task_id> [message]", min: 1, max: -1,
+		summary: "send a message to a Task's worker: steer it live while running or queue a follow-up",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("mode", "", "auto (default), steer, follow_up or restart")
+			fs.String("message-file", "", "read the message from this file, or - for standard input")
+			fs.String("client-msg-id", "", "idempotency id; repeating a send with the same id returns the existing message")
+			jsonFlag(fs)
+		},
+		run: tasksSend,
+	},
+	{
 		name: "questions", summary: "open questions from workers",
 		flags: func(fs *flag.FlagSet) {
 			fs.String("to", "owner", "owner or coordinator")

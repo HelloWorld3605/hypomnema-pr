@@ -88,17 +88,25 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 
 	// The account's one worker first, then a place on the node: a turn waiting for its account takes no place
 	// another account's turn could use.
-	home, err := s.pool.claim(ctx, root)
+	// Both waits share the Manager's one waiter slot and one deadline.
+	wctx, admitted, err := s.manager.Admit(ctx)
 	if err != nil {
 		return err
+	}
+	defer admitted()
+
+	home, err := s.pool.claim(wctx, root)
+	if err != nil {
+		return busyOnDeadline(ctx, err)
 	}
 	defer home()
 
-	release, err := s.manager.Acquire(ctx)
+	release, err := s.manager.take(wctx)
 	if err != nil {
-		return err
+		return busyOnDeadline(ctx, err)
 	}
 	defer release()
+	admitted() // The turn has its place: it no longer waits.
 
 	opts := TurnOptions{
 		AccountRoot: root, Credentials: req.Credentials,

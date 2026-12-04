@@ -25,6 +25,17 @@ const (
 	RequestClosed RequestStatus = "closed"
 )
 
+// ReviewDecision is the pull request's review decision on its host (Orca HostedReviewState, t3code snapshot).
+type ReviewDecision string
+
+// The review decisions of a pull request.
+const (
+	ReviewNone             ReviewDecision = ""
+	ReviewApproved         ReviewDecision = "approved"
+	ReviewChangesRequested ReviewDecision = "changes_requested"
+	ReviewRequired         ReviewDecision = "review_required"
+)
+
 // RequestState is what the control plane reads of a pull request it follows (issue #1053): where it is, its head,
 // whether it conflicts with its base, and the required checks of its head that failed. It is the facts pstack's
 // watch-pr reads before it decides (skills/poteto-mode/scripts/watch-pr/policy.ts:59-140: merged, closed, a
@@ -32,12 +43,14 @@ const (
 // the host rather than from a worker's summary (issue #1168), as Coder reads the head branch of a pull request
 // (coderd/x/gitsync/gitsync.go:327-331).
 type RequestState struct {
-	Status    RequestStatus
-	Head      string
-	Branch    string
-	AutoMerge bool
-	Conflict  bool
-	Failed    []string
+	Status         RequestStatus
+	Draft          bool
+	ReviewDecision ReviewDecision
+	Head           string
+	Branch         string
+	AutoMerge      bool
+	Conflict       bool
+	Failed         []string
 	// Checks counts the checks of the head a wait for its CI judges (issue #1262): on GitHub, the required ones, or
 	// every one when none is required; on GitLab, the merge request's head_pipeline when one exists (issue #1820).
 	// Failing names those that failed, each by its newest run. Pending names every check of the head still running,
@@ -306,6 +319,8 @@ const githubRequestGraphQL = `query($owner: String!, $name: String!, $number: In
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       state
+      isDraft
+      reviewDecision
       mergeable
       headRefOid
       headRefName
@@ -411,12 +426,14 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 		Data struct {
 			Repository struct {
 				PullRequest *struct {
-					State       string `json:"state"`
-					Mergeable   string `json:"mergeable"`
-					HeadRefOid  string `json:"headRefOid"`
-					HeadRefName string `json:"headRefName"`
-					BaseRefName string `json:"baseRefName"`
-					MergeCommit *struct {
+					State          string `json:"state"`
+					IsDraft        bool   `json:"isDraft"`
+					ReviewDecision string `json:"reviewDecision"`
+					Mergeable      string `json:"mergeable"`
+					HeadRefOid     string `json:"headRefOid"`
+					HeadRefName    string `json:"headRefName"`
+					BaseRefName    string `json:"baseRefName"`
+					MergeCommit    *struct {
 						OID string `json:"oid"`
 					} `json:"mergeCommit"`
 					AutoMergeRequest *struct{} `json:"autoMergeRequest"`
@@ -454,8 +471,17 @@ func githubRequestPage(body []byte) (RequestState, []githubCheck, []string, stri
 	}
 
 	state := RequestState{
-		Head: pr.HeadRefOid, Branch: pr.HeadRefName, Conflict: pr.Mergeable == "CONFLICTING",
+		Draft: pr.IsDraft, Head: pr.HeadRefOid, Branch: pr.HeadRefName, Conflict: pr.Mergeable == "CONFLICTING",
 		AutoMerge: pr.AutoMergeRequest != nil, Base: pr.BaseRefName,
+	}
+
+	switch pr.ReviewDecision {
+	case "APPROVED":
+		state.ReviewDecision = ReviewApproved
+	case "CHANGES_REQUESTED":
+		state.ReviewDecision = ReviewChangesRequested
+	case "REVIEW_REQUIRED":
+		state.ReviewDecision = ReviewRequired
 	}
 
 	switch pr.State {
@@ -689,12 +715,14 @@ func newestRuns(checks []githubCheck) []githubCheck {
 
 func gitlabRequestState(body []byte) (RequestState, error) {
 	var mr struct {
-		State        string `json:"state"`
-		HasConflicts bool   `json:"has_conflicts"`
-		SHA          string `json:"sha"`
-		SourceBranch string `json:"source_branch"`
-		AutoMerge    bool   `json:"merge_when_pipeline_succeeds"`
-		HeadPipeline *struct {
+		State          string `json:"state"`
+		Draft          bool   `json:"draft"`
+		WorkInProgress bool   `json:"work_in_progress"`
+		HasConflicts   bool   `json:"has_conflicts"`
+		SHA            string `json:"sha"`
+		SourceBranch   string `json:"source_branch"`
+		AutoMerge      bool   `json:"merge_when_pipeline_succeeds"`
+		HeadPipeline   *struct {
 			Status     string `json:"status"`
 			FinishedAt string `json:"finished_at"`
 			UpdatedAt  string `json:"updated_at"`
@@ -705,7 +733,10 @@ func gitlabRequestState(body []byte) (RequestState, error) {
 		return RequestState{}, fmt.Errorf("reading GitLab's merge request: %w", err)
 	}
 
-	state := RequestState{Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge, Conflict: mr.HasConflicts}
+	state := RequestState{
+		Draft: mr.Draft || mr.WorkInProgress, Head: mr.SHA, Branch: mr.SourceBranch, AutoMerge: mr.AutoMerge,
+		Conflict: mr.HasConflicts,
+	}
 
 	switch mr.State {
 	case "merged":

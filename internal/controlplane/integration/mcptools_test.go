@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -397,4 +398,88 @@ func TestAHangingServerServesCachedToolsWhileRefreshingAndBacksOff(t *testing.T)
 	got, err = svc.MCPTools(t.Context(), "docs")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"docs__after-recovery", "docs__query-docs"}, names(got))
+}
+
+// Scenario (#1836): a transient relist failure (and the subsequent backoff window) keeps the last known server
+// capabilities (resources, prompts) alongside the cached native tools instead of dropping them.
+func TestTransientRelistFailureKeepsLastKnownCapabilities(t *testing.T) {
+	t.Parallel()
+
+	var failList atomic.Bool
+
+	mcpSrv := mcp.NewServer(&mcp.Implementation{Name: "docs", Version: "1"}, &mcp.ServerOptions{
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+			c.TTLMs = 0
+		},
+	})
+	mcpSrv.AddTool(&mcp.Tool{Name: "query-docs", InputSchema: map[string]any{"type": "object"}},
+		func(_ context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+		})
+	mcpSrv.AddResource(&mcp.Resource{URI: "docs://guide", Name: "guide"},
+		func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{
+				{URI: req.Params.URI, MIMEType: "text/plain", Text: "guide"},
+			}}, nil
+		})
+	mcpSrv.AddPrompt(&mcp.Prompt{Name: "example"},
+		func(_ context.Context, _ *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
+			return &mcp.GetPromptResult{}, nil
+		})
+	mcpSrv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if failList.Load() && method == "tools/list" {
+				return nil, errors.New("transient relist failure")
+			}
+
+			return next(ctx, method, req)
+		}
+	})
+
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv },
+		&mcp.StreamableHTTPOptions{Stateless: true})
+	srv := httptest.NewTLSServer(handler)
+	t.Cleanup(srv.Close)
+
+	base, ok := srv.Client().Transport.(*http.Transport)
+	require.True(t, ok)
+
+	w := newWorld(t)
+	svc := integration.New(w.orch, w.vault, w.clock, platform.NewID, integration.MCP()).
+		WithMCP(mcpclient.New("test", base, safedial.WithAllowedPrefixes(netip.MustParsePrefix("127.0.0.1/32"))))
+	t.Cleanup(svc.CloseMCP)
+
+	_, err := svc.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{URL: srv.URL})
+	require.NoError(t, err)
+
+	want := []string{
+		"docs__query-docs",
+		"docs__list_resources",
+		"docs__read_resource",
+		"docs__list_prompts",
+		"docs__get_prompt",
+	}
+
+	// Warm the cache.
+	got, err := svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, names(got))
+
+	// Trigger a transient relist failure; both native tools and capabilities must stay available.
+	failList.Store(true)
+	got, err = svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, names(got), "transient relist failure must keep last known capabilities")
+
+	// During the backoff window, cached capabilities must still be returned.
+	got, err = svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, names(got), "backoff window must keep last known capabilities")
+
+	// After recovery and backoff expiry, relist succeeds again.
+	failList.Store(false)
+	w.clock.advance(6 * time.Second)
+	got, err = svc.MCPTools(t.Context(), "docs")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, names(got))
 }

@@ -44,7 +44,7 @@ func (q *Queries) AcceptDispatch(ctx context.Context, arg AcceptDispatchParams) 
 }
 
 const activeDispatchOfTask = `-- name: ActiveDispatchOfTask :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk FROM dispatches
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed FROM dispatches
 WHERE task_id = ?1 AND status IN ('queued', 'starting', 'running', 'stopping', 'unknown', 'stop_unknown')
 `
 
@@ -92,6 +92,8 @@ func (q *Queries) ActiveDispatchOfTask(ctx context.Context, taskID string) (Disp
 		&i.RoleChain,
 		&i.ChainEntry,
 		&i.DeclinedLowDisk,
+		&i.StopReason,
+		&i.ResumeFailed,
 	)
 	return i, err
 }
@@ -300,7 +302,7 @@ func (q *Queries) GetCooldown(ctx context.Context, arg GetCooldownParams) (Accou
 }
 
 const getDispatch = `-- name: GetDispatch :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk FROM dispatches WHERE id = ?1
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed FROM dispatches WHERE id = ?1
 `
 
 func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) {
@@ -347,6 +349,8 @@ func (q *Queries) GetDispatch(ctx context.Context, id string) (Dispatch, error) 
 		&i.RoleChain,
 		&i.ChainEntry,
 		&i.DeclinedLowDisk,
+		&i.StopReason,
+		&i.ResumeFailed,
 	)
 	return i, err
 }
@@ -483,7 +487,7 @@ func (q *Queries) InsertReceipt(ctx context.Context, arg InsertReceiptParams) er
 }
 
 const lastDispatchOfTask = `-- name: LastDispatchOfTask :one
-SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
+SELECT id, task_id, conversation_id, node_id, status, epoch, failure_class, unknown_cause, recovery, process_ref, result, resets_at, created_at, updated_at, accepted_at, started_at, lease_expires_at, progress_at, stop_requested_at, stop_acked_at, stalled_at, overrun_at, settled_at, waiting_since, waited_ms, gate_question_id, model, effort, profile_version_id, activity, fallback_for, fallback_until, handoff, stalled_reason, follow_up_id, cpu_millis, memory_bytes, role_chain, chain_entry, declined_low_disk, stop_reason, resume_failed FROM dispatches WHERE task_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1
 `
 
 func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispatch, error) {
@@ -530,6 +534,8 @@ func (q *Queries) LastDispatchOfTask(ctx context.Context, taskID string) (Dispat
 		&i.RoleChain,
 		&i.ChainEntry,
 		&i.DeclinedLowDisk,
+		&i.StopReason,
+		&i.ResumeFailed,
 	)
 	return i, err
 }
@@ -702,7 +708,7 @@ func (q *Queries) ListGatewayTasksWaitingUntil(ctx context.Context, arg ListGate
 }
 
 const listLastDispatchesOfTasks = `-- name: ListLastDispatchesOfTasks :many
-SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk FROM tasks t
+SELECT d.id, d.task_id, d.conversation_id, d.node_id, d.status, d.epoch, d.failure_class, d.unknown_cause, d.recovery, d.process_ref, d.result, d.resets_at, d.created_at, d.updated_at, d.accepted_at, d.started_at, d.lease_expires_at, d.progress_at, d.stop_requested_at, d.stop_acked_at, d.stalled_at, d.overrun_at, d.settled_at, d.waiting_since, d.waited_ms, d.gate_question_id, d.model, d.effort, d.profile_version_id, d.activity, d.fallback_for, d.fallback_until, d.handoff, d.stalled_reason, d.follow_up_id, d.cpu_millis, d.memory_bytes, d.role_chain, d.chain_entry, d.declined_low_disk, d.stop_reason, d.resume_failed FROM tasks t
 JOIN dispatches d ON d.id = (
     SELECT l.id FROM dispatches l WHERE l.task_id = t.id
     ORDER BY l.created_at DESC, l.rowid DESC LIMIT 1
@@ -770,6 +776,8 @@ func (q *Queries) ListLastDispatchesOfTasks(ctx context.Context, taskIds []strin
 			&i.RoleChain,
 			&i.ChainEntry,
 			&i.DeclinedLowDisk,
+			&i.StopReason,
+			&i.ResumeFailed,
 		); err != nil {
 			return nil, err
 		}
@@ -972,6 +980,20 @@ UPDATE dispatches SET declined_low_disk = 1 WHERE id = ?1
 
 func (q *Queries) MarkDispatchDeclinedLowDisk(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, markDispatchDeclinedLowDisk, id)
+	return err
+}
+
+const markDispatchResumeFailed = `-- name: MarkDispatchResumeFailed :exec
+UPDATE dispatches SET updated_at = ?1, resume_failed = 1 WHERE id = ?2
+`
+
+type MarkDispatchResumeFailedParams struct {
+	Now int64
+	ID  string
+}
+
+func (q *Queries) MarkDispatchResumeFailed(ctx context.Context, arg MarkDispatchResumeFailedParams) error {
+	_, err := q.db.ExecContext(ctx, markDispatchResumeFailed, arg.Now, arg.ID)
 	return err
 }
 
@@ -1194,7 +1216,7 @@ func (q *Queries) NodesWithRecentExpiriesOfTasks(ctx context.Context, arg NodesW
 }
 
 const previousDispatchOfTask = `-- name: PreviousDispatchOfTask :one
-SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
+SELECT p.id, p.task_id, p.conversation_id, p.node_id, p.status, p.epoch, p.failure_class, p.unknown_cause, p.recovery, p.process_ref, p.result, p.resets_at, p.created_at, p.updated_at, p.accepted_at, p.started_at, p.lease_expires_at, p.progress_at, p.stop_requested_at, p.stop_acked_at, p.stalled_at, p.overrun_at, p.settled_at, p.waiting_since, p.waited_ms, p.gate_question_id, p.model, p.effort, p.profile_version_id, p.activity, p.fallback_for, p.fallback_until, p.handoff, p.stalled_reason, p.follow_up_id, p.cpu_millis, p.memory_bytes, p.role_chain, p.chain_entry, p.declined_low_disk, p.stop_reason, p.resume_failed FROM dispatches p JOIN dispatches d ON d.task_id = p.task_id
 WHERE d.id = ?1 AND p.declined_low_disk = 0 AND (p.created_at < d.created_at OR (p.created_at = d.created_at AND p.rowid < d.rowid))
 ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
 `
@@ -1244,6 +1266,8 @@ func (q *Queries) PreviousDispatchOfTask(ctx context.Context, id string) (Dispat
 		&i.RoleChain,
 		&i.ChainEntry,
 		&i.DeclinedLowDisk,
+		&i.StopReason,
+		&i.ResumeFailed,
 	)
 	return i, err
 }
@@ -1500,6 +1524,25 @@ func (q *Queries) ReplaceUsageCooldown(ctx context.Context, arg ReplaceUsageCool
 		arg.AccountRef,
 		arg.Now,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const requestSteeredStop = `-- name: RequestSteeredStop :execrows
+UPDATE dispatches SET updated_at = ?1, status = 'stopping', stop_requested_at = ?1, stop_reason = ?2, progress_at = ?1, stalled_at = NULL
+WHERE id = ?3 AND status IN ('starting', 'running')
+`
+
+type RequestSteeredStopParams struct {
+	Now        int64
+	StopReason sql.NullString
+	ID         string
+}
+
+func (q *Queries) RequestSteeredStop(ctx context.Context, arg RequestSteeredStopParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requestSteeredStop, arg.Now, arg.StopReason, arg.ID)
 	if err != nil {
 		return 0, err
 	}

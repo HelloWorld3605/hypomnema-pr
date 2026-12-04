@@ -62,6 +62,9 @@ Each adapted file names its source.
   pages' header (`PageHeading` in `src/components/page-header.tsx`) are adapted from Beszel (https://github.com/henrygd/beszel,
   internal/site/src/components/systems-table), MIT. The header also follows Orca's settings section
   (https://github.com/stablyai/orca, src/renderer/src/components/settings/section-layout/SettingsSection.tsx), MIT.
+- agy's mark (`src/components/icons/antigravity.png`, drawn by `runtime-mark.tsx`) is the Antigravity icon Orca shows
+  for it (https://github.com/stablyai/orca, src/shared/agent-icons/antigravity.png), MIT, Copyright (c) 2026 Lovecast
+  Inc. The mark belongs to Google.
 - GitHub's mark (`src/components/icons/brand-icons.tsx`) is the path Orca uses
   (src/renderer/src/components/icons/GitHubIcon.tsx), MIT. The marks of GitLab, Google, Gmail, Google Calendar,
   Google Drive and Google Docs there are copied from Onyx (https://github.com/onyx-dot-app/onyx,

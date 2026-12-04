@@ -132,6 +132,10 @@ func tasksShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 			e.printf("used: %s\n", usageLine(*t.Usage))
 		}
 
+		if t.PullRequest != nil {
+			e.printf("pull request: %s %s\n", pullRequestLine(*t.PullRequest), t.PullRequest.Url)
+		}
+
 		if d := t.LatestDispatch; d != nil {
 			e.printf("latest dispatch %s on %s: %s\n", d.Id, d.NodeId, d.Status)
 
@@ -232,6 +236,61 @@ func tasksFollowUp(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
+// tasksSend sends a durable message to a Task's worker (issue #688), steering
+// a running worker live or queuing/promoting a follow-up.
+func tasksSend(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	var body string
+
+	switch {
+	case str(fs, "message-file") != "":
+		var err error
+		if body, err = e.text(fs, "message"); err != nil {
+			return err
+		}
+	case len(fs.Args()) == 2 && fs.Arg(1) == "-":
+		var err error
+		if body, err = e.read("-"); err != nil {
+			return err
+		}
+	default:
+		body = strings.Join(fs.Args()[1:], " ")
+	}
+
+	if strings.TrimSpace(body) == "" {
+		return fmt.Errorf("%w: hypomnema tasks send <task_id> <message> or --message-file <file>", ErrUsage)
+	}
+
+	req := openapi.SendTaskMessageRequest{
+		Body:        body,
+		ClientMsgId: optional(fs, "client-msg-id"),
+	}
+	if mode := str(fs, "mode"); mode != "" {
+		value := openapi.TaskMessageMode(mode)
+		req.Mode = &value
+	}
+
+	resp, err := e.api.SendTaskMessageWithResponse(ctx, fs.Arg(0), req)
+	if err != nil {
+		return fmt.Errorf("sending the message: %w", err)
+	}
+
+	if resp.JSON201 == nil {
+		return apiError("sending the message", resp.StatusCode(), resp.JSONDefault)
+	}
+
+	msg := resp.JSON201
+
+	return e.print(fs, msg, func() {
+		if msg.Status == openapi.TaskMessagePromotedFollowUp && val(msg.FollowUpId) != "" {
+			e.printf("message %s sent to task %s (%s, follow-up %s)\n", msg.Id, msg.TaskId, msg.Status, val(msg.FollowUpId))
+
+			return
+		}
+
+		e.printf("message %s sent to task %s (%s, mode %s)\n", msg.Id, msg.TaskId, msg.Status, msg.Mode)
+	})
+}
+
 // tasksList prints the board: GET /tasks.
 func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	params := &openapi.ListTasksParams{}
@@ -261,24 +320,53 @@ func tasksList(ctx context.Context, e *env, fs *flag.FlagSet) error {
 	})
 }
 
-// taskLine is what a card says of a Task: what its worker does now, else its result, else its spec.
+// taskLine is what a card says of a Task: what its worker does now, else its result, else its spec, with its pull
+// request state when known.
 func taskLine(t openapi.TaskDetail) string {
+	var line string
+
 	if d := t.LatestDispatch; d != nil {
 		if t.Status == openapi.TaskStatusRunning && val(d.Activity) != "" {
-			return firstLine(val(d.Activity))
-		}
-
-		if d.Result != nil {
-			line := firstLine(d.Result.Summary)
+			line = firstLine(val(d.Activity))
+		} else if d.Result != nil {
+			line = firstLine(d.Result.Summary)
 			for _, ev := range d.Result.Evidence {
 				line += "  " + ev.Ref
 			}
-
-			return line
 		}
 	}
 
-	return firstLine(t.Spec)
+	if line == "" {
+		line = firstLine(t.Spec)
+	}
+
+	if t.PullRequest != nil {
+		line += "  " + pullRequestLine(*t.PullRequest)
+	}
+
+	return line
+}
+
+// pullRequestLine formats a Task's pull request state for CLI output (issue #1887):
+// e.g. "PR #78 (open, checks failing, changes requested)" or "PR #78 (merged)".
+func pullRequestLine(pr openapi.PullRequestState) string {
+	label := "PR"
+	if n := val(pr.Number); n > 0 {
+		label = fmt.Sprintf("PR #%d", n)
+	}
+
+	parts := []string{string(pr.Status)}
+	if pr.Status == openapi.PullRequestStatusOpen || pr.Status == openapi.PullRequestStatusDraft {
+		if pr.Checks != "" && pr.Checks != openapi.PullRequestChecksNone {
+			parts = append(parts, "checks "+string(pr.Checks))
+		}
+
+		if rd := val(pr.ReviewDecision); rd != "" {
+			parts = append(parts, strings.ReplaceAll(string(rd), "_", " "))
+		}
+	}
+
+	return fmt.Sprintf("%s (%s)", label, strings.Join(parts, ", "))
 }
 
 // followWait is how long one request waits for the next item of a transcript,

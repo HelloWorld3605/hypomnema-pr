@@ -32,6 +32,7 @@ import {
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
 import {
+  applyProvider,
   bindAccountEgress,
   getAccountLimits,
   hideProviderModel,
@@ -75,6 +76,25 @@ export function useHideModel(provider: string) {
     mutationFn: ({ model, hidden }: { model: string; hidden: boolean }) =>
       (hidden ? hideProviderModel : showProviderModel)({ path: { name: provider, model } }),
     onSettled: () =>
+      queryClient.invalidateQueries({
+        predicate: callsOf(
+          listProvidersQueryKey(),
+          listModelsQueryKey(),
+          listGatewayModelsQueryKey(),
+        ),
+      }),
+  })
+}
+
+// useApplyProvider stores an API provider's updated YAML (issue #1885) and refreshes the provider and model lists.
+export function useApplyProvider(provider: string) {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (source: string) =>
+      (await applyProvider({ path: { name: provider }, body: { source }, throwOnError: true }))
+        .data,
+    onSuccess: () =>
       queryClient.invalidateQueries({
         predicate: callsOf(
           listProvidersQueryKey(),

@@ -73,6 +73,7 @@ func (r *callRunner) Stop(string)                                             { 
 func (r *callRunner) Release(string)                                          { r.note("release") }
 func (r *callRunner) Answer(string, nodeproto.Question)                       {}
 func (r *callRunner) Withdrawn(string, string) bool                           { return false }
+func (r *callRunner) Steer(string, nodeproto.SteerMessage)                    {}
 func (r *callRunner) ItemsAcked(nodeproto.ItemsAck)                           {}
 func (r *callRunner) Asked(string, string, string)                            {}
 func (r *callRunner) Refused(string, string, string)                          {}

@@ -10,6 +10,7 @@ import (
 	"runtime"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/clientcli"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/doctor"
 	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
@@ -135,12 +136,17 @@ func documentsInstall(ctx context.Context, dir string, stdout io.Writer) error {
 	return err
 }
 
-// exitCode is the code a tool run through the launcher ended with, so that
-// the agent sees the tool's own failure and not this binary's.
+// exitCode is the code a tool run through the launcher (or doctor after
+// printing its report) ended with, so main exits cleanly without extra stderr.
 func exitCode(err error) (int, bool) {
 	var exit *agenttool.ExitError
 	if errors.As(err, &exit) {
 		return exit.Code, true
+	}
+
+	var docExit *doctor.ExitError
+	if errors.As(err, &docExit) {
+		return docExit.Code, true
 	}
 
 	return 0, false
