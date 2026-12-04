@@ -104,6 +104,8 @@ type eventServer struct {
 	lease    time.Duration
 	noReplay bool
 	refuse   bool
+	// quota is how many callbacks the server takes for one type and credential; 0 is no limit.
+	quota int
 	// subscribes counts the subscribes of each type and callback, refreshes included.
 	subscribes map[string]int
 }
@@ -235,6 +237,19 @@ func (es *eventServer) subscribe(_ context.Context, _ *mcp.ServerSession, p *fak
 
 	if es.refuse {
 		return nil, &jsonrpc.Error{Code: mcpclient.EventsForbidden, Message: "Forbidden"}
+	}
+
+	if _, held := es.subs[p.Name+" "+p.Delivery.URL]; !held && es.quota > 0 {
+		n := 0
+		for key := range es.subs {
+			if strings.HasPrefix(key, p.Name+" ") {
+				n++
+			}
+		}
+
+		if n >= es.quota {
+			return nil, &jsonrpc.Error{Code: mcpclient.EventsResourceExhausted, Message: "ResourceExhausted"}
+		}
 	}
 
 	es.subs[p.Name+" "+p.Delivery.URL] = fakeSub{url: p.Delivery.URL, secret: p.Delivery.Secret, cursor: p.Cursor}
@@ -816,10 +831,11 @@ func TestAnEventNeverMakesAChat(t *testing.T) {
 	assert.Empty(t, es.subscribed())
 }
 
-// Scenario (review round 1): Docs and Ops are both given the server, each with a subscription of its own. The owner
-// takes it from Docs: a delivery to Docs' subscription is refused at once, the next pass unsubscribes it and keeps
-// Ops', and an event wakes Ops alone.
-func TestAGrantTakenFromOneBotUnsubscribesItsSubscription(t *testing.T) {
+// Scenario (review rounds 1 and 2): Docs and Ops are both given the server, which holds one subscription a type, at
+// one callback (decision 20). An event wakes both. The owner takes the server from Docs: the next event wakes Ops
+// alone, and the server keeps its subscription, since Ops is still given it. Taken from Ops too, no Bot is left and
+// the next pass ends the subscription.
+func TestAGrantChangeRoutesEventsWithoutResubscribing(t *testing.T) {
 	t.Parallel()
 
 	es := newEventServer(t, "k1", nil, true, pageChanged)
@@ -831,10 +847,10 @@ func TestAGrantTakenFromOneBotUnsubscribesItsSubscription(t *testing.T) {
 	require.NoError(t, err)
 
 	w.service().SyncMCPEvents(ctx)
-	require.Len(t, es.subscribed(), 2, "a subscription for each Bot")
+	require.Len(t, es.subscribed(), 1, "one subscription a type for the server")
 	assert.Equal(t, []string{"Docs", "Ops"}, w.events("docs").Bots)
 
-	assert.Equal(t, []int{http.StatusOK, http.StatusOK}, es.emit("page.changed", "e1", map[string]any{}))
+	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e1", map[string]any{}))
 	assert.Len(t, w.wakes(w.docs.ID), 1)
 	assert.Len(t, w.wakes(w.ops.ID), 1)
 
@@ -842,17 +858,95 @@ func TestAGrantTakenFromOneBotUnsubscribesItsSubscription(t *testing.T) {
 	_, err = w.orch.PutBot(ctx, w.docs)
 	require.NoError(t, err)
 
-	statuses := es.emit("page.changed", "e2", map[string]any{})
-	assert.ElementsMatch(t, []int{http.StatusOK, http.StatusGone}, statuses, "Docs' subscription is refused at once")
+	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e2", map[string]any{}))
+	assert.Len(t, w.wakes(w.docs.ID), 1, "Docs is no longer woken")
+	assert.Len(t, w.wakes(w.ops.ID), 2)
 
 	w.service().SyncMCPEvents(ctx)
-	assert.Equal(t, []string{"page.changed"}, es.unsubscribed(), "Docs' subscription is ended")
+	assert.Empty(t, es.unsubscribed(), "Ops is still given the server: its subscription stays")
 	require.Len(t, es.subscribed(), 1)
 	assert.Equal(t, []string{"Ops"}, w.events("docs").Bots)
 
-	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e3", map[string]any{}))
+	w.ops.Connections = orchestration.AllowList{Limited: true, Names: []string{"mcp:other"}}
+	_, err = w.orch.PutBot(ctx, w.ops)
+	require.NoError(t, err)
+
+	w.service().SyncMCPEvents(ctx)
+	assert.Equal(t, []string{"page.changed"}, es.unsubscribed(), "no Bot is left: the subscription is ended")
+	assert.Empty(t, es.subscribed())
+	assert.Equal(t, integration.EventsNoBot, w.events("docs").State)
+}
+
+// Scenario (review round 2): the server allows one subscription a type for its credential and answers any other
+// ResourceExhausted (-32025), as the extension lets it. Docs and Ops are both given it: both are woken by its events.
+func TestOneServerSubscriptionQuotaStillWakesBothBots(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	es.set(func(es *eventServer) { es.quota = 1 })
+
+	w := newEventsWorld(t, es)
+	ctx := t.Context()
+
+	w.ops.Connections = orchestration.AllowList{Limited: true, Names: []string{"mcp:docs", "mcp:other"}}
+	_, err := w.orch.PutBot(ctx, w.ops)
+	require.NoError(t, err)
+
+	w.service().SyncMCPEvents(ctx)
+
+	ev := w.events("docs")
+	assert.Equal(t, integration.EventsSubscribed, ev.State, ev.Reason)
+	assert.Equal(t, []string{"Docs", "Ops"}, ev.Bots)
+
+	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e1", map[string]any{}))
 	assert.Len(t, w.wakes(w.docs.ID), 1)
-	assert.Len(t, w.wakes(w.ops.ID), 3)
+	assert.Len(t, w.wakes(w.ops.ID), 1)
+}
+
+// Scenario (review round 2): the server woke Docs and Ops 20 times each within the hour. The owner takes the server
+// from Docs, a pass runs, and he gives it back within the hour: Docs' window still holds its 20 wake-ups, so the
+// next events wake neither.
+func TestAGrantRoundTripKeepsTheRateLimit(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	w := newEventsWorld(t, es)
+	ctx := t.Context()
+
+	w.ops.Connections = orchestration.AllowList{Limited: true, Names: []string{"mcp:docs", "mcp:other"}}
+	_, err := w.orch.PutBot(ctx, w.ops)
+	require.NoError(t, err)
+
+	w.service().SyncMCPEvents(ctx)
+
+	emitAll := func(prefix string, n int) {
+		t.Helper()
+
+		for i := range n {
+			for _, status := range es.emit("page.changed", fmt.Sprintf("%s%d", prefix, i), map[string]any{}) {
+				require.Equal(t, http.StatusOK, status)
+			}
+		}
+	}
+
+	emitAll("a", 20)
+	assert.Len(t, w.wakes(w.docs.ID), 20)
+	assert.Len(t, w.wakes(w.ops.ID), 20)
+
+	w.docs.Connections = orchestration.AllowList{Limited: true}
+	_, err = w.orch.PutBot(ctx, w.docs)
+	require.NoError(t, err)
+	w.service().SyncMCPEvents(ctx)
+
+	w.docs.Connections = orchestration.AllowList{Limited: true, Names: []string{"mcp:docs"}}
+	_, err = w.orch.PutBot(ctx, w.docs)
+	require.NoError(t, err)
+	w.service().SyncMCPEvents(ctx)
+
+	w.clock.advance(time.Minute)
+	emitAll("b", 20)
+	assert.Len(t, w.wakes(w.docs.ID), 20, "Docs' window survived the grant round trip")
+	assert.Len(t, w.wakes(w.ops.ID), 20)
 }
 
 // Scenario (review round 1): a type without replay answers a null cursor. The control plane restarts, and the
