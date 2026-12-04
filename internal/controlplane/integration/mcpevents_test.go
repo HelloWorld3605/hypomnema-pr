@@ -99,6 +99,29 @@ type eventServer struct {
 	clock   func() time.Time
 	// dropped says the server no longer advertises the extension, and has lost its subscriptions.
 	dropped bool
+	// lease is the lifetime a subscribe is granted (an hour unless set); noReplay answers a null cursor, as an event
+	// type without replay does; refuse answers every subscribe Forbidden.
+	lease    time.Duration
+	noReplay bool
+	refuse   bool
+	// subscribes counts the subscribes of each type and callback, refreshes included.
+	subscribes map[string]int
+}
+
+// set changes how the server answers its next subscribes.
+func (es *eventServer) set(change func(es *eventServer)) {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+
+	change(es)
+}
+
+// subscribeCount is how many subscribes, refreshes included, the server answered for a type at a callback.
+func (es *eventServer) subscribeCount(name, url string) int {
+	es.mu.Lock()
+	defer es.mu.Unlock()
+
+	return es.subscribes[name+" "+url]
 }
 
 // drop makes the server stop offering events, as an upgrade that removed them would.
@@ -113,7 +136,10 @@ func newEventServer(t *testing.T, key string, versions []string, advertise bool,
 ) *eventServer {
 	t.Helper()
 
-	es := &eventServer{t: t, key: key, subs: map[string]fakeSub{}, clock: func() time.Time { return t0 }}
+	es := &eventServer{
+		t: t, key: key, subs: map[string]fakeSub{}, clock: func() time.Time { return t0 }, lease: time.Hour,
+		subscribes: map[string]int{},
+	}
 
 	// The server as it starts, and as it is once it dropped the extension.
 	handlers := [2]http.Handler{}
@@ -207,13 +233,21 @@ func (es *eventServer) subscribe(_ context.Context, _ *mcp.ServerSession, p *fak
 	es.mu.Lock()
 	defer es.mu.Unlock()
 
-	es.subs[p.Name+" "+p.Delivery.URL] = fakeSub{url: p.Delivery.URL, secret: p.Delivery.Secret, cursor: p.Cursor}
+	if es.refuse {
+		return nil, &jsonrpc.Error{Code: mcpclient.EventsForbidden, Message: "Forbidden"}
+	}
 
-	cursor := "start-" + p.Name
+	es.subs[p.Name+" "+p.Delivery.URL] = fakeSub{url: p.Delivery.URL, secret: p.Delivery.Secret, cursor: p.Cursor}
+	es.subscribes[p.Name+" "+p.Delivery.URL]++
+
+	var cursor *string
+	if !es.noReplay {
+		cursor = new("start-" + p.Name)
+	}
 
 	return &fakeSubscribeResult{
-		ResultType: "complete", ID: "sub_" + p.Name, Cursor: &cursor,
-		RefreshBefore: es.clock().Add(time.Hour).Format(time.RFC3339),
+		ResultType: "complete", ID: "sub_" + p.Name, Cursor: cursor,
+		RefreshBefore: es.clock().Add(es.lease).Format(time.RFC3339),
 	}, nil
 }
 
@@ -300,8 +334,9 @@ func (es *eventServer) unsubscribed() []string {
 	return append([]string(nil), es.unsubs...)
 }
 
-// eventsWorld is a control plane with the server es as mcp:docs, its events on and in chats, and two Bots: Docs,
-// given mcp:docs, and Ops, given another Connection only. Deliveries reach the service through its handler.
+// eventsWorld is a control plane with the server es as mcp:docs, its events on and in chats, and two Bots with their
+// main chats: Docs, given mcp:docs, and Ops, given another Connection only. Deliveries reach the service through its
+// handler.
 type eventsWorld struct {
 	*world
 
@@ -371,6 +406,12 @@ func newEventsWorld(t *testing.T, es *eventServer) *eventsWorld {
 		Limited: true, Names: []string{"mcp:other"},
 	}})
 	require.NoError(t, err)
+
+	// An event wakes a Bot's main chat and never makes one: both have theirs.
+	for _, b := range []orchestration.Bot{w.docs, w.ops} {
+		_, _, err = w.orch.OpenMainChat(ctx, b.ID, "", b.Name, orchestration.ChatModel{})
+		require.NoError(t, err)
+	}
 
 	// The Bot the database starts with may use every Connection; here it is given none, so Docs alone is given
 	// mcp:docs.
@@ -727,4 +768,191 @@ func TestAServerThatDropsEventsIsForgotten(t *testing.T) {
 
 	assert.Equal(t, http.StatusGone, es.post(sub, "page.changed", "e1", map[string]any{}))
 	assert.Empty(t, w.wakes(w.docs.ID))
+}
+
+// Scenario (review round 1 of #1905): an event wakes a Bot only in the main chat it already has, and never makes a
+// chat. Fresh, given the server but never in a chat, is not subscribed for, gets no chat, and the status says why;
+// a server whose only Bot has no main chat is not subscribed at all.
+func TestAnEventNeverMakesAChat(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	w := newEventsWorld(t, es)
+	ctx := t.Context()
+
+	fresh, err := w.orch.PutBot(ctx, orchestration.Bot{Name: "Fresh", Connections: orchestration.AllowList{
+		Limited: true, Names: []string{"mcp:docs"},
+	}})
+	require.NoError(t, err)
+
+	w.service().SyncMCPEvents(ctx)
+
+	assert.Len(t, es.subscribed(), 1, "one subscription: Docs', whose main chat is there")
+	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e1", map[string]any{}))
+	assert.Len(t, w.wakes(w.docs.ID), 1)
+
+	got, err := w.orch.GetBot(ctx, fresh.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.MainChat, "no chat is made for an event")
+
+	chats, err := w.orch.ListChats(ctx, fresh.ID, 10, 0)
+	require.NoError(t, err)
+	assert.Empty(t, chats)
+
+	ev := w.events("docs")
+	assert.Equal(t, integration.EventsSubscribed, ev.State)
+	assert.Equal(t, []string{"Docs"}, ev.Bots)
+	assert.Contains(t, ev.Reason, "Fresh has no main chat")
+
+	w.docs.Connections = orchestration.AllowList{Limited: true}
+	_, err = w.orch.PutBot(ctx, w.docs)
+	require.NoError(t, err)
+
+	w.service().SyncMCPEvents(ctx)
+
+	ev = w.events("docs")
+	assert.Equal(t, integration.EventsNoBot, ev.State, "Fresh alone is given it, with no main chat")
+	assert.Contains(t, ev.Reason, "Fresh has no main chat")
+	assert.Empty(t, es.subscribed())
+}
+
+// Scenario (review round 1): Docs and Ops are both given the server, each with a subscription of its own. The owner
+// takes it from Docs: a delivery to Docs' subscription is refused at once, the next pass unsubscribes it and keeps
+// Ops', and an event wakes Ops alone.
+func TestAGrantTakenFromOneBotUnsubscribesItsSubscription(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	w := newEventsWorld(t, es)
+	ctx := t.Context()
+
+	w.ops.Connections = orchestration.AllowList{Limited: true, Names: []string{"mcp:docs", "mcp:other"}}
+	_, err := w.orch.PutBot(ctx, w.ops)
+	require.NoError(t, err)
+
+	w.service().SyncMCPEvents(ctx)
+	require.Len(t, es.subscribed(), 2, "a subscription for each Bot")
+	assert.Equal(t, []string{"Docs", "Ops"}, w.events("docs").Bots)
+
+	assert.Equal(t, []int{http.StatusOK, http.StatusOK}, es.emit("page.changed", "e1", map[string]any{}))
+	assert.Len(t, w.wakes(w.docs.ID), 1)
+	assert.Len(t, w.wakes(w.ops.ID), 1)
+
+	w.docs.Connections = orchestration.AllowList{Limited: true}
+	_, err = w.orch.PutBot(ctx, w.docs)
+	require.NoError(t, err)
+
+	statuses := es.emit("page.changed", "e2", map[string]any{})
+	assert.ElementsMatch(t, []int{http.StatusOK, http.StatusGone}, statuses, "Docs' subscription is refused at once")
+
+	w.service().SyncMCPEvents(ctx)
+	assert.Equal(t, []string{"page.changed"}, es.unsubscribed(), "Docs' subscription is ended")
+	require.Len(t, es.subscribed(), 1)
+	assert.Equal(t, []string{"Ops"}, w.events("docs").Bots)
+
+	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e3", map[string]any{}))
+	assert.Len(t, w.wakes(w.docs.ID), 1)
+	assert.Len(t, w.wakes(w.ops.ID), 3)
+}
+
+// Scenario (review round 1): a type without replay answers a null cursor. The control plane restarts, and the
+// server is removed before any pass: its subscription is still ended, its name having been kept without a cursor.
+func TestRemovalAfterARestartEndsASubscriptionWithoutReplay(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	es.set(func(es *eventServer) { es.noReplay = true })
+
+	w := newEventsWorld(t, es)
+	ctx := t.Context()
+	w.service().SyncMCPEvents(ctx)
+	require.Len(t, es.subscribed(), 1)
+
+	w.restart()
+
+	_, err := w.service().Disconnect(ctx, integration.MCPID, "docs")
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"page.changed"}, es.unsubscribed())
+	assert.Empty(t, es.subscribed())
+}
+
+// Scenario (review round 1): the server grants a minute. The loop wakes for the refresh before it ends, not at its
+// next minute, and the refresh made then is before the minute is over.
+func TestASubscriptionIsRefreshedBeforeItsLeaseEnds(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	es.set(func(es *eventServer) { es.lease = time.Minute })
+
+	w := newEventsWorld(t, es)
+	paused := make(chan time.Duration, 1)
+	w.service().WithEventsPauses(paused)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		w.service().RunMCPEvents(ctx)
+	}()
+
+	wait := <-paused
+	cancel()
+	<-done
+
+	require.Len(t, es.subscribed(), 1)
+	url := es.subscribed()[0].url
+	assert.Equal(t, 1, es.subscribeCount("page.changed", url))
+	assert.LessOrEqual(t, wait, 30*time.Second, "the loop wakes at the refresh, before the minute ends")
+	assert.Positive(t, wait)
+
+	w.clock.advance(wait)
+	w.service().SyncMCPEvents(t.Context())
+	assert.Equal(t, 2, es.subscribeCount("page.changed", url), "refreshed before the lease ends")
+}
+
+// Scenario (review round 1): the server refuses every type for good (Forbidden). Nothing is subscribed, and the
+// status says so as an error, not subscribed.
+func TestEveryTypeRefusedIsAnError(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	es.set(func(es *eventServer) { es.refuse = true })
+
+	w := newEventsWorld(t, es)
+	w.service().SyncMCPEvents(t.Context())
+
+	assert.Empty(t, es.subscribed())
+
+	ev := w.events("docs")
+	assert.Equal(t, integration.EventsError, ev.State)
+	assert.Contains(t, ev.Reason, "refused")
+	assert.Empty(t, ev.Events)
+}
+
+// Scenario (review round 1): a payload of markup grows as it is escaped; what the wake-up shows of it is bounded
+// after the escaping.
+func TestTheShownPayloadIsBoundedAfterEscaping(t *testing.T) {
+	t.Parallel()
+
+	es := newEventServer(t, "k1", nil, true, pageChanged)
+	w := newEventsWorld(t, es)
+	w.service().SyncMCPEvents(t.Context())
+
+	assert.Equal(t, []int{http.StatusOK}, es.emit("page.changed", "e1", map[string]any{
+		"html": strings.Repeat("</p>", 9<<10),
+	}))
+
+	wakes := w.wakes(w.docs.ID)
+	require.Len(t, wakes, 1)
+
+	start := strings.Index(wakes[0], "\">\n") + 3
+	end := strings.LastIndex(wakes[0], "\n</mcp-event>")
+	require.Greater(t, end, start)
+
+	shown := wakes[0][start:end]
+	assert.LessOrEqual(t, len(shown), 32<<10+len("\n[cut: the event is longer]"))
+	assert.NotContains(t, shown, "</")
 }
