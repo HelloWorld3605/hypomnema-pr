@@ -56,6 +56,9 @@ const (
 	idNewSession = 4
 	// idSetModel is session/set_model, between the session and the prompt, for an agent that takes its model so.
 	idSetModel = 5
+	// idNudgeBase is the first JSON-RPC request id for deferred-status nudge prompts on a native agy session
+	// (issue #2023, gap 9).
+	idNudgeBase = 6
 	// idSteerBase is the first JSON-RPC request id for `_session/steering` (issue #688).
 	idSteerBase = 1000
 	// steerReplyWait bounds how long Steer waits for an ACP agent's `_session/steering` reply.
@@ -88,6 +91,8 @@ type ACPRuntime struct {
 	Now func() time.Time
 	// startupDeadline overrides agyStartupDeadline in tests; zero uses agyStartupDeadline.
 	startupDeadline time.Duration
+	// permissionDeadline overrides agyPermissionDeadline in tests; zero uses agyPermissionDeadline.
+	permissionDeadline time.Duration
 
 	mu sync.Mutex
 }
@@ -177,6 +182,7 @@ func (rt *ACPRuntime) Prepare(ctx context.Context, d statedb.Dispatch) (runner.L
 	if a.signsIn {
 		t.startupStep = "initialize"
 		t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
+		t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
 	}
 
 	return runner.Launch{Format: Format, Write: write, First: [][]byte{initialize}, Turn: t}, nil
@@ -196,8 +202,11 @@ func (rt *ACPRuntime) Adopted(state []byte) runner.Turn {
 		t.contextOverflowNotice = s.ContextOverflowNotice
 		t.steeringSupported = s.SteeringSupported
 		t.startupStep, t.startupBy, t.startupFailure = s.StartupStep, s.StartupBy, s.StartupFailure
+		t.pendingPermissions = s.PendingPermissions
+		t.nudges, t.turnWorked = s.Nudges, s.TurnWorked
 		if t.signsIn {
 			t.startupDeadline = cmp.Or(rt.startupDeadline, agyStartupDeadline)
+			t.permissionDeadline = cmp.Or(rt.permissionDeadline, agyPermissionDeadline)
 		}
 		t.text.WriteString(s.Text)
 	}
@@ -214,15 +223,18 @@ type saved struct {
 	Usage   *nodeproto.Usage `json:"usage,omitempty"`
 	// Refused is the words of the agent's error answer; SignsIn says the agent is agy, whose own fault lines say why
 	// a turn ended (issue #1956).
-	Refused               string    `json:"refused,omitempty"`
-	SignsIn               bool      `json:"signs_in,omitempty"`
-	Resuming              bool      `json:"resuming,omitempty"`
-	SessionLostNotice     bool      `json:"session_lost_notice,omitempty"`
-	ContextOverflowNotice bool      `json:"context_overflow_notice,omitempty"`
-	SteeringSupported     bool      `json:"steering_supported,omitempty"`
-	StartupStep           string    `json:"startup_step,omitempty"`
-	StartupBy             time.Time `json:"startup_by,omitzero"`
-	StartupFailure        string    `json:"startup_failure,omitempty"`
+	Refused               string              `json:"refused,omitempty"`
+	SignsIn               bool                `json:"signs_in,omitempty"`
+	Resuming              bool                `json:"resuming,omitempty"`
+	SessionLostNotice     bool                `json:"session_lost_notice,omitempty"`
+	ContextOverflowNotice bool                `json:"context_overflow_notice,omitempty"`
+	SteeringSupported     bool                `json:"steering_supported,omitempty"`
+	StartupStep           string              `json:"startup_step,omitempty"`
+	StartupBy             time.Time           `json:"startup_by,omitzero"`
+	StartupFailure        string              `json:"startup_failure,omitempty"`
+	PendingPermissions    []pendingPermission `json:"pending_permissions,omitempty"`
+	Nudges                int                 `json:"nudges,omitempty"`
+	TurnWorked            bool                `json:"turn_worked,omitempty"`
 }
 
 // request is one JSON-RPC request as a line.
@@ -314,6 +326,9 @@ type turn struct {
 	resuming bool
 	// startupDeadline is the per-step handshake bound for native agy turns (issue #2023, gap 3).
 	startupDeadline time.Duration
+	// permissionDeadline bounds how long a native agy turn waits for an answer to session/request_permission
+	// before canceling it (issue #2023, gap 8).
+	permissionDeadline time.Duration
 
 	mu sync.Mutex
 	// session is the agent's session id; text is the agent's last message.
@@ -330,8 +345,13 @@ type turn struct {
 	startupStep           string
 	startupBy             time.Time
 	startupFailure        string
-	nextSteerID           int
-	steerWaiters          map[int]chan steerReply
+	pendingPermissions    []pendingPermission
+	// nudges counts deferred-status nudges already sent on this agy session; turnWorked says the current prompt
+	// attempt invoked a tool or requested permission (issue #2023, gap 9).
+	nudges       int
+	turnWorked   bool
+	nextSteerID  int
+	steerWaiters map[int]chan steerReply
 }
 
 type steerReply struct {
@@ -359,6 +379,8 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 	switch {
 	case m.Method == "session/request_permission":
 		t.permit(ctx, w, m)
+	case m.Method == "$/cancel_request":
+		t.cancelPermissionRequest(ctx, w, m.Params)
 	case m.Method == "session/update":
 		t.update(ctx, w, m.Params)
 	case m.Method != "":
@@ -376,9 +398,24 @@ func (t *turn) Line(ctx context.Context, w *runner.Worker, line []byte) {
 		t.openSession(ctx, w, m.Result)
 	case id == idSession || id == idNewSession:
 		t.sessionOpened(ctx, w, m.Result)
-	case id == idPrompt:
+	case id == t.activePromptID():
 		t.turnEnded(ctx, w, m.Result)
 	}
+}
+
+func (t *turn) activePromptID() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.activePromptIDLocked()
+}
+
+func (t *turn) activePromptIDLocked() int {
+	if t.nudges == 0 {
+		return idPrompt
+	}
+
+	return idNudgeBase + t.nudges - 1
 }
 
 // Interrupt cancels the turn.
@@ -503,6 +540,7 @@ func (t *turn) State() []byte {
 		SessionLostNotice: t.sessionLostNotice, ContextOverflowNotice: t.contextOverflowNotice,
 		SteeringSupported: t.steeringSupported,
 		StartupStep:       t.startupStep, StartupBy: t.startupBy, StartupFailure: t.startupFailure,
+		PendingPermissions: t.pendingPermissions, Nudges: t.nudges, TurnWorked: t.turnWorked,
 	})
 
 	return raw
@@ -510,22 +548,29 @@ func (t *turn) State() []byte {
 
 // Poll bounds each step of a native agy worker's ACP handshake (initialize, session/new or session/load,
 // session/set_model) before session/prompt is sent (issue #2023, gap 3; omp STARTUP_TIMEOUT_MS and Orca
-// HANDSHAKE_TIMEOUT_MS, 60 s). Returning a non-empty reason asks the Supervisor to stop the shim through its
-// existing stopShim path so the hung process is killed and the Dispatch ends start_failed.
-func (t *turn) Poll(_ context.Context, _ *runner.Worker, caughtUp bool) (bool, string) {
+// HANDSHAKE_TIMEOUT_MS, 60 s) and resolves any pending agy permission questions waiting on the bridge (issue #2023,
+// gap 8). Returning a non-empty reason asks the Supervisor to stop the shim through its existing stopShim path so
+// the hung process is killed and the Dispatch ends start_failed.
+func (t *turn) Poll(ctx context.Context, w *runner.Worker, caughtUp bool) (bool, string) {
+	t.mu.Lock()
+	signsIn := t.signsIn
+	t.mu.Unlock()
+
+	if !signsIn {
+		return false, ""
+	}
+
+	permChanged := t.pollPermissions(ctx, w)
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	if !t.signsIn {
-		return false, ""
-	}
-
 	if t.startupFailure != "" {
-		return false, t.startupFailure
+		return permChanged, t.startupFailure
 	}
 
 	if t.startupStep == "" {
-		return false, ""
+		return permChanged, ""
 	}
 
 	now := time.Now()
@@ -536,7 +581,7 @@ func (t *turn) Poll(_ context.Context, _ *runner.Worker, caughtUp bool) (bool, s
 	}
 
 	if !caughtUp || now.Before(t.startupBy) {
-		return false, ""
+		return permChanged, ""
 	}
 
 	reason := fmt.Sprintf("agy startup timed out waiting for %s", t.startupStep)
@@ -649,6 +694,9 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 	t.mu.Lock()
 	session := t.session
 	t.clearStartupLocked()
+	// Discard any updates replayed during session/load so prior turns' text or tool calls do not taint this turn.
+	t.text.Reset()
+	t.turnWorked = false
 	t.mu.Unlock()
 
 	w.Started(ctx, session)
@@ -659,6 +707,12 @@ func (t *turn) sendPrompt(ctx context.Context, w *runner.Worker) {
 }
 
 // turnEnded records how the turn ended and closes the agent's input, which ends it.
+//
+// For native agy workers (t.signsIn; issue #2023, gap 9), a finished turn that did no real work (no finish call,
+// no tool call or permission request) and whose only text is agy's "checking … in the background" status notice is
+// nudged on the same session up to agy.MaxDeferredStatusNudges times with agy.DeferredStatusNudgePrompt (reusing
+// agy.IsDeferredStatus; 9router-go internal/acp/agy/turn.go:225-248,463-484). If all nudges still only defer, the
+// turn fails with agy.ErrStall (worker_error).
 func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawMessage) {
 	var ended struct {
 		StopReason string `json:"stopReason"`
@@ -672,11 +726,54 @@ func (t *turn) turnEnded(ctx context.Context, w *runner.Worker, result json.RawM
 
 	_ = json.Unmarshal(result, &ended)
 
+	t.withdrawPendingPermissions(w)
+
+	finalText := ""
+	if t.signsIn {
+		finalText, _ = agy.FinalResult(result)
+	}
+
+	finished := false
+	if t.signsIn && w != nil {
+		_, finished, _ = bridge.Finished(bridge.Dir(w.Dir()))
+	}
+
 	t.mu.Lock()
+	if t.signsIn && ended.StopReason == "end_turn" && t.failure == "" && !finished && !t.turnWorked {
+		whole := strings.TrimSpace(t.text.String() + finalText)
+		if agy.IsDeferredStatus(whole) {
+			if t.nudges < agy.MaxDeferredStatusNudges && t.session != "" {
+				t.nudges++
+				nudge := t.nudges
+				reqID := t.activePromptIDLocked()
+				session := t.session
+				t.text.Reset()
+				t.turnWorked = false
+				t.mu.Unlock()
+
+				w.Logger().InfoContext(ctx, "agy returned only a deferred status; nudging on the same session",
+					slog.String("event", "node.agy_deferred_status_nudge"), slog.String("dispatch_id", w.ID()),
+					slog.String("session", session), slog.Int("nudge", nudge))
+				w.Report(ctx, w.Send(ctx, request(reqID, "session/prompt", map[string]any{
+					"sessionId": session,
+					"prompt":    []any{map[string]any{"type": "text", "text": agy.DeferredStatusNudgePrompt}},
+				})))
+
+				return
+			}
+
+			t.failure = agy.ErrStall.Error() + ": agy kept deferring the answer to the background"
+		}
+	}
+
+	if finalText != "" && strings.TrimSpace(t.text.String()) == "" {
+		t.text.WriteString(finalText)
+	}
+
 	t.done = true
 	t.clearStartupLocked()
 
-	if ended.StopReason != "end_turn" {
+	if ended.StopReason != "end_turn" && t.failure == "" {
 		t.failure = "the turn ended with " + ended.StopReason
 	}
 
@@ -726,9 +823,13 @@ func (t *turn) refused(ctx context.Context, w *runner.Worker, id int, text strin
 		}
 	}
 
+	t.withdrawPendingPermissions(w)
+
 	t.mu.Lock()
-	t.failure = strings.TrimSpace(text)
-	t.answered = t.failure
+	if t.failure == "" {
+		t.failure = strings.TrimSpace(text)
+	}
+	t.answered = strings.TrimSpace(text)
 	t.clearStartupLocked()
 	t.failSteerWaitersLocked("acp turn ended")
 	t.mu.Unlock()
@@ -753,21 +854,24 @@ func (t *turn) failResumed(ctx context.Context, w *runner.Worker, text string) {
 	w.Report(ctx, w.Send(ctx, []byte(shim.CloseLine)))
 }
 
-// permit answers a permission request with the first option that allows, for
-// good if there is one (Coder's client). The agents are configured to ask for
-// none; one that comes is allowed and logged, as Claude Code's runtime does.
+// permit answers a permission request. For native agy workers (t.signsIn, issue #2023 gap 8), only strictly local
+// read-only requests are auto-answered with allow_once; every other permission or choice is raised through the
+// worker's bridge question path. For omp and opencode (configured to ask for none), the first allowing option is
+// picked and logged (Coder's client).
 func (t *turn) permit(ctx context.Context, w *runner.Worker, m message) {
-	var req struct {
-		ToolCall struct {
-			Title string `json:"title"`
-		} `json:"toolCall"`
-		Options []struct {
-			OptionID string `json:"optionId"`
-			Kind     string `json:"kind"`
-		} `json:"options"`
-	}
+	var req permissionRequest
 
 	if json.Unmarshal(m.Params, &req) != nil || len(m.ID) == 0 {
+		return
+	}
+
+	t.mu.Lock()
+	t.turnWorked = true
+	t.mu.Unlock()
+
+	if t.signsIn {
+		t.permitAgy(ctx, w, m, req)
+
 		return
 	}
 
@@ -781,19 +885,15 @@ func (t *turn) permit(ctx context.Context, w *runner.Worker, m message) {
 		}
 	}
 
-	outcome := map[string]any{"outcome": "cancelled"} //nolint:misspell // ACP's own spelling
+	answer := permissionCancelled(m.ID)
 	if chosen != "" {
-		outcome = map[string]any{"outcome": "selected", "optionId": chosen}
+		answer = permissionSelected(m.ID, chosen)
 	}
 
 	w.Logger().InfoContext(ctx, "tool allowed",
 		slog.String("event", "node.tool_allowed"), slog.String("dispatch_id", w.ID()),
 		slog.String("tool", req.ToolCall.Title))
 
-	//nolint:errchkjson // A map of strings and the request's own id.
-	answer, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"outcome": outcome},
-	})
 	w.Report(ctx, w.Send(ctx, answer))
 }
 
@@ -829,6 +929,9 @@ func (t *turn) update(ctx context.Context, w *runner.Worker, params json.RawMess
 		t.text.Reset() // What was said before a tool was called is not the last word.
 		t.sessionLostNotice = false
 		t.contextOverflowNotice = false
+		t.turnWorked = true
+	case "tool_call_update":
+		t.turnWorked = true
 	}
 	t.mu.Unlock()
 }

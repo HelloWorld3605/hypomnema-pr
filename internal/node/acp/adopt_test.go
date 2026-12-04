@@ -81,3 +81,51 @@ func TestAnAdoptedResumedAgyTurnKeepsResumeFailedOutcome(t *testing.T) {
 	assert.True(t, got.ResumeFailed)
 	assert.False(t, got.ContextOverflow)
 }
+
+// Scenario: the daemon restarts while a native agy worker is waiting on a permission question. The adopted turn
+// preserves the pending permission (request id, bridge seq, options and deadline) so Poll still delivers the answer
+// or cancels on timeout (issue #2023, gap 8).
+func TestAnAdoptedAgyTurnKeepsPendingPermission(t *testing.T) {
+	t.Parallel()
+
+	deadline := time.Now().Add(time.Minute).UTC().Truncate(time.Second)
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, session: "s-1",
+		pendingPermissions: []pendingPermission{{
+			ID: json.RawMessage(`77`), Seq: 42, Title: "Run command: git push", Header: "agy permission",
+			Options: []pendingPermissionOption{
+				{OptionID: "allow", Label: "Allow", Kind: "allow_once"},
+				{OptionID: "deny", Label: "Deny", Kind: "reject_once"},
+			},
+			Deadline: deadline,
+		}},
+	}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	require.Len(t, after.pendingPermissions, 1)
+
+	got := after.pendingPermissions[0]
+	assert.JSONEq(t, "77", string(got.ID))
+	assert.Equal(t, 42, got.Seq)
+	assert.Equal(t, "Run command: git push", got.Title)
+	assert.Equal(t, deadline, got.Deadline.UTC())
+	assert.Equal(t, before.pendingPermissions[0].Options, got.Options)
+}
+
+// Scenario: the daemon restarts while a native agy worker is waiting on a deferred-status nudge prompt. The adopted
+// turn preserves the nudge count and work flag so the in-flight nudge response matches its JSON-RPC request id and
+// respects the two-nudge cap (issue #2023, gap 9).
+func TestAnAdoptedAgyTurnKeepsDeferredStatusNudgeState(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{rt: rt, signsIn: true, session: "s-1", nudges: 1, turnWorked: true}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+	assert.Equal(t, 1, after.nudges)
+	assert.True(t, after.turnWorked)
+	assert.Equal(t, idNudgeBase, after.activePromptID())
+}
