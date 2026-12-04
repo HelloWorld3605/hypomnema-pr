@@ -11,16 +11,18 @@ import (
 )
 
 const countMCPEventWakesSince = `-- name: CountMCPEventWakesSince :one
-SELECT COUNT(*) FROM mcp_event_deliveries WHERE binding = ?1 AND woke = 1 AND received_at >= ?2
+SELECT COUNT(*) FROM mcp_event_deliveries
+WHERE label = ?1 AND bot = ?2 AND woke = 1 AND received_at >= ?3
 `
 
 type CountMCPEventWakesSinceParams struct {
-	Binding string
-	Since   int64
+	Label string
+	Bot   string
+	Since int64
 }
 
 func (q *Queries) CountMCPEventWakesSince(ctx context.Context, arg CountMCPEventWakesSinceParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countMCPEventWakesSince, arg.Binding, arg.Since)
+	row := q.db.QueryRowContext(ctx, countMCPEventWakesSince, arg.Label, arg.Bot, arg.Since)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -28,34 +30,21 @@ func (q *Queries) CountMCPEventWakesSince(ctx context.Context, arg CountMCPEvent
 
 const countMCPEventsSkippedSinceWake = `-- name: CountMCPEventsSkippedSinceWake :one
 SELECT COUNT(*) FROM mcp_event_deliveries AS d
-WHERE d.binding = ?1 AND d.woke = 0
+WHERE d.label = ?1 AND d.bot = ?2 AND d.woke = 0
   AND d.rowid > COALESCE((SELECT MAX(w.rowid) FROM mcp_event_deliveries AS w
-                          WHERE w.binding = d.binding AND w.woke = 1), 0)
+                          WHERE w.label = d.label AND w.bot = d.bot AND w.woke = 1), 0)
 `
 
-func (q *Queries) CountMCPEventsSkippedSinceWake(ctx context.Context, binding string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countMCPEventsSkippedSinceWake, binding)
+type CountMCPEventsSkippedSinceWakeParams struct {
+	Label string
+	Bot   string
+}
+
+func (q *Queries) CountMCPEventsSkippedSinceWake(ctx context.Context, arg CountMCPEventsSkippedSinceWakeParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countMCPEventsSkippedSinceWake, arg.Label, arg.Bot)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
-}
-
-const deleteMCPEventDeliveriesOf = `-- name: DeleteMCPEventDeliveriesOf :exec
-DELETE FROM mcp_event_deliveries WHERE label = ?1
-`
-
-func (q *Queries) DeleteMCPEventDeliveriesOf(ctx context.Context, label string) error {
-	_, err := q.db.ExecContext(ctx, deleteMCPEventDeliveriesOf, label)
-	return err
-}
-
-const deleteMCPEventDeliveriesOfBinding = `-- name: DeleteMCPEventDeliveriesOfBinding :exec
-DELETE FROM mcp_event_deliveries WHERE binding = ?1
-`
-
-func (q *Queries) DeleteMCPEventDeliveriesOfBinding(ctx context.Context, binding string) error {
-	_, err := q.db.ExecContext(ctx, deleteMCPEventDeliveriesOfBinding, binding)
-	return err
 }
 
 const deleteMCPEventSubscription = `-- name: DeleteMCPEventSubscription :exec
@@ -81,24 +70,15 @@ func (q *Queries) DeleteMCPEventSubscriptionsOf(ctx context.Context, label strin
 	return err
 }
 
-const deleteMCPEventSubscriptionsOfBinding = `-- name: DeleteMCPEventSubscriptionsOfBinding :exec
-DELETE FROM mcp_event_subscriptions WHERE binding = ?1
-`
-
-func (q *Queries) DeleteMCPEventSubscriptionsOfBinding(ctx context.Context, binding string) error {
-	_, err := q.db.ExecContext(ctx, deleteMCPEventSubscriptionsOfBinding, binding)
-	return err
-}
-
 const insertMCPEventDelivery = `-- name: InsertMCPEventDelivery :execrows
-INSERT INTO mcp_event_deliveries (label, binding, name, event_id, received_at, woke)
+INSERT INTO mcp_event_deliveries (label, bot, name, event_id, received_at, woke)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-ON CONFLICT (binding, name, event_id) DO NOTHING
+ON CONFLICT (label, bot, name, event_id) DO NOTHING
 `
 
 type InsertMCPEventDeliveryParams struct {
 	Label   string
-	Binding string
+	Bot     string
 	Name    string
 	EventID string
 	Now     int64
@@ -108,7 +88,7 @@ type InsertMCPEventDeliveryParams struct {
 func (q *Queries) InsertMCPEventDelivery(ctx context.Context, arg InsertMCPEventDeliveryParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, insertMCPEventDelivery,
 		arg.Label,
-		arg.Binding,
+		arg.Bot,
 		arg.Name,
 		arg.EventID,
 		arg.Now,
@@ -120,25 +100,26 @@ func (q *Queries) InsertMCPEventDelivery(ctx context.Context, arg InsertMCPEvent
 	return result.RowsAffected()
 }
 
-const listMCPEventSubscriptions = `-- name: ListMCPEventSubscriptions :many
-SELECT name, cursor FROM mcp_event_subscriptions WHERE binding = ?1 ORDER BY name
+const listMCPEventSubscriptionsOf = `-- name: ListMCPEventSubscriptionsOf :many
+SELECT binding, name, cursor FROM mcp_event_subscriptions WHERE label = ?1 ORDER BY binding, name
 `
 
-type ListMCPEventSubscriptionsRow struct {
-	Name   string
-	Cursor sql.NullString
+type ListMCPEventSubscriptionsOfRow struct {
+	Binding string
+	Name    string
+	Cursor  sql.NullString
 }
 
-func (q *Queries) ListMCPEventSubscriptions(ctx context.Context, binding string) ([]ListMCPEventSubscriptionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listMCPEventSubscriptions, binding)
+func (q *Queries) ListMCPEventSubscriptionsOf(ctx context.Context, label string) ([]ListMCPEventSubscriptionsOfRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMCPEventSubscriptionsOf, label)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListMCPEventSubscriptionsRow{}
+	items := []ListMCPEventSubscriptionsOfRow{}
 	for rows.Next() {
-		var i ListMCPEventSubscriptionsRow
-		if err := rows.Scan(&i.Name, &i.Cursor); err != nil {
+		var i ListMCPEventSubscriptionsOfRow
+		if err := rows.Scan(&i.Binding, &i.Name, &i.Cursor); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -153,16 +134,11 @@ func (q *Queries) ListMCPEventSubscriptions(ctx context.Context, binding string)
 }
 
 const pruneMCPEventDeliveries = `-- name: PruneMCPEventDeliveries :exec
-DELETE FROM mcp_event_deliveries WHERE binding = ?1 AND received_at < ?2
+DELETE FROM mcp_event_deliveries WHERE received_at < ?1
 `
 
-type PruneMCPEventDeliveriesParams struct {
-	Binding string
-	Before  int64
-}
-
-func (q *Queries) PruneMCPEventDeliveries(ctx context.Context, arg PruneMCPEventDeliveriesParams) error {
-	_, err := q.db.ExecContext(ctx, pruneMCPEventDeliveries, arg.Binding, arg.Before)
+func (q *Queries) PruneMCPEventDeliveries(ctx context.Context, before int64) error {
+	_, err := q.db.ExecContext(ctx, pruneMCPEventDeliveries, before)
 	return err
 }
 

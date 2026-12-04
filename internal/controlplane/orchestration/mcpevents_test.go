@@ -9,33 +9,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Scenario (issue #1772, decision 20): a server's events wake the Bot of the binding they are delivered to, each
-// event once, in the main chat it has. The same event delivered again, as a server's retry or a replay after a
-// restart does, wakes nobody and keeps nothing more. Past the limit within the window an event is kept but wakes
-// nobody, and the next that wakes says how many were skipped. A Bot without a main chat, or one that is gone, is
-// woken in none, and no chat is made for it (review round 1 of #1905). Forgetting the binding, or the server,
-// forgets its subscriptions and deliveries; a subscription without replay is kept by name all the same.
-func TestAnMCPEventWakesItsBotOnceWithinTheLimit(t *testing.T) {
+// Scenario (issue #1772, decision 20): a server's event wakes each Bot given it once, in the main chat it has. The
+// same event delivered again, as a server's retry or a replay after a restart does, wakes nobody. Past the limit
+// within the window an event is kept for that Bot but does not wake it, and its next wake-up says how many were
+// skipped; another Bot's window is its own. A Bot without a main chat, or one that is gone, is given nothing and no
+// chat is made (review round 1 of #1905). The window is kept by the server and the Bot: forgetting the server's
+// subscriptions keeps it (review round 2). A subscription without replay is kept by name.
+func TestAnMCPEventWakesEachBotOnceWithinItsLimit(t *testing.T) {
 	t.Parallel()
 
 	w := newWorld(t)
 	ctx := t.Context()
 
-	a, err := w.s.PutBot(ctx, Bot{Name: "Docs"})
+	docs, err := w.s.PutBot(ctx, Bot{Name: "Docs"})
 	require.NoError(t, err)
 
-	chat, _, err := w.s.OpenMainChat(ctx, a.ID, "", "Docs", ChatModel{})
+	chat, _, err := w.s.OpenMainChat(ctx, docs.ID, "", "Docs", ChatModel{})
+	require.NoError(t, err)
+
+	ops, err := w.s.PutBot(ctx, Bot{Name: "Ops"})
+	require.NoError(t, err)
+
+	opsChat, _, err := w.s.OpenMainChat(ctx, ops.ID, "", "Ops", ChatModel{})
 	require.NoError(t, err)
 
 	fresh, err := w.s.PutBot(ctx, Bot{Name: "Fresh"})
 	require.NoError(t, err)
 
 	cursor := "c1"
-	deliver := func(bot, id string) MCPEventResult {
+	deliver := func(id string, bots ...string) MCPEventResult {
 		t.Helper()
 
 		got, err := w.s.DeliverMCPEvent(ctx, MCPEventDelivery{
-			Label: "docs", Binding: "b-" + bot, Bot: bot, Name: "page.changed", EventID: id, Cursor: &cursor,
+			Label: "docs", Binding: "b1", Name: "page.changed", EventID: id, Cursor: &cursor, Bots: bots,
 			Text:  func(skipped int) string { return fmt.Sprintf("event %s, %d skipped", id, skipped) },
 			Limit: 2, Window: time.Hour, Keep: 24 * time.Hour,
 		})
@@ -44,24 +50,10 @@ func TestAnMCPEventWakesItsBotOnceWithinTheLimit(t *testing.T) {
 		return got
 	}
 
-	first := deliver(a.ID, "e1")
-	assert.Equal(t, MCPEventWoke, first.Outcome)
-	assert.Equal(t, chat.ID, first.Chat)
-
-	assert.Equal(t, MCPEventDuplicate, deliver(a.ID, "e1").Outcome, "the same event wakes nobody again")
-
-	subs, err := w.s.MCPEventSubscriptions(ctx, "b-"+a.ID)
-	require.NoError(t, err)
-	require.Contains(t, subs, "page.changed")
-	assert.Equal(t, "c1", *subs["page.changed"], "the cursor is kept with the event")
-
-	assert.Equal(t, MCPEventWoke, deliver(a.ID, "e2").Outcome)
-	assert.Equal(t, MCPEventRateLimited, deliver(a.ID, "e3").Outcome, "the third within the hour is over the limit")
-	assert.Equal(t, MCPEventRateLimited, deliver(a.ID, "e4").Outcome)
-	assert.Equal(t, MCPEventDuplicate, deliver(a.ID, "e3").Outcome, "a skipped event is kept as well")
-
-	assert.Equal(t, MCPEventNoChat, deliver(fresh.ID, "e1").Outcome)
-	assert.Equal(t, MCPEventNoChat, deliver("bot_gone", "e1").Outcome)
+	first := deliver("e1", docs.ID, fresh.ID, "bot_gone")
+	assert.Equal(t, []string{docs.ID}, first.Woke)
+	assert.Equal(t, []string{chat.ID}, first.Chats)
+	assert.Equal(t, []string{fresh.ID, "bot_gone"}, first.NoChat)
 
 	got, err := w.s.GetBot(ctx, fresh.ID)
 	require.NoError(t, err)
@@ -71,34 +63,52 @@ func TestAnMCPEventWakesItsBotOnceWithinTheLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, chats)
 
+	again := deliver("e1", docs.ID, ops.ID)
+	assert.Equal(t, []string{docs.ID}, again.Duplicate, "the same event wakes Docs no more")
+	assert.Equal(t, []string{ops.ID}, again.Woke, "Ops, given the server since, is woken by it")
+
+	subs, err := w.s.MCPEventSubscriptions(ctx, "docs")
+	require.NoError(t, err)
+	require.Len(t, subs, 1)
+	assert.Equal(t, MCPEventSubscription{Binding: "b1", Name: "page.changed", Cursor: &cursor}, subs[0])
+
+	assert.Equal(t, []string{docs.ID}, deliver("e2", docs.ID).Woke)
+	assert.Equal(t, []string{docs.ID}, deliver("e3", docs.ID).RateLimited, "the third within the hour")
+
+	require.NoError(t, w.s.ForgetMCPEvents(ctx, "docs"))
+
+	subs, err = w.s.MCPEventSubscriptions(ctx, "docs")
+	require.NoError(t, err)
+	assert.Empty(t, subs)
+
+	limited := deliver("e4", docs.ID, ops.ID)
+	assert.Equal(t, []string{docs.ID}, limited.RateLimited, "Docs' window outlives the subscriptions")
+	assert.Equal(t, []string{ops.ID}, limited.Woke, "Ops' window is its own")
+
 	w.clock.now = w.clock.now.Add(time.Hour + time.Minute)
-	assert.Equal(t, MCPEventWoke, deliver(a.ID, "e6").Outcome, "the window has passed")
+	assert.Equal(t, []string{docs.ID}, deliver("e6", docs.ID).Woke, "the window has passed")
+
+	var texts []string
 
 	waiting, err := w.s.Undelivered(ctx, chat.ID)
 	require.NoError(t, err)
 
-	var texts []string
 	for _, m := range waiting {
 		assert.Equal(t, ChatWake, m.Kind)
 		texts = append(texts, m.Text)
 	}
 
-	assert.Equal(t, []string{"event e1, 0 skipped", "event e2, 0 skipped", "event e6, 2 skipped"}, texts,
-		"the Bot's main chat has one wake-up per event that woke it, the last saying what was skipped")
+	assert.Equal(t, []string{"event e1, 0 skipped", "event e2, 0 skipped", "event e6, 2 skipped"}, texts)
 
-	require.NoError(t, w.s.SetMCPEventSubscription(ctx, "docs", "b-x", "emit.only", nil))
-
-	subs, err = w.s.MCPEventSubscriptions(ctx, "b-x")
+	opsWaiting, err := w.s.Undelivered(ctx, opsChat.ID)
 	require.NoError(t, err)
-	require.Contains(t, subs, "emit.only", "a subscription without replay is kept by its name")
-	assert.Nil(t, subs["emit.only"])
+	assert.Len(t, opsWaiting, 2)
 
-	require.NoError(t, w.s.ForgetMCPEventBinding(ctx, "b-"+a.ID))
-	assert.Equal(t, MCPEventWoke, deliver(a.ID, "e1").Outcome, "a forgotten binding's events start again")
+	require.NoError(t, w.s.SetMCPEventSubscription(ctx, "docs", "b1", "emit.only", nil))
 
-	require.NoError(t, w.s.ForgetMCPEvents(ctx, "docs"))
-
-	subs, err = w.s.MCPEventSubscriptions(ctx, "b-x")
+	subs, err = w.s.MCPEventSubscriptions(ctx, "docs")
 	require.NoError(t, err)
-	assert.Empty(t, subs)
+	require.Len(t, subs, 2, "the later deliveries kept page.changed's cursor again")
+	assert.Equal(t, MCPEventSubscription{Binding: "b1", Name: "emit.only"}, subs[0],
+		"a subscription without replay is kept by its name")
 }

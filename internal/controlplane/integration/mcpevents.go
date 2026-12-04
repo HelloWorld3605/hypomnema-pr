@@ -24,25 +24,27 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
-// A remote MCP server's events, delivered to the Bots given its Connection as wake-ups (issue #1772, decision 20).
-// The control plane is the client of the Events extension (SEP-3415) in its webhook mode, as OpenClaw's mcp-events
-// and Hermes are (openclaw extensions/mcp-events/src/service.ts, hermes tools/mcp/events.py); the protocol is in
+// A remote MCP server's events, delivered to the Bots given its Connection as wake-ups (issue #1772, decision 20:
+// events/subscribe per server; an event is delivered to the chat of each Bot given the Connection). The control plane
+// is the client of the Events extension (SEP-3415) in its webhook mode, as OpenClaw's mcp-events and Hermes are
+// (openclaw extensions/mcp-events/src/service.ts, hermes tools/mcp/events.py); the protocol is in
 // mcpclient/events.go.
 //
 //   - The owner turns a server's events on (Connection.Events), off until he does, as Hermes turns them on per server
 //     (events.py:4-5,51-52) and fast-agent wakes an agent only when the user opts in (events_subscriptions.py:195).
-//   - A server whose events are on, and which advertises the extension in 2026-07-28 (OpenClaw service.ts:301-312), is
-//     subscribed, for each Bot given it (Bot.MayUse, the rule its tools are listed by) that has a main chat, to every
-//     event type it delivers by webhook that takes no arguments (OpenClaw validates its arguments against
-//     inputSchema, service.ts:331-335), with the server's own credential, from the control plane: no Bot, worker or
-//     node holds it. Each Bot has a subscription of its own, at a callback of its own, as OpenClaw binds a
-//     subscription to the automation it runs (service.ts:339-350, a binding per job) and Hermes a route to the chat
-//     it delivers to (events.py:342-388): a Bot that loses the server has its own subscription ended. A Bot without a
-//     main chat is not subscribed for, and its status says so: an event wakes a chat the Bot has, and never makes one.
-//   - A Bot's callback is the control plane's public https address with the label and a random binding; the binding
-//     and the whsec_ signing secret are sealed in the vault with the server's address and headers before the first
+//   - A server whose events are on, which at least one Bot given it (Bot.MayUse, the rule its tools are listed by)
+//     with a main chat can be woken for, and which advertises the extension in 2026-07-28 (OpenClaw
+//     service.ts:301-312), is subscribed once for each event type it delivers by webhook that takes no arguments
+//     (OpenClaw validates its arguments against inputSchema, service.ts:331-335), with the server's own credential,
+//     from the control plane: no Bot, worker or node holds it. One subscription a type and server, as fast-agent keys
+//     a subscription by its server, name and arguments (events_subscriptions.py:176-179) and the extension keys it by
+//     principal, callback, name and arguments (events.mdx, "Subscription identity"); a server that takes one
+//     subscription a credential (ResourceExhausted, events.mdx:785) serves every Bot. Which Bots an event wakes is
+//     read as it arrives: a grant taken or given changes no subscription while one Bot is left.
+//   - The callback is the control plane's public https address with the label and a random binding; the binding and
+//     the whsec_ signing secret are sealed in the vault with the server's address and headers before the first
 //     subscribe, since the server verifies the callback before it answers (OpenClaw service.ts:362-367, Hermes
-//     events.py:374-375). A credential or an address that changes makes new bindings: the old ones are refused.
+//     events.py:374-375). A credential or an address that changes makes a new binding: the old one is refused.
 //   - Each subscription made is kept by its binding and type, with its cursor when the type replays and without one
 //     when not (events.mdx:670-678), so a removal after a restart ends every one (OpenClaw keeps each binding's facts,
 //     state.ts:4-30; Hermes each route, events.py:116-173).
@@ -50,27 +52,27 @@ import (
 //     minute before it ends, as Hermes schedules it (events.py:32-34,180-192); OpenClaw's factor is the same
 //     (service.ts:433-434). A lifetime too short for the minute is refreshed at its half (inference: the extension
 //     asks only that it be before its end, events.mdx:449-461), and the loop sleeps until the first refresh is due,
-//     as Hermes' loop sleeps until next_due (events.py:303-305), never a fixed tick past it. The lifetime asked is OpenClaw's hour (service.ts:31, REQUEST_TTL_MS), so a subscription
-//     whose unsubscribe failed lapses within the hour. A failed subscribe is tried again after 30 s doubling to an
-//     hour (Hermes events.py:273-276); one the server refuses for good is not (events.py:267-272).
-//   - Each pass also reads who is given the server: a Bot that loses it has its subscriptions ended, and the
-//     server's events turned off, or no Bot left, end them all; a server that no longer advertises the extension is forgotten, since no events/*
-//     request may be sent to it (events.mdx, "Fallback"). Removing the server unsubscribes it first, while its
-//     credential is still in the vault (OpenClaw README "Pause, removal ... stop local acceptance before remote
-//     unsubscribe").
-//   - A delivery is verified (Standard Webhooks over the raw body) before anything of it is read, kept once by its
-//     binding, type and eventId with its cursor, and written as a wake-up in the main chat of the binding's Bot, in
-//     one transaction (orchestration.DeliverMCPEvent): a retry, a replay after a restart, or a second subscription to
-//     the same address never wakes a Bot twice.
+//     as Hermes' loop sleeps until next_due (events.py:303-305), never a fixed tick past it. The lifetime asked is
+//     OpenClaw's hour (service.ts:31, REQUEST_TTL_MS), so a subscription whose unsubscribe failed lapses within the
+//     hour. A failed subscribe is tried again after 30 s doubling to an hour (Hermes events.py:273-276); one the
+//     server refuses for good is not (events.py:267-272).
+//   - The server's events turned off, or no Bot left to wake, end its subscriptions; a server that no longer
+//     advertises the extension is forgotten, since no events/* request may be sent to it (events.mdx, "Fallback").
+//     Removing the server unsubscribes it first, while its credential is still in the vault (OpenClaw README "Pause,
+//     removal ... stop local acceptance before remote unsubscribe").
+//   - A delivery is verified (Standard Webhooks over the raw body) before anything of it is read, and written as a
+//     wake-up in the main chat of each Bot given the server that has one, kept once by the server, the Bot, the type
+//     and the eventId, with its cursor, in one transaction (orchestration.DeliverMCPEvent): a retry, a replay after a
+//     restart, or the same event twice never wakes a Bot twice. No chat is ever made for an event.
 //   - What the event carries is untrusted data, shown as data: inside an mcp-event tag the control plane alone
 //     closes, as fast-agent's format_event_messages wraps it (events_subscriptions.py:121-124,249-278) and Hermes'
 //     prompt says it (events.py:86-89), with what it repeats of the server's credentials hidden by the redactor the
 //     tool results go through (mcpclient/redact.go), and at most mcpEventMaxText long once escaped.
-//   - A server wakes each Bot at most mcpEventWakeLimit times an hour: fast-agent pauses an agent's wake-ups after 20
-//     in a row (events_subscriptions.py:55, DEFAULT_MAX_CONSECUTIVE_WAKES), and the alerting layer counts a source's
-//     wake-ups by the hour (alerting/wake.go:14-20). An event over it is kept and acknowledged, and the next wake-up
-//     says how many were not woken for, as fast-agent's inbox replaces what overflowed with a gap notice
-//     (events_subscriptions.py:1193-1203).
+//   - A server wakes each Bot at most mcpEventWakeLimit times an hour, counted by the server and the Bot whatever
+//     grants came and went: fast-agent pauses an agent's wake-ups after 20 in a row (events_subscriptions.py:55,
+//     DEFAULT_MAX_CONSECUTIVE_WAKES), and the alerting layer counts a source's wake-ups by the hour
+//     (alerting/wake.go:14-20). An event over it is kept and acknowledged, and the next wake-up says how many were not
+//     woken for, as fast-agent's inbox replaces what overflowed with a gap notice (events_subscriptions.py:1193-1203).
 
 const (
 	// MCPEventsPath is where servers deliver events: MCPEventsPath + "{label}/{binding}".
@@ -86,9 +88,9 @@ const (
 	mcpEventsMinWait       = 30 * time.Second
 	mcpEventsMaxWait       = time.Hour
 	// mcpEventsEvery is how often who is given each server is read again. Inference: no reference has Bots whose
-	// grants change while subscribed; a minute bounds how long a Bot that lost a server keeps its subscription (it
-	// is never woken: a delivery reads the grant again before it wakes anyone). mcpEventsLeastWait is the shortest
-	// sleep of the loop, so a refresh due now does not spin it.
+	// grants change while subscribed; a minute bounds how long a server no Bot is left for stays subscribed (no Bot
+	// is woken meanwhile: a delivery reads the grants again). mcpEventsLeastWait is the shortest sleep of the loop, so
+	// a refresh due now does not spin it.
 	mcpEventsEvery     = time.Minute
 	mcpEventsLeastWait = time.Second
 
@@ -118,7 +120,7 @@ const (
 	EventsNoBot = "no_bot"
 	// EventsUnsupported: the server does not offer events by webhook.
 	EventsUnsupported = "unsupported"
-	// EventsSubscribed: subscribed to the types Events names, for the Bots Bots names.
+	// EventsSubscribed: subscribed to the types Events names, whose events wake the Bots Bots names.
 	EventsSubscribed = "subscribed"
 	// EventsError: the subscribe failed, or the server refused every type, for Reason; it is tried again.
 	EventsError = "error"
@@ -133,7 +135,8 @@ type MCPEventsStatus struct {
 	// Reason says why, for EventsNoBot, EventsUnsupported and EventsError, and, for a subscribed server, which types
 	// it refused and which Bots given it have no main chat to be woken in.
 	Reason string
-	// Events are the types subscribed to, by name, and Bots the names of the Bots they are subscribed for.
+	// Events are the types subscribed to, by name, and Bots the names of the Bots their events wake, as of the last
+	// pass.
 	Events []string
 	Bots   []string
 	// RefreshBefore is when the first of them ends unless refreshed; zero when none does.
@@ -149,10 +152,9 @@ type MCPEventsStatus struct {
 type MCPEventStore interface {
 	ListBots(ctx context.Context) ([]orchestration.Bot, error)
 	SetConnectionEvents(ctx context.Context, integration, label string, on bool) (orchestration.Connection, error)
-	MCPEventSubscriptions(ctx context.Context, binding string) (map[string]*string, error)
+	MCPEventSubscriptions(ctx context.Context, label string) ([]orchestration.MCPEventSubscription, error)
 	SetMCPEventSubscription(ctx context.Context, label, binding, name string, cursor *string) error
 	ForgetMCPEventSubscription(ctx context.Context, binding, name string) error
-	ForgetMCPEventBinding(ctx context.Context, binding string) error
 	ForgetMCPEvents(ctx context.Context, label string) error
 	DeliverMCPEvent(ctx context.Context, d orchestration.MCPEventDelivery) (orchestration.MCPEventResult, error)
 }
@@ -182,19 +184,14 @@ type mcpEvents struct {
 // mcpEventServer is one server's events.
 type mcpEventServer struct {
 	status MCPEventsStatus
-	// subs are its subscriptions, by Bot and type.
-	subs map[subKey]mcpEventSub
-	// bots are the ids of the Bots its last pass subscribed for: another set is a pass at once.
-	bots string
+	// subs are its subscriptions, by type.
+	subs map[string]mcpEventSub
 	// due is when its next pass subscribes again; zero is at once. failures counts the passes that failed in a row.
 	due      time.Time
 	failures int
-	// stopped says its subscriptions were ended and its events forgotten since it was last subscribed.
+	// stopped says its subscriptions were ended and forgotten since it was last subscribed.
 	stopped bool
 }
-
-// subKey names one subscription: a Bot's, to one type.
-type subKey struct{ bot, name string }
 
 // mcpEventSub is one subscription as the server granted it.
 type mcpEventSub struct {
@@ -207,7 +204,7 @@ type mcpEventSub struct {
 func (e *mcpEvents) server(label string) *mcpEventServer {
 	es, ok := e.servers[label]
 	if !ok {
-		es = &mcpEventServer{status: MCPEventsStatus{State: EventsPending}, subs: map[subKey]mcpEventSub{}}
+		es = &mcpEventServer{status: MCPEventsStatus{State: EventsPending}, subs: map[string]mcpEventSub{}}
 		e.servers[label] = es
 	}
 
@@ -269,8 +266,8 @@ func (s *Service) eventsWait() time.Duration {
 	return max(wait, mcpEventsLeastWait)
 }
 
-// SyncMCPEvents makes one pass: each server whose events should be subscribed, and is due or whose Bots changed, is
-// subscribed for its Bots; each whose should not be is unsubscribed.
+// SyncMCPEvents makes one pass: each server whose events should be subscribed, and is due, is subscribed; each whose
+// should not be is unsubscribed; the status of each says which Bots its events wake now.
 func (s *Service) SyncMCPEvents(ctx context.Context) {
 	if s.events == nil || s.mcp == nil {
 		return
@@ -330,6 +327,26 @@ func recipients(conn orchestration.Connection, bots []orchestration.Bot) (out []
 	return out, waiting
 }
 
+// botNames are the names of bots.
+func botNames(bots []orchestration.Bot) []string {
+	out := make([]string, 0, len(bots))
+	for _, b := range bots {
+		out = append(out, b.Name)
+	}
+
+	return out
+}
+
+// botIDs are the ids of bots.
+func botIDs(bots []orchestration.Bot) []string {
+	out := make([]string, 0, len(bots))
+	for _, b := range bots {
+		out = append(out, b.ID)
+	}
+
+	return out
+}
+
 // waitingReason says which Bots given the server are not woken for want of a main chat.
 func waitingReason(waiting []string) string {
 	if len(waiting) == 0 {
@@ -367,17 +384,10 @@ func (s *Service) syncServer(ctx context.Context, conn orchestration.Connection,
 	now := s.clock.Now()
 	bots, waiting := recipients(conn, all)
 
-	ids := make([]string, 0, len(bots))
-	for _, b := range bots {
-		ids = append(ids, b.ID)
-	}
-
-	set := strings.Join(ids, ",")
-
 	e.mu.Lock()
 	es := e.server(label)
 	es.status.On = conn.Events
-	due, stopped, changed := es.due, es.stopped, es.bots != set
+	due, stopped := es.due, es.stopped
 	e.mu.Unlock()
 
 	var idle, reason string
@@ -398,14 +408,23 @@ func (s *Service) syncServer(ctx context.Context, conn orchestration.Connection,
 		}
 
 		s.setEvents(label, func(es *mcpEventServer) {
-			es.status = MCPEventsStatus{On: conn.Events, State: idle, Reason: reason}
-			es.due, es.stopped, es.bots = time.Time{}, true, ""
+			es.status = MCPEventsStatus{On: conn.Events, State: idle, Reason: reason, Delivered: es.status.Delivered,
+				Skipped: es.status.Skipped, LastEventAt: es.status.LastEventAt}
+			es.due, es.stopped = time.Time{}, true
 		})
 
 		return
 	}
 
-	if !changed && now.Before(due) {
+	if now.Before(due) {
+		// Not due: the subscriptions stand, whichever Bots are given the server now; the status says which.
+		s.setEvents(label, func(es *mcpEventServer) {
+			if es.status.State == EventsSubscribed {
+				es.status.Bots = botNames(bots)
+				es.status.Reason = joinReasons(refusedReason(es.status.Reason), waitingReason(waiting))
+			}
+		})
+
 		return
 	}
 
@@ -414,32 +433,42 @@ func (s *Service) syncServer(ctx context.Context, conn orchestration.Connection,
 		s.setEvents(label, func(es *mcpEventServer) {
 			es.status.State, es.status.Reason = EventsError, "events are delivered to the control plane's public "+
 				"https address (HYPOMNEMA_PUBLIC_URL), which it has not"
-			es.due, es.bots = now.Add(mcpEventsMaxWait), set
+			es.due = now.Add(mcpEventsMaxWait)
 		})
 
 		return
 	}
 
-	bindings, srv, err := s.eventsBindings(ctx, conn, ids)
+	binding, secret, srv, err := s.eventsBinding(ctx, conn)
 	if err == nil {
-		err = s.subscribeServer(ctx, conn, srv, base, bots, waiting, bindings)
+		err = s.subscribeServer(ctx, conn, srv, base, binding, secret, bots, waiting)
 	}
 
 	if err != nil {
 		s.setEvents(label, func(es *mcpEventServer) {
 			es.failures++
 			es.status.State, es.status.Reason = EventsError, err.Error()
-			es.due, es.bots = now.Add(min(mcpEventsMaxWait, mcpEventsMinWait<<min(es.failures-1, 10))), set
+			es.due = now.Add(min(mcpEventsMaxWait, mcpEventsMinWait<<min(es.failures-1, 10)))
 		})
 
 		e.logger.WarnContext(ctx, "an MCP server's events could not be subscribed",
 			slog.String("event", "integration.mcp_events_failed"), slog.String("connection", "mcp:"+label),
 			slog.String("error", err.Error()))
+	}
+}
 
-		return
+// refusedPrefix starts the part of a subscribed server's reason that names the types it refused.
+const refusedPrefix = "the server refused "
+
+// refusedReason is the part of a reason that names the refused types, kept when the Bots change between passes.
+func refusedReason(reason string) string {
+	for _, part := range strings.Split(reason, "; ") {
+		if strings.HasPrefix(part, refusedPrefix) {
+			return part
+		}
 	}
 
-	s.setEvents(label, func(es *mcpEventServer) { es.bots = set })
+	return ""
 }
 
 // setEvents changes a server's state under e.mu.
@@ -450,128 +479,47 @@ func (s *Service) setEvents(label string, change func(es *mcpEventServer)) {
 	change(s.events.server(label))
 }
 
-// newBinding is a random binding and a signing secret.
-func newBinding() sealedEvents {
-	raw := make([]byte, 16)
-	_, _ = rand.Read(raw) // crypto/rand.Read never fails (Go 1.24).
-
-	return sealedEvents{Binding: hex.EncodeToString(raw), Secret: mcpclient.NewWebhookSecret()}
-}
-
-// eventsBindings are the callback bindings and signing secrets of a server's Bots, one made and sealed with its
-// address and headers for each Bot in bots that has none, and the server as the client speaks to it, which hides
-// every secret. The bindings of Bots no longer in bots are kept until their subscriptions are ended.
-func (s *Service) eventsBindings(ctx context.Context, conn orchestration.Connection, bots []string,
-) (map[string]sealedEvents, mcpclient.Server, error) {
+// eventsBinding is the callback binding and signing secret of a server's subscriptions, made and sealed with its
+// address and headers when it has none, and the server as the client speaks to it, which hides the secret.
+func (s *Service) eventsBinding(ctx context.Context, conn orchestration.Connection) (string, string,
+	mcpclient.Server, error,
+) {
 	s.mcpWriteMu.Lock()
 	defer s.mcpWriteMu.Unlock()
 
 	srv, sealed, err := s.mcpSealedServer(ctx, conn)
 	if err != nil {
-		return nil, mcpclient.Server{}, err
+		return "", "", mcpclient.Server{}, err
 	}
 
-	made := false
+	if sealed.EventsBinding == "" || sealed.EventsSecret == "" {
+		raw := make([]byte, 16)
+		_, _ = rand.Read(raw) // crypto/rand.Read never fails (Go 1.24).
 
-	for _, bot := range bots {
-		if _, ok := sealed.Events[bot]; !ok {
-			if sealed.Events == nil {
-				sealed.Events = map[string]sealedEvents{}
-			}
+		sealed.EventsBinding, sealed.EventsSecret = hex.EncodeToString(raw), mcpclient.NewWebhookSecret()
 
-			sealed.Events[bot], made = newBinding(), true
-		}
-	}
-
-	if made {
 		d, err := s.definition(MCPID)
 		if err != nil {
-			return nil, mcpclient.Server{}, err
+			return "", "", mcpclient.Server{}, err
 		}
 
 		if err := s.sealMCP(ctx, d, conn.Label, conn.Secret, sealed, true); err != nil {
-			return nil, mcpclient.Server{}, err
+			return "", "", mcpclient.Server{}, err
 		}
 	}
 
-	for _, b := range sealed.Events {
-		srv.Secrets = append(srv.Secrets, b.Secret)
-	}
+	srv.Secrets = append(srv.Secrets, sealed.EventsSecret)
 
-	return maps.Clone(sealed.Events), srv, nil
+	return sealed.EventsBinding, sealed.EventsSecret, srv, nil
 }
 
-// dropBindings forgets the bindings of Bots whose subscriptions were ended.
-func (s *Service) dropBindings(ctx context.Context, conn orchestration.Connection, bots []string) error {
-	if len(bots) == 0 {
-		return nil
-	}
-
-	s.mcpWriteMu.Lock()
-	defer s.mcpWriteMu.Unlock()
-
-	_, sealed, err := s.mcpSealedServer(ctx, conn)
-	if err != nil {
-		return err
-	}
-
-	for _, bot := range bots {
-		delete(sealed.Events, bot)
-	}
-
-	d, err := s.definition(MCPID)
-	if err != nil {
-		return err
-	}
-
-	return s.sealMCP(ctx, d, conn.Label, conn.Secret, sealed, true)
-}
-
-// endBinding unsubscribes every type a binding is subscribed to, as kept and as this pass knows, and forgets them.
-func (s *Service) endBinding(ctx context.Context, session *mcpclient.Session, label, bot, callback,
-	binding string,
-) {
-	e := s.events
-
-	names := map[string]bool{}
-
-	if kept, err := e.store.MCPEventSubscriptions(ctx, binding); err == nil {
-		for name := range kept {
-			names[name] = true
-		}
-	}
-
-	e.mu.Lock()
-	es := e.server(label)
-	for key := range es.subs {
-		if key.bot == bot {
-			names[key.name] = true
-			delete(es.subs, key)
-		}
-	}
-	e.mu.Unlock()
-
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		if session == nil {
-			continue
-		}
-
-		if err := session.Unsubscribe(ctx, name, callback); err != nil {
-			e.logger.WarnContext(ctx, "an MCP server's event subscription could not be ended; it lapses",
-				slog.String("event", "integration.mcp_events_unsubscribe_failed"),
-				slog.String("connection", "mcp:"+label), slog.String("error", err.Error()))
-		}
-	}
-
-	_ = e.store.ForgetMCPEventBinding(context.WithoutCancel(ctx), binding)
-}
-
-// subscribeServer subscribes a server's event types for each of its Bots, or refreshes them, ends the subscriptions
-// of Bots no longer given it, and forgets the types it no longer offers.
+// subscribeServer subscribes a server's event types, once each, or refreshes them, and ends those it no longer
+// offers and those of a binding the server had before.
 func (s *Service) subscribeServer(ctx context.Context, conn orchestration.Connection, srv mcpclient.Server,
-	base string, bots []orchestration.Bot, waiting []string, bindings map[string]sealedEvents,
+	base, binding, secret string, bots []orchestration.Bot, waiting []string,
 ) error {
 	e, label := s.events, conn.Label
+	callback := base + label + "/" + binding
 
 	session, err := s.mcp.Connect(ctx, srv)
 	if err != nil {
@@ -579,48 +527,21 @@ func (s *Service) subscribeServer(ctx context.Context, conn orchestration.Connec
 	}
 	defer session.Close() //nolint:errcheck // The pass is over; ending the session adds nothing.
 
-	given := map[string]bool{}
-	for _, b := range bots {
-		given[b.ID] = true
-	}
-
-	var stale []string
-
-	for bot := range bindings {
-		if !given[bot] {
-			stale = append(stale, bot)
-		}
-	}
-
 	if !session.SupportsEvents() {
 		// No events/* request may go to it (events.mdx, "Fallback"): its subscriptions are forgotten, and lapse.
 		if err := e.store.ForgetMCPEvents(ctx, label); err != nil {
 			return err
 		}
 
-		if err := s.dropBindings(ctx, conn, stale); err != nil {
-			return err
-		}
-
 		s.setEvents(label, func(es *mcpEventServer) {
-			es.subs, es.failures = map[subKey]mcpEventSub{}, 0
-			es.status = MCPEventsStatus{On: true, State: EventsUnsupported,
+			es.subs, es.failures = map[string]mcpEventSub{}, 0
+			es.status = MCPEventsStatus{On: true, State: EventsUnsupported, Delivered: es.status.Delivered,
+				Skipped: es.status.Skipped, LastEventAt: es.status.LastEventAt,
 				Reason: "the server does not advertise MCP events (io.modelcontextprotocol/events) in 2026-07-28"}
 			es.due = s.clock.Now().Add(mcpEventsMaxWait)
 		})
 
 		return nil
-	}
-
-	slices.Sort(stale)
-
-	for _, bot := range stale {
-		b := bindings[bot]
-		s.endBinding(ctx, session, label, bot, base+label+"/"+b.Binding, b.Binding)
-	}
-
-	if err := s.dropBindings(ctx, conn, stale); err != nil {
-		return err
 	}
 
 	types, err := session.ListEvents(ctx)
@@ -636,48 +557,49 @@ func (s *Service) subscribeServer(ctx context.Context, conn orchestration.Connec
 		}
 	}
 
-	refused := map[string]bool{}
-	subs := map[subKey]mcpEventSub{}
+	kept, err := e.store.MCPEventSubscriptions(ctx, label)
+	if err != nil {
+		return err
+	}
+
+	cursors := map[string]*string{}
+
+	for _, sub := range kept {
+		if sub.Binding == binding && offered[sub.Name] {
+			cursors[sub.Name] = sub.Cursor
+
+			continue
+		}
+
+		_ = session.Unsubscribe(ctx, sub.Name, base+label+"/"+sub.Binding)
+		_ = e.store.ForgetMCPEventSubscription(ctx, sub.Binding, sub.Name)
+	}
+
+	var refused []string
+
+	subs := map[string]mcpEventSub{}
 	now := s.clock.Now()
 
-	for _, bot := range bots {
-		b := bindings[bot.ID]
-		callback := base + label + "/" + b.Binding
+	for _, name := range slices.Sorted(maps.Keys(offered)) {
+		got, err := session.Subscribe(ctx, mcpclient.Subscription{
+			Name: name, URL: callback, Secret: secret, Cursor: cursors[name], TTL: mcpEventsTTL,
+		})
+		if mcpclient.TerminalEventError(err) {
+			refused = append(refused, name)
 
-		kept, err := e.store.MCPEventSubscriptions(ctx, b.Binding)
+			continue
+		}
+
 		if err != nil {
 			return err
 		}
 
-		for name := range kept {
-			if !offered[name] {
-				_ = session.Unsubscribe(ctx, name, callback)
-				_ = e.store.ForgetMCPEventSubscription(ctx, b.Binding, name)
-			}
+		// Kept with its cursor, or without one for a type that does not replay: a removal ends it either way.
+		if err := e.store.SetMCPEventSubscription(ctx, label, binding, name, got.Cursor); err != nil {
+			return err
 		}
 
-		for _, name := range slices.Sorted(maps.Keys(offered)) {
-			got, err := session.Subscribe(ctx, mcpclient.Subscription{
-				Name: name, URL: callback, Secret: b.Secret, Cursor: kept[name], TTL: mcpEventsTTL,
-			})
-			if mcpclient.TerminalEventError(err) {
-				refused[name] = true
-
-				continue
-			}
-
-			if err != nil {
-				return err
-			}
-
-			// Kept with its cursor, or without one for a type that does not replay: a removal ends it either way.
-			if err := e.store.SetMCPEventSubscription(ctx, label, b.Binding, name, got.Cursor); err != nil {
-				return err
-			}
-
-			subs[subKey{bot: bot.ID, name: name}] = mcpEventSub{id: got.ID, grantedAt: now,
-				refreshBefore: got.RefreshBefore}
-		}
+		subs[name] = mcpEventSub{id: got.ID, grantedAt: now, refreshBefore: got.RefreshBefore}
 	}
 
 	s.setEvents(label, func(es *mcpEventServer) {
@@ -688,52 +610,38 @@ func (s *Service) subscribeServer(ctx context.Context, conn orchestration.Connec
 	return nil
 }
 
-// subscribedStatus is a server's status after a pass subscribed it: subscribed for its Bots to the types granted;
-// an error when the server refused every type it offers (events.mdx:778-787, Forbidden); unsupported when it offers
-// none it delivers by webhook without arguments.
-func subscribedStatus(before MCPEventsStatus, bots []orchestration.Bot, subs map[subKey]mcpEventSub,
-	refused map[string]bool, waiting []string,
+// subscribedStatus is a server's status after a pass subscribed it: subscribed to the types granted, waking its
+// Bots; an error when the server refused every type it offers (events.mdx:778-787, Forbidden); unsupported when it
+// offers none it delivers by webhook without arguments.
+func subscribedStatus(before MCPEventsStatus, bots []orchestration.Bot, subs map[string]mcpEventSub,
+	refused, waiting []string,
 ) MCPEventsStatus {
 	out := MCPEventsStatus{
 		On: true, State: EventsSubscribed, Delivered: before.Delivered, Skipped: before.Skipped,
-		LastEventAt: before.LastEventAt,
+		LastEventAt: before.LastEventAt, Events: slices.Sorted(maps.Keys(subs)), Bots: botNames(bots),
 	}
 
-	names, woken := map[string]bool{}, map[string]bool{}
-
-	for key, sub := range subs {
-		names[key.name], woken[key.bot] = true, true
-
+	for _, sub := range subs {
 		if sub.refreshBefore != nil && (out.RefreshBefore.IsZero() || sub.refreshBefore.Before(out.RefreshBefore)) {
 			out.RefreshBefore = *sub.refreshBefore
 		}
 	}
 
-	out.Events = slices.Sorted(maps.Keys(names))
-
-	for _, b := range bots {
-		if woken[b.ID] {
-			out.Bots = append(out.Bots, b.Name)
-		}
-	}
-
-	refusedNames := slices.Sorted(maps.Keys(refused))
-	refusedReason := ""
-
-	if len(refusedNames) > 0 {
-		refusedReason = "the server refused " + strings.Join(refusedNames, ", ")
+	refusedPart := ""
+	if len(refused) > 0 {
+		refusedPart = refusedPrefix + strings.Join(refused, ", ")
 	}
 
 	switch {
-	case len(subs) == 0 && len(refusedNames) > 0:
-		out.State = EventsError
-		out.Reason = joinReasons("the server refused every event type: "+strings.Join(refusedNames, ", "),
+	case len(subs) == 0 && len(refused) > 0:
+		out.State, out.Bots = EventsError, nil
+		out.Reason = joinReasons(refusedPrefix+"every event type: "+strings.Join(refused, ", "),
 			waitingReason(waiting))
 	case len(subs) == 0:
-		out.State = EventsUnsupported
+		out.State, out.Bots = EventsUnsupported, nil
 		out.Reason = "the server lists no event delivered by webhook that takes no arguments"
 	default:
-		out.Reason = joinReasons(refusedReason, waitingReason(waiting))
+		out.Reason = joinReasons(refusedPart, waitingReason(waiting))
 	}
 
 	return out
@@ -743,7 +651,7 @@ func subscribedStatus(before MCPEventsStatus, bots []orchestration.Bot, subs map
 // mcpEventsRefreshShare of its lifetime and mcpEventsRefreshMargin before its end at the latest (Hermes
 // events.py:180-192), but not before the half of a lifetime too short for the margin, and at the latest
 // mcpEventsMaxWait from now.
-func refreshDue(now time.Time, subs map[subKey]mcpEventSub) time.Time {
+func refreshDue(now time.Time, subs map[string]mcpEventSub) time.Time {
 	due := now.Add(mcpEventsMaxWait)
 
 	for _, sub := range subs {
@@ -778,39 +686,54 @@ func refreshDue(now time.Time, subs map[subKey]mcpEventSub) time.Time {
 	return due
 }
 
-// stopServer unsubscribes every subscription of a server, of each Bot's binding, as kept and as this control plane
-// knows, while its credential is still in the vault, and forgets its events; e.run is held. Its deliveries are
-// refused from the moment its events are off, or it is gone, so an unsubscribe that fails leaves only a subscription
-// that lapses within mcpEventsTTL.
+// stopServer unsubscribes every subscription of a server, as kept (of every binding it had) and as this control
+// plane knows, while its credential is still in the vault, and forgets them; e.run is held. Its deliveries are
+// refused from the moment its events are off, no Bot is left, or it is gone, so an unsubscribe that fails leaves
+// only a subscription that lapses within mcpEventsTTL. The deliveries stay: each Bot's rate-limit window holds.
 func (s *Service) stopServer(ctx context.Context, conn orchestration.Connection) {
 	e, label := s.events, conn.Label
 
+	type sub struct{ binding, name string }
+
+	var subs []sub
+
+	if kept, err := e.store.MCPEventSubscriptions(ctx, label); err == nil {
+		for _, k := range kept {
+			subs = append(subs, sub{binding: k.Binding, name: k.Name})
+		}
+	}
+
 	srv, sealed, err := s.mcpSealedServer(ctx, conn)
 
-	var session *mcpclient.Session
+	e.mu.Lock()
+	es := e.server(label)
+	for name := range es.subs {
+		if err == nil && sealed.EventsBinding != "" &&
+			!slices.Contains(subs, sub{binding: sealed.EventsBinding, name: name}) {
+			subs = append(subs, sub{binding: sealed.EventsBinding, name: name})
+		}
+	}
+	es.subs = map[string]mcpEventSub{}
+	e.mu.Unlock()
 
-	if err == nil && len(sealed.Events) > 0 && s.eventsURL() != "" {
+	if err == nil && len(subs) > 0 && s.eventsURL() != "" {
 		stopCtx, cancel := context.WithTimeout(ctx, mcpEventsStopTimeout)
 		defer cancel()
 
-		if opened, err := s.mcp.Connect(stopCtx, srv); err == nil && opened.SupportsEvents() {
-			session = opened
-			ctx = stopCtx
+		if session, err := s.mcp.Connect(stopCtx, srv); err == nil {
+			if session.SupportsEvents() {
+				for _, k := range subs {
+					if err := session.Unsubscribe(stopCtx, k.name, s.eventsURL()+label+"/"+k.binding); err != nil {
+						e.logger.WarnContext(ctx, "an MCP server's event subscription could not be ended; it lapses",
+							slog.String("event", "integration.mcp_events_unsubscribe_failed"),
+							slog.String("connection", "mcp:"+label), slog.String("error", err.Error()))
+					}
+				}
+			}
 
-			defer session.Close() //nolint:errcheck // The stop is over; ending the session adds nothing.
-		} else if err == nil {
-			_ = opened.Close()
+			_ = session.Close()
 		}
 	}
-
-	if err == nil {
-		for _, bot := range slices.Sorted(maps.Keys(sealed.Events)) {
-			b := sealed.Events[bot]
-			s.endBinding(ctx, session, label, bot, s.eventsURL()+label+"/"+b.Binding, b.Binding)
-		}
-	}
-
-	s.setEvents(label, func(es *mcpEventServer) { es.subs = map[subKey]mcpEventSub{} })
 
 	_ = e.store.ForgetMCPEvents(context.WithoutCancel(ctx), label)
 }
@@ -849,12 +772,12 @@ func (s *Service) eventsView(conn orchestration.Connection) *MCPEventsStatus {
 	return &status
 }
 
-// ServeMCPEvents receives a server's deliveries at MCPEventsPath{label}/{binding}, the binding being one Bot's. It
-// answers as the extension asks (events.mdx, "Webhook event delivery"): 2xx once the event is kept, and its wake-up
-// written, so a delivery that failed before is sent again; 401 for a signature that does not verify; 410, which is
-// not retried, for a binding that is not one of the server's, a server whose events are off, or a Bot no longer
-// given it or without a main chat; 413 for a body over mcpclient.MaxEventBodyBytes; 503 with Retry-After for a
-// failure of the control plane's, as OpenClaw answers (http.ts:22-90).
+// ServeMCPEvents receives a server's deliveries at MCPEventsPath{label}/{binding}. It answers as the extension asks
+// (events.mdx, "Webhook event delivery"): 2xx once the event is kept, and its wake-ups written, so a delivery that
+// failed before is sent again; 401 for a signature that does not verify; 410, which is not retried, for a binding
+// that is not the server's, a server whose events are off, or one no Bot with a main chat is given; 413 for a body
+// over mcpclient.MaxEventBodyBytes; 503 with Retry-After for a failure of the control plane's, as OpenClaw answers
+// (http.ts:22-90).
 func (s *Service) ServeMCPEvents(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	label, binding := r.PathValue("label"), r.PathValue("binding")
@@ -907,21 +830,13 @@ func (s *Service) ServeMCPEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bot, found := "", sealedEvents{}
-
-	for id, b := range sealed.Events {
-		if b.Binding == binding && binding != "" {
-			bot, found = id, b
-		}
-	}
-
-	if bot == "" {
+	if sealed.EventsBinding == "" || sealed.EventsBinding != binding {
 		eventsAnswer(w, http.StatusGone, "no such subscription")
 
 		return
 	}
 
-	if _, err := mcpclient.VerifyWebhook(r.Header, body, found.Secret, s.clock.Now()); err != nil {
+	if _, err := mcpclient.VerifyWebhook(r.Header, body, sealed.EventsSecret, s.clock.Now()); err != nil {
 		eventsAnswer(w, http.StatusUnauthorized, "invalid webhook authentication")
 
 		return
@@ -940,15 +855,12 @@ func (s *Service) ServeMCPEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, b := range sealed.Events {
-		srv.Secrets = append(srv.Secrets, b.Secret)
-	}
-
-	s.deliver(w, r, conn, bot, binding, srv, d)
+	srv.Secrets = append(srv.Secrets, sealed.EventsSecret)
+	s.deliver(w, r, conn, binding, srv, d)
 }
 
-// deliver acts on a verified delivery to a Bot's binding.
-func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestration.Connection, bot, binding string,
+// deliver acts on a verified delivery.
+func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestration.Connection, binding string,
 	srv mcpclient.Server, d mcpclient.Delivery,
 ) {
 	ctx, e, label := r.Context(), s.events, conn.Label
@@ -963,7 +875,7 @@ func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestra
 
 		return
 	case mcpclient.DeliveryGap, mcpclient.DeliveryTerminated:
-		s.control(ctx, label, bot, binding, subscription, d)
+		s.control(ctx, label, binding, subscription, d)
 		eventsAnswer(w, http.StatusOK, "")
 
 		return
@@ -979,18 +891,19 @@ func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestra
 		return
 	}
 
-	bots, err := e.store.ListBots(ctx)
+	all, err := e.store.ListBots(ctx)
 	if err != nil {
 		eventsRetry(w)
 
 		return
 	}
 
-	given := slices.ContainsFunc(bots, func(b orchestration.Bot) bool { return b.ID == bot && b.MayUse(conn) })
-	if !given {
-		// The Bot lost the server: its subscription is ended at the next pass, which this asks for.
+	// Who is woken is read now: a grant taken or given since the last pass counts at once.
+	bots, _ := recipients(conn, all)
+	if len(bots) == 0 {
+		// No Bot is left to wake: the next pass, which this asks for, ends the subscriptions.
 		s.pokeEvents()
-		eventsAnswer(w, http.StatusGone, "this Bot is no longer given this server")
+		eventsAnswer(w, http.StatusGone, "no Bot with a main chat is given this server")
 
 		return
 	}
@@ -998,7 +911,7 @@ func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestra
 	redactor := srv.Redactor()
 
 	got, err := e.store.DeliverMCPEvent(ctx, orchestration.MCPEventDelivery{
-		Label: label, Binding: binding, Bot: bot, Name: d.Name, EventID: d.EventID, Cursor: d.Cursor,
+		Label: label, Binding: binding, Name: d.Name, EventID: d.EventID, Cursor: d.Cursor, Bots: botIDs(bots),
 		Text:  func(skipped int) string { return eventWakeText(label, d, redactor, skipped) },
 		Limit: mcpEventWakeLimit, Window: mcpEventWakeWindow, Keep: mcpEventKeep,
 	})
@@ -1011,31 +924,16 @@ func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestra
 		return
 	}
 
-	log := e.logger.With(slog.String("connection", "mcp:"+label), slog.String("bot", bot),
-		slog.String("outcome", got.Outcome))
+	s.setEvents(label, func(es *mcpEventServer) {
+		es.status.Delivered += len(got.Woke)
+		es.status.Skipped += len(got.RateLimited)
+		es.status.LastEventAt = s.clock.Now()
+	})
 
-	switch got.Outcome {
-	case orchestration.MCPEventNoChat:
-		// The Bot is gone or has no main chat; none is made: the next pass ends its subscription.
-		s.pokeEvents()
-		eventsAnswer(w, http.StatusGone, "this Bot has no main chat")
-
-		return
-	case orchestration.MCPEventWoke:
-		s.setEvents(label, func(es *mcpEventServer) {
-			es.status.Delivered++
-			es.status.LastEventAt = s.clock.Now()
-		})
-		log.InfoContext(ctx, "an MCP server's event woke a Bot", slog.String("event", "integration.mcp_event"),
-			slog.String("chat", got.Chat))
-	case orchestration.MCPEventRateLimited:
-		s.setEvents(label, func(es *mcpEventServer) {
-			es.status.Skipped++
-			es.status.LastEventAt = s.clock.Now()
-		})
-		log.InfoContext(ctx, "an MCP server's event woke no Bot: its rate limit", slog.String("event",
-			"integration.mcp_event_skipped"))
-	}
+	e.logger.InfoContext(ctx, "an MCP server's event was delivered", slog.String("event", "integration.mcp_event"),
+		slog.String("connection", "mcp:"+label), slog.Int("woke", len(got.Woke)),
+		slog.Int("rate_limited", len(got.RateLimited)), slog.Int("duplicate", len(got.Duplicate)),
+		slog.Int("no_chat", len(got.NoChat)))
 
 	eventsAnswer(w, http.StatusOK, "")
 }
@@ -1043,21 +941,22 @@ func (s *Service) deliver(w http.ResponseWriter, r *http.Request, conn orchestra
 // control acts on a gap or a termination: a gap's cursor is kept, and a terminated subscription is dropped and the
 // server listed again at the next pass, as fast-agent lists again on NotFound or Unsupported
 // (events_subscriptions.py:72-73,958-966).
-func (s *Service) control(ctx context.Context, label, bot, binding, subscription string, d mcpclient.Delivery) {
+func (s *Service) control(ctx context.Context, label, binding, subscription string, d mcpclient.Delivery) {
 	e := s.events
 
 	e.mu.Lock()
 	es := e.server(label)
 
 	name := ""
-	for key, sub := range es.subs {
-		if key.bot == bot && subscription != "" && sub.id == subscription {
-			name = key.name
+	for n, sub := range es.subs {
+		if subscription != "" && sub.id == subscription {
+			name = n
 		}
 	}
 
 	if d.Kind == mcpclient.DeliveryTerminated && name != "" {
-		delete(es.subs, subKey{bot: bot, name: name})
+		delete(es.subs, name)
+		es.status.Events = slices.Sorted(maps.Keys(es.subs))
 		es.status.Reason = fmt.Sprintf("the server ended %s (%d)", name, d.ErrorCode)
 		es.due = time.Time{}
 	}

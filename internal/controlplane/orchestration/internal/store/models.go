@@ -867,7 +867,7 @@ type MachineProvider struct {
 
 type McpEventDelivery struct {
 	Label      string
-	Binding    string
+	Bot        string
 	Name       string
 	EventID    string
 	ReceivedAt int64

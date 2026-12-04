@@ -180,16 +180,11 @@ type sealedMCP struct {
 	Issuer  string            `json:"issuer,omitempty"`
 	// ClientID is the client the grant at Issuer was issued to; with the address it is what the grant is scoped to.
 	ClientID string `json:"client_id,omitempty"`
-	// Events are the callback binding and the whsec_ signing secret of each Bot's event subscriptions, by Bot id
-	// (mcpevents.go), made at its first subscribe. They are kept while the address and the credential stay; a change
-	// of either makes new ones, so the subscriptions of the one before are refused.
-	Events map[string]sealedEvents `json:"events,omitempty"`
-}
-
-// sealedEvents is one Bot's callback binding and signing secret.
-type sealedEvents struct {
-	Binding string `json:"binding"`
-	Secret  string `json:"secret"`
+	// EventsBinding and EventsSecret are the callback binding and the whsec_ signing secret of the server's event
+	// subscriptions (mcpevents.go), made at its first subscribe. They are kept while the address and the credential
+	// stay; a change of either makes new ones, so the subscriptions of the one before are refused.
+	EventsBinding string `json:"events_binding,omitempty"`
+	EventsSecret  string `json:"events_secret,omitempty"`
 }
 
 // sameCredential says two versions of a server are spoken to at the same address with the same credential.
@@ -298,7 +293,7 @@ func (s *Service) saveMCP(ctx context.Context, d Definition, label, address, hos
 	}
 
 	if sealed.sameCredential(before) {
-		sealed.Events = before.Events
+		sealed.EventsBinding, sealed.EventsSecret = before.EventsBinding, before.EventsSecret
 	}
 
 	if m.Events != nil && s.events == nil {
