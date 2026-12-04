@@ -3,9 +3,13 @@ package release_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -174,3 +178,186 @@ func TestReadManifestStopsWaitingWhenCanceled(t *testing.T) {
 		t.Fatal("ReadManifest still waits after its context was canceled")
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// When a transport error happens after following a redirect to a signed asset URL, the returned error strips the query
+// and fragment from Go's *url.Error while keeping scheme, host, path and the underlying error (issue #1641).
+func TestTransportErrorAfterRedirectStripsSignedQuery(t *testing.T) {
+	t.Parallel()
+
+	jwt := fakeJWT(answeredAt.Add(time.Minute))
+	transportErr := errors.New("connection reset by peer")
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/assets/controlplane-linux-amd64.txt?sig=SECRETSIG&jwt="+jwt+"#secretfrag",
+			http.StatusFound)
+	}))
+	t.Cleanup(s.Close)
+
+	base := s.Client().Transport
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/assets/controlplane-linux-amd64.txt" {
+				return nil, transportErr
+			}
+
+			return base.RoundTrip(r)
+		}),
+	}
+
+	_, err := release.ReadManifest(t.Context(), client, s.URL+"/latest/download/controlplane-linux-amd64.txt")
+
+	require.Error(t, err)
+	require.ErrorIs(t, err, transportErr)
+
+	var urlErr *url.Error
+	require.ErrorAs(t, err, &urlErr)
+	assert.Equal(t, s.URL+"/assets/controlplane-linux-amd64.txt", urlErr.URL)
+
+	msg := err.Error()
+	assert.Contains(t, msg, s.URL+"/assets/controlplane-linux-amd64.txt")
+
+	for _, secret := range append([]string{"SECRETSIG", "sig=", "jwt", "?", "secretfrag", "#"},
+		strings.Split(jwt, ".")...) {
+		assert.NotContains(t, msg, secret)
+	}
+}
+
+// Download also strips signed query strings, fragments, and userinfo from both transport errors and direct URL errors.
+func TestDownloadErrorsStripSignedURLParts(t *testing.T) {
+	t.Parallel()
+
+	jwt := fakeJWT(answeredAt.Add(time.Minute))
+	secrets := append([]string{"SECRETSIG", "MANIFESTSECRET", "secretpass", "sig=", "jwt", "?"},
+		strings.Split(jwt, ".")...)
+
+	t.Run("transport error after redirect", func(t *testing.T) {
+		t.Parallel()
+
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/latest/download/hypomnema" {
+				http.Redirect(w, r, "/assets/hypomnema?sig=SECRETSIG&jwt="+jwt, http.StatusFound)
+
+				return
+			}
+
+			// Drop the TCP connection on the redirected signed asset request to trigger a real transport error.
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Error("response writer does not support hijacking")
+
+				return
+			}
+
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}))
+		t.Cleanup(s.Close)
+
+		m := release.Manifest{
+			Version: "v0.9.155",
+			URL:     s.URL + "/latest/download/hypomnema?token=MANIFESTSECRET",
+			SHA256:  strings.Repeat("a", 64),
+		}
+
+		err := release.Download(t.Context(), s.Client(), m, filepath.Join(t.TempDir(), "hypomnema"))
+
+		require.Error(t, err)
+
+		msg := err.Error()
+		assert.Contains(t, msg, s.URL+"/assets/hypomnema")
+
+		for _, secret := range secrets {
+			assert.NotContains(t, msg, secret)
+		}
+	})
+
+	t.Run("body read error", func(t *testing.T) {
+		t.Parallel()
+
+		bodyErr := io.ErrUnexpectedEOF
+		client := &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(errReader{err: bodyErr}),
+				}, nil
+			}),
+		}
+
+		m := release.Manifest{
+			Version: "v0.9.155",
+			URL:     "https://user:secretpass@example.com/assets/hypomnema?sig=SECRETSIG&jwt=" + jwt,
+			SHA256:  strings.Repeat("a", 64),
+		}
+
+		err := release.Download(t.Context(), client, m, filepath.Join(t.TempDir(), "hypomnema"))
+
+		require.Error(t, err)
+		require.ErrorIs(t, err, bodyErr)
+
+		msg := err.Error()
+		assert.Contains(t, msg, "https://example.com/assets/hypomnema")
+
+		for _, secret := range secrets {
+			assert.NotContains(t, msg, secret)
+		}
+	})
+
+	t.Run("disallowed scheme URL", func(t *testing.T) {
+		t.Parallel()
+
+		m := release.Manifest{
+			Version: "v0.9.155",
+			URL:     "http://example.com/assets/hypomnema?sig=SECRETSIG&jwt=" + jwt,
+			SHA256:  strings.Repeat("a", 64),
+		}
+
+		err := release.Download(t.Context(), http.DefaultClient, m, filepath.Join(t.TempDir(), "hypomnema"))
+
+		require.Error(t, err)
+
+		msg := err.Error()
+		assert.Contains(t, msg, "http://example.com/assets/hypomnema")
+
+		for _, secret := range secrets {
+			assert.NotContains(t, msg, secret)
+		}
+	})
+
+	t.Run("unparseable signed URL in nested url.Error", func(t *testing.T) {
+		t.Parallel()
+
+		innerErr := errors.New("tls handshake timeout")
+		client := &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return nil, &url.Error{
+					Op:  "Get",
+					URL: "https://user:secretpass@example.com/assets/hypomnema?sig=%ZZSECRETSIG&jwt=" + jwt,
+					Err: innerErr,
+				}
+			}),
+		}
+
+		_, err := release.ReadManifest(t.Context(), client, "https://example.com/latest/download/manifest.txt")
+
+		require.Error(t, err)
+		require.ErrorIs(t, err, innerErr)
+
+		msg := err.Error()
+		assert.Contains(t, msg, "https://example.com/assets/hypomnema")
+
+		for _, secret := range secrets {
+			assert.NotContains(t, msg, secret)
+		}
+	})
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
