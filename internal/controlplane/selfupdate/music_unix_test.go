@@ -167,8 +167,10 @@ func TestEveryOutcomeKeepsFiveBackups(t *testing.T) {
 		"the binary not placed": func(o *selfupdate.Options, _ *commands) {
 			require.NoError(t, os.MkdirAll(filepath.Join(o.Home, "bin", "hypomnema.new"), 0o700))
 		},
-		"the coordinator not set up": func(_ *selfupdate.Options, cmds *commands) {
-			cmds.fail = map[string]error{"sh ": errors.New("setup-coordinator.sh failed")}
+		"the coordinator not set up": func(o *selfupdate.Options, _ *commands) {
+			o.SyncCoordinator = func(context.Context, string) error {
+				return errors.New("coordinator sync failed")
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

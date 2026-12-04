@@ -73,7 +73,9 @@ func TestReadRequest(t *testing.T) {
 	gl := Request{Repo: Repo{Host: "gitlab.company.example", Path: "team/platform/api"}, Number: 7}
 	got, err = ReadRequest(t.Context(), &http.Client{Transport: host}, GitLab, gl, "the-token")
 	require.NoError(t, err)
-	assert.Equal(t, RequestState{Status: RequestOpen, Head: "0123abcd", Failed: []string{"pipeline"}}, got)
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Failed: []string{"pipeline"}, Checks: 1, Failing: []string{"pipeline"},
+	}, got)
 	assert.Equal(t, "https://gitlab.company.example/api/v4/projects/team%2Fplatform%2Fapi/merge_requests/7",
 		host.asked.URL.String())
 
@@ -315,4 +317,49 @@ func TestFindRequestOnGitLab(t *testing.T) {
 	st, err := ReadRequest(t.Context(), &http.Client{Transport: mr}, GitLab, r, "the-token")
 	require.NoError(t, err)
 	assert.Equal(t, RequestState{Status: RequestOpen, Head: "0123abcd", Branch: "hyp/tsk_a", AutoMerge: true}, st)
+}
+
+// Scenario (issue #1820, P2 3): GitLab's head_pipeline populates Checks, Pending, Failing, Failed and Completed so
+// green merge requests are recognized as checked and pending/failed ones are held.
+func TestGitLabHeadPipelineChecks(t *testing.T) {
+	t.Parallel()
+
+	gl := Request{Repo: Repo{Host: "gitlab.company.example", Path: "team/platform/api"}, Number: 7}
+	read := func(pipeline string) RequestState {
+		t.Helper()
+
+		body := `{"state":"opened","has_conflicts":false,"sha":"0123abcd","head_pipeline":` + pipeline + `}`
+		st, err := ReadRequest(t.Context(), &http.Client{Transport: &answering{body: body}}, GitLab, gl, "the-token")
+		require.NoError(t, err)
+
+		return st
+	}
+
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1, Completed: "2026-12-03T10:05:00Z",
+	}, read(`{"status":"success","finished_at":"2026-12-03T10:05:00Z"}`))
+
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1, Completed: "2026-12-03T10:06:00Z",
+	}, read(`{"status":"success","updated_at":"2026-12-03T10:06:00Z"}`))
+
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd", Checks: 1,
+	}, read(`{"status":"success"}`))
+
+	for _, status := range []string{"created", "pending", "running", "manual", "scheduled"} {
+		assert.Equal(t, RequestState{
+			Status: RequestOpen, Head: "0123abcd", Checks: 1, Pending: []string{"pipeline"},
+		}, read(`{"status":"`+status+`"}`), "status %q", status)
+	}
+
+	for _, status := range []string{"failed", "canceled"} {
+		assert.Equal(t, RequestState{
+			Status: RequestOpen, Head: "0123abcd", Checks: 1, Failed: []string{"pipeline"}, Failing: []string{"pipeline"},
+		}, read(`{"status":"`+status+`"}`), "status %q", status)
+	}
+
+	assert.Equal(t, RequestState{
+		Status: RequestOpen, Head: "0123abcd",
+	}, read(`null`))
 }

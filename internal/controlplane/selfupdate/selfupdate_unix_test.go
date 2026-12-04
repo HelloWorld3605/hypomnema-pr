@@ -26,6 +26,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/kl3inIT/hypomnema/deploy/coordinator"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinatorsync"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 )
 
@@ -94,7 +96,8 @@ func installed(t *testing.T) selfupdate.Options {
 
 	return selfupdate.Options{
 		Current: "v0.9.4", User: me.Username, Home: home, Unit: "hypomnema-cp.service", State: t.TempDir(),
-		ReadyWithin: 3 * time.Second,
+		ReadyWithin:     3 * time.Second,
+		SyncCoordinator: func(context.Context, string) error { return nil },
 	}
 }
 
@@ -141,8 +144,8 @@ func TestUpdateHasANewerReleaseInstallItself(t *testing.T) {
 		" --unit hypomnema-cp.service --state " + o.State + " --ready http://127.0.0.1:18990/readyz"}, cmds.lines())
 }
 
-// Scenario: the release is the one installed, or older than the build of a commit that runs. Nothing is downloaded
-// or run.
+// Scenario: the release is the one installed, or older than the build of a commit that runs. Nothing is downloaded,
+// and coordinator sync still runs so launchers, extensions and pi stay current on the timer.
 func TestUpdateDoesNothingWithoutANewerRelease(t *testing.T) {
 	t.Parallel()
 
@@ -153,8 +156,18 @@ func TestUpdateDoesNothingWithoutANewerRelease(t *testing.T) {
 		cmds := &commands{}
 		o.Run = cmds.run
 
+		var synced bool
+
+		o.SyncCoordinator = func(_ context.Context, from string) error {
+			synced = true
+			assert.Empty(t, from)
+
+			return nil
+		}
+
 		require.NoError(t, selfupdate.Update(t.Context(), o))
 		assert.Empty(t, cmds.lines(), current)
+		assert.True(t, synced, "coordinator sync runs even without a new control plane release")
 		assert.NoFileExists(t, filepath.Join(o.State, "hypomnema-v0.9.5"))
 	}
 }
@@ -213,11 +226,39 @@ func TestASecondUpdateGivesUpWhileOneRuns(t *testing.T) {
 
 // Scenario: the new release installs itself. The control plane is stopped, its database backed up, the binary put in
 // place with the old one kept, the schema migrated as the control plane's user, the control plane started and found
-// ready, and only then the release's coordinator set up.
+// ready, and only then the release's coordinator files, pi and tools are synced.
 func TestInstallPutsTheReleaseInPlaceThenSetsUpTheCoordinator(t *testing.T) {
 	t.Parallel()
 
 	o := installed(t)
+	o.SyncCoordinator = nil
+	coordRoot := t.TempDir()
+	pin := coordinator.PiPinVersion()
+	o.CoordinatorOpts = &coordinatorsync.Options{
+		BinDir:          filepath.Join(coordRoot, "bin"),
+		LibDir:          filepath.Join(coordRoot, "lib"),
+		CoordinatorUser: "coordinator",
+		CoordinatorHome: filepath.Join(coordRoot, "coordinator"),
+		ControlPlaneBin: filepath.Join(coordRoot, "bin", "hypomnema"),
+		SkipChown:       true,
+		Run: func(_ context.Context, dir string, _ []string, name string, args ...string) ([]byte, error) {
+			if name == "npm" && len(args) > 0 && args[0] == "ci" {
+				piBin := filepath.Join(dir, "node_modules", ".bin", "pi")
+				require.NoError(t, os.MkdirAll(filepath.Dir(piBin), 0o700))
+				require.NoError(t, os.WriteFile(piBin, []byte("#!/bin/sh\necho "+pin+"\n"), 0o600))
+
+				return []byte("ok"), nil
+			}
+
+			if strings.HasSuffix(filepath.Base(name), "pi") && len(args) == 1 && args[0] == "--version" {
+				return []byte(pin + "\n"), nil
+			}
+
+			return nil, nil
+		},
+	}
+	require.NoError(t, os.MkdirAll(o.CoordinatorOpts.BinDir, 0o700))
+
 	// The control plane's /readyz answers 204.
 	o.Ready = ready(t, http.StatusNoContent)
 	from := filepath.Join(o.State, "hypomnema-v0.9.5")
@@ -229,6 +270,10 @@ func TestInstallPutsTheReleaseInPlaceThenSetsUpTheCoordinator(t *testing.T) {
 
 	assert.Equal(t, "the new control plane", read(t, filepath.Join(o.Home, "bin", "hypomnema")))
 	assert.Equal(t, "the old control plane", read(t, filepath.Join(o.Home, "bin", "hypomnema.previous")))
+	assert.Equal(t, "the new control plane", read(t, o.CoordinatorOpts.ControlPlaneBin))
+	assert.FileExists(t, filepath.Join(o.CoordinatorOpts.BinDir, "hypomnema-pi"))
+	assert.FileExists(t, filepath.Join(o.CoordinatorOpts.LibDir, "pi-background.mts"))
+	assert.Equal(t, pin, coordinatorsync.InstalledPiVersion(o.CoordinatorOpts.CoordinatorHome))
 
 	backups, err := filepath.Glob(filepath.Join(o.Home, "data", "predeploy-*", "hypomnema.db"))
 	require.NoError(t, err)
@@ -236,22 +281,13 @@ func TestInstallPutsTheReleaseInPlaceThenSetsUpTheCoordinator(t *testing.T) {
 	assert.Equal(t, "the old database", read(t, backups[0]))
 
 	ran := cmds.lines()
-	require.Len(t, ran, 4)
+	require.Len(t, ran, 5)
 	assert.Equal(t, "systemctl stop hypomnema-cp.service", ran[0])
 	assert.True(t, strings.HasPrefix(ran[1], "runuser -u "+o.User+" -- sh -c"), ran[1])
 	assert.True(t, strings.HasSuffix(ran[1], "migrate "+o.Home), ran[1])
 	assert.Equal(t, "systemctl start hypomnema-cp.service", ran[2])
-	script, args, _ := strings.Cut(strings.TrimPrefix(ran[3], "sh "), " ")
-	assert.Equal(t, filepath.Join(o.State, filepath.Base(filepath.Dir(script)), "setup-coordinator.sh"), script)
-	assert.True(t, strings.HasPrefix(filepath.Base(filepath.Dir(script)), "coordinator-"), script)
-	assert.Equal(t, o.User+" "+filepath.Dir(script), args)
-
-	entries, err := os.ReadDir(o.State)
-	require.NoError(t, err)
-
-	for _, e := range entries {
-		assert.False(t, strings.HasPrefix(e.Name(), "coordinator-"), "the coordinator's folder is removed")
-	}
+	assert.Contains(t, ran[3], "tool install --dir "+o.CoordinatorOpts.CoordinatorHome)
+	assert.Contains(t, ran[4], "skills install --agent agents")
 }
 
 // Scenario: seven backups of earlier updates are in data. After an update that worked, the five newest backups are
@@ -605,6 +641,11 @@ func TestTheControlPlaneKnowsAnUpdateRunsUntilItsCoordinatorIsSetUp(t *testing.T
 
 		return nil
 	}
+	o.SyncCoordinator = func(context.Context, string) error {
+		seen.add(fmt.Sprintf("coordinator %v", selfupdate.Updating(data)))
+
+		return nil
+	}
 
 	controlPlane(t, o.Home, &events{}, func(int) []string {
 		seen.add(fmt.Sprintf("turns %v", selfupdate.Updating(data)))
@@ -615,7 +656,7 @@ func TestTheControlPlaneKnowsAnUpdateRunsUntilItsCoordinatorIsSetUp(t *testing.T
 	require.NoError(t, selfupdate.Install(t.Context(), o, from))
 
 	assert.Equal(t, []string{
-		"turns true", "systemctl true", "runuser true", "systemctl true", "sh true",
+		"turns true", "systemctl true", "runuser true", "systemctl true", "coordinator true",
 	}, seen.all(), "while it waits, stops, migrates, starts and sets up the coordinator")
 	assert.False(t, selfupdate.Updating(data), "not after it")
 }

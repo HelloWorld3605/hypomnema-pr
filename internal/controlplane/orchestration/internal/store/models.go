@@ -359,6 +359,7 @@ type Chat struct {
 	TurnToken      sql.NullString
 	TurnAttempts   int64
 	TurnCutAt      sql.NullInt64
+	LastTurnAt     sql.NullInt64
 }
 
 type ChatBackgroundCommand struct {

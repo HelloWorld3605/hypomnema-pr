@@ -47,9 +47,15 @@ func listenControl(ctx context.Context, path string) (net.Listener, error) {
 	return ln, nil
 }
 
+// coordinatorSyncHandler serves GET/POST selfupdate.PathCoordinatorSync on control.sock (issue #1813).
+type coordinatorSyncHandler interface {
+	Target(ctx context.Context) (selfupdate.CoordinatorSyncTarget, error)
+	Report(ctx context.Context, rep selfupdate.CoordinatorSyncReport)
+}
+
 // serveControl handles requests on the open control socket until ctx ends.
 func serveControl(ctx context.Context, ln net.Listener, working func() []string, calls, renders func() int,
-	begin func(mark func() error) error, logger *slog.Logger,
+	begin func(mark func() error) error, coordSync coordinatorSyncHandler, logger *slog.Logger,
 ) {
 	dir := filepath.Dir(ln.Addr().String())
 	mux := http.NewServeMux()
@@ -84,6 +90,35 @@ func serveControl(ctx context.Context, ln net.Listener, working func() []string,
 			slog.Int("pid", b.PID))
 		w.WriteHeader(http.StatusNoContent)
 	})
+
+	if coordSync != nil {
+		mux.HandleFunc("GET "+selfupdate.PathCoordinatorSync, func(w http.ResponseWriter, r *http.Request) {
+			target, err := coordSync.Target(r.Context())
+			if err != nil {
+				logger.ErrorContext(r.Context(), "reading pi target failed",
+					slog.String("event", "controlplane.control.failed"),
+					slog.String("error", err.Error()))
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+
+				return
+			}
+
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(target)
+		})
+
+		mux.HandleFunc("POST "+selfupdate.PathCoordinatorSync, func(w http.ResponseWriter, r *http.Request) {
+			var rep selfupdate.CoordinatorSyncReport
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&rep); err != nil {
+				http.Error(w, "bad coordinator sync report", http.StatusBadRequest)
+
+				return
+			}
+
+			coordSync.Report(r.Context(), rep)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 
 	srv := &http.Server{
 		Handler:           mux,

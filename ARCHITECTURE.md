@@ -333,8 +333,18 @@ second one for a Routine's script (`hypomnema-routine`, below), a third that rem
 and `sessions/<chat>` (`hypomnema-chat-rm`, accepting only a chat id of the shape the control plane makes; issue
 #484), a fourth that runs a Bot's background commands as systemd user units (`hypomnema-background`, issue #1084,
 above), one sudoers rule limited to the four, the instructions
-every Bot gets, pi's version with its lockfile (`package.json`, which Dependabot updates; the setup installs it with
-`npm ci`), and the setup script the owner runs with sudo. Each pi, and each Routine's script, runs in a bubblewrap box
+every Bot gets, pi's version with its lockfile (`package.json`, which Dependabot updates), and `setup-coordinator.sh`
+for the first install on a host. After first install, `internal/controlplane/coordinatorsync` (issue #1813) keeps the
+embedded launchers, extensions, `AGENTS.md` and `pi` current without manual `setup-coordinator.sh` runs: `pi` joins
+`internal/controlplane/agentclis` for hourly npm lookups, fixed-version pinning and retries targeting the control plane
+host; `coordinatorsync` diffs embedded files before writing atomically and installs `pi` into immutable
+`$home/pi/versions/<ver>/` folders switched via an atomic `$home/pi/current` symlink (resolved once by `hypomnema-pi`
+before `bwrap` so running chats stay on the version they started with, keeping the previous version on disk and
+retrying failed installs up to 3 times with 1h/2h backoff). `hypomnema serve` syncs at startup when writable and
+surfaces any privilege-blocked drift and one-line `sudo /usr/local/bin/hypomnema update coordinator` command on the
+Machines page and `hypomnema nodes clis`; `hypomnema-update.timer` (`selfupdate.Update` and `selfupdate.Install`) runs
+the root helper, which reads `pi`'s target and reports passed/failed state over `control.sock` (`GET/POST
+/coordinator/sync`). Each pi, and each Routine's script, runs in a bubblewrap box
 with a token of its own (issues #260 and #211, see Bots).
 Logs are JSON on stdout; `serve` stops on SIGINT or SIGTERM and lets requests in flight finish. `/readyz` answers 503
 with `Retry-After` while the database does not answer.

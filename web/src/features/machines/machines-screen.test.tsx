@@ -943,3 +943,55 @@ test("a machine's failed agent CLI update says why", async () => {
   expect(await machine("calm")).not.toHaveTextContent("Updates")
   expect(screen.queryByRole("region", { name: "Agent CLIs" })).toBeNull()
 })
+
+// Scenario (issue #1813): when coordinator files are out of date or a pi update failed on the control plane host,
+// the pi card shows the installed version and error, and the drift banner shows the out-of-date files and fix command.
+test("the Machines page shows pi status, out-of-date coordinator files and the fix command", async () => {
+  const fleet: AgentClis = {
+    ...offFleet(),
+    on: true,
+    coordinator: {
+      pi_installed: "1.5.2",
+      pi_wanted: "1.8.0",
+      pi_error: "npm ci failed",
+      pi_tries: 2,
+      out_of_date_files: ["/usr/local/bin/hypomnema-pi"],
+      fix_command:
+        "sudo /usr/local/bin/hypomnema update coordinator --user dat --home /home/dat/hypomnema-cp",
+    },
+  }
+  nodesServer([node("builder")], {}, [], fleet)
+  await open()
+
+  const section = await screen.findByRole("region", { name: "Agent CLIs" })
+  const piCard = within(section).getByRole("listitem", { name: "pi" })
+  expect(piCard).toHaveTextContent("Installed")
+  expect(piCard).toHaveTextContent("1.5.2")
+  expect(piCard).toHaveTextContent("pi 1.8.0 not used: npm ci failed · 2 tries")
+  expect(section).toHaveTextContent("Out of date: /usr/local/bin/hypomnema-pi")
+  expect(section).toHaveTextContent(
+    "sudo /usr/local/bin/hypomnema update coordinator --user dat --home /home/dat/hypomnema-cp",
+  )
+})
+
+// Scenario (issue #1813): when an initial pi install fails before any version is installed, the pi card still
+// displays the error alert instead of hiding it behind pi_installed.
+test("the Machines page shows a pi install error even when no version is installed yet", async () => {
+  const fleet: AgentClis = {
+    ...offFleet(),
+    on: true,
+    coordinator: {
+      pi_wanted: "1.8.0",
+      pi_error: "npm ci EACCES",
+      pi_tries: 1,
+      out_of_date_files: [],
+    },
+  }
+  nodesServer([node("builder")], {}, [], fleet)
+  await open()
+
+  const section = await screen.findByRole("region", { name: "Agent CLIs" })
+  const piCard = within(section).getByRole("listitem", { name: "pi" })
+  expect(piCard).toHaveTextContent("Not installed")
+  expect(piCard).toHaveTextContent("pi 1.8.0 not used: npm ci EACCES · 1 tries")
+})
