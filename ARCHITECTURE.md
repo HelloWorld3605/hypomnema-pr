@@ -2526,7 +2526,10 @@ flowchart LR
     leaves the list but not the approval (`deliver_approved` false), and a run whose script differs from the
     Routine's is not delivered either, until he sets it again. Before its sends a run claims them against the list it
     read (`BeginRoutineDelivery` matches `deliver`, order included, and the revisions), so a list changed meanwhile
-    sends to no target. When a script run succeeds, the runner (`routines.Runner.deliver`) trims what it printed
+    sends to no target; the list and its revision are read again right before each send (the text and the file
+    when they go apart), and the service proxy judges each send, so a list cleared or changed, or a policy set to
+    `never`, while the run delivers stops every send not yet started, recorded not delivered with why (OpenClaw
+    checks a standing grant when it is used, `operator-approval-standing-grants.worker.ts`). When a script run succeeds, the runner (`routines.Runner.deliver`) trims what it printed
     and sends it to each target in turn: nothing when it is empty (`empty`), not delivered when it is longer than
     4,096 characters (Hermes's WhatsApp limit; references split instead), else through `routines.Messaging`, which
     has the service proxy judge each send as `whatsapp_send`'s or `zalo_send`'s act is (`serviceproxy.Act` with

@@ -34,7 +34,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/messaging"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
-	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 )
 
 const (
@@ -110,7 +109,7 @@ type Owner interface {
 // records it unknown.
 type Deliverer interface {
 	Deliver(ctx context.Context, routine routinestore.Routine, to routinestore.Destination, runID, text string,
-		file *Attachment) error
+		file *Attachment, approved Approved) error
 }
 
 // Exec runs a command until it ends, or until ctx ends, which stops it,
@@ -679,6 +678,22 @@ func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result 
 		return settleAll(result, routinestore.DeliveryNotDelivered, err.Error())
 	}
 
+	// The list the run claimed is checked again right before each send (Messaging.Deliver): a list the owner changed
+	// or cleared, or a Routine changed, while the run delivers stops each send not yet started (issue #1890).
+	approved := func(ctx context.Context) error {
+		then, err := r.routines.GetRoutine(ctx, now.ID)
+		if err != nil {
+			return err
+		}
+
+		if then.Revision != now.Revision || !then.DeliverApproved || then.Deliver.String() != now.Deliver.String() {
+			return fmt.Errorf("%w: the destinations the owner approved changed while the run delivered; not sent",
+				orchestration.ErrConflict)
+		}
+
+		return nil
+	}
+
 	for i, to := range now.Deliver {
 		d := &result.Deliveries[i]
 
@@ -686,7 +701,7 @@ func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result 
 			d.Delivery, d.Error = routinestore.DeliveryNotDelivered, why
 		} else {
 			sending, cancel := context.WithTimeout(ctx, deliverTimeout)
-			d.Delivery, d.Error = deliveryOf(r.cfg.Deliver.Deliver(sending, now, to, s.Run.ID, text, file))
+			d.Delivery, d.Error = deliveryOf(r.cfg.Deliver.Deliver(sending, now, to, s.Run.ID, text, file, approved))
 			cancel()
 		}
 
@@ -753,13 +768,10 @@ func settleAll(result routinestore.RunResult, delivery, why string) routinestore
 
 // deliveryOf reads how a send ended.
 func deliveryOf(err error) (delivery, failure string) {
-	var refused *serviceproxy.RefusedError
-
+	// A refusal of the service proxy (*serviceproxy.RefusedError) reads as its message, as any other error.
 	switch {
 	case err == nil:
 		return routinestore.DeliveryDelivered, ""
-	case errors.As(err, &refused):
-		return routinestore.DeliveryNotDelivered, refused.Message
 	case errors.Is(err, messaging.ErrMaybeSent):
 		return routinestore.DeliveryUnknown, err.Error()
 	}

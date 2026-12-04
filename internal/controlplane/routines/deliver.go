@@ -68,64 +68,54 @@ type Messaging struct {
 	Bots  Bots
 }
 
-// Deliver sends text, and the file when there is one, to one of the Routine's destinations.
+// Approved checks that the owner's approval of a Routine's destinations still holds, right before a send.
+type Approved func(ctx context.Context) error
+
+// Deliver sends text, and the file when there is one, to one of the Routine's destinations. Each send, the text and
+// the file when they go apart, is checked on its own right before it goes: the owner's approval of the list still
+// holds (approved), and the service proxy lets it, as OpenClaw checks a standing grant when it is used
+// (src/gateway/operator-approval-standing-grants.worker.ts L350-382), so an approval or a policy changed meanwhile
+// stops what has not gone yet.
 func (m Messaging) Deliver(ctx context.Context, routine routinestore.Routine, to routinestore.Destination,
-	runID, text string, file *Attachment,
+	runID, text string, file *Attachment, approved Approved,
 ) error {
 	bot, err := m.Bots.GetBot(ctx, routine.Bot)
 	if err != nil {
 		return err
 	}
 
-	parts := []string{to.Label, to.Chat, text, runID}
-	fields := []orchestration.Field{{Label: "Chat", Value: to.Chat}, {Label: "Text", Value: text}}
+	send := func(out messaging.Outgoing) error {
+		if err := approved(ctx); err != nil {
+			return err
+		}
 
-	if file != nil {
-		sum := sha256.Sum256(file.Data)
-		parts = append(parts, file.Name, hex.EncodeToString(sum[:]))
-		fields = append(fields, orchestration.Field{
-			Label: "File", Value: fmt.Sprintf("%s (%d bytes)", file.Name, len(file.Data)),
-		})
-	}
+		if err := m.Judge.Judge(ctx, act(routine, bot, to, runID, out)); err != nil {
+			return err
+		}
 
-	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	fields = append(fields, orchestration.Field{
-		Label: "Routine", Value: routine.Name + " (" + routine.ID + "), run " + runID,
-	})
+		_, err := m.Send(ctx, to.Integration, to.Label, out)
 
-	if err := m.Judge.Judge(ctx, serviceproxy.Act{
-		Caller: serviceproxy.Caller{
-			Name: "routine " + routine.ID + " of bot " + routine.Bot, Bot: routine.Bot,
-			OwnerReadOnly: bot.ReadsOwnerAccountsOnly(),
-		},
-		Integration: to.Integration, Label: to.Label, ChatID: routine.ChatID, Action: to.Integration + ".send",
-		Subject: to.Chat, Hash: hex.EncodeToString(hash[:]), Preapproved: true, Fields: fields,
-	}); err != nil {
 		return err
 	}
 
 	if file == nil {
-		_, err = m.Send(ctx, to.Integration, to.Label, messaging.Outgoing{Chat: to.Chat, Text: text})
-
-		return err
+		return send(messaging.Outgoing{Chat: to.Chat, Text: text})
 	}
 
 	out := messaging.Outgoing{Chat: to.Chat, Text: text, File: file.Data, FileName: file.Name}
 	if channels[to.Integration].caption && whatsapp.ValidateCaption(text, file.Name, file.Data) == nil {
-		_, err = m.Send(ctx, to.Integration, to.Label, out)
-
-		return err
+		return send(out)
 	}
 
 	// The text first, then the file, when the file cannot carry it (issue #1890, row 8).
 	if text != "" {
-		if _, err := m.Send(ctx, to.Integration, to.Label, messaging.Outgoing{Chat: to.Chat, Text: text}); err != nil {
+		if err := send(messaging.Outgoing{Chat: to.Chat, Text: text}); err != nil {
 			return err
 		}
 	}
 
 	out.Text = ""
-	if _, err := m.Send(ctx, to.Integration, to.Label, out); err != nil {
+	if err := send(out); err != nil {
 		if text == "" {
 			return err
 		}
@@ -134,6 +124,41 @@ func (m Messaging) Deliver(ctx context.Context, routine routinestore.Routine, to
 	}
 
 	return nil
+}
+
+// act is the service proxy's act for one send of a Routine's delivery: the Connection's "send" action, approved
+// standing by the owner's list (serviceproxy.Act.Preapproved), with what it sends.
+func act(routine routinestore.Routine, bot orchestration.Bot, to routinestore.Destination, runID string,
+	out messaging.Outgoing,
+) serviceproxy.Act {
+	parts := []string{to.Label, to.Chat, out.Text, runID}
+	fields := []orchestration.Field{{Label: "Chat", Value: to.Chat}}
+
+	if out.Text != "" {
+		fields = append(fields, orchestration.Field{Label: "Text", Value: out.Text})
+	}
+
+	if out.FileName != "" {
+		sum := sha256.Sum256(out.File)
+		parts = append(parts, out.FileName, hex.EncodeToString(sum[:]))
+		fields = append(fields, orchestration.Field{
+			Label: "File", Value: fmt.Sprintf("%s (%d bytes)", out.FileName, len(out.File)),
+		})
+	}
+
+	hash := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	fields = append(fields, orchestration.Field{
+		Label: "Routine", Value: routine.Name + " (" + routine.ID + "), run " + runID,
+	})
+
+	return serviceproxy.Act{
+		Caller: serviceproxy.Caller{
+			Name: "routine " + routine.ID + " of bot " + routine.Bot, Bot: routine.Bot,
+			OwnerReadOnly: bot.ReadsOwnerAccountsOnly(),
+		},
+		Integration: to.Integration, Label: to.Label, ChatID: routine.ChatID, Action: to.Integration + ".send",
+		Subject: to.Chat, Hash: hex.EncodeToString(hash[:]), Preapproved: true, Fields: fields,
+	}
 }
 
 // mediaTag starts a line of a script's output that names the file to deliver with it, as Hermes and OpenClaw read
