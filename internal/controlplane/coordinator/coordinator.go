@@ -114,7 +114,10 @@ type Supervisor struct {
 	watchers   map[string]map[watcher]struct{}
 	// recalls are the recalls of the turns pi has not read yet, by chat (recall.go).
 	recalls map[string]turnRecall
-	kick    chan struct{}
+	// idleCompactTried holds the last_turn_at timestamp for which idle compaction was already attempted, by chat
+	// (idlecompact.go, issue #1928), so a failed compaction and failed delivery never retry-loop on the same turn.
+	idleCompactTried map[string]int64
+	kick             chan struct{}
 	// stopping says the control plane stops every pi: a turn cut now keeps its mark (cutturns.go).
 	stopping atomic.Bool
 	// running is Run's context, which ends when the control plane stops (SIGTERM): a pi started for a request, such
@@ -136,7 +139,8 @@ func New(svc *orchestration.Service, cfg Config) *Supervisor {
 
 	s := &Supervisor{
 		svc: svc, cfg: cfg, procs: map[string]*proc{}, starting: map[string]*pendingStart{},
-		watchers: map[string]map[watcher]struct{}{}, recalls: map[string]turnRecall{}, kick: make(chan struct{}, 1),
+		watchers: map[string]map[watcher]struct{}{}, recalls: map[string]turnRecall{},
+		idleCompactTried: map[string]int64{}, kick: make(chan struct{}, 1),
 		delivering: map[string]bool{}, missed: map[string]bool{}, slots: make(chan struct{}, maxDeliveries),
 	}
 	if len(cfg.Background) > 0 {
@@ -231,6 +235,7 @@ func (s *Supervisor) Stop(chatID string) {
 	s.mu.Lock()
 	p := s.procs[chatID]
 	delete(s.procs, chatID)
+	delete(s.idleCompactTried, chatID)
 
 	pending := s.starting[chatID]
 	if pending != nil {
@@ -429,6 +434,13 @@ func (s *Supervisor) deliver(ctx context.Context, chatID string) error {
 
 	if err := s.applyModel(ctx, p); err != nil {
 		return err
+	}
+
+	if !working {
+		s.maybeIdleCompact(ctx, chatID, p)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 
 	seqs := make([]int64, 0, len(msgs))
