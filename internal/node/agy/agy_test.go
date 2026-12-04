@@ -1,0 +1,674 @@
+package agy
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
+)
+
+// The tests drive a scripted agy (testdata/fakeagy), as 9router-go's do theirs; the cases are 9router-go's
+// (client_test.go, pool_test.go, turn_banner_test.go, turn_model_test.go, mcp_bridge_test.go,
+// credentials_atomic_test.go), with Orca's notices and usage reading.
+
+// fakePath is the scripted agy, built once by TestMain.
+var fakePath string
+
+// fakeAgy is the scripted agy.
+func fakeAgy(t *testing.T) string {
+	t.Helper()
+	require.NotEmpty(t, fakePath)
+
+	return fakePath
+}
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "fakeagy-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	fakePath = filepath.Join(dir, "agy")
+	if runtime.GOOS == "windows" {
+		fakePath += ".exe"
+	}
+
+	//nolint:gosec // The test's own scripted agy.
+	build := exec.CommandContext(context.Background(), "go", "build", "-o", fakePath, "./testdata/fakeagy")
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "building the fake agy: %v: %s\n", err, out)
+		os.Exit(1)
+	}
+
+	code := m.Run()
+
+	_ = os.RemoveAll(dir)
+
+	os.Exit(code)
+}
+
+var creds = Credentials{AccessToken: "a", RefreshToken: "r", Expiry: time.Now().Add(time.Hour)}
+
+// newTestService is a Service over the fake agy in a mode, with a log of what the fake was asked.
+func newTestService(t *testing.T, mode string) (*Service, string) {
+	t.Helper()
+
+	bin := fakeAgy(t)
+	log := filepath.Join(t.TempDir(), "fake.log")
+
+	t.Setenv("FAKE_AGY_MODE", mode)
+	t.Setenv("FAKE_AGY_LOG", log)
+
+	s := NewService(t.TempDir(), func() (string, error) { return bin, nil }, nil)
+	t.Cleanup(s.Close)
+
+	return s, log
+}
+
+func chatBody(t *testing.T, messages ...map[string]any) json.RawMessage {
+	t.Helper()
+
+	if len(messages) == 0 {
+		messages = []map[string]any{{"role": "user", "content": "hi"}}
+	}
+
+	body, err := json.Marshal(map[string]any{"model": "gemini-3.8-flash-high", "messages": messages})
+	require.NoError(t, err)
+
+	return body
+}
+
+func turnRequest(body json.RawMessage) nodeproto.AgyRequest {
+	return nodeproto.AgyRequest{
+		Kind: nodeproto.AgyTurn, AccountID: "acc_1", Credentials: creds, Model: "gemini-3.8-flash-high", Body: body,
+	}
+}
+
+func serve(t *testing.T, s *Service, ctx context.Context, req nodeproto.AgyRequest) []nodeproto.AgyEvent {
+	t.Helper()
+
+	var events []nodeproto.AgyEvent
+
+	require.NoError(t, s.Serve(ctx, req, func(ev nodeproto.AgyEvent) error {
+		events = append(events, ev)
+
+		return nil
+	}))
+
+	return events
+}
+
+func texts(events []nodeproto.AgyEvent) string {
+	var b strings.Builder
+
+	for _, ev := range events {
+		if ev.Kind == nodeproto.AgyText {
+			b.WriteString(ev.Text)
+		}
+	}
+
+	return b.String()
+}
+
+func readLog(t *testing.T, path string) string {
+	t.Helper()
+
+	b, _ := os.ReadFile(path) //nolint:gosec // the test's own log
+
+	return string(b)
+}
+
+func TestServeStreamsATurnAndEndsWithDone(t *testing.T) {
+	s, log := newTestService(t, "hello")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	assert.Equal(t, "Hello world", texts(events))
+	assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+	assert.Contains(t, readLog(t, log), "set_model gemini-3.8-flash-high", "the model is switched, not only named")
+	assert.Contains(t, readLog(t, log), "UPDATE=true")
+}
+
+func TestServeSendsThinkingThenText(t *testing.T) {
+	s, _ := newTestService(t, "thinking")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.GreaterOrEqual(t, len(events), 3)
+	assert.Equal(t, nodeproto.AgyEvent{Kind: nodeproto.AgyThinking, Text: "let me think"}, events[0])
+	assert.Equal(t, "PONG", texts(events))
+}
+
+// agy reports fatal faults as "⚠" text and end_turn: each becomes a classified failure, and no word of it reaches
+// the client as an answer (9router-go TestRunTurnBannerIsError; Orca's notices).
+func TestServeTurnsABannerIntoAFailure(t *testing.T) {
+	tests := []struct {
+		name, banner, kind string
+	}{
+		{"executor fault", "\n⚠ failed to construct executor: plan model not specified; you must specify a valid model\n",
+			nodeproto.AgyErrFailed},
+		{"sign-in", "⚠ needs sign-in: run agy to log in", nodeproto.AgyErrAuth},
+		{"quota", "⚠ quota exhausted for this account", nodeproto.AgyErrQuota},
+		{"individual quota with its reset",
+			"⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h30m0s.",
+			nodeproto.AgyErrQuota},
+		{"google ban", "\n⚠ This service has been disabled in this account for violation of Terms of Service. " +
+			"Please submit an appeal to continue using this product.\n", nodeproto.AgyErrPolicy},
+		{"no license", "⚠ You do not have a valid license of this product.", nodeproto.AgyErrPolicy},
+		{"google rpc status", "⚠ UNAUTHENTICATED (code 401): Request had invalid authentication credentials.",
+			nodeproto.AgyErrAuth},
+		{"resource exhausted", "⚠ RESOURCE_EXHAUSTED (code 429)", nodeproto.AgyErrQuota},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestService(t, "banner")
+			t.Setenv("FAKE_AGY_BANNER", tt.banner)
+
+			events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+			require.Len(t, events, 1, "only the failure: %+v", events)
+			require.Equal(t, nodeproto.AgyFailed, events[0].Kind)
+			assert.Equal(t, tt.kind, events[0].Error.Kind)
+			assert.Contains(t, events[0].Error.Message, strings.TrimSpace(strings.TrimPrefix(
+				strings.TrimSpace(tt.banner), "⚠"))[:10])
+		})
+	}
+}
+
+// Real output that mentions a warning still streams.
+func TestServeStreamsAnAnswerThatMentionsAWarning(t *testing.T) {
+	s, _ := newTestService(t, "banner")
+	t.Setenv("FAKE_AGY_BANNER", "The ⚠ symbol means warning")
+
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	assert.Equal(t, "The ⚠ symbol means warning", texts(events))
+	assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+}
+
+func TestIsAgentDiagnostic(t *testing.T) {
+	tests := []struct {
+		text string
+		want bool
+	}{
+		{"⚠ failed to construct executor: plan model not specified", true},
+		{"\n⚠ quota exhausted\n", true},
+		{"⚠ needs sign-in", true},
+		{"⚠ INTERNAL (code 500): backend error", true},
+		{"⚠ agent executor error: generating: Error 400, Message: bad, Status: INVALID_ARGUMENT", true},
+		{"PONG", false},
+		{"The ⚠ symbol means warning", false},
+		{"⚠ INTERNAL (code 500): one\n\nsecond paragraph of prose", false},
+		{"", false},
+	}
+
+	for _, tt := range tests {
+		assert.Equal(t, tt.want, isAgentDiagnostic(tt.text), tt.text)
+	}
+}
+
+func TestIsDeferredStatus(t *testing.T) {
+	assert.True(t, isDeferredStatus("Checking model and configuration in the background..."))
+	assert.True(t, isDeferredStatus("Memeriksa konfigurasi di latar belakang"))
+	assert.False(t, isDeferredStatus("The model runs in the background\nand more"))
+	assert.False(t, isDeferredStatus("PONG"))
+}
+
+// A turn that only says it checks in the background is nudged on the same session.
+func TestServeNudgesAStatusOnlyTurn(t *testing.T) {
+	s, _ := newTestService(t, "status")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	assert.Equal(t, "the real answer", texts(events))
+}
+
+func TestServeFailsATurnThatOnlyEverDefers(t *testing.T) {
+	s, _ := newTestService(t, "status-always")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1)
+	assert.Equal(t, nodeproto.AgyErrStall, events[0].Error.Kind)
+}
+
+func TestServeRefusesAModelTheAccountDoesNotOffer(t *testing.T) {
+	s, _ := newTestService(t, "unknown-model")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1)
+	assert.Equal(t, nodeproto.AgyErrNoModel, events[0].Error.Kind)
+}
+
+func TestServeRefusesAnAgyOlderThanTheMinimum(t *testing.T) {
+	s, _ := newTestService(t, "old")
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1)
+	assert.Equal(t, nodeproto.AgyErrUnavailable, events[0].Error.Kind)
+	assert.Contains(t, events[0].Error.Message, "older than 1.5.5")
+}
+
+func TestServeWithoutAgyIsUnavailable(t *testing.T) {
+	s := NewService(t.TempDir(), func() (string, error) { return "", exec.ErrNotFound }, nil)
+
+	events := serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	require.Len(t, events, 1)
+	assert.Equal(t, nodeproto.AgyErrUnavailable, events[0].Error.Kind)
+}
+
+// A tool agy calls ends the turn as a tool call; the prompt left in agy is canceled.
+func TestServeEndsATurnWithAToolCall(t *testing.T) {
+	s, log := newTestService(t, "tool")
+
+	body, err := json.Marshal(map[string]any{
+		"model":    "gemini-3.8-flash-high",
+		"messages": []map[string]any{{"role": "user", "content": "weather?"}},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{
+			"name": "get_weather", "parameters": map[string]any{"type": "object"},
+		}}},
+	})
+	require.NoError(t, err)
+
+	events := serve(t, s, t.Context(), turnRequest(body))
+
+	require.Len(t, events, 2, "%+v", events)
+	require.Equal(t, nodeproto.AgyToolCall, events[0].Kind)
+	assert.Equal(t, "get_weather", events[0].ToolCall.Name)
+	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
+	assert.True(t, strings.HasPrefix(events[0].ToolCall.ID, "call_"))
+	assert.Equal(t, nodeproto.AgyDone, events[1].Kind)
+	assert.Contains(t, readLog(t, log), "cancel s-1")
+}
+
+// The tool's result the client sent back is given to agy, which answers, rather than calling the tool again.
+func TestServeGivesASentResultToTheTool(t *testing.T) {
+	s, _ := newTestService(t, "tool")
+
+	body, err := json.Marshal(map[string]any{
+		"model": "gemini-3.8-flash-high",
+		"messages": []map[string]any{
+			{"role": "user", "content": "weather?"},
+			{"role": "assistant", "content": nil, "tool_calls": []map[string]any{{
+				"id": "call_1", "type": "function",
+				"function": map[string]any{"name": "get_weather", "arguments": `{"city":"Hanoi"}`},
+			}}},
+			{"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
+		},
+		"tools": []map[string]any{{"type": "function", "function": map[string]any{"name": "get_weather"}}},
+	})
+	require.NoError(t, err)
+
+	events := serve(t, s, t.Context(), turnRequest(body))
+
+	assert.Equal(t, "the tool said: sunny", texts(events))
+	assert.Equal(t, nodeproto.AgyDone, events[len(events)-1].Kind)
+}
+
+// After a turn the worker stays and a session is prepared: the next turn is served by it, on a new session.
+func TestPoolReusesWorkerAndSession(t *testing.T) {
+	s, log := newTestService(t, "pool")
+
+	first := texts(serve(t, s, t.Context(), turnRequest(chatBody(t))))
+
+	require.Eventually(t, func() bool {
+		s.pool.mu.Lock()
+		defer s.pool.mu.Unlock()
+
+		for _, e := range s.pool.entries {
+			if e.sid != "" && !e.inUse {
+				return true
+			}
+		}
+
+		return false
+	}, 3*time.Second, 10*time.Millisecond)
+
+	second := texts(serve(t, s, t.Context(), turnRequest(chatBody(t))))
+
+	assert.Equal(t, "OK:s-1", first)
+	assert.Equal(t, "OK:s-2", second)
+	assert.Equal(t, 1, strings.Count(readLog(t, log), "start acp"), "one agy process")
+}
+
+// A refreshed token pair replaces the worker that read the old one.
+func TestPoolReplacesAWorkerWhoseCredentialsChanged(t *testing.T) {
+	s, log := newTestService(t, "pool")
+
+	serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	req := turnRequest(chatBody(t))
+	req.Credentials = Credentials{AccessToken: "b", RefreshToken: "r2", Expiry: time.Now().Add(time.Hour)}
+	serve(t, s, t.Context(), req)
+
+	assert.Equal(t, 2, strings.Count(readLog(t, log), "start acp"))
+
+	token, err := os.ReadFile(filepath.Join(s.Home, "acc_1", ".gemini", "antigravity-cli", "antigravity-oauth-token"))
+	require.NoError(t, err)
+	assert.Contains(t, string(token), `"access_token":"b"`)
+}
+
+// The control plane leaving cancels the prompt and keeps the worker.
+func TestServeCancelledKeepsTheWorker(t *testing.T) {
+	s, log := newTestService(t, "slow")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	err := s.Serve(ctx, turnRequest(chatBody(t)), func(ev nodeproto.AgyEvent) error {
+		if ev.Kind == nodeproto.AgyText {
+			cancel()
+		}
+
+		return nil
+	})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Eventually(t, func() bool { return strings.Contains(readLog(t, log), "cancel s-1") }, 3*time.Second,
+		10*time.Millisecond)
+
+	s.pool.mu.Lock()
+	workers := len(s.pool.entries)
+	s.pool.mu.Unlock()
+	assert.Equal(t, 1, workers)
+}
+
+// Two turns of one account at once run on two workers.
+func TestServeRunsTwoTurnsOfOneAccountAtOnce(t *testing.T) {
+	s, log := newTestService(t, "echo")
+
+	var wg sync.WaitGroup
+
+	got := make([]string, 2)
+
+	for i := range 2 {
+		wg.Go(func() {
+			got[i] = texts(serve(t, s, t.Context(), turnRequest(chatBody(t, map[string]any{
+				"role": "user", "content": fmt.Sprintf("turn-%d", i),
+			}))))
+		})
+	}
+
+	wg.Wait()
+
+	assert.Contains(t, got[0], "turn-0")
+	assert.Contains(t, got[1], "turn-1")
+	assert.LessOrEqual(t, strings.Count(readLog(t, log), "start acp"), 2)
+}
+
+func TestLaunchIsolatesTheAccountsHome(t *testing.T) {
+	s, log := newTestService(t, "hello")
+	t.Setenv("GEMINI_API_KEY", "secret-1")
+	t.Setenv("GOOGLE_API_KEY", "secret-2")
+
+	serve(t, s, t.Context(), turnRequest(chatBody(t)))
+
+	line := readLog(t, log)
+	home := filepath.Join(s.Home, "acc_1")
+	assert.Contains(t, line, "start acp --gemini-dir "+filepath.Join(home, ".gemini")+
+		" --app-data-dir antigravity-cli --dangerously-skip-permissions HOME="+home)
+	assert.Contains(t, line, "GEMINI_API_KEY= ")
+	assert.Contains(t, line, "SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22")
+
+	spec := launchSpec("agy", &AccountDir{Root: home})
+	for _, e := range spec.env {
+		assert.False(t, strings.HasPrefix(e, "GOOGLE_API_KEY="), e)
+	}
+}
+
+func TestWriteCredentials(t *testing.T) {
+	dir, err := NewAccountDir(filepath.Join(t.TempDir(), "acct"))
+	require.NoError(t, err)
+
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, dir.WriteCredentials(Credentials{
+		AccessToken: "a", RefreshToken: "r", Expiry: now.Add(time.Hour),
+	}, now))
+
+	path := filepath.Join(dir.Root, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
+
+	data, err := os.ReadFile(path) //nolint:gosec // the test's own folder
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"token":{"access_token":"a","token_type":"Bearer","refresh_token":"r",`+
+		`"expiry":"2026-12-04T11:00:00Z","expires_in":3600},"auth_method":"consumer"}`, string(data))
+
+	state, err := os.ReadFile(filepath.Join(dir.Root, ".gemini", "antigravity-cli", "cache", "acp-auth-state.json"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"methodId":"oauth-personal"}`, string(state))
+
+	entries, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+
+	for _, e := range entries {
+		assert.False(t, strings.HasPrefix(e.Name(), ".tmp-"), "temp file left: %s", e.Name())
+	}
+
+	require.NoError(t, dir.Clear())
+
+	_, err = os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestBuildPromptFoldsTheConversation(t *testing.T) {
+	blocks := BuildPrompt(&ChatRequest{Messages: []ChatMessage{
+		{Role: "system", Content: json.RawMessage(`"be terse"`)},
+		{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"hi"},{"type":"image_url"}]`)},
+		{Role: "tool", ToolCallID: "call_1", Content: json.RawMessage(`"result"`)},
+	}})
+
+	require.Len(t, blocks, 1)
+
+	for _, want := range []string{"[Hypomnema gateway instruction]", "[System]\nbe terse", "[User]\nhi",
+		"[Tool]\n[Tool result id=call_1]\nresult"} {
+		assert.Contains(t, blocks[0].Text, want)
+	}
+}
+
+func TestMCPBridgeCapturesACallAndKeepsASeededOne(t *testing.T) {
+	bridge, err := StartMCPBridge(t.Context(), []MCPTool{
+		{Name: "lookup", InputSchema: map[string]any{}}, {Name: "get_weather", InputSchema: map[string]any{}},
+	}, map[string]string{"get_weather": "sunny"})
+	require.NoError(t, err)
+
+	defer bridge.Close() //nolint:errcheck // test
+
+	call := func(method string, params any) map[string]any {
+		body, _ := json.Marshal( //nolint:errchkjson // test values
+			map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+
+		resp, err := http.Post(bridge.URL(), "application/json", bytes.NewReader(body)) //nolint:noctx // test
+		require.NoError(t, err)
+
+		defer resp.Body.Close() //nolint:errcheck // test
+
+		var out map[string]any
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+
+		return out
+	}
+
+	listed := call("tools/list", map[string]any{})
+	assert.Len(t, listed["result"].(map[string]any)["tools"], 2) //nolint:forcetypeassert // test
+
+	call("tools/call", map[string]any{"name": "lookup", "arguments": map[string]any{"q": "x"}})
+
+	select {
+	case c := <-bridge.Calls():
+		assert.Equal(t, "lookup", c.Name)
+		assert.JSONEq(t, `{"q":"x"}`, string(c.Args))
+	case <-time.After(time.Second):
+		t.Fatal("the call was not captured")
+	}
+
+	seeded := call("tools/call", map[string]any{"name": "get_weather", "arguments": map[string]any{}})
+	assert.Contains(t, fmt.Sprint(seeded["result"]), "sunny")
+
+	select {
+	case c := <-bridge.Calls():
+		t.Fatalf("a seeded call was captured again: %+v", c)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+const usageOK = `{"status":"SUCCESS","conversation_id":"","num_turns":0,"command":{"name":"usage","data":` +
+	`{"groups":[{"name":"Gemini","buckets":[{"id":"gemini-5h","name":"5 hours","window":"5h",` +
+	`"remaining_fraction":0.25,"reset_time":"2026-12-04T15:00:00Z"}]}]}}}`
+
+func TestServeReadsUsage(t *testing.T) {
+	s, log := newTestService(t, "hello")
+	t.Setenv("FAKE_AGY_USAGE", usageOK)
+
+	req := turnRequest(nil)
+	req.Kind = nodeproto.AgyUsage
+
+	events := serve(t, s, t.Context(), req)
+
+	require.Len(t, events, 1)
+	assert.Equal(t, nodeproto.AgyUsageRead, events[0].Kind)
+	assert.JSONEq(t, usageOK, string(events[0].Usage))
+	assert.Contains(t, readLog(t, log), "usage -p /usage --output-format json --print-timeout 20s HOME="+
+		filepath.Join(s.Home, "acc_1"))
+}
+
+func TestServeReadsAUsageError(t *testing.T) {
+	s, _ := newTestService(t, "hello")
+	t.Setenv("FAKE_AGY_USAGE", `{"conversation_id":"","status":"ERROR","error":"Eligibility check failed: `+
+		`oauth2: \"invalid_grant\" \"Bad Request\"","num_turns":0}`)
+	t.Setenv("FAKE_AGY_USAGE_EXIT", "1")
+
+	req := turnRequest(nil)
+	req.Kind = nodeproto.AgyUsage
+
+	events := serve(t, s, t.Context(), req)
+
+	require.Len(t, events, 1)
+	assert.Equal(t, nodeproto.AgyErrAuth, events[0].Error.Kind)
+}
+
+// An agy that answers /usage as a prompt is not read as a quota (Orca's didRunModelTurn).
+func TestUsageEnvelopeRefusesAModelTurn(t *testing.T) {
+	_, ok := usageEnvelope(`{"status":"SUCCESS","conversation_id":"c-1","num_turns":1,"command":{"name":"usage"}}`)
+	assert.False(t, ok)
+
+	got, ok := usageEnvelope("noise\n" + usageOK + "\n")
+	assert.True(t, ok)
+	assert.JSONEq(t, usageOK, string(got))
+}
+
+func TestVersionAtLeast(t *testing.T) {
+	assert.True(t, versionAtLeast("1.5.5", "1.5.5"))
+	assert.True(t, versionAtLeast("1.5.23", "1.5.5"))
+	assert.True(t, versionAtLeast("2.0.0", "1.5.5"))
+	assert.False(t, versionAtLeast("1.4.99", "1.5.5"))
+	assert.False(t, versionAtLeast("garbage", "1.5.5"))
+}
+
+func TestClassifyError(t *testing.T) {
+	for msg, want := range map[string]error{
+		"401 unauthorized":                 ErrAuth,
+		"quota exhausted 429":              ErrQuota,
+		"account disabled policy":          ErrPolicy,
+		"acp error -32000: Authentication": ErrAuth,
+	} {
+		assert.ErrorIs(t, classifyError(errors.New(msg)), want, msg)
+	}
+}
+
+// The updates of a prompt are drained before its answer ends the turn, and none is left for the next turn on the
+// same worker (9router-go TestStreamPromptDrainsQueuedNotifications).
+func TestStreamPromptDrainsQueuedNotifications(t *testing.T) {
+	c := newPipeClient(t, func(id json.RawMessage, prompt string) string {
+		b, _ := json.Marshal(prompt)
+
+		var sb strings.Builder
+
+		for range 16 {
+			sb.WriteString(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1",` +
+				`"update":{"sessionUpdate":"tool_call_update"}}}` + "\n")
+		}
+
+		fmt.Fprintf(&sb, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":`+
+			`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":%s}}}}`+"\n"+
+			`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", b, id)
+
+		return sb.String()
+	})
+
+	for i := range 30 {
+		want := fmt.Sprintf("turn-%d", i)
+
+		var got strings.Builder
+
+		err := streamPromptOnce(t.Context(), c, "s-1", []PromptBlock{{Type: "text", Text: want}}, nil,
+			func(ev TurnEvent) { got.WriteString(ev.Text) })
+		require.NoError(t, err)
+		require.Equal(t, want, got.String())
+		require.Empty(t, c.Notifications())
+	}
+}
+
+// newPipeClient is a Client whose agent is a function over pipes.
+func newPipeClient(t *testing.T, reply func(id json.RawMessage, prompt string) string) *Client {
+	t.Helper()
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := newClient(&exec.Cmd{}, inW, outR, io.NopCloser(strings.NewReader("")))
+
+	go func() {
+		defer outW.Close() //nolint:errcheck // test
+
+		lines := bufio.NewScanner(inR)
+		for lines.Scan() {
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					Prompt []struct {
+						Text string `json:"text"`
+					} `json:"prompt"`
+				} `json:"params"`
+			}
+
+			if json.Unmarshal(lines.Bytes(), &req) != nil || req.Method != "session/prompt" {
+				continue
+			}
+
+			if _, err := outW.Write([]byte(reply(req.ID, req.Params.Prompt[0].Text))); err != nil {
+				return
+			}
+		}
+	}()
+
+	go c.readLoop()
+
+	t.Cleanup(func() {
+		c.Close()
+		_ = inR.Close()
+	})
+
+	return c
+}

@@ -1,0 +1,258 @@
+// Command fakeagy stands in for the official agy in the package's tests: a scripted ACP server on stdin and stdout,
+// and `-p /usage`, as 9router-go's tests script theirs (internal/acp/agy/client_test.go, pool_test.go,
+// turn_banner_test.go). FAKE_AGY_MODE picks the script.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+var (
+	out     = bufio.NewWriter(os.Stdout)
+	outMu   sync.Mutex
+	prompts int
+	cancels = map[string]chan struct{}{}
+	mu      sync.Mutex
+)
+
+func write(format string, args ...any) {
+	outMu.Lock()
+	defer outMu.Unlock()
+
+	fmt.Fprintf(out, format+"\n", args...)
+	out.Flush()
+}
+
+func chunk(sid, kind, text string) {
+	b, _ := json.Marshal(text)
+	write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":%q,`+
+		`"content":{"type":"text","text":%s}}}}`, sid, kind, b)
+}
+
+func logLine(line string) {
+	if path := os.Getenv("FAKE_AGY_LOG"); path != "" {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err == nil {
+			fmt.Fprintln(f, line)
+			f.Close()
+		}
+	}
+}
+
+func main() {
+	mode := os.Getenv("FAKE_AGY_MODE")
+
+	if len(os.Args) > 1 && os.Args[1] == "-p" {
+		logLine("usage " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME"))
+		fmt.Println("some log noise")
+		fmt.Println(os.Getenv("FAKE_AGY_USAGE"))
+
+		if os.Getenv("FAKE_AGY_USAGE_EXIT") != "" {
+			os.Exit(1)
+		}
+
+		return
+	}
+
+	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
+		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
+		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE"))
+
+	sessions := 0
+	bridges := map[string]string{}
+	in := bufio.NewReaderSize(os.Stdin, 1<<20)
+
+	for {
+		line, err := in.ReadString('\n')
+		if err != nil {
+			return
+		}
+
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+
+		if json.Unmarshal([]byte(line), &m) != nil {
+			continue
+		}
+
+		id := string(m.ID)
+
+		switch m.Method {
+		case "initialize":
+			version := "1.5.23"
+			if mode == "old" {
+				version = "1.4.0"
+			}
+
+			write(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server",`+
+				`"version":%q}}}`, id, version)
+		case "session/new":
+			var p struct {
+				MCPServers []struct {
+					URL string `json:"url"`
+				} `json:"mcpServers"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+			sessions++
+			sid := fmt.Sprintf("s-%d", sessions)
+
+			if len(p.MCPServers) > 0 {
+				bridges[sid] = p.MCPServers[0].URL
+			}
+
+			logLine("session/new " + sid)
+			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
+		case "session/set_model":
+			var p struct {
+				ModelID string `json:"modelId"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+			logLine("set_model " + p.ModelID)
+
+			if mode == "unknown-model" {
+				write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Unknown model ID: %s"}}`, id, p.ModelID)
+
+				continue
+			}
+
+			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
+		case "session/cancel":
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+			logLine("cancel " + p.SessionID)
+
+			mu.Lock()
+			if c, ok := cancels[p.SessionID]; ok {
+				close(c)
+				delete(cancels, p.SessionID)
+			}
+			mu.Unlock()
+		case "session/prompt":
+			var p struct {
+				SessionID string `json:"sessionId"`
+				Prompt    []struct {
+					Text string `json:"text"`
+				} `json:"prompt"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+			prompts++
+
+			text := ""
+			if len(p.Prompt) > 0 {
+				text = p.Prompt[0].Text
+			}
+
+			logLine("prompt " + p.SessionID)
+
+			cancelled := make(chan struct{})
+
+			mu.Lock()
+			cancels[p.SessionID] = cancelled
+			mu.Unlock()
+
+			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], cancelled)
+		}
+	}
+}
+
+func end(id, stop string) {
+	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
+}
+
+func prompt(mode, id, sid, text string, n int, bridge string, cancelled chan struct{}) {
+	switch mode {
+	case "banner":
+		chunk(sid, "agent_message_chunk", os.Getenv("FAKE_AGY_BANNER"))
+		end(id, "end_turn")
+	case "status":
+		if strings.Contains(text, "Continue and finish") {
+			chunk(sid, "agent_message_chunk", "the real answer")
+		} else {
+			chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		}
+
+		end(id, "end_turn")
+	case "status-always":
+		chunk(sid, "agent_message_chunk", "Checking model and configuration in the background...")
+		end(id, "end_turn")
+	case "thinking":
+		chunk(sid, "agent_thought_chunk", "let me think")
+		chunk(sid, "agent_message_chunk", "PONG")
+		end(id, "end_turn")
+	case "pool":
+		chunk(sid, "agent_message_chunk", "OK:"+sid)
+		end(id, "end_turn")
+	case "echo":
+		chunk(sid, "agent_message_chunk", text)
+		end(id, "end_turn")
+	case "slow":
+		chunk(sid, "agent_message_chunk", "partial")
+
+		select {
+		case <-cancelled:
+			end(id, "cancelled")
+		case <-time.After(20 * time.Second):
+			end(id, "end_turn")
+		}
+	case "tool":
+		body, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+			"params": map[string]any{"name": "get_weather", "arguments": map[string]any{"city": "Hanoi"}},
+		})
+
+		resp, err := http.Post(bridge, "application/json", bytes.NewReader(body))
+		if err != nil {
+			chunk(sid, "agent_message_chunk", "no bridge: "+err.Error())
+			end(id, "end_turn")
+
+			return
+		}
+
+		var answer struct {
+			Result struct {
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+
+		_ = json.NewDecoder(resp.Body).Decode(&answer)
+		resp.Body.Close()
+
+		said := ""
+		if len(answer.Result.Content) > 0 {
+			said = answer.Result.Content[0].Text
+		}
+
+		select {
+		case <-cancelled:
+			end(id, "cancelled")
+		case <-time.After(300 * time.Millisecond):
+			chunk(sid, "agent_message_chunk", "the tool said: "+said)
+			end(id, "end_turn")
+		}
+	default: // hello
+		chunk(sid, "agent_message_chunk", "Hello ")
+		chunk(sid, "agent_message_chunk", "world")
+		end(id, "end_turn")
+	}
+
+	_ = n
+}
