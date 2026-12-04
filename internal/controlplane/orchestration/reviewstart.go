@@ -165,7 +165,8 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	}
 
 	// A read of another head made after this one is the pull request's now: this read is stale, and neither starts
-	// nor cancels a review. A read at or after the recorded one is the newest, and replaces it.
+	// nor cancels a review. A read at or after the recorded one is the newest, and replaces it; a newer read of the
+	// same head refreshes when it was observed so an older read of another head cannot overtake it (issue #1842).
 	seen, err := q.ObservedHeadOfRequest(ctx, f.URL)
 
 	switch {
@@ -176,7 +177,7 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 	case !strings.EqualFold(seen.Head, head) && f.readAt < seen.ObservedAt:
 		return plan, nil
 	default:
-		plan.observe = f.readAt > 0 && !strings.EqualFold(seen.Head, head)
+		plan.observe = f.readAt > 0 && (!strings.EqualFold(seen.Head, head) || f.readAt > seen.ObservedAt)
 	}
 
 	// A node reported pushing another head after the read: the read is stale too.
@@ -240,7 +241,8 @@ func (s *Service) reviewPlan(ctx context.Context, q *store.Queries, f FollowedRe
 		case at == "":
 			// A review the coordinator made without its head covers the pull request until it ends.
 			covered = covered || !ended
-		case !ended && !judged[t.ID] && !wasSuperseded[t.ID]:
+		case !ended && !judged[t.ID] && !wasSuperseded[t.ID] && !t.CancelRequestedAt.Valid:
+			// A review already stopping for an owner or coordinator cancel keeps that cancel source (issue #1842).
 			plan.supersede = append(plan.supersede, reviewSuperseded{id: t.ID, head: at})
 		}
 	}

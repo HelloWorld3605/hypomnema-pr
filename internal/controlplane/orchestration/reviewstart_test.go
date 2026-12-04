@@ -700,3 +700,113 @@ func TestAnOwnerCanceledReviewIsNotStartedAgain(t *testing.T) {
 		assert.Contains(t, reviews[2].Spec, "Head: "+firstHead)
 	})
 }
+
+// Scenario (issue #1842, P1 1): two GitHub App reads observe the same head C while its CI runs; a minute's pass
+// started between them reads an older head B green and returns last. The second App read must refresh when C was
+// observed, so the older pass cannot pass the comparison and create a review Task for B.
+func TestARepeatedReadOfTheSameHeadRefreshesItsObservedTime(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.author("narrow", "Fix it.")
+	r, ok := githost.ParseRequest(startedPR, githost.KnownKind)
+	require.True(t, ok)
+
+	pendingC := green(thirdHead, "")
+	pendingC.Pending = []string{"Required"}
+
+	// Initial pass finds the pull request at head C waiting for CI (t0).
+	w.pr = pendingC
+	w.follow()
+	assert.Empty(t, w.reviews())
+
+	// First App read at t1 observes head C still waiting for CI.
+	w.advance(time.Second)
+	_, err := w.s.StartReviewOf(t.Context(), r, func(context.Context) (githost.RequestState, error) {
+		return pendingC, nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, w.reviews())
+
+	// Minute pass starts at t2; before it returns stale head B green, a second App read at t3 observes head C again.
+	w.advance(time.Second)
+	read := func(ctx context.Context, f FollowedRequest) (githost.Request, githost.RequestState, error) {
+		w.advance(time.Second)
+		_, err := w.s.StartReviewOf(ctx, r, func(context.Context) (githost.RequestState, error) {
+			return pendingC, nil
+		})
+		require.NoError(t, err)
+		w.advance(time.Second)
+		r.Repo = f.Repo
+
+		return r, green(secondHead, ""), nil
+	}
+	require.NoError(t, w.s.FollowPullRequests(t.Context(), read, true))
+
+	assert.Empty(t, w.reviews(), "the slower pass holding older head B creates no review")
+
+	// Once head C goes green, its own read starts its review.
+	w.advance(time.Minute)
+	w.pr = green(thirdHead, "")
+	w.follow()
+
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+	assert.Equal(t, TaskReady, reviews[0].Status)
+	assert.Contains(t, reviews[0].Spec, "Head: "+thirdHead)
+}
+
+// Scenario (issue #1842, P1 2): the owner cancels a running review of head A; before the node confirms the stop, a
+// pass reads head B. The head change must not record the already-canceling review in review_superseded, so when the
+// stop confirms and head A returns, the owner's cancel stands and head A gets no new review.
+func TestAHeadChangeWhileAnOwnerCanceledReviewStopsKeepsTheOwnersCancel(t *testing.T) {
+	t.Parallel()
+
+	w := &reviewWorld{world: roleWorld(t)}
+	chat, err := w.s.CreateChat(t.Context(), "", "Ship the fix")
+	require.NoError(t, err)
+	w.chat = chat.ID
+	w.run, err = w.s.CreateRun(t.Context(), NewRun{
+		Objective: "Ship the fix", CreatedBy: "pi", ChatID: chat.ID, Repo: "kl3inIT/hypomnema",
+	})
+	require.NoError(t, err)
+
+	author := w.tasks(NewTask{Ref: "fix", Profile: "implementer", Kind: "narrow", Spec: "Fix it."})[0]
+	authorDispatches := w.schedule().Created
+	require.Len(t, authorDispatches, 1)
+	require.NoError(t, w.finish(w.begin(authorDispatches[0]),
+		withPR(success("Opened the pull request; a review comes first."), startedPR)))
+	require.Equal(t, TaskSucceeded, w.task(author.ID).Status)
+
+	w.pr = green(firstHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 1)
+	first := w.reviews()[0]
+
+	created := w.schedule().Created
+	require.Len(t, created, 1)
+	d := w.dispatchOf(created[0])
+	c := w.begin(d.ID)
+
+	require.NoError(t, w.s.CancelTask(t.Context(), first.ID))
+	require.Equal(t, TaskRunning, w.task(first.ID).Status)
+	require.Equal(t, DispatchStopping, w.dispatchOf(d.ID).Status)
+
+	// Head moves to B while the node is still stopping head A's review.
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+	require.Len(t, w.reviews(), 2)
+	assert.Contains(t, w.reviews()[1].Spec, "Head: "+secondHead)
+
+	// The node confirms the stop; head A's review is now canceled.
+	require.NoError(t, w.s.ReportStopped(t.Context(), w.again(c)))
+	require.Equal(t, TaskCanceled, w.task(first.ID).Status)
+
+	// Head A returns (e.g. revert / force-push): the owner's cancel still holds.
+	w.advance(time.Minute)
+	w.pr = green(firstHead, "")
+	w.follow()
+
+	assert.Len(t, w.reviews(), 2, "head A's review is not recreated after the owner canceled it")
+}
