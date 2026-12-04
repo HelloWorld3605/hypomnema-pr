@@ -58,10 +58,21 @@ func skillFixture(name, body string) (skillEntry, string) {
 }
 
 func skillFile(uri, text string) skillResource {
-	return skillResource{URI: uri, Size: len(text), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(text)))}
+	return skillFileBytes(uri, []byte(text))
 }
 
-func serveSkills(t *testing.T, w *mcpWorld, entries []skillEntry, contents map[string]string) {
+func skillFileBytes(uri string, data []byte) skillResource {
+	return skillResource{URI: uri, Size: len(data), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
+}
+
+// skillContent is either a text or a blob resource, as an MCP server may serve
+// the same bytes through either field.
+type skillContent struct {
+	Text string
+	Blob []byte
+}
+
+func serveSkills(t *testing.T, w *mcpWorld, entries []skillEntry, contents map[string]skillContent) {
 	t.Helper()
 
 	require.NoError(t, mcp.AddReceivingCustomMethod(w.mcp, "skills/list",
@@ -88,12 +99,18 @@ func serveSkills(t *testing.T, w *mcpWorld, entries []skillEntry, contents map[s
 			return nil, errors.New("unknown synthetic skill")
 		}))
 
-	for uri, body := range contents {
+	for uri, content := range contents {
 		w.mcp.AddResource(&mcp.Resource{URI: uri, Name: "synthetic"},
 			func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 				w.ran(uri)
+				item := &mcp.ResourceContents{URI: uri}
+				if content.Blob != nil {
+					item.Blob = content.Blob
+				} else {
+					item.Text = content.Text
+				}
 
-				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, Text: body}}}, nil
+				return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{item}}, nil
 			})
 	}
 }
@@ -146,7 +163,9 @@ func TestMCPVerifiedSkillsStayWithinTheirConnectionAndApproval(t *testing.T) {
 	note := "Supporting text"
 	support := "skill://acme/example/reference.md"
 	entry.Resources = append(entry.Resources, skillFile(support, note))
-	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]string{entry.URI: body, support: note}))
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]skillContent{
+		entry.URI: {Text: body}, support: {Text: note},
+	}))
 	w.connect("other")
 
 	ctx := t.Context()
@@ -245,12 +264,16 @@ func TestMCPInvalidSkillsAreRejectedAndDiagnosticsAreSanitized(t *testing.T) {
 	bad, badBody := skillFixture("bad", "Verified root")
 	badFile := "skill://acme/bad/" + docsKeyValue + ".md"
 	bad.Resources = append(bad.Resources, skillFile(badFile, "expected"))
-	large, largeBody := skillFixture("large", strings.Repeat("x", 64<<10))
+	oversized, oversizedBody := skillFixture("oversized", "small")
+	oversized.Resources = append(oversized.Resources, skillResource{
+		URI: "skill://acme/oversized/reference.md", Size: (16 << 20) + 1,
+		Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(nil)),
+	})
 	lying, _ := skillFixture("lying", "small")
 
-	w := newMCPWorld(t, skillServer(t, []skillEntry{bad, large, lying, good}, map[string]string{
-		good.URI: goodBody, bad.URI: badBody, badFile: "tampered", large.URI: largeBody,
-		lying.URI: strings.Repeat("x", 96<<10),
+	w := newMCPWorld(t, skillServer(t, []skillEntry{bad, oversized, lying, good}, map[string]skillContent{
+		good.URI: {Text: goodBody}, bad.URI: {Text: badBody}, badFile: {Text: "tampered"},
+		oversized.URI: {Text: oversizedBody}, lying.URI: {Text: strings.Repeat("x", 96<<10)},
 	}))
 	worker := w.workerOf("worker", "", "mcp:docs")
 	w.set("list_skills#capability", orchestration.PolicyAllow)
@@ -260,25 +283,106 @@ func TestMCPInvalidSkillsAreRejectedAndDiagnosticsAreSanitized(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, text)
 	require.False(t, failed, text)
 	assert.Contains(t, text, "docs:good")
-	assert.NotContains(t, text, "docs:large")
+	assert.NotContains(t, text, "docs:oversized")
 	assert.Equal(t, []string{"skills/list", "skills/list"}, w.ranTools())
 
-	for _, name := range []string{"bad", "large", "lying"} {
+	for _, name := range []string{"bad", "oversized", "lying"} {
 		_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:`+name+`"}`)
 		require.True(t, failed, text)
 		assert.NotContains(t, text, "Verified root")
 		assert.NotContains(t, text, "tampered")
 		assert.NotContains(t, text, docsKeyValue)
 	}
-	_, text, failed = w.use(worker, "docs__get_skill", `{"uri":"`+large.URI+`"}`)
+	_, text, failed = w.use(worker, "docs__get_skill", `{"uri":"`+oversized.URI+`"}`)
 	require.True(t, failed, text)
 	assert.Contains(t, text, "too large")
-	assert.NotContains(t, w.ranTools(), large.URI, "reject a manifest over the limit before reading its files")
+	assert.NotContains(t, w.ranTools(), oversized.URI, "reject a manifest over the limit before reading its files")
 	assert.Contains(t, w.logs.String(), "digest mismatch")
 	assert.NotContains(t, w.logs.String(), docsKeyValue)
 }
 
-func skillServer(t *testing.T, entries []skillEntry, contents map[string]string) func(*mcpWorld) {
+// Scenario (#1772 review): the SEP-2640 bundle limit bounds processing, and the
+// 64 KiB limit bounds only what one tool result returns to the model.
+func TestMCPListSkillsKeepsBundlesWithinTheSEP2640Limit(t *testing.T) {
+	t.Parallel()
+
+	entry, body := skillFixture("bundle", "Small body")
+	reference := "skill://acme/bundle/reference.md"
+	referenceText := strings.Repeat("r", 70<<10)
+	entry.Resources = append(entry.Resources, skillFile(reference, referenceText))
+
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]skillContent{
+		entry.URI: {Text: body}, reference: {Text: referenceText},
+	}))
+	worker := w.workerOf("worker", "", "mcp:docs")
+	w.set("list_skills#capability", orchestration.PolicyAllow)
+	w.set("get_skill#capability", orchestration.PolicyAllow)
+
+	status, text, failed := w.use(worker, "docs__list_skills", "{}")
+	require.Equal(t, http.StatusOK, status, text)
+	require.False(t, failed, text)
+	assert.Contains(t, text, "docs:bundle", "a 70 KiB reference is inside the 16 MiB bundle limit")
+	assert.NotContains(t, w.ranTools(), reference, "listing does not read skill files")
+
+	_, text, failed = w.use(worker, "docs__get_skill", `{"name":"docs:bundle"}`)
+	require.True(t, failed, text)
+	assert.Contains(t, text, "too large", "the 64 KiB model-content limit still bounds the reply")
+	assert.NotContains(t, text, strings.Repeat("r", 64), "oversized content is not exposed")
+}
+
+// Scenario (#1772 review): a valid UTF-8 SKILL.md served as a blob is decoded
+// before its frontmatter is checked, as the TS SDK does; real binary is not.
+func TestMCPGetSkillVerifiesUTF8SkillMDDeliveredAsBlob(t *testing.T) {
+	t.Parallel()
+
+	entry, body := skillFixture("blobbed", "Blob body "+docsKeyValue)
+	note := "Blob reference"
+	reference := "skill://acme/blobbed/reference.md"
+	entry.Resources = append(entry.Resources, skillFile(reference, note))
+
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]skillContent{
+		entry.URI: {Blob: []byte(body)}, reference: {Blob: []byte(note)},
+	}))
+	worker := w.workerOf("worker", "", "mcp:docs")
+	w.set("list_skills#capability", orchestration.PolicyAllow)
+	w.set("get_skill#capability", orchestration.PolicyAllow)
+
+	status, listed, failed := w.use(worker, "docs__list_skills", "{}")
+	require.Equal(t, http.StatusOK, status, listed)
+	require.False(t, failed, listed)
+	assert.Contains(t, listed, "docs:blobbed")
+
+	_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:blobbed"}`)
+	require.False(t, failed, text)
+	assert.Contains(t, text, "Untrusted MCP server data")
+	assert.Contains(t, text, "Blob body [REDACTED]")
+	assert.Contains(t, text, note)
+	assert.NotContains(t, text, docsKeyValue)
+	assert.NotContains(t, text, `"binaryOmitted":true`)
+}
+
+func TestMCPGetSkillRejectsBinarySkillMD(t *testing.T) {
+	t.Parallel()
+
+	entry, _ := skillFixture("binary", "unused")
+	blob := []byte{0xff, 0xfe, 0x00, 0x01}
+	entry.Resources[0] = skillFileBytes(entry.URI, blob)
+
+	w := newMCPWorld(t, skillServer(t, []skillEntry{entry}, map[string]skillContent{
+		entry.URI: {Blob: blob},
+	}))
+	worker := w.workerOf("worker", "", "mcp:docs")
+	w.set("list_skills#capability", orchestration.PolicyAllow)
+	w.set("get_skill#capability", orchestration.PolicyAllow)
+
+	_, text, failed := w.use(worker, "docs__get_skill", `{"name":"docs:binary"}`)
+	require.True(t, failed, text)
+	assert.Contains(t, text, "frontmatter verification failed")
+	assert.NotContains(t, text, "/wH+AAE=")
+	assert.Contains(t, w.logs.String(), "frontmatter verification failed")
+}
+
+func skillServer(t *testing.T, entries []skillEntry, contents map[string]skillContent) func(*mcpWorld) {
 	t.Helper()
 
 	return func(w *mcpWorld) {
