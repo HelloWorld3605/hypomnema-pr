@@ -138,7 +138,7 @@ func TestTheCodexCatalogListsTheKeysModels(t *testing.T) {
 
 	assert.Equal(t, "codex-subscription/gpt-6.1-sol", sol.Slug)
 	assert.Equal(t, "codex-subscription/GPT-6.1-Sol", sol.DisplayName)
-	assert.Equal(t, int64(500000), sol.ContextWindow, "the gateway's window")
+	assert.Equal(t, modelgateway.MaxContextWindow, sol.ContextWindow, "the gateway's window capped at 400k")
 	assert.GreaterOrEqual(t, sol.MaxContextWindow, sol.ContextWindow)
 	assert.Equal(t, "list", sol.Visibility)
 
@@ -228,7 +228,7 @@ func TestTheModelListHasDisplayNamesAndALimit(t *testing.T) {
 	assert.Equal(t, []string{"anthropic", "openai"}, opus.EndpointTypes)
 	assert.Equal(t, []string{"openai"}, sol.EndpointTypes)
 	require.NotNil(t, sol.ContextLength)
-	assert.Equal(t, int64(500000), *sol.ContextLength)
+	assert.Equal(t, modelgateway.MaxContextWindow, *sol.ContextLength)
 	require.NotNil(t, sol.Reasoning)
 	assert.True(t, *sol.Reasoning)
 	assert.Equal(t, []string{"low", "medium", "high", "xhigh"}, sol.Levels)
@@ -277,7 +277,7 @@ func TestEachToolsFileHoldsTheKeyAndTheModel(t *testing.T) {
 	assert.Equal(t, "claude-subscription/claude-opus-5-5", settings.Env["ANTHROPIC_DEFAULT_OPUS_MODEL"])
 	assert.NotContains(t, settings.Env, "ANTHROPIC_MODEL", "it would override what /model saves")
 	assert.Equal(t, "1", settings.Env["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"])
-	assert.Equal(t, "1000000", settings.Env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
+	assert.Equal(t, "400000", settings.Env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
 
 	codex, err := g.ToolConfig(ctx, k.ID, modelgateway.ToolCodex, "claude-subscription/claude-opus-5-5", base)
 	require.NoError(t, err)
@@ -361,8 +361,8 @@ func TestEachToolsFileHoldsTheKeyAndTheModel(t *testing.T) {
 	assert.Len(t, oc.Providers["hypomnema"].Models, 2, "every model of the key")
 	assert.Contains(t, oc.Providers["hypomnema"].Models, "codex-subscription/gpt-6.1-sol")
 	assert.JSONEq(t, `{"capabilities":{"tools":true,"input":["text"],"output":["text"]},`+
-		`"limit":{"context":1000000,"output":128000}}`,
-		string(oc.Providers["hypomnema"].Models["claude-subscription/claude-opus-5-5"]), "with its own size")
+		`"limit":{"context":400000,"output":128000}}`,
+		string(oc.Providers["hypomnema"].Models["claude-subscription/claude-opus-5-5"]), "capped at 400k")
 }
 
 // Scenario: a key made without a stored value gives each file a placeholder in its place and says so; a key that
@@ -424,7 +424,7 @@ func TestTheCodexCatalogDescribesTheTargetItServes(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &catalog))
 	require.Len(t, catalog.Models, 1)
 	assert.Equal(t, "opus-or-sol", catalog.Models[0].Slug)
-	assert.Equal(t, int64(500000), catalog.Models[0].ContextWindow, "GPT-6.1-Sol's, not Claude Opus's 1000000")
+	assert.Equal(t, modelgateway.MaxContextWindow, catalog.Models[0].ContextWindow, "capped at 400k")
 
 	efforts := []string{}
 	for _, l := range catalog.Models[0].Levels {

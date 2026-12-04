@@ -40,7 +40,7 @@ func commentOf(e inboxstore.Event) []inboxstore.Link {
 func (w *world) handedTo(t *testing.T, item inboxstore.Todo) inboxstore.Todo {
 	t.Helper()
 
-	handed, err := w.inbox.Hand(t.Context(), by(owner, item), w.kai, "Em xem giúp anh")
+	handed, err := w.inbox.HandWith(t.Context(), by(owner, item), w.kai, inboxstore.HandInput{Prompt: "Em xem giúp anh"})
 	require.NoError(t, err)
 	doing, err := w.inbox.Start(t.Context(), by(bot(w.kai), handed), inboxstore.Work{Kind: inboxstore.WorkChat,
 		ID: w.chat})
@@ -82,9 +82,10 @@ func TestReviewOwnersPromisedReply(t *testing.T) {
 		}
 
 		doing := w.handedTo(t, item)
-		mine, err := w.inbox.Comment(ctx, bot(w.kai), item.ID, "Em đang đọc thread.")
+		mine, err := w.inbox.CommentWith(ctx, bot(w.kai), item.ID, "Em đang đọc thread.", inboxstore.Attached{})
 		require.NoError(t, err)
-		his, err := w.inbox.Comment(ctx, owner, item.ID, "Anh gửi danh sách dashboard cho Hà My rồi nhé.")
+		his, err := w.inbox.CommentWith(ctx, owner, item.ID,
+			"Anh gửi danh sách dashboard cho Hà My rồi nhé.", inboxstore.Attached{})
 		require.NoError(t, err)
 		doing.Revision = his.Revision
 
@@ -151,7 +152,7 @@ func TestABotClosesAsItsOwnOnlyWithEvidenceOfItsWork(t *testing.T) {
 	}
 
 	doing := w.doing(t)
-	his, err := w.inbox.Comment(ctx, owner, doing.ID, "Xong rồi, anh tự gửi.")
+	his, err := w.inbox.CommentWith(ctx, owner, doing.ID, "Xong rồi, anh tự gửi.", inboxstore.Attached{})
 	require.NoError(t, err)
 	doing.Revision = his.Revision
 

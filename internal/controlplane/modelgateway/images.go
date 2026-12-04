@@ -891,16 +891,22 @@ func (s *Server) antigravityImage(
 		}
 
 		s.imageRests.served(key)
-		s.antigravityVerified(ctx, token)
+		s.antigravitySucceeded(ctx, token)
 
 		return got, nil, nil
 	}
 
 	f := antigravity.ParseFailure(status, raw)
 
+	// A legacy reason-only denial stops the request and changes nothing of the account, as chat does: the next
+	// account is not tried (issue #1841, CLIProxyAPI's parseAntigravityTOSViolationForStatus; review of PR #1862).
+	if f.UntypedDenial && f.Reason == "" {
+		return antigravity.ImageAnswer{}, openAIRequestScopedError(f.Status, f.Code, f.Message), nil
+	}
+
 	switch f.Reason {
 	case antigravity.ReasonTermsViolation:
-		s.antigravityPark(ctx, token, now.Add(antigravitySuspended), "suspended by Google for its terms of service", f)
+		s.antigravitySuspended(ctx, token, f)
 	case antigravity.ReasonVerification:
 		s.antigravityNeedsVerification(ctx, token, f)
 	}

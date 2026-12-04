@@ -12,13 +12,6 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
 )
 
-func (s *Service) CheckWorktreeCleanup(ctx context.Context, nodeID string, paths []nodeproto.WorktreePath) (
-	[]nodeproto.CleanupWorktree, error,
-) {
-	approved, _, err := s.CheckWorktreeCleanupWithProtection(ctx, nodeID, paths)
-	return approved, err
-}
-
 func (s *Service) CheckWorktreeCleanupWithProtection(ctx context.Context, nodeID string,
 	paths []nodeproto.WorktreePath,
 ) (

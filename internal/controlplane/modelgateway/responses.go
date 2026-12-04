@@ -153,6 +153,7 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: true, started: started}
 	serving, served := withServed(withKey(r, key))
 	s.serveResponses(w, serving, raw, session, model, &record, served)
+	served.fill(&record)
 	s.noteOverflow(r.Context(), key, model, run, record)
 
 	if record.Attempts == 0 {
@@ -162,7 +163,6 @@ func (s *Server) responses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	record.AccountID = served.id
 	record.Duration = s.svc.clock.Now().Sub(started)
 
 	// The client may be gone by now; the record is kept all the same.
@@ -221,10 +221,28 @@ func (s *Server) serveResponses(
 			err  error
 		)
 
+		attempt, first := ctx, (*firstEvent)(nil)
+		if !last {
+			attempt, first = awaitFirstEvent(ctx, firstEventTimeout)
+		}
+
 		if a.way == responsesTranslated {
-			resp, err = s.responsesAsChat(ctx, raw, a, chatCall{keyID: record.KeyID, model: model.Name, session: session})
+			resp, err = s.responsesAsChat(attempt, raw, a, chatCall{keyID: record.KeyID, model: model.Name, session: session})
 		} else {
-			resp, err = s.passResponses(ctx, raw, session, target)
+			resp, err = s.passResponses(attempt, raw, session, target)
+		}
+
+		if first != nil {
+			if ctx.Err() != nil {
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				first.abandon(nil)
+				record.Outcome = OutcomeClientGone
+
+				return
+			}
+			resp, err = first.wait(resp, err)
 		}
 
 		var bad *badMessagesError
@@ -246,6 +264,10 @@ func (s *Server) serveResponses(
 				}
 
 				continue
+			}
+			if network, ok := errors.AsType[*chatTransportError](err); ok && !last {
+				record.failure = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+				record.movedOn("")
 			}
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
@@ -419,8 +441,11 @@ func (s *Server) relayResponses(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	scanner.Buffer(*scanBuf, maxEventBytes)
 
 	var (
 		completed, clientGone bool

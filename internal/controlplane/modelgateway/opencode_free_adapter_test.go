@@ -258,8 +258,12 @@ func TestARefusedFreeModelRestsAndTheBotFallsBack(t *testing.T) {
 
 			g := newFreeGateway(t, plain(c.status, c.body))
 
-			for i := range 2 {
-				status, _, body := g.call(t, g.bot, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
+			g.chat(t, "chat_free_2", "")
+			_, bot2, err := g.svc.AddChatKey(t.Context(), "chat_free_2", "", "opencode-free/hy4-flash-free")
+			require.NoError(t, err)
+
+			for i, key := range []string{g.bot, bot2} {
+				status, _, body := g.call(t, key, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
 				require.Equal(t, http.StatusOK, status, "request %d: %s", i+1, body)
 				assert.JSONEq(t, answer, body, "the fallback's answer")
 
@@ -282,8 +286,12 @@ func TestAnotherFreeModelFailureRestsNothing(t *testing.T) {
 
 	g := newFreeGateway(t, plain(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 
-	for range 2 {
-		status, _, _ := g.call(t, g.bot, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
+	g.chat(t, "chat_free_2", "")
+	_, bot2, err := g.svc.AddChatKey(t.Context(), "chat_free_2", "", "opencode-free/hy4-flash-free")
+	require.NoError(t, err)
+
+	for _, key := range []string{g.bot, bot2} {
+		status, _, _ := g.call(t, key, `{"model":"opencode-free/hy4-flash-free","messages":[]}`)
 		require.Equal(t, http.StatusOK, status, "the Bot falls back after a 5xx")
 	}
 

@@ -321,9 +321,13 @@ func (q *Queries) InsertTaskDep(ctx context.Context, arg InsertTaskDepParams) er
 }
 
 const listBoardTasks = `-- name: ListBoardTasks :many
-SELECT id, run_id, position, profile, spec, runtime, model, effort, status, blocked_reason, failure_count, result, created_at, updated_at, finished_at, not_before, cancel_requested_at, waiting_reason, kind, author_vendor, continues, push_branch, start_from, pr_base FROM tasks
-WHERE tasks.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open') OR tasks.updated_at >= ?1
-ORDER BY tasks.updated_at DESC, tasks.id DESC
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM tasks t
+WHERE t.id IN (
+    SELECT t1.id FROM tasks t1 WHERE t1.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open')
+    UNION ALL
+    SELECT t2.id FROM tasks t2 WHERE t2.updated_at >= ?1
+)
+ORDER BY t.updated_at DESC, t.id DESC
 LIMIT ?2
 `
 
@@ -333,6 +337,7 @@ type ListBoardTasksParams struct {
 }
 
 // Every Task of an open Run, and the other Runs' Tasks changed at or after since; most recently changed first.
+// UNION ALL inside IN splits the OR so each branch uses its index without scanning all of tasks (issue #1897).
 func (q *Queries) ListBoardTasks(ctx context.Context, arg ListBoardTasksParams) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, listBoardTasks, arg.Since, arg.Lim)
 	if err != nil {

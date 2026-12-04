@@ -313,13 +313,17 @@ func TestTheBackendsRefusalsAreToldApart(t *testing.T) {
 
 	suspended := antigravity.ParseFailure(http.StatusForbidden, []byte(`{"error":{"code":403,"status":"PERMISSION_DENIED",
 	  "message":"This service has been disabled in this account for violation of Terms of Service.","details":[
-	  {"reason":"TOS_VIOLATION","metadata":{"appeal_url":"https://support.google.com/appeal"}}]}}`))
+	  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+	   "metadata":{"appeal_url":"https://forms.gle/appeal"}}]}}`))
 	assert.Equal(t, antigravity.ReasonTermsViolation, suspended.Reason)
-	assert.Equal(t, "https://support.google.com/appeal", suspended.URL)
+	assert.Equal(t, "https://forms.gle/appeal", suspended.URL)
 
+	// A legacy reason-only denial proves the refusal only: it is not a typed TOS_VIOLATION, so it changes nothing
+	// of the account (CLIProxyAPI's parseAntigravityTOSViolationForStatus).
 	plain := antigravity.ParseFailure(http.StatusForbidden, []byte(
 		`{"error":{"message":"Gemini has been disabled in this account for violation of the terms."}}`))
-	assert.Equal(t, antigravity.ReasonTermsViolation, plain.Reason)
+	assert.Empty(t, plain.Reason)
+	assert.True(t, plain.UntypedDenial)
 
 	verify := antigravity.ParseFailure(http.StatusForbidden, []byte(`{"error":{"status":"PERMISSION_DENIED","details":[
 	  {"reason":"VALIDATION_REQUIRED","metadata":{"validation_url":"https://accounts.google.com/verify"}}]}}`))
@@ -352,6 +356,105 @@ func TestTheBackendsRefusalsAreToldApart(t *testing.T) {
 	assert.Contains(t, s.Failed().Message, "overloaded")
 }
 
+// Scenario (ported from CLIProxyAPI's antigravity_executor_tos_test.go, issue #1841): a TOS_VIOLATION is read
+// from every envelope shape a 403 comes in, keeps only an official Google appeal link, and quarantines the
+// account; a legacy reason-only detail stops the request and changes nothing of the account.
+func TestATermsViolationIsReadFromEveryEnvelopeShape(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		status        int
+		body          string
+		wantTOS       bool
+		wantUntyped   bool
+		wantAppealURL string
+	}{
+		{
+			name:   "error_envelope_typed_tos",
+			status: http.StatusForbidden,
+			body: `{"error":{"code":403,"status":"PERMISSION_DENIED","details":[
+			  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+			   "metadata":{"appeal_url":"https://forms.gle/appeal"}}]}}`,
+			wantTOS:       true,
+			wantAppealURL: "https://forms.gle/appeal",
+		},
+		{
+			name:   "response_error_wrapped_typed_tos",
+			status: http.StatusForbidden,
+			body: `{"response":{"error":{"code":403,"status":"PERMISSION_DENIED","details":[
+			  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+			   "metadata":{"appeal_url":"https://forms.gle/wrapped"}}]}}}`,
+			wantTOS:       true,
+			wantAppealURL: "https://forms.gle/wrapped",
+		},
+		{
+			name:   "omitted_inner_code_and_status",
+			status: http.StatusForbidden,
+			body: `{"error":{"message":"Violation of Terms of Service","details":[
+			  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+			   "metadata":{"appeal_url":"https://forms.gle/no-code"}}]}}`,
+			wantTOS:       true,
+			wantAppealURL: "https://forms.gle/no-code",
+		},
+		{
+			name:   "top_level_details",
+			status: http.StatusForbidden,
+			body: `{"details":[
+			  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+			   "metadata":{"appeal_url":"https://forms.gle/flat"}}]}`,
+			wantTOS:       true,
+			wantAppealURL: "https://forms.gle/flat",
+		},
+		{
+			name:   "non_403_does_not_quarantine",
+			status: http.StatusInternalServerError,
+			body: `{"response":{"error":{"code":403,"status":"PERMISSION_DENIED","details":[
+			  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+			   "metadata":{"appeal_url":"https://forms.gle/non-403"}}]}}}`,
+		},
+		{
+			name:        "untyped_legacy_detail_stops_without_quarantine",
+			status:      http.StatusForbidden,
+			body:        `{"error":{"details":[{"reason":"TOS_VIOLATION"}]}}`,
+			wantUntyped: true,
+		},
+		{
+			name:   "link_on_another_host_is_dropped",
+			status: http.StatusForbidden,
+			body: `{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+			   "metadata":{"appeal_url":"https://support.google.com/appeal"}}]}}`,
+			wantTOS: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := antigravity.ParseFailure(tc.status, []byte(tc.body))
+			assert.Equal(t, tc.wantTOS, f.Reason == antigravity.ReasonTermsViolation)
+			assert.Equal(t, tc.wantUntyped, f.UntypedDenial)
+			assert.Equal(t, tc.wantAppealURL, f.URL)
+		})
+	}
+}
+
+// Scenario: an in-stream frame carries its error under response.error, as CLIProxyAPI reads it
+// (extractAntigravityInBandError). The stream fails with that error and sends no chunk.
+func TestAnInStreamErrorUnderResponseIsRead(t *testing.T) {
+	t.Parallel()
+
+	s := antigravity.NewStream("c", 1, "m", nil)
+	assert.Empty(t, feed(s, `{"response":{"error":{"code":403,"status":"PERMISSION_DENIED","details":[
+	  {"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION",
+	   "metadata":{"appeal_url":"https://forms.gle/in-band"}}]}}}`))
+
+	require.NotNil(t, s.Failed())
+	assert.Equal(t, antigravity.ReasonTermsViolation, s.Failed().Reason)
+	assert.Equal(t, "https://forms.gle/in-band", s.Failed().URL)
+}
+
 // Scenario: the owner's replacements rewrite the system instruction only (issue #591). A found phrase is replaced,
 // an empty replacement deletes it, the rules apply in order, and the user turn is untouched.
 func TestOwnerReplacementsRewriteTheSystemInstruction(t *testing.T) {
@@ -382,4 +485,25 @@ func TestOwnerReplacementsRewriteTheSystemInstruction(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"role": "user", "parts": []any{
 		map[string]any{"text": "You are Hermes Agent, who is that?"},
 	}}}, request["contents"], "the user turn keeps the flagged phrase")
+}
+
+// Scenario (ported from OmniRoute, tests/unit/antigravity-verification-url.test.ts:38-57; review of PR #1862): a
+// VALIDATION_REQUIRED whose link is in a google.rpc.Help detail gives that link as the Verify link, which the
+// account's mark keeps; the same Help link on an error that is no verification challenge gives none.
+func TestAVerificationsHelpLinkIsItsValidationURL(t *testing.T) {
+	t.Parallel()
+
+	const link = "https://accounts.google.com/signin/continue?sarp=1&continue=https://x.example"
+
+	withReason := antigravity.ParseFailure(http.StatusForbidden, []byte(`{"error":{"message":"Forbidden","details":[
+	  {"reason":"VALIDATION_REQUIRED"},
+	  {"@type":"type.googleapis.com/google.rpc.Help","links":[{"url":"`+link+`"}]}]}}`))
+	assert.Equal(t, antigravity.ReasonVerification, withReason.Reason)
+	assert.Equal(t, link, withReason.URL)
+	assert.Equal(t, link, withReason.ValidationURL)
+
+	unrelated := antigravity.ParseFailure(http.StatusForbidden, []byte(`{"error":{"message":"Quota exceeded",
+	  "details":[{"@type":"type.googleapis.com/google.rpc.Help","links":[{"url":"`+link+`"}]}]}}`))
+	assert.Empty(t, unrelated.URL)
+	assert.Empty(t, unrelated.ValidationURL)
 }

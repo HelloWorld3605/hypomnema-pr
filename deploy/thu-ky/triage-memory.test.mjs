@@ -16,8 +16,9 @@ import { fakeWorld, served } from "./triage-fake.mjs";
 import { promptOf, worldOf } from "./triage-run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const promptsDir = join(here, "..", "..", "internal", "controlplane", "secretary", "prompts");
 const { cases } = JSON.parse(readFileSync(join(here, "triage-cases.json"), "utf8"));
-const triage = readFileSync(join(here, "triage.md"), "utf8");
+const triage = readFileSync(join(promptsDir, "triage.md"), "utf8");
 
 const owner = "/memories/context/owner.md";
 const topic = "/memories/context/lumen.md";

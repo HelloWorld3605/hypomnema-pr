@@ -1,18 +1,18 @@
 #!/bin/sh
-# Sets up the secretary Routines of a Bot, the main Bot by default (issue #1023, part 4 of #838; issue #1107: the
-# owner talks to one Bot, which keeps its own persona). It makes and changes no Bot. The owner runs it, with
-# `hypomnema` logged in as himself (`hypomnema whoami` says owner); it changes only the control plane it is logged in
-# to, and is safe to run again: each command sets what it names and leaves the rest. See README.md beside it.
+# One-time migration helper for the secretary Routines (issue #1814).
+#
+# The control plane now ships the triage and brief Routines and their prompts with each release and keeps them up to
+# date on startup while preserving owner edits (internal/controlplane/secretary). Run this script once as the owner
+# (`hypomnema whoami` says owner) to migrate legacy thu-ky/filters.json and thu-ky/new-messages.json from a Bot's
+# folder into the control plane database, and optionally bind and resume the brief Routine's chat.
 #
 #   deploy/thu-ky/setup.sh [--bot <name or id>] [--brief-chat <chat id>]
 #
-# --bot           the Bot whose Routines these are (default the main Bot). It needs the inbox, meetings, zalo,
-#                 whatsapp and telegram tools and the owner's accounts it reads as Connections (README.md, step 1).
-# --brief-chat    the Hypomnema chat of the owner's Lark chat with that Bot, where the brief is told and where he
-#                 answers it; without it the brief Routine is left for later (README.md, step 3).
+# --bot           the Bot whose legacy files are migrated and whose brief Routine is updated (default: the main Bot).
+# --brief-chat    the Hypomnema chat of the owner's Lark chat with that Bot, where the brief is told and answered;
+#                 sets the brief Routine's chat and resumes it.
 set -eu
 
-here=$(cd "$(dirname "$0")" && pwd)
 bot=""
 brief_chat=""
 
@@ -24,47 +24,28 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# routine sets one Routine of the Bot; without --bot, `routines set` takes the main Bot.
-routine() {
-  if [ -n "$bot" ]; then
-    hypomnema routines set "$@" --bot "$bot"
-  else
-    hypomnema routines set "$@"
-  fi
-}
-
-# Which chats the triage reads is the owner's choice per chat, kept by the control plane (issue #1270). Before the
-# check that reads those choices is set, the chat ids the Bot's thu-ky/filters.json named in dropChats become his
-# choices, switched off: run again, it changes nothing, and a chat he switched on since stays on. It fails, and
-# setup stops here, until every such id is stored: while one of his accounts cannot be listed (its session not open),
-# for an id none of his accounts has (take it out of dropChats, or switch the chat off once it is listed), and on a
-# control plane released before #1270. So the new check, which reads dropChats no more, never reads a chat it left
-# out.
+# Migrate dropChats (into owner chat-read choices), filter overrides (into inbox_triage_settings), and
+# thu-ky/new-messages.json (into inbox_triage_state). Safe to run again; stops on unlisted accounts or unknown IDs.
 if [ -n "$bot" ]; then
-  hypomnema inbox chats move --bot "$bot"
+  hypomnema inbox settings migrate --bot "$bot"
 else
-  hypomnema inbox chats move
+  hypomnema inbox settings migrate
 fi
 
-# The triage: every 15 minutes, read only, so every send and every write outside the control plane is refused at
-# once in its runs and its check, whatever the Bot may do in its chats (#956). Its prompt carries the secretary's
-# rules, since the Bot keeps its own persona. Its check (new-messages.mjs) counts the new messages first and wakes the
-# Bot only when some are left after its filters, with a batch of at most 15 conversations (perRun), the rest at the
-# next run (issue #1101); its result stays in the run's chat. --timeout is the check's limit only: the Bot's turn has
-# the 60 minutes of every prompt run (routinestore.PromptTimeout), which a batch fits. The check of a 7-day first
-# look took 96 s on zm (2026-11-23), and the Bot's turn after it 57 s for 23 tool calls.
-routine triage --access read --every 15 --timeout 300 --quiet \
-  --summary "Turn the owner's new messages and meetings into Inbox items, with drafts" \
-  --prompt-file "$here/triage.md" --script-file "$here/new-messages.mjs" --script new-messages.mjs
-
-# The brief: 08:00 and 17:00 Hanoi time, told in the owner's Lark chat with the Bot, where he answers it. It reads
-# only the Inbox, so it is a full run: a read run's result is told nowhere but its own chat.
+# Optionally bind the brief Routine to the owner's Lark chat and resume it.
 if [ -n "$brief_chat" ]; then
-  routine brief --cron '0 8,17 * * *' --tz Asia/Ho_Chi_Minh \
-    --summary "The owner's brief from his Inbox, on Lark" \
-    --prompt-file "$here/brief.md" --chat "$brief_chat"
+  if [ -n "$bot" ]; then
+    brief_out=$(hypomnema routines set brief --bot "$bot" --chat "$brief_chat")
+  else
+    brief_out=$(hypomnema routines set brief --chat "$brief_chat")
+  fi
+  printf '%s\n' "$brief_out"
+  brief_id=$(printf '%s\n' "$brief_out" | awk 'NR==1 { print $1 }')
+  if [ -n "$brief_id" ]; then
+    hypomnema routines resume "$brief_id"
+  fi
 else
-  echo "The brief Routine is not set: give --brief-chat, the owner's Lark chat with the Bot (README.md, step 3)."
+  echo "Tip: pass --brief-chat <chat id> to set the brief Routine's chat and resume it (README.md)."
 fi
 
 if [ -n "$bot" ]; then

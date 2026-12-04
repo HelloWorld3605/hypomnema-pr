@@ -58,7 +58,7 @@ func TestRound3MissingFileIsNotWorkThroughTheAgentAPI(t *testing.T) {
 		})
 		require.NoError(t, err)
 		w.inbox(pi, agenttool.ToolInboxStart, map[string]any{"id": item.ID})
-		_, err = w.svc.Inbox().Comment(ctx, owner, item.ID, "Anh gửi báo cáo rồi.")
+		_, err = w.svc.Inbox().CommentWith(ctx, owner, item.ID, "Anh gửi báo cáo rồi.", inboxstore.Attached{})
 		require.NoError(t, err)
 
 		closeOn := func(path string) (string, bool) {

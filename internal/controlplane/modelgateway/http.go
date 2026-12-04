@@ -115,6 +115,8 @@ type Server struct {
 	speech *speech.Service
 	// overflows are the keys' runs of prompts that did not fit their model (issue #1052).
 	overflows *overflows
+	// fallbackPins keeps a Bot chat on the fallback model it fell over to during its warm window (issue #1930).
+	fallbackPins *fallbackPins
 	// egress is the node pool providers' requests leave through (issue #1825); nil: direct.
 	egress Egress
 	// egressRelayProxy gives the loopback proxy the OpenCode Free relay dials for a node.
@@ -205,6 +207,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		imageClient:      &http.Client{Transport: imageTransport},
 		imageRests:       newImageRests(),
 		overflows:        newOverflows(),
+		fallbackPins:     newFallbackPins(),
 		speech:           cfg.Speech,
 		egress:           cfg.Egress,
 		egressRelayProxy: cfg.EgressRelayProxy,

@@ -412,8 +412,8 @@ func TestAPassToARemovedBotIsRefused(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	other, err = w.s.Inbox().Hand(ctx, inboxstore.Change{Actor: inboxOwner, ID: other.ID, Revision: other.Revision},
-		DefaultBotID, "Do it")
+	other, err = w.s.Inbox().HandWith(ctx, inboxstore.Change{Actor: inboxOwner, ID: other.ID, Revision: other.Revision},
+		DefaultBotID, inboxstore.HandInput{Prompt: "Do it"})
 	require.NoError(t, err)
 
 	wakes := w.wakes(other.Chat)

@@ -397,14 +397,30 @@ func (s *Service) GetQuestion(ctx context.Context, id string) (Question, error) 
 	return out[0], nil
 }
 
+// maxQuestions bounds one ListQuestions listing (issue #1897).
+const maxQuestions = 500
+
 // ListQuestions returns questions in the order they were asked. One call
 // feeds every place a question appears: the Run's chat with the coordinator,
 // the worker's Conversation, and the list of what waits for the owner.
 func (s *Service) ListQuestions(ctx context.Context, f QuestionFilter) ([]Question, error) {
-	rows, err := s.read().ListQuestions(ctx, store.ListQuestionsParams{
-		RunID: f.RunID, TaskID: f.TaskID, DispatchID: f.DispatchID, AddressedTo: string(f.AddressedTo),
-		Status: string(f.Status), ChatID: f.ChatID,
-	})
+	var (
+		rows []store.Question
+		err  error
+	)
+
+	if f.Status == QuestionOpen {
+		rows, err = s.read().ListOpenQuestions(ctx, store.ListOpenQuestionsParams{
+			RunID: f.RunID, TaskID: f.TaskID, DispatchID: f.DispatchID, AddressedTo: string(f.AddressedTo),
+			ChatID: f.ChatID, MaxRows: maxQuestions,
+		})
+	} else {
+		rows, err = s.read().ListQuestions(ctx, store.ListQuestionsParams{
+			RunID: f.RunID, TaskID: f.TaskID, DispatchID: f.DispatchID, AddressedTo: string(f.AddressedTo),
+			Status: string(f.Status), ChatID: f.ChatID, MaxRows: maxQuestions,
+		})
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("listing questions: %w", err)
 	}

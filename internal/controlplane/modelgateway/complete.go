@@ -58,7 +58,7 @@ func (s *Server) completeRequest(ctx context.Context, keyID string, body []byte,
 	answer, err := s.complete(ctx, call, model, &record)
 
 	if sv, ok := ctx.Value(servedKey{}).(*served); ok {
-		record.AccountID = sv.id
+		sv.fill(&record)
 	}
 
 	record.Duration = s.svc.clock.Now().Sub(started)

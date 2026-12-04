@@ -32,17 +32,21 @@ func TestAnAccountLevelRefusalWithNoAccountLeftIsTheGatewaysOwn429(t *testing.T)
 		noRest bool
 	}{
 		{
-			name:   "a 403 that refuses OAuth for the organization",
-			answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed}, own: true,
+			name:   "a 403 permission error",
+			answer: claudeAnswer{http.StatusForbidden, claudeOtherForbidden}, own: true,
 		},
 		{name: "a 429", answer: claudeAnswer{http.StatusTooManyRequests, claudeRateLimited}, own: true},
 		{
 			name:   "no account names a rest end",
-			answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed}, noRest: true,
+			answer: claudeAnswer{http.StatusForbidden, claudeOtherForbidden}, noRest: true,
 		},
 		{
 			name:   "an organization disabled, taken off for good",
 			answer: claudeAnswer{http.StatusForbidden, claudeOrgDisabledWords},
+		},
+		{
+			name:   "an organization refuses OAuth, taken off for good",
+			answer: claudeAnswer{http.StatusForbidden, claudeOAuthNotAllowed},
 		},
 		{
 			name:   "a refusal of the request's content",

@@ -20,9 +20,10 @@ import (
 // a 401 whose message starts "OAuth access token has been revoked" or a 403 "OAuth token has been revoked" (its
 // isOAuthTokenRevoked and serverAuthDenial `^OAuth (?:access )?token has been revoked\b`), a disabled organization
 // by the error code organization_disabled (error.details.error_code, error.error_code or error.code) or the words
-// "organization has been disabled" (sub2api ratelimit_service.go:435-439 reads the same words), and "OAuth
-// authentication is currently not allowed for this organization" as oauth_not_allowed_for_organization, an
-// organization's policy.
+// "organization has been disabled" (sub2api ratelimit_service.go:435-439 reads the same words), and
+// oauth_not_allowed_for_organization / "OAuth authentication is currently not allowed for this organization" as an
+// organization refusing every OAuth call for the account (issue #1915; OpenClaw message-patterns.ts:96; OmniRoute
+// open-sse/services/usage/claude.ts:404-416).
 const (
 	claudeRevoked401 = `{"type":"error","error":{"type":"authentication_error",` +
 		`"message":"OAuth access token has been revoked."},"request_id":"req_fake"}`
@@ -30,8 +31,12 @@ const (
 		`"details":{"error_code":"organization_disabled"}},"request_id":"req_fake"}`
 	claudeOrgDisabledWords = `{"type":"error","error":{"type":"permission_error",` +
 		`"message":"This organization has been disabled."},"request_id":"req_fake"}`
+	claudeOAuthNotAllowedCode = `{"type":"error","error":{"type":"permission_error","message":"Forbidden",` +
+		`"details":{"error_code":"oauth_not_allowed_for_organization"}},"request_id":"req_fake"}`
 	claudeOAuthNotAllowed = `{"type":"error","error":{"type":"permission_error",` +
 		`"message":"OAuth authentication is currently not allowed for this organization."},"request_id":"req_fake"}`
+	claudeOtherForbidden = `{"type":"error","error":{"type":"permission_error",` +
+		`"message":"Insufficient permissions for this resource."},"request_id":"req_fake"}`
 	claudeInvalidToken = `{"type":"error","error":{"type":"authentication_error",` +
 		`"message":"Invalid bearer token"},"request_id":"req_fake"}`
 	claudeRateLimited = `{"type":"error","error":{"type":"rate_limit_error","message":"Rate limited"}}`
@@ -66,8 +71,8 @@ type claudeAnswer struct {
 // Scenario: Anthropic refuses a Claude account with each of its answers. Only a refusal for good takes the one
 // account out of use, with Anthropic's words, and it is not cooled as well: a revoked token that the refresh does not
 // bring back (the fresh token refused too, or the refresh token refused by Anthropic), or a 403 permission_error that
-// says the organization is disabled. A refresh that works, a refresh that fails for another cause, another 401, a
-// policy's 403 and a 429 leave it in use, resting as before.
+// says the organization is disabled or refuses OAuth. A refresh that works, a refresh that fails for another cause,
+// another 401, another 403 and a 429 leave it in use, resting as before.
 func TestAClaudeAccountRefusedForGoodIsTakenOff(t *testing.T) {
 	t.Parallel()
 
@@ -124,8 +129,18 @@ func TestAClaudeAccountRefusedForGoodIsTakenOff(t *testing.T) {
 			answers: []claudeAnswer{{http.StatusUnauthorized, claudeInvalidToken}},
 		},
 		{
-			name:    "an organization's policy refuses OAuth",
+			name:    "an organization refuses OAuth, by its code",
+			answers: []claudeAnswer{{http.StatusForbidden, claudeOAuthNotAllowedCode}},
+			off:     true, reason: "permission_error oauth_not_allowed_for_organization: Forbidden",
+		},
+		{
+			name:    "an organization refuses OAuth, in words",
 			answers: []claudeAnswer{{http.StatusForbidden, claudeOAuthNotAllowed}},
+			off:     true, reason: "permission_error: OAuth authentication is currently not allowed for this organization.",
+		},
+		{
+			name:    "another 403 permission error",
+			answers: []claudeAnswer{{http.StatusForbidden, claudeOtherForbidden}},
 		},
 		{
 			name:    "a rate limit",

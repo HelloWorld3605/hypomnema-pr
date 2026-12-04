@@ -39,7 +39,7 @@ func TestAModelThatSetsNothingHasWhatModelsDevSays(t *testing.T) {
 	seed, ok := prices.Find("codex_subscription", "gpt-6.1-sol")
 	require.True(t, ok)
 
-	assert.Equal(t, modelgateway.Value[int64]{Value: ptr(int64(500000)), Source: modelgateway.SourceCodex,
+	assert.Equal(t, modelgateway.Value[int64]{Value: ptr(modelgateway.MaxContextWindow), Source: modelgateway.SourceCodex,
 		ModelsDev: seed.Context}, got.ContextWindow)
 	assert.Greater(t, *seed.Context, int64(500000), "models.dev gives the API's window")
 	assert.Equal(t, modelgateway.SourceModelsDev, got.MaxOutput.Source)
@@ -63,10 +63,10 @@ func TestTheCodexModelsHaveCodexsWindow(t *testing.T) {
 
 	g := newSubscriptionGateway(t)
 
-	// From codex-rs/models-manager/models.json at rust-v0.169.1, each slug's context_window.
+	// From codex-rs/models-manager/models.json at rust-v0.169.1, each slug's context_window, capped at MaxContextWindow (issue #1930).
 	windows := map[string]int64{
-		"gpt-6.2-sol": 500000, "gpt-6.2-astra": 272000, "gpt-6-astra": 272000, "gpt-6.1-sol": 500000,
-		"gpt-6.1-terra": 500000, "gpt-6-sol": 272000, "gpt-6-luna": 272000, "gpt-5.6-sol": 272000,
+		"gpt-6.2-sol": 400000, "gpt-6.2-astra": 272000, "gpt-6-astra": 272000, "gpt-6.1-sol": 400000,
+		"gpt-6.1-terra": 400000, "gpt-6-sol": 272000, "gpt-6-luna": 272000, "gpt-5.6-sol": 272000,
 		"gpt-5.6-terra": 272000, "gpt-5.6-luna": 272000, "gpt-daybreak-blue-latest": 272000,
 		"gpt-daybreak-red-latest": 372000, "gpt-5.5": 272000, "codex-auto-review": 272000,
 		"a-model-codex-does-not-list": 272000,
@@ -265,16 +265,16 @@ func TestSubscriptionLimitsWithoutUsableAccounts(t *testing.T) {
 		window, output int64
 		source         modelgateway.Source
 	}{
-		{antigravity, "claude-opus-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
-		{antigravity, "claude-sonnet-5-5", []string{"-low", "-medium"}, 1000000, 128000, antigravitySource},
+		{antigravity, "claude-opus-5-5", []string{"-low", "-medium"}, 400000, 128000, antigravitySource},
+		{antigravity, "claude-sonnet-5-5", []string{"-low", "-medium"}, 400000, 128000, antigravitySource},
 		{antigravity, "gemini-3.8-flash", []string{"-low", "-medium", "-tiered"},
-			1048576, 65536, antigravitySource},
-		{antigravity, "gemini-4-argon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
-		{antigravity, "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 1048576, 65536, antigravitySource},
+			400000, 65536, antigravitySource},
+		{antigravity, "gemini-4-argon", []string{"-low", "-medium", "-high"}, 400000, 65536, antigravitySource},
+		{antigravity, "gemini-4-carbon", []string{"-low", "-medium", "-high"}, 400000, 65536, antigravitySource},
 		{antigravity, "gemini-4-hydrogen",
 			[]string{"-low", "-medium", "-high", "-xhigh", "-sonar", "-tiered-high", "-tiered-xhigh"},
-			1048576, 65536, antigravitySource},
-		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 1048576, 65536, antigravitySource},
+			400000, 65536, antigravitySource},
+		{antigravity, "gemini-4-neon", []string{"-low", "-medium", "-high", "-xhigh"}, 400000, 65536, antigravitySource},
 		{antigravity, "gemini-4-neon-unlisted-low", []string{""}, 0, 0, unknown},
 	} {
 		for _, variant := range family.variants {
@@ -366,4 +366,79 @@ func TestResolveAllGivesWhatResolveGivesReadingEachProviderOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	assert.Equal(t, map[string]int{"codex-subscription": 1, "router": 1, "gone": 1}, reads)
+}
+
+// Scenario (issue #1930; owner 2026-12-04): any resolved context window above
+// 400,000 tokens is capped at 400,000 for both Bots and Workers, while models
+// with smaller windows (128k, 200k, 272k, 372k) keep their real smaller window.
+func TestContextWindowCappedAt400kWithoutInflatingSmallerWindows(t *testing.T) {
+	t.Parallel()
+
+	g := newSubscriptionGateway(t)
+
+	cases := []struct {
+		name  string
+		model modelgateway.Model
+		want  int64
+	}{
+		{
+			name: "claude 1M models.dev capped at 400k",
+			model: modelgateway.Model{
+				Name:    "claude-subscription/claude-opus-5-5",
+				Targets: []modelgateway.Target{{Provider: "claude-subscription", UpstreamModel: "claude-opus-5-5"}},
+			},
+			want: 400_000,
+		},
+		{
+			name: "codex 500k capped at 400k",
+			model: modelgateway.Model{
+				Name:    "codex-subscription/gpt-6.1-sol",
+				Targets: []modelgateway.Target{{Provider: "codex-subscription", UpstreamModel: "gpt-6.1-sol"}},
+			},
+			want: 400_000,
+		},
+		{
+			name: "codex 272k kept as 272k",
+			model: modelgateway.Model{
+				Name:    "codex-subscription/gpt-6.2-astra",
+				Targets: []modelgateway.Target{{Provider: "codex-subscription", UpstreamModel: "gpt-6.2-astra"}},
+			},
+			want: 272_000,
+		},
+		{
+			name: "antigravity 200k kept as 200k",
+			model: modelgateway.Model{
+				Name:    "antigravity-subscription/claude-sonnet-4-6",
+				Targets: []modelgateway.Target{{Provider: "antigravity-subscription", UpstreamModel: "claude-sonnet-4-6"}},
+			},
+			want: 200_000,
+		},
+		{
+			name: "YAML override 1M capped at 400k",
+			model: modelgateway.Model{
+				Name:       "custom-1m",
+				Attributes: modelgateway.Attributes{ContextWindow: ptr[int64](1_000_000)},
+			},
+			want: 400_000,
+		},
+		{
+			name: "YAML override 128k kept as 128k",
+			model: modelgateway.Model{
+				Name:       "custom-128k",
+				Attributes: modelgateway.Attributes{ContextWindow: ptr[int64](128_000)},
+			},
+			want: 128_000,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := g.Resolve(t.Context(), tc.model)
+			require.NoError(t, err)
+			require.NotNil(t, got.ContextWindow.Value)
+			assert.Equal(t, tc.want, *got.ContextWindow.Value)
+		})
+	}
 }

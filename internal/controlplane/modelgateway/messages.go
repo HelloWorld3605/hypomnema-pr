@@ -141,7 +141,7 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 	record := Usage{KeyID: key.ID, Model: model.Name, Stream: call.req.Stream, started: started}
 	serving, served := withServed(withKey(r, key))
 	s.passMessages(w, serving, call, model, &record)
-	record.AccountID = served.id
+	served.fill(&record)
 
 	if !generates {
 		return
@@ -220,15 +220,23 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 			err  error
 		)
 
+		attempt, first := ctx, (*firstEvent)(nil)
+		if call.req.Stream && !last {
+			attempt, first = awaitFirstEvent(ctx, firstEventTimeout)
+		}
+
 		switch {
 		case a.openCode != nil:
-			resp, err = s.openCodeMessages(ctx, *a.openCode, call, a.upstream.Model)
+			resp, err = s.openCodeMessages(attempt, *a.openCode, call, a.upstream.Model)
 		case a.claude:
-			resp, err = s.claudeMessages(ctx, &call, a.upstream.Model)
+			resp, err = s.claudeMessages(attempt, &call, a.upstream.Model)
 		default:
 			if chat == nil {
 				translated, terr := chatFromMessages(call.raw)
 				if terr != nil {
+					if first != nil {
+						first.abandon(nil)
+					}
 					writeAnthropicError(w, http.StatusBadRequest, typeInvalidRequest, "", terr.Error())
 
 					return
@@ -237,7 +245,20 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 				chat = &translated
 			}
 
-			resp, err = s.send(ctx, chatCall{req: *chat, keyID: call.keyID, model: model.Name}, a.target)
+			resp, err = s.send(attempt, chatCall{req: *chat, keyID: call.keyID, model: model.Name}, a.target)
+		}
+
+		if first != nil {
+			if ctx.Err() != nil {
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				first.abandon(nil)
+				record.Outcome = OutcomeClientGone
+
+				return
+			}
+			resp, err = first.wait(resp, err)
 		}
 
 		if err != nil {
@@ -246,7 +267,6 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 
 				return
 			}
-
 			var bad *badMessagesError
 			if errors.As(err, &bad) {
 				writeAnthropicError(w, http.StatusBadRequest, typeInvalidRequest, "", bad.Error())
@@ -260,6 +280,10 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 				}
 
 				continue
+			}
+			if network, ok := errors.AsType[*chatTransportError](err); ok && !last {
+				record.failure = fmt.Sprintf("provider of model %q: %s", model.Name, network.reason)
+				record.movedOn("")
 			}
 
 			s.logger.WarnContext(ctx, "a gateway target gave no answer",
@@ -493,8 +517,11 @@ func (s *Server) relayFromChat(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	scanner.Buffer(*scanBuf, maxEventBytes)
 
 	stream := claude.NewFromChatStream(id, model)
 	sent := 0
@@ -666,8 +693,11 @@ func (s *Server) relayMessages(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	scanner.Buffer(*scanBuf, maxEventBytes)
 
 	var (
 		usage                 claude.PassUsage

@@ -237,6 +237,14 @@ func (s *Server) underModelAccounts(
 	})
 }
 
+// accountRetryStopError wraps a refusal that ends account cycling for the current
+// target immediately, returning resp to the caller (for example to fail over
+// to the next target or fallback model) instead of walking every remaining
+// account (issue #1916).
+type accountRetryStopError struct{ resp *http.Response }
+
+func (e *accountRetryStopError) Error() string { return "stop account cycling" }
+
 func (s *Server) tryAccounts(
 	ctx context.Context, runtime string, model forModel, session string, usedLast func(AccountToken) bool,
 	attempt func(AccountToken) (*http.Response, error), firstFree func() Rest,
@@ -261,6 +269,13 @@ func (s *Server) tryAccounts(
 		noteServed(ctx, token.AccountID)
 
 		resp, err := attempt(token)
+		if stop, ok := errors.AsType[*accountRetryStopError](err); ok {
+			if refusal != nil {
+				_ = refusal.Body.Close()
+			}
+
+			return stop.resp, true, nil
+		}
 		if isEgressDown(err) {
 			egressDown = err
 			s.park(ctx, runtime, token, s.svc.clock.Now().Add(refusedCooldown), CoolingUnknown,

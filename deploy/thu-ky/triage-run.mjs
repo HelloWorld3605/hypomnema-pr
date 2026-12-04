@@ -39,7 +39,7 @@ export function worldOf(c, layout = "today") {
 
 // promptOf is the first message of a run: the read run's notice, the check's output, the owner's context, the topic
 // list after it when there are topic notes, and the prompt.
-export function promptOf({ world, lines, prompt: promptFile = join(here, "triage.md") }) {
+export function promptOf({ world, lines, prompt: promptFile = join(here, "..", "..", "internal", "controlplane", "secretary", "prompts", "triage.md") }) {
   const checkText = "## Script Output\nThe following data was collected by the routine's script new-messages.mjs, " +
     "which woke you. Use it as context for the work.\n\n```\n" + [intro, ...lines].join("\n") + "\n```\n\n";
   const text = readFileSync(promptFile, "utf8");
@@ -60,7 +60,7 @@ export async function checkLines(c, world) {
   return { text: got.text, wake: got.wake, lines: got.text.split("\n").slice(1) };
 }
 
-export async function runTriage({ claude, model, world, lines, prompt: promptFile = join(here, "triage.md") }) {
+export async function runTriage({ claude, model, world, lines, prompt: promptFile = join(here, "..", "..", "internal", "controlplane", "secretary", "prompts", "triage.md") }) {
   const dir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "triage-"));
   try {
     const worldFile = join(dir, "world.json");

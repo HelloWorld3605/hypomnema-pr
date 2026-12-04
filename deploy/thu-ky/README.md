@@ -4,13 +4,14 @@ Two Routines that make the main Bot the owner's secretary: `triage` reads his me
 Inbox, `brief` tells him what waits on him (issue #1023, part 4 of #838). The owner talks to one Bot: the Routines run
 on the main Bot, which keeps its own persona, and their prompts carry the secretary's rules (owner, 2026-11-23,
 issue #1107; claude-chief-of-staff, Hermes and OpenMausBot each have one main assistant whose scheduled job does the
-triage). Nothing here is built into the server; the server code it relies on is described in `ARCHITECTURE.md`
-(Routines, "Access"; the Inbox's "log in again" items; the meetings' tools).
+triage). Since issue #1814, the control plane ships both Routines and their embedded prompts
+(`internal/controlplane/secretary/prompts/triage.md` and `brief.md`) with each release and reconciles them on startup
+(`internal/controlplane/secretary`) while preserving owner edits and respecting deletion (`builtin_routine_receipts`).
 
 | File | What it is |
 |---|---|
-| `setup.sh` | Makes or updates the two Routines of a Bot (the main Bot by default) with `hypomnema` commands, as the owner. It makes no Bot. |
-| `triage.md` | The prompt of the `triage` Routine, every 15 minutes, read only: one item per ask from the ask to the work to done (issue #1206), triage per conversation, drafts, meetings, accounts to log in again, a priority and a project on its items that have none, notes that say the need and the plan with every later update a comment (issue #1186), the message lines an item it passes to a project Bot needs, since that Bot may not read his accounts (issue #1229), and what it learns of the owner. |
+| `setup.sh` | One-time migration helper (issue #1814): runs `hypomnema inbox settings migrate [--bot ...]` to move legacy `thu-ky/filters.json` and `thu-ky/new-messages.json` into SQLite, and optionally sets `--brief-chat <chat id>` and resumes `brief`. |
+| `internal/controlplane/secretary/prompts/triage.md` | The release-embedded prompt of the `triage` Routine, every 15 minutes, read only, behind the built-in Go pre-run check (`inbox_triage`): one item per ask from the ask to the work to done (issue #1206), triage per conversation, drafts, meetings, accounts to log in again, a priority and a project on its items that have none, notes that say the need and the plan with every later update a comment (issue #1186), the message lines an item it passes to a project Bot needs, since that Bot may not read his accounts (issue #1229), and what it learns of the owner. |
 | `triage.test.mjs`, `triage-world.mjs`, `triage-run.mjs`, `triage-fake.mjs` | A run of `triage.md` with a real Claude Code against the Bot's tools as an MCP server: a new message on a known item is a comment, not a line of its notes (issue #1186). Only with `HYPOMNEMA_TEST_CLAUDE=claude node --test deploy/thu-ky/triage.test.mjs`; CI skips it. `triage-fake.mjs` is the owner's world the tools answer (below). |
 | `triage-tools.json` | The tools a read run of the triage lists and the Bot's Tools block, as the server gives them; the runs give them to the model. A Go test writes it: `go test ./internal/controlplane/agentapi -run TestTheTriageEvalHasTheBotsTools -update`, and fails while it is not what the server gives. |
 | `triage-cases.json`, `triage.eval.mjs` | The replay cases (issues #1182, #1206), made up, each a world and what the triage must leave, run with `triage.md` and a real model. Only with `THU_KY_EVAL=1 node --test deploy/thu-ky/triage.eval.mjs` on a node with the gateway; CI never runs it. Run it after a change to `triage.md`. `triage-fake.test.mjs` checks the cases and the fake without a model, in CI. |
@@ -18,7 +19,7 @@ triage). Nothing here is built into the server; the server code it relies on is 
 | `topic-list-cases.json` | Notes and the list of topic notes a prompt run gets for them (#1468): the server's `memorystore.TopicList` and the replay's `topicList` are both held to it. |
 | `triage-decision-replay.mjs`, `triage-decision.test.mjs`, `triage-decision.eval.mjs`, `triage-decision-request.json`, `triage-fake-claude.mjs` | The triage's decision (issue #1216, below): the replay of the cases through today's triage and through the triage with its decision seam on, each run scored as `triage.eval.mjs` scores one (`triage-run.mjs` `judge`). In CI, `triage-fake-claude.mjs` stands in for the model, and the gateway's Go test runs the whole replay through the real `POST /v1/systemone` with a fake decision upstream; the eval runs it with the real models, only when asked. The request file is the triage's question as the check asks it. |
 | `new-messages.mjs` | The check of `triage`: counts the new messages, others' and the owner's own apart, of the chats he lets the secretary read (issue #1270), and wakes the Bot only when some are left. |
-| `brief.md` | The prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
+| `internal/controlplane/secretary/prompts/brief.md` | The release-embedded prompt of the `brief` Routine, at 08:00 and 17:00, told on Lark: what waits on him, and what a Bot closed without him since the previous brief (issue #1204). |
 
 ## Set it up (the owner, on the machine where `hypomnema` is logged in as him)
 
@@ -26,10 +27,15 @@ triage). Nothing here is built into the server; the server code it relies on is 
    <the main Bot>` names its Connections and tools; `hypomnema integrations list` names the accounts (such as
    `lark:me`, `zalo:main`, `whatsapp:<label>`, `telegram:<label>`, `google:<label>`). It needs the `inbox`,
    `meetings`, `zalo`, `whatsapp` and `telegram` tools; `bots set <the main Bot> --connections …` adds an account.
-2. Run `deploy/thu-ky/setup.sh`. It moves the chat ids of the Bot's `dropChats` into the owner's choices (below),
-   then sets the `triage` Routine of the main Bot, read only (`--bot <name or id>` for another Bot).
-3. The brief is told in the owner's Lark chat with the main Bot, through its Lark Channel. Find that chat with
-   `hypomnema chats --bot <the main Bot's id>`, then run `setup.sh` again with `--brief-chat <chat id>`.
+2. On startup, the control plane automatically provisions `triage` (on, read-only, `inbox_triage` pre-check) and
+   `brief` (paused until a chat is set) on the main Bot, or adopts existing `setup.sh` Routines without losing owner
+   edits.
+3. For existing installs with legacy `thu-ky/filters.json` or `thu-ky/new-messages.json`, run
+   `deploy/thu-ky/setup.sh` once (`hypomnema inbox settings migrate`) to import filter overrides, `dropChats`, and
+   pre-check state into SQLite.
+4. To enable `brief` in the owner's Lark chat with the main Bot, find that chat with
+   `hypomnema chats --bot <the main Bot's id>`, then run `deploy/thu-ky/setup.sh --brief-chat <chat id>` (or
+   `hypomnema routines set brief --chat <chat id>` and `hypomnema routines resume <id>`).
 
 Which chats the triage reads is the owner's choice, per account and chat (issue #1270): the gear on the Inbox page
 opens Chats the secretary reads, a tab per account with a search, kind and state filters and a switch per chat
@@ -118,7 +124,7 @@ main Bot's folder on zm, `thu-ky/triage-cases.real.json`, in the same form (owne
 another prompt, such as main's `triage.md` for a baseline; `HYPOMNEMA_TEST_CLAUDE_MODEL` the main Bot's model when the
 gateway's key allows it.
 
-The live prompt changes only when the owner runs `setup.sh` again after a release.
+Release upgrades update the live prompt automatically on control-plane startup unless the owner hand-edited it.
 
 ### The triage's decision (issue #1216, decisions 8 and 9)
 

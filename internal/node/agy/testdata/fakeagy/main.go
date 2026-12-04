@@ -202,6 +202,32 @@ func prompt(mode, id, sid, text string, n int, bridge string, cancelled chan str
 	case "echo":
 		chunk(sid, "agent_message_chunk", text)
 		end(id, "end_turn")
+	case "gate":
+		// A prompt that asks for QUOTA meets the quota notice; any other runs until the file FAKE_AGY_GATE exists.
+		if strings.Contains(text, "QUOTA") {
+			chunk(sid, "agent_message_chunk", "⚠ Individual quota reached. Resets in 1h.")
+			end(id, "end_turn")
+
+			return
+		}
+
+		chunk(sid, "agent_message_chunk", "working")
+
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); {
+			if _, err := os.Stat(os.Getenv("FAKE_AGY_GATE")); err == nil {
+				break
+			}
+
+			select {
+			case <-cancelled:
+				end(id, "cancelled")
+
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+
+		end(id, "end_turn")
 	case "slow":
 		chunk(sid, "agent_message_chunk", "partial")
 

@@ -47,6 +47,17 @@ const (
 	codexLiteHeader = "x-openai-internal-codex-responses-lite"
 	// maxEventBytes bounds one event of the backend's stream.
 	maxEventBytes = 10 << 20
+	// codexMaxTruncatedAccounts caps how many Codex accounts a single request
+	// tries when the backend closes its stream early with no output
+	// (upstream_truncated, issue #1916): CLIProxyAPI caps credential retries
+	// per round (internal/config/config.go:121-124, MaxRetryCredentials;
+	// sdk/cliproxy/auth/conductor_execution.go:1623, 2329), Bifrost does not
+	// walk the whole key pool on transient 5xx
+	// (docs/features/retries-and-fallbacks.mdx:24-29), and 9router-go avoids
+	// parking every account on a provider-wide outage
+	// (internal/handlers/chat/fallback.go:531-536). Stopping after two accounts
+	// lets the gateway move on to the next target or fallback model.
+	codexMaxTruncatedAccounts = 2
 )
 
 // AccountToken is an account's access token with what the vendor knows the
@@ -71,6 +82,9 @@ type AccountToken struct {
 	Verifying bool
 	// VerificationRetry is the deadline claimed by this request's retry, if any.
 	VerificationRetry *atomic.Int64
+	// AppealURL is Google's link to appeal an account it suspended for its terms (issue #1841), kept on the
+	// account; a call that works clears it. It is never logged.
+	AppealURL string
 }
 
 // ErrNoAccount says no account of a kind can be used now: none is logged
@@ -213,6 +227,7 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 	}
 
 	model := call.upstream.Model
+	truncated := 0
 
 	resp, err := s.underModelAccounts(ctx, codexRuntime, listedModel(model), built.CacheKey, nil,
 		s.codexModelReset(model),
@@ -230,7 +245,16 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 				return s.codexRefused(ctx, token, model, resp), nil
 			}
 
-			return s.codexAnswer(ctx, call, token, built, resp)
+			var wasTruncated bool
+			out, err := s.codexAnswer(ctx, call, token, built, resp, func() { wasTruncated = true })
+			if err == nil && wasTruncated {
+				truncated++
+				if truncated >= codexMaxTruncatedAccounts {
+					return nil, &accountRetryStopError{resp: out}
+				}
+			}
+
+			return out, err
 		})
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)
@@ -490,6 +514,7 @@ func codexCode(failure *codex.Failure) CoolingCode {
 // codexAnswer turns the backend's event stream into the answer.
 func (s *Server) codexAnswer(
 	ctx context.Context, call chatCall, token AccountToken, built codex.Request, resp *http.Response,
+	onTruncated func(),
 ) (*http.Response, error) {
 	now := s.svc.clock.Now()
 	stream := codex.NewStream(s.svc.newID("chatcmpl"), now.Unix(), call.model, built.Names)
@@ -501,6 +526,9 @@ func (s *Server) codexAnswer(
 		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {
+				if rest && onTruncated != nil {
+					onTruncated()
+				}
 				failure = &codex.Failure{
 					Status: http.StatusBadGateway, Type: typeServer, Code: "upstream_truncated",
 					Message: "Codex ended its answer early",

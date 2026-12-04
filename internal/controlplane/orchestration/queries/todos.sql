@@ -137,6 +137,71 @@ WHERE (CAST(@any_state AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_eac
   AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
         WHERE e.todo_id = t.id AND e.actor_kind = CAST(@changed_by AS TEXT) AND e.at >= CAST(@changed_since AS INTEGER)));
 
+-- name: ListOpenTodos :many
+-- Same as ListTodos for filters that exclude closed states, so SQLite reads the partial index todos_open_due in
+-- due order without scanning closed items or building a temp B-tree (issue #1897).
+SELECT sqlc.embed(t), CAST(COALESCE(s.long_report, '') AS TEXT) AS long_report,
+       CAST((t.state = 'open' AND t.assignee_kind = 'me' AND c.id IS NOT NULL) AS INTEGER) AS reply_to_coordinator
+FROM todos t LEFT JOIN review_stall_todos s ON s.todo_id = t.id
+LEFT JOIN runs r ON r.id = s.run_id AND r.status = 'open'
+LEFT JOIN chats c ON c.id = r.chat_id
+WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
+  AND (CAST(@any_state AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(@states AS TEXT))))
+  AND (CAST(@assignee_kind AS TEXT) = '' OR (t.assignee_kind = @assignee_kind AND t.assignee = @assignee))
+  AND (CAST(@source_kind AS TEXT) = '' OR t.source_kind = @source_kind)
+  AND (CAST(@project_kind AS TEXT) = ''
+    OR (CAST(@project_kind AS TEXT) = 'none' AND t.project_id IS NULL)
+    OR (CAST(@project_kind AS TEXT) = 'one' AND t.project_id = CAST(@project AS TEXT)))
+  AND (CAST(@has_due_from AS INTEGER) = 0 OR t.due_at >= CAST(@due_from AS INTEGER))
+  AND (CAST(@has_due_to AS INTEGER) = 0 OR t.due_at < CAST(@due_to AS INTEGER))
+  AND (CAST(@with_snoozed AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(@now AS INTEGER))
+  AND (CAST(@with_stale AS INTEGER) = 1
+    OR NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(@stale_before AS INTEGER)))
+  AND (CAST(@needs_you AS INTEGER) = 0 OR (
+        NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(@stale_before AS INTEGER))
+    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(@now AS INTEGER))
+    AND (t.state = 'proposed'
+      OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
+      OR (t.assignee_kind = 'me' AND t.draft <> '')
+      OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)))))
+  AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
+        WHERE e.todo_id = t.id AND e.actor_kind = CAST(@changed_by AS TEXT) AND e.at >= CAST(@changed_since AS INTEGER)))
+  AND (CAST(@has_cursor AS INTEGER) = 0
+    OR coalesce(t.due_at, 9223372036854775807) > CAST(@cursor_due AS INTEGER)
+    OR (coalesce(t.due_at, 9223372036854775807) = CAST(@cursor_due AS INTEGER) AND t.created_at > @cursor_at)
+    OR (coalesce(t.due_at, 9223372036854775807) = CAST(@cursor_due AS INTEGER) AND t.created_at = @cursor_at AND t.id > @cursor_id))
+ORDER BY coalesce(t.due_at, 9223372036854775807), t.created_at, t.id
+LIMIT @lim;
+
+-- name: CountOpenTodos :one
+-- Same as CountTodos for filters that exclude closed states, using the partial index todos_open_due (issue #1897).
+SELECT count(*) FROM todos t
+WHERE t.state NOT IN ('done', 'dropped', 'duplicate')
+  AND (CAST(@any_state AS INTEGER) = 1 OR t.state IN (SELECT value FROM json_each(CAST(@states AS TEXT))))
+  AND (CAST(@assignee_kind AS TEXT) = '' OR (t.assignee_kind = @assignee_kind AND t.assignee = @assignee))
+  AND (CAST(@source_kind AS TEXT) = '' OR t.source_kind = @source_kind)
+  AND (CAST(@project_kind AS TEXT) = ''
+    OR (CAST(@project_kind AS TEXT) = 'none' AND t.project_id IS NULL)
+    OR (CAST(@project_kind AS TEXT) = 'one' AND t.project_id = CAST(@project AS TEXT)))
+  AND (CAST(@has_due_from AS INTEGER) = 0 OR t.due_at >= CAST(@due_from AS INTEGER))
+  AND (CAST(@has_due_to AS INTEGER) = 0 OR t.due_at < CAST(@due_to AS INTEGER))
+  AND (CAST(@with_snoozed AS INTEGER) = 1 OR t.snoozed_until IS NULL OR t.snoozed_until <= CAST(@now AS INTEGER))
+  AND (CAST(@with_stale AS INTEGER) = 1
+    OR NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(@stale_before AS INTEGER)))
+  AND (CAST(@needs_you AS INTEGER) = 0 OR (
+        NOT (t.state = 'proposed' AND t.revision = 1 AND t.created_at <= CAST(@stale_before AS INTEGER))
+    AND (t.snoozed_until IS NULL OR t.snoozed_until <= CAST(@now AS INTEGER))
+    AND (t.state = 'proposed'
+      OR (t.state = 'review' AND EXISTS (SELECT 1 FROM approvals a WHERE a.id = t.approval_id AND a.status = 'pending'))
+      OR (t.assignee_kind = 'me' AND t.draft <> '')
+      OR (t.assignee_kind = 'me' AND t.idempotency_hash = 'signin')
+      OR (t.assignee_kind = 'me' AND EXISTS (SELECT 1 FROM review_stall_todos s WHERE s.todo_id = t.id))
+      OR (t.assignee_kind = 'me' AND t.overdue_at IS NOT NULL AND t.overdue_at <= CAST(@now AS INTEGER)))))
+  AND (CAST(@changed_by AS TEXT) = '' OR EXISTS (SELECT 1 FROM todo_events e
+        WHERE e.todo_id = t.id AND e.actor_kind = CAST(@changed_by AS TEXT) AND e.at >= CAST(@changed_since AS INTEGER)));
+
 -- name: CountOwnerAsks :one
 -- What else waits on the owner in the Inbox's Needs you (issue #1093): the pending Approvals and the open questions
 -- workers asked him. An Approval that a to-do in review waits for is counted once, as that to-do, unless the to-do

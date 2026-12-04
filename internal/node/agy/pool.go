@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,12 +49,21 @@ type poolEntry struct {
 
 // Pool keeps agy workers warm between turns. A cold turn pays spawn, initialize and session/new (1.0–1.7 s on agy
 // 1.5.14, 9router-go); a warm worker with a prepared session pays only session/prompt.
+//
+// An account has one worker on a node (issue #1867's design, "one warm worker per account home"): its workers would
+// share the home's one token file, and one that ends clears it under the other (review of PR #1889). 9router-go
+// leases extra workers of one account; here a second turn of the account waits for the first (claim), as a turn
+// waits for a place in the Manager, and the gateway runs the account on another node meanwhile.
 type Pool struct {
 	mu      sync.Mutex
 	entries map[string]*poolEntry
+	// homes holds a place for each account home: taken while a turn of the account runs.
+	homes   map[string]chan struct{}
 	nextKey int
 	max     int
 	ttl     time.Duration
+	// wait is how long a turn waits for its account's worker (the Manager's wait).
+	wait time.Duration
 	// command builds an agy process for an account's home; the Service's launch.
 	command func(bin string, dir *AccountDir) commandSpec
 	now     func() time.Time
@@ -69,7 +79,41 @@ func NewPool(maxWorkers int, ttl time.Duration) *Pool {
 		ttl = poolIdleTTL
 	}
 
-	return &Pool{entries: make(map[string]*poolEntry), max: maxWorkers, ttl: ttl, command: launchSpec, now: time.Now}
+	return &Pool{
+		entries: make(map[string]*poolEntry), homes: make(map[string]chan struct{}), max: maxWorkers, ttl: ttl,
+		wait: managerWait, command: launchSpec, now: time.Now,
+	}
+}
+
+// claim waits until no turn of the account runs on its home, within the pool's wait, and holds the home until the
+// returned func is called; a turn still running then is ErrBusy, which the gateway passes over for another node.
+func (p *Pool) claim(ctx context.Context, root string) (func(), error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("resolve account dir: %w", err)
+	}
+
+	p.mu.Lock()
+
+	home, ok := p.homes[abs]
+	if !ok {
+		home = make(chan struct{}, 1)
+		p.homes[abs] = home
+	}
+
+	p.mu.Unlock()
+
+	timer := time.NewTimer(p.wait)
+	defer timer.Stop()
+
+	select {
+	case home <- struct{}{}:
+		return sync.OnceFunc(func() { <-home }), nil
+	case <-timer.C:
+		return nil, fmt.Errorf("%w: a turn of the account runs on this node's agy", ErrBusy)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func poolConfig(root, bin string) string { return root + "\x00" + bin }
@@ -86,8 +130,8 @@ type lease struct {
 	dirty bool   // a fault was seen: the worker is never given out again
 }
 
-// acquire returns a warm worker of the account, spawning one when none is free. A worker whose credential pair
-// changed is replaced: it read the old one.
+// acquire returns the account's warm worker, spawning it when there is none. A worker whose credential pair changed
+// is replaced: it read the old one. The account's worker in use is never doubled: the caller claims the home first.
 func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string) (*lease, error) {
 	dir, err := NewAccountDir(opts.AccountRoot)
 	if err != nil {
@@ -101,11 +145,20 @@ func (p *Pool) acquire(ctx context.Context, opts TurnOptions, bin, model string)
 	p.sweepLocked()
 
 	for _, e := range p.entries {
-		if e.config != config || e.inUse || !e.alive() {
+		if e.dir.Root == dir.Root && e.inUse {
+			p.mu.Unlock()
+
+			return nil, fmt.Errorf("%w: a turn of the account runs on this node's agy", ErrBusy)
+		}
+	}
+
+	for _, e := range p.entries {
+		if e.dir.Root != dir.Root {
 			continue
 		}
 
-		if e.credKey != ck {
+		if e.config != config || e.credKey != ck || !e.alive() {
+			// Another agy, or a refreshed token pair: the idle worker read what is no longer current.
 			p.removeLocked(e)
 
 			continue

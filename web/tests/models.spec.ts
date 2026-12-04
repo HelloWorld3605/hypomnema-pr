@@ -1171,6 +1171,49 @@ test("the owner sees an Antigravity account Google wants verified", async ({ pag
   }
 })
 
+// Scenario (issue #1841): Google suspended an Antigravity account for its terms and gave a link to appeal it. The
+// account is off until the owner turns it on again (review of PR #1862: CLIProxyAPI keeps the credential disabled),
+// and the row says so with Google's words and offers an Appeal button that opens Google's page; the link is kept on
+// the account, not in the words.
+test("the owner sees an Antigravity account's appeal link", async ({ page }) => {
+  await fakeServer(page, [
+    {
+      id: "acc_appeal",
+      runtime: "antigravity",
+      label: "suspended@gmail.example",
+      status: "disabled",
+      position: 1,
+      created_at: added,
+      plan: "pro",
+      sign_in: "active",
+      off_code: "account_refused",
+      off_reason: "TOS_VIOLATION: suspended by Google for its terms of service",
+      off_at: iso(now - 3600_000),
+      appeal_url: "https://forms.gle/appeal",
+    },
+  ])
+  await page.goto("/settings/models")
+
+  const google = await card(page, "Antigravity")
+  const row = google.getByLabel("Antigravity account suspended@gmail.example")
+  await expect(row.getByTestId("account-off")).toContainText(
+    "TOS_VIOLATION: suspended by Google for its terms of service",
+  )
+  await expect(row.getByTestId("account-off")).not.toContainText("forms.gle")
+  const note = row.getByTestId("appeal")
+  await expect(note).toContainText("Google suspended it for its terms")
+
+  const appeal = row.getByRole("button", {
+    name: "Appeal suspended@gmail.example to Google",
+  })
+  await expect(appeal).toHaveAttribute("href", "https://forms.gle/appeal")
+  await expect(appeal).toHaveAttribute("target", "_blank")
+
+  expect(await fits(page)).toBe(true)
+  await row.scrollIntoViewIfNeeded()
+  await shot(page, "models-account-appeal")
+})
+
 test("an earlier manual limits read cannot restore a Verify link after sign-in", async ({
   page,
 }) => {

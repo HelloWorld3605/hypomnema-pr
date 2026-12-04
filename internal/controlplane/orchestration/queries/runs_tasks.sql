@@ -89,9 +89,14 @@ SELECT * FROM tasks WHERE run_id = @run_id ORDER BY position;
 
 -- name: ListBoardTasks :many
 -- Every Task of an open Run, and the other Runs' Tasks changed at or after since; most recently changed first.
-SELECT * FROM tasks
-WHERE tasks.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open') OR tasks.updated_at >= @since
-ORDER BY tasks.updated_at DESC, tasks.id DESC
+-- UNION ALL inside IN splits the OR so each branch uses its index without scanning all of tasks (issue #1897).
+SELECT t.* FROM tasks t
+WHERE t.id IN (
+    SELECT t1.id FROM tasks t1 WHERE t1.run_id IN (SELECT r.id FROM runs r WHERE r.status = 'open')
+    UNION ALL
+    SELECT t2.id FROM tasks t2 WHERE t2.updated_at >= @since
+)
+ORDER BY t.updated_at DESC, t.id DESC
 LIMIT @lim;
 
 -- name: TransitionTask :execrows
