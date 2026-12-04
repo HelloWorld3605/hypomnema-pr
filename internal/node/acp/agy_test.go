@@ -674,12 +674,17 @@ func waitForAgy(t *testing.T, r *reporter) {
 
 // answerAgy delivers the answer to a permission question. The runner marks a question with its report id only after
 // the reporter's Ask returns, so an Asked that arrives first finds nothing to mark and the Answer would be lost;
-// both are repeated (each is idempotent) until the worker ends.
+// both are repeated (each is idempotent) until the worker ends. One deadline, started once, bounds the whole loop:
+// when the worker has not ended by then the answer was not accepted for some other reason, and the test fails here
+// saying so instead of looping or waiting on.
 func answerAgy(g *agyRig, r *reporter, reportID, questionID string, q nodeproto.Question) {
 	g.t.Helper()
 
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
+
+	deadline := time.NewTimer(agyPermissionWait)
+	defer deadline.Stop()
 
 	for {
 		g.sup.Asked("dsp_1", reportID, questionID)
@@ -689,11 +694,11 @@ func answerAgy(g *agyRig, r *reporter, reportID, questionID string, q nodeproto.
 		case <-r.done:
 			return
 		case <-tick.C:
-		case <-time.After(agyPermissionWait):
-			return
+		case <-deadline.C:
+			g.t.Fatalf("the worker did not end within %s of the answer to %s being delivered; agy log:\n%s",
+				agyPermissionWait, questionID, g.said())
 		}
 	}
-
 }
 
 // Scenario (issue #2023, gap 9): when a native agy worker finishes a turn emitting only a "checking … in the

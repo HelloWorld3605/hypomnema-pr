@@ -305,8 +305,9 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 		case <-cancelled:
 			logLine("permission cancelled-by-turn")
 			end(id, "cancelled")
-		case <-time.After(60 * time.Second):
-			// Must outlast the acp tests' agyPermissionWait: the test answers or the runtime cancels first.
+		case <-time.After(90 * time.Second):
+			// Must clearly outlast the acp tests' agyPermissionWait (60 s): the runtime's deadline or the test's own
+			// assertion fails first, never this timeout hiding it.
 			logLine("permission fake-timeout")
 			end(id, "cancelled")
 		}
