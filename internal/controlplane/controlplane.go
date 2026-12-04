@@ -52,6 +52,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretary"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/selfupdate"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/serviceproxy"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/skillsource"
@@ -892,6 +893,13 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
 		Client: &http.Client{Timeout: 30 * time.Second},
 	})
+
+	// Ship and reconcile the embedded secretary Routines (triage and brief) before the Routine runner ticks
+	// (issue #1814). Errors are logged without blocking startup, matching publishBuiltinSkills.
+	if _, err := secretary.Sync(ctx, svc, bots, logger); err != nil {
+		logger.ErrorContext(ctx, "syncing builtin secretary routines failed",
+			slog.String("event", "controlplane.secretary_sync_failed"), slog.String("error", err.Error()))
+	}
 
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{

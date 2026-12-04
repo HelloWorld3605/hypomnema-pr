@@ -7204,11 +7204,23 @@ its client API, its CLI and the Bots' tools.
   Bot use them again: a change from the main Bot's chat is forbidden, `UpdateBot`, which a Bot's change uses, never
   writes it (`SetBotOwnerAccounts`), and an undo, of a change or of a removal, puts back `read` from the copy it
   kept (`botSettings.OwnerAccounts`) and never `use`.
-- The secretary Routines (issue #1023, part 4): `triage` and `brief` of the main Bot, which keeps its own persona
-  (issue #1107; a "Thư ký" Bot of their own until 2026-11-23), are set by the owner with `deploy/thu-ky/setup.sh`
-  (`hypomnema routines set`, `--bot` for another Bot; it makes no Bot), not seeded by a migration. Their prompts
-  carry the secretary's rules. `triage` reads only, every 15 minutes, behind its check `new-messages.mjs`, so its
-  runs send nothing; `brief`, at 08:00 and 17:00 Hanoi time, is told in his Lark chat with the Bot. A check past its cap keeps the rest of a span by what it read, never by a position: the second it
+- The secretary Routines (issue #1023, part 4; shipped with each release in issue #1814): `triage` and `brief` of the
+  main Bot, which keeps its own persona (issue #1107; a "Thư ký" Bot of their own until 2026-11-23), are embedded in
+  `internal/controlplane/secretary` (`prompts/triage.md`, `prompts/brief.md`) and reconciled on control-plane startup
+  (`secretary.Sync`, `routinestore.SyncBuiltinRoutine`) before the Routine runner ticks. Fresh installs provision
+  `triage` (`Access: read`, `BuiltinCheck: inbox_triage`, every 15 minutes, 300 s check timeout, `Announce: false`,
+  `State: on`) and `brief` (`Access: full`, `0 8,17 * * *` `Asia/Ho_Chi_Minh`, `Announce: true`, `State: paused` with
+  reason `"set a chat for the brief"`). Existing `setup.sh` Routines matched by `(bot_main, name)` are adopted in
+  place (`triage` switched from `new-messages.mjs` to `inbox_triage`, with best-effort import of
+  `thu-ky/new-messages.json` into `inbox_triage_state`). Release upgrades update `prompt` only when its SHA-256 still
+  matches `routines.builtin_prompt_hash` (preserving owner prompt edits, schedule, `state`, `chat_id`, `announce`,
+  `summary`, `next_run_at`, and run history); deleted built-in Routines stay deleted via `builtin_routine_receipts`
+  (OpenClaw `heartbeat.md:55-58`). `deploy/thu-ky/setup.sh` is a one-time migration helper (`hypomnema inbox settings
+  migrate` plus optional `--brief-chat` to bind and resume `brief`). Their prompts
+  carry the secretary's rules. `triage` reads only, every 15 minutes, behind its built-in Go check `inbox_triage`
+  (`internal/controlplane/inbox/triage_check.go`, filter settings in `inbox_triage_settings`, runtime state in
+  `inbox_triage_state`), so its runs send nothing; `brief`, at 08:00 and 17:00 Hanoi time, is told in his Lark chat
+  with the Bot. A check past its cap keeps the rest of a span by what it read, never by a position: the second it
   stopped in and the messages of it counted (Zalo, WhatsApp, Telegram), the mails read (Gmail), the chats read and the one it
   stopped in (Lark, whose cap is checked at each page); issue #1071. The check counts the owner's own new messages
   (Zalo, WhatsApp, Telegram, Lark, his sent Gmail) apart from others' and wakes the Bot on them too, so that his short yes to a

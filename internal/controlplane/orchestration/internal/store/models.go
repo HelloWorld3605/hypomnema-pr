@@ -267,6 +267,13 @@ type BotVersion struct {
 	CreatedAt    int64
 }
 
+type BuiltinRoutineReceipt struct {
+	BotID       string
+	BuiltinKey  string
+	AppliedHash string
+	AppliedAt   int64
+}
+
 type Channel struct {
 	Name      string
 	AppID     string
@@ -1214,36 +1221,38 @@ type RoleRouting struct {
 }
 
 type Routine struct {
-	ID             string
-	BotID          string
-	Name           string
-	Kind           string
-	Prompt         string
-	Script         string
-	ScriptText     string
-	EveryMinutes   sql.NullInt64
-	AnchorAt       sql.NullInt64
-	Cron           sql.NullString
-	Timezone       sql.NullString
-	TimeoutSeconds int64
-	Revision       int64
-	State          string
-	PausedReason   string
-	Summary        string
-	ChatID         sql.NullString
-	Announce       int64
-	NextRunAt      sql.NullInt64
-	Failures       int64
-	AlertedAt      sql.NullInt64
-	Skipped        int64
-	LastSkippedAt  sql.NullInt64
-	CreatedBy      string
-	Undo           sql.NullString
-	CreatedAt      int64
-	UpdatedAt      int64
-	Access         string
-	ResumeRunID    sql.NullString
-	BuiltinCheck   string
+	ID                string
+	BotID             string
+	Name              string
+	Kind              string
+	Prompt            string
+	Script            string
+	ScriptText        string
+	EveryMinutes      sql.NullInt64
+	AnchorAt          sql.NullInt64
+	Cron              sql.NullString
+	Timezone          sql.NullString
+	TimeoutSeconds    int64
+	Revision          int64
+	State             string
+	PausedReason      string
+	Summary           string
+	ChatID            sql.NullString
+	Announce          int64
+	NextRunAt         sql.NullInt64
+	Failures          int64
+	AlertedAt         sql.NullInt64
+	Skipped           int64
+	LastSkippedAt     sql.NullInt64
+	CreatedBy         string
+	Undo              sql.NullString
+	CreatedAt         int64
+	UpdatedAt         int64
+	Access            string
+	ResumeRunID       sql.NullString
+	BuiltinCheck      string
+	BuiltinKey        sql.NullString
+	BuiltinPromptHash string
 }
 
 type RoutineGrant struct {

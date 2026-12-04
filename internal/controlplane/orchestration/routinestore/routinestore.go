@@ -171,6 +171,10 @@ type Routine struct {
 	Script       string
 	ScriptText   string
 	BuiltinCheck string
+	// BuiltinKey and BuiltinPromptHash identify a release-shipped Routine and the SHA-256 of the last release
+	// prompt applied to it, so startup updates preserve owner edits (issue #1814).
+	BuiltinKey        string
+	BuiltinPromptHash string
 	// EveryMinutes, or Cron with Timezone, is the schedule.
 	EveryMinutes int
 	Cron         string
@@ -383,7 +387,8 @@ func boolInt(b bool) int64 {
 func routineFromRow(r store.Routine) Routine {
 	return Routine{
 		ID: r.ID, Bot: r.BotID, Name: r.Name, Kind: RoutineKind(r.Kind), Access: r.Access, Prompt: r.Prompt, Script: r.Script,
-		ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck, EveryMinutes: int(r.EveryMinutes.Int64),
+		ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck, BuiltinKey: r.BuiltinKey.String,
+		BuiltinPromptHash: r.BuiltinPromptHash, EveryMinutes: int(r.EveryMinutes.Int64),
 		Cron: r.Cron.String, Timezone: r.Timezone.String, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
 		Revision: int(r.Revision), State: RoutineState(r.State), PausedReason: r.PausedReason, Summary: r.Summary,
 		ChatID: r.ChatID.String, Announce: r.Announce == 1, NextRunAt: storeutil.OptionalMillis(r.NextRunAt),
