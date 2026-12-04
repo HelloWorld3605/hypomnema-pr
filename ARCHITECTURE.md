@@ -3568,7 +3568,7 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 5 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 6 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
     holds a server's credential.
@@ -3591,7 +3591,7 @@ flowchart LR
       tool names and the include/exclude filter. Edit keeps the label and leaves the stored header values
       write-only. The card uses the existing owner actions API and approval choices. OAuth opens the server's
       authorization page and waits for the existing callback.
-    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, notice in
+    - The client is the official MCP Go SDK (`github.com/modelcontextprotocol/go-sdk` at commit `723d70e8`, notice in
       `third_party/go-sdk`): MCP 2026-07-28 over streamable HTTP, `server/discover` first with the `Mcp-Method` and
       `Mcp-Name` headers, the `_meta` envelope and no session, and the 2025-11-25 `initialize` when the server
       answers only that, as the SDK's `Client.Connect` does. A server's request for input (MRTR, `resultType:
@@ -3607,7 +3607,7 @@ flowchart LR
       edit that keeps a server's address and auth keeps its issuer and the client its sign-in was made with, so its
       sign-in; a change of address or auth forgets them, since the new one may have another authorization server and
       another grant.
-    - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so pinned at v1.9.0 and
+    - OAuth is 2.1 on go-sdk's `auth.AuthorizationCodeHandler` (decision 15: experimental, so the SDK is pinned and
       covered by the tests of `mcpclient` and `integration` against a fake authorization server). Discovery reads
       the server's 401 `WWW-Authenticate`: the `resource_metadata` it names (RFC 9728), else the well-known address
       at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
@@ -3697,7 +3697,19 @@ flowchart LR
       pages within the same item bound as the tool inventory. Results are credential-redacted JSON in a tool
       text block marked as untrusted, limited to 64 KiB of JSON. Prompt roles stay inside that data. Protocol
       metadata is dropped and binary bodies are omitted.
-    - Not built yet (#1772, steps 6 to 9): skills, events, apps and Context7 on zm.
+    - A server advertising SEP-2640 skills and resources offers `<label>__list_skills` and `<label>__get_skill`.
+      These use the same Connection grants, filters and action approvals as the other capabilities.
+      Listing gives candidate metadata from `skills/list`, with names scoped by server label and qualified by
+      URI when a name repeats. Getting a candidate by name or SKILL.md URI uses `skills/get` and reads its
+      static files from the same server through `resources/read`. The control plane accepts bundles up to
+      SEP-2640's 512 files and 16 MiB, checks each file's SHA-256 digest and the SKILL.md frontmatter before
+      returning any of its text, and returns at most 64 KiB of redacted JSON to the model. Only SKILL.md is
+      decoded as text; a supporting file served as a blob is omitted as binary, as are other resource blobs.
+      The streamable HTTP transport bounds one SSE event at 4/3 of 16 MiB plus an envelope, since base64 puts a
+      file at the bundle limit above the SDK's 16 MiB default. It drops invalid candidates and logs fixed
+      reasons without remote input. The returned text is untrusted tool data. Remote frontmatter grants no
+      permissions and remote files never enter runtime skill directories.
+    - Not built yet (#1772, steps 7 to 9): events, apps and Context7 on zm.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token

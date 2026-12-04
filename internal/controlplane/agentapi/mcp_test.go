@@ -42,8 +42,9 @@ const docsKeyValue = "ctx7-key-0123456789abcdef"
 type mcpWorld struct {
 	*world
 
-	proxy *serviceproxy.Proxy
-	mcp   *mcp.Server
+	proxy   *serviceproxy.Proxy
+	mcp     *mcp.Server
+	connect func(label string)
 
 	mu    sync.Mutex
 	calls []string // the tools the server ran
@@ -130,10 +131,14 @@ func newMCPWorld(t *testing.T, configure ...func(*mcpWorld)) *mcpWorld {
 	// Registered after the server's: its sessions close first.
 	t.Cleanup(integrations.CloseMCP)
 
-	_, err = integrations.ConnectMCP(t.Context(), integration.MCPID, "docs", integration.MCPServer{
-		URL: remote.URL, Headers: map[string]string{"Authorization": docsKey}, Chats: new(true),
-	})
-	require.NoError(t, err)
+	mw.connect = func(label string) {
+		t.Helper()
+		_, err := integrations.ConnectMCP(t.Context(), integration.MCPID, label, integration.MCPServer{
+			URL: remote.URL, Headers: map[string]string{"Authorization": docsKey}, Chats: new(true),
+		})
+		require.NoError(t, err)
+	}
+	mw.connect("docs")
 
 	mw.proxy, err = serviceproxy.New(serviceproxy.Config{
 		Agents: api, Store: mw.svc, Logger: slog.New(slog.NewTextHandler(mw.logs, nil)), Hold: time.Minute,
