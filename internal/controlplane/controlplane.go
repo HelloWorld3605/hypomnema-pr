@@ -384,7 +384,11 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
 		integration.Zalo(), integration.Telegram(), integration.MCP()).
-		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL)
+		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL).WithMCPEvents(svc, logger)
+	// The servers' events (issue #1772, decision 20): their deliveries, signed with the secret the control plane gave
+	// each server, which is their only credential, as GitHub's above; and the passes that keep them subscribed.
+	mux.HandleFunc("POST "+integration.MCPEventsPath+"{label}/{binding}", integrations.ServeMCPEvents)
+	go integrations.RunMCPEvents(ctx)
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.

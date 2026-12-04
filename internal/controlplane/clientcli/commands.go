@@ -390,6 +390,8 @@ var commands = []command{
 			fs.String("exclude", "", "the server's tools agents are not given, comma-separated; empty takes none "+
 				"away (default: the ones the name has, or none). Each tool given is an action of mcp:<name>, which "+
 				"asks you until `integrations actions set` sets it")
+			fs.String("events", "", "on or off: whether the server's events wake the Bots given it in their main "+
+				"chats, at most 20 times an hour (default: a new server starts off; one added again keeps its own)")
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,

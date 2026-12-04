@@ -9521,6 +9521,37 @@ components:
           type: array
           items: { type: string }
           description: The names of the tools agents are not given.
+        events: { $ref: "#/components/schemas/McpEventsStatus" }
+    McpEventsStatus:
+      type: object
+      description: >-
+        A remote MCP server's events (issue #1772, decision 20): each event it delivers by webhook wakes the Bots
+        given the server, in their main chats. off has them off (the owner turns them on); pending is on and not
+        subscribed yet; no_bot is on with no Bot given the server in chats; unsupported does not offer events by
+        webhook; subscribed is subscribed to the types events names; error failed for the reason given, and is
+        tried again.
+      required: [on, state, events, delivered, skipped]
+      properties:
+        on: { type: boolean, description: "The owner's switch for the server's events; off for a new server." }
+        state: { type: string, enum: [off, pending, no_bot, unsupported, subscribed, error] }
+        reason: { type: string, description: "Why it is unsupported or failed, or which types the server refused." }
+        events:
+          type: array
+          items: { type: string }
+          description: The event types subscribed to, by name.
+        refresh_before:
+          type: string
+          format: date-time
+          description: When the first subscription ends unless it is refreshed, which it is before; absent for none.
+        delivered:
+          type: integer
+          description: The events that woke the Bots since the control plane started.
+        skipped:
+          type: integer
+          description: >-
+            The events that woke no Bot since the control plane started, for the rate limit of 20 wake-ups a
+            server an hour; the next wake-up says how many.
+        last_event_at: { type: string, format: date-time, description: "When the last event came; absent for none." }
     ConnectionCannot:
       type: object
       description: One action a Connection's account cannot do at the service, and why.
@@ -9624,6 +9655,11 @@ components:
           description: >-
             For an MCP server: the names of its tools agents are not given, even when tools_include names them.
             Absent keeps the label's list; an empty list takes none away.
+        events:
+          type: boolean
+          description: >-
+            For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps
+            the label's; a new server starts off.
         chats:
           type: boolean
           description: >-

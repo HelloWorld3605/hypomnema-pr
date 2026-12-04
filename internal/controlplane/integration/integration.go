@@ -130,6 +130,8 @@ type Service struct {
 	// the version of each issuer's tokens a refresh after a 401 gave, guarded by mcpMu.
 	mcpPublic    string
 	mcpRefreshed map[string]int
+	// events subscribes the servers' events and receives them (mcpevents.go); nil when none was wired.
+	events *mcpEvents
 }
 
 // signIn is one sign-in the owner started and has not completed.
