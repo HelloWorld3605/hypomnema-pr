@@ -27,9 +27,10 @@ const group = "120363000000000001@g.us"
 
 // whatsapp stands in for the owner's WhatsApp: it records what was sent, or fails as the test queued.
 type whatsapp struct {
-	mu   sync.Mutex
-	sent []string
-	next []error
+	mu            sync.Mutex
+	sent          []string
+	next          []error
+	beforeReceipt func()
 }
 
 func (f *whatsapp) send(_ context.Context, integration, label string, out messaging.Outgoing,
@@ -47,6 +48,10 @@ func (f *whatsapp) send(_ context.Context, integration, label string, out messag
 	}
 
 	f.sent = append(f.sent, integration+":"+label+":"+out.Chat+"|"+out.Text)
+
+	if f.beforeReceipt != nil {
+		f.beforeReceipt()
+	}
 
 	return messaging.Message{ID: fmt.Sprintf("wamid.%d", len(f.sent))}, nil
 }
@@ -336,4 +341,42 @@ func TestDeliveriesAreRecordedAndRepeatedFailuresPauseTheRoutine(t *testing.T) {
 	assert.Equal(t, routinestore.RoutinePaused, paused.State)
 	assert.Contains(t, paused.PausedReason, "paused after 10 failed runs in a row; the last: whatsapp: the session")
 	assert.Empty(t, wa.messages())
+}
+
+func TestRestartLeavesAnUnconfirmedDeliveryUnknownWithoutCatchUp(t *testing.T) {
+	t.Parallel()
+
+	w, wa := delivering(t)
+	chat := w.chat()
+	stats := w.stats(chat, to("whatsapp:main:"+group))
+	accepted, receipt := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(receipt) })
+	t.Cleanup(release)
+	wa.beforeReceipt = func() {
+		close(accepted)
+		<-receipt
+	}
+
+	w.script.then(exits("Hôm qua: 12 đơn\n", 0))
+	started, err := w.runner.RunNow(t.Context(), stats.ID)
+	require.NoError(t, err)
+	select {
+	case <-accepted:
+	case <-time.After(eventual):
+		t.Fatal("the fake WhatsApp sender did not accept the output")
+	}
+
+	// On restart the sender is gone and the receipt was never recorded.
+	w.runner.Interrupted(t.Context())
+	release()
+
+	run, err := w.svc.Routines().GetRoutineRun(t.Context(), started.ID)
+	require.NoError(t, err)
+	assert.Equal(t, routinestore.RunSucceeded, run.State)
+	assert.Equal(t, routinestore.DeliveryUnknown, run.Delivery)
+	assert.Equal(t, "whatsapp:main:"+group, run.DeliveryTo)
+	assert.Contains(t, run.DeliveryError, "restarted")
+	assert.Contains(t, run.Output, "Hôm qua: 12 đơn")
+	assert.Empty(t, w.routine(stats.ID).ResumeRunID, "an ambiguous send must not be replayed by catch-up")
+	assert.Contains(t, w.said(chat, 1)[0], "Look in that chat before sending it again")
 }
