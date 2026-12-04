@@ -197,7 +197,7 @@ func readSearch(resp *http.Response) ([]byte, error) {
 func (s *Server) codexSearch(
 	ctx context.Context, token AccountToken, query string, limit int,
 ) ([]websearch.Result, *http.Response, error) {
-	resp, err := s.codexCall(ctx, &token, unlistedModel(codex.SearchModel),
+	resp, err := s.codexCall(ctx, "", &token, unlistedModel(codex.SearchModel),
 		codex.Request{Body: codex.SearchBody(query, limit)})
 	if err != nil {
 		return nil, nil, err
@@ -251,17 +251,16 @@ func (s *Server) claudeSearch(
 			return nil, fmt.Errorf("building the search to Claude: %w", err)
 		}
 
+		wire := claude.WireForBody(body, token.AccountID, "", "cli", true, []string{claude.SearchBeta})
+		for name, value := range wire.Headers {
+			req.Header.Set(name, value)
+		}
+
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", claudeUserAgent)
-		req.Header.Set("Anthropic-Version", claudeAnthropicVersion)
-		req.Header.Set("Anthropic-Beta", mergeBetas(claudeBeta, claude.SearchBeta))
-		req.Header.Set("Anthropic-Dangerous-Direct-Browser-Access", "true")
-		req.Header.Set("X-App", claudeApp)
-		req.Header.Set("X-Stainless-Retry-Count", "0")
+		req.Header.Set("Anthropic-Beta", mergeBetas(req.Header.Get("Anthropic-Beta"), claude.SearchBeta))
 
-		return s.claudeDo(token, req, s.client)
+		return s.claudeDo(ctx, "", token, req, s.client)
 	}
 
 	resp, err := send(token)

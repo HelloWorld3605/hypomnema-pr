@@ -53,6 +53,8 @@ const (
 // account by. It is never logged.
 type AccountToken struct {
 	AccountID string
+	// Runtime is the built-in provider the account belongs to (issue #1825): its egress binding is keyed by it.
+	Runtime string
 	// ExternalID is the vendor's id of the account (Codex: the ChatGPT account).
 	ExternalID  string
 	AccessToken string
@@ -219,7 +221,7 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 				return resting, nil
 			}
 
-			resp, err := s.codexCall(ctx, &token, listedModel(model), built)
+			resp, err := s.codexCall(ctx, call.upstream.Provider, &token, listedModel(model), built)
 			if err != nil {
 				return nil, err
 			}
@@ -245,20 +247,22 @@ func (codexSubscription) do(ctx context.Context, s *Server, call chatCall) (*htt
 // CyberPolicy and BioPolicy errors (codex-rs/protocol/src/error.rs,
 // RetryPolicy::Never).
 func (s *Server) codexCall(
-	ctx context.Context, token *AccountToken, model forModel, built codex.Request,
+	ctx context.Context, provider string, token *AccountToken, model forModel, built codex.Request,
 ) (*http.Response, error) {
-	resp, err := s.codexPost(ctx, *token, built)
+	resp, err := s.codexPost(ctx, provider, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || refusedForPolicy(peekBody(resp)) {
 		return resp, err
 	}
 
 	return s.retryRefusedAccount(ctx, resp, token, model, true, func(fresh AccountToken) (*http.Response, error) {
-		return s.codexPost(ctx, fresh, built)
+		return s.codexPost(ctx, provider, fresh, built)
 	})
 }
 
 // codexPost sends a built request under an account, as the Codex CLI would.
-func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.Request) (*http.Response, error) {
+func (s *Server) codexPost(
+	ctx context.Context, provider string, token AccountToken, built codex.Request,
+) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.codexURL+"/responses", bytes.NewReader(built.Body))
 	if err != nil {
 		return nil, fmt.Errorf("building the request to Codex: %w", err)
@@ -281,9 +285,13 @@ func (s *Server) codexPost(ctx context.Context, token AccountToken, built codex.
 		req.Header[codexLiteHeader] = []string{"true"}
 	}
 
-	resp, err := doChatHTTP(s.client, req)
+	resp, err := s.doAccount(ctx, provider, codexRuntime, token, s.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Codex: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Content-Type") == "application/json" {
+		return resp, nil
 	}
 
 	s.noteQuota(token, resp.Header, codexQuotaLeft)

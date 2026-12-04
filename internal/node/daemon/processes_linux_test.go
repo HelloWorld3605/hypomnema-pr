@@ -33,8 +33,11 @@ func forkingProcess(t *testing.T) (scanning, stop func()) {
 		defer syscall.ForkLock.Unlock()
 		pid, _, errno := syscall.RawSyscall(syscall.SYS_CLONE, uintptr(syscall.SIGCHLD), 0, 0)
 		if errno == 0 && pid == 0 {
-			for { // the child: no Go runtime, only raw system calls, until it is killed
-				_, _, _ = syscall.RawSyscall(syscall.SYS_PAUSE, 0, 0, 0)
+			// The child: no Go runtime, only raw system calls, until it is killed.
+			// ppoll(NULL, 0, NULL, NULL, 0) blocks portably on amd64 and arm64
+			// (SYS_PAUSE does not exist on arm64, issue #1744).
+			for {
+				_, _, _ = syscall.RawSyscall6(syscall.SYS_PPOLL, 0, 0, 0, 0, 0, 0)
 			}
 		}
 		forked <- int(pid)

@@ -1750,3 +1750,106 @@ func TestAnAdoptedWorkersKillForMemoryIsNotLost(t *testing.T) {
 	t.Cleanup(func() { memlimit.StopHolder(again.sup.dir("dsp_1")) })
 	assert.FileExists(t, filepath.Join(again.sup.dir("dsp_1"), "scope-holder.json"), "the holder waits for the cleanup")
 }
+
+// lookupScopes is a portable scopeOps for tests that run on every OS: dir is a fake cgroup directory with a
+// cgroup.events file, finding runs when D2a looks the scope up by name, and kill clears populated to 0.
+type lookupScopes struct {
+	dir     string
+	finding func()
+
+	mu    sync.Mutex
+	kills int
+}
+
+func (*lookupScopes) on() bool                  { return true }
+func (*lookupScopes) held(string) (string, int) { return "", 0 }
+
+func (l *lookupScopes) named(context.Context, string) (string, error) {
+	if l.finding != nil {
+		l.finding()
+	}
+
+	return l.dir, nil
+}
+
+func (l *lookupScopes) kill(dir string) error {
+	l.mu.Lock()
+	l.kills++
+	l.mu.Unlock()
+
+	return os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte("populated 0\n"), 0o600)
+}
+
+func (l *lookupScopes) killed() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.kills
+}
+
+// Scenario (issue #1734, I2): after Start/Adopt returned and the worker's confirmed end was reported, D2a looks up
+// the Dispatch's scope to kill leftovers. If Release or a daemon shutdown (caller context canceled) arrives while
+// D2a is in that lookup, D2a kills nothing even though ended already dropped the worker from jobs and watch detached
+// tail's context.
+func TestAReleaseOrShutdownDuringD2aLookupKillsNoScope(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		during     string
+		wantSpared bool
+		wantKills  int
+	}{
+		{name: "a release", during: "release", wantSpared: true, wantKills: 0},
+		{name: "a shutdown", during: "shutdown", wantSpared: true, wantKills: 0},
+		{name: "neither", during: "none", wantSpared: false, wantKills: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Forward slashes match memlimit.OwnScope on every OS.
+			scopeDir := filepath.ToSlash(filepath.Join(t.TempDir(), nodeproto.WorkerSlice, memlimit.ScopeName("dsp_1")))
+			require.NoError(t, os.MkdirAll(scopeDir, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(scopeDir, "cgroup.events"), []byte("populated 1\n"), 0o600))
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			var sup *Supervisor
+			var once sync.Once
+			scopes := &lookupScopes{
+				dir: scopeDir,
+				finding: func() {
+					once.Do(func() {
+						switch tc.during {
+						case "release":
+							sup.Release("dsp_1")
+						case "shutdown":
+							cancel(context.Canceled)
+						}
+					})
+				},
+			}
+			sup = newTestSupervisor(t, &Supervisor{Home: t.TempDir(), scopes: scopes})
+
+			dir := sup.dir("dsp_1")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, shim.ExitFile), []byte(`{"code":0}`), 0o600))
+
+			r := newReporter()
+			w := &Worker{id: "dsp_1", dir: dir, socketDir: dir, r: r, turn: &fakeTurn{}, started: true}
+			sup.watch(ctx, w)
+			r.wait(t)
+			sup.tails.Wait()
+			sup.ending.Wait()
+
+			assert.Equal(t, tc.wantSpared, w.spared())
+			assert.Equal(t, tc.during == "release", w.released.Load())
+			if runtime.GOOS == "linux" {
+				assert.Equal(t, tc.wantKills, scopes.killed())
+			} else {
+				assert.Zero(t, scopes.killed())
+			}
+		})
+	}
+}

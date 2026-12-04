@@ -463,6 +463,58 @@ func (s *Store) SetSource(ctx context.Context, set SourceSettings) error {
 	})
 }
 
+// UpdateSource reads and writes a source's settings in one transaction so concurrent updates preserve omitted fields.
+// When the source was never set, fn receives SourceSettings{Name: name}. Returning an error from fn aborts without
+// writing. fn runs under the SQLite write lock and must not access the database.
+func (s *Store) UpdateSource(
+	ctx context.Context, name string, fn func(current SourceSettings) (SourceSettings, error),
+) (Source, error) {
+	if name == "" {
+		return Source{}, fmt.Errorf("%w: a source needs its name", storeerr.ErrInvalid)
+	}
+
+	var updated store.AlertingSource
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		current := SourceSettings{Name: name}
+
+		row, err := q.GetAlertingSource(ctx, name)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("reading source %s: %w", name, err)
+		default:
+			current = sourceFromRow(row).SourceSettings
+		}
+
+		next, err := fn(current)
+		if err != nil {
+			return err
+		}
+
+		next.Name = name
+
+		if err := q.UpsertAlertingSource(ctx, store.UpsertAlertingSourceParams{
+			Name: next.Name, Enabled: boolInt(next.Enabled), Connection: next.Connection,
+			Bot: sql.NullString{String: next.Bot, Valid: next.Bot != ""}, Now: now,
+		}); err != nil {
+			return fmt.Errorf("setting source %s: %w", name, err)
+		}
+
+		updated, err = q.GetAlertingSource(ctx, name)
+		if err != nil {
+			return fmt.Errorf("reading updated source %s: %w", name, err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return Source{}, err
+	}
+
+	return sourceFromRow(updated), nil
+}
+
 // GetSource returns a source, or storeerr.ErrNotFound when it was never set.
 func (s *Store) GetSource(ctx context.Context, name string) (Source, error) {
 	row, err := s.read().GetAlertingSource(ctx, name)

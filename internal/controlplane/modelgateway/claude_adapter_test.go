@@ -46,7 +46,9 @@ func claudeBackend(t *testing.T, handle http.HandlerFunc) (*httptest.Server, *se
 
 // newClaudeGateway returns a gateway whose model `sol` is served from the
 // built-in Claude provider.
-func newClaudeGateway(t *testing.T, backend *httptest.Server, subs modelgateway.Subscriptions) chatGateway {
+func newClaudeGateway(
+	t *testing.T, backend *httptest.Server, subs modelgateway.Subscriptions, tune ...func(*modelgateway.Config),
+) chatGateway {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
@@ -76,8 +78,12 @@ func newClaudeGateway(t *testing.T, backend *httptest.Server, subs modelgateway.
 	require.NoError(t, err)
 
 	mux := http.NewServeMux()
-	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"),
-		modelgateway.Config{Subscriptions: subs, ClaudeBaseURL: backend.URL})
+	cfg := modelgateway.Config{Subscriptions: subs, ClaudeBaseURL: backend.URL}
+	for _, f := range tune {
+		f(&cfg)
+	}
+
+	server := modelgateway.NewServer(svc, platform.NewLogger(t.Output(), platform.LogConfig{}, "test"), cfg)
 	server.Register(mux)
 
 	return chatGateway{db: db, svc: svc, server: server, mux: mux, key: key}
@@ -377,4 +383,46 @@ func TestClaudeAnswersContinueWhileLimitHistoryWriteIsSlowOrFails(t *testing.T) 
 	}
 	headers, _ := got.last(t)
 	assert.Equal(t, "Bearer access-0", headers.Get("Authorization"))
+}
+
+// Scenario: the gateway sends every header Claude Code 2.1.321 sends, with the values CLIProxyAPI's measured baseline
+// names (helps/claude_device_profile.go:23-27,630-725; claude_executor_request.go:1840-1955). A partial bump must
+// fail this test.
+func TestClaudeSendsTheFullClaudeCodeHeaderSet(t *testing.T) {
+	t.Parallel()
+
+	backend, got := claudeBackend(t, stream(claudeHello...))
+	g := newClaudeGateway(t, backend, &accounts{})
+
+	status, _, body := g.call(t, g.key, askClaude+`,"stream":true}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	sentHeaders, _ := got.last(t)
+
+	want := map[string]string{
+		"User-Agent":        "claude-cli/2.1.321 (external, cli)",
+		"Anthropic-Version": "2023-06-01",
+		"Anthropic-Dangerous-Direct-Browser-Access": "true",
+		"X-App":                       "cli",
+		"X-Stainless-Retry-Count":     "0",
+		"X-Stainless-Lang":            "js",
+		"X-Stainless-Runtime":         "node",
+		"X-Stainless-Runtime-Version": "v26.12.1",
+		"X-Stainless-Package-Version": "0.128.0",
+		"X-Stainless-Os":              "MacOS",
+		"X-Stainless-Arch":            "arm64",
+		"X-Stainless-Timeout":         "600",
+	}
+	for name, value := range want {
+		assert.Equal(t, value, sentHeaders.Get(name), name)
+	}
+
+	id := sentHeaders.Get("X-Client-Request-Id")
+	assert.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, id)
+
+	status, _, body = g.call(t, g.key, askClaude+`,"stream":true}`)
+	require.Equal(t, http.StatusOK, status, body)
+
+	again, _ := got.last(t)
+	assert.NotEqual(t, id, again.Get("X-Client-Request-Id"), "a fresh id per request")
 }

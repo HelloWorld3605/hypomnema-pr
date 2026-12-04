@@ -279,6 +279,83 @@ func TestARunCreateRetriedWithAnotherRouteOnTheSameKeyIsRefused(t *testing.T) {
 	}
 }
 
+// Scenario: issue #1687. A keyed create that named the main chat (`runs create --chat`) returns the moved Run when
+// retried after the owner changes the main chat (`moveMainRunsTx`, #1169), both for a Bot's create and for an
+// owner's create. Retrying the same key without `--chat` is still refused, and a Run created without `--chat` that
+// moved with the main chat still refuses a retry that adds `--chat`.
+func TestARunCreateWithNamedChatRetriesAfterTheMainChatMoves(t *testing.T) {
+	t.Parallel()
+
+	w := newRepoWorld(t)
+	ctx := t.Context()
+
+	botCreate := func(key, repo string, named bool) (Run, error) {
+		return w.s.CreateRunOnce(ctx, Once{Caller: "tok_pi", Key: key}, NewRun{
+			Objective: "Fix the report", CreatedBy: "pi", Repo: repo, ChatID: w.main.ID, ChatNamed: named,
+			Bot: DefaultBotID, CoordinatorTokenID: w.parent.ID,
+		})
+	}
+
+	ownerReq := NewRun{
+		Objective: "Fix it here", CreatedBy: "laptop", Repo: "acme/atlas", ChatID: w.main.ID, ChatNamed: true,
+	}
+
+	botFirst, err := botCreate("bot-named-moved", "acme/atlas", true)
+	require.NoError(t, err)
+	assert.Equal(t, w.main.ID, botFirst.ChatID)
+	assert.Equal(t, RoutedChat, botFirst.RoutedBy)
+
+	ownerFirst, err := w.s.CreateChatRunOnce(ctx, Once{Caller: "tok_laptop", Key: "owner-named-moved"},
+		ownerReq, w.parent.Name)
+	require.NoError(t, err)
+	assert.Equal(t, w.main.ID, ownerFirst.ChatID)
+	assert.Equal(t, RoutedChat, ownerFirst.RoutedBy)
+
+	ownFirst, err := botCreate("bot-own-moved", "acme/tooling", false)
+	require.NoError(t, err)
+	assert.Equal(t, w.main.ID, ownFirst.ChatID)
+	assert.Equal(t, RoutedOwnChat, ownFirst.RoutedBy)
+
+	fresh, err := w.s.StartMainChat(ctx, "", DefaultBotID, "new main chat", ChatModel{})
+	require.NoError(t, err)
+	require.NotEqual(t, w.main.ID, fresh.ID)
+
+	botAgain, err := botCreate("bot-named-moved", "acme/atlas", true)
+	require.NoError(t, err)
+	assert.Equal(t, botFirst.ID, botAgain.ID)
+	assert.Equal(t, fresh.ID, botAgain.ChatID)
+	assert.Equal(t, RoutedChat, botAgain.RoutedBy)
+
+	_, err = botCreate("bot-named-moved", "acme/atlas", false)
+	require.ErrorIs(t, err, ErrIdempotencyConflict, "dropping --chat on the same key is still refused after a move")
+
+	ownerAgain, err := w.s.CreateChatRunOnce(ctx, Once{Caller: "tok_laptop", Key: "owner-named-moved"},
+		ownerReq, w.parent.Name)
+	require.NoError(t, err)
+	assert.Equal(t, ownerFirst.ID, ownerAgain.ID)
+	assert.Equal(t, fresh.ID, ownerAgain.ChatID)
+	assert.Equal(t, RoutedChat, ownerAgain.RoutedBy)
+
+	_, err = botCreate("bot-own-moved", "acme/tooling", true)
+	require.ErrorIs(t, err, ErrIdempotencyConflict, "adding --chat on a Run not created by RoutedChat is refused")
+
+	// A pre-RoutedBy Run (empty routed_by) falls back to comparing chat IDs: matching chat is accepted, mismatched
+	// chat is refused.
+	legacy, err := botCreate("legacy-empty-routed-by", "acme/atlas", true)
+	require.NoError(t, err)
+	_, err = w.db.ExecContext(ctx, `UPDATE runs SET routed_by = NULL WHERE id = ?`, legacy.ID)
+	require.NoError(t, err)
+
+	legacyAgain, err := botCreate("legacy-empty-routed-by", "acme/atlas", true)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.ID, legacyAgain.ID)
+
+	_, err = w.db.ExecContext(ctx, `UPDATE runs SET chat_id = ? WHERE id = ?`, fresh.ID, legacy.ID)
+	require.NoError(t, err)
+	_, err = botCreate("legacy-empty-routed-by", "acme/atlas", true)
+	require.ErrorIs(t, err, ErrIdempotencyConflict, "empty routed_by with mismatched chat is still refused")
+}
+
 // Scenario: issue #1334, decision 6. The main Bot, given a to-do no project Bot fits, keeps it and says why: the item
 // carries its reason, shown as not passed. A project Bot cannot say it, nor the main Bot on an item it does not have;
 // passing the item on clears the reason.

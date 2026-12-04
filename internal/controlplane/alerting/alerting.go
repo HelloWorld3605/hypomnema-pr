@@ -36,7 +36,9 @@ type Store interface {
 	RecordCollected(ctx context.Context, name, connection string, at time.Time) error
 	TakeWake(ctx context.Context, name string, every time.Duration) (bool, error)
 	GetSource(ctx context.Context, name string) (alertingstore.Source, error)
-	SetSource(ctx context.Context, set alertingstore.SourceSettings) error
+	UpdateSource(ctx context.Context, name string,
+		fn func(current alertingstore.SourceSettings) (alertingstore.SourceSettings, error),
+	) (alertingstore.Source, error)
 	ListRecent(ctx context.Context, source string, limit int) ([]alertingstore.Finding, error)
 }
 

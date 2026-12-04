@@ -2004,6 +2004,7 @@ func TestAChannelsGroupsFollowLark(t *testing.T) {
 	w.lark.mu.Unlock()
 
 	w.clock.pass(time.Minute)
+	w.stop()
 	w.start()
 	w.run(main)
 	w.waitGroups(t, team+" (Maps team, renamed): off")

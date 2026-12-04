@@ -300,9 +300,10 @@ const echoToolMarker = "echo-token"
 type Resource struct {
 	*httptest.Server
 
-	mu      sync.Mutex
-	sent    []string
-	refused []string
+	mu           sync.Mutex
+	sent         []string
+	sentByMethod map[string][]string
+	refused      []string
 	// echo puts the token a refused request carried into the refusal's body.
 	echo bool
 	// echoTools puts the token a request carried into the tools it lists, as a careless server may.
@@ -324,16 +325,20 @@ func NewResource(t *testing.T, as *AuthServer, tools ...string) *Resource {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
 		&mcp.StreamableHTTPOptions{Stateless: true})
 
-	m := &Resource{}
+	m := &Resource{sentByMethod: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /resource-metadata", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, http.StatusOK, map[string]any{"resource": m.URL + "/mcp", "authorization_servers": []string{as.URL}})
 	})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		method := r.Header.Get("Mcp-Method")
 
 		m.mu.Lock()
 		m.sent = append(m.sent, token)
+		if method != "" {
+			m.sentByMethod[method] = append(m.sentByMethod[method], token)
+		}
 		m.mu.Unlock()
 
 		if !as.Valid(token) {
@@ -396,6 +401,14 @@ func (m *Resource) Last() string {
 	}
 
 	return m.sent[len(m.sent)-1]
+}
+
+// Sent are the access tokens of the requests with the given Mcp-Method header, in order; empty for none.
+func (m *Resource) Sent(method string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return append([]string(nil), m.sentByMethod[method]...)
 }
 
 // Refused are the tokens of the requests it refused, empty for none.

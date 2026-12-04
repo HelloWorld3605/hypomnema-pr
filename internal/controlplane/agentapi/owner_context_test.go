@@ -116,7 +116,7 @@ func TestAReadRunOnlyAddsToTheOwnersContext(t *testing.T) {
 
 	note, err := sw.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
 	require.NoError(t, err)
-	assert.Equal(t, people+strings.TrimSuffix(process, "\n"), note.Text)
+	assert.Equal(t, people+process, note.Text)
 
 	added, err := sw.svc.Memories().ReadNote(ctx, dir, topic)
 	require.NoError(t, err)
@@ -363,7 +363,7 @@ func TestReviewScheduledBriefMustOnlyAdd(t *testing.T) {
 
 	kept, err := w.svc.Memories().ReadNote(ctx, dir, memorystore.ContextFile)
 	require.NoError(t, err)
-	assert.Equal(t, core+added, kept.Text, "the old line stays, the new one beside it")
+	assert.Equal(t, core+added+"\n", kept.Text, "the old line stays, the new one beside it")
 
 	// The owner answers in the run's chat: his turn, every command.
 	asked, err := w.svc.AddChatMessage(ctx, chat, orchestration.ChatOwner, "bỏ dòng cũ về hóa đơn Lumen đi em")

@@ -755,7 +755,12 @@ func (ch *change) insert(ctx context.Context, c Command) (string, error) {
 	added := splitLines(*c.InsertText)
 	lines = slices.Insert(lines, at, added...)
 
-	if err := ch.save(ctx, rel, strings.Join(lines, "\n")); err != nil {
+	updated := strings.Join(lines, "\n")
+	if strings.HasSuffix(text, "\n") {
+		updated += "\n"
+	}
+
+	if err := ch.save(ctx, rel, updated); err != nil {
 		return "", err
 	}
 

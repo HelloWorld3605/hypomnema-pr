@@ -379,6 +379,8 @@ type Reading struct {
 // when that is not each account's own (firstServed), so the providers are made it at once (VendorModels.UpdateRuntime).
 // A part that cannot be read keeps what was known and says why; only an account that is not there is an error.
 func (s *Service) Reread(ctx context.Context, id string) (Reading, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Reading{}, err

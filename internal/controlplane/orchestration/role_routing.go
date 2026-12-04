@@ -65,24 +65,113 @@ func chosenRoleChain(ctx context.Context, q *store.Queries, task store.Task) ([]
 	if !task.Model.Valid {
 		return chain, nil
 	}
-	runtime := task.Runtime.String
-	if runtime == "" && len(chain) > 0 {
-		runtime = chain[0].Runtime
-	}
-	if task.Profile == "reviewer" {
-		vendor := profilestore.ModelVendor(runtime, task.Model.String)
-		if vendor == "" || vendor == task.AuthorVendor {
-			return nil, fmt.Errorf("%w: the reviewer needs a model from another vendor", ErrInvalid)
-		}
-	}
 	provider, model, err := profilestore.ModelRef(task.Model.String)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := profilestore.CheckModelTx(ctx, q, runtime, provider, model, task.Effort.String); err != nil {
+	if task.Profile == "reviewer" {
+		vendor := profilestore.ModelVendor(task.Runtime.String, task.Model.String)
+		if vendor == "" || vendor == task.AuthorVendor {
+			return nil, fmt.Errorf("%w: the reviewer needs a model from another vendor", ErrInvalid)
+		}
+	}
+	runtime, err := modelRuntime(ctx, q, task, chain, provider, model)
+	if err != nil {
 		return nil, err
 	}
 	return []profilestore.RoleEntry{{Runtime: runtime, Provider: provider, Model: model}}, nil
+}
+
+var routingKinds = []string{"broad", "narrow", "quick"}
+
+// modelRuntime picks the runtime for a role-routed Task that names a model (issue #1844): its explicit runtime when
+// given, else the runtime the role routing pairs with that provider and model (the Task's own chain first, then the
+// rest of the role routing), falling back to the chain's first runtime that CheckModelTx accepts for that model.
+func modelRuntime(ctx context.Context, q *store.Queries, task store.Task, chain []profilestore.RoleEntry,
+	provider, model string,
+) (string, error) {
+	if rt := task.Runtime.String; rt != "" {
+		if _, err := profilestore.CheckModelTx(ctx, q, rt, provider, model, task.Effort.String); err != nil {
+			return "", err
+		}
+		return rt, nil
+	}
+	if provider != "" && model != "" {
+		rt := pairedRuntime(chain, provider, model)
+		if rt == "" {
+			var err error
+			rt, err = routingPairedRuntime(ctx, q, task.Profile, task.Kind, provider, model)
+			if err != nil {
+				return "", err
+			}
+		}
+		if rt != "" {
+			if _, err := profilestore.CheckModelTx(ctx, q, rt, provider, model, task.Effort.String); err != nil {
+				return "", err
+			}
+			return rt, nil
+		}
+	}
+	var firstErr error
+	tried := make(map[string]bool, len(chain))
+	for _, entry := range chain {
+		if tried[entry.Runtime] {
+			continue
+		}
+		tried[entry.Runtime] = true
+		_, err := profilestore.CheckModelTx(ctx, q, entry.Runtime, provider, model, task.Effort.String)
+		if err == nil {
+			return entry.Runtime, nil
+		}
+		if !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrNotFound) {
+			return "", err
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		return "", firstErr
+	}
+	if _, err := profilestore.CheckModelTx(ctx, q, "", provider, model, task.Effort.String); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+func pairedRuntime(chain []profilestore.RoleEntry, provider, model string) string {
+	for _, entry := range chain {
+		if entry.Provider == provider && entry.Model == model {
+			return entry.Runtime
+		}
+	}
+	return ""
+}
+
+// routingPairedRuntime finds the runtime paired with provider/model elsewhere in the role routing when the Task's own
+// chain does not name it: other kinds of the same role first, then the remaining roles.
+func routingPairedRuntime(ctx context.Context, q *store.Queries, role, kind, provider, model string) (string, error) {
+	roles := append([]string{role}, profilestore.Roles...)
+	seenRole := make(map[string]bool, len(roles))
+	for _, r := range roles {
+		if seenRole[r] {
+			continue
+		}
+		seenRole[r] = true
+		for _, k := range routingKinds {
+			if r == role && k == kind {
+				continue
+			}
+			other, err := profilestore.RoleChainTx(ctx, q, r, k)
+			if err != nil {
+				return "", err
+			}
+			if rt := pairedRuntime(other, provider, model); rt != "" {
+				return rt, nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func resolveRoleEntry(ctx context.Context, q *store.Queries, version store.ProfileVersion, task store.Task,

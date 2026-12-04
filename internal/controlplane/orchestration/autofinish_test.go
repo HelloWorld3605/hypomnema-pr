@@ -399,3 +399,147 @@ func TestATrackedPullRequestSettlesAfterItsFollowUpIsCanceled(t *testing.T) {
 	assert.Equal(t, []string{w.run.ID}, w.sweep(t), "the pull request found before the cancel is read and settled")
 	assert.Equal(t, RunFinished, w.runStatus(t, w.run.ID))
 }
+
+// Issue #1843: a stale closed poll must not overwrite a reopened pull request, and the startup sweep must wake the
+// coordinator before finishing a Run.
+
+func TestAStaleClosedPollDoesNotOverwriteAReopenedPullRequestOfAnEndedTask(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	ctx := t.Context()
+
+	p.state.Failed = []string{"Required"}
+	p.follow(t)
+	require.Equal(t, TaskReady, w.task(p.task.ID).Status, "the author was sent a follow-up")
+	require.NoError(t, w.s.CancelTask(ctx, p.task.ID))
+	p.deliver(t)
+
+	d, err := store.New(w.db).LastDispatchOfTask(ctx, p.task.ID)
+	require.NoError(t, err)
+
+	req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+
+	// First race: while the minute poll is reading the host (before any close), the App records closed then reopened,
+	// and the poll returns the stale closed state.
+	staleClosedDuringReopen := func(ctx context.Context, _ FollowedRequest) (
+		githost.Request, githost.RequestState, error,
+	) {
+		n, err := w.s.SettleClosedPullRequest(ctx, req, closed)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		n, err = w.s.ReopenPullRequest(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		return req, closed, nil
+	}
+
+	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosedDuringReopen, true))
+
+	states, err := store.New(w.db).PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+		TaskID: nullString(p.task.ID), DispatchID: nullString(d.ID),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"failed", "closed", "reopened"}, states, "stale closed poll must not overwrite reopened")
+
+	p.deliver(t)
+	*p.state = githost.RequestState{Status: githost.RequestOpen, Head: "0c0ffee1"}
+	p.follow(t)
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t), "the pull request is open again, so the Run stays open")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+
+	// Second race: already reopened before the poll started; another close+reopen occurs during the poll.
+	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosedDuringReopen, true))
+
+	states, err = store.New(w.db).PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+		TaskID: nullString(p.task.ID), DispatchID: nullString(d.ID),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"failed", "closed", "reopened", "closed", "reopened"}, states,
+		"stale closed poll must not overwrite a second reopen either")
+
+	p.deliver(t)
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t))
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+
+	// A genuine close with no concurrent reopen still settles and finishes the Run.
+	*p.state = closed
+	p.follow(t)
+	p.deliver(t)
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+	assert.Equal(t, RunFinished, w.runStatus(t, w.run.ID))
+}
+
+func TestAStaleClosedPollDoesNotOverwriteAReopenedFollowedPullRequest(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	ctx := t.Context()
+
+	p.follow(t)
+	p.deliver(t)
+
+	d, err := store.New(w.db).LastDispatchOfTask(ctx, p.task.ID)
+	require.NoError(t, err)
+
+	req := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1802}
+	closed := githost.RequestState{Status: githost.RequestClosed, Head: "0c0ffee1"}
+
+	staleClosedDuringReopen := func(ctx context.Context, _ FollowedRequest) (
+		githost.Request, githost.RequestState, error,
+	) {
+		n, err := w.s.SettleClosedPullRequest(ctx, req, closed)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		n, err = w.s.ReopenPullRequest(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+
+		return req, closed, nil
+	}
+
+	require.NoError(t, w.s.FollowPullRequests(ctx, staleClosedDuringReopen, true))
+
+	states, err := store.New(w.db).PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+		TaskID: nullString(p.task.ID), DispatchID: nullString(d.ID),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"closed", "reopened"}, states, "stale closed poll must not overwrite reopened")
+
+	p.deliver(t)
+	w.advance(24 * time.Hour)
+	assert.Empty(t, w.sweep(t), "the pull request is open again, so the Run stays open")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+}
+
+func TestAStartupSweepWakesTheCoordinatorBeforeFinishingTheRun(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	p := newPRRun(t, w)
+	ctx := t.Context()
+
+	*p.state = githost.RequestState{Status: githost.RequestMerged, Head: "0c0ffee1"}
+	p.follow(t)
+	// Simulate a stop right after the merge event was recorded, before WakeChats wrote the wake-up.
+	w.advance(10 * autoFinishAfter)
+
+	assert.Empty(t, w.sweep(t), "the startup sweep writes pending wakes first and leaves the Run open")
+	assert.Equal(t, RunOpen, w.runStatus(t, w.run.ID))
+
+	require.NoError(t, w.s.MarkDelivered(ctx, p.chat, 1<<40))
+	assert.Empty(t, w.sweep(t), "the quiet window starts when the wake is delivered")
+
+	w.advance(autoFinishAfter)
+	assert.Equal(t, []string{w.run.ID}, w.sweep(t))
+	assert.Equal(t, RunFinished, w.runStatus(t, w.run.ID))
+}

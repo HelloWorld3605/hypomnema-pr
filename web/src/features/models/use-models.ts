@@ -9,6 +9,8 @@ import {
   getAudioQueryKey,
   getDecisionsOptions,
   getDecisionsQueryKey,
+  getGatewayEgressOptions,
+  getGatewayEgressQueryKey,
   getGatewayUsageOptions,
   getImagesOptions,
   getImagesQueryKey,
@@ -29,7 +31,15 @@ import {
   listProvidersOptions,
   listProvidersQueryKey,
 } from "@/api/generated/@tanstack/react-query.gen"
-import { getAccountLimits, hideProviderModel, showProviderModel } from "@/api/generated/sdk.gen"
+import {
+  bindAccountEgress,
+  getAccountLimits,
+  hideProviderModel,
+  setGatewayEgressNode,
+  setGatewayEgressProvider,
+  showProviderModel,
+  testAccountEgress,
+} from "@/api/generated/sdk.gen"
 import type { AccountLimits, Audio, Decisions, Images, WebSearch } from "@/api/generated/types.gen"
 import { callsOf, everyCall } from "@/lib/query-keys"
 
@@ -259,5 +269,53 @@ export function useGatewayRequests(
       query: { period, failed: failedOnly || undefined, offset, limit },
     }),
     placeholderData: keepPreviousData,
+  })
+}
+
+// The node egress pool's switches and nodes (issue #1825). Off until the owner turns a provider on.
+export function useGatewayEgress() {
+  return useQuery({ ...getGatewayEgressOptions(), refetchInterval: 30_000 })
+}
+
+// useSetProviderEgress turns one provider's pool on or off.
+export function useSetProviderEgress() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ provider, enabled }: { provider: string; enabled: boolean }) =>
+      setGatewayEgressProvider({ path: { provider }, body: { enabled } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useSetNodeEgress leaves a node in or out of the pool.
+export function useSetNodeEgress() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ nodeId, enabled }: { nodeId: string; enabled: boolean }) =>
+      setGatewayEgressNode({ path: { node_id: nodeId }, body: { enabled } }),
+    onSuccess: (answer) => queryClient.setQueryData(getGatewayEgressQueryKey(), answer.data),
+  })
+}
+
+// useBindAccountEgress fixes an account to a node, or returns it to automatic assignment.
+export function useBindAccountEgress() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ accountId, nodeId }: { accountId: string; nodeId: string }) =>
+      bindAccountEgress({ path: { account_id: accountId }, body: { node_id: nodeId } }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: listAccountsQueryKey() })
+      await queryClient.invalidateQueries({ queryKey: getGatewayEgressQueryKey() })
+    },
+  })
+}
+
+// useTestAccountEgress asks through the account's node for the address a provider would see.
+export function useTestAccountEgress() {
+  return useMutation({
+    mutationFn: (accountId: string) => testAccountEgress({ path: { account_id: accountId } }),
   })
 }

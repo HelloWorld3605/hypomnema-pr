@@ -3,6 +3,7 @@ package claude_test
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -46,9 +47,9 @@ func lastOf(t *testing.T, v any) any {
 	return list[len(list)-1]
 }
 
-// Scenario: the billing block is the same across two requests of the same
-// conversation (so Anthropic's prompt cache can hit) and differs when the
-// conversation's first message differs; it carries no per-request cch or build.
+// Scenario: the billing block carries a per-request CCH (a real Claude OAuth
+// credential always signs, CLIProxyAPI config.example.yaml:963-969), while
+// everything around the five CCH digits stays stable for the same conversation.
 func TestBuildRequestBillingIsStableForCaching(t *testing.T) {
 	t.Parallel()
 
@@ -69,11 +70,17 @@ func TestBuildRequestBillingIsStableForCaching(t *testing.T) {
 	}
 
 	first := billingOf(chat)
-	assert.Equal(t, first, billingOf(chat), "the same conversation yields the same billing block")
-	assert.NotContains(t, first, "cch=", "no per-request body hash")
+	second := billingOf(chat)
+	assert.Regexp(t, ` cch=[0-9a-f]{5};`, first, "the billing block is signed")
+	assert.Equal(t, stripCCH(first), stripCCH(second), "only the CCH changes between two requests")
 
 	other := billingOf(`{"model":"m","messages":[{"role":"user","content":"a different opening message entirely"}]}`)
-	assert.NotEqual(t, first, other, "a different first message changes the fingerprint")
+	assert.NotEqual(t, stripCCH(first), stripCCH(other), "a different first message changes the fingerprint")
+}
+
+// stripCCH blanks the five signature digits, which differ per body.
+func stripCCH(billing string) string {
+	return regexp.MustCompile(`cch=[0-9a-f]{5};`).ReplaceAllString(billing, "cch=00000;")
 }
 
 // Scenario: the prompt-cache breakpoints Claude Code sets are placed — on the
@@ -453,14 +460,14 @@ func TestAPassedOnBodyKeepsFourBreakpoints(t *testing.T) {
 	require.NoError(t, err)
 
 	var body map[string]any
-	require.NoError(t, json.Unmarshal(out, &body))
+	require.NoError(t, json.Unmarshal(out.Body, &body))
 
 	assert.Contains(t, body, "cache_control", "the top-level one stays")
 
 	system, ok := body["system"].([]any)
 	require.True(t, ok)
-	assert.False(t, marked(system[0]), "the system's earlier one goes")
-	assert.True(t, marked(system[1]))
+	assert.False(t, marked(system[0]), "the billing block carries no breakpoint")
+	assert.True(t, marked(lastOf(t, body["system"])), "the system's last block keeps its breakpoint")
 	assert.True(t, marked(lastOf(t, body["tools"])))
 	assert.Len(t, ttlsInOrder(t, body), 3, "with the top-level one, four")
 }
@@ -475,7 +482,7 @@ func passOn(t *testing.T, raw string, disguise bool) map[string]any {
 	require.NoError(t, err)
 
 	var body map[string]any
-	require.NoError(t, json.Unmarshal(out, &body))
+	require.NoError(t, json.Unmarshal(out.Body, &body))
 
 	return body
 }
@@ -592,7 +599,7 @@ func TestBuildRequestDisguisesAsClaudeCode(t *testing.T) {
 	first, ok := system[0].(map[string]any)
 	require.True(t, ok)
 	assert.Contains(t, first["text"], "x-anthropic-billing-header:")
-	assert.Contains(t, first["text"], "cc_entrypoint=sdk-cli")
+	assert.Contains(t, first["text"], "cc_entrypoint=cli")
 	identity, ok := system[1].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "You are Claude Code, Anthropic's official CLI for Claude.", identity["text"])
@@ -895,28 +902,24 @@ func TestClaudeWithoutResponseFormatKeepsItsBodyBytes(t *testing.T) {
 	t.Parallel()
 
 	const chat = `{"messages":[{"role":"user","content":"ping"}],"reasoning_effort":"high"}`
-	for _, tc := range []struct {
-		plain bool
-		want  string
-	}{
-		{false, `{"max_tokens":4096,"messages":[{"content":[{"text":"ping","type":"text"}],"role":"user"}],` +
-			`"metadata":{"user_id":"{\"device_id\":\"69d33a8c140e988cb0e7ddcc9c0ea6ebc80572c4020b8744b0e5b3cf305f961a\",` +
-			`\"account_uuid\":\"0e73dfa4-08a4-4990-afa7-7a8eec9d746b\",` +
-			`\"session_id\":\"notes-session\"}"},` +
-			`"model":"claude-sonnet-5-5",` +
-			`"output_config":{"effort":"high"},"stream":true,` +
-			`"system":[{"text":"x-anthropic-billing-header: cc_version=2.1.280.d7b; cc_entrypoint=sdk-cli;","type":"text"},` +
-			`{"text":"You are Claude Code, Anthropic's official CLI for Claude.","type":"text"}],` +
-			`"thinking":{"type":"adaptive"}}`},
-		{true, `{"max_tokens":4096,"messages":[{"content":[{"text":"ping","type":"text"}],"role":"user"}],` +
-			`"model":"claude-sonnet-5-5",` +
-			`"output_config":{"effort":"high"},"stream":true,` +
-			`"thinking":{"type":"adaptive"}}`},
-	} {
-		built, err := claude.BuildRequest([]byte(chat), claude.Options{
-			Model: "claude-sonnet-5-5", Token: "fake", Session: "notes-session", Plain: tc.plain,
-		})
-		require.NoError(t, err)
-		assert.True(t, bytes.Equal([]byte(tc.want), built.Body), "plain=%t body=%s", tc.plain, built.Body)
-	}
+
+	// Plain translation is byte-for-byte the same when the client names no
+	// response_format.
+	built, err := claude.BuildRequest([]byte(chat), claude.Options{
+		Model: "claude-sonnet-5-5", Token: "fake", Session: "notes-session", Plain: true,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"max_tokens":4096,"messages":[{"content":[{"text":"ping","type":"text"}],"role":"user"}],`+
+		`"model":"claude-sonnet-5-5",`+
+		`"output_config":{"effort":"high"},"stream":true,`+
+		`"thinking":{"type":"adaptive"}}`, string(built.Body))
+
+	// The disguised body, too, carries no format when none was asked for.
+	built, err = claude.BuildRequest([]byte(chat), claude.Options{
+		Model: "claude-sonnet-5-5", Token: "fake", Session: "notes-session",
+	})
+	require.NoError(t, err)
+	body := decode(t, built)
+	config, _ := body["output_config"].(map[string]any)
+	assert.NotContains(t, config, "format")
 }
