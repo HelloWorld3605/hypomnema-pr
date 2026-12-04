@@ -905,7 +905,7 @@ func TestClaudeWithoutResponseFormatKeepsItsBodyBytes(t *testing.T) {
 			`\"session_id\":\"notes-session\"}"},` +
 			`"model":"claude-sonnet-5-5",` +
 			`"output_config":{"effort":"high"},"stream":true,` +
-			`"system":[{"text":"x-anthropic-billing-header: cc_version=2.1.321.d7b; cc_entrypoint=sdk-cli;","type":"text"},` +
+			`"system":[{"text":"x-anthropic-billing-header: cc_version=2.1.321.cf7; cc_entrypoint=sdk-cli;","type":"text"},` +
 			`{"text":"You are Claude Code, Anthropic's official CLI for Claude.","type":"text"}],` +
 			`"thinking":{"type":"adaptive"}}`},
 		{true, `{"max_tokens":4096,"messages":[{"content":[{"text":"ping","type":"text"}],"role":"user"}],` +
