@@ -72,3 +72,7 @@ UPDATE questions SET updated_at = @now, remind_at = @remind_at WHERE id = @id;
 -- #1219, decision 5).
 SELECT id, CAST(COALESCE(json_extract(result, '$.summary'), '') AS TEXT) AS summary FROM dispatches
 WHERE id IN (SELECT value FROM json_each(CAST(@ids AS TEXT))) AND result IS NOT NULL;
+
+-- name: CountOpenOwnerQuestionsOfRun :one
+-- The questions a Run's workers ask the owner and he has not answered (issue #1802).
+SELECT count(*) FROM questions WHERE run_id = @run_id AND status = 'open' AND addressed_to = 'owner';

@@ -11,6 +11,47 @@ import (
 	"strings"
 )
 
+const countFreshMergedCIWaitsOfRun = `-- name: CountFreshMergedCIWaitsOfRun :one
+SELECT count(*) FROM events e
+WHERE e.run_id = ?1 AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+  AND json_extract(e.payload, '$.state') = 'merged'
+  AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
+  AND e.created_at > ?2
+  AND NOT EXISTS (
+    SELECT 1 FROM events w
+    WHERE w.task_id = e.task_id AND w.kind = 'escalation' AND json_extract(w.payload, '$.kind') = 'merged_ci'
+      AND json_extract(w.payload, '$.merge_commit') = json_extract(e.payload, '$.merge_commit'))
+`
+
+type CountFreshMergedCIWaitsOfRunParams struct {
+	RunID sql.NullString
+	Since int64
+}
+
+// The merges of a Run whose CI on the base no wake-up has told yet and that were recorded after since (issue #1802):
+// MergedCIWaits of one Run, bounded.
+func (q *Queries) CountFreshMergedCIWaitsOfRun(ctx context.Context, arg CountFreshMergedCIWaitsOfRunParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFreshMergedCIWaitsOfRun, arg.RunID, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUndeliveredWakesOfRun = `-- name: CountUndeliveredWakesOfRun :one
+SELECT count(*) FROM chat_messages m JOIN runs r ON r.chat_id = m.chat_id
+WHERE r.id = ?1 AND m.event_seq IS NOT NULL AND m.delivered_at IS NULL
+  AND m.event_seq IN (SELECT seq FROM events WHERE run_id = ?1)
+`
+
+// The wake-ups for events of a Run that pi of its chat was not given yet (issue #1802): its Bot is busy, or they
+// wait in the queue. From the chat's messages by chat_messages (chat_id, event_seq).
+func (q *Queries) CountUndeliveredWakesOfRun(ctx context.Context, runID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countUndeliveredWakesOfRun, runID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const insertEvent = `-- name: InsertEvent :exec
 INSERT INTO events (kind, run_id, task_id, dispatch_id, question_id, node_id, payload, created_at)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -41,6 +82,18 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) error 
 	return err
 }
 
+const lastEventAtOfRun = `-- name: LastEventAtOfRun :one
+SELECT CAST(coalesce(max(created_at), 0) AS INTEGER) AS at FROM events WHERE run_id = ?1
+`
+
+// When the last event of a Run was written (issue #1802): its Tasks' ends, its pull requests' settling, its wakes.
+func (q *Queries) LastEventAtOfRun(ctx context.Context, runID sql.NullString) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lastEventAtOfRun, runID)
+	var at int64
+	err := row.Scan(&at)
+	return at, err
+}
+
 const lastEventSeq = `-- name: LastEventSeq :one
 SELECT CAST(coalesce(max(seq), 0) AS INTEGER) AS seq FROM events
 `
@@ -50,6 +103,21 @@ func (q *Queries) LastEventSeq(ctx context.Context) (int64, error) {
 	var seq int64
 	err := row.Scan(&seq)
 	return seq, err
+}
+
+const lastWakeActivityOfRun = `-- name: LastWakeActivityOfRun :one
+SELECT CAST(coalesce(max(coalesce(m.delivered_at, m.created_at)), 0) AS INTEGER) AS at
+FROM chat_messages m JOIN runs r ON r.chat_id = m.chat_id
+WHERE r.id = ?1 AND m.event_seq IN (SELECT seq FROM events WHERE run_id = ?1)
+`
+
+// When the last wake-up for an event of a Run was written or given to pi (issue #1802): the turn it starts is the
+// coordinator's time to act.
+func (q *Queries) LastWakeActivityOfRun(ctx context.Context, runID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, lastWakeActivityOfRun, runID)
+	var at int64
+	err := row.Scan(&at)
+	return at, err
 }
 
 const latestRunTaskEvent = `-- name: LatestRunTaskEvent :one
@@ -65,6 +133,91 @@ func (q *Queries) LatestRunTaskEvent(ctx context.Context, runID sql.NullString) 
 	var payload string
 	err := row.Scan(&payload)
 	return payload, err
+}
+
+const listDispatchResultsOfRun = `-- name: ListDispatchResultsOfRun :many
+SELECT d.id, d.result FROM dispatches d JOIN tasks t ON t.id = d.task_id
+WHERE t.run_id = ?1 AND d.result IS NOT NULL AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-'
+`
+
+type ListDispatchResultsOfRunRow struct {
+	ID     string
+	Result sql.NullString
+}
+
+// The reports of the Dispatches of a Run's Tasks that are not reviews (issue #1802), for the pull requests their
+// evidence names.
+func (q *Queries) ListDispatchResultsOfRun(ctx context.Context, runID string) ([]ListDispatchResultsOfRunRow, error) {
+	rows, err := q.db.QueryContext(ctx, listDispatchResultsOfRun, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDispatchResultsOfRunRow{}
+	for rows.Next() {
+		var i ListDispatchResultsOfRunRow
+		if err := rows.Scan(&i.ID, &i.Result); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEndedTaskPullRequests = `-- name: ListEndedTaskPullRequests :many
+SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND l.url <> '' AND t.status IN ('failed', 'canceled')
+ORDER BY l.dispatch_id
+`
+
+type ListEndedTaskPullRequestsRow struct {
+	DispatchID string
+	Url        string
+	TaskID     string
+	RunID      string
+	RepoHost   sql.NullString
+	Repo       sql.NullString
+}
+
+// The pull requests found for the Dispatches of Tasks of open Runs that ended other than succeeded (issue #1802).
+// The Run still waits for their merge or close, so they are read and settled on the Dispatch that found them, even
+// though no branch of a followed Task leads to it. A Task still at work or succeeded is left to the followed pass,
+// which reads its last Dispatch.
+func (q *Queries) ListEndedTaskPullRequests(ctx context.Context) ([]ListEndedTaskPullRequestsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listEndedTaskPullRequests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEndedTaskPullRequestsRow{}
+	for rows.Next() {
+		var i ListEndedTaskPullRequestsRow
+		if err := rows.Scan(
+			&i.DispatchID,
+			&i.Url,
+			&i.TaskID,
+			&i.RunID,
+			&i.RepoHost,
+			&i.Repo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listEvents = `-- name: ListEvents :many
@@ -157,6 +310,72 @@ func (q *Queries) ListLatestTaskEventsOfOpenRuns(ctx context.Context, runIds []s
 	for rows.Next() {
 		var i ListLatestTaskEventsOfOpenRunsRow
 		if err := rows.Scan(&i.RunID, &i.Payload); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenRunIDs = `-- name: ListOpenRunIDs :many
+SELECT id FROM runs WHERE status = 'open' AND EXISTS (SELECT 1 FROM tasks WHERE run_id = runs.id) ORDER BY created_at, id
+`
+
+// The open Runs that have at least one Task (issue #1802), by runs_open.
+func (q *Queries) ListOpenRunIDs(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenRunIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSettledPullRequestDispatches = `-- name: ListSettledPullRequestDispatches :many
+SELECT d.id AS dispatch_id, d.task_id, t.run_id FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE lower(l.url) = lower(CAST(?1 AS TEXT)) AND r.status = 'open'
+`
+
+type ListSettledPullRequestDispatchesRow struct {
+	DispatchID string
+	TaskID     string
+	RunID      string
+}
+
+// The Dispatches of open Runs whose pull request, found at url, was last settled closed (issue #1802): the ones a
+// reopening makes followed again. GitHub compares repository names without case, and the App lower-cases them
+// (RepositoryName), while a report's evidence keeps the owner's capitals, so the URLs are compared without case.
+func (q *Queries) ListSettledPullRequestDispatches(ctx context.Context, url string) ([]ListSettledPullRequestDispatchesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledPullRequestDispatches, url)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSettledPullRequestDispatchesRow{}
+	for rows.Next() {
+		var i ListSettledPullRequestDispatchesRow
+		if err := rows.Scan(&i.DispatchID, &i.TaskID, &i.RunID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -325,8 +544,11 @@ func (q *Queries) OpenMergedCIWaits(ctx context.Context) ([]OpenMergedCIWaitsRow
 }
 
 const pullRequestEscalationOf = `-- name: PullRequestEscalationOf :one
-SELECT CAST(count(*) AS INTEGER) AS n FROM events
-WHERE task_id = ?1 AND dispatch_id = ?2 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+SELECT CAST(coalesce((
+    SELECT CASE WHEN json_extract(payload, '$.state') = 'reopened' THEN 0 ELSE 1 END FROM events
+    WHERE task_id = ?1 AND dispatch_id = ?2 AND kind = 'escalation'
+      AND json_extract(payload, '$.kind') = 'pull_request'
+    ORDER BY seq DESC LIMIT 1), 0) AS INTEGER) AS n
 `
 
 type PullRequestEscalationOfParams struct {
@@ -334,13 +556,36 @@ type PullRequestEscalationOfParams struct {
 	DispatchID sql.NullString
 }
 
-// Whether the pull request a Dispatch reported was already settled (issue #1053): its escalation of kind
-// pull_request.
+// Whether the pull request a Dispatch reported was already settled (issue #1053): it has an escalation of kind
+// pull_request, the last of them not a reopening (issue #1802: a reopened pull request is followed again).
 func (q *Queries) PullRequestEscalationOf(ctx context.Context, arg PullRequestEscalationOfParams) (int64, error) {
 	row := q.db.QueryRowContext(ctx, pullRequestEscalationOf, arg.TaskID, arg.DispatchID)
 	var n int64
 	err := row.Scan(&n)
 	return n, err
+}
+
+const pullRequestLatestState = `-- name: PullRequestLatestState :one
+SELECT CAST(coalesce((
+    SELECT json_extract(payload, '$.state') FROM events
+    WHERE run_id = ?1 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+      AND lower(json_extract(payload, '$.pull_request')) = lower(CAST(?2 AS TEXT))
+      AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
+    ORDER BY seq DESC LIMIT 1), '') AS TEXT) AS state
+`
+
+type PullRequestLatestStateParams struct {
+	RunID sql.NullString
+	Url   string
+}
+
+// What the Run's last pull_request escalation about a pull request said (issue #1802): merged, closed, reopened,
+// or another state of a follow; ” when none was written.
+func (q *Queries) PullRequestLatestState(ctx context.Context, arg PullRequestLatestStateParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, pullRequestLatestState, arg.RunID, arg.Url)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }
 
 const pullRequestLookupOf = `-- name: PullRequestLookupOf :one
@@ -353,6 +598,73 @@ func (q *Queries) PullRequestLookupOf(ctx context.Context, dispatchID string) (P
 	var i PullRequestLookup
 	err := row.Scan(&i.DispatchID, &i.Url, &i.Since)
 	return i, err
+}
+
+const pullRequestStatesOf = `-- name: PullRequestStatesOf :many
+SELECT CAST(coalesce(json_extract(payload, '$.state'), '') AS TEXT) AS state FROM events
+WHERE task_id = ?1 AND dispatch_id = ?2 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+ORDER BY seq
+`
+
+type PullRequestStatesOfParams struct {
+	TaskID     sql.NullString
+	DispatchID sql.NullString
+}
+
+// What was settled of the pull request a Dispatch reported (issue #1802): the state of each of its pull_request
+// escalations, oldest first.
+func (q *Queries) PullRequestStatesOf(ctx context.Context, arg PullRequestStatesOfParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestStatesOf, arg.TaskID, arg.DispatchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var state string
+		if err := rows.Scan(&state); err != nil {
+			return nil, err
+		}
+		items = append(items, state)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const pullRequestURLsOfRun = `-- name: PullRequestURLsOfRun :many
+SELECT DISTINCT l.url FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id
+WHERE t.run_id = ?1 AND l.url <> ''
+`
+
+// The pull requests the control plane found for the Dispatches of a Run's Tasks (issue #1802), whichever Task ended
+// how: by pull_request_lookups, from the Run's Tasks by tasks_run.
+func (q *Queries) PullRequestURLsOfRun(ctx context.Context, runID string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, pullRequestURLsOfRun, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var url string
+		if err := rows.Scan(&url); err != nil {
+			return nil, err
+		}
+		items = append(items, url)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const reviewEscalationOf = `-- name: ReviewEscalationOf :one

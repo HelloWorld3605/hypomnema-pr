@@ -28,8 +28,8 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
 - **In a Bot chat** you coordinate the Run to its end: steps 0 to 4.
 - **In a session with the owner** (Claude Code, Codex), outside a Bot chat, you hand the Run off: steps 0 to 2,
   then tell the owner the Run, the chat that `runs create` named and the Tasks, and stop. That chat's Bot is
-  woken by each event and takes it from there: it answers questions, sends reviews and fix rounds, and finishes
-  the Run. Do not do step 3 or 4 yourself, and after the hand-off only observe (Waiting, below).
+  woken by each event and takes it from there: it answers questions, sends reviews and fix rounds, and reports
+  the Run (the control plane finishes it). Do not do step 3 or 4 yourself, and after the hand-off only observe (Waiting, below).
 
 0. Before a Run that comes from an issue, a document or a memory, check that its premise still holds on the base
    branch: read the code it names, or run a read-only command on the system it names. When the work is already there
@@ -58,12 +58,15 @@ A Run has one controller: the Bot of the chat it belongs to. There are two paths
    output.
 3. In a Bot chat: handle each wake-up (Waiting, below) until every Task has ended: succeeded, failed or
    canceled. A blocked Task has not ended.
-4. In a Bot chat: finish the Run with `hypomnema runs finish <run_id> --json` as soon as every Task has ended, without waiting
-   for the owner to press anything, then report to the owner per Task: the outcome, its evidence, and what is left.
-   A Task whose worker turned auto-merge on has ended only once a `pull_request` wake says its pull request
-   merged, was closed, or is not followed (Results, below; issue #1053).
-   While the owner has yet to decide on a fix you offered for a
-   failed Task, or while its review waits for a next step, leave the Run open: a finished Run takes no new Tasks.
+4. In a Bot chat: report to the owner per Task: the outcome, its evidence, and what is left. Do not finish the Run
+   yourself: the control plane finishes it (issue #1802) once every Task has ended, every pull request found for its
+   Tasks is merged or closed, no question to the owner is open, no review stall is active, and the Run has been quiet
+   for 5 minutes. A Task whose worker turned auto-merge on
+   has ended only once a `pull_request` wake says its pull request
+   merged, was closed, or is not followed (Results, below; issue #1053). To keep the Run open for a
+   follow-up, a fix round, a review Task or a wait you have planned, create that Task or send that follow-up within
+   the 5 minutes: it is an event of the Run and starts the wait again. A finished Run takes no new Tasks. You can
+   still finish or cancel a Run by hand (`hypomnema runs finish <run_id> --json`).
 
 A key is any string unique to that create, such as `health-run-1`. When a create gets no answer (a timeout, a
 dropped connection), run it again with the same `--key`: the control plane returns the first result instead of
@@ -245,7 +248,8 @@ A worker's report is a claim; the Task's record and its evidence are what count.
   not landed: keep the Run open (step 4 of the Recipe), since a finished Run takes no follow-up. When the wake says the follow-up was refused,
   create the Task with `"continues"` it names. A repository the control plane holds no token for is not
   followed: its worker used the node's login and waited for its checks itself, and the wake says so once; read
-  the pull request with the host's CLI before you finish the Run.
+  the pull request with the host's CLI; the control plane does not finish a Run with such a pull request, so finish it
+  yourself once it landed.
 - More work on a succeeded Task, such as a fix after a review or a correction the owner gives, goes to the same
   worker as a follow-up, not to a new Task:
   ```text

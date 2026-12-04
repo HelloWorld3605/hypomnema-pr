@@ -382,12 +382,32 @@ sequenceDiagram
     N->>CP: final report
     Note over CP: the Dispatch settles and its gateway key is revoked,<br/>the Task succeeds, fails, or is blocked by a Gate
     CP-->>C: a wake-up in the chat whose pi made the Run
-    C->>CP: finish the Run
+    Note over CP: the Run finishes by itself once its Tasks and pull requests ended
 ```
 
 - Runs and Tasks: create a Run, create Tasks with dependencies, cancel or reopen a Task, follow one up, finish or
   cancel a Run. A Task becomes ready when all its dependencies succeeded; a failed or canceled Task blocks every
   Task downstream of it; reopening a failed Task resets its failure count and unblocks them.
+- A Run finishes by itself (issue #1802, `orchestration/autofinish.go`; Linear moves an issue to Done when its pull
+  request merges; Orca waits a grace period before it cleans up and re-drives pending reports when a coordinator
+  binds, `6c6a59a5a43`). `FinishSettledRuns` finishes an open Run with at least one Task, in one transaction that
+  reads every condition again: all Tasks ended; no owner question and no review stall; every pull request of the
+  Run (`pull_request_lookups` of any Dispatch of any Task, and the evidence of any non-review report) has a last
+  `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
+  `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
+  repository's name, which the App lower-cases and a report keeps as the owner writes it); a pull request found for
+  a Dispatch of a Task that ended other than succeeded (failed or canceled) is still read and settled on that
+  Dispatch, by the minute's pass
+  (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
+  canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
+  (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
+  whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
+  runs no CI would hold the Run for ever); and the Run is quiet for 5 minutes (no event, no wake-up written or
+  given to its coordinator) with no wake-up still waiting in its chat. So a coordinator that is busy, or woken by a
+  Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
+  each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
+  (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
+  request that is not followed (no token) keeps its Run open for the coordinator or the owner.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from
