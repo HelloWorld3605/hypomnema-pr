@@ -5903,9 +5903,9 @@ export type ChatList = {
 export type ChatRole = 'owner' | 'coordinator' | 'tool' | 'system';
 
 /**
- * What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued.
+ * What a system message is: wake, a wake-up for an event of one of the chat's Runs; failed, pi's model call failed; stopped, the owner stopped the turn; approval, the coordinator is told the owner answered an Approval; artifact, an artifact a Bot showed, which its next revision updates; continued, the control plane restarted and woke the Bot to continue the turn the restart cut; cut, a restart cut the turn and it is not continued; mcp_app, the app of a remote MCP server's tool a Bot called.
  */
-export type ChatKind = 'wake' | 'failed' | 'stopped' | 'approval' | 'artifact' | 'continued' | 'cut';
+export type ChatKind = 'wake' | 'failed' | 'stopped' | 'approval' | 'artifact' | 'continued' | 'cut' | 'mcp_app';
 
 /**
  * One piece of a reply (text, thinking), of a tool pi ran (tool_result), or the result of a Routine's run told in the chat it was made in (routine_run: id is the run's).
@@ -6080,6 +6080,92 @@ export type Sheet = {
   truncated: boolean;
 };
 
+/**
+ * Which remote MCP server's tool an app is of.
+ */
+export type McpAppCard = {
+  id: string;
+  /**
+   * The server's Connection label, mcp:<server>.
+   */
+  server: string;
+  /**
+   * The tool's own name on its server.
+   */
+  tool: string;
+  title: string;
+};
+
+/**
+ * The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss origin; the frame's policy allows these and nothing else.
+ */
+export type McpAppCsp = {
+  connect_domains: Array<string>;
+  resource_domains: Array<string>;
+  frame_domains: Array<string>;
+  base_uri_domains: Array<string>;
+};
+
+/**
+ * An app as kept in its chat: kept as long as the chat, with its page once by its digest.
+ */
+export type McpApp = {
+  id: string;
+  chat_id: string;
+  server: string;
+  tool: string;
+  title: string;
+  /**
+   * The page's ui:// address on its server.
+   */
+  resource_uri: string;
+  /**
+   * The page's short-lived path on this server, for the src of its sandboxed frame.
+   */
+  frame_url: string;
+  csp: McpAppCsp;
+  /**
+   * Whether the page asked for a border; absent when it did not say.
+   */
+  prefers_border?: boolean;
+  /**
+   * The call's arguments.
+   */
+  tool_input: {
+    [key: string]: unknown;
+  };
+  /**
+   * The tool's result as the agent was answered, an MCP CallToolResult, credentials hidden.
+   */
+  tool_result: {
+    [key: string]: unknown;
+  };
+  created_at: string;
+};
+
+export type McpAppToolCall = {
+  /**
+   * The tool's own name on the app's server.
+   */
+  name: string;
+  arguments?: {
+    [key: string]: unknown;
+  };
+};
+
+export type McpAppToolResult = {
+  /**
+   * The tool's result, an MCP CallToolResult, credentials hidden; absent when it gave none.
+   */
+  result?: {
+    [key: string]: unknown;
+  };
+  /**
+   * Why the tool gave no result (a refusal, the server's error); absent when it gave one.
+   */
+  error?: string;
+};
+
 export type ArtifactFrame = {
   /**
    * The folder's path on this server, ending in "/".
@@ -6223,6 +6309,7 @@ export type ChatMessage = {
   event_seq?: number;
   wake?: ChatWake;
   artifact?: ArtifactCard;
+  mcp_app?: McpAppCard;
   /**
    * The Approval an approval row answers; absent for other messages.
    */
@@ -7465,6 +7552,8 @@ export type ArtifactId = string;
 export type ArtifactRevisionNumber = number;
 
 export type ChatId = string;
+
+export type McpAppId = string;
 
 export type QueueId = number;
 
@@ -16778,6 +16867,62 @@ export type DiffWorkspaceFileResponses = {
 };
 
 export type DiffWorkspaceFileResponse = DiffWorkspaceFileResponses[keyof DiffWorkspaceFileResponses];
+
+export type GetMcpAppData = {
+  body?: never;
+  path: {
+    chat_id: string;
+    mcp_app_id: string;
+  };
+  query?: never;
+  url: '/chats/{chat_id}/mcp-apps/{mcp_app_id}';
+};
+
+export type GetMcpAppErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetMcpAppError = GetMcpAppErrors[keyof GetMcpAppErrors];
+
+export type GetMcpAppResponses = {
+  /**
+   * The app.
+   */
+  200: McpApp;
+};
+
+export type GetMcpAppResponse = GetMcpAppResponses[keyof GetMcpAppResponses];
+
+export type CallMcpAppToolData = {
+  body: McpAppToolCall;
+  path: {
+    chat_id: string;
+    mcp_app_id: string;
+  };
+  query?: never;
+  url: '/chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call';
+};
+
+export type CallMcpAppToolErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type CallMcpAppToolError = CallMcpAppToolErrors[keyof CallMcpAppToolErrors];
+
+export type CallMcpAppToolResponses = {
+  /**
+   * The tool's result, or why it gave none.
+   */
+  200: McpAppToolResult;
+};
+
+export type CallMcpAppToolResponse = CallMcpAppToolResponses[keyof CallMcpAppToolResponses];
 
 export type AbortChatData = {
   body?: never;

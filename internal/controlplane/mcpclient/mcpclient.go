@@ -258,6 +258,9 @@ func (c *Client) connect(ctx context.Context, srv Server, changed func()) (*Sess
 	opts.Capabilities.AddExtension(skills.ExtensionID, nil)
 	// The client says it understands Events (events.mdx:61-75), which it uses only toward a server that offers them.
 	opts.Capabilities.AddExtension(EventsExtensionID, nil)
+	// It shows a tool's app to the owner (apps.mdx "Client (Host) Capabilities"), so a server that checks may declare
+	// its tools with their pages.
+	opts.Capabilities.AddExtension(AppsExtensionID, map[string]any{"mimeTypes": []string{AppMIMEType}})
 	if changed != nil {
 		opts.ToolListChangedHandler = func(context.Context, *mcp.ToolListChangedRequest) { changed() }
 	}

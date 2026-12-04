@@ -6148,6 +6148,50 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WorkspaceDiff" }
         default: { $ref: "#/components/responses/Error" }
+  /chats/{chat_id}/mcp-apps/{mcp_app_id}:
+    parameters:
+      - $ref: "#/components/parameters/ChatID"
+      - $ref: "#/components/parameters/MCPAppID"
+    get:
+      operationId: GetMCPApp
+      summary: An MCP app shown in the chat, and the address its page loads from (owner only)
+      description: >-
+        The app of a remote MCP server's tool a Bot called in this chat (issue #1772, decision 19): the call's
+        arguments and result, the origins its page declared, and frame_url, a short-lived address under
+        /api/v1/mcp-app-frames/ that serves the page to its sandboxed frame, which sends no sign-in, with a
+        sandboxing Content-Security-Policy made from those origins. The address lasts an hour after its last use.
+      responses:
+        "200":
+          description: The app.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPApp" }
+        default: { $ref: "#/components/responses/Error" }
+  /chats/{chat_id}/mcp-apps/{mcp_app_id}/tools/call:
+    parameters:
+      - $ref: "#/components/parameters/ChatID"
+      - $ref: "#/components/parameters/MCPAppID"
+    post:
+      operationId: CallMCPAppTool
+      summary: Run a tool of an MCP app's server for its page (owner only)
+      description: >-
+        The page's tools/call (MCP Apps): the control plane calls the tool as the chat's Bot, with the credential
+        the vault keeps, once the owner's answer for it lets it (allow runs it, ask waits on his approval card in
+        this chat, never refuses it), and only a tool of the app's own server that the Bot may use, that the
+        Connection's include and exclude lists give, and whose visibility names the app. A tool it may not call is
+        404; a call that did not run or failed answers error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MCPAppToolCall" }
+      responses:
+        "200":
+          description: The tool's result, or why it gave none.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPAppToolResult" }
+        default: { $ref: "#/components/responses/Error" }
   /chats/{chat_id}/abort:
     parameters:
       - $ref: "#/components/parameters/ChatID"
@@ -6967,6 +7011,11 @@ components:
       schema: { type: integer, minimum: 1 }
     ChatID:
       name: chat_id
+      in: path
+      required: true
+      schema: { type: string, minLength: 1 }
+    MCPAppID:
+      name: mcp_app_id
       in: path
       required: true
       schema: { type: string, minLength: 1 }
@@ -13449,8 +13498,9 @@ components:
         Approval; artifact, an artifact a Bot showed, which its next
         revision updates; continued, the control plane restarted and woke
         the Bot to continue the turn the restart cut; cut, a restart cut the
-        turn and it is not continued.
-      enum: [wake, failed, stopped, approval, artifact, continued, cut]
+        turn and it is not continued; mcp_app, the app of a remote MCP
+        server's tool a Bot called.
+      enum: [wake, failed, stopped, approval, artifact, continued, cut, mcp_app]
     ChatPart:
       type: object
       description: >-
@@ -13627,6 +13677,72 @@ components:
             Rows past the sheet's 500,000 characters, or past what the
             workbook's 2,000,000 left for it, were left out; the download
             holds them.
+    MCPAppCard:
+      type: object
+      description: Which remote MCP server's tool an app is of.
+      required: [id, server, tool, title]
+      properties:
+        id: { type: string }
+        server: { type: string, description: "The server's Connection label, mcp:<server>." }
+        tool: { type: string, description: The tool's own name on its server. }
+        title: { type: string }
+    MCPAppCSP:
+      type: object
+      description: >-
+        The origins an app's page declared it needs (MCP Apps' McpUiResourceCsp), each a plain https or wss
+        origin; the frame's policy allows these and nothing else.
+      required: [connect_domains, resource_domains, frame_domains, base_uri_domains]
+      properties:
+        connect_domains: { type: array, items: { type: string } }
+        resource_domains: { type: array, items: { type: string } }
+        frame_domains: { type: array, items: { type: string } }
+        base_uri_domains: { type: array, items: { type: string } }
+    MCPApp:
+      type: object
+      description: >-
+        An app as kept in its chat: kept as long as the chat, with its page once by its digest.
+      required: [id, chat_id, server, tool, title, resource_uri, frame_url, csp, tool_input, tool_result, created_at]
+      properties:
+        id: { type: string }
+        chat_id: { type: string }
+        server: { type: string }
+        tool: { type: string }
+        title: { type: string }
+        resource_uri: { type: string, description: "The page's ui:// address on its server." }
+        frame_url:
+          type: string
+          description: The page's short-lived path on this server, for the src of its sandboxed frame.
+        csp: { $ref: "#/components/schemas/MCPAppCSP" }
+        prefers_border:
+          type: boolean
+          description: Whether the page asked for a border; absent when it did not say.
+        tool_input:
+          type: object
+          additionalProperties: true
+          description: The call's arguments.
+        tool_result:
+          type: object
+          additionalProperties: true
+          description: The tool's result as the agent was answered, an MCP CallToolResult, credentials hidden.
+        created_at: { type: string, format: date-time }
+    MCPAppToolCall:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 128, description: "The tool's own name on the app's server." }
+        arguments:
+          type: object
+          additionalProperties: true
+    MCPAppToolResult:
+      type: object
+      properties:
+        result:
+          type: object
+          additionalProperties: true
+          description: The tool's result, an MCP CallToolResult, credentials hidden; absent when it gave none.
+        error:
+          type: string
+          description: Why the tool gave no result (a refusal, the server's error); absent when it gave one.
     ArtifactFrame:
       type: object
       required: [url]
@@ -13772,6 +13888,9 @@ components:
         artifact:
           $ref: "#/components/schemas/ArtifactCard"
           description: The artifact an artifact row shows, as it is now; absent for other messages.
+        mcp_app:
+          $ref: "#/components/schemas/MCPAppCard"
+          description: The app an mcp_app row shows; absent for other messages.
         approval_id:
           type: string
           description: The Approval an approval row answers; absent for other messages.
