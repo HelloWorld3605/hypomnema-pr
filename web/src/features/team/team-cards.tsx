@@ -7,6 +7,7 @@ import { RuntimeMark } from "@/components/icons/runtime-mark"
 import { modelLine } from "@/features/bots/bots-state"
 import { IndicatorDot, StateText } from "@/features/machines/machine-cells"
 import { machineState } from "@/features/machines/machines-state"
+import { useNow } from "@/hooks/use-now"
 import { elapsed } from "@/lib/time"
 import { cn } from "@/lib/utils"
 
@@ -100,7 +101,6 @@ export const MachineCard = memo(function MachineCard({
   y,
   faded,
   selected,
-  now,
   onOpenTask,
 }: {
   node: Node
@@ -109,7 +109,6 @@ export const MachineCard = memo(function MachineCard({
   y: number
   faded: boolean
   selected?: string
-  now: number
   onOpenTask: (taskId: string) => void
 }) {
   const online = machineState(node) === "online"
@@ -156,7 +155,6 @@ export const MachineCard = memo(function MachineCard({
           <WorkLine
             key={line.taskId}
             line={line}
-            now={now}
             selected={selected === line.taskId}
             onOpen={onOpenTask}
           />
@@ -176,12 +174,10 @@ const statusWords: Partial<Record<MachineLine["status"], string>> = {
 // Task as Omnigent opens a session over its canvas).
 function WorkLine({
   line,
-  now,
   selected,
   onOpen,
 }: {
   line: MachineLine
-  now: number
   selected: boolean
   onOpen: (taskId: string) => void
 }) {
@@ -201,7 +197,7 @@ function WorkLine({
       {line.waitingSince ? (
         <span className="flex items-center gap-1.5 ps-6.5 text-xs text-needs-you">
           <span className="size-1.5 shrink-0 rounded-full bg-needs-you" aria-hidden />
-          Waiting for an answer · {elapsed(line.waitingSince, now)}
+          Waiting for an answer · <WaitingElapsed from={line.waitingSince} />
         </span>
       ) : line.activity ? (
         <span className="truncate ps-6.5 font-mono text-xs text-done">{line.activity}</span>
@@ -212,4 +208,10 @@ function WorkLine({
       )}
     </button>
   )
+}
+
+function WaitingElapsed({ from }: { from: string }) {
+  const now = useNow()
+
+  return <>{elapsed(from, now)}</>
 }
