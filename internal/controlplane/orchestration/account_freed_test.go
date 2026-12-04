@@ -483,8 +483,9 @@ func TestReviewsWaitingForCodexKeepTheirTimeWhenTheAccountHasNoFreedTime(t *test
 	}
 }
 
-// Scenario (issue #1413 kept): a review's worker meets a provider's safety refusal while Codex rests. A Codex account
-// added afterwards neither makes the Task ready nor moves it to another account or entry: it stays blocked.
+// Scenario (issue #1413 kept after #1917): once every vendor in the chain has refused a Task (blocking it with
+// blocked:policy_refusal) while Codex rests, a Codex account added afterwards neither makes the Task ready nor moves
+// it to another account or entry: it stays blocked.
 func TestAFreedAccountLeavesASafetyRefusalBlocked(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)
@@ -492,6 +493,11 @@ func TestAFreedAccountLeavesASafetyRefusalBlocked(t *testing.T) {
 	created := w.schedule().Created
 	require.Len(t, created, 1)
 	w.codexWaits(t0.Add(2 * time.Hour))
+	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailurePolicyRefusal,
+		Result: Result{Summary: "refused for safety"}}))
+	// Cross-vendor fallback (#1917) advances to Claude; when Claude also refuses, the Task blocks.
+	created = w.schedule().Created
+	require.Len(t, created, 1)
 	require.NoError(t, w.finish(w.begin(created[0]), Outcome{Class: FailurePolicyRefusal,
 		Result: Result{Summary: "refused for safety"}}))
 	require.Equal(t, "blocked:policy_refusal", w.statuses()["work"])
@@ -504,7 +510,7 @@ func TestAFreedAccountLeavesASafetyRefusalBlocked(t *testing.T) {
 		w.advance(time.Minute)
 	}
 	assert.Equal(t, "blocked:policy_refusal", w.statuses()["work"])
-	assert.Equal(t, 1, w.dispatchCount(task.ID))
+	assert.Equal(t, 2, w.dispatchCount(task.ID))
 }
 
 // Scenario (issue #1438 kept): the owner ends a Codex account's used-up limit early. #1438 ends the waits set at

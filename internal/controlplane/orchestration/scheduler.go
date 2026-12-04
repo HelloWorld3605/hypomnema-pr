@@ -835,8 +835,16 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 	if err != nil {
 		return nil, r, notFound(err, "profile version", r.versionID)
 	}
+	refused, err := refusedVendors(ctx, q, last)
+	if err != nil {
+		return nil, r, err
+	}
 	for index := range r.chainIndex {
 		name := entryName(r.chain[index])
+		if vendor := profilestore.ModelVendor(r.chain[index].Runtime, r.chain[index].Model); vendor != "" && refused[vendor] {
+			*tried = append(*tried, name+": skipped, its vendor refused this Task")
+			continue
+		}
 		earlier, err := resolveRoleEntry(ctx, q, version, task, r.chain, index)
 		if errors.Is(err, profilestore.ErrRoleEntry) {
 			*tried = append(*tried, err.Error())

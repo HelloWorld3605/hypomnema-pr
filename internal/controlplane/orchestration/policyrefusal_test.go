@@ -125,10 +125,12 @@ func TestAPolicyRefusalBlocksTheTaskUntilTheOwnerReopensIt(t *testing.T) {
 	w.dispatch(task.ID)
 }
 
-// Scenario (issue #1413): a Task routed down a role's chain is refused on its first entry. The scheduler does not
-// hand it to the chain's next entry, as it would after a rate limit: the refusal is the request's, and moving it on
-// would get past it.
-func TestAPolicyRefusalDoesNotMoveDownTheRoleChain(t *testing.T) {
+// Scenario (issue #1917, superseding #1413's block-immediately rule when another vendor is in the chain): a Task
+// routed down a role's chain is refused on its first entry after its conversation already had an answered turn. The
+// Task returns to ready (not counted towards the breaker) and the scheduler hands it off in the same worktree to the
+// next different-vendor entry. When that last vendor also refuses, all vendors in the chain have refused, so the Task
+// blocks with blocked:policy_refusal and no further Dispatch starts.
+func TestAPolicyRefusalFallsBackToNextDifferentVendorAndBlocksWhenAllRefuse(t *testing.T) {
 	t.Parallel()
 
 	w := roleWorld(t)
@@ -137,10 +139,26 @@ func TestAPolicyRefusalDoesNotMoveDownTheRoleChain(t *testing.T) {
 	require.Len(t, created, 1)
 	first := w.dispatchOf(created[0])
 	require.NotNil(t, first.ChainEntry)
+	require.Equal(t, 1, *first.ChainEntry)
 
-	require.NoError(t, w.finish(w.begin(first.ID),
+	call := w.begin(first.ID)
+	w.answered(first.ID, "ok", 1)
+	require.NoError(t, w.finish(call, Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
+	assert.Equal(t, "ready:", w.statuses()["make the change"])
+	assert.Zero(t, w.task(task.ID).FailureCount)
+
+	created = w.schedule().Created
+	require.Len(t, created, 1)
+	second := w.dispatchOf(created[0])
+	require.NotNil(t, second.ChainEntry)
+	assert.Equal(t, 2, *second.ChainEntry)
+	assert.True(t, second.Handoff)
+	assert.NotEqual(t, first.Model, second.Model)
+
+	require.NoError(t, w.finish(w.begin(second.ID),
 		Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
 	assert.Equal(t, "blocked:policy_refusal", w.statuses()["make the change"])
+	assert.Zero(t, w.task(task.ID).FailureCount)
 
 	for range 3 {
 		w.advance(time.Hour)
@@ -150,7 +168,118 @@ func TestAPolicyRefusalDoesNotMoveDownTheRoleChain(t *testing.T) {
 
 	latest, err := w.s.LatestDispatch(t.Context(), task.ID)
 	require.NoError(t, err)
-	assert.Equal(t, first.ID, latest.ID, "no Dispatch on another entry, model or account")
+	assert.Equal(t, second.ID, latest.ID, "no Dispatch once every vendor in the chain has refused")
+}
+
+// Scenario (issue #1917): a policy refusal never retries on the same vendor, skips same-vendor chain entries, never
+// returns to a refused vendor on a subsequent rate-limit fallback, and blocks immediately when no different-vendor
+// entry exists or when the Task is pinned to a runtime.
+func TestAPolicyRefusalSkipsSameVendorAndRefusedVendors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("same-vendor-only chain blocks immediately", func(t *testing.T) {
+		t.Parallel()
+		w := roleWorld(t)
+		_, err := w.s.Profiles().AddProviderModels(t.Context(), "codex-subscription", []string{"gpt-6.2-sol", "gpt-5.4"})
+		require.NoError(t, err)
+		_, _, err = w.s.Profiles().ApplyProfile(t.Context(), "samevendor", "name: samevendor\ndescription: d\n"+
+			"runtime: codex\nmodel: {provider: codex-subscription, name: gpt-6.2-sol}\n"+
+			"fallbacks:\n  - codex-subscription/gpt-5.4\n")
+		require.NoError(t, err)
+
+		task := w.tasks(NewTask{Ref: "same", Profile: "samevendor", Spec: "same vendor"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.NoError(t, w.finish(w.begin(created[0]),
+			Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
+
+		assert.Equal(t, "blocked:policy_refusal", w.statuses()["same vendor"])
+		assert.Empty(t, w.schedule().Created)
+		assert.Equal(t, 1, w.dispatchCount(task.ID))
+	})
+
+	t.Run("pinned runtime blocks immediately", func(t *testing.T) {
+		t.Parallel()
+		w := roleWorld(t)
+		task := w.tasks(NewTask{Ref: "pinned", Runtime: "codex", Kind: "narrow", Spec: "pinned task"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		require.NoError(t, w.finish(w.begin(created[0]),
+			Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
+
+		assert.Equal(t, "blocked:policy_refusal", w.statuses()["pinned task"])
+		assert.Empty(t, w.schedule().Created)
+		assert.Equal(t, 1, w.dispatchCount(task.ID))
+	})
+
+	t.Run("skips same-vendor entry and never returns to refused vendor after rate limit", func(t *testing.T) {
+		t.Parallel()
+		w := roleWorld(t)
+		_, err := w.s.Profiles().AddProviderModels(t.Context(), "codex-subscription", []string{"gpt-6.2-sol", "gpt-5.4"})
+		require.NoError(t, err)
+		routing := `implementer:
+  broad:
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: codex, provider: codex-subscription, model: gpt-5.4}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+    - {runtime: omp, provider: opencode-go, model: deepseek-v4.1-flash}
+  narrow:
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  quick:
+    - {runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}
+planner:
+  broad: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
+  narrow: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
+  quick: [{runtime: claude, provider: claude-subscription, model: claude-opus-5-5}]
+explorer:
+  broad: [{runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}]
+  narrow: [{runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}]
+  quick: [{runtime: claude, provider: claude-subscription, model: claude-sonnet-5-5}]
+reviewer:
+  broad:
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  narrow:
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+  quick:
+    - {runtime: codex, provider: codex-subscription, model: gpt-6.2-sol}
+    - {runtime: claude, provider: claude-subscription, model: claude-opus-5-5}
+`
+		require.NoError(t, w.s.Profiles().ApplyRoleRouting(t.Context(), routing))
+
+		task := w.tasks(NewTask{Ref: "mixed", Spec: "mixed chain"})[0]
+		created := w.schedule().Created
+		require.Len(t, created, 1)
+		first := w.dispatchOf(created[0])
+		require.Equal(t, "codex-subscription/gpt-6.2-sol", first.Model)
+
+		// OpenAI refuses: must skip entry 2 (same-vendor gpt-5.4) and land on entry 3 (Claude).
+		require.NoError(t, w.finish(w.begin(first.ID),
+			Outcome{Class: FailurePolicyRefusal, Result: Result{Summary: refusalMessage}}))
+		created = w.schedule().Created
+		require.Len(t, created, 1)
+		second := w.dispatchOf(created[0])
+		assert.Equal(t, "claude-subscription/claude-opus-5-5", second.Model)
+		require.NotNil(t, second.ChainEntry)
+		assert.Equal(t, 3, *second.ChainEntry)
+
+		// Claude hits rate limit while OpenAI is free: placeEarlierEntry must skip refused OpenAI,
+		// and placeRoleBackup must advance to entry 4 (DeepSeek).
+		call := w.begin(second.ID)
+		w.gatewayCooling("/v1/messages", second.Model, t0.Add(2*time.Hour))
+		w.answered(second.ID, "no_account", 0)
+		require.NoError(t, w.finish(call, Outcome{Class: FailureRateLimited}))
+
+		created = w.schedule().Created
+		require.Len(t, created, 1)
+		third := w.dispatchOf(created[0])
+		assert.Equal(t, "opencode-go/deepseek-v4.1-flash", third.Model)
+		require.NotNil(t, third.ChainEntry)
+		assert.Equal(t, 4, *third.ChainEntry)
+		assert.Equal(t, 3, w.dispatchCount(task.ID))
+	})
 }
 
 // Scenario (issue #1413): a refusal reported twice in a row (the owner reopened the Task, and the provider refused it
