@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -318,4 +319,156 @@ func TestAnAgyWorkerRequiresMinimumVersion(t *testing.T) {
 			assert.Contains(t, said, "prompt s-1")
 		})
 	}
+}
+
+// Scenario (issue #2023, gap 4): a native agy worker classifies each agent_message_chunk on its own against the
+// shared notice rules (the gateway's "⚠" rules plus Orca's non-"⚠" lines and Hermes's usage-limit digest), rather
+// than requiring the whole joined text since the last tool call to start with "⚠". Ordinary prose and long answers
+// mentioning "quota" remain model text.
+func TestAnAgyWorkerClassifiesFaultLinesPerChunk(t *testing.T) {
+	t.Parallel()
+
+	longQuotaProse := "I audited the rate limiter and quota configuration.\n\n" +
+		strings.Repeat("The quota budget stays well within limits. ", 60)
+
+	for name, c := range map[string]struct {
+		chunks      []string
+		class, code string
+		reset       time.Duration
+		wantSummary string
+	}{
+		"text then quota notice": {
+			chunks:      []string{"Running tests.", "⚠ Individual quota reached. Resets in 1h."},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			reset:       time.Hour,
+			wantSummary: "Individual quota reached. Resets in 1h.",
+		},
+		"text then capacity notice with newlines": {
+			chunks:      []string{"Checking the build.", "\n⚠ You have exhausted your capacity on this model.\n"},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			wantSummary: "You have exhausted your capacity on this model.",
+		},
+		"agent execution error quota": {
+			chunks: []string{
+				"Running tests.",
+				"Agent execution error: Agent execution terminated due to error. " +
+					"RESOURCE_EXHAUSTED (code 429): You exceeded your current quota.",
+			},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			wantSummary: "Agent execution error: Agent execution terminated due to error.",
+		},
+		"agent execution error auth": {
+			chunks:      []string{"Agent execution error: failed to create Gemini client: unauthorized: invalid_grant"},
+			class:       "needs_auth",
+			wantSummary: "Agent execution error: failed to create Gemini client",
+		},
+		"agent execution error policy": {
+			chunks:      []string{"Agent execution error: failed to create Gemini client: permission denied (403)"},
+			class:       "rate_limited",
+			code:        "auth",
+			wantSummary: "Agent execution error: failed to create Gemini client",
+		},
+		"agent execution error unclassified keeps notice after text": {
+			chunks: []string{
+				"Running tests.\n",
+				"Agent execution error: failed to create Gemini client: failed to find default credentials",
+			},
+			class:       "worker_error",
+			wantSummary: "Agent execution error: failed to create Gemini client: failed to find default credentials",
+		},
+		"agent connection lost auth": {
+			chunks: []string{
+				"Running tests.",
+				"Agent connection was lost and could not be re-established: Failed to rebuild agent: UNAUTHENTICATED (code 401)",
+			},
+			class:       "needs_auth",
+			wantSummary: "Agent connection was lost and could not be re-established:",
+		},
+		"hermes usage limit at turn start": {
+			chunks:      []string{"Usage Limit Reached\n\nYou have reached your current quota for this period."},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			wantSummary: "Usage Limit Reached",
+		},
+		"hermes usage limit after text with reset": {
+			chunks: []string{
+				"Running tests.",
+				"Usage Limit Reached\n\nYou have reached your current quota for this period. Resets in 2h.",
+			},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			reset:       2 * time.Hour,
+			wantSummary: "Usage Limit Reached",
+		},
+		"hermes usage limit split across chunks": {
+			chunks:      []string{"Usage Limit Reached\n\n", "You have reached your current quota for this period."},
+			class:       "rate_limited",
+			code:        "usage_limit",
+			wantSummary: "Usage Limit Reached",
+		},
+		"long warning prose mentioning quota is not a fault": {
+			chunks: []string{"⚠ Note: " + strings.Repeat("quota discussion in prose. ", 100)},
+			class:  "worker_error",
+		},
+		"multiline warning prose mentioning quota is not a fault": {
+			chunks: []string{"⚠ Warning: do not hit your quota\nFollow these steps to stay under budget."},
+			class:  "worker_error",
+		},
+		"blank-line prose starting with agent execution error is not a fault": {
+			chunks: []string{
+				"Agent execution error: timeout\n\nHere is how we handle that error and its quota retry in tests.",
+			},
+			class: "worker_error",
+		},
+		"long ordinary answer mentioning quota without finish is worker error": {
+			chunks: []string{longQuotaProse},
+			class:  "worker_error",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			raw, err := json.Marshal(c.chunks)
+			require.NoError(t, err)
+
+			g := newAgyRig(t, "chunks", "FAKE_AGY_CHUNKS="+string(raw))
+			r := g.run(g.dispatch(""))
+
+			require.Len(t, r.finished, 1)
+
+			f := r.finished[0]
+			assert.Equal(t, c.class, f.Class, f.Summary)
+			assert.Equal(t, c.code, f.CoolingCode, f.Summary)
+
+			if c.wantSummary != "" {
+				assert.Contains(t, f.Summary, c.wantSummary)
+			}
+
+			if c.reset == 0 {
+				assert.Nil(t, f.ResetsAt)
+
+				return
+			}
+
+			require.NotNil(t, f.ResetsAt)
+			assert.Equal(t, g.now.Add(c.reset), *f.ResetsAt)
+		})
+	}
+
+	t.Run("long ordinary answer mentioning quota succeeds", func(t *testing.T) {
+		t.Parallel()
+
+		raw, err := json.Marshal([]string{longQuotaProse})
+		require.NoError(t, err)
+
+		g := newAgyRig(t, "worker-chunks", "FAKE_AGY_CHUNKS="+string(raw))
+		r := g.run(g.dispatch(""))
+
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Equal(t, "added the button", r.finished[0].Summary)
+	})
 }
