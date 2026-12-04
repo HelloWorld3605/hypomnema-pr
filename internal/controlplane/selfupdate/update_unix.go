@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/kl3inIT/hypomnema/deploy/coordinator"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinatorsync"
 	"github.com/kl3inIT/hypomnema/internal/shared/release"
 )
 
@@ -48,7 +50,7 @@ func Update(ctx context.Context, o Options) error {
 	if !release.Newer(m.Version, current) {
 		o.printf("the control plane is at %s; the release is %s: nothing to do\n", current, m.Version)
 
-		return nil
+		return o.syncCoordinator(ctx, o.run(), "")
 	}
 
 	blocked := filepath.Join(o.State, "blocked")
@@ -57,7 +59,7 @@ func Update(ctx context.Context, o Options) error {
 		o.printf("%s failed to install here; not tried again until a newer release (remove %s to retry)\n",
 			m.Version, blocked)
 
-		return nil
+		return o.syncCoordinator(ctx, o.run(), "")
 	}
 
 	staged := filepath.Join(o.State, "hypomnema-"+m.Version)
@@ -169,9 +171,9 @@ func Install(ctx context.Context, o Options, from string) error {
 		return errors.Join(err, rollBack(ctx, o, run, previous, data, name))
 	}
 
-	// The launchers and the root-owned binary of this release, now that it runs: a chat started before this used
-	// the old ones with the old control plane.
-	if err := setUpCoordinator(ctx, o, run, from); err != nil {
+	// The launchers, extensions, pi and the root-owned binary of this release, now that it runs: a chat started
+	// before this used the old ones with the old control plane.
+	if err := o.syncCoordinator(ctx, run, from); err != nil {
 		return fmt.Errorf("the control plane runs the new release, but setting up the coordinator failed: %w", err)
 	}
 
@@ -311,42 +313,132 @@ func rollBack(
 	return errors.Join(dbErr, musicErr, o.waitReady(ctx))
 }
 
-// setUpCoordinator writes this release's deploy/coordinator files and binary into a root-owned folder and runs its
-// setup-coordinator.sh, which installs the launchers, the sudoers rule and /usr/local/bin/hypomnema.
-func setUpCoordinator(
-	ctx context.Context, o Options, run func(context.Context, string, ...string) error, from string,
-) error {
-	dir, err := os.MkdirTemp(o.State, "coordinator-")
+// Coordinator holds the update lock and syncs the coordinator's embedded launchers, extensions, AGENTS.md and
+// versioned pi binary (issue #1813). Run as root via `hypomnema update coordinator` or from setup-coordinator.sh.
+func Coordinator(ctx context.Context, o Options) error {
+	if err := os.MkdirAll(o.State, 0o700); err != nil {
+		return fmt.Errorf("making %s: %w", o.State, err)
+	}
+
+	unlock, err := lock(filepath.Join(o.State, "lock"))
 	if err != nil {
-		return fmt.Errorf("making a folder for the coordinator's files: %w", err)
-	}
-	defer os.RemoveAll(dir) //nolint:errcheck // a temporary folder
-
-	if err := fs.WalkDir(coordinator.Files, ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-
-		data, err := coordinator.Files.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("reading %s: %w", path, err)
-		}
-
-		return os.WriteFile(filepath.Join(dir, path), data, 0o755) //nolint:gosec // scripts, in a root-owned folder
-	}); err != nil {
 		return err
 	}
+	defer unlock()
 
-	if err := copyFile(from, filepath.Join(dir, "hypomnema"), 0o755, ids{os.Getuid(), os.Getgid()}); err != nil {
-		return err
+	return o.syncCoordinator(ctx, o.run(), "")
+}
+
+// syncCoordinator updates the coordinator's embedded files and versioned pi, replacing the old full
+// setup-coordinator.sh re-run (issue #1813). When from is non-empty (called from Install), it also installs the
+// root-owned /usr/local/bin/hypomnema binary and runs idempotent tool and skills installs.
+func (o Options) syncCoordinator(
+	ctx context.Context, run func(context.Context, string, ...string) error, from string,
+) error {
+	if o.SyncCoordinator != nil {
+		return o.SyncCoordinator(ctx, from)
 	}
 
-	// setup-coordinator.sh cds to / itself; it needs a world-readable folder for nothing it runs as the coordinator.
-	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // its files are read by the commands the script runs
-		return fmt.Errorf("opening %s: %w", dir, err)
+	syncOpts := coordinatorsync.Options{
+		ControlPlaneUser: o.User,
+		ControlPlaneHome: o.Home,
+		HTTP:             o.HTTP,
+	}
+	if o.CoordinatorOpts != nil {
+		syncOpts = *o.CoordinatorOpts
+		if syncOpts.ControlPlaneUser == "" {
+			syncOpts.ControlPlaneUser = o.User
+		}
+
+		if syncOpts.ControlPlaneHome == "" {
+			syncOpts.ControlPlaneHome = o.Home
+		}
 	}
 
-	return run(ctx, "sh", filepath.Join(dir, "setup-coordinator.sh"), o.User, dir)
+	if from != "" {
+		cpBin := syncOpts.ControlPlaneBin
+		if cpBin == "" {
+			cpBin = coordinatorsync.DefaultControlPlaneBin
+		}
+
+		staged := cpBin + ".new"
+		if err := copyFile(from, staged, 0o755, ids{os.Getuid(), os.Getgid()}); err != nil {
+			return fmt.Errorf("staging %s: %w", cpBin, err)
+		}
+
+		if err := os.Rename(staged, cpBin); err != nil {
+			_ = os.Remove(staged)
+
+			return fmt.Errorf("installing %s: %w", cpBin, err)
+		}
+	}
+
+	fileRes, err := coordinatorsync.SyncFiles(ctx, syncOpts)
+	if err != nil {
+		return fmt.Errorf("syncing coordinator files: %w", err)
+	}
+
+	target := agentclis.HostTarget{Version: coordinator.PiPinVersion()}
+	if o.Home != "" {
+		if sockTarget, serr := o.coordinatorTarget(ctx); serr == nil && sockTarget.Version != "" {
+			target = agentclis.HostTarget{
+				On:      sockTarget.On,
+				Version: sockTarget.Version,
+				URL:     sockTarget.URL,
+				SHA512:  sockTarget.SHA512,
+				Size:    sockTarget.Size,
+				Retry:   sockTarget.Retry,
+			}
+		}
+	}
+
+	piRes, piErr := coordinatorsync.SyncPi(ctx, syncOpts, target)
+
+	if o.Home != "" {
+		rep := CoordinatorSyncReport{
+			PiInstalled:    piRes.Installed,
+			PiPassed:       piRes.Passed,
+			PiWanted:       piRes.State.Wanted,
+			PiError:        piRes.State.Error,
+			PiTries:        piRes.State.Tries,
+			PiRetryAt:      piRes.State.RetryAt,
+			OutOfDateFiles: fileRes.OutOfDate,
+		}
+		if rerr := o.reportCoordinatorSync(ctx, rep); rerr != nil {
+			o.printf("reporting coordinator sync over control socket failed: %v\n", rerr)
+		}
+	}
+
+	if piErr != nil {
+		return fmt.Errorf("syncing pi %s: %w", target.Version, piErr)
+	}
+
+	if from != "" {
+		coordUser := syncOpts.CoordinatorUser
+		if coordUser == "" {
+			coordUser = coordinatorsync.DefaultCoordinatorUser
+		}
+
+		coordHome := syncOpts.CoordinatorHome
+		if coordHome == "" {
+			coordHome = coordinatorsync.DefaultCoordinatorHome
+		}
+
+		cpBin := syncOpts.ControlPlaneBin
+		if cpBin == "" {
+			cpBin = coordinatorsync.DefaultControlPlaneBin
+		}
+
+		if err := run(ctx, "sudo", "-u", coordUser, "-H", cpBin, "tool", "install", "--dir", coordHome); err != nil {
+			return fmt.Errorf("installing coordinator tools: %w", err)
+		}
+
+		if err := run(ctx, "sudo", "-u", coordUser, "-H", cpBin, "skills", "install", "--agent", "agents"); err != nil {
+			return fmt.Errorf("installing coordinator skills: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // copyFile copies from to to, synced, with mode and owner.

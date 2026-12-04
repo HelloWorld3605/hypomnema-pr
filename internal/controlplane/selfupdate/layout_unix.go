@@ -176,6 +176,38 @@ func (o Options) begin(ctx context.Context, b Begin) error {
 	return resp.Body.Close()
 }
 
+// coordinatorTarget reads pi's target release from the running control plane over control.sock (issue #1813).
+func (o Options) coordinatorTarget(ctx context.Context) (CoordinatorSyncTarget, error) {
+	resp, err := o.ask(ctx, http.MethodGet, PathCoordinatorSync, nil, turnsAskWithin)
+	if err != nil {
+		return CoordinatorSyncTarget{}, err
+	}
+	defer resp.Body.Close() //nolint:errcheck // read only
+
+	var target CoordinatorSyncTarget
+	if err := json.NewDecoder(resp.Body).Decode(&target); err != nil {
+		return CoordinatorSyncTarget{}, fmt.Errorf("reading %s from %s: %w", PathCoordinatorSync, o.control(), err)
+	}
+
+	return target, nil
+}
+
+// reportCoordinatorSync reports the outcome of syncing coordinator files and pi to the control plane over
+// control.sock so it can record passed pi versions and surface any drift without root opening SQLite (issue #1813).
+func (o Options) reportCoordinatorSync(ctx context.Context, rep CoordinatorSyncReport) error {
+	body, err := json.Marshal(rep)
+	if err != nil {
+		return err
+	}
+
+	resp, err := o.ask(ctx, http.MethodPost, PathCoordinatorSync, body, turnsAskWithin)
+	if err != nil {
+		return err
+	}
+
+	return resp.Body.Close()
+}
+
 // ask sends one request to the control socket and returns a 2xx answer.
 func (o Options) ask(ctx context.Context, method, path string, body []byte, within time.Duration,
 ) (*http.Response, error) {

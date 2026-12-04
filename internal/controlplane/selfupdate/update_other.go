@@ -15,6 +15,9 @@ func Update(context.Context, Options) error { return errUnix }
 // Install is not built for this platform.
 func Install(context.Context, Options, string) error { return errUnix }
 
+// Coordinator is not built for this platform.
+func Coordinator(context.Context, Options) error { return errUnix }
+
 // Updating is false: no update runs here.
 func Updating(string) bool { return false }
 

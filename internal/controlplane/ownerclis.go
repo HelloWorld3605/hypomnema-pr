@@ -3,10 +3,13 @@ package controlplane
 import (
 	"context"
 	"fmt"
+	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/agentclis"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/coordinatorsync"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 )
 
@@ -55,12 +58,28 @@ func (o *owner) clis(ctx context.Context, args []string) error {
 		return err
 	}
 
-	o.printClis(fleet, nodes)
+	piTarget, _ := clis.PiTarget(ctx)
+	cpUser := ""
+	if cur, uerr := user.Current(); uerr == nil {
+		cpUser = cur.Username
+	}
+
+	cpHome := ""
+	if o.dbPath != "" {
+		cpHome = filepath.Dir(filepath.Dir(o.dbPath))
+	}
+
+	coordStatus := coordinatorsync.ReadStatus(coordinatorsync.Options{
+		ControlPlaneUser: cpUser,
+		ControlPlaneHome: cpHome,
+	}, piTarget, nil)
+
+	o.printClis(fleet, nodes, coordStatus)
 
 	return nil
 }
 
-func (o *owner) printClis(fleet agentclis.Fleet, nodes []orchestration.Node) {
+func (o *owner) printClis(fleet agentclis.Fleet, nodes []orchestration.Node, coord coordinatorsync.Status) {
 	if fleet.On {
 		o.printf("agent CLI updates: on\n")
 	} else {
@@ -126,6 +145,42 @@ func (o *owner) printClis(fleet agentclis.Fleet, nodes []orchestration.Node) {
 		}
 
 		o.printf("%s\t%s\t%s\n", n.Name, n.System.DaemonVersion, strings.Join(parts, "; "))
+	}
+
+	o.printCoordinatorStatus(coord)
+}
+
+func (o *owner) printCoordinatorStatus(coord coordinatorsync.Status) {
+	var parts []string
+	if coord.PiInstalled != "" {
+		parts = append(parts, "pi "+coord.PiInstalled)
+	}
+
+	if coord.PiError != "" {
+		part := fmt.Sprintf("pi %s not used: %s", orDash(coord.PiWanted), coord.PiError)
+		if coord.PiTries > 0 {
+			part += fmt.Sprintf(", try %d of %d", coord.PiTries, coordinatorsync.MaxTries)
+		}
+
+		if !coord.PiRetryAt.IsZero() {
+			part += ", next " + coord.PiRetryAt.Format(time.RFC3339)
+		}
+
+		parts = append(parts, part)
+	}
+
+	if len(coord.OutOfDateFiles) > 0 {
+		parts = append(parts, fmt.Sprintf("%d out-of-date files: %s",
+			len(coord.OutOfDateFiles), strings.Join(coord.OutOfDateFiles, ", ")))
+	}
+
+	if len(parts) == 0 && coord.FixCommand == "" {
+		return
+	}
+
+	o.printf("coordinator\t%s\n", strings.Join(parts, "; "))
+	if coord.FixCommand != "" {
+		o.printf("fix:\t%s\n", coord.FixCommand)
 	}
 }
 

@@ -250,6 +250,14 @@ case "$generation" in
     ;;
 esac
 
+# pi's versioned install (issue #1813): resolve current once here so a running chat stays pinned to the pi version it
+# started with even when current switches mid-chat (as documents/active.json above). Falls back to $home/pi for legacy
+# layouts.
+pi_dir="$home/pi"
+if [ -x "$home/pi/current/node_modules/.bin/pi" ]; then
+  pi_dir=$(readlink -f "$home/pi/current")
+fi
+
 # The box. Its own PID, IPC and UTS namespaces, ended with the launcher (OpenMausBot's plan.ts options). Read-only:
 # the system (/usr, with merged /bin, /lib, /lib64 and /sbin, and /etc), the resolver Ubuntu's /etc/resolv.conf
 # links to, the CPU list Node reads, Node, pi, the integrations' tools, the documents environment
@@ -261,7 +269,7 @@ esac
 agent="$home/agent"
 exec env -i \
   HOME="$user_home" USER=coordinator LOGNAME=coordinator LANG=C.UTF-8 TERM=dumb \
-  PATH="$docs_path$home/tools/bin:$node/bin:$home/pi/node_modules/.bin:/usr/local/bin:/usr/bin:/bin" \
+  PATH="$docs_path$home/tools/bin:$node/bin:$pi_dir/node_modules/.bin:/usr/local/bin:/usr/bin:/bin" \
   PI_CODING_AGENT_DIR="$agent" HYPOMNEMA_CHAT_ID="$chat" HYPOMNEMA_BOT="$bot" HYPOMNEMA_TOOLS_HOME="$home" \
   "$bwrap" \
   --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try --die-with-parent \
@@ -275,7 +283,7 @@ exec env -i \
   --tmpfs "$user_home" \
   --perms 0700 --dir "$user_home/.hypomnema" --perms 0600 --file 3 "$user_home/.hypomnema/client.json" \
   --ro-bind-try "$user_home/.agents/skills" "$user_home/.agents/skills" \
-  --ro-bind "$home/pi" "$home/pi" \
+  --ro-bind "$pi_dir" "$pi_dir" \
   --ro-bind-try "$home/tools" "$home/tools" \
   --ro-bind-try "$home/skills" "$home/skills" \
   --tmpfs "$agent" \
