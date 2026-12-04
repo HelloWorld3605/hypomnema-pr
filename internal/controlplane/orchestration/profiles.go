@@ -111,7 +111,8 @@ func (p profilePlacement) SetAvailability(ctx context.Context, profiles []profil
 			}
 
 			accounts, _ = profilestore.SubscriptionRuntime(row.Kind)
-			gateway = profilestore.ThroughGateway(row.Kind)
+			_, signsIn := profilestore.SignsInWith(pr.Runtime)
+			gateway = profilestore.ThroughGateway(row.Kind) && !signsIn
 		}
 
 		a := pl.availability(pr.Runtime, gateway, accounts)
@@ -350,7 +351,12 @@ func resolveVersion(ctx context.Context, q *store.Queries, task store.Task, v st
 
 		accounts, _ = profilestore.SubscriptionRuntime(row.Kind)
 		gateway = profilestore.ThroughGateway(row.Kind)
-		if model != "" {
+
+		// An agy worker signs in with the subscription's account from its node (issue #1956): no gateway serves its
+		// model, which it names as the vendor does.
+		if _, signsIn := profilestore.SignsInWith(runtime); signsIn {
+			gateway = false
+		} else if model != "" {
 			model = profilestore.GatewayModelName(row.Kind, provider, model)
 		}
 	}

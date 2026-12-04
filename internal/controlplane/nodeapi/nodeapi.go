@@ -47,6 +47,9 @@ type Server struct {
 	// modelSizes gives a model's context window and largest output as the
 	// gateway knows them (issue #1019); nil when the control plane wired none.
 	modelSizes func(ctx context.Context, model string) (window, output int64, ok bool)
+	// agyCredentials gives an Antigravity account's token pair, for an agy worker (issue #1956); nil when the control
+	// plane wired none.
+	agyCredentials func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error)
 	// agentKey makes a Dispatch's own key to the agent API, for the
 	// Connections its Run may use; nil when the control plane wired none.
 	agentKey func(ctx context.Context, dispatchID string, uses []string) (string, bool)
@@ -304,6 +307,16 @@ func (s *Server) WithAgentKeys(key func(ctx context.Context, dispatchID string, 
 func (s *Server) WithModelSizes(sizes func(ctx context.Context, model string) (window, output int64, ok bool),
 ) *Server {
 	s.modelSizes = sizes
+
+	return s
+}
+
+// WithAgyCredentials sets where an agy worker's offer gets its Antigravity account's token pair (issue #1956): the
+// subscriptions, which refresh it first when it ends soon.
+func (s *Server) WithAgyCredentials(
+	creds func(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error),
+) *Server {
+	s.agyCredentials = creds
 
 	return s
 }
@@ -834,6 +847,20 @@ func (c *session) push(ctx context.Context) error {
 		if c.srv.modelKey != nil && o.AccountRef == profilestore.GatewayAccountRef {
 			if key, ok := c.srv.modelKey(ctx, o.DispatchID, o.Model); ok {
 				o.ModelKey = key
+			}
+		}
+
+		// An agy worker signs in itself, from its node, with its account's token pair (issue #1956). Without one its
+		// node refuses the offer, and the Dispatch fails to start.
+		if _, signsIn := profilestore.SignsInWith(o.Runtime); signsIn && c.srv.agyCredentials != nil &&
+			o.AccountRef != profilestore.GatewayAccountRef {
+			creds, err := c.srv.agyCredentials(ctx, o.AccountRef)
+			if err != nil {
+				c.srv.logger.WarnContext(ctx, "an agy worker's account gives no token pair",
+					slog.String("dispatch", o.DispatchID), slog.String("account_id", o.AccountRef),
+					slog.String("error", err.Error()))
+			} else {
+				o.AgyCredentials = &creds
 			}
 		}
 

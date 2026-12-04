@@ -215,6 +215,8 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 			return "", "", false, err
 		}
 
+		p.hold(latest.Runtime, latest.AccountRef)
+
 		return latest.ID, latest.NodeID, false, nil
 	}
 
@@ -233,6 +235,8 @@ func (s *Service) conversationFor(ctx context.Context, q *store.Queries, now int
 	if err := p.checkAccount(spec.Runtime, spec.AccountRef); err != nil {
 		return "", "", false, err
 	}
+
+	p.hold(spec.Runtime, spec.AccountRef)
 
 	if open {
 		if err := closeConversation(ctx, q, now, latest.ID, CloseSuperseded); err != nil {
@@ -665,6 +669,10 @@ func validOutcome(o Outcome) error {
 		return fmt.Errorf("%w: a success needs a summary", ErrInvalid)
 	case o.Class == FailureLost:
 		return fmt.Errorf("%w: only the control plane settles a dispatch as lost", ErrInvalid)
+	case o.Result.CoolingCode != "" && o.Class != FailureRateLimited:
+		return fmt.Errorf("%w: only a rate_limited dispatch names why its account cools", ErrInvalid)
+	case !slices.Contains([]string{"", CoolingRateLimit, CoolingUsageLimit, CoolingAuth}, o.Result.CoolingCode):
+		return fmt.Errorf("%w: unknown cooling code %q", ErrInvalid, o.Result.CoolingCode)
 	default:
 		return nil
 	}
@@ -965,12 +973,17 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 	case FailurePolicyRefusal:
 		return refusalBlocks(ctx, q, now, d, conv, result)
 	case FailureRateLimited:
-		until := now + RateLimitCooldown.Milliseconds()
+		code := CoolingRateLimit
+		if result != nil && result.CoolingCode != "" {
+			code = result.CoolingCode
+		}
+
+		until := now + coolingFor(code).Milliseconds()
 		if resetsAt != nil {
 			until = max(resetsAt.UnixMilli(), now)
 		}
 
-		if err := coolAccount(ctx, q, now, d.ID, conv, until); err != nil {
+		if err := coolAccount(ctx, q, now, d.ID, conv, until, code); err != nil {
 			return err
 		}
 
@@ -1036,20 +1049,36 @@ func stalledAttempts(ctx context.Context, q *store.Queries, taskID string) (bool
 	return true, nil
 }
 
+// coolingFor is how long an account cools for a code when its worker named no reset.
+func coolingFor(code string) time.Duration {
+	switch code {
+	case CoolingUsageLimit:
+		return UsageLimitCooldown
+	case CoolingAuth:
+		return SuspendedCooldown
+	default:
+		return RateLimitCooldown
+	}
+}
+
 // coolAccount cools an account down after a rate limit, on every node. A
 // long cooldown that leaves its runtime with no free account is escalated.
+// The account of a worker that signs in itself is the control plane's, under
+// its own runtime: the gateway rests it too (agy, issue #1956).
 func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID string, conv store.Conversation,
-	until int64,
+	until int64, code string,
 ) error {
 	if conv.AccountRef == profilestore.GatewayAccountRef {
 		return nil // the gateway cools its own accounts down
 	}
 
+	runtime, _ := accountsOf(conv.Runtime)
+
 	if err := q.UpsertCooldown(ctx, store.UpsertCooldownParams{
-		Runtime: conv.Runtime, AccountRef: conv.AccountRef, Until: until, Code: CoolingRateLimit,
+		Runtime: runtime, AccountRef: conv.AccountRef, Until: until, Code: code,
 		Reason: string(FailureRateLimited),
 	}); err != nil {
-		return fmt.Errorf("cooling down %s/%s: %w", conv.Runtime, conv.AccountRef, err)
+		return fmt.Errorf("cooling down %s/%s: %w", runtime, conv.AccountRef, err)
 	}
 
 	after := now + AccountCoolingAlert.Milliseconds()
@@ -1057,9 +1086,9 @@ func coolAccount(ctx context.Context, q *store.Queries, now int64, dispatchID st
 		return nil
 	}
 
-	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: conv.Runtime, After: after})
+	free, err := q.CountAccountsFreeAfter(ctx, store.CountAccountsFreeAfterParams{Runtime: runtime, After: after})
 	if err != nil {
-		return fmt.Errorf("counting free accounts of %s: %w", conv.Runtime, err)
+		return fmt.Errorf("counting free accounts of %s: %w", runtime, err)
 	}
 
 	if free > 0 {

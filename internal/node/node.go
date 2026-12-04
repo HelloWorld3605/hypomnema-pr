@@ -263,7 +263,7 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 		go phone.Run(ctx)
 	}
 
-	// The agents that speak ACP share one runtime (issue #107).
+	// The agents that speak ACP share one runtime (issues #107, #1956).
 	acpRuntime := &acp.ACPRuntime{Home: home, Exe: exe, Paths: paths, Managed: managed, URL: cfg.URL}
 	claudeRuntime := &claude.ClaudeRuntime{Home: home, Exe: exe, URL: cfg.URL}
 	claudeRuntime.SetCLI(claudePath, managed["claude"])
@@ -274,6 +274,8 @@ func Run(ctx context.Context, home string, logger *slog.Logger) error {
 	byRuntime, err := registry(
 		entry{"claude", claudeRuntime}, entry{"codex", codexRuntime},
 		entry{"omp", acpRuntime}, entry{"opencode", acpRuntime},
+		// agy runs its own agent loop under an Antigravity account, from this node (issue #1956).
+		entry{"agy", acpRuntime},
 	)
 	if err != nil {
 		return err

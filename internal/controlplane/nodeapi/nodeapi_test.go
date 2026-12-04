@@ -58,6 +58,8 @@ type plane struct {
 	memoryBytes int64
 	// managedCLIs is what the node says at hello: it keeps its own copies of the agent CLIs (issue #919).
 	managedCLIs bool
+	// runtimes are the CLIs the node says it has at hello; nil is Claude Code alone.
+	runtimes []nodeproto.RuntimeInfo
 	// exec runs a statement on the control plane's database, to break a step in a test.
 	exec func(query string)
 }
@@ -107,9 +109,14 @@ func newLoggedPlane(t *testing.T, logger *slog.Logger) *plane {
 func (p *plane) hello(token string, claims ...nodeproto.Claim) (int, nodeproto.HelloResponse) {
 	p.t.Helper()
 
+	runtimes := p.runtimes
+	if runtimes == nil {
+		runtimes = []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}}
+	}
+
 	body, err := json.Marshal(nodeproto.HelloRequest{
 		InstanceID: "inst_1", DaemonVersion: "test", WorktreeRoot: "/srv/wt",
-		Runtimes: []nodeproto.RuntimeInfo{{Runtime: "claude", Path: "/usr/local/bin/claude", Version: "2.1.319"}},
+		Runtimes: runtimes,
 		System:   nodeproto.SystemInfo{OS: "linux", Arch: "arm64", CPUs: p.cpus, MemoryBytes: p.memoryBytes},
 		Claims:   claims, TempIsolation: p.tempIsolation, QuestionParts: p.questionParts, GitHubApp: p.githubApp,
 		MemoryLimit: p.memoryLimit, ManagedCLIs: p.managedCLIs,

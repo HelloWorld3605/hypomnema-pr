@@ -26,7 +26,7 @@ flowchart TB
     BOT["Bot: pi --mode rpc in a bubblewrap box<br/>deploy/coordinator/hypomnema-pi"]
     subgraph ND["cmd/hypomnema-node run: each node"]
         D["daemon<br/>node/daemon"]
-        W["workers under a shim: Claude Code,<br/>Codex, omp, opencode (node/runner)"]
+        W["workers under a shim: Claude Code,<br/>Codex, omp, opencode, agy (node/runner)"]
     end
     PROV["subscription accounts: Codex, Claude, Antigravity;<br/>OpenAI-compatible providers"]
     EXT["Google, Lark, Superset, AWS"]
@@ -52,7 +52,7 @@ flowchart TB
 | Binary | Commands | What it does today |
 |---|---|---|
 | `cmd/hypomnema` (control plane) | On the server: `migrate`, `serve`, `doctor`, `version`, `nodes`, `machines`, `accounts`, `tokens`, `users`, `secrets`, `gateway`; without the database: `files serve`, `update`, `tool`; over the client API: `login`, `whoami`, `run`, `runs`, `tasks`, `questions`, `answer`, `chat`, `chats`, `bots`, `setup`, `routines`, `memory`, `artifact`, `integrations`, `hosts`, `approvals`, `channels`, `profiles`, `providers`, `repos`, `models`, `skills`, `web`, `image`, `browser`, `superset`, `pi-models`, `model-key`, `ci` (`hypomnema help` lists each one's subcommands) | `migrate` brings the database schema up to the binary's version; `serve` refuses any other schema, then serves `/livez`, `/readyz`, the node API, the client API, the model gateway and the web client, and runs the scheduler loop; `doctor [--json]` (`internal/controlplane/doctor`, issue #511) inspects the running install read-only (control plane readiness, `control.sock`, disk, SQLite/vault, coordinator sync/sudoers, pinned tools, nodes/CLIs, connections, open alerts); the other commands are the owner's and the coordinators' (below) |
-| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp and opencode); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
+| `cmd/hypomnema-node` (node) | `install`, `init`, `check`, `run`, `service`, `tool`, `shim`, `mcp`, `gitssh`, `gh`, `git-credential`, `hypomnema`, `version` | `install --url` puts the node on the machine (below); `init --url --token-file` writes the node's configuration; `check` says hello once and lists the CLIs it found; `run` runs the daemon with a runner per runtime (Claude Code, Codex, and ACP for omp, opencode and agy); `tool` runs an integration's tool through its launcher (below); `service` prints a systemd user unit; `shim` runs one worker and `mcp` serves its tools (both started for a worker, not by hand) |
 
 Configuration comes from the environment: `HYPOMNEMA_HTTP_ADDR` (default `127.0.0.1:8080`),
 `HYPOMNEMA_DATABASE_PATH` (required, absolute), `HYPOMNEMA_LOG_LEVEL`, `HYPOMNEMA_LOG_FORMAT` (`json` or `text`),
@@ -2739,7 +2739,7 @@ flowchart LR
   new immutable version and points the name at it; the same source returns the current version. Providers (kind
   `anthropic`, `openai_compatible`, `claude_subscription` or `codex_subscription`, base URL, the name of where the
   API key is kept, never the key) list the models they offer. A profile and a new Task are checked when applied or
-  created: a known runtime (`claude`, `codex`, `omp`, `opencode`; `pi` is a Bot's and is refused), an effort from `low` to `max`, and a model a provider of a
+  created: a known runtime (`claude`, `codex`, `omp`, `opencode`, `agy`; `pi` is a Bot's and is refused), an effort from `low` to `max`, and a model a provider of a
   kind that runtime can use offers (found from the model when the provider is not named). A provider change that
   would leave a profile's model or runtime unserved is refused. A Task names a profile, `implementer` by default.
   The owner applies a profile, and the main Bot from its chat (Bots, above); a provider only the owner.
@@ -2757,8 +2757,9 @@ flowchart LR
   it, and a Task under it needs no account on a node. A subscription (`claude_subscription`, `codex_subscription`,
   `antigravity_subscription`) is reached through the gateway too (issue #549): every runtime may name one but
   `codex`, which names only `codex_subscription` (it speaks only `/v1/responses`, which the gateway passes on to a
-  Codex subscription alone); its Dispatch runs under the gateway with the model `<provider>/<model>`, and no
-  subscription token leaves the control plane. Such a profile is available, and its Task placed, only while the
+  Codex subscription alone), and `agy`, which names only `antigravity_subscription` and runs under one of its
+  accounts itself (issue #1956, the agy workers below); its Dispatch runs under the gateway with the model
+  `<provider>/<model>`, and no subscription token leaves the control plane but an agy worker's Antigravity pair. Such a profile is available, and its Task placed, only while the
   control plane keeps an active account of the subscription (`ReasonNoAccount` otherwise); whether that account
   cools down is the gateway's to find. Every model is named with its provider (issue #1002, owner 2026-11-20): a
   profile's `model` gives its `provider`, a Bot's and a chat's model their provider, a role-routing entry its
@@ -8270,6 +8271,32 @@ Node (`internal/node`):
   each to its end there (node v0.6.0, profiles `omp-worker` and `opencode-worker`). A follow-up that resumes a
   session has not been tried with the real CLIs. The two CLIs were installed there by hand then; the control plane installs them on
   every node since issue #107 (above).
+- agy workers (issue #1956) run Google Antigravity's own CLI, its unmodified agent loop, on the same ACP runtime
+  (`internal/node/acp`, entry `agy`), with no gateway and no gateway key: agy signs in to Google from the node with
+  the token pair of an Antigravity account the control plane keeps, which the offer carries (`agy_credentials`, read
+  as the offer is sent, refreshed first when it ends within 30 minutes). A profile of runtime `agy` names only a
+  provider of kind `antigravity_subscription`, with the model as Google names it (`{provider: antigravity-subscription,
+  name: gemini-4-neon-high}`, not the gateway's `<provider>/<model>`). The scheduler picks the first of the control
+  plane's active Antigravity accounts, by position, that does not cool and runs no other agy worker: an account runs
+  one agy worker at a time on any node (`ListAccountsInWorkers` over the unsettled Dispatches), a Task finding none
+  waits as for a cooling account, and the gateway's own Antigravity requests (direct, agy turns and images) leave that
+  account alone meanwhile, refused as one at its limit of requests in flight (`modelgateway.AgyWorkers`); this is the
+  worker's side of #1959's one slot an account, built against today's `antigravity.enter`. The node writes the pair
+  as agy's file token store into the Conversation's own home (`conversations/<conversation>/agy`, the gateway turns'
+  `launchSpec` variables: `HOME`/`XDG_*` there, `SSH_CONNECTION`, no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`),
+  where agy refreshes it for the worker's life; nothing goes back, and the control plane keeps refreshing its own pair.
+  It runs `agy acp --gemini-dir <home>/.gemini --app-data-dir antigravity-cli --dangerously-skip-permissions`; skills
+  go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
+  runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
+  tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
+  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. A worker that ends
+  without `finish` is read by agy's own fault lines (`agy.WorkerFailure`, the gateway turns' classifier): a used-up
+  quota ends it `rate_limited` with the cooling code `usage_limit` until the reset agy names (else 30 minutes), a ban
+  `rate_limited` with `auth` for a day, as the gateway parks an account for the same words, so its chain moves on; the
+  cooldown is the account's (runtime `antigravity`), which the gateway rests too. A refused sign-in is `needs_auth`;
+  anything else, the model's words included, `worker_error`. Not yet tried with a real agy and account (the
+  coordinator checks after release: one token pair in two homes, `trustedWorkspaces`, long runs under the skip flag,
+  agy's own web and image tools, which stay on).
 - The daemon (`internal/node/daemon`) says hello claiming the Dispatches it holds, listing every one it holds, and
   applies each disposition, then
   holds the socket:
@@ -9751,7 +9778,7 @@ internal/node/claude      the Claude Code runtime: credentials, worker environme
 internal/node/codex       the Codex CLI runtime: the gateway as its provider, `exec --json`, outcome, and its transcript decoder
 internal/node/agentcli    the node's own copies of the agent CLIs: install, checks, the version in use, tries, cleanup
 internal/node/agy         the official Antigravity CLI for the gateway: warm `agy acp` workers per account home, the MCP bridge of the client's tools, `agy -p /usage`
-internal/node/acp         the ACP runtime for omp and opencode: each CLI's configuration, the conversation, outcome, and its transcript decoder
+internal/node/acp         the ACP runtime for omp, opencode and agy: each CLI's configuration, the conversation, outcome, and its transcript decoder
 internal/node/transcript  the forwarder of every worker's transcript, the decoder interface, the cutting of items
 internal/node/daemon      the node's connection: hello, socket, offers, outbox, Runner interface
 internal/node/shim        one worker kept across daemon restarts: journal, input socket, exit file
@@ -9796,6 +9823,7 @@ internal/shared/nodeproto the wire protocol between a node and the control plane
 internal/shared/platform  environment settings, slog logger, HTTP server and probes, version, clock, ids
 internal/shared/skillpack a skill in the Agent Skills format: reading an archive, checking it, its digest, the archive kept
 internal/shared/toolsmcp  Hypomnema's stdio MCP server for every agent kind: the loop, the agent API's client, generate_image's and the audio tools' files read and saved
+internal/shared/resetwait the wait a provider's notice names after "Resets in", for agy's notices on the node and the gateway
 internal/shared/release   a release's manifest, download and SHA-256 check, for the node's and the control plane's updates
 internal/shared/sqlite    SQLite opening, pragmas and file permissions; sqlitetest hands each test a copy of a migrated database
 internal/shared/workspacefs  a folder read and changed for the web: pages of entries, files, git changes, guarded writes

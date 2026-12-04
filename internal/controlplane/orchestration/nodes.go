@@ -209,6 +209,10 @@ type Node struct {
 // CoolingRateLimit is the code of an account a node's Dispatch cooled after a rate limit (CoolAccount).
 const CoolingRateLimit = "rate_limit"
 
+// CoolingAuth is the code of an account its vendor refused, such as an Antigravity account Google suspended for its
+// terms, as the model gateway parks one (modelgateway.CoolingAuth; issue #1956).
+const CoolingAuth = "auth"
+
 // AccountStatus says whether placement may use an account.
 type AccountStatus string
 

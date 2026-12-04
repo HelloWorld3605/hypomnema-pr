@@ -864,6 +864,11 @@ type Offer struct {
 	// size it guesses. Zero when unknown.
 	ModelContextWindow int64 `json:"model_context_window,omitempty"`
 	ModelMaxOutput     int64 `json:"model_max_output,omitempty"`
+	// AgyCredentials is the token pair of the Antigravity account an agy worker runs under (AccountRef), for the
+	// Dispatch's runtime agy only (issue #1956): agy signs in with it from the node itself, with no gateway between.
+	// The node writes it into the Conversation's own home for agy, which refreshes it there for the worker's life; the
+	// control plane keeps its own pair and wants nothing back. The node keeps it with the offer until the Dispatch ends.
+	AgyCredentials *AgyCredentials `json:"agy_credentials,omitempty"`
 	// Uses are the Connections the Run's workers may use ("google:work");
 	// AgentKey is this Dispatch's own key to the control plane's agent API,
 	// with which the tool launcher asks for a token of one of them. It is
@@ -1166,6 +1171,11 @@ type Finished struct {
 	// as Codex tells its ContextWindowExceeded apart (codex-rs/protocol/src/error.rs:146-149): resuming the session
 	// fails again, so the next Dispatch starts a new one.
 	ContextOverflow bool `json:"context_overflow,omitempty"`
+	// CoolingCode is why a rate_limited worker's account cools, when the worker knows better than a rate limit
+	// (issue #1956): an agy worker whose account's quota is used up says usage_limit, one Google suspended for its
+	// terms of service says auth, as the gateway parks the account for the same words (#1867, #1862). Empty is
+	// rate_limit.
+	CoolingCode string `json:"cooling_code,omitempty"`
 }
 
 // Reattach is the payload of a reattach report.

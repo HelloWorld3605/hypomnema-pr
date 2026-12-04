@@ -307,6 +307,9 @@ type Offer struct {
 	// (issue #1019). Orchestration never fills them: the node API does, as it sends the offer.
 	ModelContextWindow int64 `json:"model_context_window,omitempty"`
 	ModelMaxOutput     int64 `json:"model_max_output,omitempty"`
+	// AgyCredentials is the token pair of the Antigravity account an agy worker runs under (issue #1956).
+	// Orchestration never fills it: the node API does, as it sends the offer.
+	AgyCredentials *nodeproto.AgyCredentials `json:"agy_credentials,omitempty"`
 	// Uses are the Connections the Run's workers may use; AgentKey is this
 	// Dispatch's own key to ask for their tokens. Orchestration never fills
 	// the key: the node API does, as it sends the offer.

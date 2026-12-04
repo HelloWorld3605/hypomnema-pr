@@ -173,6 +173,9 @@ type Result struct {
 	Evidence []Evidence `json:"evidence,omitempty"`
 	Exit     Exit       `json:"exit"`
 	Usage    *Usage     `json:"usage,omitempty"`
+	// CoolingCode is why a rate_limited worker's account cools, when its worker said (issue #1956): usage_limit for
+	// an agy worker whose quota is used up, auth for one Google suspended. Empty is rate_limit.
+	CoolingCode string `json:"cooling_code,omitempty"`
 }
 
 // Evidence points at something the work produced (a pull request, a commit, a CI run).
