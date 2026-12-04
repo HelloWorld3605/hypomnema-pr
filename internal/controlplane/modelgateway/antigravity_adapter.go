@@ -100,7 +100,8 @@ const (
 	antigravityEntered antigravityEntry = iota
 	antigravityCooling                  // the model waits: until says when
 	antigravityQueueFull
-	antigravityGone // the client went away, or waited the whole time
+	antigravityTimedOut // it waited its whole time and the place did not come
+	antigravityGone     // the client went away
 )
 
 // enter takes the account's place for a request on a model: at once when it is free, else after the requests ahead
@@ -186,7 +187,7 @@ func (a *antigravityState) acquire(ctx context.Context, account string) antigrav
 	}
 
 	if ctx.Err() == nil {
-		return antigravityQueueFull
+		return antigravityTimedOut
 	}
 
 	return antigravityGone
@@ -297,8 +298,11 @@ func (s *Server) antigravityEnter(
 			"the Antigravity account's quota for this model is used up", until.Sub(now)), nil
 	case antigravityGone:
 		return false, nil, ctx.Err()
+	case antigravityTimedOut:
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_timeout",
+			"the request waited its turn on the Antigravity account too long", time.Second), nil
 	default:
-		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded",
+		return false, openAIError(http.StatusTooManyRequests, "rate_limit_error", "queue_full",
 			"the Antigravity account's queue of requests is full", time.Second), nil
 	}
 }
@@ -352,7 +356,8 @@ func (s *Server) antigravityAttempt(
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 		_ = resp.Body.Close()
 
-		release()
+		// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
+		defer release()
 
 		failure := antigravity.ParseFailure(resp.StatusCode, body)
 		if failure.Status == http.StatusTooManyRequests {

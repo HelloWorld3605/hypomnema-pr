@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -562,4 +563,97 @@ func TestTheOwnersRewritesAreAppliedToTheSentSystemPrompt(t *testing.T) {
 
 	require.ErrorIs(t, g.svc.SetAntigravityRewrites(t.Context(), []modelgateway.Rewrite{{Find: "  "}}),
 		modelgateway.ErrInvalid)
+}
+
+// slowUsedUp is a pair of accounts whose limits are read slowly: the read of the first account's group says it is
+// used up, but only once the test lets it.
+type slowUsedUp struct {
+	googleAccount
+
+	asked   chan struct{}
+	proceed chan struct{}
+}
+
+func (a *slowUsedUp) UsedUpUntil(_ context.Context, _, _ string) time.Time {
+	a.asked <- struct{}{}
+	<-a.proceed
+
+	return time.Now().Add(3 * time.Hour)
+}
+
+// Scenario (review of PR #1978): the first request is refused for a used-up quota while the account's limits are
+// still being read. The request waiting behind it takes the account's place only once the model's wait is recorded,
+// so it goes to the second account, not again to the one that is used up.
+func TestAWaitingRequestSeesTheQuotaWaitTheRefusedOneRecords(t *testing.T) {
+	t.Parallel()
+
+	var first atomic.Int32
+
+	backend, _ := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer access-0" {
+			first.Add(1)
+			plain(http.StatusTooManyRequests,
+				`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Resource has been exhausted (e.g. check quota)."}}`)(w, r)
+
+			return
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	account := &slowUsedUp{
+		googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}},
+		asked:         make(chan struct{}, 4), proceed: make(chan struct{}),
+	}
+	g := newAntigravityGateway(t, backend, account)
+
+	var wg sync.WaitGroup
+
+	call := func() {
+		wg.Go(func() {
+			status, _, body := g.call(t, g.key, askFlash+`}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	call()
+	<-account.asked
+	call()
+	time.Sleep(300 * time.Millisecond)
+	close(account.proceed)
+	wg.Wait()
+
+	assert.Equal(t, int32(1), first.Load(), "the waiting request does not go to the account that is used up")
+}
+
+// Scenario (review of PR #1978): the queue of an account is full, and a request that waited its whole time is not
+// the same answer: the first is queue_full, the second queue_timeout.
+func TestAFullQueueAndAWaitTooLongAreAnsweredApart(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	backend, _ := cloudCode(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+
+		stream(geminiEvents...)(w, r)
+	})
+	g := newAntigravityGateway(t, backend, &googleAccount{})
+
+	var wg sync.WaitGroup
+
+	// One runs and eight wait; the tenth is refused at once.
+	for range 9 {
+		wg.Go(func() { g.call(t, g.key, askFlash+`}`) })
+	}
+
+	time.Sleep(500 * time.Millisecond)
+
+	status, _, body := g.call(t, g.key, askFlash+`}`)
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, `"code":"queue_full"`)
+
+	close(release)
+	wg.Wait()
 }

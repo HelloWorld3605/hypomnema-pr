@@ -4719,8 +4719,8 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, one
   not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
-  `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
-  2026-12-04: no reference does). The node (`internal/node/agy`) writes the pair as agy's file token store into the
+  `AgyEvent`s (text, thinking, tool call, done or error). One account runs one turn at a time across all nodes: the
+  gateway's per-account place (issue #1959) is taken before any node is asked, and up to eight turns wait behind it for two minutes each, then `429 queue_full` or `queue_timeout`. The node (`internal/node/agy`) writes the pair as agy's file token store into the
   account's own home (`<node home>/agy/<account>`, `HOME`/`XDG_*` there, `SSH_CONNECTION` set to force the file store,
   no browser, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, every `GOOGLE_*`, `GEMINI_API_KEY` and `AGY_ACP_*` removed), keeps
   one warm `agy acp --gemini-dir … --app-data-dir antigravity-cli --dangerously-skip-permissions` worker per account

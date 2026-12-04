@@ -535,3 +535,64 @@ func TestAnAgyStreamCutShortEndsWithoutDone(t *testing.T) {
 		return nodes.closed >= 1
 	}, 2*time.Second, 10*time.Millisecond, "the node's stream is closed")
 }
+
+// slowAgyUsedUp reads the limits of its accounts slowly, as slowUsedUp does, and has agy credentials.
+type slowAgyUsedUp struct {
+	slowUsedUp
+}
+
+func (a *slowAgyUsedUp) AgyCredentials(ctx context.Context, accountID string) (nodeproto.AgyCredentials, error) {
+	return (&agyAccount{}).AgyCredentials(ctx, accountID)
+}
+
+// Scenario (review of PR #1978): agy says the first account's quota is used up while its limits are still being
+// read. The turn waiting behind it takes the account's place only once the wait is recorded, so it goes to the second
+// account and no node runs the first again.
+func TestAnAgyTurnWaitingBehindAQuotaRefusalGoesToTheNextAccount(t *testing.T) {
+	t.Parallel()
+
+	nodes := &agyNodes{
+		nodes: []string{"nod_a"},
+		script: func(_ string, req nodeproto.AgyRequest) []nodeproto.AgyEvent {
+			if req.AccountID == "acc_1" {
+				return []nodeproto.AgyEvent{failed(nodeproto.AgyErrQuota, "agy: ⚠ Individual quota reached.")}
+			}
+
+			return []nodeproto.AgyEvent{{Kind: nodeproto.AgyText, Text: "hi"}, {Kind: nodeproto.AgyDone}}
+		},
+	}
+	account := &slowAgyUsedUp{slowUsedUp{
+		googleAccount: googleAccount{accounts: accounts{ids: []string{"acc_1", "acc_2"}}},
+		asked:         make(chan struct{}, 4), proceed: make(chan struct{}),
+	}}
+	g, _ := newAgyGateway(t, nodes, account)
+
+	var wg sync.WaitGroup
+
+	call := func() {
+		wg.Go(func() {
+			status, _, body := g.call(t, g.key, askFlash+`}`)
+			assert.Equal(t, http.StatusOK, status, body)
+		})
+	}
+
+	call()
+	<-account.asked
+	call()
+	time.Sleep(300 * time.Millisecond)
+	close(account.proceed)
+	wg.Wait()
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	first := 0
+
+	for _, r := range nodes.requests {
+		if r.AccountID == "acc_1" {
+			first++
+		}
+	}
+
+	assert.Equal(t, 1, first, "the waiting turn does not run on the account that is used up")
+}

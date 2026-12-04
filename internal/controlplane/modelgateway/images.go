@@ -833,6 +833,12 @@ func (s *Server) antigravityImage(
 
 	defer s.antigravity.leave(token.AccountID)
 
+	// It may have waited while the account's image quota began to rest: the next account serves it.
+	if until, resting := s.imageRests.resting(key, s.svc.clock.Now()); resting {
+		return antigravity.ImageAnswer{}, imageRefusal(http.StatusTooManyRequests, "image_rate_limited",
+			"the account's image quota rests", until.Sub(s.svc.clock.Now())), nil
+	}
+
 	send := func(token AccountToken) (*http.Response, error) {
 		opts.Project, opts.RequestID = token.Project, antigravity.ImageRequestID(now, s.svc.newID("img"))
 

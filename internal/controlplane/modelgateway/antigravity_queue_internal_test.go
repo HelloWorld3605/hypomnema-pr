@@ -104,7 +104,7 @@ func TestAntigravityWaiterGivesUpAfterTheWait(t *testing.T) {
 	a.queueWait = 10 * time.Millisecond
 	a.enter(context.Background(), "acc", "m", clock)
 
-	if _, r := a.enter(context.Background(), "acc", "m", clock); r != antigravityQueueFull {
+	if _, r := a.enter(context.Background(), "acc", "m", clock); r != antigravityTimedOut {
 		t.Fatalf("timed out: %v", r)
 	}
 }

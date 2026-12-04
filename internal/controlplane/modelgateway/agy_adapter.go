@@ -207,12 +207,13 @@ func (s *Server) agyAttempt(ctx context.Context, call chatCall, token AccountTok
 			// Refused again, or not renewed: what an auth failure calls for.
 			drain(resp)
 
-			release()
+			// The place is kept until the refusal is recorded, so the request next in line sees the account rest.
+			defer release()
 
 			return s.agyRefused(ctx, token, model, failure), nil
 		}
 	} else if err == nil && failure != nil {
-		release()
+		defer release()
 
 		return s.agyRefused(ctx, token, model, failure), nil
 	}
