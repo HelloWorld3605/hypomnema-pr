@@ -32,7 +32,20 @@ const (
 
 // The native agy worker (issue #1956): agy's own agent loop, driven over ACP by internal/node/acp as omp and opencode
 // are, on a home of its Conversation's own. What it shares with the gateway's turns is here: the launch on a home,
-// the token files, the version check, and how agy's fault lines read.
+// the token files, the version check, how agy's fault lines read, and the deferred-status matcher and nudge.
+
+// DeferredStatusNudgePrompt is the prompt sent on the same session when agy ends a turn with only a deferred-status
+// line ("checking … in the background") and no answer (turn.go nudgePrompt; 9router-go internal/acp/agy/turn.go:230).
+const DeferredStatusNudgePrompt = nudgePrompt
+
+// MaxDeferredStatusNudges is the maximum number of nudges sent on the same session for status-only turns before
+// failing with ErrStall (turn.go streamPrompt; 9router-go internal/acp/agy/turn.go:235-248: 1 initial prompt + up to
+// 2 nudges).
+const MaxDeferredStatusNudges = 2
+
+// IsDeferredStatus reports whether a finished turn's text is only one of agy's "checking … in the background" status
+// lines, reusing the gateway's matcher (isDeferredStatus in turn.go).
+func IsDeferredStatus(text string) bool { return isDeferredStatus(text) }
 
 // CheckWorkerVersion runs `bin --version` once offline and refuses a binary older than WorkerMinimumVersion or one
 // whose version does not parse, reusing the gateway's version parser (parseVersion, versionAtLeast; fail-closed as
