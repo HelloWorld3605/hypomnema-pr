@@ -140,6 +140,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
+// Zone is the zone of a setting that names none.
+func (r *Runner) Zone() *time.Location { return r.cfg.Zone }
+
 // Wait waits for the looks that run.
 func (r *Runner) Wait() { r.wg.Wait() }
 

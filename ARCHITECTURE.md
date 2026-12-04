@@ -2571,6 +2571,48 @@ flowchart LR
     commands stay for the owner.
   - Not built: a Routine on a node, a one-time Routine, a run started by an outside event, a Routine that feeds
     another, stopping a run by hand. A prompt run's chat is listed among the chats like any other.
+- Look around ([issue #1811](https://github.com/kl3inIT/hypomnema/issues/1811), after Orca's Look around,
+  `src/shared/bots/bot-look-around.ts` and `src/main/bots/bot-look-around-*.ts` at `e44bfec62d6`; time-named migration
+  `look_around`): a few times a day each Bot whose look is on reads what waits on the owner and suggests up to five
+  next steps in his Inbox. It is built in, not a Routine: no Bot sees or edits it.
+  - **Setting** (`bot_look_around`, `orchestration/lookaround.go`), apart from the Bot's settings and versions: on or
+    off, every 4 hours (8, 12, 16, 20) or 2 hours (8 to 20) in its zone (empty: the control plane's,
+    `HYPOMNEMA_BROWSER_TIMEZONE`, else `TZ`, else UTC), a focus of at most 500 characters, when it was turned on, and
+    why the control plane turned it off. A Bot without a row has the default: on for the main Bot, off for the others.
+    Only the owner changes it: `GET`/`PATCH /bots/{bot_id}/look-around`, `POST /bots/{bot_id}/look-around/looks` (look
+    now), `hypomnema bots set <bot> --look-around on|off --look-around-every 4h|2h --look-around-focus <text>
+    --look-around-zone <zone>`, `hypomnema bots look <bot> [--now]`, a `look around:` line in `bots show`, and the
+    Look around section of the Bot page (switch, how often, the zone with the browser's offered, the focus, Look now,
+    the next and last looks, why it stopped).
+  - **Schedule** (`internal/controlplane/lookaround`, `schedule.go`, Orca's `lookAroundDueAt`): every minute
+    (`routines.TickEvery`) a look is due for the latest slot of today at or before now, not before it was turned on,
+    not while a used-up limit holds, not within an hour after another look started (a look by hand stands in for its
+    slot), and not taken. A slot missed while the control plane was down is so caught up once the same day; an earlier
+    day's never. At start the looks a restart cut are recorded failed and interrupted (no failure of the look), and
+    the looks due begin, five at once and the rest five seconds apart (`routines.OverdueAtOnce`, `OverdueApart`);
+    a slot a restart cut twice is taken.
+  - **Run** (`runner.go`), at most one per Bot (`look_runs`, one `running` per Bot), ten minutes at most (Orca's
+    `LOOK_RUN_LIMIT_MS`). The control plane reads the facts itself (`orchestration/lookfacts.go`): open Runs whose
+    Tasks all ended and that had no event for an hour; the followed pull requests of open Runs, read at their host
+    as the follower reads them, that conflict, have failed checks, were reviewed `incorrect` at their head, or are
+    green an hour after their CI ended with no verdict, each only while no Task of the Run goes; questions to the
+    owner open four hours; running Dispatches with no progress for two hours that wait on no question; Inbox items in
+    progress whose Run ended or whose chat said nothing for two hours; accounts taken off (`off_code`) a day ago. The
+    main Bot reads every fact, another Bot only those of its Runs and items. No fact: no model is asked and nothing is
+    posted. Else the explorer role's `quick` chain (`profilestore.RoleChainTx`, each entry's gateway model), never the
+    Bot's own model, is asked once through the gateway in-process (`CompleteWithOptionalSchema`, on the key
+    `look-around`) with no tool: the facts as quoted JSON lines, the focus, the titles still listed and those the owner
+    dropped. A model that fails or answers what is not the suggestions gives way to the next; a 429 from every one
+    holds the look an hour (`held`, neither failure nor success), after which the slot still owed that day is caught
+    up. The run has no token, chat or tool, so it can write nothing; anything to do is a suggestion the owner starts.
+  - **Suggestions** (`inboxstore/look.go`): each must name facts found, whose words and links become its notes (with
+    its why and the message the Bot is to be asked), so the evidence is the control plane's. They become `proposed`
+    to-dos given to the owner, created by the Bot, of source kind `look` (its id the look). At most five a look; the
+    same title (case and spaces ignored) still listed is kept with its id and age; one the owner dropped in the last
+    30 days is not suggested again; a look that succeeded closes the Bot's proposals it did not repeat.
+  - **Failures**: after two failures in a row the owner is told once through the Bot's Lark Channels (`TellOwner`),
+    and after ten the look turns off with the reason, told too (Routines' `RoutineAlertAfter`, `RoutinePauseAfter`);
+    switching it on again clears it. Looks are kept seven days.
 - Alerting (`internal/controlplane/alerting`, its store the domain store `orchestration/alertingstore`, reached
   through `Service.Alerting()`; [issue #1757](https://github.com/kl3inIT/hypomnema/issues/1757) part 1,
   [research](docs/research/2026-12-02-alerting-detection-core.md)): the detection layer in code. A source looks at
