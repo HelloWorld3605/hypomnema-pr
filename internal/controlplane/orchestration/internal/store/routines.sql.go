@@ -10,6 +10,43 @@ import (
 	"database/sql"
 )
 
+const adoptBuiltinRoutine = `-- name: AdoptBuiltinRoutine :exec
+UPDATE routines
+SET prompt = ?1, script = ?2, script_text = ?3, builtin_check = ?4,
+    timeout_seconds = ?5, builtin_key = ?6, builtin_prompt_hash = ?7,
+    revision = ?8, undo = NULL, updated_at = ?9
+WHERE id = ?10
+`
+
+type AdoptBuiltinRoutineParams struct {
+	Prompt            string
+	Script            string
+	ScriptText        string
+	BuiltinCheck      string
+	TimeoutSeconds    int64
+	BuiltinKey        sql.NullString
+	BuiltinPromptHash string
+	Revision          int64
+	Now               int64
+	ID                string
+}
+
+func (q *Queries) AdoptBuiltinRoutine(ctx context.Context, arg AdoptBuiltinRoutineParams) error {
+	_, err := q.db.ExecContext(ctx, adoptBuiltinRoutine,
+		arg.Prompt,
+		arg.Script,
+		arg.ScriptText,
+		arg.BuiltinCheck,
+		arg.TimeoutSeconds,
+		arg.BuiltinKey,
+		arg.BuiltinPromptHash,
+		arg.Revision,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
 const claimRoutineRunKey = `-- name: ClaimRoutineRunKey :execrows
 UPDATE routine_runs SET key_hash = ?1 WHERE id = ?2 AND state = 'running' AND key_hash IS NULL
 `
@@ -195,7 +232,7 @@ func (q *Queries) DetachRoutinesFromChat(ctx context.Context, chatID string) err
 }
 
 const dueRoutines = `-- name: DueRoutines :many
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check FROM routines WHERE state = 'on' AND next_run_at IS NOT NULL AND next_run_at <= ?1
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash FROM routines WHERE state = 'on' AND next_run_at IS NOT NULL AND next_run_at <= ?1
 ORDER BY next_run_at, id
 `
 
@@ -240,6 +277,8 @@ func (q *Queries) DueRoutines(ctx context.Context, now sql.NullInt64) ([]Routine
 			&i.Access,
 			&i.ResumeRunID,
 			&i.BuiltinCheck,
+			&i.BuiltinKey,
+			&i.BuiltinPromptHash,
 		); err != nil {
 			return nil, err
 		}
@@ -318,8 +357,29 @@ func (q *Queries) FinishRoutineRun(ctx context.Context, arg FinishRoutineRunPara
 	return result.RowsAffected()
 }
 
+const getBuiltinRoutineReceipt = `-- name: GetBuiltinRoutineReceipt :one
+SELECT bot_id, builtin_key, applied_hash, applied_at FROM builtin_routine_receipts WHERE bot_id = ?1 AND builtin_key = ?2
+`
+
+type GetBuiltinRoutineReceiptParams struct {
+	Bot        string
+	BuiltinKey string
+}
+
+func (q *Queries) GetBuiltinRoutineReceipt(ctx context.Context, arg GetBuiltinRoutineReceiptParams) (BuiltinRoutineReceipt, error) {
+	row := q.db.QueryRowContext(ctx, getBuiltinRoutineReceipt, arg.Bot, arg.BuiltinKey)
+	var i BuiltinRoutineReceipt
+	err := row.Scan(
+		&i.BotID,
+		&i.BuiltinKey,
+		&i.AppliedHash,
+		&i.AppliedAt,
+	)
+	return i, err
+}
+
 const getRoutine = `-- name: GetRoutine :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check FROM routines WHERE id = ?1
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash FROM routines WHERE id = ?1
 `
 
 func (q *Queries) GetRoutine(ctx context.Context, id string) (Routine, error) {
@@ -356,12 +416,63 @@ func (q *Queries) GetRoutine(ctx context.Context, id string) (Routine, error) {
 		&i.Access,
 		&i.ResumeRunID,
 		&i.BuiltinCheck,
+		&i.BuiltinKey,
+		&i.BuiltinPromptHash,
+	)
+	return i, err
+}
+
+const getRoutineByBuiltinKey = `-- name: GetRoutineByBuiltinKey :one
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash FROM routines WHERE bot_id = ?1 AND builtin_key = ?2
+`
+
+type GetRoutineByBuiltinKeyParams struct {
+	Bot        string
+	BuiltinKey sql.NullString
+}
+
+func (q *Queries) GetRoutineByBuiltinKey(ctx context.Context, arg GetRoutineByBuiltinKeyParams) (Routine, error) {
+	row := q.db.QueryRowContext(ctx, getRoutineByBuiltinKey, arg.Bot, arg.BuiltinKey)
+	var i Routine
+	err := row.Scan(
+		&i.ID,
+		&i.BotID,
+		&i.Name,
+		&i.Kind,
+		&i.Prompt,
+		&i.Script,
+		&i.ScriptText,
+		&i.EveryMinutes,
+		&i.AnchorAt,
+		&i.Cron,
+		&i.Timezone,
+		&i.TimeoutSeconds,
+		&i.Revision,
+		&i.State,
+		&i.PausedReason,
+		&i.Summary,
+		&i.ChatID,
+		&i.Announce,
+		&i.NextRunAt,
+		&i.Failures,
+		&i.AlertedAt,
+		&i.Skipped,
+		&i.LastSkippedAt,
+		&i.CreatedBy,
+		&i.Undo,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Access,
+		&i.ResumeRunID,
+		&i.BuiltinCheck,
+		&i.BuiltinKey,
+		&i.BuiltinPromptHash,
 	)
 	return i, err
 }
 
 const getRoutineByName = `-- name: GetRoutineByName :one
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check FROM routines WHERE bot_id = ?1 AND name = ?2
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash FROM routines WHERE bot_id = ?1 AND name = ?2
 `
 
 type GetRoutineByNameParams struct {
@@ -403,6 +514,8 @@ func (q *Queries) GetRoutineByName(ctx context.Context, arg GetRoutineByNamePara
 		&i.Access,
 		&i.ResumeRunID,
 		&i.BuiltinCheck,
+		&i.BuiltinKey,
+		&i.BuiltinPromptHash,
 	)
 	return i, err
 }
@@ -435,6 +548,73 @@ func (q *Queries) GetRoutineRun(ctx context.Context, id string) (RoutineRun, err
 		&i.BuiltinCheck,
 	)
 	return i, err
+}
+
+const insertBuiltinRoutine = `-- name: InsertBuiltinRoutine :exec
+INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, builtin_key,
+                      builtin_prompt_hash, every_minutes, anchor_at, cron, timezone, timeout_seconds, state,
+                      paused_reason, summary, chat_id, announce, next_run_at, created_by, undo, created_at,
+                      updated_at, access)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
+        ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+        ?17, ?18, ?19, ?20, ?21, ?22, NULL, ?23, ?23, ?24)
+`
+
+type InsertBuiltinRoutineParams struct {
+	ID                string
+	Bot               string
+	Name              string
+	Kind              string
+	Prompt            string
+	Script            string
+	ScriptText        string
+	BuiltinCheck      string
+	BuiltinKey        sql.NullString
+	BuiltinPromptHash string
+	EveryMinutes      sql.NullInt64
+	AnchorAt          sql.NullInt64
+	Cron              sql.NullString
+	Timezone          sql.NullString
+	TimeoutSeconds    int64
+	State             string
+	PausedReason      string
+	Summary           string
+	ChatID            sql.NullString
+	Announce          int64
+	NextRunAt         sql.NullInt64
+	CreatedBy         string
+	Now               int64
+	Access            string
+}
+
+func (q *Queries) InsertBuiltinRoutine(ctx context.Context, arg InsertBuiltinRoutineParams) error {
+	_, err := q.db.ExecContext(ctx, insertBuiltinRoutine,
+		arg.ID,
+		arg.Bot,
+		arg.Name,
+		arg.Kind,
+		arg.Prompt,
+		arg.Script,
+		arg.ScriptText,
+		arg.BuiltinCheck,
+		arg.BuiltinKey,
+		arg.BuiltinPromptHash,
+		arg.EveryMinutes,
+		arg.AnchorAt,
+		arg.Cron,
+		arg.Timezone,
+		arg.TimeoutSeconds,
+		arg.State,
+		arg.PausedReason,
+		arg.Summary,
+		arg.ChatID,
+		arg.Announce,
+		arg.NextRunAt,
+		arg.CreatedBy,
+		arg.Now,
+		arg.Access,
+	)
+	return err
 }
 
 const insertRoutine = `-- name: InsertRoutine :exec
@@ -754,7 +934,7 @@ func (q *Queries) ListRoutineRuns(ctx context.Context, arg ListRoutineRunsParams
 }
 
 const listRoutines = `-- name: ListRoutines :many
-SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check FROM routines
+SELECT id, bot_id, name, kind, prompt, script, script_text, every_minutes, anchor_at, cron, timezone, timeout_seconds, revision, state, paused_reason, summary, chat_id, announce, next_run_at, failures, alerted_at, skipped, last_skipped_at, created_by, undo, created_at, updated_at, access, resume_run_id, builtin_check, builtin_key, builtin_prompt_hash FROM routines
 WHERE (CAST(?1 AS TEXT) = '' OR bot_id = ?1)
   AND (CAST(?2 AS TEXT) = '' OR chat_id = ?2)
 ORDER BY created_at, id
@@ -806,6 +986,8 @@ func (q *Queries) ListRoutines(ctx context.Context, arg ListRoutinesParams) ([]R
 			&i.Access,
 			&i.ResumeRunID,
 			&i.BuiltinCheck,
+			&i.BuiltinKey,
+			&i.BuiltinPromptHash,
 		); err != nil {
 			return nil, err
 		}
@@ -1090,6 +1272,32 @@ func (q *Queries) TakeRoutineResume(ctx context.Context, id string) error {
 	return err
 }
 
+const updateBuiltinRoutinePrompt = `-- name: UpdateBuiltinRoutinePrompt :exec
+UPDATE routines
+SET prompt = ?1, builtin_prompt_hash = ?2, revision = ?3, undo = NULL,
+    updated_at = ?4
+WHERE id = ?5
+`
+
+type UpdateBuiltinRoutinePromptParams struct {
+	Prompt            string
+	BuiltinPromptHash string
+	Revision          int64
+	Now               int64
+	ID                string
+}
+
+func (q *Queries) UpdateBuiltinRoutinePrompt(ctx context.Context, arg UpdateBuiltinRoutinePromptParams) error {
+	_, err := q.db.ExecContext(ctx, updateBuiltinRoutinePrompt,
+		arg.Prompt,
+		arg.BuiltinPromptHash,
+		arg.Revision,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
 const updateRoutine = `-- name: UpdateRoutine :exec
 UPDATE routines
 SET kind = ?1, prompt = ?2, script = ?3, script_text = ?4, builtin_check = ?5,
@@ -1143,6 +1351,30 @@ func (q *Queries) UpdateRoutine(ctx context.Context, arg UpdateRoutineParams) er
 		arg.Now,
 		arg.Access,
 		arg.ID,
+	)
+	return err
+}
+
+const upsertBuiltinRoutineReceipt = `-- name: UpsertBuiltinRoutineReceipt :exec
+INSERT INTO builtin_routine_receipts (bot_id, builtin_key, applied_hash, applied_at)
+VALUES (?1, ?2, ?3, ?4)
+ON CONFLICT (bot_id, builtin_key) DO UPDATE SET applied_hash = excluded.applied_hash,
+    applied_at = excluded.applied_at
+`
+
+type UpsertBuiltinRoutineReceiptParams struct {
+	Bot         string
+	BuiltinKey  string
+	AppliedHash string
+	AppliedAt   int64
+}
+
+func (q *Queries) UpsertBuiltinRoutineReceipt(ctx context.Context, arg UpsertBuiltinRoutineReceiptParams) error {
+	_, err := q.db.ExecContext(ctx, upsertBuiltinRoutineReceipt,
+		arg.Bot,
+		arg.BuiltinKey,
+		arg.AppliedHash,
+		arg.AppliedAt,
 	)
 	return err
 }

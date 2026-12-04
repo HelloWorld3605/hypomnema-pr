@@ -236,7 +236,7 @@ func TestPiIsGivenEachModelsAttributes(t *testing.T) {
 	sol := models["sol"]
 	assert.Equal(t, "sol", sol.ID)
 	assert.Equal(t, []string{"text", "image"}, sol.Input, "the Codex model takes images")
-	assert.Equal(t, int64(500000), sol.ContextWindow, "Codex's own window, not the API's that models.dev gives")
+	assert.Equal(t, int64(400_000), sol.ContextWindow, "Codex's window capped at 400k")
 	assert.Equal(t, *codex.MaxOutput, sol.MaxTokens)
 	assert.True(t, sol.Reasoning)
 	require.NotNil(t, sol.ThinkingLevelMap["xhigh"])
@@ -257,7 +257,7 @@ func TestPiIsGivenEachModelsAttributes(t *testing.T) {
 
 	opus := models["claude-opus-5-5"]
 	assert.Equal(t, "claude-opus-5-5", opus.ID)
-	assert.Equal(t, *claude.Context, opus.ContextWindow, "models.dev's window, not pi's 128000")
+	assert.Equal(t, int64(400_000), opus.ContextWindow, "models.dev's 1M window capped at 400k")
 	assert.Equal(t, *claude.MaxOutput, opus.MaxTokens)
 	assert.Equal(t, []string{"text", "image"}, opus.Input)
 	assert.True(t, opus.Reasoning)

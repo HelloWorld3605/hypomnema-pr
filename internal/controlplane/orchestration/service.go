@@ -34,7 +34,8 @@ type Service struct {
 	// random returns a number in [0, 1) for the back-off jitter.
 	random func() float64
 	// notify wakes event readers after each commit.
-	notify *notifier
+	notify     *notifier
+	signalOrch func()
 	// botTokens are the keys of the pi processes running now (issue #260),
 	// kept in memory only.
 	botTokens *botTokens
@@ -130,21 +131,22 @@ func New(db *sql.DB, clock platform.Clock, newID func(prefix string) string, opt
 		db: db, readDB: db, clock: clock, newID: newID, random: rand.Float64, notify: newNotifier(),
 		botTokens: newBotTokens(), shareViews: newShareViews(),
 	}
+	s.signalOrch = s.notify.signalFor(TopicOrchestration)
 	for _, o := range opts {
 		o(s)
 	}
 
-	s.users = userstore.New(s.db, s.clock, s.newID, s.notify.signal).WithReadDB(s.readDB)
-	s.memories = memorystore.New(s.db, s.clock, s.notify.signal).WithReadDB(s.readDB)
-	s.channels = channelstore.New(s.db, s.clock, s.notify.signal).WithReadDB(s.readDB)
-	s.routines = routinestore.New(s.db, s.clock, s.newID, s.notify.signal).WithReadDB(s.readDB)
-	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signal).WithReadDB(s.readDB)
-	s.github = githubstore.New(s.db, s.clock, s.notify.signal).WithReadDB(s.readDB)
-	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signal).WithReadDB(s.readDB).
+	s.users = userstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicUsers)).WithReadDB(s.readDB)
+	s.memories = memorystore.New(s.db, s.clock, s.notify.signalFor(TopicMemories)).WithReadDB(s.readDB)
+	s.channels = channelstore.New(s.db, s.clock, s.notify.signalFor(TopicChannels)).WithReadDB(s.readDB)
+	s.routines = routinestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicRoutines)).WithReadDB(s.readDB)
+	s.meetings = meetingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicMeetings)).WithReadDB(s.readDB)
+	s.github = githubstore.New(s.db, s.clock, s.notify.signalFor(TopicGitHub)).WithReadDB(s.readDB)
+	s.inbox = inboxstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicInbox)).WithReadDB(s.readDB).
 		WithWaker(inboxWaker{s}).WithMainBot(DefaultBotID)
-	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signal).WithReadDB(s.readDB).
+	s.profiles = profilestore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicProfiles)).WithReadDB(s.readDB).
 		WithPlacement(profilePlacement{s})
-	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signal).WithReadDB(s.readDB)
+	s.alerting = alertingstore.New(s.db, s.clock, s.newID, s.notify.signalFor(TopicAlerting)).WithReadDB(s.readDB)
 
 	return s
 }
@@ -187,12 +189,12 @@ func (s *Service) Inbox() *inboxstore.Store { return s.inbox }
 
 // write runs fn in one transaction and wakes event readers after the commit.
 func (s *Service) write(ctx context.Context, fn func(q *store.Queries, now int64) error) error {
-	return storeutil.Write(ctx, s.db, s.clock, s.notify.signal, fn)
+	return storeutil.Write(ctx, s.db, s.clock, s.signalOrch, fn)
 }
 
 // writeTx is write for a step that another package's tables take part in.
 func (s *Service) writeTx(ctx context.Context, fn func(tx *sql.Tx, q *store.Queries, now int64) error) error {
-	return storeutil.WriteTx(ctx, s.db, s.clock, s.notify.signal, fn)
+	return storeutil.WriteTx(ctx, s.db, s.clock, s.signalOrch, fn)
 }
 
 func (s *Service) read() *store.Queries {

@@ -13,11 +13,28 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
-	_ "modernc.org/sqlite" // Registers the "sqlite" driver, pure Go, so binaries build without cgo.
+	moderncsqlite "modernc.org/sqlite" // Pure Go SQLite driver, so binaries build without cgo.
 
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
+)
+
+// Bounded per-connection PRAGMA limits.
+// From: .tmp/9router-go/internal/db/client.go:243-291.
+const (
+	// sqliteCacheSizeKB caps SQLite's page cache per connection in KiB
+	// (negative cache_size = KiB). 8 MiB per connection gives warm-cache
+	// headroom while bounding memory across the writer + reader pools.
+	sqliteCacheSizeKB = -8000
+
+	// sqliteMmapSizeBytes caps memory-mapped I/O per connection (30 MB).
+	sqliteMmapSizeBytes = 30_000_000
+
+	// sqliteJournalSizeLimitBytes bounds the WAL/journal file size after
+	// checkpoint truncation (64 MiB).
+	sqliteJournalSizeLimitBytes = 67_108_864
 )
 
 // Config is where a database lives.
@@ -34,16 +51,21 @@ func FromEnv(env *platform.Env, prefix string) Config {
 // caught before any state is written. synchronous=FULL because losing
 // orchestration state on a crash costs more than the slower commit.
 var pragmas = map[string]int{
-	"busy_timeout": 5000,
-	"foreign_keys": 1,
-	"synchronous":  2,
-	"temp_store":   2,
+	"busy_timeout":       5000,
+	"cache_size":         sqliteCacheSizeKB,
+	"foreign_keys":       1,
+	"journal_size_limit": sqliteJournalSizeLimitBytes,
+	"mmap_size":          sqliteMmapSizeBytes,
+	"synchronous":        2,
+	"temp_store":         2,
 }
 
 // readOnlyPragmas are verified on the concurrent read-only pool.
 var readOnlyPragmas = map[string]int{
 	"busy_timeout": 5000,
+	"cache_size":   sqliteCacheSizeKB,
 	"foreign_keys": 1,
+	"mmap_size":    sqliteMmapSizeBytes,
 	"query_only":   1,
 	"temp_store":   2,
 }
@@ -51,6 +73,7 @@ var readOnlyPragmas = map[string]int{
 // memoryPragmas are verified on an in-memory database, which cannot use WAL.
 var memoryPragmas = map[string]int{
 	"busy_timeout": 5000,
+	"cache_size":   sqliteCacheSizeKB,
 	"foreign_keys": 1,
 	"temp_store":   2,
 }
@@ -132,11 +155,12 @@ func maxReadConns() int {
 	return max(4, min(runtime.GOMAXPROCS(0), 8))
 }
 
+func openCachedDB(dsn string) *sql.DB {
+	return sql.OpenDB(&stmtCacheConnector{inner: &moderncsqlite.Driver{}, dsn: dsn})
+}
+
 func openMemory(ctx context.Context) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", memoryDSN())
-	if err != nil {
-		return nil, fmt.Errorf("opening the in-memory database: %w", err)
-	}
+	db := openCachedDB(memoryDSN())
 
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
@@ -149,10 +173,7 @@ func openMemory(ctx context.Context) (*sql.DB, error) {
 }
 
 func openReadOnly(ctx context.Context, path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", readOnlyDSN(path))
-	if err != nil {
-		return nil, fmt.Errorf("opening the read-only database pool: %w", err)
-	}
+	db := openCachedDB(readOnlyDSN(path))
 
 	conns := maxReadConns()
 	db.SetMaxOpenConns(conns)
@@ -179,10 +200,7 @@ func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", dsn(path))
-	if err != nil {
-		return nil, fmt.Errorf("opening the database: %w", err)
-	}
+	db := openCachedDB(dsn(path))
 
 	// One connection: every write is serialized, so no two writers race, and
 	// transactions take the write lock when they begin (_txlock=immediate).
@@ -249,11 +267,14 @@ func dsn(path string) string {
 
 	for _, p := range []string{
 		"busy_timeout=5000",
+		"cache_size=" + strconv.Itoa(sqliteCacheSizeKB),
 		"foreign_keys=ON",
-		"trusted_schema=OFF",
 		"journal_mode=WAL",
+		"journal_size_limit=" + strconv.Itoa(sqliteJournalSizeLimitBytes),
+		"mmap_size=" + strconv.Itoa(sqliteMmapSizeBytes),
 		"synchronous=FULL",
 		"temp_store=MEMORY",
+		"trusted_schema=OFF",
 	} {
 		query.Add("_pragma", p)
 	}
@@ -267,10 +288,12 @@ func readOnlyDSN(path string) string {
 
 	for _, p := range []string{
 		"busy_timeout=5000",
+		"cache_size=" + strconv.Itoa(sqliteCacheSizeKB),
 		"foreign_keys=ON",
-		"trusted_schema=OFF",
+		"mmap_size=" + strconv.Itoa(sqliteMmapSizeBytes),
 		"query_only=ON",
 		"temp_store=MEMORY",
+		"trusted_schema=OFF",
 	} {
 		query.Add("_pragma", p)
 	}
@@ -284,9 +307,10 @@ func memoryDSN() string {
 
 	for _, p := range []string{
 		"busy_timeout=5000",
+		"cache_size=" + strconv.Itoa(sqliteCacheSizeKB),
 		"foreign_keys=ON",
-		"trusted_schema=OFF",
 		"temp_store=MEMORY",
+		"trusted_schema=OFF",
 	} {
 		query.Add("_pragma", p)
 	}

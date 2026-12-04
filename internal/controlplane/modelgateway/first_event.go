@@ -13,16 +13,19 @@ import (
 	"time"
 )
 
-// A Bot's streamed attempt that has a later one, another target of its model or a later Bot fallback, waits at most
-// botFirstEventTimeout for its first event (issue #1550, part 2; owner, 2026-12-02). A provider that is silent that
-// long is cut, its request canceled, and the next attempt is tried; the last attempt is never cut and runs to an
-// answer. Bifrost gives every attempt but the last a first-token deadline, armed before the provider dials and over
-// the header wait and the first chunk, on streams only (core/bifrost.go:6438-6448, 8657-8661); OpenClaw's first event
-// deadline for a cloud model is 120 s (src/agents/embedded-agent-runner/run/llm-idle-timeout.ts:34-36). Once the first
-// event is passed on, nothing changes model: the stream's idle limit (DefaultStreamIdleTimeout) is all that ends it.
+// Any streamed attempt that has a later one, another target of its model or a later Bot fallback, waits at most
+// firstEventTimeout for its first event (issues #1550, part 2, and #1916). A provider that is silent that long is cut,
+// its request canceled, and the next attempt is tried; the last attempt is never cut and runs to an answer. Bifrost
+// gives every attempt but the last a first-token deadline, armed before the provider dials and over the header wait and
+// the first chunk, on streams only (core/bifrost.go:6398-6408, docs/providers/routing-rules.mdx:821-825); OpenClaw's
+// tighter fallback-chain timeout is 60 s (src/agents/embedded-agent-runner/run/llm-idle-timeout.ts:42-44,
+// CRON_LLM_IDLE_TIMEOUT_MS) and 9router-go's fast first-event budget is 60 s (internal/proxy/stall.go:28-30,
+// FlashFirstEventTimeout). Once the first event is passed on, nothing changes model: the stream's idle limit
+// (DefaultStreamIdleTimeout) is all that ends it.
 
-// botFirstEventTimeout is how long a Bot's attempt with a later one waits for its first event. It is not a setting.
-const botFirstEventTimeout = 120 * time.Second
+// firstEventTimeout is how long a streamed attempt with a later target or fallback waits for its first event. It is
+// not a setting.
+const firstEventTimeout = 60 * time.Second
 
 // errNoFirstEvent is an attempt cut at its first event deadline. It is a network failure of the attempt
 // (chatTransportError), so it moves on and rests no account, as a timeout awaiting the provider's headers does:

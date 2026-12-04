@@ -131,9 +131,13 @@ function CliCard({ cli, on }: { cli: AgentCli; on: boolean }) {
         {cliNames[cli.name]}
       </h3>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-2 px-4 pt-3 text-sm">
-        <dt className="text-muted-foreground">Machines use</dt>
+        <dt className="text-muted-foreground">
+          {cli.name === "pi" ? "Control plane uses" : "Machines use"}
+        </dt>
         <dd className="flex min-w-0 flex-col gap-0.5">
-          <span className="tabular-nums">{cli.target ?? "Each machine's own"}</span>
+          <span className="tabular-nums">
+            {cli.target ?? (cli.name === "pi" ? "Control plane's own" : "Each machine's own")}
+          </span>
           {cli.target && cli.downloads.length > 0 && (
             <span className="text-xs text-muted-foreground">{downloadNote(cli)}</span>
           )}
@@ -190,7 +194,11 @@ function CliCard({ cli, on }: { cli: AgentCli; on: boolean }) {
             size="xs"
             disabled={!on || retry.isPending}
             focusableWhenDisabled={retry.isPending}
-            title="Machines that gave up on this release try it again"
+            title={
+              cli.name === "pi"
+                ? "Try this pi release on the control plane again"
+                : "Machines that gave up on this release try it again"
+            }
             onClick={() =>
               retry.mutate(cli.name, {
                 onSuccess: () => said(`Machines try ${cliNames[cli.name]} again`),

@@ -51,7 +51,14 @@ type translation struct {
 func (s *Server) translated(
 	ctx context.Context, call chatCall, resp *http.Response, t translation,
 ) (*http.Response, error) {
+	scanBuf := getSSEScannerBuf()
+
 	release := func() {
+		if scanBuf != nil {
+			putSSEScannerBuf(scanBuf)
+			scanBuf = nil
+		}
+
 		if t.release != nil {
 			t.release()
 		}
@@ -70,7 +77,7 @@ func (s *Server) translated(
 	}
 
 	events := bufio.NewScanner(resp.Body)
-	events.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	events.Buffer(*scanBuf, maxEventBytes)
 	var failure string
 
 	// next reads events until one gives chunks, or the stream ends.

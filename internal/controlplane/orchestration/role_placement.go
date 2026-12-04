@@ -55,7 +55,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if until == 0 && task.NotBefore.Int64 > p.now {
 		until = task.NotBefore.Int64 // a rate limit's not_before holds it on its entry (issue #1446)
 	}
-	if until == 0 && !(open && reason == ReasonNoAccount) {
+	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted {
 		return nil, current, reason, nil
 	}
 	if started {
@@ -75,10 +75,19 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if err != nil {
 		return nil, current, reason, err
 	}
+	refused, err := refusedVendorsOfTask(ctx, q, task.ID)
+	if err != nil {
+		return nil, current, reason, err
+	}
 	// The entries after its own in the routing as it is now (issue #1446), each model that answered the Task left out,
-	// as omp moves to each fallback once.
+	// as omp moves to each fallback once, and any vendor that already refused this Task skipped (issue #1917).
 	for index := current.routingAt + 1; index < len(current.routing); index++ {
-		name := entryName(current.routing[index])
+		entry := current.routing[index]
+		name := entryName(entry)
+		if vendor := profilestore.ModelVendor(entry.Runtime, entry.Model); vendor != "" && refused[vendor] {
+			*tried = append(*tried, name+": skipped, its vendor refused this Task")
+			continue
+		}
 		backup, err := resolveRoleEntry(ctx, q, version, task, current.routing, index)
 		if errors.Is(err, profilestore.ErrRoleEntry) {
 			reason = err.Error()

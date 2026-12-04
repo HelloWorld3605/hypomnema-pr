@@ -8750,7 +8750,7 @@ components:
       properties:
         name:
           type: string
-          enum: [claude, codex, omp, opencode, agy]
+          enum: [claude, codex, omp, opencode, agy, pi]
         fixed:
           type: string
           description: The version the owner fixed; absent for Automatic, the latest release.

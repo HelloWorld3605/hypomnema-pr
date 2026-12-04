@@ -24,6 +24,40 @@ SELECT * FROM routines WHERE id = @id;
 -- name: GetRoutineByName :one
 SELECT * FROM routines WHERE bot_id = @bot AND name = @name;
 
+-- name: GetRoutineByBuiltinKey :one
+SELECT * FROM routines WHERE bot_id = @bot AND builtin_key = @builtin_key;
+
+-- name: InsertBuiltinRoutine :exec
+INSERT INTO routines (id, bot_id, name, kind, prompt, script, script_text, builtin_check, builtin_key,
+                      builtin_prompt_hash, every_minutes, anchor_at, cron, timezone, timeout_seconds, state,
+                      paused_reason, summary, chat_id, announce, next_run_at, created_by, undo, created_at,
+                      updated_at, access)
+VALUES (@id, @bot, @name, @kind, @prompt, @script, @script_text, @builtin_check, @builtin_key,
+        @builtin_prompt_hash, @every_minutes, @anchor_at, @cron, @timezone, @timeout_seconds, @state,
+        @paused_reason, @summary, @chat_id, @announce, @next_run_at, @created_by, NULL, @now, @now, @access);
+
+-- name: AdoptBuiltinRoutine :exec
+UPDATE routines
+SET prompt = @prompt, script = @script, script_text = @script_text, builtin_check = @builtin_check,
+    timeout_seconds = @timeout_seconds, builtin_key = @builtin_key, builtin_prompt_hash = @builtin_prompt_hash,
+    revision = @revision, undo = NULL, updated_at = @now
+WHERE id = @id;
+
+-- name: UpdateBuiltinRoutinePrompt :exec
+UPDATE routines
+SET prompt = @prompt, builtin_prompt_hash = @builtin_prompt_hash, revision = @revision, undo = NULL,
+    updated_at = @now
+WHERE id = @id;
+
+-- name: GetBuiltinRoutineReceipt :one
+SELECT * FROM builtin_routine_receipts WHERE bot_id = @bot AND builtin_key = @builtin_key;
+
+-- name: UpsertBuiltinRoutineReceipt :exec
+INSERT INTO builtin_routine_receipts (bot_id, builtin_key, applied_hash, applied_at)
+VALUES (@bot, @builtin_key, @applied_hash, @applied_at)
+ON CONFLICT (bot_id, builtin_key) DO UPDATE SET applied_hash = excluded.applied_hash,
+    applied_at = excluded.applied_at;
+
 -- name: ListRoutines :many
 -- Empty filters match everything. The oldest first.
 SELECT * FROM routines

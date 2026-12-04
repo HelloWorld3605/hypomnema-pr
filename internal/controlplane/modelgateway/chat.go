@@ -406,19 +406,72 @@ func (s *Server) serveChat(
 
 		return len(fallbacks) > 0
 	}
-	exhausted, code := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
-	if exhausted {
-		laterModel()
-		for i, fallback := range fallbacks {
+	// If this Bot chat fell back to a fallback model within the cache-warm window,
+	// try that fallback first so primary recovery does not bust the prompt cache
+	// mid-session (issue #1930; From: 9router-go SessionSticky).
+	now := s.svc.clock.Now()
+	pinnedIdx := -1
+	if reply.bot {
+		if pinned, ok := s.fallbackPins.get(key.ID, model.Name, now); ok {
+			laterModel()
+			pinnedIdx = slices.IndexFunc(fallbacks, func(m Model) bool { return m.Name == pinned })
+			if pinnedIdx < 0 {
+				s.fallbackPins.clear(key.ID, model.Name)
+			}
+		}
+	}
+
+	if pinnedIdx >= 0 {
+		candidates := make([]Model, 0, len(fallbacks)+1)
+		candidates = append(candidates, fallbacks[pinnedIdx], model)
+		for i, fb := range fallbacks {
+			if i != pinnedIdx {
+				candidates = append(candidates, fb)
+			}
+		}
+
+		var code CoolingCode
+		for i, cand := range candidates {
 			if ctx.Err() != nil {
 				break
 			}
-			record.Model = fallback.Name
-			record.movedOn(code)
-			more := i < len(fallbacks)-1
-			exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
+			record.Model = cand.Name
+			if i > 0 {
+				record.movedOn(code)
+			}
+			more := i < len(candidates)-1
+			var exhausted bool
+			exhausted, code = s.tryChat(ctx, req, cand, key.ID, record, &reply, func() bool { return more })
 			if !exhausted {
+				if cand.Name != model.Name && ctx.Err() == nil && reply.response != nil &&
+					reply.response.StatusCode < http.StatusBadRequest {
+					s.fallbackPins.set(key.ID, model.Name, cand.Name, now)
+				}
 				break
+			}
+			if i == 0 {
+				s.fallbackPins.clear(key.ID, model.Name)
+			}
+		}
+	} else {
+		exhausted, code := s.tryChat(ctx, req, model, key.ID, record, &reply, laterModel)
+		if exhausted {
+			laterModel()
+			for i, fallback := range fallbacks {
+				if ctx.Err() != nil {
+					break
+				}
+				record.Model = fallback.Name
+				record.movedOn(code)
+				more := i < len(fallbacks)-1
+				exhausted, code = s.tryChat(ctx, req, fallback, key.ID, record, &reply, func() bool { return more })
+				if !exhausted {
+					if reply.bot && ctx.Err() == nil && reply.response != nil &&
+						reply.response.StatusCode < http.StatusBadRequest {
+						s.fallbackPins.set(key.ID, model.Name, fallback.Name, now)
+					}
+					break
+				}
 			}
 		}
 	}
@@ -511,9 +564,9 @@ func (s *Server) botFallbacks(ctx context.Context, key Key, model Model) []Model
 
 // tryChat tries a model's targets in order. It reports whether the last target
 // ended on a network failure or a code that moves on, including resting
-// accounts, and returns that code (issues #1335 and #1550). laterModel says a
-// Bot fallback follows the model, asked only for a Bot's stream: its attempt
-// that another follows waits botFirstEventTimeout for its first event
+// accounts, and returns that code (issues #1335, #1550 and #1916). laterModel
+// says a Bot fallback follows the model; any streamed attempt that another
+// target or fallback follows waits firstEventTimeout for its first event
 // (first_event.go).
 func (s *Server) tryChat(
 	ctx context.Context, req chatRequest, model Model, keyID string, record *Usage, reply *chatReply,
@@ -537,8 +590,8 @@ func (s *Server) tryChat(
 		record.Status = 0
 
 		attempt, first := ctx, (*firstEvent)(nil)
-		if reply.bot && req.stream && (!last || laterModel()) {
-			attempt, first = awaitFirstEvent(ctx, botFirstEventTimeout)
+		if req.stream && (!last || laterModel()) {
+			attempt, first = awaitFirstEvent(ctx, firstEventTimeout)
 		}
 
 		resp, err := s.send(attempt, chatCall{req: req, keyID: keyID, model: model.Name}, target)
@@ -770,8 +823,11 @@ func (s *Server) relayStream(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
+	scanner.Buffer(*scanBuf, maxLineBytes)
 
 	var (
 		done, finished, clientGone bool

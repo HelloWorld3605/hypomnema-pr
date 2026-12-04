@@ -160,7 +160,7 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 
 	low := resolve(target("antigravity-subscription", "gemini-3.8-flash-low"))
 	require.NotNil(t, low.ContextWindow.Value)
-	assert.Equal(t, int64(512000), *low.ContextWindow.Value, "live window wins over the family fallback")
+	assert.Equal(t, modelgateway.MaxContextWindow, *low.ContextWindow.Value, "live window capped at 400k")
 	assert.Equal(t, int64(32768), *low.MaxOutput.Value, "live output wins over the family fallback")
 	assert.Equal(t, modelgateway.SourceAntigravity, low.ContextWindow.Source)
 
@@ -170,7 +170,7 @@ func TestAnAntigravityModelHasTheWindowGoogleServesItWith(t *testing.T) {
 	gpt := resolve(target("antigravity-subscription", "gpt-oss-120b-medium"))
 	assert.Equal(t, int64(114000), *gpt.ContextWindow.Value, "Google said nothing: the table's")
 
-	window := int64(500000)
+	window := int64(300000)
 	set := target("antigravity-subscription", "claude-sonnet-4-6")
 	set.Attributes = modelgateway.Attributes{ContextWindow: &window, MaxOutput: ptr[int64](8192)}
 	got := resolve(set)

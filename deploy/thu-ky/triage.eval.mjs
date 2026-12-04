@@ -28,7 +28,7 @@ import { checkLines, judge, runTriage, worldOf } from "./triage-run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const casesFile = process.env.THU_KY_CASES ? resolve(process.env.THU_KY_CASES) : join(here, "triage-cases.json");
-const prompt = process.env.THU_KY_PROMPT ? resolve(process.env.THU_KY_PROMPT) : join(here, "triage.md");
+const prompt = process.env.THU_KY_PROMPT ? resolve(process.env.THU_KY_PROMPT) : join(here, "..", "..", "internal", "controlplane", "secretary", "prompts", "triage.md");
 const { cases } = JSON.parse(readFileSync(casesFile, "utf8"));
 const claude = process.env.HYPOMNEMA_TEST_CLAUDE || "claude";
 const model = process.env.HYPOMNEMA_TEST_CLAUDE_MODEL;

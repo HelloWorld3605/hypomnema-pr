@@ -294,6 +294,15 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 		current = stored
 	}
 	at := entryIndex(current, stored[index])
+	if FailureClass(last.FailureClass.String) == FailurePolicyRefusal {
+		r, ok, err := resolveRefusalFallback(ctx, q, task, last, stored, current, currentVersion, at, open)
+		if err != nil {
+			return resolved{}, err
+		}
+		if ok {
+			return r, nil
+		}
+	}
 	rateLimited := FailureClass(last.FailureClass.String) == FailureRateLimited
 
 	if keep {
@@ -308,6 +317,10 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 		r.fallbackFor, r.fallbackUntil = last.FallbackFor.String, last.FallbackUntil.Int64
 		if rateLimited {
 			r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
+			r.rateLimitExhausted, err = entryRateLimitExhausted(ctx, q, last, stored[index])
+			if err != nil {
+				return resolved{}, err
+			}
 		}
 		return r, nil
 	}
@@ -341,6 +354,10 @@ func resolveChained(ctx context.Context, q *store.Queries, task store.Task, last
 	}
 	if rateLimited {
 		r.gatewayUntil, r.gatewayObserved = last.ResetsAt.Int64, last.SettledAt.Int64
+		r.rateLimitExhausted, err = entryRateLimitExhausted(ctx, q, last, stored[index])
+		if err != nil {
+			return resolved{}, err
+		}
 	}
 	return r, nil
 }

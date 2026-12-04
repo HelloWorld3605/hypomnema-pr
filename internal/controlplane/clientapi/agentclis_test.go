@@ -46,11 +46,13 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, listed.StatusCode(), string(listed.Body))
 	assert.False(t, listed.JSON200.On, "off until the owner turns it on")
-	require.Len(t, listed.JSON200.Clis, 5)
+	require.Len(t, listed.JSON200.Clis, 6)
 	assert.Equal(t, openapi.AgentCLIName("claude"), listed.JSON200.Clis[0].Name)
 	assert.Nil(t, listed.JSON200.Clis[0].Target, "no Claude Code is named while off")
 	assert.Equal(t, "18.18.6", val(listed.JSON200.Clis[2].Target), "omp stays at the pin")
 	assert.Empty(t, listed.JSON200.Clis[2].Downloads, "nothing is downloaded while off")
+	assert.Equal(t, openapi.AgentCLIName("pi"), listed.JSON200.Clis[5].Name)
+	assert.NotEmpty(t, val(listed.JSON200.Clis[5].Target), "pi stays at the pin")
 
 	on, err := owner.SetAgentCLIUpdatesWithResponse(ctx, openapi.AgentCLIUpdates{On: true})
 	require.NoError(t, err)
@@ -71,7 +73,7 @@ func TestTheOwnerSeesAndSetsTheFleetsAgentCLIs(t *testing.T) {
 	assert.Equal(t, "18.18.6", val(fixed.JSON200.Clis[2].Fixed))
 	assert.Equal(t, []string{"18.18.6"}, fixed.JSON200.Clis[2].Passed)
 
-	unknown, err := owner.ChooseAgentCLIWithResponse(ctx, "pi", openapi.AgentCLIChoice{})
+	unknown, err := owner.ChooseAgentCLIWithResponse(ctx, "unknown-cli", openapi.AgentCLIChoice{})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusNotFound, unknown.StatusCode())
 

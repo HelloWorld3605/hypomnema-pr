@@ -68,11 +68,11 @@ func routineSettings(e *env, fs *flag.FlagSet, have *openapi.Routine) (openapi.R
 	if have != nil {
 		set = openapi.RoutineSettings{
 			Kind: have.Kind, Prompt: have.Prompt, Script: have.Script, ScriptText: have.ScriptText,
-			EveryMinutes: have.EveryMinutes, Cron: have.Cron, Timezone: have.Timezone, Summary: have.Summary,
-			ChatId: have.ChatId, Announce: &have.Announce,
+			BuiltinCheck: have.BuiltinCheck, EveryMinutes: have.EveryMinutes, Cron: have.Cron, Timezone: have.Timezone,
+			Summary: have.Summary, ChatId: have.ChatId, Announce: &have.Announce,
 		}
 
-		if val(have.Script) != "" {
+		if val(have.Script) != "" || val(have.BuiltinCheck) != "" {
 			set.TimeoutSeconds = &have.TimeoutSeconds
 		}
 	}

@@ -196,6 +196,7 @@ const (
 	AgentCLINameCodex    AgentCLIName = "codex"
 	AgentCLINameOmp      AgentCLIName = "omp"
 	AgentCLINameOpencode AgentCLIName = "opencode"
+	AgentCLINamePi       AgentCLIName = "pi"
 )
 
 // Valid indicates whether the value is a known member of the AgentCLIName enum.
@@ -210,6 +211,8 @@ func (e AgentCLIName) Valid() bool {
 	case AgentCLINameOmp:
 		return true
 	case AgentCLINameOpencode:
+		return true
+	case AgentCLINamePi:
 		return true
 	default:
 		return false
