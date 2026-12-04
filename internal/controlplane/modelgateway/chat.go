@@ -770,8 +770,11 @@ func (s *Server) relayStream(
 	idle := watchStreamIdle(resp.Body, s.idleTimeout)
 	defer idle.timer.Stop()
 
+	scanBuf := getSSEScannerBuf()
+	defer putSSEScannerBuf(scanBuf)
+
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
+	scanner.Buffer(*scanBuf, maxLineBytes)
 
 	var (
 		done, finished, clientGone bool

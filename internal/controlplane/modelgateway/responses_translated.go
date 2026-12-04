@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/modelgateway/responseschat"
 )
@@ -51,10 +52,14 @@ func (s *Server) responsesAsChat(
 type chatAsResponses struct {
 	src     io.ReadCloser
 	scanner *bufio.Scanner
+	scanBuf *[]byte
 	stream  *responseschat.Stream
 	whole   bool
 	pending []byte
 	err     error
+
+	readMu sync.Mutex
+	closed bool
 }
 
 func newChatAsResponses(resp *http.Response, stream *responseschat.Stream) *chatAsResponses {
@@ -63,8 +68,11 @@ func newChatAsResponses(resp *http.Response, stream *responseschat.Stream) *chat
 		whole: !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"),
 	}
 
-	r.scanner = bufio.NewScanner(resp.Body)
-	r.scanner.Buffer(make([]byte, 0, 64<<10), maxEventBytes)
+	if !r.whole {
+		r.scanBuf = getSSEScannerBuf()
+		r.scanner = bufio.NewScanner(resp.Body)
+		r.scanner.Buffer(*r.scanBuf, maxEventBytes)
+	}
 
 	return r
 }
@@ -109,15 +117,29 @@ func (r *chatAsResponses) fill() {
 		return
 	}
 
-	if r.scanner.Scan() {
-		if payload, isData := bytes.CutPrefix(r.scanner.Bytes(), []byte("data:")); isData {
-			r.pending = r.stream.Chunk(payload)
-		}
+	r.readMu.Lock()
+	if r.closed {
+		r.readMu.Unlock()
+
+		r.err = io.ErrClosedPipe
 
 		return
 	}
 
-	if err := r.scanner.Err(); err != nil {
+	if r.scanner.Scan() {
+		if payload, isData := bytes.CutPrefix(r.scanner.Bytes(), []byte("data:")); isData {
+			r.pending = r.stream.Chunk(payload)
+		}
+		r.readMu.Unlock()
+
+		return
+	}
+
+	err := r.scanner.Err()
+	r.releaseBufLocked()
+	r.readMu.Unlock()
+
+	if err != nil {
 		r.err = err
 
 		return
@@ -126,4 +148,20 @@ func (r *chatAsResponses) fill() {
 	r.pending, r.err = r.stream.Close(), io.EOF
 }
 
-func (r *chatAsResponses) Close() error { return r.src.Close() }
+func (r *chatAsResponses) releaseBufLocked() {
+	if r.scanBuf != nil {
+		putSSEScannerBuf(r.scanBuf)
+		r.scanBuf = nil
+	}
+}
+
+func (r *chatAsResponses) Close() error {
+	err := r.src.Close()
+
+	r.readMu.Lock()
+	r.closed = true
+	r.releaseBufLocked()
+	r.readMu.Unlock()
+
+	return err
+}
