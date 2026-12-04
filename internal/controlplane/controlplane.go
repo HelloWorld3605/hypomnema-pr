@@ -376,7 +376,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	integrations := integration.New(svc, secrets, platform.SystemClock{}, platform.NewID,
 		integration.Google(), integration.Lark(), integration.Superset(), integration.AWS(), integration.WhatsApp(),
 		integration.Zalo(), integration.Telegram(), integration.MCP()).
-		WithMCP(mcpclient.New(platform.Version, nil))
+		WithMCP(mcpclient.New(platform.Version, nil)).WithMCPOAuth(cfg.PublicURL)
 
 	// The owner's WhatsApp, linked as a device of his (issue #615): its sessions are whatsmeow's, in a database
 	// of their own beside this one, and are opened again as the control plane starts.
@@ -444,6 +444,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))
 	limitHistoryDone := subscriptions.StartLimitHistory(ctx, gateway.RecordLimitReading)
+	restoreLimitHistory(ctx, subscriptions, gateway, logger)
 	workerKeys := dispatchKeys{gateway: gateway, svc: svc, logger: logger}
 
 	// The fleet's agent CLIs (issue #919): looked up hourly; nodes follow them only once the owner turns it on.

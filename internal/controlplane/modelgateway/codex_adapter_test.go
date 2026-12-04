@@ -633,9 +633,9 @@ func TestAFailureInsideTheStream(t *testing.T) {
 	g := newCodexGateway(t, early, &accounts{})
 
 	status, _, body := g.call(t, g.key, askSol+`,"stream":true}`)
-	assert.Equal(t, http.StatusBadGateway, status)
-	assert.Contains(t, body, "The model is overloaded")
-	assert.Equal(t, modelgateway.OutcomeUpstreamError, g.lastUsage(t).Outcome)
+	assert.Equal(t, http.StatusTooManyRequests, status, "the only account is overloaded: the gateway's own 429 (#1794)")
+	assert.Contains(t, body, "overloaded")
+	assert.Equal(t, modelgateway.OutcomeNoAccount, g.lastUsage(t).Outcome)
 
 	second, _ := provider(t, plain(http.StatusOK, answer))
 	withFallback := newCodexGateway(t, early, &accounts{}, second)
@@ -666,8 +666,8 @@ func TestAFailureInsideTheStream(t *testing.T) {
 	empty := newCodexGateway(t, closed, &accounts{})
 
 	status, _, body = empty.call(t, empty.key, askSol+`}`)
-	assert.Equal(t, http.StatusBadGateway, status)
-	assert.Contains(t, body, "upstream_truncated")
+	assert.Equal(t, http.StatusTooManyRequests, status)
+	assert.Contains(t, body, "overloaded")
 }
 
 // Scenario: no Codex account is logged in. The provider cannot answer, so
@@ -765,14 +765,20 @@ func TestARefusalCoolsTheAccountByItsKind(t *testing.T) {
 
 	for name, c := range map[string]struct {
 		status int
-		wait   []time.Duration
-		calls  int
-		code   modelgateway.CoolingCode
+		// want is what the client gets: the refusal as it is, or, once every account rests on an account-level
+		// refusal, the gateway's own 429 (issue #1794).
+		want  int
+		wait  []time.Duration
+		calls int
+		code  modelgateway.CoolingCode
 	}{
-		"forbidden":      {http.StatusForbidden, []time.Duration{time.Hour}, 2, modelgateway.CoolingAuth},
-		"server error":   {http.StatusInternalServerError, []time.Duration{30 * time.Second}, 1, "overloaded"},
-		"bad request":    {http.StatusBadRequest, nil, 1, ""},
-		"overloaded 503": {http.StatusServiceUnavailable, []time.Duration{2 * time.Second}, 2, "overloaded"},
+		"forbidden": {http.StatusForbidden, http.StatusTooManyRequests, []time.Duration{time.Hour}, 2,
+			modelgateway.CoolingAuth},
+		"server error": {http.StatusInternalServerError, http.StatusInternalServerError,
+			[]time.Duration{30 * time.Second}, 1, "overloaded"},
+		"bad request": {http.StatusBadRequest, http.StatusBadRequest, nil, 1, ""},
+		"overloaded 503": {http.StatusServiceUnavailable, http.StatusTooManyRequests,
+			[]time.Duration{2 * time.Second}, 2, "overloaded"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -782,7 +788,7 @@ func TestARefusalCoolsTheAccountByItsKind(t *testing.T) {
 			g := newCodexGateway(t, backend, subs)
 
 			status, _, _ := g.call(t, g.key, askSol+`}`)
-			assert.Equal(t, c.status, status)
+			assert.Equal(t, c.want, status)
 			assert.Equal(t, c.wait, subs.waited("acc_1"))
 			assert.Equal(t, c.calls, got.calls())
 

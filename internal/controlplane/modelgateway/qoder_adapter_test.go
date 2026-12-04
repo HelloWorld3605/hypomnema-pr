@@ -278,9 +278,11 @@ func TestAQueuedModelOnEveryAccountIsBusy(t *testing.T) {
 	g := newQoderGateway(t, stand, subs)
 
 	status, header, body := g.call(t, g.key, fmt.Sprintf(askQoder, false))
-	assert.Equal(t, http.StatusServiceUnavailable, status, body)
-	assert.Contains(t, body, `"code":"upstream_busy"`)
-	assert.Equal(t, "20", header.Get("Retry-After"))
+	// The queued model rests on the only account for Qoder's wait, so the client gets the gateway's own 429 with it
+	// (issue #1794), and the account itself does not rest.
+	assert.Equal(t, http.StatusTooManyRequests, status, body)
+	assert.Contains(t, body, `"cooling_code":"overloaded"`)
+	assert.InDelta(t, 20, atoi(t, header.Get("Retry-After")), 1)
 	assert.True(t, subs.cooledUntil().IsZero())
 
 	// A chat of text still goes without model_config's source, which sends it to the lane that queues it, while
@@ -341,7 +343,7 @@ func TestQoderRefusalsRestTheAccountAsTheyCallFor(t *testing.T) {
 		g := newQoderGateway(t, stand, subs)
 
 		status, _, body := g.call(t, g.key, fmt.Sprintf(askQoder, false))
-		assert.Equal(t, http.StatusUnauthorized, status, body)
+		assert.Equal(t, http.StatusTooManyRequests, status, body, "the gateway's own 429 (#1794)")
 		assert.Equal(t, []string{"acc_1"}, subs.refused)
 		assert.Equal(t, modelgateway.CoolingAuth, subs.lastCode())
 		assert.NotContains(t, body, "pt-revoked", "Qoder said the PAT back; it goes no further")

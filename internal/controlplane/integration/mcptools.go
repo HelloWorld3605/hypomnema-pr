@@ -47,8 +47,10 @@ var notToolNameChar = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 type MCPTool struct {
 	// Name is what an agent calls it: <label>__<tool>.
 	Name string
-	// Tool is the server's own name for it, which it is called by and which its action is.
-	Tool        string
+	// Tool is its action ID and, for a native tool, the name it is called by on the server.
+	Tool string
+	// Operation is set when the tool calls a resource or prompt method.
+	Operation   mcpclient.ContentOperation
 	Title       string
 	Description string
 	InputSchema json.RawMessage
@@ -118,7 +120,8 @@ func (s *Service) listAgain(label string) {
 	s.liveOf(label).changed.Store(true)
 }
 
-// keyOf names the address, headers and timeouts a session is opened with, without keeping a header's value.
+// keyOf names the address, headers, timeouts and OAuth grant a session is opened with, without keeping a header's
+// value or a token: another address, header, timeout or client opens another session.
 func keyOf(srv mcpclient.Server) string {
 	raw, _ := json.Marshal(srv) //nolint:errchkjson // strings, a map of strings and durations always encode
 	sum := sha256.Sum256(raw)
@@ -135,8 +138,8 @@ func (l *mcpLive) close() {
 	l.session, l.listed, l.key = nil, false, ""
 }
 
-// open is the server's session, opened when there is none or when it was opened with another address, headers or
-// timeouts; l.mu is held.
+// open is the server's session, opened when there is none or when it was opened with another address, headers,
+// timeouts or OAuth grant; l.mu is held.
 func (l *mcpLive) open(ctx context.Context, client *mcpclient.Client, srv mcpclient.Server) (*mcpclient.Session,
 	error,
 ) {
@@ -214,7 +217,10 @@ func (l *mcpLive) tools(ctx context.Context, client *mcpclient.Client, srv mcpcl
 	}
 
 	if l.listed {
-		return l.listing, nil
+		stale := l.listing
+		stale.Capabilities = nil
+
+		return stale, nil
 	}
 
 	return mcpclient.Listing{}, err
@@ -263,7 +269,7 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 	for _, t := range listing.Tools {
 		// The original name becomes a policy action and appears in approvals and logs.
 		// SEP-986 leaves # out of tool names. The service proxy uses it to identify input approvals.
-		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || srv.Hide(t.Name) != t.Name {
+		if !toolIncluded(conn, t.Name) || strings.ContainsRune(t.Name, '#') || listing.Hide(t.Name) != t.Name {
 			continue
 		}
 
@@ -274,18 +280,18 @@ func (s *Service) MCPTools(ctx context.Context, label string) ([]MCPTool, error)
 
 		seen[name] = true
 
-		schema, err := srv.HideJSON(t.InputSchema)
+		schema, err := listing.HideJSON(t.InputSchema)
 		if err != nil || t.InputSchema == nil {
 			schema = json.RawMessage(`{"type":"object"}`)
 		}
 
 		out = append(out, MCPTool{
-			Name: name, Tool: t.Name, Title: srv.Hide(t.Title), Description: srv.Hide(t.Description),
+			Name: name, Tool: t.Name, Title: listing.Hide(t.Title), Description: listing.Hide(t.Description),
 			InputSchema: schema,
 		})
 	}
 
-	return out, nil
+	return appendContentTools(out, conn, listing), nil
 }
 
 // toolIncluded says whether a server's tool is given to agents by its include and exclude lists.
@@ -325,9 +331,13 @@ func MCPToolLabel(name string) (string, bool) {
 // CallMCP calls a tool of the server mcp:<label> by its own name, with the credential the vault keeps, within the
 // server's call timeout. A call that failed short of the server's answer closes its session; the next opens another.
 func (s *Service) CallMCP(ctx context.Context, label string, call mcpclient.Call) (mcpclient.Result, error) {
-	_, srv, err := s.mcpConnection(ctx, label)
+	conn, srv, err := s.mcpConnection(ctx, label)
 	if err != nil {
 		return mcpclient.Result{}, err
+	}
+
+	if call.Operation != "" && !toolIncluded(conn, mcpCapabilityID(call.Operation)) {
+		return mcpclient.Result{}, errors.New("this MCP tool is no longer offered by the connection")
 	}
 
 	l := s.liveOf(label)

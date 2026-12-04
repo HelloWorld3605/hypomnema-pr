@@ -283,7 +283,7 @@ func (s *Server) claudeSearch(
 
 	if status != http.StatusOK {
 		failure := claude.ParseFailure(status, raw)
-		failure.ResetsAt = claudeResetsAt(resp, raw, now, claudeCode(failure, resp.Header))
+		failure.ResetsAt, _ = claudeResetsAt(resp, raw, failure, now, claudeCode(failure, resp.Header))
 
 		return nil, claudeRefusal(failure, now), nil
 	}

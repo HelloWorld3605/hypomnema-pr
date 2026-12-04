@@ -915,6 +915,62 @@ func (q *Queries) ResetTaskFailures(ctx context.Context, arg ResetTaskFailuresPa
 	return err
 }
 
+const reviewerTasksOfOpenRuns = `-- name: ReviewerTasksOfOpenRuns :many
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+WHERE r.status = 'open' AND (t.profile = 'reviewer' OR substr(t.profile, 1, 9) = 'reviewer-')
+ORDER BY t.created_at, t.id
+`
+
+// The reviewer Tasks of the open Runs, any status: one reviewer Task per pull request and head across them (issue
+// #1801).
+func (q *Queries) ReviewerTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, reviewerTasksOfOpenRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Position,
+			&i.Profile,
+			&i.Spec,
+			&i.Runtime,
+			&i.Model,
+			&i.Effort,
+			&i.Status,
+			&i.BlockedReason,
+			&i.FailureCount,
+			&i.Result,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.NotBefore,
+			&i.CancelRequestedAt,
+			&i.WaitingReason,
+			&i.Kind,
+			&i.AuthorVendor,
+			&i.Continues,
+			&i.PushBranch,
+			&i.StartFrom,
+			&i.PrBase,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setTaskNotBefore = `-- name: SetTaskNotBefore :exec
 UPDATE tasks SET not_before = ?1, updated_at = ?2 WHERE id = ?3
 `
@@ -956,6 +1012,63 @@ ORDER BY t.run_id, t.position
 // their succeeded Tasks by tasks_run_status; CROSS JOIN keeps that order, where SQLite read all of tasks (issue #1619).
 func (q *Queries) SucceededTasksOfOpenRuns(ctx context.Context) ([]Task, error) {
 	rows, err := q.db.QueryContext(ctx, succeededTasksOfOpenRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunID,
+			&i.Position,
+			&i.Profile,
+			&i.Spec,
+			&i.Runtime,
+			&i.Model,
+			&i.Effort,
+			&i.Status,
+			&i.BlockedReason,
+			&i.FailureCount,
+			&i.Result,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.NotBefore,
+			&i.CancelRequestedAt,
+			&i.WaitingReason,
+			&i.Kind,
+			&i.AuthorVendor,
+			&i.Continues,
+			&i.PushBranch,
+			&i.StartFrom,
+			&i.PrBase,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const tasksPushingToOfOpenRuns = `-- name: TasksPushingToOfOpenRuns :many
+SELECT t.id, t.run_id, t.position, t.profile, t.spec, t.runtime, t.model, t.effort, t.status, t.blocked_reason, t.failure_count, t.result, t.created_at, t.updated_at, t.finished_at, t.not_before, t.cancel_requested_at, t.waiting_reason, t.kind, t.author_vendor, t.continues, t.push_branch, t.start_from, t.pr_base FROM runs r CROSS JOIN tasks t ON t.run_id = r.id
+WHERE r.status = 'open'
+  AND (t.push_branch = CAST(?1 AS TEXT) OR (t.push_branch IS NULL AND 'hyp/' || t.id = CAST(?1 AS TEXT)))
+ORDER BY t.created_at, t.id
+`
+
+// The Tasks of the open Runs whose publish_branch pushes to branch: its own hyp/<id>, or the branch it continues
+// (issue #1801).
+func (q *Queries) TasksPushingToOfOpenRuns(ctx context.Context, branch string) ([]Task, error) {
+	rows, err := q.db.QueryContext(ctx, tasksPushingToOfOpenRuns, branch)
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,8 @@ func TestACodexModelCallOnADeactivatedWorkspaceTakesItOff(t *testing.T) {
 }
 
 // Scenario: a 402 that names deactivated_workspace only in its words, or with no code, is the 402 it always was:
-// credits or a payment, a timed rest, and no workspace taken off.
+// credits or a payment, a timed rest, and no workspace taken off. With no other account to try, the client gets the
+// gateway's 429 naming the billing rest, not the 402 (issue #1794).
 func TestA402WithoutTheCodeTakesNoWorkspaceOff(t *testing.T) {
 	t.Parallel()
 
@@ -50,7 +51,8 @@ func TestA402WithoutTheCodeTakesNoWorkspaceOff(t *testing.T) {
 			g := newCodexGateway(t, backend, subs)
 
 			status, _, answer := g.call(t, g.key, askSol+`}`)
-			require.Equal(t, http.StatusPaymentRequired, status, answer)
+			require.Equal(t, http.StatusTooManyRequests, status, answer)
+			assert.Contains(t, answer, `"cooling_code":"billing"`)
 
 			off, _ := subs.workspacesOff()
 			assert.Empty(t, off)
@@ -70,7 +72,7 @@ func TestACodex402KeepsItsBillingCodeWithItsWords(t *testing.T) {
 	g := newCodexGateway(t, backend, subs)
 
 	status, _, answer := g.call(t, g.key, askSol+`}`)
-	require.Equal(t, http.StatusPaymentRequired, status, answer)
+	require.Equal(t, http.StatusTooManyRequests, status, answer)
 	assert.Equal(t, "billing", string(subs.codeOf("acc_1")))
 	assert.Equal(t, "insufficient_quota: You exceeded your current quota.", subs.lastReason())
 }
@@ -102,13 +104,12 @@ func TestACodex402BodyIsNotPassedOnToTheClient(t *testing.T) {
 			g := newCodexGateway(t, srv, &accounts{})
 
 			status, _, answer := g.call(t, g.key, askSol+`,"stream":true}`)
-			require.Equal(t, http.StatusPaymentRequired, status, answer)
+			// The only account rests on the 402, so the client gets the gateway's own 429, which carries none of the
+			// backend's words (issue #1794).
+			require.Equal(t, http.StatusTooManyRequests, status, answer)
 			assert.NotContains(t, answer, "eyJhbGciOiJIUzI1NiJ9")
 			assert.NotContains(t, answer, "sk-proj")
-			assert.Contains(t, answer, "insufficient_quota", "the backend's code still reaches the client")
-
-			// Only the client's words change: the usage row keeps the backend's (review round 1 of PR #1634).
-			assert.Contains(t, g.lastUsage(t).Error, "no credits for")
+			assert.Contains(t, answer, `"cooling_code":"billing"`)
 		})
 	}
 }

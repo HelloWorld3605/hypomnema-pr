@@ -376,6 +376,9 @@ var commands = []command{
 			fs.String("headers-file", "", "a file of the headers it is sent with, one \"Name: value\" a line, such "+
 				"as \"Authorization: Bearer KEY\", or - for standard input; kept in the vault and never printed "+
 				"(default: the ones the name has, or none)")
+			fs.String("auth", "", "how it is signed in to: none (no credential; clears the headers), headers (the "+
+				"headers file's), or oauth (your sign-in at its authorization server: `integrations mcp signin "+
+				"<name>`) (default: the one the name has; a new server is headers when given some, else none)")
 			fs.String("connect-timeout", "", "how long a connect with its tool listing may take, 1s to 20s "+
 				"(default: the one the name has, or 10s)")
 			fs.String("call-timeout", "", "how long one tool call may take, 1s to 5m (default: the one the name "+
@@ -390,6 +393,22 @@ var commands = []command{
 			jsonFlag(fs)
 		},
 		run: integrationsMCPAdd,
+	},
+	{
+		name: "integrations mcp signin", args: "<name>", min: 1, max: 1, long: true,
+		summary: "sign in to a remote MCP server whose auth is oauth: prints the link to open in a browser signed " +
+			"in to Hypomnema, and waits for it, ten minutes at most; one sign-in serves every server of the same " +
+			"authorization server (owner)",
+		flags: func(fs *flag.FlagSet) {
+			fs.String("client-id", "", "the id of a client you registered at the authorization server, for one "+
+				"that takes no Client ID Metadata Document; its redirect URI is the control plane's "+
+				"/api/v1/integrations/mcp/oauth/callback (default: Hypomnema's metadata document, or the client "+
+				"given at an earlier sign-in there)")
+			fs.String("client-secret-file", "", "a file holding that client's secret, or - for standard input, "+
+				"for a confidential client; kept in the vault and never printed")
+			jsonFlag(fs)
+		},
+		run: integrationsMCPSignIn,
 	},
 	{
 		name: "integrations mcp list", summary: "the remote MCP servers, each with its address, its status (connected, " +

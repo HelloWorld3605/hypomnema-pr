@@ -44,6 +44,8 @@ type Integrations interface {
 	ConnectRole(ctx context.Context, id, label string, r integration.Role) (integration.Connection, error)
 	// ConnectMCP adds a remote MCP server (issue #1772): its address, its headers and its timeouts.
 	ConnectMCP(ctx context.Context, id, label string, m integration.MCPServer) (integration.Connection, error)
+	// BeginMCP starts the owner's OAuth sign-in to a remote MCP server, with a client registered by hand or none.
+	BeginMCP(ctx context.Context, label string, client integration.MCPClient) (integration.SignIn, error)
 	Disconnect(ctx context.Context, id, label string) (revoked bool, err error)
 	// SetChats says whether the coordinator may use a Connection in chats.
 	SetChats(ctx context.Context, id, label string, allowed bool) (integration.Connection, error)
@@ -100,6 +102,7 @@ func toIntegrationConnection(c integration.Connection) openapi.IntegrationConnec
 			State: openapi.McpServerStatusState(m.State), Reason: opt(m.Reason), Protocol: opt(m.Protocol),
 			Tools: append([]string{}, m.Tools...), Headers: append([]string{}, m.Headers...),
 			ConnectTimeoutSeconds: int(m.ConnectTimeout.Seconds()), CallTimeoutSeconds: int(m.CallTimeout.Seconds()),
+			Auth: openapi.McpServerStatusAuth(m.Auth), Issuer: opt(m.Issuer),
 		}
 		if len(m.ToolsInclude) > 0 {
 			out.Mcp.ToolsInclude = new(append([]string{}, m.ToolsInclude...))
@@ -206,7 +209,11 @@ func (s *Server) BeginIntegrationSignIn(ctx context.Context, req openapi.BeginIn
 		err     error
 	)
 
-	if app := val(req.Body.App); app != "" {
+	if req.Integration == integration.MCPID {
+		started, err = s.integrations.BeginMCP(ctx, req.Body.Label, integration.MCPClient{
+			ID: val(req.Body.ClientId), Secret: val(req.Body.ClientSecret),
+		})
+	} else if app := val(req.Body.App); app != "" {
 		started, err = s.integrations.BeginAsUser(ctx, req.Integration, req.Body.Label, app, req.Body.Chats)
 	} else if val(req.Body.Flow) == openapi.NewSignInFlowPhone {
 		started, err = s.integrations.LinkByPhone(ctx, req.Integration, req.Body.Label, req.Body.Chats)
@@ -315,6 +322,10 @@ func (s *Server) PutIntegrationConnection(ctx context.Context, req openapi.PutIn
 		}
 		if b.Headers != nil {
 			server.Headers = *b.Headers
+		}
+
+		if b.Auth != nil {
+			server.Auth = new(string(*b.Auth))
 		}
 
 		server.ToolsInclude, server.ToolsExclude = b.ToolsInclude, b.ToolsExclude

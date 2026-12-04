@@ -2007,7 +2007,7 @@ export type Integration = {
   id: string;
   name: string;
   /**
-   * How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with (issue #1772).
+   * How a Connection is made: oauth signs an account in, in a browser; app has no sign-in, each Connection being an app of the service with its own id and secret; account is the service's address, a user name and a password; device is the owner's own messaging account (WhatsApp), linked by a QR code his phone scans; mcp is a remote MCP server, its address and the headers it is sent with, or its OAuth sign-in (issue #1772).
    */
   kind: 'oauth' | 'app' | 'account' | 'role' | 'device' | 'mcp';
   /**
@@ -2420,6 +2420,14 @@ export type DeviceSession = {
 export type McpServerStatus = {
   state: 'connected' | 'needs_sign_in' | 'fetching_tools' | 'error';
   /**
+   * How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
+   */
+  auth: 'none' | 'headers' | 'oauth';
+  /**
+   * For OAuth, the authorization server whose sign-in it uses, once known.
+   */
+  issuer?: string;
+  /**
    * Why it needs a sign-in or failed.
    */
   reason?: string;
@@ -2503,6 +2511,10 @@ export type NewAccountConnection = {
    */
   key?: string;
   access_key_id?: string;
+  /**
+   * For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+   */
+  auth?: 'none' | 'headers' | 'oauth';
   /**
    * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
    */
@@ -2834,6 +2846,10 @@ export type NewSignIn = {
    * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
    */
   flow?: 'qr' | 'phone';
+  /**
+   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+   */
+  client_id?: string;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -6913,6 +6929,10 @@ export type NewAccountConnectionWritable = {
     [key: string]: string;
   };
   /**
+   * For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.
+   */
+  auth?: 'none' | 'headers' | 'oauth';
+  /**
    * For an MCP server, how long a connect with its tool listing may take; 0 is 10, absent keeps the one the label has. At most 20: the server is checked within the request that adds it.
    */
   connect_timeout_seconds?: number;
@@ -6937,6 +6957,34 @@ export type NewAccountConnectionWritable = {
 export type NewIntegrationClientWritable = {
   client_id: string;
   client_secret: string;
+};
+
+export type NewSignInWritable = {
+  label: string;
+  /**
+   * A service alone to read and write, or with ":read" to read only. Needed for an Integration that signs in with OAuth.
+   */
+  services?: Array<string>;
+  /**
+   * For an app Integration: the label of the app Connection the owner signs in as himself through, by device code.
+   */
+  app?: string;
+  /**
+   * For an Integration of kind device: qr (the default) links by a QR code the phone scans; phone, for a service that also links by phone number (Telegram, issue #1184), asks for the number first, then the code sent to it.
+   */
+  flow?: 'qr' | 'phone';
+  /**
+   * For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+   */
+  client_id?: string;
+  /**
+   * With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
+   */
+  client_secret?: string;
+  /**
+   * The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
+   */
+  chats?: boolean;
 };
 
 export type NewGitHostTokenWritable = {
@@ -9284,7 +9332,7 @@ export type PutIntegrationClientResponses = {
 export type PutIntegrationClientResponse = PutIntegrationClientResponses[keyof PutIntegrationClientResponses];
 
 export type BeginIntegrationSignInData = {
-  body: NewSignIn;
+  body: NewSignInWritable;
   path: {
     integration: string;
   };

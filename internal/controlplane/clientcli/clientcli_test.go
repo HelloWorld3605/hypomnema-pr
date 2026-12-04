@@ -1011,15 +1011,27 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 		"adds a migration, changes security or permissions, changes merging or auto-merge, or is a large change",
 		"without asking for approval",
 		"at most once an hour across the owner's repositories",
-		"Only a CodeRabbit Rate limited check or the coordinator's hourly limit skips the CodeRabbit review",
-		"Create the reviewer Task only after the head's CodeRabbit check has completed with a review",
-		"Wait while the check is missing, queued or in progress",
-		"Ask once more on Failed or Cancelled, within the hourly limit", //nolint:misspell // CodeRabbit state
 		"Request a fix round's new head only when a Critical or Major finding was fixed",
 		"CodeRabbit is never a merge condition",
+		// CodeRabbit never holds the review, which the control plane starts (issue #1801; owner, 2026-12-03).
+		"CodeRabbit never holds the review: the control plane waits only while CodeRabbit's review of the head is " +
+			"in progress, at most 30 minutes",
+		"Skipped, rate limited, failed, canceled or missing, the review starts without it, and CodeRabbit is not " +
+			"asked again for that head",
+		"The control plane creates the reviewer Task itself once the pull request's checks are green at a head " +
+			"that has no verdict, one per head",
+		// Review round 1 of PR #1809: CodeRabbit's check on the head is read before any request.
+		"First read the CodeRabbit check on the pull request's current head: when it skipped, was rate limited, " +
+			"failed, was canceled or is missing, do not ask CodeRabbit for that head",
+		// Review round 2 of PR #1809: a review in progress is not asked for either, as the review reference says.
+		"When its review of that head is in progress, do not ask either",
 	} {
 		assert.Contains(t, strings.Join(strings.Fields(out), " "), want,
-			"the coordinator's CodeRabbit rules (issue #1339): %s", want)
+			"the coordinator's CodeRabbit rules (issues #1339, #1801): %s", want)
+	}
+
+	for _, gone := range []string{"Only a CodeRabbit Rate limited check", "Wait while the check is missing"} {
+		assert.NotContains(t, out, gone, "CodeRabbit no longer holds the review (issue #1801)")
 	}
 
 	out, err = w.cmd(t, "skills", "get", "hypomnema-coordinator", "--references")
@@ -1053,14 +1065,29 @@ func TestSkillsGetAndInstall(t *testing.T) { //nolint:paralleltest // replaces u
 		"the coordinator triggers an incremental CodeRabbit review (issue #1339)")
 	for _, want := range []string{
 		"Skip the request if you already asked within the past hour",
-		"Only Rate limited or the coordinator's hourly limit lets an eligible review proceed without CodeRabbit",
-		"Wait while the check is missing, queued or in progress",
-		"Create the reviewer Task only once the check has completed with a review on that head",
-		"For Failed or Cancelled, ask once more within the same hourly limit", //nolint:misspell // CodeRabbit state
 		"Request CodeRabbit on a fix round's new head only when a Critical or Major finding was fixed",
+		"CodeRabbit never holds the review.",
+		"Skipped, rate limited, failed, canceled or missing, the review starts without CodeRabbit: do not ask " +
+			"CodeRabbit again for that head, and do not wait for it.",
+		"the control plane creates the reviewer Task itself, in the same Run, once the pull request's checks are " +
+			"green at a head that no verdict covers: one per head",
+		// Review round 1 of PR #1809: the check is read before the request, not after it.
+		"Before any request, read the `CodeRabbit` check on the pull request's current head",
+		// Review round 2 of PR #1809: in progress is not asked for, and an owner's cancel of a head's review stands.
+		"When it is in progress, do not send it either",
+		"a review canceled by you or the owner is never started again by the control plane for that head",
+		"When the check skipped, was rate limited, failed, was canceled or is missing, do not send the request for " +
+			"that head",
 	} {
 		assert.Contains(t, strings.Join(strings.Fields(out), " "), want,
-			"the CodeRabbit review reference (issue #1339): %s", want)
+			"the CodeRabbit review reference (issues #1339, #1801): %s", want)
+	}
+
+	for _, gone := range []string{
+		"Wait while the check is missing",
+		"For Failed or Cancelled, ask once more", //nolint:misspell // the old text, CodeRabbit's state
+	} {
+		assert.NotContains(t, out, gone, "CodeRabbit no longer holds the review (issue #1801)")
 	}
 	assert.Contains(t, out, "CodeRabbit is never a condition of its own")
 	assert.Contains(t, out, "Do not rerun a failing test to get a green check.", "flake policy (issue #1281)")
@@ -1876,6 +1903,10 @@ func (s *signIns) ConnectRole(context.Context, string, string, integration.Role)
 
 func (s *signIns) ConnectMCP(context.Context, string, string, integration.MCPServer) (integration.Connection, error) {
 	return integration.Connection{}, integration.ErrInvalid
+}
+
+func (s *signIns) BeginMCP(context.Context, string, integration.MCPClient) (integration.SignIn, error) {
+	return integration.SignIn{}, integration.ErrInvalid
 }
 
 func (s *signIns) MCPTools(context.Context, string) ([]integration.MCPTool, error) {

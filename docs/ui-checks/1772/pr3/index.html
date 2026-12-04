@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Issue #1772: MCP sign-in callback states</title>
+<style>body{font:14px system-ui;margin:16px}figure{display:inline-block;margin:8px;vertical-align:top}img{max-width:420px;border:1px solid #ccc}figcaption{font-size:12px}</style>
+<h1>Issue #1772 PR 3: MCP sign-in callback states</h1>
+<p>The callback page served by <code>internal/controlplane/clientapi/mcpoauth.go</code>, rendered with made-up data only: label <code>docs</code>, issuer <code>https://auth.example.com</code>, no code, token or client secret. Desktop (1280x720) and phone (390x844). Taken from the page's own template, which is what the control plane serves.</p>
+<h2>Connected</h2>
+<figure><img src="connected-desktop.png" loading="lazy" alt="connected-desktop.png"><figcaption>connected-desktop.png</figcaption></figure><figure><img src="connected-phone.png" loading="lazy" alt="connected-phone.png"><figcaption>connected-phone.png</figcaption></figure>
+<h2>No sign-in waits for the answer</h2>
+<figure><img src="no-sign-in-desktop.png" loading="lazy" alt="no-sign-in-desktop.png"><figcaption>no-sign-in-desktop.png</figcaption></figure><figure><img src="no-sign-in-phone.png" loading="lazy" alt="no-sign-in-phone.png"><figcaption>no-sign-in-phone.png</figcaption></figure>
+<h2>The server changed while the browser was away</h2>
+<figure><img src="changed-desktop.png" loading="lazy" alt="changed-desktop.png"><figcaption>changed-desktop.png</figcaption></figure><figure><img src="changed-phone.png" loading="lazy" alt="changed-phone.png"><figcaption>changed-phone.png</figcaption></figure>
+<h2>The browser is not signed in to Hypomnema</h2>
+<figure><img src="not-signed-in-desktop.png" loading="lazy" alt="not-signed-in-desktop.png"><figcaption>not-signed-in-desktop.png</figcaption></figure><figure><img src="not-signed-in-phone.png" loading="lazy" alt="not-signed-in-phone.png"><figcaption>not-signed-in-phone.png</figcaption></figure>

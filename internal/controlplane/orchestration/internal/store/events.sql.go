@@ -666,3 +666,23 @@ func (q *Queries) PullRequestURLsOfRun(ctx context.Context, runID string) ([]str
 	}
 	return items, nil
 }
+
+const reviewEscalationOf = `-- name: ReviewEscalationOf :one
+SELECT CAST(count(*) AS INTEGER) AS n FROM events
+WHERE task_id = ?1 AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'review'
+  AND json_extract(payload, '$.head') = CAST(?2 AS TEXT)
+`
+
+type ReviewEscalationOfParams struct {
+	TaskID sql.NullString
+	Head   string
+}
+
+// Whether the coordinator was told that the reviewer Task of a pull request at a head could not be created or cannot
+// run (issue #1801): an escalation of kind review on that Task for that head.
+func (q *Queries) ReviewEscalationOf(ctx context.Context, arg ReviewEscalationOfParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, reviewEscalationOf, arg.TaskID, arg.Head)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}

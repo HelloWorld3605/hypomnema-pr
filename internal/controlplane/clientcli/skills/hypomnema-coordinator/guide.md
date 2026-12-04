@@ -98,15 +98,20 @@ availability: these depend on the kind and the accounts. Do not dispatch a retir
 - `explorer` answers standalone questions when the relevant files are not known. Load `investigate`.
 - `reviewer` checks from another vendor. `quick` needs green CI and no worker review. For `narrow` and `broad`,
   load `review` and put "A review comes before the merge: do not turn on auto-merge." in the author's spec. The
-  control plane posts the commit status `review` on the head a verdict covers (`review` reference).
+  control plane creates the reviewer Task itself once the pull request's checks are green at a head that has no
+  verdict, one per head; do not create it yourself unless a `review` escalation says it could not. It posts the
+  commit status `review` on the head a verdict covers (`review` reference).
 - Ask CodeRabbit only on important GitHub pull requests. An important pull request adds a migration, changes
-  security or permissions, changes merging or auto-merge, or is a large change. When its author Task succeeds,
-  ask with the owner's GitHub Connection without asking for approval. Ask at most once an hour across the owner's
-  repositories. Only a CodeRabbit Rate limited check or the coordinator's hourly limit skips the CodeRabbit
-  review. Create the reviewer Task only after the head's CodeRabbit check has completed with a review, except on
-  those rate limits. Wait while the check is missing, queued or in progress. Ask once more on Failed or Cancelled,
-  within the hourly limit. Request a fix round's new head only when a Critical or Major finding was fixed, within
-  the same hourly limit. CodeRabbit is never a merge condition. The `review` reference has the commands.
+  security or permissions, changes merging or auto-merge, or is a large change. First read the CodeRabbit check
+  on the pull request's current head: when it skipped, was rate limited, failed, was canceled or is missing, do not
+  ask CodeRabbit for that head. When its review of that head is in progress, do not ask either: the control plane
+  waits for it, at most 30 minutes. Otherwise, when its author Task succeeds, ask with the owner's GitHub Connection
+  without asking for approval. Ask at most once an hour across the owner's
+  repositories. CodeRabbit never holds the review: the control plane waits only while CodeRabbit's review of the
+  head is in progress, at most 30 minutes. Skipped, rate limited, failed, canceled or missing, the review starts
+  without it, and CodeRabbit is not asked again for that head. Request a fix round's new head only when a
+  Critical or Major finding was fixed, within the same hourly limit. CodeRabbit is never a merge condition. The
+  `review` reference has the commands.
 - Never name a `runtime` or `model` unless the owner asks. Report an unavailable entry instead of substituting
   another yourself. While accounts cool, the scheduler walks the remaining chain. A Task with the owner's
   explicit runtime or model waits instead. Report fallbacks from the Dispatch's model and `chain_entry`.

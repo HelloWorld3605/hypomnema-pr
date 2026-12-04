@@ -64,6 +64,37 @@ func (s *Service) noteLimitReading(accountID string, windows []Window, readAt ti
 	}
 }
 
+// LimitReading is one window of an account as the history last stored it.
+type LimitReading struct {
+	AccountID   string
+	WindowName  string
+	UsedPercent float64
+	ResetsAt    time.Time
+	ReadAt      time.Time
+}
+
+// RestoreLimitReadings keeps what the history last stored of each account's windows before the service serves its
+// first request, so a used-up window still keeps its account out after a restart (issue #1826). A window is kept
+// as the answer's headers would have kept it: what the vendor said, when it said it.
+func (s *Service) RestoreLimitReadings(readings []LimitReading) {
+	at := make(map[string]time.Time, len(readings))
+	windows := make(map[string][]Window, len(readings))
+
+	for _, r := range readings {
+		windows[r.AccountID] = append(windows[r.AccountID],
+			Window{Name: r.WindowName, UsedPercent: r.UsedPercent, ResetsAt: r.ResetsAt})
+
+		if r.ReadAt.After(at[r.AccountID]) {
+			at[r.AccountID] = r.ReadAt
+		}
+	}
+
+	for id, ws := range windows {
+		heard := Limits{Windows: ws, ReadAt: at[id]}
+		s.changeLimits(id, func(e *limitsEntry) { e.heard = heard })
+	}
+}
+
 func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write LimitReadingWriter) {
 	var nextFailureLog, nextDropLog time.Time
 

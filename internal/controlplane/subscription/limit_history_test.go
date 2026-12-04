@@ -105,7 +105,7 @@ func TestSubscriptionLimitHistoryRecordsChangesFromBothSources(t *testing.T) {
 			{accountID, "5 hours", 10, 0, t0.UnixMilli()},
 			{accountID, "week", 10, 0, t0.UnixMilli()},
 			{accountID, "5 hours", 25, 0, t0.Add(2 * time.Second).UnixMilli()},
-			{accountID, "5 hours", 50, reset.UnixMilli(), t0.Add(3 * time.Second).UnixMilli()},
+			{accountID, "5 hours", 50, reset.Add(time.Second).UnixMilli(), t0.Add(3 * time.Second).UnixMilli()},
 			{accountID, "5 hours", 50, reset.Add(time.Hour).UnixMilli(), t0.Add(6 * time.Second).UnixMilli()},
 			{accountID, "5 hours", 99, reset.Add(time.Hour).UnixMilli(), t0.Add(7 * time.Second).UnixMilli()},
 			{other, "5 hours", 99, reset.Add(time.Hour).UnixMilli(), t0.Add(8 * time.Second).UnixMilli()},

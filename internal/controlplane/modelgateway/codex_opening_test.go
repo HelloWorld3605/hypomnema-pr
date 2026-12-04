@@ -98,9 +98,9 @@ func TestAnOverloadBeforeOutputMovesTheChatToTheNextAccount(t *testing.T) {
 	assert.Equal(t, modelgateway.OutcomeOK, g.lastUsage(t).Outcome)
 }
 
-// Scenario: every account is overloaded. The client gets one error, the
-// refusal's, with its Retry-After; the usage row says what the backend said,
-// with the prompt's moderation flags, and counts the input only, no output.
+// Scenario: every account is overloaded. The accounts rest, so the client gets the gateway's own 429 naming the
+// overload, with its Retry-After, not the backend's refusal (issue #1794); the usage row is a no_account one and
+// counts no output.
 func TestAnOverloadOnEveryAccountIsOneErrorAndARowWithItsFlags(t *testing.T) {
 	t.Parallel()
 
@@ -124,8 +124,8 @@ func TestAnOverloadOnEveryAccountIsOneErrorAndARowWithItsFlags(t *testing.T) {
 				status, headers, body = g.call(t, g.key, askSol+`,"stream":true}`)
 			}
 
-			assert.Equal(t, http.StatusServiceUnavailable, status, body)
-			assert.Contains(t, body, "Our servers are currently overloaded")
+			assert.Equal(t, http.StatusTooManyRequests, status, body)
+			assert.Contains(t, body, `"cooling_code":"overloaded"`)
 			assert.NotContains(t, body, "response.created", "no frame of a refused stream reaches the client")
 			assert.NotEmpty(t, headers.Get("Retry-After"))
 			assert.Equal(t, 2, got.calls())
@@ -133,11 +133,8 @@ func TestAnOverloadOnEveryAccountIsOneErrorAndARowWithItsFlags(t *testing.T) {
 			assert.Empty(t, subs.waited("acc_2"))
 
 			usage := g.lastUsage(t)
-			assert.Equal(t, modelgateway.OutcomeUpstreamError, usage.Outcome)
-			assert.Equal(t, overloadedText+" (moderation: prompt.omnimod.protection_type=omnimod)", usage.Error)
+			assert.Equal(t, modelgateway.OutcomeNoAccount, usage.Outcome)
 			assert.Zero(t, usage.Tokens.Completion, "a refusal's frames are no output")
-			assert.Positive(t, usage.Tokens.Prompt)
-			assert.True(t, usage.Tokens.Estimated)
 		})
 	}
 }
@@ -222,7 +219,7 @@ func TestAnOverloadRestsOnlyThatModelOfTheAccount(t *testing.T) {
 			mu.Unlock()
 
 			status, _, body = ask("sol")
-			assert.Equal(t, http.StatusServiceUnavailable, status, body)
+			assert.Equal(t, http.StatusTooManyRequests, status, body)
 			assert.Equal(t, 5, got.calls())
 
 			status, headers, body := ask("sol")
@@ -348,7 +345,7 @@ func TestACapacityRefusalRestsTheModelAtMostAMinute(t *testing.T) {
 			g := newCodexGateway(t, backend, subs)
 
 			status, _, body := g.respond(t, g.key, `{"model":"sol","input":"hi"}`)
-			require.Equal(t, http.StatusServiceUnavailable, status, body)
+			require.Equal(t, http.StatusTooManyRequests, status, body)
 
 			status, headers, body := g.respond(t, g.key, `{"model":"sol","input":"hi"}`)
 			require.Equal(t, http.StatusTooManyRequests, status, body)

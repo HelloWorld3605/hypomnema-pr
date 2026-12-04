@@ -34,8 +34,19 @@ export function useRefreshHosts() {
 }
 
 // The services that sign in with an account (issue #103): Google is the first.
-export function useServices() {
-  return useQuery({ ...listIntegrationsOptions(), select: (page) => page.data })
+export function useServices(watchMcp = false) {
+  return useQuery({
+    ...listIntegrationsOptions(),
+    select: (page) => page.data,
+    refetchInterval: watchMcp
+      ? (query) =>
+          query.state.data?.data.some((service) =>
+            service.connections.some((connection) => connection.mcp?.state === "fetching_tools"),
+          )
+            ? 2000
+            : false
+      : false,
+  })
 }
 
 // useRefreshServices reads the services again after one of their accounts changes.
