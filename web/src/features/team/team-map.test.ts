@@ -165,6 +165,31 @@ describe("a Bot's status", () => {
     })
   })
 
+  it("marks a Bot with failed Tasks as Failed instead of Waiting for you (#2027)", () => {
+    const r = run("run_1", { bot: "pilot", chat_id: "c1" })
+    const tasks = [
+      task("t1", r.id, { status: "failed", result: "3 failed attempts; the last: worker_error" }),
+      task("t2", r.id, { status: "failed", result: "Stopped after 2 attempts" }),
+    ]
+    const cards = boardCards(board(tasks, [r]))
+    const [pilot] = teamBots({
+      bots: [bot("pilot", { main_chat: "c1" })],
+      chats: [chat("c1", "pilot")],
+      approvals: [],
+      cards,
+    })
+
+    expect(pilot).toMatchObject({
+      activity: "failed",
+      reason: "2 Tasks failed",
+      chat: "c1",
+    })
+    expect(teamMapStatus(pilot!)).toEqual({
+      label: "Failed",
+      tone: "danger",
+    })
+  })
+
   it("opens its main chat when idle, whichever chat moved last; with none, its latest not a Routine's (#923)", () => {
     const chats = [
       chat("home", "reporter", { updated_at: "2026-11-12T09:00:00Z" }),

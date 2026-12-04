@@ -29,6 +29,20 @@ const tasks = [
   answered,
   task("failed", "run_1", { status: "failed" }),
   task("failed-closed", "run_2", { status: "failed" }),
+  task("limited-ready", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+  task("limited-failed", "run_1", {
+    status: "failed",
+    latest_dispatch: {
+      id: "dsp_lim",
+      task_id: "limited-failed",
+      node_id: "nod_1",
+      status: "failed",
+      failure_class: "rate_limited",
+      epoch: 1,
+      created_at: "2026-11-09T10:00:00Z",
+      updated_at: "2026-11-09T10:00:00Z",
+    },
+  }),
   task("gate", "run_1", { status: "blocked", blocked_reason: "gate" }),
   task("login", "run_1", { status: "blocked", blocked_reason: "needs_auth" }),
   task("unknown", "run_1", { status: "blocked", blocked_reason: "dispatch_unknown" }),
@@ -54,5 +68,13 @@ test("the plugin waits on the Tasks the Work page puts in its you column", () =>
     .map((c) => c.task.id)
 
   expect(waitingFor(b, questions).map((i) => i.taskId)).toEqual(you)
-  expect(you).toEqual(["asking", "failed", "gate", "login", "unknown", "review"])
+  expect(you).toEqual([
+    "asking",
+    "limited-ready",
+    "limited-failed",
+    "gate",
+    "login",
+    "unknown",
+    "review",
+  ])
 })
