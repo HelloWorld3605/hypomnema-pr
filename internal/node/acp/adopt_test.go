@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,26 @@ func TestAnAdoptedTurnKeepsItsSessionAndOutcome(t *testing.T) {
 
 	ex := nodeproto.Exit{Kind: "exited"}
 	assert.Equal(t, before.Outcome(ex), after.Outcome(ex))
+}
+
+// Scenario: the daemon restarts while a native agy worker is still in its handshake. The adopted turn preserves the
+// in-flight step and deadline so Poll still ends the stalled startup once the deadline passes (issue #2023, gap 3).
+func TestAnAdoptedAgyTurnKeepsItsStartupDeadline(t *testing.T) {
+	t.Parallel()
+
+	rt := &ACPRuntime{}
+	before := &turn{
+		rt: rt, signsIn: true, startupStep: "session/new", startupBy: time.Now().Add(-time.Second),
+	}
+
+	after, ok := rt.Adopted(before.State()).(*turn)
+	require.True(t, ok)
+
+	changed, reason := after.Poll(t.Context(), nil, true)
+	assert.True(t, changed)
+	assert.Contains(t, reason, "timed out")
+	assert.Contains(t, reason, "session/new")
+	assert.Equal(t, reason, after.Result().Failure)
 }
 
 func TestAnAdoptedAgyTurnKeepsItsChunkFault(t *testing.T) {

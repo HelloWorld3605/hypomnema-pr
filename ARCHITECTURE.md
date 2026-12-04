@@ -8499,8 +8499,10 @@ Node (`internal/node`):
   go in `<home>/.gemini/skills` (Orca's agy home skill folders); the rules travel in the first prompt as every
   runtime's, with no `GEMINI.md`. A turn is `initialize`, `session/new` (or `session/load` for a follow-up) with the
   tools server, `session/set_model` (agy takes no model from `session/new`; an agy without it serves its default),
-  `session/prompt`; `session/cancel` stops it. agy reports no tokens: the Dispatch records none. Each
-  `agent_message_chunk` is classified on its own as it arrives (`agy.ChunkFailure`, reusing the gateway's
+  `session/prompt`; `session/cancel` stops it. Each startup step before `session/prompt` (`initialize`, `session/new`
+  or `session/load`, `session/set_model`) has a 60 s deadline (`agyStartupDeadline`, omp and Orca); a timeout stops the
+  shim and ends the Dispatch `start_failed` naming the stalled step. agy reports no tokens: the Dispatch records none.
+  Each `agent_message_chunk` is classified on its own as it arrives (`agy.ChunkFailure`, reusing the gateway's
   `isAgentDiagnostic` rules plus Orca's non-`"⚠"` lines and Hermes's usage-limit digest, bounded by length and
   whole-line/blank-line guards, and kept across daemon adoption in `saved.Fault`); a worker that ends without `finish`
   uses that chunk fault or falls back to `agy.WorkerFailure` on the joined text since the last tool call: a used-up

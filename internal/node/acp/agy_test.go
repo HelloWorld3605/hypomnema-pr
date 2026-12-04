@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kl3inIT/hypomnema/internal/node/agy"
+	"github.com/kl3inIT/hypomnema/internal/node/shim"
 	"github.com/kl3inIT/hypomnema/internal/node/statedb"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
@@ -319,6 +321,72 @@ func TestAnAgyWorkerRequiresMinimumVersion(t *testing.T) {
 			assert.Contains(t, said, "prompt s-1")
 		})
 	}
+}
+
+// Scenario: a native agy worker whose ACP handshake stalls (initialize, session/new, session/load, or
+// session/set_model) fails start_failed after the startup deadline with the stalled step named and the hung process
+// stopped (issue #2023, gap 3). A worker whose handshake finishes before the deadline is not killed even when its
+// session/prompt runs longer than the startup deadline.
+func TestAnAgyWorkerTimesOutAStalledHandshake(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		mode     string
+		session  string
+		wantStep string
+	}{
+		"initialize":        {mode: "stall-init", wantStep: "initialize"},
+		"session/new":       {mode: "stall-session", wantStep: "session/new"},
+		"session/load":      {mode: "stall-session", session: "s-7", wantStep: "session/load"},
+		"session/set_model": {mode: "stall-model", wantStep: "session/set_model"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pidFile := filepath.Join(t.TempDir(), "agy.pid")
+			g := newAgyRig(t, c.mode, "FAKE_AGY_PID="+pidFile)
+			g.rt.startupDeadline = 800 * time.Millisecond
+
+			r := newReporter()
+			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(c.session), r))
+
+			select {
+			case <-r.done:
+			case <-time.After(5 * time.Second):
+				g.sup.Release("dsp_1")
+				t.Fatalf("stalled agy handshake (%s) did not time out", c.wantStep)
+			}
+
+			assert.Empty(t, r.started, "a worker stalled in startup never starts")
+			require.Len(t, r.finished, 1)
+
+			f := r.finished[0]
+			assert.Equal(t, "start_failed", f.Class, f.Summary)
+			assert.Contains(t, f.Summary, "timed out")
+			assert.Contains(t, f.Summary, c.wantStep)
+
+			//nolint:gosec // The test's own temp file.
+			raw, err := os.ReadFile(pidFile)
+			require.NoError(t, err)
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			require.NoError(t, err)
+			assert.False(t, shim.Alive(pid), "the stalled agy process must be stopped on timeout")
+		})
+	}
+
+	t.Run("prompt outlives startup deadline", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker", "FAKE_AGY_PROMPT_DELAY=1s")
+		g.rt.startupDeadline = 600 * time.Millisecond
+
+		r := g.run(g.dispatch(""))
+
+		assert.Equal(t, []string{"shim s-1"}, r.started)
+		require.Len(t, r.finished, 1)
+		assert.Empty(t, r.finished[0].Class, r.finished[0].Summary)
+		assert.Equal(t, "added the button", r.finished[0].Summary)
+	})
 }
 
 // Scenario (issue #2023, gap 4): a native agy worker classifies each agent_message_chunk on its own against the
