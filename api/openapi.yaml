@@ -10418,10 +10418,11 @@ components:
           maxLength: 1024
           description: >-
             For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered
-            by hand at its authorization server, whose redirect URI is the control plane's
-            /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata
-            Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier
-            sign-in there. Kept in the vault under the authorization server's issuer.
+            by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the
+            control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id>
+            of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata
+            document is the client, or the client given at an earlier sign-in there, or one registered at the
+            authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
         client_secret:
           type: string
           maxLength: 1024

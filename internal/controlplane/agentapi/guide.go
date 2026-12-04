@@ -136,12 +136,11 @@ func (s *Server) standingTools(ctx context.Context, a agent) []string {
 		}
 	}
 
-	// The tools of the remote MCP servers the agent is given, as its tools/list gives them: the switches name
-	// Hypomnema's own tools only, so they take none away. A server with a line of its own in the block
-	// (agenttool.ServerGuides) gets it only when the agent has its tools (issue #1772, PR 9).
-	for _, t := range s.mcpToolList(ctx, a) {
-		out = append(out, t.Name)
-	}
+	// The tools of the remote MCP servers the agent is given, as its tools/list gives them, less those the owner
+	// set to never: the switches name Hypomnema's own tools only, so they take none away. A server with a line of
+	// its own in the block (agenttool.ServerGuides) gets it only when the agent may call all its tools (issue
+	// #1772, PR 9; review of PR #2024).
+	out = append(out, s.mcpGuideTools(ctx, a)...)
 
 	return append(out, s.commandTools(ctx, a)...)
 }

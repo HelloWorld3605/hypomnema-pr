@@ -3742,13 +3742,15 @@ flowchart LR
       Coder's deployment-wide MCP servers). The MCP server's card on the web has "Give to workers" beside "Use in
       chats".
     - A server's guide line (`agenttool.ServerGuides`, called by `ToolGuide`): the "Tools" block an agent gets
-      (`agentapi.standingTools`, which lists the agent's MCP tools after Hypomnema's own) has one line for a
+      (`agentapi.standingTools`, which lists the agent's MCP tools after Hypomnema's own, less those the owner set to
+      never, `agentapi.mcpGuideTools`) has one line for a
       server whose tools go together, keyed by the tools' names (`<label>__<tool>`), not the server's address or
-      label, and shown only when the agent was given every tool it names. The first is Context7's: "For a
+      label, and shown only when the agent was given every tool it names and none is set to never. The first is Context7's: "For a
       library's API, configuration or version, resolve the id first (`<label>__resolve-library-id`), then query
       with the whole question (`<label>__query-docs`)", as Context7's own server says to call `resolve-library-id`
       before `query-docs` (upstash/context7 `packages/mcp/src/index.ts`). It is not shown when the Connection is
-      absent, off for chats (for a Bot), not given (for a worker), or one of the two tools is excluded.
+      absent, off for chats (for a Bot), not given (for a worker), or one of the two tools is excluded or set to
+      never.
     - The tool switches name Hypomnema's own tools only,
       so they do not take a server's away. `POST /agent/v1/tools/call` reads the server again and calls the tool from
       the control plane with the headers the vault keeps (`integration.Service.CallMCP`). Credential echoes are

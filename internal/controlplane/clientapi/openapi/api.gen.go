@@ -8029,7 +8029,7 @@ type NewSignIn struct {
 	// Chats The owner's choice of "Use in chats" for the account (issue #1412), kept with the sign-in until it completes and saved with the account then, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
 	Chats *bool `json:"chats,omitempty"`
 
-	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the control plane's /api/v1/integrations/mcp/oauth/callback, for an authorization server that takes no Client ID Metadata Document. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there. Kept in the vault under the authorization server's issuer.
+	// ClientId For a remote MCP server signed in to with OAuth (issue #1772): the id of a client the owner registered by hand at its authorization server, whose redirect URI is the one a sign-in without it names: the control plane's /api/v1/integrations/mcp/oauth/callback, or /api/v1/integrations/mcp/oauth/callback/<id> of the server for an authorization server that does not send iss. Absent: Hypomnema's metadata document is the client, or the client given at an earlier sign-in there, or one registered at the authorization server's registration endpoint. Kept in the vault under the authorization server's issuer.
 	ClientId *string `json:"client_id,omitempty"`
 
 	// ClientSecret With client_id, the client's secret, for a confidential client. Kept in the vault, never answered.
