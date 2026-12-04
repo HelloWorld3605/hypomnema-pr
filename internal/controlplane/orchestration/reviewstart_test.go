@@ -267,20 +267,48 @@ func TestAHeadWithAVerdictGetsNoReviewer(t *testing.T) {
 // Scenario (issue #1801, the review reference's step 7): a review found the change incorrect; the author fixed it
 // in a follow-up and pushed a new head that went green. The next round's reviewer Task carries the earlier review
 // and the author's answer word for word, the head that review covered, and medium effort.
-func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
+func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	t.Parallel()
 
 	w := newReviewWorld(t)
 	author := w.author("narrow", "Fix it.")
-	// The first round, as the coordinator made it (this world's reviewer runs on the author's own node).
-	first := w.tasks(NewTask{Ref: "review", Profile: "reviewer", Kind: "narrow",
-		Spec: "Review pull request: " + startedPR + "\nHead: " + firstHead})[0]
-	w.pr = green(firstHead, "")
-	w.follow()
-	require.Len(t, w.reviews(), 1)
+	// GitHub requires green CI and the review status on the current head before honoring auto-merge.
+	github := (&statusHost{}).host()
+	github.Read = func(context.Context, githost.Kind, githost.Request) (githost.RequestState, error) {
+		return w.pr, nil
+	}
+	statuses := map[string]githost.StatusState{}
+	github.Post = func(_ context.Context, status ReviewStatus) error {
+		statuses[status.Head] = status.State
+		if w.pr.AutoMerge && len(w.pr.Pending) == 0 && len(w.pr.Failing) == 0 &&
+			statuses[w.pr.Head] == githost.StatusSuccess {
+			w.pr.Status = githost.RequestMerged
+		}
 
+		return nil
+	}
+
+	w.pr = green(firstHead, "")
+	w.pr.AutoMerge = true
+	w.pr.Pending = []string{"Required"}
+	w.follow()
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.StatusState("pending"), statuses[firstHead], "a followed head is gated while CI runs")
+	assert.Empty(t, w.reviews())
+
+	w.pr.Pending = nil
+	w.follow()
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.RequestOpen, w.pr.Status, "green CI alone cannot merge")
+	reviews := w.reviews()
+	require.Len(t, reviews, 1)
+
+	first := reviews[0]
 	verdict := "Verdict: incorrect\nHead: " + firstHead + "\n[P1] the retry still doubles the request."
 	finishReview(w.world, first.ID, verdict, nil)
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.StatusFailure, statuses[firstHead])
+	require.Equal(t, githost.RequestOpen, w.pr.Status)
 
 	w.advance(time.Minute)
 	_, err := w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, verdict)
@@ -294,9 +322,14 @@ func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
 	require.NoError(t, w.finish(c, withPR(success("Fixed the doubled retry and added its test."), startedPR)))
 
 	w.pr = green(secondHead, "")
+	w.pr.AutoMerge = true
 	w.follow()
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	assert.Equal(t, githost.StatusFailure, statuses[firstHead])
+	require.Equal(t, githost.StatusState("pending"), statuses[secondHead], "the follow-up push needs its own review")
+	require.Equal(t, githost.RequestOpen, w.pr.Status)
 
-	reviews := w.reviews()
+	reviews = w.reviews()
 	require.Len(t, reviews, 2)
 	spec := reviews[1].Spec
 	assert.Contains(t, spec, "Head: "+secondHead)
@@ -304,6 +337,11 @@ func TestALaterRoundCarriesTheEarlierReviewAndTheAuthorsAnswer(t *testing.T) {
 	assert.Contains(t, spec, "## The author's answer (Task "+author.ID+")\n\nFixed the doubled retry and added its test.")
 	assert.Contains(t, spec, "## Reviewed head\nTask "+first.ID+" gave the verdict incorrect at head "+firstHead)
 	assert.Equal(t, "medium", reviews[1].Effort)
+
+	finishReview(w.world, reviews[1].ID, "Verdict: correct\nHead: "+secondHead+"\nEvidence: test-verified", nil)
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
+	require.Equal(t, githost.StatusSuccess, statuses[secondHead])
+	assert.Equal(t, githost.RequestMerged, w.pr.Status, "green CI and a correct verdict at the current head allow merge")
 }
 
 // Scenario (issue #1801): the reviewer Task cannot be created (here the reviewer profile is gone). The coordinator is
