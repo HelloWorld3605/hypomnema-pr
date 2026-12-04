@@ -9876,9 +9876,14 @@ components:
         Connection's address. connected answered and listed its tools; needs_sign_in refused its credential
         (sign_in_required is then true); fetching_tools is being read, after a restart; error could not be spoken
         to, for the reason given.
-      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds]
+      required: [state, tools, headers, auth, connect_timeout_seconds, call_timeout_seconds, workers]
       properties:
         state: { type: string, enum: [connected, needs_sign_in, fetching_tools, error] }
+        workers:
+          type: boolean
+          description: >-
+            The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's
+            Connections when its offer is made, its tools keeping their answers. Off for a new server.
         auth:
           type: string
           enum: [none, headers, oauth]
@@ -10059,6 +10064,11 @@ components:
           description: >-
             For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps
             the label's; a new server starts off.
+        workers:
+          type: boolean
+          description: >-
+            For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's
+            Connections. Absent keeps the label's; a new server starts off.
         chats:
           type: boolean
           description: >-
@@ -10349,6 +10359,11 @@ components:
       additionalProperties: false
       properties:
         chats: { type: boolean }
+        workers:
+          type: boolean
+          description: >-
+            For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its
+            Run's Connections. Another kind of Connection has no such switch, and is refused.
         proxy:
           type: string
           maxLength: 256

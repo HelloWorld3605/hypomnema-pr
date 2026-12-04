@@ -2560,6 +2560,10 @@ export type DeviceSession = {
 export type McpServerStatus = {
   state: 'connected' | 'needs_sign_in' | 'fetching_tools' | 'error';
   /**
+   * The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's Connections when its offer is made, its tools keeping their answers. Off for a new server.
+   */
+  workers: boolean;
+  /**
    * How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
    */
   auth: 'none' | 'headers' | 'oauth';
@@ -2715,6 +2719,10 @@ export type NewAccountConnection = {
    * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
    */
   events?: boolean;
+  /**
+   * For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+   */
+  workers?: boolean;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */
@@ -3002,6 +3010,10 @@ export type ConnectionRequestDecision = {
  */
 export type ConnectionUse = {
   chats?: boolean;
+  /**
+   * For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Another kind of Connection has no such switch, and is refused.
+   */
+  workers?: boolean;
   /**
    * The proxy its requests go through: socks5://, socks5h://, http:// or https:// with a host and a port, no user or path. Empty clears it, and they go direct.
    */
@@ -7437,6 +7449,10 @@ export type NewAccountConnectionWritable = {
    * For an MCP server (issue #1772, decision 20): whether its events wake the Bots given it. Absent keeps the label's; a new server starts off.
    */
   events?: boolean;
+  /**
+   * For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+   */
+  workers?: boolean;
   /**
    * The owner's choice of "Use in chats" for the account (issue #1412), saved with it in the same step, so it is never usable for a moment under another. Absent: a new account starts as its kind does, on for the owner's own (a device he links, his sign-in through an app) and off for every other, and a label connected again keeps its own.
    */

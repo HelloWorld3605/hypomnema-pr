@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test"
 
 import type {
   ActionPolicy,
+  ConnectionUse,
   IntegrationConnection,
   McpServerStatus,
   NewAccountConnectionWritable,
@@ -28,6 +29,7 @@ function server(label: string, state: McpServerStatus["state"]): IntegrationConn
       headers: [],
       connect_timeout_seconds: 10,
       call_timeout_seconds: 60,
+      workers: false,
       ...(state === "error" ? { reason: "The server returned HTTP 503." } : {}),
     },
   }
@@ -41,6 +43,7 @@ async function ownerApi(
   const servers = new Map(seed.map((entry) => [entry.label, entry]))
   const policies = new Map<string, ActionPolicy>()
   const saves: NewAccountConnectionWritable[] = []
+  const patches: ConnectionUse[] = []
   const signIns: unknown[] = []
   let finished = false
   let finishSignIn = () => {}
@@ -176,6 +179,13 @@ async function ownerApi(
       servers.set(label, next)
       return reply(next)
     }
+    if (method === "PATCH" && !action && saved) {
+      const body = req.postDataJSON() as ConnectionUse
+      patches.push(body)
+      if (body.chats !== undefined) saved.chats = body.chats
+      if (body.workers !== undefined) saved.mcp!.workers = body.workers
+      return reply(saved)
+    }
     if (method === "POST" && action === "check") {
       const next = server(label, "connected")
       servers.set(label, next)
@@ -208,6 +218,7 @@ async function ownerApi(
 
   return {
     saves,
+    patches,
     signIns,
     finishSignIn,
     completed: () => finished,
@@ -593,4 +604,31 @@ test("shows each server's state, checks failures, and uses the existing OAuth ca
   await expect(page.getByText("Signed in to research")).toBeVisible()
   await research.scrollIntoViewIfNeeded()
   await shot(page, "mcp-signed-in")
+})
+
+test("gives a server to every worker from its card, beside Use in chats", async ({ page }) => {
+  const docs = server("library-docs", "connected")
+  docs.chats = true
+  docs.address = "https://docs.example/mcp"
+  docs.mcp!.tools = ["resolve-library-id", "query-docs"]
+  const api = await ownerApi(page, [docs])
+  await page.goto("/settings/integrations")
+
+  const docsCard = card(page, "library-docs")
+  const workers = docsCard.getByRole("switch", { name: "Give to workers" })
+  await expect(docsCard.getByRole("switch", { name: "Use in chats" })).toBeChecked()
+  await expect(workers).not.toBeChecked()
+  await workers.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-workers-off")
+
+  await workers.click()
+  await expect(workers).toBeChecked()
+  expect(api.patches).toEqual([{ workers: true }])
+  await waitForNotice(page, "Every worker gets library-docs")
+  await workers.scrollIntoViewIfNeeded()
+  await shot(page, "mcp-workers-on")
+
+  await workers.click()
+  await expect(workers).not.toBeChecked()
+  expect(api.patches).toEqual([{ workers: true }, { workers: false }])
 })

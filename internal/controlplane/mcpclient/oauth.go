@@ -3,6 +3,8 @@ package mcpclient
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,12 +30,16 @@ import (
 //     addresses are tried; then the authorization server's metadata (RFC 8414, with OpenID Connect discovery after,
 //     auth/shared.go:22-67);
 //   - the client: Hypomnema's Client ID Metadata Document when the authorization server takes one
-//     (client_id_metadata_document_supported), else a client the owner registered there by hand
-//     (authorization_code.go:602-652). Dynamic client registration is never configured: it is deprecated in MCP
-//     2026-07-28 (owner, 2026-12-03: "bỏ mấy cái deprecated");
+//     (client_id_metadata_document_supported), else a client the owner registered there by hand, else one registered
+//     at its registration_endpoint (RFC 7591, Register), as Codex falls back from CIMD to dynamic registration
+//     (codex-rs/rmcp-client/src/oauth_client_registration.rs, McpOAuthClientRegistration::Auto; owner, 2026-12-04);
 //   - PKCE S256 always, an authorization server that does not offer it refused (authorization_code.go:340-346), the
-//     state compared (:699-701), iss checked as RFC 9207 says (:716-736), and the resource indicator of RFC 8707 sent
-//     with the authorization and the token requests (:689-691, :741-744).
+//     state compared (:699-701), and the resource indicator of RFC 8707 sent with the authorization and the token
+//     requests (:689-691, :741-744);
+//   - the mix-up defense of RFC 9700 §4.4.2 as Codex takes it (codex-rs/rmcp-client/src/oauth_callback.rs): iss is
+//     required and checked when the authorization server advertises authorization_response_iss_parameter_supported
+//     (RFC 9207 §2.4); otherwise the browser comes back to a callback of the server's own (CallbackID), the defense of
+//     RFC 9700 §4.4.2.2, and a response without iss is taken only there. An iss that is sent is always checked.
 //
 // The SDK's handler runs the whole flow in one call, with the browser's step a function it waits on: the control
 // plane gives the owner the link and waits for the callback, which its own page receives, as Onyx resumes the SDK's
@@ -131,8 +137,51 @@ type Discovery struct {
 	MetadataDocument bool
 	// TokenURL is the authorization server's token endpoint.
 	TokenURL string
+	// IssuerBound says the authorization server sends its issuer back with the browser and says so
+	// (authorization_response_iss_parameter_supported, RFC 9207): the browser may come back to the callback every
+	// server shares. Otherwise it comes back to the server's own (RedirectURL).
+	IssuerBound bool
+	// RegistrationURL is the authorization server's dynamic client registration endpoint (RFC 7591), empty when it
+	// has none.
+	RegistrationURL string
 
 	challenge http.Header
+}
+
+// callbackIDBytes is how much of the hash of a server's address its callback's id keeps: Codex's 9 bytes, 12
+// characters in base64url (codex-rs/rmcp-client/src/oauth_callback.rs, callback_id_from_server_url).
+const callbackIDBytes = 9
+
+// CallbackID is the id of a server's own callback: the SHA-256 of its whole address without a fragment, cut to 9
+// bytes and written in base64url without padding, as Codex derives it (oauth_callback.rs:92-104).
+func CallbackID(serverURL string) string {
+	u, err := url.Parse(serverURL)
+	if err == nil {
+		u.Fragment, u.RawFragment = "", ""
+		serverURL = u.String()
+	}
+
+	sum := sha256.Sum256([]byte(serverURL))
+
+	return base64.RawURLEncoding.EncodeToString(sum[:callbackIDBytes])
+}
+
+// ValidCallbackID says whether id has the shape CallbackID gives.
+func ValidCallbackID(id string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(id)
+
+	return err == nil && len(raw) == callbackIDBytes
+}
+
+// RedirectURL is where the browser comes back to for a sign-in to the server at serverURL: the shared callback when
+// the authorization server binds its answer to its issuer, else the callback with the server's own id after it
+// (Codex's append_callback_id_to_redirect_uri).
+func (d Discovery) RedirectURL(callback, serverURL string) string {
+	if d.IssuerBound {
+		return callback
+	}
+
+	return strings.TrimSuffix(callback, "/") + "/" + CallbackID(serverURL)
 }
 
 // Discover asks a server, without a credential, how it is signed in to: its 401's WWW-Authenticate, its protected
@@ -188,6 +237,13 @@ func (c *Client) Discover(ctx context.Context, srv Server) (Discovery, error) {
 	}
 
 	d.Issuer, d.TokenURL, d.MetadataDocument = asm.Issuer, asm.TokenEndpoint, asm.ClientIDMetadataDocumentSupported
+	d.IssuerBound = asm.AuthorizationResponseIssParameterSupported
+
+	if asm.RegistrationEndpoint != "" {
+		if _, err := CheckURL(asm.RegistrationEndpoint); err == nil {
+			d.RegistrationURL = asm.RegistrationEndpoint
+		}
+	}
 
 	return d, nil
 }
@@ -352,8 +408,9 @@ type SignInClient struct {
 	RedirectURL string
 }
 
-// Callback is what the authorization server sent the browser back with: the code, the state and the issuer.
-type Callback struct{ Code, State, Iss string }
+// Callback is what the authorization server sent the browser back with: the code, the state and the issuer, and the
+// address it came back to (the callback without its query).
+type Callback struct{ Code, State, Iss, Redirect string }
 
 // Grant is what a sign-in or a refresh gave: the tokens, and what refreshing them takes.
 type Grant struct {
@@ -375,16 +432,25 @@ type Grant struct {
 }
 
 // SignIn runs the authorization code flow with the SDK's handler. open gives the owner the link and waits for the
-// browser to come back to the control plane; what it returns, the SDK checks: the state it sent, the issuer as RFC
-// 9207 asks, then the code is exchanged with the PKCE verifier and the resource. The authorization server must be the
-// one Discover found, else the sign-in is refused: its issuer is the key the tokens are kept under. No error holds a
-// code, a verifier, a token or a client's secret.
+// browser to come back to the control plane; what it returns is checked: the address it came back to, the issuer
+// (checkIssuer), then the SDK checks the state it sent and exchanges the code with the PKCE verifier and the
+// resource. The authorization server must be the one Discover found, else the sign-in is refused: its issuer is the
+// key the tokens are kept under. No error holds a code, a verifier, a token or a client's secret.
 func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client SignInClient,
 	open func(ctx context.Context, link string) (Callback, error),
 ) (Grant, error) {
 	if d.Issuer == "" {
 		return Grant{}, fmt.Errorf("%w: discovery named no authorization server", ErrInvalid)
 	}
+
+	// An authorization server that does not bind its answer to its issuer is told apart by the callback (RFC 9700
+	// §4.4.2.2): without the server's own, a code sent back to it could be another server's (Codex's
+	// validate_callback_redirect).
+	if !d.IssuerBound && !strings.HasSuffix(client.RedirectURL, "/"+CallbackID(srv.URL)) {
+		return Grant{}, fmt.Errorf("%w: the authorization server at %s does not send its issuer back, so the browser "+
+			"must come back to the server's own callback", ErrInvalid, d.Issuer)
+	}
+
 	var (
 		mu  sync.Mutex
 		cfg *oauth2.Config
@@ -402,16 +468,15 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 				return nil, err
 			}
 
-			// The issuer is required and is the one discovery found, whatever the authorization server advertises
-			// (RFC 9207 §2.4): the tokens are kept under it, so a browser sent to another server would sign in to
-			// the wrong one. This is checked before the SDK exchanges the code.
-			if got.Iss == "" {
-				return nil, errors.New("the authorization server sent no issuer back; the sign-in is refused")
+			// Checked before the SDK exchanges the code: the tokens are kept under the issuer, so a browser sent
+			// back by another server would sign in to the wrong one.
+			if got.Redirect != client.RedirectURL {
+				return nil, errors.New("the browser came back to another callback than this sign-in's; the sign-in " +
+					"is refused")
 			}
 
-			if !sameIssuer(got.Iss, d.Issuer) {
-				return nil, fmt.Errorf("the browser came back from %s, which does not match the authorization "+
-					"server at %s; the sign-in is refused", got.Iss, d.Issuer)
+			if err := checkIssuer(got.Iss, d); err != nil {
+				return nil, err
 			}
 
 			mu.Lock()
@@ -422,6 +487,9 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 		},
 		// offline_access is asked for when the authorization server offers it (SEP-2207).
 		RequestRefreshToken: true,
+		// An issuer the authorization server sends without advertising it is checked (checkIssuer), not refused:
+		// RFC 9207 §2.4 asks a client to compare any iss it is sent.
+		AcceptUnadvertisedIss: true,
 		Client:              c.http,
 		// The tokens are kept by the caller, not by the handler, which lives for this sign-in only.
 		NewTokenSource: func(_ context.Context, c *oauth2.Config, t *oauth2.Token) (oauth2.TokenSource, error) {
@@ -476,6 +544,69 @@ func (c *Client) SignIn(ctx context.Context, srv Server, d Discovery, client Sig
 	}
 
 	return grantOf(d.Issuer, srv.URL, cfg, tok), nil
+}
+
+// checkIssuer is the issuer an authorization response came back with, checked as RFC 9207 §2.4 asks and Codex takes
+// it (oauth_callback.rs): required from an authorization server that advertises it; from one that does not, a missing
+// one is taken, since the browser came back to the server's own callback (SignIn checked it); a present one is always
+// compared with the issuer discovery found.
+func checkIssuer(iss string, d Discovery) error {
+	switch {
+	case iss == "" && d.IssuerBound:
+		return errors.New("the authorization server sent no issuer back, though it says it does; the sign-in is " +
+			"refused")
+	case iss == "":
+		return nil
+	case !sameIssuer(iss, d.Issuer):
+		return fmt.Errorf("the browser came back from %s, which does not match the authorization server at %s; the "+
+			"sign-in is refused", iss, d.Issuer)
+	default:
+		return nil
+	}
+}
+
+// Registered is a client registered at an authorization server's registration endpoint (RFC 7591).
+type Registered struct {
+	ID string
+	// Secret is empty for a public client, which is what is asked for; an authorization server may give one anyway.
+	Secret string
+	// SecretExpiresAt is when Secret ends; zero when it does not, or there is none.
+	SecretExpiresAt time.Time
+}
+
+// Register registers a public client at the authorization server's registration endpoint (RFC 7591): PKCE and no
+// secret (token_endpoint_auth_method none), the authorization code and refresh token grants, and redirect as its one
+// redirect URI, the fields Hypomnema's metadata document has. It is what a sign-in falls back to when the
+// authorization server takes no metadata document, as Codex's client does (oauth_client_registration.rs) and go-sdk's
+// handler would (authorization_code.go:630-653), whose registration lives only as long as the handler; the caller
+// keeps this one. No error holds what the authorization server answered beyond its error code.
+func (c *Client) Register(ctx context.Context, d Discovery, redirect string) (Registered, error) {
+	if d.RegistrationURL == "" {
+		return Registered{}, fmt.Errorf("%w: the authorization server at %s has no registration endpoint", ErrInvalid,
+			d.Issuer)
+	}
+
+	reg, err := oauthex.RegisterClient(ctx, d.RegistrationURL, &oauthex.ClientRegistrationMetadata{
+		RedirectURIs: []string{redirect}, TokenEndpointAuthMethod: "none",
+		GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"},
+		ClientName: "Hypomnema",
+	}, c.http)
+	if err != nil {
+		var refused *oauthex.ClientRegistrationError
+		if errors.As(err, &refused) {
+			return Registered{}, fmt.Errorf("the authorization server at %s refused to register a client (%s)",
+				d.Issuer, codeOf(refused.ErrorCode))
+		}
+
+		if ctx.Err() != nil {
+			return Registered{}, fmt.Errorf("registering a client at %s: %w", d.Issuer, ctx.Err())
+		}
+
+		// The SDK's error may hold the answer, and with it a secret it gave: not repeated.
+		return Registered{}, fmt.Errorf("the authorization server at %s did not register a client", d.Issuer)
+	}
+
+	return Registered{ID: reg.ClientID, Secret: reg.ClientSecret, SecretExpiresAt: reg.ClientSecretExpiresAt}, nil
 }
 
 // sameIssuer is two issuer identifiers as RFC 8414 §3.3 compares them: a trailing slash is not part of it.

@@ -58,7 +58,13 @@ func (w *oauthWorld) browser(t *testing.T, links *[]string, change func(*mcpclie
 			return mcpclient.Callback{}, err
 		}
 
-		cb := mcpclient.Callback{Code: back.Get("code"), State: back.Get("state"), Iss: back.Get("iss")}
+		u, err := url.Parse(link)
+		if err != nil {
+			return mcpclient.Callback{}, err
+		}
+
+		cb := mcpclient.Callback{Code: back.Get("code"), State: back.Get("state"), Iss: back.Get("iss"),
+			Redirect: u.Query().Get("redirect_uri")}
 		if change != nil {
 			change(&cb)
 		}
@@ -239,25 +245,127 @@ func TestARefreshIsRefusedForGoodWithoutRepeatingItsTokens(t *testing.T) {
 	assert.NotContains(t, err.Error(), "never-shown")
 }
 
-// Scenario (#1772, review): the issuer is required before the code is exchanged even from an authorization server
-// that does not advertise RFC 9207's parameter, as the spec says. The code is never sent without it.
-func TestASignInRequiresTheIssuerFromAServerThatDoesNotAdvertiseIt(t *testing.T) {
+// Scenario (#1772, PR 9; owner, 2026-12-05): the issuer of an authorization response is checked as Codex checks it
+// (codex-rs/rmcp-client/src/oauth_callback.rs; RFC 9207 §2.4, RFC 9700 §4.4.2). From an authorization server that
+// advertises it, it is required and must be its own. From one that does not, the browser comes back to the server's
+// own callback, where a response without one is taken; on the shared callback, or another server's, it is refused; and
+// an issuer that is sent anyway is still compared. A refused response's code is never exchanged.
+func TestTheIssuerIsRequiredOnlyWhereAdvertisedAndTheCallbackIsTheServersOwnOtherwise(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		advertised bool
+		redirect   func(own string) string
+		back       func(cb *mcpclient.Callback, issuer string)
+		want       string
+	}{
+		{name: "advertised and missing", advertised: true,
+			back: func(cb *mcpclient.Callback, _ string) { cb.Iss = "" }, want: "sent no issuer back"},
+		{name: "advertised and wrong", advertised: true,
+			back: func(cb *mcpclient.Callback, _ string) { cb.Iss = "https://evil.example" }, want: "does not match"},
+		{name: "not advertised, missing, on the server's own callback"},
+		{name: "not advertised, present and right, on the server's own callback",
+			back: func(cb *mcpclient.Callback, issuer string) { cb.Iss = issuer }},
+		{name: "not advertised, present and wrong",
+			back: func(cb *mcpclient.Callback, _ string) { cb.Iss = "https://evil.example" }, want: "does not match"},
+		{name: "not advertised, missing, back on the shared callback",
+			back: func(cb *mcpclient.Callback, _ string) { cb.Redirect = redirectURL },
+			want: "came back to another callback"},
+		{name: "not advertised, the sign-in on the shared callback",
+			redirect: func(string) string { return redirectURL }, want: "the server's own callback"},
+		{name: "not advertised, the sign-in on another server's callback",
+			redirect: func(string) string {
+				return redirectURL + "/" + mcpclient.CallbackID("https://other.example/mcp")
+			}, want: "the server's own callback"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newOAuthWorld(t)
+			w.as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, tc.advertised })
+			ctx := t.Context()
+
+			found, err := w.client.Discover(ctx, w.srv)
+			require.NoError(t, err)
+			assert.Equal(t, tc.advertised, found.IssuerBound)
+
+			own := found.RedirectURL(redirectURL, w.srv.URL)
+			if tc.advertised {
+				assert.Equal(t, redirectURL, own, "an issuer-bound server shares the callback")
+			} else {
+				assert.Equal(t, redirectURL+"/"+mcpclient.CallbackID(w.srv.URL), own)
+			}
+
+			redirect := own
+			if tc.redirect != nil {
+				redirect = tc.redirect(own)
+			}
+
+			var links []string
+
+			grant, err := w.client.SignIn(ctx, w.srv, found, mcpclient.SignInClient{
+				MetadataDocument: metadataURL, RedirectURL: redirect,
+			}, w.browser(t, &links, func(cb *mcpclient.Callback) {
+				if tc.back != nil {
+					tc.back(cb, w.as.URL)
+				}
+			}))
+
+			if tc.want == "" {
+				require.NoError(t, err)
+				assert.True(t, w.as.Valid(grant.AccessToken))
+				assert.Equal(t, redirect, w.as.Exchanges()[len(w.as.Exchanges())-1].Get("redirect_uri"))
+
+				return
+			}
+
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "never-shown", "the code is in no error")
+			assert.Empty(t, w.as.Exchanges(), "the code is never exchanged")
+		})
+	}
+}
+
+// Scenario (#1772, PR 9; owner, 2026-12-04): an authorization server that takes no metadata document but has a
+// registration endpoint (RFC 7591) registers a public client for the callback asked, without a secret, as Codex's
+// client falls back to dynamic registration; the client signs in with PKCE. One without the endpoint cannot register.
+func TestAClientIsRegisteredWhereTheAuthorizationServerHasARegistrationEndpoint(t *testing.T) {
 	t.Parallel()
 
 	w := newOAuthWorld(t)
-	w.as.Set(func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, false })
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Registration = true })
 	ctx := t.Context()
 
 	found, err := w.client.Discover(ctx, w.srv)
 	require.NoError(t, err)
+	assert.False(t, found.MetadataDocument)
+	assert.Equal(t, w.as.URL+"/register", found.RegistrationURL)
+
+	redirect := found.RedirectURL(redirectURL, w.srv.URL)
+
+	reg, err := w.client.Register(ctx, found, redirect)
+	require.NoError(t, err)
+	assert.NotEmpty(t, reg.ID)
+	assert.Empty(t, reg.Secret, "a public client")
+	assert.Equal(t, 1, w.as.Registrations())
 
 	var links []string
 
-	_, err = w.client.SignIn(ctx, w.srv, found, mcpclient.SignInClient{
-		MetadataDocument: metadataURL, RedirectURL: redirectURL,
-	}, w.browser(t, &links, nil))
-	require.ErrorContains(t, err, "sent no issuer back")
-	assert.Empty(t, w.as.Exchanges(), "the code is never exchanged")
+	grant, err := w.client.SignIn(ctx, w.srv, found, mcpclient.SignInClient{ID: reg.ID, RedirectURL: redirect},
+		w.browser(t, &links, nil))
+	require.NoError(t, err)
+	assert.Equal(t, reg.ID, grant.ClientID)
+	assert.True(t, w.as.Valid(grant.AccessToken))
+
+	w.as.Set(func(a *oauthtest.AuthServer) { a.Registration = false })
+
+	found, err = w.client.Discover(ctx, w.srv)
+	require.NoError(t, err)
+	assert.Empty(t, found.RegistrationURL)
+
+	_, err = w.client.Register(ctx, found, redirect)
+	require.ErrorIs(t, err, mcpclient.ErrInvalid)
 }
 
 // Scenario (#1772, review): an authorization server that answered a discovery request with a 5xx is down, not asking

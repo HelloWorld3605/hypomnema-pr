@@ -5403,6 +5403,9 @@ type ConnectionUse struct {
 
 	// Proxy The proxy its requests go through: socks5://, socks5h://, http:// or https:// with a host and a port, no user or path. Empty clears it, and they go direct.
 	Proxy *string `json:"proxy,omitempty"`
+
+	// Workers For a remote MCP server only (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Another kind of Connection has no such switch, and is refused.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
@@ -7263,6 +7266,9 @@ type McpServerStatus struct {
 
 	// ToolsInclude The names of the tools agents are given, and no other; empty gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
+
+	// Workers The owner's switch that gives the server to every worker (issue #1772, PR 9): added to each Dispatch's Connections when its offer is made, its tools keeping their answers. Off for a new server.
+	Workers bool `json:"workers"`
 }
 
 // McpServerStatusAuth How it is signed in to: none, the headers it is sent with, or OAuth, whose sign-in the owner starts with the Integration's sign-in (`hypomnema integrations mcp signin`) and which is shared by every server of its authorization server.
@@ -7796,6 +7802,9 @@ type NewAccountConnection struct {
 	// ToolsInclude For an MCP server (issue #1772, decision 9): the names of its tools agents are given, and no other. Absent keeps the label's list; an empty list gives every tool.
 	ToolsInclude *[]string `json:"tools_include,omitempty"`
 	Username     *string   `json:"username,omitempty"`
+
+	// Workers For an MCP server (issue #1772, PR 9): whether it is given to every worker, beside its Run's Connections. Absent keeps the label's; a new server starts off.
+	Workers *bool `json:"workers,omitempty"`
 }
 
 // NewAccountConnectionAuth For an MCP server (issue #1772, decision 4): none sends no credential and clears the headers; headers sends the headers; oauth sends the token of the owner's sign-in at its authorization server, started with the Integration's sign-in, and keeps the headers but Authorization. Absent keeps the label's; a new server is headers when it is given some, else none.

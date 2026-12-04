@@ -85,6 +85,12 @@ WHERE integration = @integration AND label = @label;
 -- name: SetConnectionChats :execrows
 UPDATE connections SET chats = @chats, updated_at = @now WHERE integration = @integration AND label = @label;
 
+-- name: SetConnectionWorkers :execrows
+UPDATE connections SET workers = @workers, updated_at = @now WHERE integration = @integration AND label = @label;
+
+-- name: ListWorkerConnections :many
+SELECT integration, label FROM connections WHERE workers = 1 ORDER BY integration, label;
+
 -- name: InsertAgentSession :exec
 INSERT INTO agent_sessions (id, key_hash, dispatch_id, uses, created_at)
 VALUES (@id, @key_hash, @dispatch_id, @uses, @now);

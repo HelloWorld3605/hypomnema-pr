@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -70,6 +71,19 @@ func (w *oauthWorld) add(label string, tools ...string) (integration.Connection,
 	return added, res
 }
 
+// callbackOf is the id of the callback a sign-in's link sends the browser back to: empty for the shared one.
+func callbackOf(t *testing.T, link string) string {
+	t.Helper()
+
+	u, err := url.Parse(link)
+	require.NoError(t, err)
+
+	rest, ok := strings.CutPrefix(u.Query().Get("redirect_uri"), publicURL+integration.MCPCallbackPath)
+	require.True(t, ok, "the link's callback is the control plane's: %s", link)
+
+	return strings.TrimPrefix(rest, "/")
+}
+
 // signIn is the owner's whole sign-in to a server: started, the browser's consent and its return to the control
 // plane's page, while the command that started it waits for the end. change may alter the browser's return.
 func (w *oauthWorld) signIn(label string, client integration.MCPClient, change func(url.Values),
@@ -102,7 +116,7 @@ func (w *oauthWorld) signIn(label string, client integration.MCPClient, change f
 		change(back)
 	}
 
-	conn, err := w.svc.CompleteMCPCallback(ctx, back)
+	conn, err := w.svc.CompleteMCPCallback(ctx, callbackOf(w.t, started.URL), back)
 
 	got := <-waited
 	assert.Equal(w.t, conn.Label, got.conn.Label, "the command that waits learns the same end")
@@ -211,7 +225,7 @@ func TestAGrantServesOnlyItsIssuerClientAndServer(t *testing.T) {
 	assert.Len(t, names, 7, "three servers' own, the client (scoped and last), and the two grants' tokens: %v", names)
 	assert.Equal(t, otherRes.URL+"/mcp", other.Address)
 
-	doc, err := w.svc.MCPClientMetadata()
+	doc, err := w.svc.MCPClientMetadata("")
 	require.NoError(t, err)
 	assert.Equal(t, mcpclient.MetadataDocument{
 		ClientID: publicURL + integration.MCPClientMetadataPath, ClientName: "Hypomnema",
@@ -326,14 +340,14 @@ func TestAnMCPSignInIsCompletedOnceByItsState(t *testing.T) {
 	require.NoError(t, err)
 
 	forged := url.Values{"code": back["code"], "state": {"forged"}}
-	_, err = w.svc.CompleteMCPCallback(ctx, forged)
+	_, err = w.svc.CompleteMCPCallback(ctx, callbackOf(t, started.URL), forged)
 	require.ErrorIs(t, err, orchestration.ErrNotFound)
 
-	conn, err := w.svc.CompleteMCPCallback(ctx, back)
+	conn, err := w.svc.CompleteMCPCallback(ctx, callbackOf(t, started.URL), back)
 	require.NoError(t, err)
 	assert.Equal(t, mcpclient.StateConnected, conn.MCP.State)
 
-	_, err = w.svc.CompleteMCPCallback(ctx, back)
+	_, err = w.svc.CompleteMCPCallback(ctx, callbackOf(t, started.URL), back)
 	require.ErrorIs(t, err, orchestration.ErrNotFound, "used once")
 
 	_, _, err = w.signIn("docs", integration.MCPClient{}, func(q url.Values) {
@@ -359,8 +373,8 @@ func TestAnMCPSignInWithAClientRegisteredByHand(t *testing.T) {
 
 	_, err := w.svc.BeginMCP(t.Context(), "docs", integration.MCPClient{})
 	require.ErrorIs(t, err, integration.ErrInvalid)
-	require.ErrorContains(t, err, "takes no Client ID Metadata Document; register a client there whose redirect URI "+
-		"is "+publicURL+integration.MCPCallbackPath)
+	require.ErrorContains(t, err, "takes no Client ID Metadata Document and has no registration endpoint; register "+
+		"a client there whose redirect URI is "+publicURL+integration.MCPCallbackPath)
 
 	conn, link, err := w.signIn("docs", integration.MCPClient{ID: "hypomnema", Secret: secret}, nil)
 	require.NoError(t, err)
@@ -374,6 +388,93 @@ func TestAnMCPSignInWithAClientRegisteredByHand(t *testing.T) {
 	raw, err := json.Marshal(conn)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw)+w.stored(), "never-shown")
+}
+
+// Scenario (#1772, PR 9; owner, 2026-12-05, Mobbin's Supabase Auth): an authorization server that takes no metadata
+// document, has a registration endpoint (RFC 7591) and does not send its issuer back. The first sign-in registers a
+// public client there for the server's own callback, which the browser comes back to without an issuer; the server is
+// connected. A second sign-in at the same issuer takes the client kept, registering none. A browser that comes back
+// without an issuer to the shared callback is refused before the code is exchanged.
+func TestASignInRegistersAClientOnceAndComesBackToTheServersOwnCallback(t *testing.T) {
+	t.Parallel()
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) { a.Registration, a.Iss = true, false })
+	ctx := t.Context()
+
+	_, res := w.add("designs", "search")
+	own := publicURL + integration.MCPCallbackPath + "/" + mcpclient.CallbackID(res.URL+"/mcp")
+
+	conn, link, err := w.signIn("designs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, conn.MCP)
+	assert.Equal(t, mcpclient.StateConnected, conn.MCP.State, conn.MCP.Reason)
+	assert.Equal(t, 1, w.as.Registrations())
+
+	u, err := url.Parse(link)
+	require.NoError(t, err)
+	assert.Equal(t, own, u.Query().Get("redirect_uri"))
+	client := u.Query().Get("client_id")
+	assert.True(t, strings.HasPrefix(client, "registered-"), client)
+
+	_, link, err = w.signIn("designs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, link, "client_id="+client, "the client registered for this issuer and callback")
+	assert.Equal(t, 1, w.as.Registrations(), "registered once")
+
+	exchanged := len(w.as.Exchanges())
+
+	started, err := w.svc.BeginMCP(ctx, "designs", integration.MCPClient{})
+	require.NoError(t, err)
+
+	back, err := w.as.Consent(started.URL)
+	require.NoError(t, err)
+	require.Empty(t, back.Get("iss"))
+
+	_, err = w.svc.CompleteMCPCallback(ctx, "", back)
+	require.ErrorIs(t, err, integration.ErrSignInFailed)
+	assert.ErrorContains(t, err, "another callback")
+	assert.Len(t, w.as.Exchanges(), exchanged, "the code is never exchanged")
+	assert.NotContains(t, w.stored(), "never-shown")
+
+	// A sign-in with the registered client that failed forgets it, as go-sdk's handler does: the next registers
+	// another.
+	_, link, err = w.signIn("designs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, w.as.Registrations())
+
+	u, err = url.Parse(link)
+	require.NoError(t, err)
+	assert.NotEqual(t, client, u.Query().Get("client_id"))
+}
+
+// Scenario (#1772, PR 9): an authorization server that takes a metadata document but does not send its issuer back.
+// The client is the metadata document of the server's own callback, served at the metadata document's address with
+// the callback's id after it, as Codex serves .../<callback id>/client.json; it names that callback alone. An id that
+// is not the shape of one has no document.
+func TestAMetadataDocumentOfTheServersOwnCallback(t *testing.T) {
+	t.Parallel()
+
+	w := newOAuthWorld(t, func(a *oauthtest.AuthServer) { a.MetadataDocument, a.Iss = true, false })
+
+	_, res := w.add("docs", "search")
+	id := mcpclient.CallbackID(res.URL + "/mcp")
+
+	conn, link, err := w.signIn("docs", integration.MCPClient{}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, mcpclient.StateConnected, conn.MCP.State, conn.MCP.Reason)
+
+	u, err := url.Parse(link)
+	require.NoError(t, err)
+	assert.Equal(t, publicURL+integration.MCPClientMetadataPath+"/"+id, u.Query().Get("client_id"))
+	assert.Equal(t, publicURL+integration.MCPCallbackPath+"/"+id, u.Query().Get("redirect_uri"))
+
+	doc, err := w.svc.MCPClientMetadata(id)
+	require.NoError(t, err)
+	assert.Equal(t, publicURL+integration.MCPClientMetadataPath+"/"+id, doc.ClientID)
+	assert.Equal(t, []string{publicURL + integration.MCPCallbackPath + "/" + id}, doc.RedirectURIs)
+
+	_, err = w.svc.MCPClientMetadata("not-an-id")
+	require.ErrorIs(t, err, orchestration.ErrNotFound)
 }
 
 // Scenario (#1772, decision 4): the tokens are refreshed only when needed. Calls within the access token's life
@@ -521,7 +622,7 @@ func TestAnMCPSignInEndsWhenItsServerChanged(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = w.svc.CompleteMCPCallback(ctx, back)
+	_, err = w.svc.CompleteMCPCallback(ctx, callbackOf(t, started.URL), back)
 	require.ErrorIs(t, err, integration.ErrSignInFailed)
 	assert.Contains(t, err.Error(), "changed while it waited")
 	assert.Empty(t, w.as.Exchanges(), "the code is never exchanged")
@@ -696,6 +797,6 @@ func TestAnMCPSignInNeedsThePublicURLAndOAuth(t *testing.T) {
 	_, err = w.svc.BeginMCP(context.WithoutCancel(t.Context()), "plain", integration.MCPClient{})
 	require.ErrorIs(t, err, orchestration.ErrUnavailable)
 
-	_, err = w.svc.MCPClientMetadata()
+	_, err = w.svc.MCPClientMetadata("")
 	require.ErrorIs(t, err, orchestration.ErrUnavailable)
 }

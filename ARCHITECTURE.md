@@ -3625,15 +3625,17 @@ flowchart LR
       the first time a key name is used), see each role's ARN, account and key and whether the last assume
       worked, "Use in chats", connect again, disconnect.
   - Remote MCP servers are an Integration of kind `mcp` ([issue #1772](https://github.com/kl3inIT/hypomnema/issues/1772),
-    steps 1 to 7 of 9; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
+    steps 1 to 8 of 9 and step 9's guide line; `internal/controlplane/integration/mcp.go`, `internal/controlplane/mcpclient`): each server is a
     Connection `mcp:<name>`, its https address, the headers it is sent with and its timeouts, as Coder, Onyx and
     OpenMausBot keep MCP servers beside their other integrations. The control plane is the client; no agent or node
-    holds a server's credential.
+    holds a server's credential. The first server is Context7 ([#724](https://github.com/kl3inIT/hypomnema/issues/724);
+    `https://mcp.context7.com/mcp`, tools `resolve-library-id` and `query-docs`), whose guide line is below.
     - `hypomnema integrations mcp add <name> --url URL [--auth none|headers|oauth] [--headers-file FILE|-]
-      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off]` (`PUT /integrations/mcp/connections/{name}`
-      with `address`, `auth`, `headers`, `connect_timeout_seconds`, `call_timeout_seconds`), `integrations mcp
-      signin <name> [--client-id ID --client-secret-file FILE|-]`, `integrations mcp list`, `integrations mcp rm
-      <name>`. The
+      [--connect-timeout 10s] [--call-timeout 60s] [--chats on|off] [--events on|off] [--workers on|off]` (`PUT
+      /integrations/mcp/connections/{name}` with `address`, `auth`, `headers`, `connect_timeout_seconds`,
+      `call_timeout_seconds`, `workers`), `integrations mcp set <name> [--workers on|off] [--chats on|off]` (`PATCH`
+      with `workers`, `chats`), `integrations mcp signin <name> [--client-id ID --client-secret-file FILE|-]`,
+      `integrations mcp list`, `integrations mcp rm <name>`. The
       headers file is one `Name: value` a line, as curl's `-H @file`; a name or value Go's HTTP transport would not
       send (a control byte, DEL) is refused before anything is kept. The address and the headers are sealed together
       as one JSON object in the vault secret `conn-mcp-<name>`, and a check reads both from one version of it, so a
@@ -3670,19 +3672,32 @@ flowchart LR
       at the endpoint's path and at the root; the protected resource metadata names its authorization server, whose
       metadata the SDK reads (RFC 8414, then OpenID Connect discovery) and which must offer PKCE S256. A server that
       answers without a credential needs no sign-in; one that answers 5xx is down, and its status is `error` with
-      that answer, not a sign-in requirement. The client is Hypomnema's Client ID Metadata Document when the
-      authorization server says `client_id_metadata_document_supported`, else a client the owner registered by hand
-      (`--client-id`, its secret `--client-secret-file`); dynamic client registration is never used, deprecated in
-      MCP 2026-07-28. The link asks for a code with PKCE S256, a `state` and the `resource` (RFC 8707); the browser
-      comes back to `/api/v1/integrations/mcp/oauth/callback`, a page only the owner's web session or owner token
-      opens, whose `state` finds the attempt once (ten minutes at most), and whose `iss` is required and must be the
-      authorization server discovery found (RFC 9207). A wrong state, a wrong or missing `iss`, another authorization
-      server, or a server whose address, headers, auth or issuer changed while the browser was away is refused
-      before the code is exchanged.
+      that answer, not a sign-in requirement. The client is, in this order (Codex's, `oauth_client_registration.rs`):
+      the one the owner gives (`--client-id`, its secret `--client-secret-file`); Hypomnema's Client ID Metadata
+      Document when the authorization server says `client_id_metadata_document_supported`; the client the owner gave
+      at an earlier sign-in there; else a public client (PKCE, `token_endpoint_auth_method` `none`, the sign-in's
+      callback its one redirect URI) registered at the authorization server's `registration_endpoint` (RFC 7591),
+      once, and kept in the vault as `mcp-registered-<hash of the issuer and the callback>` for every later sign-in
+      there (owner, 2026-12-04, after Mobbin's Supabase Auth took no metadata document); a sign-in with it that fails
+      forgets it, so the next registers another, as go-sdk's handler does. Without any, the sign-in says which
+      redirect URI to register a client with. The link asks for a code with PKCE S256, a `state` and the `resource`
+      (RFC 8707). The mix-up defense is Codex's (`oauth_callback.rs`; RFC 9700 §4.4.2): an authorization server that
+      advertises `authorization_response_iss_parameter_supported` sends the browser back to the shared
+      `/api/v1/integrations/mcp/oauth/callback`, and its `iss` is required and must be the one discovery found (RFC
+      9207); one that does not sends it back to `/api/v1/integrations/mcp/oauth/callback/<id>`, the id the base64url
+      of the first 9 bytes of the SHA-256 of the server's address (`mcpclient.CallbackID`), where a response without
+      `iss` is taken; an `iss` that is sent is always compared. The callback is a page only the owner's web session
+      or owner token opens, whose `state` finds the attempt once (ten minutes at most). A wrong state, a wrong
+      `iss`, a missing one where it is advertised, a browser back at another callback than its sign-in's, another
+      authorization server, or a server whose address, headers, auth or issuer changed while the browser was away is
+      refused before the code is exchanged. A grant made before stays: refreshes do not use the callback, and every
+      grant made before PR 9 was with an authorization server that sent `iss`, whose callback is still the shared
+      one.
     - The metadata document is served to anyone, an authorization server fetching it without a sign-in, at
       `/api/v1/integrations/mcp/oauth/client-metadata` on the public URL and cached an hour: its `client_id` is that
       address, its name Hypomnema, its one `redirect_uri` `/api/v1/integrations/mcp/oauth/callback` on the same
-      origin, the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
+      origin (for an authorization server that does not send `iss`, the document at `…/client-metadata/<id>` names
+      `…/callback/<id>`, as Codex serves `…/<callback id>/client.json`), the `authorization_code` and `refresh_token` grants, a `code` response, and `token_endpoint_auth_method`
       `none` (a public client). The public URL is `HYPOMNEMA_PUBLIC_URL`; without one, or one that is not https,
       there is no metadata document and the owner registers a client by hand.
     - A grant is the owner's sign-in at one authorization server, with one client, for one server's address (the
@@ -3719,7 +3734,22 @@ flowchart LR
       /agent/v1/tools` lists them as `<label>__<tool>` (characters other than letters, digits, `_` and `-` made `_`,
       at most 64), as Omnigent's gateway and Coder's chat loop name a server's tools, to an agent offered the
       Connection the way every Connection reaches it: a Bot's pi by its Bot's list with the Connection on for chats, a
-      worker by its Run, the owner all; a Routine's read run none. The tool switches name Hypomnema's own tools only,
+      worker by its Run or the server's workers switch, the owner all; a Routine's read run none. The workers switch
+      (`connections.workers`, off for a new server; `orchestration/connectionworkers.go`) adds every server that has
+      it on to a Dispatch's Connections when its offer is made, beside its Run's, not kept on the Run, so a switch
+      turned off reaches no later Dispatch; a worker of a coordinator's Run may use such a server though it is off
+      for chats. Its tools keep their answers. No other kind of Connection has the switch (owner, 2026-12-04; as Claude Code's and Codex's user-level `mcpServers` / `mcp_servers`, OpenClaw's global MCP servers,
+      Coder's deployment-wide MCP servers). The MCP server's card on the web has "Give to workers" beside "Use in
+      chats".
+    - A server's guide line (`agenttool.ServerGuides`, called by `ToolGuide`): the "Tools" block an agent gets
+      (`agentapi.standingTools`, which lists the agent's MCP tools after Hypomnema's own) has one line for a
+      server whose tools go together, keyed by the tools' names (`<label>__<tool>`), not the server's address or
+      label, and shown only when the agent was given every tool it names. The first is Context7's: "For a
+      library's API, configuration or version, resolve the id first (`<label>__resolve-library-id`), then query
+      with the whole question (`<label>__query-docs`)", as Context7's own server says to call `resolve-library-id`
+      before `query-docs` (upstash/context7 `packages/mcp/src/index.ts`). It is not shown when the Connection is
+      absent, off for chats (for a Bot), not given (for a worker), or one of the two tools is excluded.
+    - The tool switches name Hypomnema's own tools only,
       so they do not take a server's away. `POST /agent/v1/tools/call` reads the server again and calls the tool from
       the control plane with the headers the vault keeps (`integration.Service.CallMCP`). Credential echoes are
       masked in the payload, and a tool with an echo in its original name is skipped before it can become an action.
@@ -3836,7 +3866,8 @@ flowchart LR
       or never on the same approval card, and logged as `agentapi.mcp_call`. Not built: `ui/message`,
       `ui/update-model-context`, resource reads from the page, display modes other than inline, permissions
       (camera, microphone), and a rate limit on a page's calls.
-    - Not built yet (#1772, step 9): Context7 on zm.
+    - Not done in the code (#1772, step 9): connecting Context7 on zm and allowing its tools, which the owner does
+      with `integrations mcp add` and `integrations actions set`.
   - **A Bot reads GitHub through the service proxy** ([issue #685](https://github.com/kl3inIT/hypomnema/issues/685);
     design in [#659](https://github.com/kl3inIT/hypomnema/issues/659#issuecomment-6937471532), after Onyx's `gh`
     behind its egress proxy). The Integration is `github.com`, whose Connections are the git host's: the token
