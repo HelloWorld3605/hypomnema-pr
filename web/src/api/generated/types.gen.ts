@@ -4617,6 +4617,10 @@ export type GatewayModel = {
    */
   hidden: boolean;
   /**
+   * Whether this model is stored in the gateway's table (a custom alias or multi-target fallback chain) rather than auto-exposed from a subscription.
+   */
+  in_table?: boolean;
+  /**
    * Where it is served from, tried in order.
    */
   targets: Array<GatewayModelTarget>;
@@ -4701,6 +4705,14 @@ export type GatewayModelSettings = {
 
 export type GatewayModelList = {
   data: Array<GatewayModel>;
+};
+
+export type ApplyGatewayModelRequest = {
+  /**
+   * Ordered fallback targets tried in sequence.
+   */
+  targets: Array<GatewayModelTarget>;
+  attributes?: GatewayModelSettings;
 };
 
 export type AccountList = {
@@ -11834,6 +11846,66 @@ export type ListGatewayModelsResponses = {
 };
 
 export type ListGatewayModelsResponse = ListGatewayModelsResponses[keyof ListGatewayModelsResponses];
+
+export type DeleteGatewayModelData = {
+  body?: never;
+  path: {
+    /**
+     * The model's public name; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/gateway/models/{model}';
+};
+
+export type DeleteGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type DeleteGatewayModelError = DeleteGatewayModelErrors[keyof DeleteGatewayModelErrors];
+
+export type DeleteGatewayModelResponses = {
+  /**
+   * The model was removed from the gateway's table.
+   */
+  204: void;
+};
+
+export type DeleteGatewayModelResponse = DeleteGatewayModelResponses[keyof DeleteGatewayModelResponses];
+
+export type ApplyGatewayModelData = {
+  body: ApplyGatewayModelRequest;
+  path: {
+    /**
+     * The model's public name; a slash in it is sent as %2F.
+     */
+    model: string;
+  };
+  query?: never;
+  url: '/gateway/models/{model}';
+};
+
+export type ApplyGatewayModelErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type ApplyGatewayModelError = ApplyGatewayModelErrors[keyof ApplyGatewayModelErrors];
+
+export type ApplyGatewayModelResponses = {
+  /**
+   * The model, its attributes resolved.
+   */
+  200: GatewayModel;
+};
+
+export type ApplyGatewayModelResponse = ApplyGatewayModelResponses[keyof ApplyGatewayModelResponses];
 
 export type SetGatewayModelAttributesData = {
   body: GatewayModelSettings;
