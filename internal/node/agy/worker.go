@@ -14,8 +14,9 @@ import (
 // the token files, and how agy's fault lines read.
 
 // WorkerHome readies an agy worker's home: the account's token pair written into it, which agy refreshes there for
-// the worker's life, and the arguments and variables of `agy acp` on it (launchSpec's), to set over the worker's own
-// clean environment. Each worker has a home of its own, as Orca gives each chat its own `--gemini-dir`
+// the worker's life, and the arguments and variables of `agy acp` on it (without a custom `--agent`, so agy runs
+// its own agent loop as Orca's antigravity-acp-launch-spec.ts does), to set over the worker's own clean environment.
+// Each worker has a home of its own, as Orca gives each chat its own `--gemini-dir`
 // (antigravity-agy-orca-home.ts), since agy processes on one store crash-recover each other
 // (antigravity-acp-launch-spec.ts).
 func WorkerHome(home string, creds Credentials, now time.Time) (args, env []string, err error) {
@@ -28,7 +29,7 @@ func WorkerHome(home string, creds Credentials, now time.Time) (args, env []stri
 		return nil, nil, err
 	}
 
-	return acpArgs(dir.Root), homeEnv(dir.Root), nil
+	return acpArgs(dir.Root, ""), homeEnv(dir.Root), nil
 }
 
 // SkillsDir is where agy on a home reads skills from: the `skills` folder of its .gemini (Orca's
