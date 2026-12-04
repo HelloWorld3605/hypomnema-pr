@@ -358,7 +358,7 @@ func TestNodeRunsATaskToSuccess(t *testing.T) {
 	task := w.task()
 
 	worker := r.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 	const sha = "0123456789012345678901234567890123456789"
 	head := nodeproto.PublishedHead{Branch: "hyp/" + task.ID, SHA: sha}
@@ -475,7 +475,7 @@ func TestRestartAdoptsTheWorkerAndReplaysTheOutbox(t *testing.T) {
 	task := w.task()
 
 	worker := first.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 
 	require.NoError(t, stop())
@@ -502,7 +502,7 @@ func TestRestartDeliversAFinalReportQueuedWhileAway(t *testing.T) {
 	task := w.task()
 
 	worker := first.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 
 	require.NoError(t, stop())
@@ -548,7 +548,7 @@ func (w *world) running() (daemon.Reporter, orchestration.Task) {
 	task := w.task()
 
 	worker := r.worker(w.t)
-	require.NoError(w.t, worker.Started(w.t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(w.t, worker.Started(w.t.Context(), "pid:42@1", "sess_1", nil))
 	require.Eventually(w.t, func() bool {
 		return w.dispatch(worker.ID()).Status == orchestration.DispatchRunning
 	}, wait, 5*time.Millisecond, "the worker's start is recorded")
@@ -643,7 +643,7 @@ func TestWorkerAsksAndGetsTheAnswer(t *testing.T) {
 	task := w.task()
 
 	worker := r.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 
 	reportID, err := worker.Ask(t.Context(), 1, nodeproto.Ask{
 		Text: "goth or hand-written OAuth?", Options: []nodeproto.Option{{Label: "goth"}, {Label: "hand-written"}},
@@ -697,13 +697,13 @@ func TestCancelStopsTheWorker(t *testing.T) {
 	task := w.task()
 
 	worker := r.worker(t)
-	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1"))
+	require.NoError(t, worker.Started(t.Context(), "pid:42@1", "sess_1", nil))
 	w.eventually(task.ID, orchestration.TaskRunning)
 
 	require.NoError(t, w.svc.CancelTask(t.Context(), task.ID))
 	require.Eventually(t, func() bool { return len(r.snapshot().stops) > 0 }, wait, 5*time.Millisecond)
 
-	require.NoError(t, worker.Stopped(t.Context()))
+	require.NoError(t, worker.Stopped(t.Context(), nil))
 	w.eventually(task.ID, orchestration.TaskCanceled)
 }
 

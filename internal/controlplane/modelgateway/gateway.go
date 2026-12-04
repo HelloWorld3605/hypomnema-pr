@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -205,6 +206,8 @@ type Service struct {
 	free func(ctx context.Context, kind, upstream string) bool
 	// servedName gives the full name a subscription's vendor gives a model (Qoder, issue #1750).
 	servedName func(ctx context.Context, kind, upstream string) (string, bool)
+	// ownerKeyMu serializes first-time creation of owner-scoped gateway keys (issue #1728).
+	ownerKeyMu sync.Mutex
 }
 
 // New returns a Service over an opened, migrated database. providers looks

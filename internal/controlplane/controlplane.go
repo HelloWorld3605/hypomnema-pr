@@ -481,6 +481,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		WithAgentKeys(workerKeys.AgentKey).WithTools(integrations.Tools).WithAgentCLIs(clis).
 		WithReleaseURL(cfg.NodeReleaseURL)
 	nodes.Register(mux)
+	svc.WithCheckpointRPC(nodes)
 	// The node egress pool (issue #1825): the resolver over the accounts and nodes, the tunnel nodeapi holds, and
 	// the loopback proxy the Bun-only OpenCode Free relay dials. The listener is on 127.0.0.1, never a node.
 	relayProxy, err := gatewayegress.NewRelayProxy(ctx, nodes)
@@ -901,6 +902,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return out, nil
 		},
 		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
+		Decide: func(ctx context.Context, body []byte) ([]byte, error) {
+			ans, err := gatewayServer.Decide(ctx, body)
+			if err != nil {
+				return nil, err
+			}
+
+			if ans.Status >= http.StatusBadRequest {
+				return nil, fmt.Errorf("decision gateway HTTP %d", ans.Status)
+			}
+
+			return ans.Body, nil
+		},
 		Client: &http.Client{Timeout: 30 * time.Second},
 	})
 

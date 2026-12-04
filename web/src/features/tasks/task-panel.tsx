@@ -33,6 +33,7 @@ import {
 } from "@/features/work/work-state"
 import { firstLine } from "@/lib/text"
 
+import { LiveMessageComposer } from "./live-message-composer"
 import { useCancelTask, useRefreshTasks } from "./task-actions"
 import { Transcript } from "./transcript"
 
@@ -85,6 +86,8 @@ function PanelBody({ taskId }: { taskId: string }) {
   const pr = pullRequest(task)
   const dispatch = task.latest_dispatch
   const live = isLive(dispatch)
+  const canSendLive =
+    run.status === "open" && task.status === "running" && !!dispatch && !stopping(task)
 
   return (
     <>
@@ -213,6 +216,8 @@ function PanelBody({ taskId }: { taskId: string }) {
         </StickToBottom.Content>
         <JumpToLatest />
       </StickToBottom>
+
+      {canSendLive && <LiveMessageComposer key={task.id} taskId={task.id} />}
     </>
   )
 }

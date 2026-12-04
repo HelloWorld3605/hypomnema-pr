@@ -37,7 +37,7 @@ func TestAFinishWaitsForItsStartToBeAcknowledged(t *testing.T) {
 	out, err := d.openOut(ctx)
 	require.NoError(t, err)
 	worker := d.worker(offer.DispatchID)
-	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1"))
+	require.NoError(t, worker.Started(ctx, "shim:42", "ses_1", nil))
 	finished := nodeproto.Finished{Summary: "finished after Bash", Exit: nodeproto.Exit{Kind: "exited"}}
 	require.NoError(t, worker.Finished(ctx, finished))
 
