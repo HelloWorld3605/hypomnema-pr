@@ -907,6 +907,65 @@ func (q *Queries) ListStopTimedOut(ctx context.Context, ackedBefore int64) ([]st
 	return items, nil
 }
 
+const listUnknownTimedOut = `-- name: ListUnknownTimedOut :many
+SELECT id FROM dispatches
+WHERE status = 'unknown' AND updated_at <= CAST(?1 AS INTEGER)
+ORDER BY updated_at
+`
+
+func (q *Queries) ListUnknownTimedOut(ctx context.Context, updatedBefore int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUnknownTimedOut, updatedBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listZombieNoProgress = `-- name: ListZombieNoProgress :many
+SELECT id FROM dispatches
+WHERE status = 'running' AND waiting_since IS NULL
+  AND progress_at <= CAST(?1 AS INTEGER)
+ORDER BY progress_at
+`
+
+func (q *Queries) ListZombieNoProgress(ctx context.Context, progressBefore int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listZombieNoProgress, progressBefore)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markDispatchDeclinedLowDisk = `-- name: MarkDispatchDeclinedLowDisk :exec
 UPDATE dispatches SET declined_low_disk = 1 WHERE id = ?1
 `
@@ -1242,7 +1301,7 @@ func (q *Queries) PushedOtherHeadSince(ctx context.Context, arg PushedOtherHeadS
 const reattach = `-- name: Reattach :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = 'running', epoch = epoch + 1, unknown_cause = NULL,
-    lease_expires_at = CAST(?2 AS INTEGER), progress_at = ?1
+    lease_expires_at = CAST(?2 AS INTEGER)
 WHERE id = ?3 AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = ?4
   AND node_id = ?5 AND process_ref = CAST(?6 AS TEXT)
 `
@@ -1438,7 +1497,7 @@ func (q *Queries) RequestStop(ctx context.Context, arg RequestStopParams) (int64
 const restoreReattached = `-- name: RestoreReattached :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = 'running', unknown_cause = NULL,
-    lease_expires_at = CAST(?2 AS INTEGER), progress_at = ?1
+    lease_expires_at = CAST(?2 AS INTEGER)
 WHERE id = ?3 AND status = 'unknown' AND unknown_cause = 'lease_lost' AND epoch = ?4
   AND node_id = ?5 AND process_ref = CAST(?6 AS TEXT)
 `

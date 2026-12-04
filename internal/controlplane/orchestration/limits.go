@@ -35,6 +35,20 @@ const (
 	StalledAttempts = 2
 	// MaxDuration: a Dispatch running this long is escalated (inferred).
 	MaxDuration = 4 * time.Hour
+	// UnknownTimeout: an unknown Dispatch whose node neither reattached nor
+	// settled it within this long is reaped as lost (issue #1941; River's
+	// JobRescuerRescueAfterDefault of 1 h, internal/maintenance/job_rescuer.go:30,
+	// and Coder's hung-job reaper, coderd/jobreaper/detector.go:24-29).
+	UnknownTimeout = time.Hour
+	// MaxReattaches: how many times a Dispatch may reattach after losing its
+	// lease before a further reconnect settles it as lost and releases it
+	// (issue #1941; max epoch is 1 + MaxReattaches).
+	MaxReattaches = 3
+	// ZombieNoProgressAfter: a running or reattaching Dispatch that is not
+	// waiting on a question and has made no semantic tool progress for this
+	// long is reaped as lost (issue #1941; OpenClaw's watchdog separates
+	// transport liveness from semantic progress, session-controller.watchdog.ts:67-68).
+	ZombieNoProgressAfter = MaxDuration
 	// BreakerFailures: the counted failure that fails the Task (Orca
 	// DISPATCH_CIRCUIT_BREAK_FAILURES).
 	BreakerFailures = 3
