@@ -287,6 +287,11 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 		}
 
 		chunk(sid, "agent_message_chunk", os.Getenv("FAKE_AGY_BANNER"))
+
+		if suffix := os.Getenv("FAKE_AGY_BANNER_SUFFIX"); suffix != "" {
+			chunk(sid, "agent_message_chunk", suffix)
+		}
+
 		end(id, "end_turn")
 	case "prompt-error":
 		write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":%q}}`,

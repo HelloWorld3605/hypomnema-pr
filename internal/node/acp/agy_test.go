@@ -548,6 +548,52 @@ func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
 					"Corrupted thought signature, and prompt is too long.",
 			},
 		},
+		"markdown prose warning tip mentioning documented session errors sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Summary\n\nI reviewed the error handling documentation.\n\n",
+				"FAKE_AGY_BANNER=⚠️ Troubleshooting tip: If you see Failed to rebuild agent, " +
+					"Corrupted thought signature (INVALID_ARGUMENT), or unknown model key MODEL_PLACEHOLDER_M18, " +
+					"check the session logs.",
+				"FAKE_AGY_BANNER_SUFFIX=\n\nLet me know if you want me to update the docs.",
+			},
+		},
+		"markdown prose warning tip mentioning prompt is too long sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Summary\n\nHere are the notes from the runbook.\n\n",
+				"FAKE_AGY_BANNER=⚠️ Troubleshooting tip: When the model says prompt is too long, " +
+					"trim the earlier history before retrying.",
+				"FAKE_AGY_BANNER_SUFFIX=\n\nNo code changes were made.",
+			},
+		},
+		"standalone warning tip with plain warning sign mentioning prompt is too long sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ Troubleshooting tip: prompt is too long means the request exceeded the window.",
+			},
+		},
+		"quoted executor error chunk followed by trailing prose sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Error reference\n\n",
+				"FAKE_AGY_BANNER=" + corruptedSigBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\n\nThat line indicates a corrupted thought signature.",
+			},
+		},
+		"quoted overflow executor error chunk followed by trailing prose sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Error reference\n\n",
+				"FAKE_AGY_BANNER=" + overflowBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\n\nReduce the input length when you see this error.",
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
