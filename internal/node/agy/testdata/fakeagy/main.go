@@ -141,8 +141,13 @@ func main() {
 
 			version := fakeVersion(mode)
 
+			caps := `"loadSession":true`
+			if os.Getenv("FAKE_AGY_CAP_RESUME") != "" {
+				caps += `,"sessionCapabilities":{"resume":{}}`
+			}
+
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server",`+
-				`"version":%q},"agentCapabilities":{"loadSession":true}}}`, id, version)
+				`"version":%q},"agentCapabilities":{%s}}}`, id, version, caps)
 		case "session/new":
 			var p struct {
 				Cwd        string `json:"cwd"`
@@ -189,7 +194,7 @@ func main() {
 			}
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
-		case "session/load":
+		case "session/load", "session/resume":
 			var p struct {
 				SessionID  string `json:"sessionId"`
 				MCPServers []struct {
@@ -203,9 +208,16 @@ func main() {
 				tools[p.SessionID] = p.MCPServers[0].Args[2]
 			}
 
-			logLine("session/load " + p.SessionID)
+			logLine(m.Method + " " + p.SessionID)
 			if mode == "stall-session" {
 				select {}
+			}
+
+			if errMsg := os.Getenv("FAKE_AGY_RESUME_ERROR"); errMsg != "" {
+				write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":%q,"data":%q}}`,
+					id, errMsg, errMsg+": "+p.SessionID)
+
+				continue
 			}
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
@@ -339,8 +351,20 @@ func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cance
 
 		end(id, "end_turn")
 	case "banner":
+		if prefix := os.Getenv("FAKE_AGY_BANNER_PREFIX"); prefix != "" {
+			chunk(sid, "agent_message_chunk", prefix)
+		}
+
 		chunk(sid, "agent_message_chunk", os.Getenv("FAKE_AGY_BANNER"))
+
+		if suffix := os.Getenv("FAKE_AGY_BANNER_SUFFIX"); suffix != "" {
+			chunk(sid, "agent_message_chunk", suffix)
+		}
+
 		end(id, "end_turn")
+	case "prompt-error":
+		write(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"Internal error","data":%q}}`,
+			id, os.Getenv("FAKE_AGY_PROMPT_ERROR"))
 	case "chunks":
 		for _, text := range fakeChunks() {
 			chunk(sid, "agent_message_chunk", text)

@@ -396,6 +396,228 @@ func TestAnAgyWorkerTimesOutAStalledHandshake(t *testing.T) {
 	})
 }
 
+// Scenario (issue #2023, gap 7): a resumed agy turn whose session is lost ("Session not found" on session/resume or
+// session/load), poisoned ("Failed to rebuild agent", corrupted thought signature, or poisoned placeholder model),
+// or out of context sets the same ResumeFailed / ContextOverflow signals that codex sets, so the control plane
+// closes the dead Conversation and the next turn opens a fresh session instead of resuming the dead one. An
+// ordinary failure (such as a tool error or prose mentioning those phrases) sets neither; a non-resumed turn never
+// sets ResumeFailed so persistent fresh-session failures still count toward the breaker.
+func TestAnAgyWorkerSignalsLostPoisonedAndContextFullSessions(t *testing.T) {
+	t.Parallel()
+
+	const (
+		rebuildBanner = "Agent connection was lost and could not be re-established: " +
+			"Failed to rebuild agent: stream closed"
+		corruptedSigBanner = "⚠ agent executor error: generating and executing: Error 400, " +
+			"Message: Corrupted thought signature., Status: INVALID_ARGUMENT"
+		overflowBanner = "⚠ agent executor error: generating and executing: Error 400, " +
+			"Message: The input token count (1050000) exceeds the maximum number of tokens allowed (1048576)., " +
+			"Status: INVALID_ARGUMENT"
+		overflowRPC = "The input token count (1050000) exceeds the maximum number of tokens allowed (1048576)."
+	)
+
+	t.Run("session/resume not found signals ResumeFailed and next turn opens new session", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker", "FAKE_AGY_CAP_RESUME=1", "FAKE_AGY_RESUME_ERROR=Session not found")
+		r := g.run(g.dispatch("s-7"))
+
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.True(t, f.ResumeFailed, "lost session must signal ResumeFailed: %s", f.Summary)
+		assert.False(t, f.ContextOverflow)
+
+		said := g.said()
+		assert.Contains(t, said, "session/resume s-7")
+		assert.NotContains(t, said, "session/new",
+			"lost resumed session must end with ResumeFailed, not open a new session in the dead Conversation")
+
+		// Next turn on the replacement Conversation (no CLISessionRef) opens a fresh session via session/new.
+		g2 := newAgyRig(t, "worker", "FAKE_AGY_CAP_RESUME=1")
+		r2 := g2.run(g2.dispatch(""))
+
+		require.Len(t, r2.finished, 1)
+		assert.Empty(t, r2.finished[0].Class, r2.finished[0].Summary)
+		assert.Equal(t, []string{"shim s-1"}, r2.started)
+
+		said2 := g2.said()
+		assert.Contains(t, said2, "session/new s-1")
+		assert.NotContains(t, said2, "session/resume")
+		assert.NotContains(t, said2, "session/load")
+	})
+
+	t.Run("session/load not found signals ResumeFailed", func(t *testing.T) {
+		t.Parallel()
+
+		g := newAgyRig(t, "worker", "FAKE_AGY_RESUME_ERROR=Session not found")
+		r := g.run(g.dispatch("s-7"))
+
+		require.Len(t, r.finished, 1)
+		f := r.finished[0]
+		assert.Equal(t, "worker_error", f.Class, f.Summary)
+		assert.True(t, f.ResumeFailed, "lost session on session/load must signal ResumeFailed: %s", f.Summary)
+		assert.False(t, f.ContextOverflow)
+
+		said := g.said()
+		assert.Contains(t, said, "session/load s-7")
+		assert.NotContains(t, said, "session/new")
+	})
+
+	for name, c := range map[string]struct {
+		mode            string
+		session         string
+		env             []string
+		wantResume      bool
+		wantContextOver bool
+	}{
+		"rebuild failure reply": {
+			mode:       "banner",
+			session:    "s-7",
+			env:        []string{"FAKE_AGY_BANNER=" + rebuildBanner},
+			wantResume: true,
+		},
+		"rebuild failure reply after prose chunk": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=Running the tests now.\n",
+				"FAKE_AGY_BANNER=" + rebuildBanner,
+			},
+			wantResume: true,
+		},
+		"rebuild failure rpc error": {
+			mode:       "prompt-error",
+			session:    "s-7",
+			env:        []string{"FAKE_AGY_PROMPT_ERROR=Failed to rebuild agent: unexpected EOF"},
+			wantResume: true,
+		},
+		"corrupted thought signature reply": {
+			mode:       "banner",
+			session:    "s-7",
+			env:        []string{"FAKE_AGY_BANNER=" + corruptedSigBanner},
+			wantResume: true,
+		},
+		"corrupted thought signature rpc error": {
+			mode:       "prompt-error",
+			session:    "s-7",
+			env:        []string{"FAKE_AGY_PROMPT_ERROR=Error 400: Corrupted thought signature (INVALID_ARGUMENT)"},
+			wantResume: true,
+		},
+		"poisoned placeholder model reply": {
+			mode:       "banner",
+			session:    "s-7",
+			env:        []string{"FAKE_AGY_BANNER=⚠ agent executor error: unknown model key MODEL_PLACEHOLDER_M18"},
+			wantResume: true,
+		},
+		"fresh turn rebuild failure does not set ResumeFailed": {
+			mode:    "banner",
+			session: "",
+			env:     []string{"FAKE_AGY_BANNER=" + rebuildBanner},
+		},
+		"fresh turn corrupted thought signature does not set ResumeFailed": {
+			mode:    "banner",
+			session: "",
+			env:     []string{"FAKE_AGY_BANNER=" + corruptedSigBanner},
+		},
+		"context overflow reply on resumed turn": {
+			mode:            "banner",
+			session:         "s-7",
+			env:             []string{"FAKE_AGY_BANNER=" + overflowBanner},
+			wantContextOver: true,
+		},
+		"context overflow rpc error on resumed turn": {
+			mode:            "prompt-error",
+			session:         "s-7",
+			env:             []string{"FAKE_AGY_PROMPT_ERROR=" + overflowRPC},
+			wantContextOver: true,
+		},
+		"context overflow reply on fresh turn": {
+			mode:            "banner",
+			session:         "",
+			env:             []string{"FAKE_AGY_BANNER=" + overflowBanner},
+			wantContextOver: true,
+		},
+		"ordinary tool error rpc sets neither": {
+			mode:    "prompt-error",
+			session: "s-7",
+			env:     []string{"FAKE_AGY_PROMPT_ERROR=tool execution failed: exit status 1"},
+		},
+		"ordinary reply without finish sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env:     []string{"FAKE_AGY_BANNER=The test failed because a tool returned exit status 1."},
+		},
+		"assistant prose mentioning failure phrases sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=I checked the logs for Failed to rebuild agent, " +
+					"Corrupted thought signature, and prompt is too long.",
+			},
+		},
+		"markdown prose warning tip mentioning documented session errors sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Summary\n\nI reviewed the error handling documentation.\n\n",
+				"FAKE_AGY_BANNER=⚠️ Troubleshooting tip: If you see Failed to rebuild agent, " +
+					"Corrupted thought signature (INVALID_ARGUMENT), or unknown model key MODEL_PLACEHOLDER_M18, " +
+					"check the session logs.",
+				"FAKE_AGY_BANNER_SUFFIX=\n\nLet me know if you want me to update the docs.",
+			},
+		},
+		"markdown prose warning tip mentioning prompt is too long sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Summary\n\nHere are the notes from the runbook.\n\n",
+				"FAKE_AGY_BANNER=⚠️ Troubleshooting tip: When the model says prompt is too long, " +
+					"trim the earlier history before retrying.",
+				"FAKE_AGY_BANNER_SUFFIX=\n\nNo code changes were made.",
+			},
+		},
+		"standalone warning tip with plain warning sign mentioning prompt is too long sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER=⚠ Troubleshooting tip: prompt is too long means the request exceeded the window.",
+			},
+		},
+		"quoted executor error chunk followed by trailing prose sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Error reference\n\n",
+				"FAKE_AGY_BANNER=" + corruptedSigBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\n\nThat line indicates a corrupted thought signature.",
+			},
+		},
+		"quoted overflow executor error chunk followed by trailing prose sets neither": {
+			mode:    "banner",
+			session: "s-7",
+			env: []string{
+				"FAKE_AGY_BANNER_PREFIX=## Error reference\n\n",
+				"FAKE_AGY_BANNER=" + overflowBanner,
+				"FAKE_AGY_BANNER_SUFFIX=\n\nReduce the input length when you see this error.",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			g := newAgyRig(t, c.mode, c.env...)
+			r := g.run(g.dispatch(c.session))
+
+			require.Len(t, r.finished, 1)
+			f := r.finished[0]
+			assert.Equal(t, "worker_error", f.Class, f.Summary)
+			assert.Equal(t, c.wantResume, f.ResumeFailed, f.Summary)
+			assert.Equal(t, c.wantContextOver, f.ContextOverflow, f.Summary)
+		})
+	}
+}
+
 // Scenario (issue #2023, gap 4): a native agy worker classifies each agent_message_chunk on its own against the
 // shared notice rules (the gateway's "⚠" rules plus Orca's non-"⚠" lines and Hermes's usage-limit digest), rather
 // than requiring the whole joined text since the last tool call to start with "⚠". Ordinary prose and long answers

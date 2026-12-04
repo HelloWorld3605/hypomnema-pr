@@ -205,3 +205,91 @@ func TestAnAgyProfileNamesAnAntigravitySubscription(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "antigravity", accounts)
 }
+
+// Scenario (issue #2023, gap 7): a resumed agy worker that reports ResumeFailed (lost or poisoned session) closes
+// its Conversation without tripping the breaker, and the next scheduled Dispatch opens a fresh Conversation in the
+// same worktree with no CLISessionRef, Handoff set, and the follow-up still attached. One that reports
+// ContextOverflow closes its Conversation with CloseContextOverflow and opens a fresh Conversation.
+func TestAnAgyWorkerReplacesLostOrContextFullSessionsOnNextTurn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resume failed", func(t *testing.T) {
+		t.Parallel()
+
+		w, accounts := newAgyWorld(t, 1)
+		task := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "implement feature"})[0]
+
+		first := w.schedule().Created
+		require.Len(t, first, 1)
+		d1 := w.dispatchOf(first[0])
+		require.NoError(t, w.finish(w.begin(first[0]), success("initial work")))
+
+		// Queue a follow-up so the next Dispatch resumes d1's Conversation and session.
+		_, err := w.s.FollowUpTask(t.Context(), task.ID, AddressCoordinator, "fix edge case")
+		require.NoError(t, err)
+
+		second := w.schedule().Created
+		require.Len(t, second, 1)
+		d2 := w.dispatchOf(second[0])
+		assert.Equal(t, d1.ConversationID, d2.ConversationID)
+
+		c2 := w.accept(d2)
+		require.NoError(t, w.s.ReportStarted(t.Context(), w.again(c2), "pid:43@2", "sess_1"))
+		require.NoError(t, w.finish(c2, Outcome{
+			Class:        FailureWorkerError,
+			ResumeFailed: true,
+			Result:       Result{Summary: "stopped without finish: agy: Session not found", Exit: Exit{Kind: "exit"}},
+		}))
+
+		assert.Equal(t, ConversationClosed, w.conversation(d1.ConversationID).Status)
+		assert.Equal(t, TaskReady, w.task(task.ID).Status)
+		assert.Zero(t, w.task(task.ID).FailureCount)
+
+		third := w.schedule().Created
+		require.Len(t, third, 1)
+		d3 := w.dispatchOf(third[0])
+		assert.NotEqual(t, d1.ConversationID, d3.ConversationID)
+		assert.True(t, d3.Handoff)
+		assert.NotEmpty(t, d3.FollowUpID)
+		assert.Equal(t, w.conversation(d1.ConversationID).Worktree, w.conversation(d3.ConversationID).Worktree)
+		assert.Equal(t, accounts[0].ID, w.conversation(d3.ConversationID).AccountRef)
+
+		acc, err := w.s.AcceptDispatch(t.Context(), w.call(d3, 0))
+		require.NoError(t, err)
+		assert.Empty(t, acc.CLISessionRef, "replacement Conversation starts a fresh session, not a resume")
+		assert.Equal(t, "fix edge case", acc.FollowUp)
+	})
+
+	t.Run("context overflow", func(t *testing.T) {
+		t.Parallel()
+
+		w, _ := newAgyWorld(t, 1)
+		task := w.tasks(NewTask{Ref: "a", Profile: "agy-worker", Spec: "implement feature"})[0]
+
+		first := w.schedule().Created
+		require.Len(t, first, 1)
+		d1 := w.dispatchOf(first[0])
+		require.NoError(t, w.finish(w.begin(first[0]), Outcome{
+			Class:           FailureWorkerError,
+			ContextOverflow: true,
+			Result:          Result{Summary: "stopped without finish: input token count exceeds the maximum"},
+		}))
+
+		closed := w.conversation(d1.ConversationID)
+		assert.Equal(t, ConversationClosed, closed.Status)
+		assert.Equal(t, CloseContextOverflow, closed.CloseReason)
+		assert.Equal(t, 1, w.task(task.ID).FailureCount, "context overflow still counts toward the breaker")
+
+		w.advance(BackoffBase)
+		w.alive(Node{ID: d1.NodeID})
+
+		second := w.schedule().Created
+		require.Len(t, second, 1)
+		d2 := w.dispatchOf(second[0])
+		assert.NotEqual(t, d1.ConversationID, d2.ConversationID)
+
+		acc, err := w.s.AcceptDispatch(t.Context(), w.call(d2, 0))
+		require.NoError(t, err)
+		assert.Empty(t, acc.CLISessionRef, "next turn after context overflow opens a fresh session")
+	})
+}
