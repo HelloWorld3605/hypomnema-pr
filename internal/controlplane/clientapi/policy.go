@@ -449,6 +449,10 @@ var policies = map[string]policy{
 	"SetInboxChatsBulk":    {scope: scopeOwner, long: true},
 	"UndoInboxChatsBulk":   {scope: scopeOwner},
 	"MoveInboxDropChats":   {scope: scopeOwner, long: true},
+	// Secretary triage filter settings and one-time migration (issue #1814): owner alone.
+	"GetInboxTriageSettings":    {scope: scopeOwner},
+	"SetInboxTriageSettings":    {scope: scopeOwner},
+	"MigrateInboxTriageFilters": {scope: scopeOwner, long: true},
 }
 
 var (

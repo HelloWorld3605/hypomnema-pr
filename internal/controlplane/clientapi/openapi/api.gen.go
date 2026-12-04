@@ -6252,6 +6252,60 @@ type InboxNeedsYou struct {
 	Count int `json:"count"`
 }
 
+// InboxTriageMigrate defines model for InboxTriageMigrate.
+type InboxTriageMigrate struct {
+	// Bot The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out.
+	Bot *string `json:"bot,omitempty"`
+}
+
+// InboxTriageMigrated defines model for InboxTriageMigrated.
+type InboxTriageMigrated struct {
+	DropChats     InboxChatMoved      `json:"drop_chats"`
+	Imported      []string            `json:"imported"`
+	Settings      InboxTriageSettings `json:"settings"`
+	StateImported bool                `json:"state_imported"`
+	UnknownKeys   []string            `json:"unknown_keys"`
+}
+
+// InboxTriageSettings defines model for InboxTriageSettings.
+type InboxTriageSettings struct {
+	DropLarkApps         bool       `json:"drop_lark_apps"`
+	FirstLookBackMinutes int        `json:"first_look_back_minutes"`
+	GmailQuery           string     `json:"gmail_query"`
+	LarkChats            int        `json:"lark_chats"`
+	LarkIdleStop         int        `json:"lark_idle_stop"`
+	LarkMessages         int        `json:"lark_messages"`
+	LarkSearchPages      int        `json:"lark_search_pages"`
+	ListHeaders          []string   `json:"list_headers"`
+	NoReply              []string   `json:"no_reply"`
+	OwnerNames           []string   `json:"owner_names"`
+	PerRun               int        `json:"per_run"`
+	PerSource            int        `json:"per_source"`
+	PrintBytes           int        `json:"print_bytes"`
+	ScanMessages         int        `json:"scan_messages"`
+	TriageDecisions      bool       `json:"triage_decisions"`
+	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
+}
+
+// InboxTriageSettingsInput defines model for InboxTriageSettingsInput.
+type InboxTriageSettingsInput struct {
+	DropLarkApps         bool     `json:"drop_lark_apps"`
+	FirstLookBackMinutes int      `json:"first_look_back_minutes"`
+	GmailQuery           string   `json:"gmail_query"`
+	LarkChats            int      `json:"lark_chats"`
+	LarkIdleStop         int      `json:"lark_idle_stop"`
+	LarkMessages         int      `json:"lark_messages"`
+	LarkSearchPages      int      `json:"lark_search_pages"`
+	ListHeaders          []string `json:"list_headers"`
+	NoReply              []string `json:"no_reply"`
+	OwnerNames           []string `json:"owner_names"`
+	PerRun               int      `json:"per_run"`
+	PerSource            int      `json:"per_source"`
+	PrintBytes           int      `json:"print_bytes"`
+	ScanMessages         int      `json:"scan_messages"`
+	TriageDecisions      bool     `json:"triage_decisions"`
+}
+
 // Integration A service that signs in with an account or is an app, and what the owner set up for it.
 type Integration struct {
 	// ClientId The id of the OAuth client it signs in with; absent until one is set, and for an app, whose Connections each have their own. Not secret.
@@ -8107,6 +8161,9 @@ type Routine struct {
 	// Bot The id of the Bot whose Routine it is.
 	Bot string `json:"bot"`
 
+	// BuiltinCheck Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue
+	BuiltinCheck *string `json:"builtin_check,omitempty"`
+
 	// CanUndo The last change was a Bot's and can be undone.
 	CanUndo bool `json:"can_undo"`
 
@@ -8262,6 +8319,9 @@ type RoutineSettings struct {
 
 	// Announce Whether a run's result goes to that chat; it does when absent.
 	Announce *bool `json:"announce,omitempty"`
+
+	// BuiltinCheck Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue
+	BuiltinCheck *string `json:"builtin_check,omitempty"`
 
 	// ChatId The chat the Routine is made in; a Bot names the chat it works in.
 	ChatId *string `json:"chat_id,omitempty"`
@@ -11291,6 +11351,12 @@ type UndoInboxChatsBulkJSONRequestBody = InboxChatBulkReceipt
 // SetInboxChatJSONRequestBody defines body for SetInboxChat for application/json ContentType.
 type SetInboxChatJSONRequestBody = InboxChatChoice
 
+// SetInboxTriageSettingsJSONRequestBody defines body for SetInboxTriageSettings for application/json ContentType.
+type SetInboxTriageSettingsJSONRequestBody = InboxTriageSettingsInput
+
+// MigrateInboxTriageFiltersJSONRequestBody defines body for MigrateInboxTriageFilters for application/json ContentType.
+type MigrateInboxTriageFiltersJSONRequestBody = InboxTriageMigrate
+
 // EditTodoJSONRequestBody defines body for EditTodo for application/json ContentType.
 type EditTodoJSONRequestBody = TodoEdit
 
@@ -13624,6 +13690,49 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /inbox/needs-you (the `GetInboxNeedsYou` operationId).
 	GetInboxNeedsYou(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+	GetInboxTriageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetInboxTriageSettingsWithBody Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettings(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MigrateInboxTriageFiltersWithBody Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFiltersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFilters(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetTodo A to-do with its history
 	//
@@ -19690,6 +19799,99 @@ func (c *Client) SetInboxChat(ctx context.Context, integration IntegrationID, la
 // Corresponds with GET /inbox/needs-you (the `GetInboxNeedsYou` operationId).
 func (c *Client) GetInboxNeedsYou(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetInboxNeedsYouRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+func (c *Client) GetInboxTriageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInboxTriageSettingsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetInboxTriageSettingsWithBody Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *Client) SetInboxTriageSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetInboxTriageSettingsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *Client) SetInboxTriageSettings(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetInboxTriageSettingsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MigrateInboxTriageFiltersWithBody Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *Client) MigrateInboxTriageFiltersWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMigrateInboxTriageFiltersRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *Client) MigrateInboxTriageFilters(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMigrateInboxTriageFiltersRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -31873,6 +32075,113 @@ func NewGetInboxNeedsYouRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetInboxTriageSettingsRequest constructs an http.Request for the GetInboxTriageSettings method
+func NewGetInboxTriageSettingsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetInboxTriageSettingsRequest calls the generic SetInboxTriageSettings builder with application/json body
+func NewSetInboxTriageSettingsRequest(server string, body SetInboxTriageSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetInboxTriageSettingsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetInboxTriageSettingsRequestWithBody constructs an http.Request for the SetInboxTriageSettings method, with any body, and a specified content type
+func NewSetInboxTriageSettingsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewMigrateInboxTriageFiltersRequest calls the generic MigrateInboxTriageFilters builder with application/json body
+func NewMigrateInboxTriageFiltersRequest(server string, body MigrateInboxTriageFiltersJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMigrateInboxTriageFiltersRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewMigrateInboxTriageFiltersRequestWithBody constructs an http.Request for the MigrateInboxTriageFilters method, with any body, and a specified content type
+func NewMigrateInboxTriageFiltersRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/settings/migrate")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetTodoRequest constructs an http.Request for the GetTodo method
 func NewGetTodoRequest(server string, todoId TodoID) (*http.Request, error) {
 	var err error
@@ -42036,6 +42345,51 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /inbox/needs-you (the `GetInboxNeedsYou` operationId).
 	GetInboxNeedsYouWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInboxNeedsYouResponse, error)
 
+	// GetInboxTriageSettingsWithResponse Owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+	GetInboxTriageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInboxTriageSettingsResponse, error)
+
+	// SetInboxTriageSettingsWithBodyWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error)
+
+	// SetInboxTriageSettingsWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+	//
+	// Issue.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+	SetInboxTriageSettingsWithResponse(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error)
+
+	// MigrateInboxTriageFiltersWithBodyWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFiltersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error)
+
+	// MigrateInboxTriageFiltersWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	//
+	// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+	MigrateInboxTriageFiltersWithResponse(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error)
+
 	// GetTodoWithResponse A to-do with its history
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -52112,6 +52466,150 @@ func (r GetInboxNeedsYouResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetInboxNeedsYouResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetInboxTriageSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InboxTriageSettings
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInboxTriageSettingsResponse) GetJSON200() *InboxTriageSettings {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetInboxTriageSettingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInboxTriageSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInboxTriageSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInboxTriageSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInboxTriageSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetInboxTriageSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InboxTriageSettings
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetInboxTriageSettingsResponse) GetJSON200() *InboxTriageSettings {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetInboxTriageSettingsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetInboxTriageSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetInboxTriageSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetInboxTriageSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetInboxTriageSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type MigrateInboxTriageFiltersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InboxTriageMigrated
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r MigrateInboxTriageFiltersResponse) GetJSON200() *InboxTriageMigrated {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r MigrateInboxTriageFiltersResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r MigrateInboxTriageFiltersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MigrateInboxTriageFiltersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MigrateInboxTriageFiltersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MigrateInboxTriageFiltersResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -64057,6 +64555,81 @@ func (c *ClientWithResponses) GetInboxNeedsYouWithResponse(ctx context.Context, 
 	return ParseGetInboxNeedsYouResponse(rsp)
 }
 
+// GetInboxTriageSettingsWithResponse Owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /inbox/settings (the `GetInboxTriageSettings` operationId).
+func (c *ClientWithResponses) GetInboxTriageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetInboxTriageSettingsResponse, error) {
+	rsp, err := c.GetInboxTriageSettings(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInboxTriageSettingsResponse(rsp)
+}
+
+// SetInboxTriageSettingsWithBodyWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *ClientWithResponses) SetInboxTriageSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error) {
+	rsp, err := c.SetInboxTriageSettingsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetInboxTriageSettingsResponse(rsp)
+}
+
+// SetInboxTriageSettingsWithResponse Save owner filter settings for the secretary triage Go pre-check; only the owner
+//
+// Issue.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /inbox/settings (the `SetInboxTriageSettings` operationId).
+func (c *ClientWithResponses) SetInboxTriageSettingsWithResponse(ctx context.Context, body SetInboxTriageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetInboxTriageSettingsResponse, error) {
+	rsp, err := c.SetInboxTriageSettings(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetInboxTriageSettingsResponse(rsp)
+}
+
+// MigrateInboxTriageFiltersWithBodyWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *ClientWithResponses) MigrateInboxTriageFiltersWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error) {
+	rsp, err := c.MigrateInboxTriageFiltersWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMigrateInboxTriageFiltersResponse(rsp)
+}
+
+// MigrateInboxTriageFiltersWithResponse Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+//
+// Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /inbox/settings/migrate (the `MigrateInboxTriageFilters` operationId).
+func (c *ClientWithResponses) MigrateInboxTriageFiltersWithResponse(ctx context.Context, body MigrateInboxTriageFiltersJSONRequestBody, reqEditors ...RequestEditorFn) (*MigrateInboxTriageFiltersResponse, error) {
+	rsp, err := c.MigrateInboxTriageFilters(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMigrateInboxTriageFiltersResponse(rsp)
+}
+
 // GetTodoWithResponse A to-do with its history
 //
 // Returns a wrapper object for the known response body format(s).
@@ -73058,6 +73631,105 @@ func ParseGetInboxNeedsYouResponse(rsp *http.Response) (*GetInboxNeedsYouRespons
 	return response, nil
 }
 
+// ParseGetInboxTriageSettingsResponse parses an HTTP response from a GetInboxTriageSettingsWithResponse call
+func ParseGetInboxTriageSettingsResponse(rsp *http.Response) (*GetInboxTriageSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInboxTriageSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InboxTriageSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetInboxTriageSettingsResponse parses an HTTP response from a SetInboxTriageSettingsWithResponse call
+func ParseSetInboxTriageSettingsResponse(rsp *http.Response) (*SetInboxTriageSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetInboxTriageSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InboxTriageSettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMigrateInboxTriageFiltersResponse parses an HTTP response from a MigrateInboxTriageFiltersWithResponse call
+func ParseMigrateInboxTriageFiltersResponse(rsp *http.Response) (*MigrateInboxTriageFiltersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MigrateInboxTriageFiltersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InboxTriageMigrated
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetTodoResponse parses an HTTP response from a GetTodoWithResponse call
 func ParseGetTodoResponse(rsp *http.Response) (*GetTodoResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -79377,6 +80049,15 @@ type ServerInterface interface {
 	// GetInboxNeedsYou How many things in the Inbox need the owner now, for the sidebar
 	// (GET /inbox/needs-you)
 	GetInboxNeedsYou(w http.ResponseWriter, r *http.Request)
+	// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+	// (GET /inbox/settings)
+	GetInboxTriageSettings(w http.ResponseWriter, r *http.Request)
+	// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+	// (PUT /inbox/settings)
+	SetInboxTriageSettings(w http.ResponseWriter, r *http.Request)
+	// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	// (POST /inbox/settings/migrate)
+	MigrateInboxTriageFilters(w http.ResponseWriter, r *http.Request)
 	// GetTodo A to-do with its history
 	// (GET /inbox/{todo_id})
 	GetTodo(w http.ResponseWriter, r *http.Request, todoId TodoID)
@@ -85150,6 +85831,48 @@ func (siw *ServerInterfaceWrapper) GetInboxNeedsYou(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetInboxNeedsYou(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetInboxTriageSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetInboxTriageSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetInboxTriageSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetInboxTriageSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MigrateInboxTriageFilters operation middleware
+func (siw *ServerInterfaceWrapper) MigrateInboxTriageFilters(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MigrateInboxTriageFilters(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -91211,6 +91934,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox", wrapper.CreateTodo)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/needs-you", wrapper.GetInboxNeedsYou)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/chat-sources", wrapper.ListInboxChatSources)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/settings", wrapper.GetInboxTriageSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/inbox/settings", wrapper.SetInboxTriageSettings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/settings/migrate", wrapper.MigrateInboxTriageFilters)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/chat-sources/moves", wrapper.MoveInboxDropChats)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox/chat-sources/{integration}/{label}", wrapper.ListInboxChats)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/chat-sources/{integration}/{label}/bulk", wrapper.SetInboxChatsBulk)
@@ -97979,6 +98705,122 @@ type GetInboxNeedsYoudefaultJSONResponse struct {
 }
 
 func (response GetInboxNeedsYoudefaultJSONResponse) VisitGetInboxNeedsYouResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetInboxTriageSettingsRequestObject struct {
+}
+
+type GetInboxTriageSettingsResponseObject interface {
+	VisitGetInboxTriageSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetInboxTriageSettings200JSONResponse InboxTriageSettings
+
+func (response GetInboxTriageSettings200JSONResponse) VisitGetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetInboxTriageSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetInboxTriageSettingsdefaultJSONResponse) VisitGetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInboxTriageSettingsRequestObject struct {
+	Body *SetInboxTriageSettingsJSONRequestBody
+}
+
+type SetInboxTriageSettingsResponseObject interface {
+	VisitSetInboxTriageSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetInboxTriageSettings200JSONResponse InboxTriageSettings
+
+func (response SetInboxTriageSettings200JSONResponse) VisitSetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetInboxTriageSettingsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetInboxTriageSettingsdefaultJSONResponse) VisitSetInboxTriageSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MigrateInboxTriageFiltersRequestObject struct {
+	Body *MigrateInboxTriageFiltersJSONRequestBody
+}
+
+type MigrateInboxTriageFiltersResponseObject interface {
+	VisitMigrateInboxTriageFiltersResponse(w http.ResponseWriter) error
+}
+
+type MigrateInboxTriageFilters200JSONResponse InboxTriageMigrated
+
+func (response MigrateInboxTriageFilters200JSONResponse) VisitMigrateInboxTriageFiltersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MigrateInboxTriageFiltersdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response MigrateInboxTriageFiltersdefaultJSONResponse) VisitMigrateInboxTriageFiltersResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -105641,6 +106483,15 @@ type StrictServerInterface interface {
 	// GetInboxNeedsYou How many things in the Inbox need the owner now, for the sidebar
 	// (GET /inbox/needs-you)
 	GetInboxNeedsYou(ctx context.Context, request GetInboxNeedsYouRequestObject) (GetInboxNeedsYouResponseObject, error)
+	// GetInboxTriageSettings Owner filter settings for the secretary triage Go pre-check; only the owner
+	// (GET /inbox/settings)
+	GetInboxTriageSettings(ctx context.Context, request GetInboxTriageSettingsRequestObject) (GetInboxTriageSettingsResponseObject, error)
+	// SetInboxTriageSettings Save owner filter settings for the secretary triage Go pre-check; only the owner
+	// (PUT /inbox/settings)
+	SetInboxTriageSettings(ctx context.Context, request SetInboxTriageSettingsRequestObject) (SetInboxTriageSettingsResponseObject, error)
+	// MigrateInboxTriageFilters Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+	// (POST /inbox/settings/migrate)
+	MigrateInboxTriageFilters(ctx context.Context, request MigrateInboxTriageFiltersRequestObject) (MigrateInboxTriageFiltersResponseObject, error)
 	// GetTodo A to-do with its history
 	// (GET /inbox/{todo_id})
 	GetTodo(ctx context.Context, request GetTodoRequestObject) (GetTodoResponseObject, error)
@@ -111167,6 +112018,92 @@ func (sh *strictHandler) GetInboxNeedsYou(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetInboxNeedsYouResponseObject); ok {
 		if err := validResponse.VisitGetInboxNeedsYouResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetInboxTriageSettings operation middleware
+func (sh *strictHandler) GetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetInboxTriageSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetInboxTriageSettings(ctx, request.(GetInboxTriageSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetInboxTriageSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetInboxTriageSettingsResponseObject); ok {
+		if err := validResponse.VisitGetInboxTriageSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetInboxTriageSettings operation middleware
+func (sh *strictHandler) SetInboxTriageSettings(w http.ResponseWriter, r *http.Request) {
+	var request SetInboxTriageSettingsRequestObject
+
+	var body SetInboxTriageSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetInboxTriageSettings(ctx, request.(SetInboxTriageSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetInboxTriageSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetInboxTriageSettingsResponseObject); ok {
+		if err := validResponse.VisitSetInboxTriageSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MigrateInboxTriageFilters operation middleware
+func (sh *strictHandler) MigrateInboxTriageFilters(w http.ResponseWriter, r *http.Request) {
+	var request MigrateInboxTriageFiltersRequestObject
+
+	var body MigrateInboxTriageFiltersJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.MigrateInboxTriageFilters(ctx, request.(MigrateInboxTriageFiltersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MigrateInboxTriageFilters")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MigrateInboxTriageFiltersResponseObject); ok {
+		if err := validResponse.VisitMigrateInboxTriageFiltersResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

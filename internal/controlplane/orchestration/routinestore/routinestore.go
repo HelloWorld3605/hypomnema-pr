@@ -144,6 +144,12 @@ func routineWait(failures int64, steps int) time.Duration {
 // shell command line).
 var scriptPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// builtinCheckPattern is a built-in Go pre-run check's registry key (issue #1814).
+var builtinCheckPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// BuiltinCheckInboxTriage is the registry key of the secretary's Inbox triage pre-run check (issue #1814).
+const BuiltinCheckInboxTriage = "inbox_triage"
+
 // cronParser reads a 5-field cron expression: minute, hour, day of month,
 // month, day of week. No seconds, no @every, no zone inside the expression.
 var cronParser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
@@ -160,9 +166,11 @@ type Routine struct {
 	// Script is the name of the file a script Routine runs, never a path;
 	// ScriptText what the file holds, written for each run. A prompt
 	// Routine may have one too: it runs first and says whether the Bot is
-	// woken (issue #656).
-	Script     string
-	ScriptText string
+	// woken (issue #656). BuiltinCheck names a built-in Go pre-run check
+	// instead of a script file (issue #1814).
+	Script       string
+	ScriptText   string
+	BuiltinCheck string
 	// EveryMinutes, or Cron with Timezone, is the schedule.
 	EveryMinutes int
 	Cron         string
@@ -213,14 +221,15 @@ type RoutineRun struct {
 	Error  string
 	// ChatID is a prompt run's chat.
 	ChatID string
-	// Access, Prompt, Script, ScriptText and Timeout are the Routine's when the run started, its snapshot: the
-	// launch, the wake and every check of the run's token read them, so a change of the Routine meanwhile, the
-	// owner's or a Bot's, changes nothing of the run that goes on (issue #1023, reviews of #1037).
-	Access     string
-	Prompt     string
-	Script     string
-	ScriptText string
-	Timeout    time.Duration
+	// Access, Prompt, Script, ScriptText, BuiltinCheck and Timeout are the Routine's when the run started, its
+	// snapshot: the launch, the wake and every check of the run's token read them, so a change of the Routine
+	// meanwhile, the owner's or a Bot's, changes nothing of the run that goes on (issue #1023, reviews of #1037).
+	Access       string
+	Prompt       string
+	Script       string
+	ScriptText   string
+	BuiltinCheck string
+	Timeout      time.Duration
 	// ResumesRunID is the run a restart of the control plane cut that this run catches up, and is told of (issue
 	// #1170); empty for any other run.
 	ResumesRunID string
@@ -235,6 +244,7 @@ type RoutineSpec struct {
 	Prompt         string      `json:"prompt,omitempty"`
 	Script         string      `json:"script,omitempty"`
 	ScriptText     string      `json:"script_text,omitempty"`
+	BuiltinCheck   string      `json:"builtin_check,omitempty"`
 	EveryMinutes   int         `json:"every_minutes,omitempty"`
 	Cron           string      `json:"cron,omitempty"`
 	Timezone       string      `json:"timezone,omitempty"`
@@ -373,8 +383,8 @@ func boolInt(b bool) int64 {
 func routineFromRow(r store.Routine) Routine {
 	return Routine{
 		ID: r.ID, Bot: r.BotID, Name: r.Name, Kind: RoutineKind(r.Kind), Access: r.Access, Prompt: r.Prompt, Script: r.Script,
-		ScriptText: r.ScriptText, EveryMinutes: int(r.EveryMinutes.Int64), Cron: r.Cron.String,
-		Timezone: r.Timezone.String, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
+		ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck, EveryMinutes: int(r.EveryMinutes.Int64),
+		Cron: r.Cron.String, Timezone: r.Timezone.String, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
 		Revision: int(r.Revision), State: RoutineState(r.State), PausedReason: r.PausedReason, Summary: r.Summary,
 		ChatID: r.ChatID.String, Announce: r.Announce == 1, NextRunAt: storeutil.OptionalMillis(r.NextRunAt),
 		Failures: int(r.Failures), Skipped: int(r.Skipped), LastSkippedAt: storeutil.OptionalMillis(r.LastSkippedAt),
@@ -401,8 +411,8 @@ func undoOf(r store.Routine) *routineUndo {
 func specOfRow(r store.Routine) RoutineSpec {
 	return RoutineSpec{
 		Bot: r.BotID, Name: r.Name, Kind: RoutineKind(r.Kind), Access: r.Access, Prompt: r.Prompt, Script: r.Script,
-		ScriptText: r.ScriptText, EveryMinutes: int(r.EveryMinutes.Int64), Cron: r.Cron.String,
-		Timezone: r.Timezone.String, TimeoutSeconds: int(r.TimeoutSeconds), Summary: r.Summary,
+		ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck, EveryMinutes: int(r.EveryMinutes.Int64),
+		Cron: r.Cron.String, Timezone: r.Timezone.String, TimeoutSeconds: int(r.TimeoutSeconds), Summary: r.Summary,
 		ChatID: r.ChatID.String, Announce: r.Announce == 1,
 	}
 }
@@ -412,7 +422,7 @@ func routineRunFromRow(r store.RoutineRun) RoutineRun {
 		ID: r.ID, RoutineID: r.RoutineID, StartedBy: r.StartedBy, State: RunState(r.State),
 		StartedAt: storeutil.Millis(r.StartedAt), EndedAt: storeutil.OptionalMillis(r.EndedAt),
 		Output: r.Output, Error: r.Error, ChatID: r.ChatID.String, Access: r.Access,
-		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText,
+		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck,
 		Timeout: time.Duration(r.TimeoutSeconds) * time.Second, ResumesRunID: r.ResumesRunID.String,
 	}
 
@@ -453,6 +463,8 @@ func RoutineSentence(r Routine, bot string) string {
 	switch {
 	case r.Kind == RoutineScript:
 		work = "runs the script " + r.Script
+	case r.BuiltinCheck != "":
+		work = "runs the built-in check " + r.BuiltinCheck + " and works on a prompt when it says so"
 	case r.Script != "":
 		work = "runs the script " + r.Script + " and works on a prompt when it says so"
 	}
@@ -575,12 +587,26 @@ func checkRoutine(n RoutineSpec) (RoutineSpec, schedule, error) {
 	switch n.Kind {
 	case RoutinePrompt:
 		n.Prompt = strings.TrimSpace(n.Prompt)
+		n.BuiltinCheck = strings.TrimSpace(n.BuiltinCheck)
 
 		switch {
 		case n.Prompt == "":
 			return n, sched, fmt.Errorf("%w: a prompt routine needs its prompt", storeerr.ErrInvalid)
 		case len(n.Prompt) > storeutil.MaxChatText:
 			return n, sched, fmt.Errorf("%w: a prompt is at most %d bytes", storeerr.ErrInvalid, storeutil.MaxChatText)
+		case n.BuiltinCheck != "" && (n.Script != "" || n.ScriptText != ""):
+			return n, sched, fmt.Errorf("%w: a prompt routine has a script or a built-in check, not both",
+				storeerr.ErrInvalid)
+		case n.BuiltinCheck != "":
+			if !builtinCheckPattern.MatchString(n.BuiltinCheck) {
+				return n, sched, fmt.Errorf("%w: a built-in check is lowercase letters, digits and underscores, "+
+					"starting with a letter", storeerr.ErrInvalid)
+			}
+			if n.TimeoutSeconds == 0 {
+				n.TimeoutSeconds = int(ScriptTimeout / time.Second)
+			}
+
+			return n, sched, nil
 		case n.Script == "" && n.ScriptText == "" && n.TimeoutSeconds != 0:
 			return n, sched, fmt.Errorf("%w: a prompt run works for at most %s; only a script's limit is set",
 				storeerr.ErrInvalid, PromptTimeout)
@@ -596,6 +622,10 @@ func checkRoutine(n RoutineSpec) (RoutineSpec, schedule, error) {
 			return n, sched, err
 		}
 	case RoutineScript:
+		if n.BuiltinCheck != "" {
+			return n, sched, fmt.Errorf("%w: a built-in check belongs to a prompt routine", storeerr.ErrInvalid)
+		}
+
 		if err := checkScript(&n); err != nil {
 			return n, sched, err
 		}
@@ -638,7 +668,7 @@ func nullTime(t time.Time) sql.NullInt64 { return sql.NullInt64{Int64: t.UnixMil
 // what an "always for this Routine" was given for.
 func sameWork(a, b RoutineSpec) bool {
 	return a.Kind == b.Kind && a.Prompt == b.Prompt && a.Script == b.Script && a.ScriptText == b.ScriptText &&
-		sameSchedule(a, b)
+		a.BuiltinCheck == b.BuiltinCheck && sameSchedule(a, b)
 }
 
 func sameSchedule(a, b RoutineSpec) bool {
@@ -664,6 +694,8 @@ func (s *Store) PutRoutine(ctx context.Context, n RoutineSpec, by RoutineAuthor)
 		return Routine{}, fmt.Errorf("%w: a routine's run cannot make or change routines", storeerr.ErrConflict)
 	case by.Bot && n.Access != "":
 		return Routine{}, fmt.Errorf("%w: only the owner sets routine access", storeerr.ErrInvalid)
+	case by.Bot && n.BuiltinCheck != "":
+		return Routine{}, fmt.Errorf("%w: only the owner sets a built-in pre-run check", storeerr.ErrInvalid)
 	case by.Bot && n.ChatID == "":
 		return Routine{}, fmt.Errorf("%w: a bot makes a routine from the chat it works in", storeerr.ErrInvalid)
 	}
@@ -803,10 +835,10 @@ func insertRoutine(ctx context.Context, q *store.Queries, now int64, id string, 
 
 	return q.InsertRoutine(ctx, store.InsertRoutineParams{
 		ID: id, Bot: n.Bot, Name: n.Name, Kind: string(n.Kind), Prompt: n.Prompt, Script: n.Script,
-		ScriptText: n.ScriptText, EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: anchor, Cron: nullString(n.Cron),
-		Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds), Summary: n.Summary,
-		ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce), NextRunAt: nullTime(sched.next(storeutil.Millis(now))),
-		CreatedBy: author, Undo: undo, Now: now, Access: n.Access,
+		ScriptText: n.ScriptText, BuiltinCheck: n.BuiltinCheck, EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: anchor,
+		Cron: nullString(n.Cron), Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds),
+		Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce),
+		NextRunAt: nullTime(sched.next(storeutil.Millis(now))), CreatedBy: author, Undo: undo, Now: now, Access: n.Access,
 	})
 }
 
@@ -817,10 +849,10 @@ func updateRoutine(ctx context.Context, q *store.Queries, now int64, row store.R
 	before := specOfRow(row)
 	p := store.UpdateRoutineParams{
 		ID: row.ID, Kind: string(n.Kind), Prompt: n.Prompt, Script: n.Script, ScriptText: n.ScriptText,
-		EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: row.AnchorAt, Cron: nullString(n.Cron),
-		Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds), Revision: row.Revision,
-		Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce), NextRunAt: row.NextRunAt,
-		Now: now, Access: n.Access,
+		BuiltinCheck: n.BuiltinCheck, EveryMinutes: nullInt(n.EveryMinutes), AnchorAt: row.AnchorAt,
+		Cron: nullString(n.Cron), Timezone: nullString(n.Timezone), TimeoutSeconds: int64(n.TimeoutSeconds),
+		Revision: row.Revision, Summary: n.Summary, ChatID: nullString(n.ChatID), Announce: boolInt(n.Announce),
+		NextRunAt: row.NextRunAt, Now: now, Access: n.Access,
 	}
 
 	if !sameSchedule(before, n) {
@@ -1046,8 +1078,8 @@ func StartRunTx(ctx context.Context, q *store.Queries, now int64, r Routine, id,
 ) (StartedRun, error) {
 	if err := q.InsertRoutineRun(ctx, store.InsertRoutineRunParams{
 		ID: id, RoutineID: r.ID, StartedBy: by, Now: now, ChatID: nullString(chatID), Access: cmp.Or(r.Access, AccessFull),
-		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, TimeoutSeconds: int64(r.Timeout / time.Second),
-		ResumesRunID: nullString(r.ResumeRunID),
+		Prompt: r.Prompt, Script: r.Script, ScriptText: r.ScriptText, BuiltinCheck: r.BuiltinCheck,
+		TimeoutSeconds: int64(r.Timeout / time.Second), ResumesRunID: nullString(r.ResumeRunID),
 	}); err != nil {
 		return StartedRun{}, fmt.Errorf("recording a run of routine %s: %w", r.ID, err)
 	}

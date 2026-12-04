@@ -47,6 +47,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/nodeapi"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/channelstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/meetingstore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/routinestore"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/phone"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/qoder"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/routines"
@@ -812,10 +814,92 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 		Destinations: []alerting.Destination{alerting.NewOwnerCard(runtime, orchestration.DefaultBotID, nil)},
 	})
 
+	// Built-in Go pre-run check for the secretary's Inbox triage Routine (issue #1814).
+	triageCheck := inbox.NewTriageCheck(inbox.TriageCheckConfig{
+		Sources: func(ctx context.Context, botID string) ([]inbox.TriageSource, error) {
+			bot, err := svc.GetBot(ctx, botID)
+			if err != nil {
+				return nil, err
+			}
+
+			var out []inbox.TriageSource
+			for _, name := range []string{"zalo", "whatsapp", "telegram", "lark", "google"} {
+				conns, err := svc.ConnectionsOf(ctx, name)
+				if err != nil {
+					return nil, err
+				}
+
+				for _, c := range conns {
+					if !bot.MayUse(c) {
+						continue
+					}
+
+					switch c.Integration {
+					case "zalo", "whatsapp", "telegram":
+						out = append(out, inbox.TriageSource{Kind: "messaging", Service: c.Integration, Label: c.Label})
+					case "lark":
+						if c.User() {
+							out = append(out, inbox.TriageSource{
+								Kind: "lark", Account: orchestration.Use(c.Integration, c.Label), Label: c.Label,
+							})
+						}
+					case "google":
+						out = append(out, inbox.TriageSource{
+							Kind: "gmail", Account: orchestration.Use(c.Integration, c.Label), Label: c.Label,
+						})
+					}
+				}
+			}
+
+			out = append(out, inbox.TriageSource{Kind: "meetings"})
+
+			return out, nil
+		},
+		Settings: svc.Inbox().TriageSettings, State: svc.Inbox().TriageState, SaveState: svc.Inbox().SaveTriageState,
+		ChatReads: svc.Inbox().ChatReads, Messages: integrations.Messages, Chats: integrations.Chats,
+		LarkToken: larkToken,
+		GoogleToken: func(ctx context.Context, label string) (string, error) {
+			token, err := integrations.Token(ctx, integration.GoogleID, label)
+
+			return token.AccessToken, err
+		},
+		Meetings: func(ctx context.Context, since time.Time, limit int) ([]meetingstore.Meeting, error) {
+			all, err := svc.Meetings().List(ctx, "", 500)
+			if err != nil {
+				return nil, err
+			}
+
+			out := make([]meetingstore.Meeting, 0, min(len(all), limit))
+			for _, m := range all {
+				if len(out) >= limit {
+					break
+				}
+
+				changed := m.UpdatedAt
+				if m.Notes.WrittenAt != nil && m.Notes.WrittenAt.After(changed) {
+					changed = *m.Notes.WrittenAt
+				}
+
+				if !since.IsZero() && changed.Before(since) {
+					continue
+				}
+
+				out = append(out, m)
+			}
+
+			return out, nil
+		},
+		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
+		Client: &http.Client{Timeout: 30 * time.Second},
+	})
+
 	// The Routines of the Bots (issue #211): the tick, and the runs it starts.
 	routineRunner := routines.New(svc, svc.Routines(), routines.Config{
 		Command: cfg.RoutineCommand, Coordinator: sup, Owner: runtime, Logger: logger,
 		Tokens: botTokens{svc: svc, coordinator: cfg.CoordinatorToken},
+		PreChecks: map[string]routines.PreCheck{
+			routinestore.BuiltinCheckInboxTriage: triageCheck,
+		},
 	})
 	// A Bot's pi runs its own Routines with its routines tool, through the same runner (issue #536).
 	agents.WithRoutines(routineRunner)

@@ -4813,6 +4813,10 @@ export type Routine = {
    * What the script's file holds.
    */
   script_text?: string;
+  /**
+   * Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue
+   */
+  builtin_check?: string;
   every_minutes?: number;
   cron?: string;
   timezone?: string;
@@ -4887,6 +4891,10 @@ export type RoutineSettings = {
    */
   script?: string;
   script_text?: string;
+  /**
+   * Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue
+   */
+  builtin_check?: string;
   every_minutes?: number;
   /**
    * Five fields; needs timezone.
@@ -6791,6 +6799,43 @@ export type InboxChatMoved = {
    * The accounts whose chats could not be listed, with why.
    */
   not_read: Array<string>;
+};
+
+export type InboxTriageSettingsInput = {
+  first_look_back_minutes: number;
+  no_reply: Array<string>;
+  gmail_query: string;
+  list_headers: Array<string>;
+  per_source: number;
+  lark_chats: number;
+  lark_messages: number;
+  drop_lark_apps: boolean;
+  lark_idle_stop: number;
+  lark_search_pages: number;
+  scan_messages: number;
+  print_bytes: number;
+  per_run: number;
+  owner_names: Array<string>;
+  triage_decisions: boolean;
+};
+
+export type InboxTriageSettings = InboxTriageSettingsInput & {
+  updated_at?: string;
+};
+
+export type InboxTriageMigrate = {
+  /**
+   * The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out.
+   */
+  bot?: string;
+};
+
+export type InboxTriageMigrated = {
+  settings: InboxTriageSettings;
+  imported: Array<string>;
+  unknown_keys: Array<string>;
+  state_imported: boolean;
+  drop_chats: InboxChatMoved;
 };
 
 export type InboxNeedsYou = {
@@ -16760,6 +16805,81 @@ export type ListInboxChatSourcesResponses = {
 };
 
 export type ListInboxChatSourcesResponse = ListInboxChatSourcesResponses[keyof ListInboxChatSourcesResponses];
+
+export type GetInboxTriageSettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/inbox/settings';
+};
+
+export type GetInboxTriageSettingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetInboxTriageSettingsError = GetInboxTriageSettingsErrors[keyof GetInboxTriageSettingsErrors];
+
+export type GetInboxTriageSettingsResponses = {
+  /**
+   * Current triage filter settings.
+   */
+  200: InboxTriageSettings;
+};
+
+export type GetInboxTriageSettingsResponse = GetInboxTriageSettingsResponses[keyof GetInboxTriageSettingsResponses];
+
+export type SetInboxTriageSettingsData = {
+  body: InboxTriageSettingsInput;
+  path?: never;
+  query?: never;
+  url: '/inbox/settings';
+};
+
+export type SetInboxTriageSettingsErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetInboxTriageSettingsError = SetInboxTriageSettingsErrors[keyof SetInboxTriageSettingsErrors];
+
+export type SetInboxTriageSettingsResponses = {
+  /**
+   * Saved triage filter settings.
+   */
+  200: InboxTriageSettings;
+};
+
+export type SetInboxTriageSettingsResponse = SetInboxTriageSettingsResponses[keyof SetInboxTriageSettingsResponses];
+
+export type MigrateInboxTriageFiltersData = {
+  body: InboxTriageMigrate;
+  path?: never;
+  query?: never;
+  url: '/inbox/settings/migrate';
+};
+
+export type MigrateInboxTriageFiltersErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type MigrateInboxTriageFiltersError = MigrateInboxTriageFiltersErrors[keyof MigrateInboxTriageFiltersErrors];
+
+export type MigrateInboxTriageFiltersResponses = {
+  /**
+   * What was migrated.
+   */
+  200: InboxTriageMigrated;
+};
+
+export type MigrateInboxTriageFiltersResponse = MigrateInboxTriageFiltersResponses[keyof MigrateInboxTriageFiltersResponses];
 
 export type MoveInboxDropChatsData = {
   body: InboxChatMove;

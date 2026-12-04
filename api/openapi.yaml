@@ -6334,6 +6334,53 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/InboxChatSourceList" }
         default: { $ref: "#/components/responses/Error" }
+  /inbox/settings:
+    get:
+      operationId: GetInboxTriageSettings
+      summary: Owner filter settings for the secretary triage Go pre-check; only the owner
+      description: Issue #1814. Returns the saved filter rules and caps, or defaults when never saved.
+      responses:
+        "200":
+          description: Current triage filter settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      operationId: SetInboxTriageSettings
+      summary: Save owner filter settings for the secretary triage Go pre-check; only the owner
+      description: Issue #1814. Validates regex patterns and numeric bounds before saving.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InboxTriageSettingsInput" }
+      responses:
+        "200":
+          description: Saved triage filter settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageSettings" }
+        default: { $ref: "#/components/responses/Error" }
+  /inbox/settings/migrate:
+    post:
+      operationId: MigrateInboxTriageFilters
+      summary: Migrate a Bot's thu-ky/filters.json and thu-ky/new-messages.json into the control plane once; only the owner
+      description: >-
+        Issue #1814. Moves any remaining dropChats exact ids into inbox_chat_reads, imports filter overrides into
+        inbox_triage_settings, and imports new-messages.json state into inbox_triage_state for the Bot's triage Routine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InboxTriageMigrate" }
+      responses:
+        "200":
+          description: What was migrated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboxTriageMigrated" }
+        default: { $ref: "#/components/responses/Error" }
   /inbox/chat-sources/moves:
     post:
       operationId: MoveInboxDropChats
@@ -12211,6 +12258,9 @@ components:
             The file a script Routine runs, or a prompt Routine runs first as a
             check, under the Bot's routines directory.
         script_text: { type: string, description: What the script's file holds. }
+        builtin_check:
+          type: string
+          description: Built-in Go pre-run check key (e.g. inbox_triage) for a prompt Routine (issue #1814).
         every_minutes: { type: integer }
         cron: { type: string }
         timezone: { type: string }
@@ -12272,6 +12322,9 @@ components:
             {"wakeAgent": false}, the run ends succeeded with no chat;
             otherwise the Bot is woken with what it printed before the prompt.
         script_text: { type: string }
+        builtin_check:
+          type: string
+          description: Built-in Go pre-run check key (owner-only, mutually exclusive with script; issue #1814).
         every_minutes: { type: integer, minimum: 5, maximum: 1440 }
         cron:
           type: string
@@ -14168,6 +14221,58 @@ components:
           type: array
           description: The accounts whose chats could not be listed, with why.
           items: { type: string }
+    InboxTriageSettingsInput:
+      type: object
+      additionalProperties: false
+      required:
+        [first_look_back_minutes, no_reply, gmail_query, list_headers, per_source, lark_chats, lark_messages,
+         drop_lark_apps, lark_idle_stop, lark_search_pages, scan_messages, print_bytes, per_run, owner_names,
+         triage_decisions]
+      properties:
+        first_look_back_minutes: { type: integer, minimum: 1, maximum: 10080 }
+        no_reply:
+          type: array
+          items: { type: string }
+        gmail_query: { type: string }
+        list_headers:
+          type: array
+          items: { type: string }
+        per_source: { type: integer, minimum: 1, maximum: 5000 }
+        lark_chats: { type: integer, minimum: 1, maximum: 5000 }
+        lark_messages: { type: integer, minimum: 1, maximum: 50000 }
+        drop_lark_apps: { type: boolean }
+        lark_idle_stop: { type: integer, minimum: 1, maximum: 500 }
+        lark_search_pages: { type: integer, minimum: 1, maximum: 200 }
+        scan_messages: { type: integer, minimum: 1, maximum: 50000 }
+        print_bytes: { type: integer, minimum: 1000, maximum: 16000 }
+        per_run: { type: integer, minimum: 1, maximum: 100 }
+        owner_names:
+          type: array
+          items: { type: string }
+        triage_decisions: { type: boolean }
+    InboxTriageSettings:
+      allOf:
+        - $ref: "#/components/schemas/InboxTriageSettingsInput"
+        - type: object
+          properties:
+            updated_at: { type: string, format: date-time }
+    InboxTriageMigrate:
+      type: object
+      properties:
+        bot: { type: string, description: "The Bot's id, whose folder holds thu-ky/filters.json; the main Bot when left out." }
+    InboxTriageMigrated:
+      type: object
+      required: [settings, imported, unknown_keys, state_imported, drop_chats]
+      properties:
+        settings: { $ref: "#/components/schemas/InboxTriageSettings" }
+        imported:
+          type: array
+          items: { type: string }
+        unknown_keys:
+          type: array
+          items: { type: string }
+        state_imported: { type: boolean }
+        drop_chats: { $ref: "#/components/schemas/InboxChatMoved" }
     InboxNeedsYou:
       type: object
       required: [count]
