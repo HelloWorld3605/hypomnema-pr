@@ -8,7 +8,8 @@ import { waitingFor } from './waiting'
 test('each item is keyed by its question, else by its Task and status', () => {
   const asking = task('t1', 'run_1', { spec: 'Add a login page\nwith SSO' })
   const failed = task('t2', 'run_1', { status: 'failed' })
-  const limited = task('t2b', 'run_1', { status: 'ready', waiting_reason: 'accounts_cooling' })
+  const busy = task('t2a', 'run_1', { status: 'ready', waiting_reason: 'accounts_cooling' })
+  const limited = task('t2b', 'run_1', { status: 'ready', waiting_reason: 'usage_limit' })
   const gate = task('t3', 'run_1', { status: 'blocked', blocked_reason: 'gate' })
   const review = task('t4', 'run_2', { status: 'succeeded' })
   const stalled = run('run_2', {
@@ -20,7 +21,7 @@ test('each item is keyed by its question, else by its Task and status', () => {
     }
   })
   const items = waitingFor(
-    board([asking, failed, limited, gate, review], [run('run_1'), stalled]),
+    board([asking, failed, busy, limited, gate, review], [run('run_1'), stalled]),
     [question('q1', asking), question('q2', gate, { mode: 'gate', addressed_to: 'coordinator' })]
   )
 

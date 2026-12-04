@@ -834,6 +834,48 @@ func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	return "", cooling
 }
 
+// allCoolingOnUsageLimit reports whether every active worker account of runtime rests in account_cooldowns
+// (none is free and none is merely occupied by an active native worker) and at least one rests on
+// CoolingUsageLimit (issue #2027).
+func (p *placement) allCoolingOnUsageLimit(runtime string) bool {
+	if profilestore.GatewayOnly(runtime) {
+		return false
+	}
+
+	accounts, _ := accountsOf(runtime)
+	found := false
+	usageLimit := false
+
+	for _, a := range p.accounts {
+		if !workerAccount(runtime, a) {
+			continue
+		}
+
+		found = true
+
+		if _, ok := p.cooling[[2]string{accounts, a.ID}]; !ok {
+			// Free, or merely occupied by an active native worker: frees on its own.
+			return false
+		}
+
+		if p.codes[[2]string{accounts, a.ID}] == CoolingUsageLimit {
+			usageLimit = true
+		}
+	}
+
+	return found && usageLimit
+}
+
+// coolingWaitReason is ReasonUsageLimit when every active worker account of r's runtime rests on a cooldown
+// with at least one on CoolingUsageLimit, else ReasonAccountsCooling (issue #2027).
+func (p *placement) coolingWaitReason(r resolved) string {
+	if !r.gateway && p.allCoolingOnUsageLimit(r.runtime) {
+		return ReasonUsageLimit
+	}
+
+	return ReasonAccountsCooling
+}
+
 // take counts a new Dispatch of the request on a node and in its Bot's group.
 func (p *placement) take(nodeID, group string, r request) {
 	p.groups[group]++

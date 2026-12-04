@@ -48,11 +48,18 @@ test.each([
     "you",
   ],
   [
-    "a usage limit cooling on a ready Task",
-    task("t", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+    "a usage limit on a ready Task",
+    task("t", "run_1", { status: "ready", waiting_reason: "usage_limit" }),
     open,
     false,
     "you",
+  ],
+  [
+    "busy accounts cooling on a ready Task",
+    task("t", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+    open,
+    false,
+    "work",
   ],
   [
     "a gateway usage limit on a ready Task",
@@ -68,7 +75,11 @@ test.each([
     "a usage limit failure in an open Run",
     task("t", "run_1", {
       status: "failed",
-      latest_dispatch: dispatch({ status: "failed", failure_class: "rate_limited" }),
+      latest_dispatch: dispatch({
+        status: "failed",
+        failure_class: "rate_limited",
+        result: { summary: "quota exhausted", evidence: [], cooling_code: "usage_limit" },
+      }),
     }),
     open,
     false,
@@ -163,10 +174,7 @@ test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits an
   expect(
     needsYou(
       boardCards(
-        board(
-          [task("l", "run_1", { status: "ready", waiting_reason: "accounts_cooling" })],
-          [open],
-        ),
+        board([task("l", "run_1", { status: "ready", waiting_reason: "usage_limit" })], [open]),
       ),
     ),
   ).toBe(1)
@@ -177,7 +185,11 @@ test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits an
           [
             task("l2", "run_1", {
               status: "failed",
-              latest_dispatch: dispatch({ status: "failed", failure_class: "rate_limited" }),
+              latest_dispatch: dispatch({
+                status: "failed",
+                failure_class: "rate_limited",
+                result: { summary: "quota exhausted", evidence: [], cooling_code: "usage_limit" },
+              }),
             }),
           ],
           [open],
@@ -188,10 +200,7 @@ test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits an
   expect(
     needsYou(
       boardCards(
-        board(
-          [task("l3", "run_2", { status: "ready", waiting_reason: "accounts_cooling" })],
-          [closed],
-        ),
+        board([task("l3", "run_2", { status: "ready", waiting_reason: "usage_limit" })], [closed]),
       ),
     ),
   ).toBe(0)

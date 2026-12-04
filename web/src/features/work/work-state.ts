@@ -33,25 +33,30 @@ export type Card = {
   queued: boolean
 }
 
-// waitingOnUsageLimit reports whether a ready Task waits because every account or model on its chain is cooling
-// after a usage limit (orchestration/scheduler.go, gateway_cooling.go): only the owner can add or switch an account
-// or clear a recovered limit (t3code Sidebar.logic.ts:1016-1018,1062-1069; OpenMausBot shared/today.ts:34-37).
+// waitingOnUsageLimit reports whether a ready Task waits because every account or model on its chain reached a
+// usage limit (orchestration/placement.go allCoolingOnUsageLimit -> "usage_limit", gateway_cooling.go ->
+// "no account free for ..."): only the owner can add or switch an account or clear a recovered limit (t3code
+// Sidebar.logic.ts:1016-1018,1062-1069; OpenMausBot shared/today.ts:34-37). Accounts merely busy running native
+// workers report "accounts_cooling" and stay in "work".
 function waitingOnUsageLimit(task: TaskDetail): boolean {
   const first = task.waiting_reason?.split("\n", 1)[0]
   if (!first) return false
 
-  return first === "accounts_cooling" || first.startsWith("no account free for ")
+  return first === "usage_limit" || first.startsWith("no account free for ")
 }
 
 // ownerOnlyFailure reports whether a failed Task ended for a reason only the owner can fix: a usage limit or an
 // account that needs sign-in again (t3code Sidebar.logic.ts:1016-1018; OpenMausBot shared/today.ts:32-37).
+// Reads failure_class and latest_dispatch.result.cooling_code (orchestration/dispatch_types.go).
 function ownerOnlyFailure(task: TaskDetail): boolean {
   const failureClass = task.latest_dispatch?.failure_class
+  const coolingCode = task.latest_dispatch?.result?.cooling_code
 
   return (
-    failureClass === "rate_limited" ||
     failureClass === "usage_limit" ||
-    failureClass === "needs_auth"
+    failureClass === "needs_auth" ||
+    coolingCode === "usage_limit" ||
+    coolingCode === "auth"
   )
 }
 

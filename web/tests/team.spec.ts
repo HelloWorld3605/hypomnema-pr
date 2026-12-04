@@ -854,6 +854,13 @@ test("failed Tasks stay visible in red without inflating Team's needs-you badge"
         result: { summary: "Timeout waiting for test harness", evidence: [] },
       }),
     }),
+    task("tsk_busy", "run_fail", "Wait for a free agy account", {
+      profile: "reviewer",
+      runtime: "agy",
+      status: "ready",
+      waiting_reason: "accounts_cooling",
+      updated_at: ago(30),
+    }),
     task("tsk_ask", "run_ask", "Pick default retention window", {
       profile: "planner",
       runtime: "claude",
@@ -913,20 +920,23 @@ test("failed Tasks stay visible in red without inflating Team's needs-you badge"
   await expect(page.getByRole("heading", { name: "Team", level: 1 })).toBeVisible()
   await expect(page.getByText("Something went wrong!")).toHaveCount(0)
 
-  const summary = page.locator("details summary")
+  const failedList = page.getByRole("list", { name: "Failed Tasks" })
+  await expect(failedList).toBeVisible()
+
+  const summary = page.locator("details summary", { hasText: "Who hands work to whom" })
   await expect(summary).toBeVisible()
   await summary.click()
   const list = page.getByRole("list", { name: "Who hands work to whom" })
   await expect(list).toBeVisible()
 
-  await shot(page, "team-failed-needs-you")
+  await shot(page, "team-failed-needs-you-dark")
 
   const menuButton = page.getByRole("button", { name: "Menu" })
   const isPhone = await menuButton.isVisible()
   if (isPhone) {
     await menuButton.click()
     await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible()
-    await shot(page, "team-failed-needs-you-drawer")
+    await shot(page, "team-failed-needs-you-drawer-dark")
   }
 
   const teamLink = page.getByRole("navigation", { name: "Places" }).getByRole("link", {
@@ -946,12 +956,10 @@ test("failed Tasks stay visible in red without inflating Team's needs-you badge"
   const scribeCard = map.getByTestId("team-bot").filter({ hasText: "scribe" })
   await expect(scribeCard).toContainText("Waiting for you")
 
-  await expect(summary).toContainText("2 failed")
-  const rows = list.getByTestId("team-handoff")
-  await expect(rows.nth(0)).toContainText("Needs you")
-  await expect(rows.nth(0)).toContainText("Keep telemetry logs for 7 or 30 days?")
-  const failedRow1 = rows.filter({ hasText: "Parse batch metrics payload" })
-  const failedRow2 = rows.filter({ hasText: "Verify batch retry backoff" })
+  const failedRows = failedList.getByTestId("team-failed")
+  await expect(failedRows).toHaveCount(2)
+  const failedRow1 = failedRows.filter({ hasText: "Parse batch metrics payload" })
+  const failedRow2 = failedRows.filter({ hasText: "Verify batch retry backoff" })
   await expect(failedRow1).toContainText("Failed")
   await expect(failedRow2).toContainText("Failed")
   await expect(failedRow1.locator('[data-slot="badge"][data-variant="destructive"]')).toHaveText(
@@ -960,9 +968,28 @@ test("failed Tasks stay visible in red without inflating Team's needs-you badge"
   await expect(failedRow2.locator('[data-slot="badge"][data-variant="destructive"]')).toHaveText(
     "Failed",
   )
+
+  const rows = list.getByTestId("team-handoff")
+  await expect(rows.nth(0)).toContainText("Needs you")
+  await expect(rows.nth(0)).toContainText("Keep telemetry logs for 7 or 30 days?")
+  await expect(rows.filter({ hasText: "reviewer" })).toContainText("Queued")
   expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
     true,
   )
+
+  // Light theme check for both desktop and phone (issue #2027).
+  await page.evaluate(`localStorage.setItem("theme", "light")`)
+  await page.reload()
+  await expect(page.locator("html")).not.toHaveClass(/dark/)
+  await expect(page.getByRole("list", { name: "Failed Tasks" })).toBeVisible()
+  await page.locator("details summary", { hasText: "Who hands work to whom" }).click()
+  await expect(page.getByRole("list", { name: "Who hands work to whom" })).toBeVisible()
+  await shot(page, "team-failed-needs-you-light")
+  if (isPhone) {
+    await menuButton.click()
+    await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible()
+    await shot(page, "team-failed-needs-you-drawer-light")
+  }
 })
 
 // Scenario (issue #1981): on desktop and phone, the owner opens the Changes tab of a repo-backed Task,

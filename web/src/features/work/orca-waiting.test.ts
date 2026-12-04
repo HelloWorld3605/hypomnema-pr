@@ -29,12 +29,27 @@ const tasks = [
   answered,
   task("failed", "run_1", { status: "failed" }),
   task("failed-closed", "run_2", { status: "failed" }),
-  task("limited-ready", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+  task("busy-cooling", "run_1", { status: "ready", waiting_reason: "accounts_cooling" }),
+  task("limited-ready", "run_1", { status: "ready", waiting_reason: "usage_limit" }),
   task("limited-failed", "run_1", {
     status: "failed",
     latest_dispatch: {
       id: "dsp_lim",
       task_id: "limited-failed",
+      node_id: "nod_1",
+      status: "failed",
+      failure_class: "rate_limited",
+      result: { summary: "quota exhausted", evidence: [], cooling_code: "usage_limit" },
+      epoch: 1,
+      created_at: "2026-11-09T10:00:00Z",
+      updated_at: "2026-11-09T10:00:00Z",
+    },
+  }),
+  task("plain-rate-limited", "run_1", {
+    status: "failed",
+    latest_dispatch: {
+      id: "dsp_rl",
+      task_id: "plain-rate-limited",
       node_id: "nod_1",
       status: "failed",
       failure_class: "rate_limited",

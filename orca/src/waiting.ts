@@ -36,7 +36,7 @@ export type Task = {
   status: string
   blocked_reason?: string
   waiting_reason?: string
-  latest_dispatch?: { failure_class?: string }
+  latest_dispatch?: { failure_class?: string; result?: { cooling_code?: string } }
 }
 
 export type Board = { after: number; data: Task[]; runs: Run[] }
@@ -111,7 +111,8 @@ function itemOf(task: Task, run: Run, question?: Question): Item | undefined {
 
   if (task.status === 'failed' && run.status === 'open') {
     const failureClass = task.latest_dispatch?.failure_class
-    if (failureClass === 'needs_auth') {
+    const coolingCode = task.latest_dispatch?.result?.cooling_code
+    if (failureClass === 'needs_auth' || coolingCode === 'auth') {
       return {
         ...base,
         key: `${task.id}:${task.status}`,
@@ -119,7 +120,7 @@ function itemOf(task: Task, run: Run, question?: Question): Item | undefined {
         text: `The Task is blocked: ${blockedText('needs_auth')}`
       }
     }
-    if (failureClass === 'rate_limited' || failureClass === 'usage_limit') {
+    if (failureClass === 'usage_limit' || coolingCode === 'usage_limit') {
       return {
         ...base,
         key: `${task.id}:${task.status}`,
@@ -154,7 +155,7 @@ function waitingOnUsageLimit(task: Task): boolean {
   const first = task.waiting_reason?.split('\n', 1)[0]
   if (!first) return false
 
-  return first === 'accounts_cooling' || first.startsWith('no account free for ')
+  return first === 'usage_limit' || first.startsWith('no account free for ')
 }
 
 // The words for a blocked Task's reason, the web's own (web/src/features/chat/wake.ts, blocked).

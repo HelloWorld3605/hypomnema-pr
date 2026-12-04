@@ -273,9 +273,9 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 			// Its not_before holds it; why it waits on its entry was said when it was set, and stays the first line.
 			// The other lines are made again each pass, so an entry the chain no longer has is not named.
 			first, _, _ := strings.Cut(task.WaitingReason.String, "\n")
-			first = or(first, ReasonAccountsCooling)
+			first = or(first, p.coolingWaitReason(r))
 			shown, err := chainWait(ctx, q, task, first, p.withOwnLine(task, r, true, first, tried, earlier))
-			if err != nil || !task.WaitingReason.Valid && shown == first {
+			if err != nil || (!task.WaitingReason.Valid && shown == first && first != ReasonUsageLimit) {
 				return err
 			}
 			return recordTaskWait(ctx, q, task, shown)
@@ -316,7 +316,7 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 			if spec == nil {
 				cooling := p.gatewayCoolingUntil(r) != 0
-				shown := or(reason, ReasonAccountsCooling)
+				shown := or(reason, p.coolingWaitReason(r))
 				if cooling {
 					shown = ReasonAccountsCooling
 					if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
@@ -722,7 +722,8 @@ func recordTaskWait(ctx context.Context, q *store.Queries, task store.Task, show
 // cooling account, or every node that could run it full now. Such a wait is
 // not escalated.
 func resolvesByItself(reason string) bool {
-	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonNodesFull || reason == ReasonNodesLowDisk
+	return reason == "" || reason == ReasonAccountsCooling || reason == ReasonUsageLimit ||
+		reason == ReasonNodesFull || reason == ReasonNodesLowDisk
 }
 
 // unplaceable escalates a Task that has waited UnplaceableAfter for a node or

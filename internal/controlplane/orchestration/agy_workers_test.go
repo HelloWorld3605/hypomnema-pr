@@ -226,9 +226,9 @@ func TestAgyWaitingReasonDistinguishesUsageLimitFromBusyAccounts(t *testing.T) {
 	// on an account that will free on its own, not on a usage limit.
 	resets := t0.Add(3 * time.Hour)
 	require.NoError(t, w.finish(w.begin(created[0]), Outcome{
-		Class:  FailureRateLimited,
+		Class:    FailureRateLimited,
 		ResetsAt: &resets,
-		Result: Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
 
 	w.schedule()
@@ -237,12 +237,14 @@ func TestAgyWaitingReasonDistinguishesUsageLimitFromBusyAccounts(t *testing.T) {
 
 	// Once the second account also rests on usage_limit, every agy account is out of quota.
 	require.NoError(t, w.finish(w.begin(created[1]), Outcome{
-		Class:  FailureRateLimited,
+		Class:    FailureRateLimited,
 		ResetsAt: &resets,
-		Result: Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
+		Result:   Result{Summary: "agy: quota exhausted", CoolingCode: CoolingUsageLimit},
 	}))
 
 	w.schedule()
-	assert.Equal(t, CoolingUsageLimit, w.task(made[2].ID).WaitingReason,
+	assert.Equal(t, ReasonUsageLimit, w.task(made[2].ID).WaitingReason,
 		"all accounts resting on usage_limit reports usage_limit")
+	assert.Equal(t, ReasonUsageLimit, w.task(made[0].ID).WaitingReason,
+		"held Task whose runtime rests on usage_limit also reports usage_limit")
 }
