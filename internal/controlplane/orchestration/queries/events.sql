@@ -31,10 +31,13 @@ FROM runs r
 WHERE r.status = 'open' AND r.id IN (sqlc.slice('run_ids'));
 
 -- name: PullRequestEscalationOf :one
--- Whether the pull request a Dispatch reported was already settled (issue #1053): its escalation of kind
--- pull_request.
-SELECT CAST(count(*) AS INTEGER) AS n FROM events
-WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request';
+-- Whether the pull request a Dispatch reported was already settled (issue #1053): it has an escalation of kind
+-- pull_request, the last of them not a reopening (issue #1802: a reopened pull request is followed again).
+SELECT CAST(coalesce((
+    SELECT CASE WHEN json_extract(payload, '$.state') = 'reopened' THEN 0 ELSE 1 END FROM events
+    WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation'
+      AND json_extract(payload, '$.kind') = 'pull_request'
+    ORDER BY seq DESC LIMIT 1), 0) AS INTEGER) AS n;
 
 -- name: ReviewEscalationOf :one
 -- Whether the coordinator was told that the reviewer Task of a pull request at a head could not be created or cannot
@@ -90,3 +93,86 @@ ORDER BY e.seq;
 SELECT CAST(count(*) AS INTEGER) AS n FROM events
 WHERE task_id = @task_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'merged_ci'
   AND json_extract(payload, '$.merge_commit') = CAST(@merge_commit AS TEXT);
+
+-- name: PullRequestStatesOf :many
+-- What was settled of the pull request a Dispatch reported (issue #1802): the state of each of its pull_request
+-- escalations, oldest first.
+SELECT CAST(coalesce(json_extract(payload, '$.state'), '') AS TEXT) AS state FROM events
+WHERE task_id = @task_id AND dispatch_id = @dispatch_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+ORDER BY seq;
+
+-- name: LastEventAtOfRun :one
+-- When the last event of a Run was written (issue #1802): its Tasks' ends, its pull requests' settling, its wakes.
+SELECT CAST(coalesce(max(created_at), 0) AS INTEGER) AS at FROM events WHERE run_id = @run_id;
+
+-- name: ListOpenRunIDs :many
+-- The open Runs that have at least one Task (issue #1802), by runs_open.
+SELECT id FROM runs WHERE status = 'open' AND EXISTS (SELECT 1 FROM tasks WHERE run_id = runs.id) ORDER BY created_at, id;
+
+-- name: PullRequestURLsOfRun :many
+-- The pull requests the control plane found for the Dispatches of a Run's Tasks (issue #1802), whichever Task ended
+-- how: by pull_request_lookups, from the Run's Tasks by tasks_run.
+SELECT DISTINCT l.url FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id
+WHERE t.run_id = @run_id AND l.url <> '';
+
+-- name: ListDispatchResultsOfRun :many
+-- The reports of the Dispatches of a Run's Tasks that are not reviews (issue #1802), for the pull requests their
+-- evidence names.
+SELECT d.id, d.result FROM dispatches d JOIN tasks t ON t.id = d.task_id
+WHERE t.run_id = @run_id AND d.result IS NOT NULL AND t.profile <> 'reviewer' AND substr(t.profile, 1, 9) <> 'reviewer-';
+
+-- name: PullRequestLatestState :one
+-- What the Run's last pull_request escalation about a pull request said (issue #1802): merged, closed, reopened,
+-- or another state of a follow; '' when none was written.
+SELECT CAST(coalesce((
+    SELECT json_extract(payload, '$.state') FROM events
+    WHERE run_id = @run_id AND kind = 'escalation' AND json_extract(payload, '$.kind') = 'pull_request'
+      AND lower(json_extract(payload, '$.pull_request')) = lower(CAST(@url AS TEXT))
+      AND json_extract(payload, '$.state') IN ('merged', 'closed', 'reopened')
+    ORDER BY seq DESC LIMIT 1), '') AS TEXT) AS state;
+
+-- name: CountFreshMergedCIWaitsOfRun :one
+-- The merges of a Run whose CI on the base no wake-up has told yet and that were recorded after since (issue #1802):
+-- MergedCIWaits of one Run, bounded.
+SELECT count(*) FROM events e
+WHERE e.run_id = @run_id AND e.kind = 'escalation' AND json_extract(e.payload, '$.kind') = 'pull_request'
+  AND json_extract(e.payload, '$.state') = 'merged'
+  AND coalesce(json_extract(e.payload, '$.merge_commit'), '') <> ''
+  AND e.created_at > @since
+  AND NOT EXISTS (
+    SELECT 1 FROM events w
+    WHERE w.task_id = e.task_id AND w.kind = 'escalation' AND json_extract(w.payload, '$.kind') = 'merged_ci'
+      AND json_extract(w.payload, '$.merge_commit') = json_extract(e.payload, '$.merge_commit'));
+
+-- name: CountUndeliveredWakesOfRun :one
+-- The wake-ups for events of a Run that pi of its chat was not given yet (issue #1802): its Bot is busy, or they
+-- wait in the queue. From the chat's messages by chat_messages (chat_id, event_seq).
+SELECT count(*) FROM chat_messages m JOIN runs r ON r.chat_id = m.chat_id
+WHERE r.id = @run_id AND m.event_seq IS NOT NULL AND m.delivered_at IS NULL
+  AND m.event_seq IN (SELECT seq FROM events WHERE run_id = @run_id);
+
+-- name: LastWakeActivityOfRun :one
+-- When the last wake-up for an event of a Run was written or given to pi (issue #1802): the turn it starts is the
+-- coordinator's time to act.
+SELECT CAST(coalesce(max(coalesce(m.delivered_at, m.created_at)), 0) AS INTEGER) AS at
+FROM chat_messages m JOIN runs r ON r.chat_id = m.chat_id
+WHERE r.id = @run_id AND m.event_seq IN (SELECT seq FROM events WHERE run_id = @run_id);
+
+-- name: ListSettledPullRequestDispatches :many
+-- The Dispatches of open Runs whose pull request, found at url, was last settled closed (issue #1802): the ones a
+-- reopening makes followed again. GitHub compares repository names without case, and the App lower-cases them
+-- (RepositoryName), while a report's evidence keeps the owner's capitals, so the URLs are compared without case.
+SELECT d.id AS dispatch_id, d.task_id, t.run_id FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE lower(l.url) = lower(CAST(@url AS TEXT)) AND r.status = 'open';
+
+-- name: ListEndedTaskPullRequests :many
+-- The pull requests found for the Dispatches of Tasks of open Runs that ended other than succeeded (issue #1802).
+-- The Run still waits for their merge or close, so they are read and settled on the Dispatch that found them, even
+-- though no branch of a followed Task leads to it. A Task still at work or succeeded is left to the followed pass,
+-- which reads its last Dispatch.
+SELECT l.dispatch_id, l.url, d.task_id, t.run_id, r.repo_host, r.repo FROM pull_request_lookups l
+JOIN dispatches d ON d.id = l.dispatch_id JOIN tasks t ON t.id = d.task_id JOIN runs r ON r.id = t.run_id
+WHERE r.status = 'open' AND l.url <> '' AND t.status IN ('failed', 'canceled')
+ORDER BY l.dispatch_id;

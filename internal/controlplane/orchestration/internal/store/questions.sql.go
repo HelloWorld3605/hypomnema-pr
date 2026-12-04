@@ -137,6 +137,18 @@ func (q *Queries) CancelOpenWaitQuestionsOfDispatch(ctx context.Context, arg Can
 	return items, nil
 }
 
+const countOpenOwnerQuestionsOfRun = `-- name: CountOpenOwnerQuestionsOfRun :one
+SELECT count(*) FROM questions WHERE run_id = ?1 AND status = 'open' AND addressed_to = 'owner'
+`
+
+// The questions a Run's workers ask the owner and he has not answered (issue #1802).
+func (q *Queries) CountOpenOwnerQuestionsOfRun(ctx context.Context, runID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countOpenOwnerQuestionsOfRun, runID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const forwardQuestion = `-- name: ForwardQuestion :execrows
 UPDATE questions SET updated_at = ?1, addressed_to = 'owner', remind_at = ?2
 WHERE id = ?3 AND status = 'open' AND addressed_to = 'coordinator'

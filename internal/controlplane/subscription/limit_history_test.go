@@ -228,3 +228,57 @@ func startLimitHistory(t *testing.T, s *subscription.Service, write subscription
 		<-done
 	})
 }
+
+// Scenario (main CI, 2026-12-04, TestAClaudeWeekResetKeepsVendorPrecisionAcrossARestart): a reading queued just
+// before the control plane stops was dropped, so after the restart the used-up week was not known and a request
+// reached Anthropic. The recorder writes what is already queued before it stops.
+func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
+	w := newClaudeWorld(t)
+	w.loginN(1)
+	accountID := w.account("history-stop")
+
+	var used atomic.Int32
+	w.oauth.answerUsage(func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(rw, `{"five_hour":{"utilization":%d},"seven_day":{"utilization":10}}`, used.Load())
+	})
+
+	firstWrite := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	var written []float64
+	write := func(_ context.Context, _, window string, usedPercent float64, _, _ time.Time) error {
+		once.Do(func() {
+			close(firstWrite)
+			<-release
+		})
+		if window == "5 hours" {
+			mu.Lock()
+			written = append(written, usedPercent)
+			mu.Unlock()
+		}
+
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := w.subs.StartLimitHistory(ctx, write)
+
+	used.Store(10)
+	_, err := w.subs.Limits(t.Context(), accountID, true)
+	require.NoError(t, err)
+	<-firstWrite
+
+	used.Store(55)
+	w.clock.advance(time.Second)
+	_, err = w.subs.Limits(t.Context(), accountID, true)
+	require.NoError(t, err)
+
+	cancel()
+	close(release)
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Contains(t, written, 55.0, "the reading queued before the stop is written")
+}

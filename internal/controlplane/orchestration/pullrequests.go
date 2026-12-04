@@ -83,6 +83,8 @@ const (
 	// PullRequestUnfollowed: the control plane cannot read it (no token for its repository); its worker waited
 	// for its checks itself, and the coordinator is told once (review round 2).
 	PullRequestUnfollowed PullRequestOutcome = "unfollowed"
+	// PullRequestReopened: a pull request settled closed is open again and is followed again (issue #1802).
+	PullRequestReopened PullRequestOutcome = "reopened"
 	// PullRequestGone: the Run, the Task or its report moved on while the host was read; nothing was written.
 	PullRequestGone PullRequestOutcome = "gone"
 )
@@ -414,6 +416,9 @@ func pullRequestWakeText(e store.Event, p map[string]any) string {
 			at, e.RunID.String)
 	case PullRequestClosed:
 		return fmt.Sprintf("%s was closed without a merge: hypomnema tasks show %s --json", at, e.TaskID.String)
+	case PullRequestReopened:
+		return fmt.Sprintf("%s was reopened: the control plane follows it again, and the Run stays open until it merges "+
+			"or is closed: hypomnema tasks show %s --json", at, e.TaskID.String)
 	case PullRequestUnfollowed:
 		return fmt.Sprintf("%s is not followed: the control plane holds no token for its repository; its worker "+
 			"waited for its checks. Read it with the host's CLI, then finish the Run "+
@@ -498,6 +503,9 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 
 	if found {
 		errs = append(errs, s.followReviewStallRequests(ctx, read, seen))
+		if _, err := s.settleEndedTaskPullRequests(ctx, read); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
 	return errors.Join(errs...)
@@ -571,5 +579,255 @@ func (s *Service) SettleClosedPullRequest(ctx context.Context, r githost.Request
 		}
 	}
 
+	if kind, known := registeredKind(ctx, s.read())(r.Repo.Host); known {
+		ended, err := s.settleEndedClosedPullRequest(ctx, requestURL(kind, r), st)
+		if err != nil {
+			return settled, err
+		}
+
+		settled += ended
+	}
+
 	return settled, nil
+}
+
+// endedTaskPullRequest is a pull request found for a Dispatch of a Task that ended other than succeeded (issue
+// #1802). The Run still waits for its merge or close.
+type endedTaskPullRequest struct {
+	TaskID     string
+	RunID      string
+	DispatchID string
+	URL        string
+	Host       string
+	Repo       string
+}
+
+// endedTaskPullRequests lists endedTaskPullRequest of the open Runs.
+func (s *Service) endedTaskPullRequests(ctx context.Context) ([]endedTaskPullRequest, error) {
+	rows, err := s.read().ListEndedTaskPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing the pull requests of ended tasks: %w", err)
+	}
+
+	out := make([]endedTaskPullRequest, 0, len(rows))
+
+	for _, r := range rows {
+		if r.RepoHost.String == "" || r.Repo.String == "" {
+			continue
+		}
+
+		out = append(out, endedTaskPullRequest{
+			TaskID: r.TaskID, RunID: r.RunID, DispatchID: r.DispatchID, URL: r.Url,
+			Host: r.RepoHost.String, Repo: r.Repo.String,
+		})
+	}
+
+	return out, nil
+}
+
+// settleEndedTaskPullRequests reads the pull requests of ended Dispatches once and settles the ones that merged or
+// closed. The App's merged or closed delivery takes the other path, settleEndedClosedPullRequest, without a read.
+func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPullRequest) (int, error) {
+	rows, err := s.endedTaskPullRequests(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	var (
+		settled int
+		errs    []error
+	)
+
+	kindOf := registeredKind(ctx, s.read())
+	seen := map[string]bool{}
+
+	for _, row := range rows {
+		key := row.RunID + "\x00" + strings.ToLower(row.URL)
+		if seen[key] {
+			continue
+		}
+
+		kind, known := kindOf(row.Host)
+		if !known {
+			continue
+		}
+
+		repo := githost.Repo{Host: row.Host, Path: row.Repo}
+		hint := hintOf(row.URL, repo, kindOf)
+		if hint == nil {
+			continue
+		}
+
+		_, st, err := read(ctx, FollowedRequest{
+			TaskID: row.TaskID, RunID: row.RunID, DispatchID: row.DispatchID, Kind: kind, Repo: repo,
+			Hint: hint, Found: true, URL: row.URL,
+		})
+
+		if errors.Is(err, ErrCannotFollow) || errors.Is(err, githost.ErrNoRequest) {
+			// Not read here, as the followed pass says once: the Run stays open for the coordinator or the owner.
+			seen[key] = true
+
+			continue
+		}
+
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading the pull request %s of an ended task: %w", row.URL, err))
+
+			continue
+		}
+
+		seen[key] = true
+
+		if st.Status != githost.RequestMerged && st.Status != githost.RequestClosed {
+			continue
+		}
+
+		written, err := s.settleEndedTaskPullRequest(ctx, row, st)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if written {
+			settled++
+		}
+	}
+
+	return settled, errors.Join(errs...)
+}
+
+// settleEndedClosedPullRequest settles the pull requests of ended Dispatches that the App's merged or closed
+// delivery names, without reading the host (issue #1802).
+func (s *Service) settleEndedClosedPullRequest(ctx context.Context, url string, st githost.RequestState,
+) (int, error) {
+	if st.Status != githost.RequestMerged && st.Status != githost.RequestClosed {
+		return 0, nil
+	}
+
+	rows, err := s.endedTaskPullRequests(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	var (
+		settled int
+		errs    []error
+	)
+
+	seen := map[string]bool{}
+
+	for _, row := range rows {
+		if !strings.EqualFold(row.URL, url) {
+			continue
+		}
+
+		key := row.RunID + "\x00" + strings.ToLower(row.URL)
+		if seen[key] {
+			continue
+		}
+
+		written, err := s.settleEndedTaskPullRequest(ctx, row, st)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if written {
+			seen[key] = true
+			settled++
+		}
+	}
+
+	return settled, errors.Join(errs...)
+}
+
+// settleEndedTaskPullRequest writes the merged or closed escalation of a pull request found for an ended Dispatch,
+// on that Dispatch, so the Run stops waiting for it. It writes nothing while its Run ended, while the Dispatch no
+// longer names that pull request, or while the Run's last word about it is already merged or closed.
+func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskPullRequest, st githost.RequestState,
+) (bool, error) {
+	written := false
+
+	err := s.write(ctx, func(q *store.Queries, now int64) error {
+		task, err := q.GetTask(ctx, row.TaskID)
+		if err != nil {
+			return notFound(err, "task", row.TaskID)
+		}
+
+		run, err := q.GetRun(ctx, task.RunID)
+		if err != nil {
+			return notFound(err, "run", task.RunID)
+		}
+
+		if RunStatus(run.Status) != RunOpen {
+			return nil
+		}
+
+		state, err := q.PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+			RunID: nullString(run.ID), Url: row.URL,
+		})
+		if err != nil {
+			return fmt.Errorf("reading what run %s's pull request %s did: %w", run.ID, row.URL, err)
+		}
+
+		if state == string(PullRequestMerged) || state == string(PullRequestClosed) {
+			return nil
+		}
+
+		lookup, err := q.PullRequestLookupOf(ctx, row.DispatchID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("reading the pull request found for task %s: %w", row.TaskID, err)
+		}
+
+		if !strings.EqualFold(lookup.Url, row.URL) {
+			return nil
+		}
+
+		state = string(PullRequestClosed)
+		reason := "closed without a merge"
+
+		payload := map[string]any{
+			"kind": string(EscalationPullRequest), "pull_request": row.URL, "reason": reason,
+		}
+
+		if st.Status == githost.RequestMerged {
+			state, reason = string(PullRequestMerged), "merged"
+			payload["reason"] = reason
+
+			if st.Base != "" && st.MergeCommit != "" {
+				payload["base"], payload["merge_commit"] = st.Base, strings.ToLower(st.MergeCommit)
+			}
+
+			if err := s.inbox.CloseMergedReviewStallsTx(ctx, q, now, row.URL); err != nil {
+				return err
+			}
+		}
+
+		payload["state"] = state
+
+		if st.Head != "" {
+			payload["head"] = strings.ToLower(st.Head)
+		}
+
+		if err := emit(ctx, q, now, event{
+			kind: EventEscalation, run: row.RunID, task: row.TaskID, dispatch: row.DispatchID, payload: payload,
+		}); err != nil {
+			return err
+		}
+
+		written = true
+
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("settling the pull request %s of an ended task: %w", row.URL, err)
+	}
+
+	return written, nil
 }
