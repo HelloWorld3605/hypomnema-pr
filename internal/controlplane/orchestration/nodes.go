@@ -243,6 +243,9 @@ type Account struct {
 	Refresh   AccountRefresh
 	// Verification is set while Google wants the account verified (issue #822).
 	Verification *AccountVerification
+	// AppealURL is the link Google gave to appeal an account it suspended for its terms (issue #1841); empty when
+	// Google suspended none, or named no link. It is shown on the accounts page and never written to a log.
+	AppealURL string
 	// OffCode says the control plane took the account out of use for a cause only the owner ends (issue #1414):
 	// OffWorkspaceDeactivated or OffAccountRefused (issue #1763), while Status is disabled; empty otherwise.
 	// OffReason is the provider's code and short message, OffAt when. EnableAccount clears them.

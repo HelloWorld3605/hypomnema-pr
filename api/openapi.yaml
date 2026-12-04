@@ -10872,6 +10872,12 @@ components:
           format: date-time
           description: When the access token ends, when that is known; it is renewed before then.
         verification: { $ref: "#/components/schemas/AccountVerification" }
+        appeal_url:
+          type: string
+          description: >-
+            Google's link to appeal an account it suspended for its terms
+            (issue #1841), kept on the account and shown here; never written to
+            a log. Absent when Google suspended none, or named no link.
         egress_node_id:
           type: string
           description: The node its requests leave through (issue #1825); absent when it leaves directly.

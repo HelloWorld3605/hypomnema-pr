@@ -594,6 +594,7 @@ func (a *Antigravity) call(ctx context.Context, method, address string, token To
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	cloudcode.ScrubHeaders(req.Header)
 	if token.checkVerification != nil {
 		if err := token.checkVerification(ctx); err != nil {
 			return err
@@ -644,32 +645,50 @@ func (a *Antigravity) do(req *http.Request) (int, []byte, error) {
 
 // verificationOf reads a 403 that asks for the account to be verified (issue #822): a google.rpc.ErrorInfo whose
 // reason is VALIDATION_REQUIRED, with the link in its metadata, as CLIProxyAPI#6182 shows the body of
-// loadCodeAssist and of the quota calls. nil for any other answer.
+// loadCodeAssist and of the quota calls. The detail may sit under error, under response.error or at the top level,
+// as CLIProxyAPI reads all three (internal/auth/antigravity/google_error_info.go); only an official Google link is
+// kept. nil for any other answer.
 func verificationOf(body []byte) *VerificationError {
-	var parsed struct {
-		Error struct {
-			Message string `json:"message"`
-			Details []struct {
-				Reason   string            `json:"reason"`
-				Metadata map[string]string `json:"metadata"`
-			} `json:"details"`
-		} `json:"error"`
+	var envelope struct {
+		Error    googleEnvelope `json:"error"`
+		Response *struct {
+			Error googleEnvelope `json:"error"`
+		} `json:"response"`
+		Details []googleDetail `json:"details"`
 	}
 
-	_ = json.Unmarshal(body, &parsed) // A body that is not Google's error names no reason.
+	_ = json.Unmarshal(body, &envelope) // A body that is not Google's error names no reason.
 
-	for _, detail := range parsed.Error.Details {
+	err := envelope.Error
+	if err.Message == "" && len(err.Details) == 0 && envelope.Response != nil {
+		err = envelope.Response.Error
+	}
+
+	details := append(err.Details, envelope.Details...)
+
+	for _, detail := range details {
 		if detail.Reason == ReasonValidationRequired {
-			url := detail.Metadata["validation_url"]
+			url, _ := cloudcode.VerificationURL(detail.Metadata["validation_url"])
 			if url == "" {
-				url = detail.Metadata["validationUrl"]
+				url, _ = cloudcode.VerificationURL(detail.Metadata["validationUrl"])
 			}
 
-			return &VerificationError{Message: parsed.Error.Message, URL: url}
+			return &VerificationError{Message: err.Message, URL: url}
 		}
 	}
 
 	return nil
+}
+
+// googleEnvelope is the error object of a Google answer; googleDetail one of its details.
+type googleEnvelope struct {
+	Message string         `json:"message"`
+	Details []googleDetail `json:"details"`
+}
+
+type googleDetail struct {
+	Reason   string            `json:"reason"`
+	Metadata map[string]string `json:"metadata"`
 }
 
 // googleError turns a Google API error body into the shape statusError

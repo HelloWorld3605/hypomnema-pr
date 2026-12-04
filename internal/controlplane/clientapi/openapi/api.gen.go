@@ -3668,6 +3668,9 @@ func (e ListStudioItemsParamsState) Valid() bool {
 
 // Account defines model for Account.
 type Account struct {
+	// AppealUrl Google's link to appeal an account it suspended for its terms (issue #1841), kept on the account and shown here; never written to a log. Absent when Google suspended none, or named no link.
+	AppealUrl *string `json:"appeal_url,omitempty"`
+
 	// CoolingCode Why an account rests, one closed set for every provider (issue #1305). usage_limit: a plan's window or allowance used up (a 5-hour, weekly or monthly limit). rate_limit: a short throttle. billing: credits, a balance or a budget spent (402). auth: the key or the sign-in refused (401, 403). overloaded: the provider out of capacity (5xx, 529). unknown: none of these.
 	CoolingCode *CoolingCode `json:"cooling_code,omitempty"`
 
