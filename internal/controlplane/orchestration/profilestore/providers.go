@@ -21,10 +21,11 @@ import (
 
 // Provider kinds.
 const (
-	ProviderAnthropic          = "anthropic"
-	ProviderOpenAICompatible   = "openai_compatible"
-	ProviderClaudeSubscription = "claude_subscription"
-	ProviderCodexSubscription  = "codex_subscription"
+	ProviderAnthropic           = "anthropic"
+	ProviderOpenAICompatible    = "openai_compatible"
+	ProviderAnthropicCompatible = "anthropic_compatible"
+	ProviderClaudeSubscription  = "claude_subscription"
+	ProviderCodexSubscription   = "codex_subscription"
 	// ProviderAntigravitySubscription is served by the model gateway, and runs agy workers, which sign in with its
 	// accounts themselves from their node (issue #1956): no other worker's CLI runs under an Antigravity account.
 	ProviderAntigravitySubscription = "antigravity_subscription"
@@ -176,7 +177,7 @@ var runtimeProviders = map[string][]string{
 	// Codex subscription alone (modelgateway serveResponses), so no other subscription is offered to it.
 	"codex": {ProviderOpenAICompatible, ProviderModelGateway, ProviderCodexSubscription},
 	// pi reaches its model through the gateway as omp and opencode do (issue #204).
-	"pi": append([]string{ProviderAnthropic, ProviderOpenAICompatible}, gatewayKinds...),
+	"pi": append([]string{ProviderAnthropic, ProviderOpenAICompatible, ProviderAnthropicCompatible}, gatewayKinds...),
 	// omp and opencode are workers whose model the gateway serves (issue #107).
 	"omp":      gatewayKinds,
 	"opencode": gatewayKinds,
@@ -219,7 +220,11 @@ type Provider struct {
 	// is kept; the key itself is never stored here.
 	BaseURL   string
 	APIKeyRef string
-	Models    []string
+	// APIType selects the OpenAI-compatible wire ("chat" or "responses").
+	APIType string
+	// CustomHeaders are per-provider outbound HTTP headers (gateway-owned headers are blocked).
+	CustomHeaders map[string]string
+	Models        []string
 	// HiddenModels are the names the owner hid from the lists offered to clients and pickers (issue #1401), kept
 	// apart from Models so that reading the vendor's list again does not bring them back. A request that names one
 	// is still served.
@@ -238,11 +243,13 @@ type Model struct {
 }
 
 type providerSource struct {
-	Name      string   `yaml:"name"`
-	Kind      string   `yaml:"kind"`
-	BaseURL   string   `yaml:"base_url,omitempty"`
-	APIKeyRef string   `yaml:"api_key_ref,omitempty"`
-	Models    []string `yaml:"models,flow"`
+	Name          string            `yaml:"name"`
+	Kind          string            `yaml:"kind"`
+	BaseURL       string            `yaml:"base_url,omitempty"`
+	APIKeyRef     string            `yaml:"api_key_ref,omitempty"`
+	APIType       string            `yaml:"api_type,omitempty"`
+	CustomHeaders map[string]string `yaml:"custom_headers,omitempty"`
+	Models        []string          `yaml:"models,flow"`
 	// MinVersions are the oldest version of each family of models the vendor's list adds, by the name's first word:
 	// {gpt: "6", gemini: "3.8"} (owner, 2026-11-16: "Gemini 3.8 and up, Codex 6 and up"; issue #642).
 	MinVersions map[string]string `yaml:"min_versions,omitempty"`
@@ -282,13 +289,18 @@ func (s *Store) applyProvider(ctx context.Context, name, source string, keepUsed
 		return Provider{}, fmt.Errorf("%w: the source names provider %q, not %q", storeerr.ErrInvalid, in.Name, name)
 	}
 
+	baseURL := in.BaseURL
+	if in.Kind == ProviderOpenAICompatible || in.Kind == ProviderAnthropicCompatible {
+		baseURL = NormalizeCompatibleBaseURL(in.Kind, in.BaseURL)
+	}
+
 	err := s.write(ctx, func(q *store.Queries, now int64) error {
 		if err := providerStillServes(ctx, q, in, keepUsed); err != nil {
 			return err
 		}
 
 		if err := q.UpsertProvider(ctx, store.UpsertProviderParams{
-			Name: in.Name, Kind: in.Kind, BaseUrl: nullString(in.BaseURL), ApiKeyRef: nullString(in.APIKeyRef),
+			Name: in.Name, Kind: in.Kind, BaseUrl: nullString(baseURL), ApiKeyRef: nullString(in.APIKeyRef),
 			Source: source, Now: now,
 		}); err != nil {
 			return fmt.Errorf("storing provider %s: %w", in.Name, err)
@@ -534,8 +546,8 @@ func padded(v []int, n int) []int {
 
 func validProvider(in providerSource) error {
 	kinds := []string{
-		ProviderAnthropic, ProviderOpenAICompatible, ProviderClaudeSubscription, ProviderCodexSubscription,
-		ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeFree,
+		ProviderAnthropic, ProviderOpenAICompatible, ProviderAnthropicCompatible, ProviderClaudeSubscription,
+		ProviderCodexSubscription, ProviderAntigravitySubscription, ProviderOpenCodeGo, ProviderOpenCodeFree,
 		ProviderOpenRouter, ProviderQoder,
 		ProviderModelGateway,
 	}
@@ -550,9 +562,23 @@ func validProvider(in providerSource) error {
 			"never the key itself", storeerr.ErrInvalid)
 	case in.BaseURL != "" && !strings.HasPrefix(in.BaseURL, "https://") && !strings.HasPrefix(in.BaseURL, "http://"):
 		return fmt.Errorf("%w: base_url is an http or https URL", storeerr.ErrInvalid)
+	case in.APIType != "" && in.Kind != ProviderOpenAICompatible:
+		return fmt.Errorf("%w: api_type is only supported for %s providers", storeerr.ErrInvalid, ProviderOpenAICompatible)
+	case in.APIType != "" && in.APIType != APITypeChat && in.APIType != APITypeResponses:
+		return fmt.Errorf("%w: api_type is one of %s, %s", storeerr.ErrInvalid, APITypeChat, APITypeResponses)
 	case in.Kind == ProviderOpenRouter && len(in.Models) > 0:
 		return fmt.Errorf("%w: an %s provider lists no models: its chat models are not switched on, and its decision "+
 			"models are asked on the gateway's /v1/systemone", storeerr.ErrInvalid, ProviderOpenRouter)
+	}
+
+	if err := CheckCloudMetadataURL(in.BaseURL); err != nil {
+		return err
+	}
+
+	if len(in.CustomHeaders) > 0 {
+		if err := ValidateCustomHeaders(in.CustomHeaders); err != nil {
+			return err
+		}
 	}
 
 	for family, v := range in.MinVersions {
@@ -783,6 +809,14 @@ func providerFromRow(r store.Provider, models []Model, hidden []store.HiddenMode
 	p := Provider{
 		Name: r.Name, Kind: r.Kind, BaseURL: r.BaseUrl.String, APIKeyRef: r.ApiKeyRef.String, Source: r.Source,
 		UpdatedAt: storeutil.Millis(r.UpdatedAt), Models: []string{}, HiddenModels: []string{},
+	}
+
+	var in providerSource
+	if err := decodeStrict(r.Source, &in); err == nil {
+		p.APIType = in.APIType
+		if len(in.CustomHeaders) > 0 {
+			p.CustomHeaders = in.CustomHeaders
+		}
 	}
 
 	for _, m := range models {

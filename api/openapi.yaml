@@ -5291,6 +5291,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderList" }
         default: { $ref: "#/components/responses/Error" }
+  /providers/validate:
+    post:
+      operationId: ValidateProvider
+      summary: Test connectivity and credentials for a compatible provider; only the owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValidateProviderRequest" }
+      responses:
+        "200":
+          description: Validation result.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ValidateProviderResult" }
+        default: { $ref: "#/components/responses/Error" }
   /providers/{name}:
     parameters:
       - $ref: "#/components/parameters/Name"
@@ -5318,6 +5334,19 @@ paths:
         removes those first. Deleting a provider removes its models too.
       responses:
         "204": { description: The provider is removed. }
+        default: { $ref: "#/components/responses/Error" }
+  /providers/{name}/discover-models:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    post:
+      operationId: DiscoverProviderModels
+      summary: Fetch available model IDs from a compatible provider's upstream /models endpoint; only the owner
+      responses:
+        "200":
+          description: Discovered model IDs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiscoverModelsResult" }
         default: { $ref: "#/components/responses/Error" }
   /providers/{name}/hidden-models/{model}:
     parameters:
@@ -13340,6 +13369,7 @@ components:
           enum:
             - anthropic
             - openai_compatible
+            - anthropic_compatible
             - claude_subscription
             - codex_subscription
             - antigravity_subscription
@@ -13352,6 +13382,14 @@ components:
         api_key_ref:
           type: string
           description: Where the API key is kept, by name; never the key.
+        api_type:
+          type: string
+          enum: [chat, responses]
+          description: Wire protocol for openai_compatible providers (defaults to chat).
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Outbound custom HTTP headers for compatible providers (gateway-owned headers are blocked).
         models:
           type: array
           items: { type: string }
@@ -13370,6 +13408,44 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Provider" }
+    ValidateProviderRequest:
+      type: object
+      required: [kind, base_url]
+      properties:
+        kind:
+          type: string
+          enum: [openai_compatible, anthropic_compatible]
+        base_url: { type: string }
+        api_type:
+          type: string
+          enum: [chat, responses]
+        api_key:
+          type: string
+          description: Optional inline API key used only for this test connection probe (never stored).
+        api_key_ref:
+          type: string
+          description: Optional Vault or environment key reference (e.g. vault:name) used when api_key is omitted.
+        test_model:
+          type: string
+          description: Optional model ID for minimal inference verification.
+        custom_headers:
+          type: object
+          additionalProperties: { type: string }
+    ValidateProviderResult:
+      type: object
+      required: [valid]
+      properties:
+        valid: { type: boolean }
+        error: { type: string }
+        method: { type: string }
+        models_count: { type: integer }
+    DiscoverModelsResult:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items: { type: string }
     Model:
       type: object
       required: [provider, name, kind, hidden]

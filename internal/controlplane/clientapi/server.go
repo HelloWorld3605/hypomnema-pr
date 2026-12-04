@@ -157,8 +157,11 @@ type Server struct {
 	// wired none, and then an account shows what orchestration knows of it.
 	accounts Accounts
 	// gatewayKeys manages the gateway's keys; nil when the control plane wired none.
-	gatewayKeys  GatewayKeys
-	gatewayUsage GatewayUsage
+	gatewayKeys GatewayKeys
+	// compatibleProviders probes and discovers models for compatible API providers.
+	compatibleProviders   CompatibleProviders
+	allowPrivateProviders bool
+	gatewayUsage          GatewayUsage
 	// tokenAccounts keeps an account from a pasted token; nil when the vault has no key.
 	tokenAccounts TokenAccounts
 	// gatewayModels lists what the model gateway serves; nil when the control plane wired none.
@@ -265,6 +268,28 @@ func (s *Server) WithAccounts(a Accounts) *Server {
 // its models' attributes.
 func (s *Server) WithGatewayModels(m GatewayModels) *Server {
 	s.gatewayModels = m
+
+	return s
+}
+
+// CompatibleProviders tests connectivity and discovers upstream models for compatible API providers.
+type CompatibleProviders interface {
+	ValidateCompatibleProvider(
+		ctx context.Context, req modelgateway.ValidateProviderRequest,
+	) modelgateway.ValidateProviderResult
+	DiscoverCompatibleModels(ctx context.Context, providerName string) ([]string, error)
+}
+
+// WithCompatibleProviders wires compatible-provider validation and model discovery.
+func (s *Server) WithCompatibleProviders(c CompatibleProviders) *Server {
+	s.compatibleProviders = c
+
+	return s
+}
+
+// WithAllowPrivateProviders permits localhost/private/LAN URLs when saving providers (for local/dev or tests).
+func (s *Server) WithAllowPrivateProviders(allow bool) *Server {
+	s.allowPrivateProviders = allow
 
 	return s
 }
