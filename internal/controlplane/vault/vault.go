@@ -411,7 +411,8 @@ func (s *Service) put(ctx context.Context, q *store.Queries, n NewSecret, now in
 	return nil
 }
 
-// Delete removes a secret and every version of it. It is refused while
+// Delete removes a secret and its live versions. An envelope needed for masking survives separately.
+// Deletion is refused while
 // something refers to the secret. The check and the delete are two steps; a
 // reference added between them is not seen, which one owner can live with.
 func (s *Service) Delete(ctx context.Context, name string) error {
@@ -632,6 +633,30 @@ func (s *Service) openVersion(row store.Secret, current store.SecretVersion) (Op
 	}, nil
 }
 
+// OpenVersionForMask opens a live or retired version for startup redaction only.
+func (s *Service) OpenVersionForMask(ctx context.Context, versionID string) (Opened, error) {
+	if s.keyring == nil {
+		return Opened{}, ErrNotConfigured
+	}
+
+	v, err := store.New(s.db).GetVersionForMask(ctx, versionID)
+	if err != nil {
+		return Opened{}, notFound(err, versionID)
+	}
+
+	return s.openVersion(store.Secret{Kind: v.SecretKind, Name: versionID}, versionOf(v))
+}
+
+// DestroyUnusedMaskVersionsTx removes retired envelopes after their last output reference disappears.
+func DestroyUnusedMaskVersionsTx(ctx context.Context, tx *sql.Tx, settledBefore int64) error {
+	before := sql.NullInt64{Int64: settledBefore, Valid: true}
+	if err := store.New(tx).DestroyUnusedMaskVersions(ctx, before); err != nil {
+		return fmt.Errorf("destroying unused vault mask versions: %w", err)
+	}
+
+	return nil
+}
+
 // Rewrap wraps the data key of every version under the active root key and
 // returns how many it changed. It changes nothing when one version cannot be
 // unwrapped, so a missing old key is noticed before it is dropped for good.
@@ -665,9 +690,16 @@ func (s *Service) Rewrap(ctx context.Context) (int, error) {
 				return fmt.Errorf("rewrapping version %d of secret %s: %w", r.VersionNumber, r.SecretID, err)
 			}
 
-			if err := q.RewrapSecretVersion(ctx, store.RewrapSecretVersionParams{
+			params := store.RewrapSecretVersionParams{
 				KeyID: next.KeyID, EncryptedDek: next.WrappedKey, EncryptedDekNonce: next.WrappedNonce, ID: r.ID,
-			}); err != nil {
+			}
+			if r.MaskOnly != 0 {
+				err = q.RewrapMaskVersion(ctx, store.RewrapMaskVersionParams(params))
+			} else {
+				err = q.RewrapSecretVersion(ctx, params)
+			}
+
+			if err != nil {
 				return fmt.Errorf("storing the rewrapped key of version %s: %w", r.ID, err)
 			}
 
@@ -785,7 +817,7 @@ func sealedFromRow(v store.SecretVersion) (sealed, error) {
 	}, nil
 }
 
-func versionOf(r store.ListSecretVersionsRow) store.SecretVersion {
+func versionOf(r store.VaultVersionsForCrypto) store.SecretVersion {
 	return store.SecretVersion{
 		ID: r.ID, SecretID: r.SecretID, VersionNumber: r.VersionNumber, PayloadKeys: r.PayloadKeys,
 		EncryptionScheme: r.EncryptionScheme, KeyID: r.KeyID, EncryptedDek: r.EncryptedDek,

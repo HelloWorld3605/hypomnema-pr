@@ -902,6 +902,22 @@ type ListeningSource struct {
 	StopCause        string
 }
 
+type LiveVaultMaskCandidate struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+}
+
 type LookRun struct {
 	ID          string
 	BotID       string
@@ -1423,10 +1439,17 @@ type Secret struct {
 }
 
 type SecretRead struct {
-	ID        int64
-	Secret    string
-	TokenID   string
-	CreatedAt int64
+	ID         int64
+	Secret     string
+	TokenID    string
+	CreatedAt  int64
+	Actor      string
+	Tool       int64
+	Bot        string
+	ChatID     string
+	RunID      string
+	DispatchID string
+	VersionID  string
 }
 
 type SecretRefreshLease struct {
@@ -1630,6 +1653,44 @@ type User struct {
 	CreatedAt      int64
 	UpdatedAt      int64
 	ChatBackground string
+}
+
+type VaultMaskReadContext struct {
+	VersionID string
+	SettledAt sql.NullInt64
+}
+
+type VaultMaskVersion struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+}
+
+type VaultVersionsForCrypto struct {
+	ID                   string
+	SecretID             string
+	VersionNumber        int64
+	PayloadKeys          string
+	EncryptionScheme     string
+	KeyID                string
+	EncryptedDek         []byte
+	EncryptedDekNonce    []byte
+	Nonce                []byte
+	Ciphertext           []byte
+	AccessTokenExpiresAt sql.NullInt64
+	CreatedAt            int64
+	SecretKind           string
+	MaskOnly             int64
 }
 
 type Video struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -80,6 +81,12 @@ func (s *Service) AddItems(ctx context.Context, nodeID, dispatchID string, items
 	}
 
 	rows := make([]store.InsertDispatchItemParams, 0, len(items))
+
+	// What the worker's tools printed is kept masked (issue #1785); the caller's items are left as they are.
+	items = slices.Clone(items)
+	for i := range items {
+		items[i] = s.maskItem(items[i])
+	}
 
 	for _, it := range items {
 		if it.Seq <= 0 || !validItemKind(it.Kind) {

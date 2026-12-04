@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 )
 
 // pi's activity, kept and relayed as Omnara does (issue #41, PR 4): each
@@ -131,6 +135,9 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 		switch {
 		case rec.Message == nil:
 		case rec.Message.Role == "assistant":
+			p.mu.Lock()
+			p.streams = nil
+			p.mu.Unlock()
 			p.s.publish(p.chatID, Frame{Event: FrameReset})
 		case rec.Message.Role == "user":
 			p.steerRead(ctx)
@@ -138,6 +145,7 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 	case "message_update":
 		p.relayDelta(rec)
 	case "message_end":
+		p.flushDeltas()
 		p.keepReply(ctx, rec)
 	case "tool_execution_start":
 		p.mu.Lock()
@@ -145,7 +153,8 @@ func (p *proc) handle(ctx context.Context, line []byte) {
 		p.mu.Unlock()
 
 		p.s.publish(p.chatID, Frame{Event: FrameTool, Data: map[string]any{
-			"phase": "start", "id": rec.ToolCallID, "name": rec.ToolName, "args": rec.Args,
+			"phase": "start", "id": rec.ToolCallID, "name": rec.ToolName,
+			"args": json.RawMessage(p.s.cfg.Mask.JSON(rec.Args)),
 		}})
 	case "tool_execution_end":
 		p.keepTool(ctx, rec)
@@ -211,9 +220,51 @@ func (p *proc) relayDelta(rec record) {
 		return
 	}
 
+	// A value an agent read is masked whole even when pi writes it across deltas: the block's stream holds back
+	// what may still become one (issue #1785).
+	key := kind + "/" + strconv.Itoa(e.ContentIndex)
+
+	p.mu.Lock()
+	if p.streams == nil {
+		p.streams = map[string]*secretmask.Stream{}
+	}
+
+	st := p.streams[key]
+	if st == nil {
+		st = p.s.cfg.Mask.Stream()
+		p.streams[key] = st
+	}
+
+	delta := st.Write(e.Delta)
+	p.mu.Unlock()
+
+	if delta == "" {
+		return
+	}
+
 	p.s.publish(p.chatID, Frame{Event: FrameDelta, Data: map[string]any{
-		"kind": kind, "index": e.ContentIndex, "delta": e.Delta,
+		"kind": kind, "index": e.ContentIndex, "delta": delta,
 	}})
+}
+
+// flushDeltas sends, masked, what the reply's streams held back: the reply is written.
+func (p *proc) flushDeltas() {
+	p.mu.Lock()
+	streams := p.streams
+	p.streams = nil
+	p.mu.Unlock()
+
+	for _, key := range slices.Sorted(maps.Keys(streams)) {
+		rest := streams[key].Flush()
+		if rest == "" {
+			continue
+		}
+
+		kind, index, _ := strings.Cut(key, "/")
+		n, _ := strconv.Atoi(index)
+
+		p.s.publish(p.chatID, Frame{Event: FrameDelta, Data: map[string]any{"kind": kind, "index": n, "delta": rest}})
+	}
 }
 
 // stoppedText is the row that ends a turn the owner stopped.
@@ -294,7 +345,8 @@ func (p *proc) keepTool(ctx context.Context, rec record) {
 		}
 	}
 
-	output, truncated := capText(strings.Join(out, "\n"), MaxToolOutput)
+	// Masked before it is cut, so the cut never leaves a piece of a value an agent read (issue #1785).
+	output, truncated := capText(p.s.cfg.Mask.String(strings.Join(out, "\n")), MaxToolOutput)
 
 	p.keep(ctx, orchestration.ChatTool, toolLine(rec.ToolName, args), []Part{{
 		Type: "tool_result", ID: rec.ToolCallID, Name: rec.ToolName, Args: args, Output: output,

@@ -2628,6 +2628,30 @@ func (e RunStatus) Valid() bool {
 	}
 }
 
+// Defines values for SecretReadActor.
+const (
+	SecretReadActorBot      SecretReadActor = "bot"
+	SecretReadActorDispatch SecretReadActor = "dispatch"
+	SecretReadActorHost     SecretReadActor = "host"
+	SecretReadActorOwner    SecretReadActor = "owner"
+)
+
+// Valid indicates whether the value is a known member of the SecretReadActor enum.
+func (e SecretReadActor) Valid() bool {
+	switch e {
+	case SecretReadActorBot:
+		return true
+	case SecretReadActorDispatch:
+		return true
+	case SecretReadActorHost:
+		return true
+	case SecretReadActorOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetupChangeAction.
 const (
 	Changed SetupChangeAction = "changed"
@@ -9057,6 +9081,41 @@ type SecretList struct {
 	Data []Secret `json:"data"`
 }
 
+// SecretRead defines model for SecretRead.
+type SecretRead struct {
+	// Actor Who read it.
+	Actor SecretReadActor `json:"actor"`
+	At    time.Time       `json:"at"`
+
+	// Bot The Bot whose pi read it; empty otherwise.
+	Bot string `json:"bot"`
+
+	// ChatId The chat it was read in; empty otherwise.
+	ChatId string `json:"chat_id"`
+
+	// DispatchId The Dispatch that read it; empty otherwise.
+	DispatchId string `json:"dispatch_id"`
+	Id         int64  `json:"id"`
+
+	// RunId The Run of the Dispatch that read it; empty otherwise.
+	RunId  string `json:"run_id"`
+	Secret string `json:"secret"`
+
+	// TokenId The owner's token or session, the Bot's pi, the Dispatch, or "host".
+	TokenId string `json:"token_id"`
+
+	// Tool Read through the agents' secret tool; its value is masked from then on.
+	Tool bool `json:"tool"`
+}
+
+// SecretReadActor Who read it.
+type SecretReadActor string
+
+// SecretReadList defines model for SecretReadList.
+type SecretReadList struct {
+	Data []SecretRead `json:"data"`
+}
+
 // SecretValue defines model for SecretValue.
 type SecretValue struct {
 	Name string `json:"name"`
@@ -11681,6 +11740,13 @@ type CreateRunParams struct {
 type CreateTasksParams struct {
 	// IdempotencyKey Makes the request safe to repeat: the same key with the same request returns the first result; with another request it is idempotency_key_conflict.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ListSecretReadsParams defines parameters for ListSecretReads.
+type ListSecretReadsParams struct {
+	// Secret Only the reads of this secret.
+	Secret *string `form:"secret,omitempty" json:"secret,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListSetupChangesParams defines parameters for ListSetupChanges.
@@ -15745,6 +15811,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /runs/{run_id}/tasks (the `CreateTasks` operationId).
 	CreateTasks(ctx context.Context, runId RunID, params *CreateTasksParams, body CreateTasksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListSecretReads Who read the vault's values, newest first; only the owner
+	//
+	// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+	//
+	// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+	ListSecretReads(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSecrets The vault's secrets, without their values; only the owner
 	//
@@ -23851,6 +23924,23 @@ func (c *Client) CreateTasksWithBody(ctx context.Context, runId RunID, params *C
 // Corresponds with POST /runs/{run_id}/tasks (the `CreateTasks` operationId).
 func (c *Client) CreateTasks(ctx context.Context, runId RunID, params *CreateTasksParams, body CreateTasksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateTasksRequest(c.Server, runId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListSecretReads Who read the vault's values, newest first; only the owner
+//
+// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+//
+// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+func (c *Client) ListSecretReads(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListSecretReadsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -39365,6 +39455,72 @@ func NewCreateTasksRequestWithBody(server string, runId RunID, params *CreateTas
 	return req, nil
 }
 
+// NewListSecretReadsRequest constructs an http.Request for the ListSecretReads method
+func NewListSecretReadsRequest(server string, params *ListSecretReadsParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/secret-reads")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Secret != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "secret", *params.Secret, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListSecretsRequest constructs an http.Request for the ListSecrets method
 func NewListSecretsRequest(server string) (*http.Request, error) {
 	var err error
@@ -45321,6 +45477,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /runs/{run_id}/tasks (the `CreateTasks` operationId).
 	CreateTasksWithResponse(ctx context.Context, runId RunID, params *CreateTasksParams, body CreateTasksJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTasksResponse, error)
+
+	// ListSecretReadsWithResponse Who read the vault's values, newest first; only the owner
+	//
+	// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+	ListSecretReadsWithResponse(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*ListSecretReadsResponse, error)
 
 	// ListSecretsWithResponse The vault's secrets, without their values; only the owner
 	//
@@ -60423,6 +60588,54 @@ func (r CreateTasksResponse) ContentType() string {
 	return ""
 }
 
+type ListSecretReadsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SecretReadList
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListSecretReadsResponse) GetJSON200() *SecretReadList {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListSecretReadsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListSecretReadsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListSecretReadsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListSecretReadsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListSecretReadsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListSecretsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -69213,6 +69426,21 @@ func (c *ClientWithResponses) CreateTasksWithResponse(ctx context.Context, runId
 		return nil, err
 	}
 	return ParseCreateTasksResponse(rsp)
+}
+
+// ListSecretReadsWithResponse Who read the vault's values, newest first; only the owner
+//
+// Every read of a secret's value is recorded before the value is returned: by the owner (his token or web session), the control plane host, a Bot's pi in a chat, or a worker's Dispatch with its Run (issue #1785). A read through the agents' secret tool marks the value to be masked as `***` in chats, transcripts, events, logs and tools' answers. The value is never part of a record.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /secret-reads (the `ListSecretReads` operationId).
+func (c *ClientWithResponses) ListSecretReadsWithResponse(ctx context.Context, params *ListSecretReadsParams, reqEditors ...RequestEditorFn) (*ListSecretReadsResponse, error) {
+	rsp, err := c.ListSecretReads(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListSecretReadsResponse(rsp)
 }
 
 // ListSecretsWithResponse The vault's secrets, without their values; only the owner
@@ -80220,6 +80448,39 @@ func ParseCreateTasksResponse(rsp *http.Response) (*CreateTasksResponse, error) 
 	return response, nil
 }
 
+// ParseListSecretReadsResponse parses an HTTP response from a ListSecretReadsWithResponse call
+func ParseListSecretReadsResponse(rsp *http.Response) (*ListSecretReadsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListSecretReadsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SecretReadList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListSecretsResponse parses an HTTP response from a ListSecretsWithResponse call
 func ParseListSecretsResponse(rsp *http.Response) (*ListSecretsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -82927,6 +83188,9 @@ type ServerInterface interface {
 	// CreateTasks Add Tasks to an open Run, with their dependencies
 	// (POST /runs/{run_id}/tasks)
 	CreateTasks(w http.ResponseWriter, r *http.Request, runId RunID, params CreateTasksParams)
+	// ListSecretReads Who read the vault's values, newest first; only the owner
+	// (GET /secret-reads)
+	ListSecretReads(w http.ResponseWriter, r *http.Request, params ListSecretReadsParams)
 	// ListSecrets The vault's secrets, without their values; only the owner
 	// (GET /secrets)
 	ListSecrets(w http.ResponseWriter, r *http.Request)
@@ -92610,6 +92874,52 @@ func (siw *ServerInterfaceWrapper) CreateTasks(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListSecretReads operation middleware
+func (siw *ServerInterfaceWrapper) ListSecretReads(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSecretReadsParams
+
+	// ------------- Optional query parameter "secret" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "secret", r.URL.Query(), &params.Secret, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "secret"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "secret", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSecretReads(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSecrets operation middleware
 func (siw *ServerInterfaceWrapper) ListSecrets(w http.ResponseWriter, r *http.Request) {
 
@@ -94511,6 +94821,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/secrets/{name}", wrapper.DeleteSecret)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/secrets/{name}", wrapper.PutSecret)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/secrets/{name}/value", wrapper.GetSecretValue)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/secret-reads", wrapper.ListSecretReads)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/repos", wrapper.ListRepos)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/repos/{name}", wrapper.DeleteRepo)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/repos/{name}", wrapper.PutRepo)
@@ -106840,6 +107151,45 @@ func (response CreateTasksdefaultJSONResponse) VisitCreateTasksResponse(w http.R
 	return err
 }
 
+type ListSecretReadsRequestObject struct {
+	Params ListSecretReadsParams
+}
+
+type ListSecretReadsResponseObject interface {
+	VisitListSecretReadsResponse(w http.ResponseWriter) error
+}
+
+type ListSecretReads200JSONResponse SecretReadList
+
+func (response ListSecretReads200JSONResponse) VisitListSecretReadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSecretReadsdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response ListSecretReadsdefaultJSONResponse) VisitListSecretReadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListSecretsRequestObject struct {
 }
 
@@ -110046,6 +110396,9 @@ type StrictServerInterface interface {
 	// CreateTasks Add Tasks to an open Run, with their dependencies
 	// (POST /runs/{run_id}/tasks)
 	CreateTasks(ctx context.Context, request CreateTasksRequestObject) (CreateTasksResponseObject, error)
+	// ListSecretReads Who read the vault's values, newest first; only the owner
+	// (GET /secret-reads)
+	ListSecretReads(ctx context.Context, request ListSecretReadsRequestObject) (ListSecretReadsResponseObject, error)
 	// ListSecrets The vault's secrets, without their values; only the owner
 	// (GET /secrets)
 	ListSecrets(ctx context.Context, request ListSecretsRequestObject) (ListSecretsResponseObject, error)
@@ -119083,6 +119436,32 @@ func (sh *strictHandler) CreateTasks(w http.ResponseWriter, r *http.Request, run
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateTasksResponseObject); ok {
 		if err := validResponse.VisitCreateTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSecretReads operation middleware
+func (sh *strictHandler) ListSecretReads(w http.ResponseWriter, r *http.Request, params ListSecretReadsParams) {
+	var request ListSecretReadsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSecretReads(ctx, request.(ListSecretReadsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSecretReads")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSecretReadsResponseObject); ok {
+		if err := validResponse.VisitListSecretReadsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

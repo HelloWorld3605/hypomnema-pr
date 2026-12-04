@@ -24,6 +24,7 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/bearertoken"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration/profilestore"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
 	"github.com/kl3inIT/hypomnema/internal/shared/githost"
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 	"github.com/kl3inIT/hypomnema/internal/shared/platform"
@@ -71,14 +72,14 @@ func newPlane(t *testing.T) *plane {
 }
 
 // newLoggedPlane is a plane whose node API writes its log to logger.
-func newLoggedPlane(t *testing.T, logger *slog.Logger) *plane {
+func newLoggedPlane(t *testing.T, logger *slog.Logger, opts ...orchestration.ServiceOption) *plane {
 	t.Helper()
 
 	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
-	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID)
+	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID, opts...)
 
 	// A Claude Code worker runs through the model gateway (issue #381).
 	_, err = svc.Profiles().ApplyProvider(t.Context(), "",
@@ -1812,4 +1813,118 @@ func TestHelloFromNodesThatDoAndDoNotSayTheyConfirmExits(t *testing.T) {
 	var earlier nodeproto.HelloRequest
 	require.NoError(t, json.Unmarshal(raw, &earlier))
 	assert.False(t, earlier.ConfirmsExits)
+}
+
+// Scenario (issue #1785): a worker read a made-up key through its secret tool, and its transcript, its question to
+// the owner and its result all hold it. What the control plane keeps of them holds *** instead: the items, the
+// question, the Task's result and every event.
+func TestAWorkersReportsKeepAReadValueMasked(t *testing.T) {
+	t.Parallel()
+
+	const fakeKey = "sk-fake-worker-0123456789"
+
+	mask := secretmask.New()
+	p := newLoggedPlane(t, slog.New(slog.DiscardHandler), orchestration.WithSecretMask(mask))
+	mask.Add(fakeKey)
+
+	conn := p.connect()
+	task := p.task()
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	require.Equal(t, nodeproto.AckCommitted,
+		p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+	require.Equal(t, nodeproto.AckCommitted, p.report(conn, nodeproto.Report{
+		Kind: nodeproto.ReportStarted, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
+	}).Status)
+
+	p.send(conn, nodeproto.TypeItems, nodeproto.Items{DispatchID: offer.DispatchID, Items: []nodeproto.Item{
+		{
+			Seq: 1, Kind: nodeproto.ItemToolCall, CallID: "call_1", Tool: "Bash",
+			Input: json.RawMessage(`{"command":"curl -H 'Authorization: Bearer ` + fakeKey + `' https://api.example"}`),
+		},
+		{Seq: 2, Kind: nodeproto.ItemToolResult, CallID: "call_1", Text: "key=" + fakeKey + "\nok"},
+		{Seq: 3, Kind: nodeproto.ItemMessage, Text: "The key " + fakeKey + " works."},
+	}})
+	p.next(conn, nodeproto.TypeItemsAck)
+
+	ack := p.report(conn, nodeproto.Report{
+		Kind: nodeproto.ReportQuestion, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Ask{Text: "Is " + fakeKey + " the right key?", To: "owner"}),
+	})
+	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+	code := 0
+	ack = p.report(conn, nodeproto.Report{
+		Kind: nodeproto.ReportFinished, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Finished{
+			Summary: "called the API with " + fakeKey, Exit: nodeproto.Exit{Kind: "exited", Code: &code},
+		}),
+	})
+	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+	page, err := p.svc.ListItems(t.Context(), offer.DispatchID, 0, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 3)
+	assert.JSONEq(t, `{"command":"curl -H 'Authorization: Bearer ***' https://api.example"}`,
+		string(page.Items[0].Input))
+	assert.Equal(t, "key=***\nok", page.Items[1].Text)
+	assert.Equal(t, "The key *** works.", page.Items[2].Text)
+
+	questions, err := p.svc.ListQuestions(t.Context(), orchestration.QuestionFilter{RunID: task.RunID})
+	require.NoError(t, err)
+	require.Len(t, questions, 1)
+	assert.Equal(t, "Is *** the right key?", questions[0].Text)
+
+	got, err := p.svc.GetTask(t.Context(), task.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, got.Result, fakeKey)
+	assert.Contains(t, got.Result, "called the API with ***")
+
+	events, err := p.svc.ListEvents(t.Context(), 0, orchestration.EventFilter{}, 500)
+	require.NoError(t, err)
+	require.NotEmpty(t, events.Events)
+
+	for _, e := range events.Events {
+		assert.NotContains(t, string(e.Payload), fakeKey, e.Kind)
+	}
+}
+
+// Scenario (review round 1 of PR #1789): a value an agent read may be any string, even a word of the node protocol
+// ("started") or one byte. Only a report's content is masked, never its kind, ids or keys, so the reports still
+// apply. A report whose acknowledgement was lost is sent again after a new value was registered that its content
+// holds; it gets the receipt of the first, not a refusal.
+func TestReportsApplyWhateverValuesAreMasked(t *testing.T) {
+	t.Parallel()
+
+	mask := secretmask.New()
+	p := newLoggedPlane(t, slog.New(slog.DiscardHandler), orchestration.WithSecretMask(mask))
+	mask.Add("started")
+	mask.Add("d")
+
+	conn := p.connect()
+	p.task()
+
+	var offer nodeproto.Offer
+	require.NoError(t, json.Unmarshal(p.next(conn, nodeproto.TypeOffer).Payload, &offer))
+	require.Equal(t, nodeproto.AckCommitted,
+		p.report(conn, nodeproto.Report{Kind: nodeproto.ReportAccept, DispatchID: offer.DispatchID}).Status)
+	ack := p.report(conn, nodeproto.Report{
+		Kind: nodeproto.ReportStarted, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Started{ProcessRef: "pid:42@1", CLISessionRef: "sess_1"}),
+	})
+	require.Equal(t, nodeproto.AckCommitted, ack.Status, ack.Error)
+
+	ask := nodeproto.Report{
+		ReportID: "rep_ask", Kind: nodeproto.ReportQuestion, DispatchID: offer.DispatchID, Epoch: 1,
+		Payload: payload(t, nodeproto.Ask{Text: "use key sk-fake-later-0123?", To: "owner"}),
+	}
+	first := p.report(conn, ask)
+	require.Equal(t, nodeproto.AckCommitted, first.Status, first.Error)
+
+	mask.Add("sk-fake-later-0123")
+
+	again := p.report(conn, ask)
+	assert.Equal(t, first, again, "the report sent again gets its receipt")
 }

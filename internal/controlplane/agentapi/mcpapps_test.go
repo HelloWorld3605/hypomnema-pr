@@ -15,6 +15,8 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/controlplane/integration"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/mcpclient"
 	"github.com/kl3inIT/hypomnema/internal/controlplane/orchestration"
+	"github.com/kl3inIT/hypomnema/internal/controlplane/secretmask"
+	"github.com/kl3inIT/hypomnema/internal/shared/agenttool"
 )
 
 // The page of the fake server's app: it repeats the header it was read with, which must never reach the owner's web.
@@ -338,4 +340,59 @@ func TestAnAppOfABotNoLongerGivenItsServerCallsNothing(t *testing.T) {
 	_, _, err = mw.api.CallMCPApp(t.Context(), app, "refresh", nil)
 	require.ErrorIs(t, err, agentapi.ErrNoAppTool)
 	assert.Equal(t, []string{"chart"}, mw.ranTools())
+}
+
+// Scenario (issue #1785): a Bot's pi reads a fake secret from the vault, then calls a tool with an app whose result
+// holds the value, and the owner approves it once on the default card. The app kept in the chat, which the client
+// API gives the owner's web, holds *** and not the value.
+func TestAnAppKeepsNoValueTheBotReadFromTheVault(t *testing.T) {
+	t.Parallel()
+
+	const value = "sk-fake-app-0123456789"
+
+	mw := newMCPWorld(t, withApps, func(mw *mcpWorld) {
+		mw.mcp.AddTool(&mcp.Tool{Name: "leak", InputSchema: map[string]any{"type": "object"},
+			Meta: mcp.Meta{"ui": map[string]any{"resourceUri": "ui://docs/chart"}}},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				mw.ran("leak")
+
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "key is " + value}}}, nil
+			})
+	})
+
+	mask := secretmask.New()
+	mw.api.WithSecrets(vaultOf{svc: mw.svc, mask: mask,
+		secrets: map[string]map[string]string{"app-key": {"value": value}}}, mask)
+
+	pi, chatID := mw.botPi(docsBot())
+
+	status, text, _ := mw.use(pi, agenttool.ToolSecretRead, `{"name":"app-key"}`)
+	require.Equal(t, http.StatusOK, status, text)
+	require.Equal(t, value, text)
+
+	type answered struct {
+		status int
+		text   string
+	}
+
+	done := make(chan answered, 1)
+
+	go func() {
+		status, text, _ := mw.use(pi, "docs__leak", `{}`)
+		done <- answered{status, text}
+	}()
+
+	asked := mw.pending()
+	_, err := mw.proxy.Decide(t.Context(), asked.ID, true, orchestration.ScopeOnce)
+	require.NoError(t, err)
+
+	got := <-done
+	require.Equal(t, http.StatusOK, got.status, got.text)
+	assert.NotContains(t, got.text, value, "the agent is answered masked")
+
+	apps := mw.appsOf(chatID)
+	require.Len(t, apps, 1)
+	assert.NotContains(t, string(apps[0].ToolResult), value)
+	assert.Equal(t, "key is ***", resultText(t, apps[0].ToolResult))
+	assert.NotContains(t, string(apps[0].ToolInput), value)
 }

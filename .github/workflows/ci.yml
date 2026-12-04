@@ -31,7 +31,10 @@ jobs:
       go-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.go-generated }}
       web-generated: ${{ github.event_name != 'pull_request' && 'true' || steps.filter.outputs.web-generated }}
     steps:
+      # On pull requests dorny/paths-filter reads changed files from the GitHub API and needs no checkout;
+      # push events diff the checked-out repository.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'push'
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name != 'workflow_dispatch'
@@ -326,17 +329,6 @@ jobs:
         with:
           name: ci-web-dist
           path: web/dist
-      # Browser tests also exercise the control plane directly for notification renewal.
-      - name: Set up Go
-        uses: ./.github/actions/setup-go
-        with:
-          build-cache-scope: web
-          save-build-cache: ${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      # Populate the full module cache before Playwright starts `go run ./tests/server` so a partial cache never forces
-      # live proxy downloads inside Playwright's webServer (issue #1459).
-      - name: Download Go modules
-        timeout-minutes: 5
-        run: go mod download
       - name: make web-install
         timeout-minutes: 5
         run: make web-install
@@ -367,7 +359,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           PLAYWRIGHT_PREBUILT: '1'
-        run: pnpm --dir web test:e2e --shard="$SHARD"
+        run: pnpm --dir web test:e2e --project=phone --project=desktop --shard="$SHARD"
       - name: Save Chromium cache
         if: matrix.shard == 1 && github.event_name == 'push' && steps.chromium_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -375,9 +367,60 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ steps.chromium_cache.outputs.cache-primary-key }}
 
+  web-e2e-server:
+    name: Web e2e (server)
+    needs: web-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-web
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ci-web-dist
+          path: web/dist
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          build-cache-scope: web
+          save-build-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # Populate the full module cache before Playwright starts `go run ./tests/server` so a partial cache never forces
+      # live proxy downloads inside Playwright's webServer (issue #1459).
+      - name: Download Go modules
+        timeout-minutes: 5
+        run: go mod download
+      - name: make web-install
+        timeout-minutes: 5
+        run: make web-install
+      - name: Resolve the Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./web/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium cache
+        id: chromium_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium for the browser tests
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        run: pnpm --dir web exec playwright install --only-shell chromium
+      - name: Install the system packages Chromium misses
+        timeout-minutes: 5
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            pnpm --dir web exec playwright install-deps chromium
+          fi
+      - name: Run Playwright
+        env:
+          PLAYWRIGHT_PREBUILT: '1'
+        run: pnpm --dir web test:e2e --project=server
+
   required:
     name: Required
-    needs: [changes, static, unit, race, web, web-build, web-e2e]
+    needs: [changes, static, unit, race, web, web-build, web-e2e, web-e2e-server]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 1
@@ -386,12 +429,12 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
-          RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.race.result }} ${{ needs.web.result }} ${{ needs.web-build.result }} ${{ needs.web-e2e.result }}
+          RESULTS: ${{ needs.static.result }} ${{ needs.unit.result }} ${{ needs.race.result }} ${{ needs.web.result }} ${{ needs.web-build.result }} ${{ needs.web-e2e.result }} ${{ needs.web-e2e-server.result }}
         run: |
           echo "Changes: $CHANGES, code: $CODE, results: $RESULTS"
           test "$CHANGES" = success
           case "$CODE:$RESULTS" in
-            'true:success success success success success success') ;;
-            'false:skipped skipped skipped skipped skipped skipped') ;;
+            'true:success success success success success success success') ;;
+            'false:skipped skipped skipped skipped skipped skipped skipped') ;;
             *) exit 1 ;;
           esac
