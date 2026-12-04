@@ -44,8 +44,13 @@ func promptNotice(r routinestore.Routine, by, ownerContext, topics, scriptOutput
 	}
 
 	if scriptOutput != "" {
+		checkName := r.Script
+		if checkName == "" && r.BuiltinCheck != "" {
+			checkName = r.BuiltinCheck
+		}
+
 		prompt = fmt.Sprintf("## Script Output\nThe following data was collected by the routine's script %s, which "+
-			"woke you. Use it as context for the work.\n\n```\n%s\n```\n\n%s", r.Script,
+			"woke you. Use it as context for the work.\n\n```\n%s\n```\n\n%s", checkName,
 			strings.TrimRight(scriptOutput, "\n"), prompt)
 	}
 
@@ -80,7 +85,7 @@ func (s *Service) startRun(ctx context.Context, q *store.Queries, now int64, r r
 
 	var chatID string
 
-	if r.Kind == routinestore.RoutinePrompt && r.Script == "" {
+	if r.Kind == routinestore.RoutinePrompt && r.Script == "" && r.BuiltinCheck == "" {
 		var err error
 
 		chatID, err = s.openRunChat(ctx, q, now, r, by, "", r.ResumeRunID)
@@ -147,9 +152,10 @@ func (s *Service) WakeRoutineRun(ctx context.Context, runID, scriptOutput string
 			return err
 		}
 
-		// The run's own copy, as the Routine was when the run started: its access, its prompt and its script's name
-		// (issue #1023, reviews of #1037). A Bot's change since gives its new prompt to the next run only.
-		r.Access, r.Prompt, r.Script = run.Access, run.Prompt, run.Script
+		// The run's own copy, as the Routine was when the run started: its access, its prompt, its script's name
+		// and its built-in check (issue #1023, reviews of #1037, #1814). A Bot's change since gives its new prompt
+		// to the next run only.
+		r.Access, r.Prompt, r.Script, r.BuiltinCheck = run.Access, run.Prompt, run.Script, run.BuiltinCheck
 		if r.Prompt == "" {
 			return fmt.Errorf("%w: run %s of routine %s runs a script alone and wakes no bot", ErrInvalid, runID, r.ID)
 		}

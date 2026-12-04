@@ -294,7 +294,8 @@ func TestServeEndsATurnWithAToolCall(t *testing.T) {
 	assert.JSONEq(t, `{"city":"Hanoi"}`, events[0].ToolCall.Arguments)
 	assert.True(t, strings.HasPrefix(events[0].ToolCall.ID, "call_"))
 	assert.Equal(t, nodeproto.AgyDone, events[1].Kind)
-	assert.Contains(t, readLog(t, log), "cancel s-1")
+	assert.Eventually(t, func() bool { return strings.Contains(readLog(t, log), "cancel s-1") }, 3*time.Second,
+		10*time.Millisecond)
 }
 
 // The tool's result the client sent back is given to agy, which answers, rather than calling the tool again.
