@@ -9321,6 +9321,14 @@ Node (`internal/node`):
       lets the owner safely rewind a settled Task's worktree with confirmation (preserving `HEAD` with an
       `already_pushed` notice and no force-push), and offers one-click **Undo rewind** whenever a ready `pre_rewind`
       checkpoint exists.
+    - For repo-backed Tasks, `TaskPanel` adds a two-tab bar (`Transcript` | `Changes (N)`) that widens the drawer to
+      `max-w-[68rem]` on `Changes` (`task-changes.tsx`, issue #1981). `TaskChangesTab` reads `GET /tasks/{task_id}/diff`
+      metadata first (`scope=branch` or `working_tree`), auto-loads the first 4 non-binary file patches and loads the
+      rest on demand, renders inline unified/split diffs with `@pierre/diffs` (Apache-2.0) backed by an off-thread
+      pure-JS Shiki worker pool (`diff-worker-pool-provider.tsx`), lets the owner click or drag line numbers to attach
+      editable line-level review comments (`diff-comment-annotation.tsx`, persisted per Task in `sessionStorage`), and
+      sends batched comments formatted with dynamic-backtick fenced diff excerpts (`review-comment-format.ts`) to the
+      worker through `POST /tasks/{task_id}/messages` (#688).
   - Questions are answered as in t3code's pending-input panel: options as radios that 1 to 9 pick, text where the
     option takes it, Enter sends. A question to pi is shown, and the owner can take it over (forward).
   - Several panes on one screen (issue #235; `web/src/features/workbench`, after Omnigent's grid of sessions,

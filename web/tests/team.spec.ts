@@ -278,7 +278,13 @@ type Sent = { answers: unknown[]; decisions: unknown[]; messages: unknown[]; rew
 
 async function fakeServer(
   page: Page,
-  start: { bots?: object[]; held?: boolean; waiting?: boolean; checkpoints?: boolean } = {},
+  start: {
+    bots?: object[]
+    held?: boolean
+    waiting?: boolean
+    checkpoints?: boolean
+    diff?: boolean
+  } = {},
 ): Promise<Sent> {
   const sent: Sent = { answers: [], decisions: [], messages: [], rewinds: [] }
   let pending = start.held ? [held] : []
@@ -350,6 +356,48 @@ async function fakeServer(
         return json({ data: nodes })
       case "/profiles":
         return json({ data: [] })
+      case "/tasks/tsk_1/diff": {
+        if (!start.diff) {
+          return json({
+            base_ref: "main",
+            head_ref: "HEAD",
+            patch: "",
+            truncated: false,
+            incomplete: false,
+            files: [],
+          })
+        }
+        const metadataOnly = url.searchParams.get("metadata_only") === "true"
+        const healthPatch = [
+          "diff --git a/internal/health.go b/internal/health.go",
+          "--- a/internal/health.go",
+          "+++ b/internal/health.go",
+          "@@ -10,4 +10,5 @@ func HealthHandler(w http.ResponseWriter, r *http.Request) {",
+          " \tif r.Method != http.MethodGet {",
+          "-\t\tw.WriteHeader(http.StatusMethodNotAllowed)",
+          '+\t\thttp.Error(w, "method not allowed", http.StatusMethodNotAllowed)',
+          "+\t\treturn",
+          " \t}",
+          " \tw.WriteHeader(http.StatusOK)",
+        ].join("\n")
+
+        return json({
+          base_ref: "main",
+          head_ref: "HEAD",
+          patch: metadataOnly ? "" : healthPatch,
+          truncated: false,
+          incomplete: false,
+          files: [
+            {
+              path: "internal/health.go",
+              change_type: "change",
+              additions: 2,
+              deletions: 1,
+              binary: false,
+            },
+          ],
+        })
+      }
       case "/tasks/tsk_1/messages": {
         const body = route.request().postDataJSON() as {
           body: string
@@ -431,6 +479,16 @@ async function fakeServer(
       default:
         if (/^\/tasks\/[^/]+\/checkpoints$/.test(path)) {
           return json({ data: [] })
+        }
+        if (/^\/tasks\/[^/]+\/diff$/.test(path)) {
+          return json({
+            base_ref: "main",
+            head_ref: "HEAD",
+            patch: "",
+            truncated: false,
+            incomplete: false,
+            files: [],
+          })
         }
         return json({ code: "not_found", message: "not found" }, 404)
     }
@@ -739,6 +797,48 @@ test("the owner inspects checkpoints, previews diff, rewinds and undoes", async 
   await expect.poll(() => sent.rewinds.length).toBe(2)
   expect(sent.rewinds[1]).toEqual({ checkpoint_id: 3 })
 
+  expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
+    true,
+  )
+})
+
+// Scenario (issue #1981): on desktop and phone, the owner opens the Changes tab of a repo-backed Task,
+// views its inline @pierre/diffs diff, clicks a line number to attach an inline review comment, and sends
+// the formatted comment to the worker via POST /tasks/{task_id}/messages.
+test("the owner reviews a Task diff and sends an inline line comment to the worker", async ({
+  page,
+}) => {
+  const sent = await fakeServer(page, { diff: true })
+  await page.goto("/team?task=tsk_1")
+
+  const panel = page.getByRole("dialog")
+  await panel.getByRole("tab", { name: "Changes (1)" }).click()
+
+  const fileCard = panel.getByRole("region", { name: "internal/health.go" })
+  await expect(fileCard).toBeVisible()
+
+  // Click a gutter line number inside @pierre/diffs shadow DOM to open the inline comment box.
+  const lineNumber = fileCard.locator("[data-column-number]").first()
+  await expect(lineNumber).toBeVisible()
+  await lineNumber.click()
+
+  const commentBox = panel.getByRole("textbox", { name: /Comment on L/ })
+  await expect(commentBox).toBeVisible()
+  await commentBox.fill("Return JSON instead of plain text")
+  await panel.getByRole("button", { name: "Add comment" }).click()
+
+  await expect(panel.getByText("Return JSON instead of plain text")).toBeVisible()
+  await expect(panel.getByText("1 review comment")).toBeVisible()
+
+  await panel.getByRole("button", { name: "Send to worker" }).click()
+  await expect.poll(() => sent.messages.length).toBe(1)
+  expect(sent.messages[0]).toMatchObject({ mode: "auto" })
+  const sentBody = (sent.messages[0] as { body: string }).body
+  expect(sentBody).toContain("`internal/health.go`")
+  expect(sentBody).toContain("```diff")
+  expect(sentBody).toContain("Return JSON instead of plain text")
+
+  await expect(panel.getByText("Queued for worker")).toBeVisible()
   expect(await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")).toBe(
     true,
   )
