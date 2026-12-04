@@ -441,10 +441,9 @@ func TestTwoUpstream429sEndTheRequestsFailover(t *testing.T) {
 	assert.Equal(t, 2, got.calls(), "the third account is not tried")
 }
 
-// Scenario: an agent fires many requests at once. Three run under the
-// account; the fourth is refused at once with a 429 instead of being sent,
-// and is accepted again once one of the three has ended.
-func TestAnAccountRunsThreeRequestsAtOnce(t *testing.T) {
+// Scenario (issue #1959): an agent fires several requests at once. The account runs one; the others wait their
+// turn and are answered after it, none refused (9router-go antigravity_connlimit.go).
+func TestAnAccountRunsOneRequestAtATimeAndTheRestWait(t *testing.T) {
 	t.Parallel()
 
 	arrived, release := make(chan struct{}, 8), make(chan struct{})
@@ -470,21 +469,16 @@ func TestAnAccountRunsThreeRequestsAtOnce(t *testing.T) {
 		})
 	}
 
+	<-arrived
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, 1, got.calls(), "the others wait, they are not sent")
+
 	for range 3 {
-		<-arrived
+		release <- struct{}{}
 	}
 
-	status, headers, body := g.call(t, g.key, askFlash+`}`)
-	assert.Equal(t, http.StatusTooManyRequests, status)
-	assert.Contains(t, body, "requests in flight")
-	assert.NotEmpty(t, headers.Get("Retry-After"))
-	assert.Equal(t, 3, got.calls())
-
-	close(release)
 	running.Wait()
-
-	status, _, body = g.call(t, g.key, askFlash+`}`)
-	assert.Equal(t, http.StatusOK, status, body)
+	assert.Equal(t, 3, got.calls())
 }
 
 // Scenario: two Antigravity accounts, the first with a twentieth of its

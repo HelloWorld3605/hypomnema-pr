@@ -281,9 +281,9 @@ func TestAMessagesClientIsAnsweredByAgy(t *testing.T) {
 	assert.Contains(t, body, `"text":"hello"`)
 }
 
-// Scenario (owner, 2026-12-04): one account runs on two nodes at once. Two turns of the same account that run
-// together go to the two nodes, the one with fewer turns first.
-func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
+// Scenario (issue #1959): two turns of one account that run together go one after the other, not at once: the
+// second reaches no node until the first has ended.
+func TestTwoTurnsOfOneAccountRunOneAfterTheOther(t *testing.T) {
 	t.Parallel()
 
 	nodes := &agyNodes{
@@ -294,34 +294,23 @@ func TestTwoNodesServeTheSameAccountAtOnce(t *testing.T) {
 	}
 	g, _ := newAgyGateway(t, nodes, &agyAccount{})
 
-	bodies := make(chan string, 2)
-
 	var wg sync.WaitGroup
 
 	for range 2 {
 		wg.Go(func() {
 			status, _, body := g.call(t, g.key, askFlash+`}`)
 			assert.Equal(t, http.StatusOK, status, body)
-			bodies <- body
 		})
 	}
 
-	// Both turns are open, one on each node, before either answers.
-	require.Eventually(t, func() bool { return nodes.count("nod_a") == 1 && nodes.count("nod_b") == 1 },
-		5*time.Second, 10*time.Millisecond)
+	opened := func() int { return nodes.count("nod_a") + nodes.count("nod_b") }
+
+	require.Eventually(t, func() bool { return opened() == 1 }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	assert.Equal(t, 1, opened(), "the second turn waits for the first")
 
 	close(nodes.hold)
 	wg.Wait()
-	close(bodies)
-
-	var got []string
-	for b := range bodies {
-		got = append(got, b)
-	}
-
-	joined := strings.Join(got, "\n")
-	assert.Contains(t, joined, "from nod_a")
-	assert.Contains(t, joined, "from nod_b")
 
 	nodes.mu.Lock()
 	defer nodes.mu.Unlock()
