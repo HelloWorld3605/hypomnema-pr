@@ -20,10 +20,19 @@ import (
 type modelCooling struct {
 	first time.Time
 	// code is why the account free first rests (issue #1305).
-	code      CoolingCode
-	reason    string
-	notServed bool
-	other     bool
+	code              CoolingCode
+	reason            string
+	notServed         bool
+	circuitOpen       bool
+	circuitRetryAfter time.Duration
+	other             bool
+}
+
+func (c *modelCooling) addCircuitOpen(retryAfter time.Duration) {
+	if !c.circuitOpen || (retryAfter > 0 && (c.circuitRetryAfter <= 0 || retryAfter < c.circuitRetryAfter)) {
+		c.circuitRetryAfter = retryAfter
+	}
+	c.circuitOpen = true
 }
 
 func (c *modelCooling) add(err error) bool {
@@ -57,15 +66,22 @@ func (s *Server) coolingResponse(
 	}
 
 	if c.first.IsZero() {
-		if !c.notServed {
-			return nil
+		if c.circuitOpen {
+			noteServed(ctx, "")
+			record.Status, record.Outcome = http.StatusServiceUnavailable, OutcomeUpstreamError
+			record.Error = "model circuit breaker open"
+
+			return circuitOpenResponse(route, record.Model, c.circuitRetryAfter)
+		}
+		if c.notServed {
+			noteServed(ctx, "")
+			record.Status, record.Outcome = http.StatusNotFound, OutcomeUpstreamError
+			record.Error = notServedMessage(record.Model)
+
+			return notServedResponse(route, record.Error)
 		}
 
-		noteServed(ctx, "")
-		record.Status, record.Outcome = http.StatusNotFound, OutcomeUpstreamError
-		record.Error = notServedMessage(record.Model)
-
-		return notServedResponse(route, record.Error)
+		return nil
 	}
 
 	now := s.svc.clock.Now()

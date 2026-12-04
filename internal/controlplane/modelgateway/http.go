@@ -105,6 +105,8 @@ type Server struct {
 	qoder *qoder.Client
 	// accountState is what is remembered of every built-in provider's accounts.
 	accountState *accountState
+	// modelBreakers short-circuits degraded upstream (provider, upstreamModel) pairs (issue #1984).
+	modelBreakers *modelBreakers
 	// web serves the web's search and pages; nil when the control plane gave none.
 	web *websearch.Service
 	// wholeChatClient gives a non-streaming generation longer to send response headers.
@@ -207,6 +209,7 @@ func NewServer(svc *Service, logger *slog.Logger, cfg Config) *Server {
 		freeRests:        newFreeRests(),
 		qoder:            qoder.New(nil, cfg.Qoder, svc.clock.Now),
 		accountState:     newAccountState(),
+		modelBreakers:    newModelBreakers(svc.clock.Now, modelBreakerOptions{}),
 		web:              cfg.Web,
 		wholeChatClient:  &http.Client{Transport: wholeChatTransport},
 		imageClient:      &http.Client{Transport: imageTransport},
