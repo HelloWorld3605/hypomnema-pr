@@ -401,3 +401,31 @@ func TestEgressTestReadsTheAddressThroughTheNode(t *testing.T) {
 	assert.Equal(t, "node_a", got.Node)
 	assert.NotZero(t, got.Elapsed)
 }
+
+func TestADrainedNodeStillLendsItsAddress(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	a, b := w.addNode("node_a"), w.addNode("node_b")
+	off := w.addNode("node_off")
+	acc := w.addAccount("one")
+	w.switchOn("claude-subscription")
+	require.NoError(t, w.svc.SetEgressEnabled(t.Context(), "opencode-free", "", true))
+
+	require.NoError(t, w.svc.DrainNode(t.Context(), a.ID))
+	require.NoError(t, w.svc.DrainNode(t.Context(), b.ID))
+	require.NoError(t, w.svc.SetNodeEgress(t.Context(), off.ID, false))
+
+	got, err := w.res.NodeForAccount(t.Context(), "claude-subscription", "claude", acc.ID)
+	require.NoError(t, err)
+	assert.Contains(t, []string{a.ID, b.ID}, got, "a drained node takes the binding; one with the switch off does not")
+
+	seen := map[string]bool{}
+	for range 4 {
+		id, err := w.res.NodeForFree(t.Context(), "opencode-free", nil)
+		require.NoError(t, err)
+		seen[id] = true
+	}
+
+	assert.Equal(t, map[string]bool{a.ID: true, b.ID: true}, seen, "rotation covers drained nodes only")
+}

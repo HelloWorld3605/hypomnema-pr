@@ -41,7 +41,7 @@ func (a agyNodes) Nodes(ctx context.Context) ([]string, error) {
 	out := make([]string, 0, len(nodes))
 
 	for _, n := range nodes {
-		if n.InPool && n.Active && a.nodes.Online(n.ID) {
+		if n.InPool && a.nodes.Online(n.ID) {
 			out = append(out, n.ID)
 		}
 	}

@@ -4637,9 +4637,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
   `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
   on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
-  active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
-  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
-  pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
+  node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
+  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed or out of the
+  pool (a drained node still lends its address, issue #1945), or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
   account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
   goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
   address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
@@ -4659,7 +4659,7 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   (`gateway_antigravity_modes`): `agy`, the default with no row (owner, 2026-12-04), or `direct`, the Cloud Code call
   above. Both use the same accounts, their tokens, their order and their waits, so switching needs no new sign-in. On
   agy the gateway picks the account as before, refreshes its token when it ends within 30 minutes
-  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is active and connected, one
+  (`subscription.AgyCredentials`), and sends the turn to a node of the egress pool that is connected, one
   not running the account first, then the one running the fewest turns (four places each): it asks on the node's socket (`agy_open`), the node presents
   `/node/v1/agy?stream=`, reads one `AgyRequest` (the client's OpenAI chat body, the model, the token pair) and writes
   `AgyEvent`s (text, thinking, tool call, done or error). One account may run on several nodes at once (owner,
