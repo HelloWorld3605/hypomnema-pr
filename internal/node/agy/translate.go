@@ -71,16 +71,37 @@ type PromptBlock struct {
 	Text string `json:"text,omitempty"`
 }
 
-// BuildPrompt folds the chat's messages into one labeled ACP prompt, after the gateway's preamble. Tool calls and
-// results are written out so agy reads a returned result as data, not as a new instruction.
+// continuationInstruction ends every folded prompt: the history is a transcript, and agy answers from its end
+// (Hermes plugin hermes-plugin-antigravity-agy, transport.py prepare_conversation).
+const continuationInstruction = "Continue from its end: respond to the latest user message, " +
+	"or use the latest tool results."
+
+// BuildPrompt folds the chat's messages into one labeled ACP prompt, after the gateway's preamble. Earlier tool
+// rounds are history only: an assistant's calls are <tool_call id name>{json}</tool_call>, a result is <message
+// role="tool" tool_call_id name>, so agy reads a result as data and makes any further call as a new one that goes
+// to the client (Hermes plugin design.md 3.5, transport.py:155-184).
 func BuildPrompt(req *ChatRequest) []PromptBlock {
 	var out strings.Builder
 
 	out.WriteString(gatewayPreamble)
 	out.WriteString("\n\n")
 
+	names := toolCallNames(req.Messages)
+
 	for _, m := range req.Messages {
 		text := messageText(m.Content)
+
+		if m.Role == "tool" {
+			name := m.Name
+			if name == "" {
+				name = names[m.ToolCallID]
+			}
+
+			out.WriteString(fmt.Sprintf("\n\n<message role=\"tool\" tool_call_id=%q name=%q>\n%s\n</message>",
+				m.ToolCallID, name, text))
+
+			continue
+		}
 
 		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
 			var calls []struct {
@@ -93,13 +114,10 @@ func BuildPrompt(req *ChatRequest) []PromptBlock {
 
 			if json.Unmarshal(m.ToolCalls, &calls) == nil {
 				for _, c := range calls {
-					text += fmt.Sprintf("\n[Tool call %s id=%s]\n%s\n", c.Function.Name, c.ID, c.Function.Arguments)
+					text += fmt.Sprintf("\n<tool_call id=%q name=%q>%s</tool_call>", c.ID, c.Function.Name,
+						c.Function.Arguments)
 				}
 			}
-		}
-
-		if m.Role == "tool" {
-			text = fmt.Sprintf("[Tool result id=%s]\n%s", m.ToolCallID, text)
 		}
 
 		if strings.TrimSpace(text) == "" {
@@ -113,46 +131,40 @@ func BuildPrompt(req *ChatRequest) []PromptBlock {
 			label = "System"
 		case "assistant":
 			label = "Assistant"
-		case "tool":
-			label = "Tool"
 		}
 
 		out.WriteString("\n\n[" + label + "]\n" + text)
 	}
 
+	out.WriteString("\n\n" + continuationInstruction)
+
 	return []PromptBlock{{Type: "text", Text: out.String()}}
 }
 
-// SeedToolResults maps each tool's name to its last result in the conversation, so that agy calling a tool again
-// on a fresh session gets the result the client already sent, rather than a new call.
-func SeedToolResults(messages []ChatMessage) map[string]string {
-	byID := map[string]string{}
-	byName := map[string]string{}
+// toolCallNames maps each tool call's id to its tool's name, for a result that does not carry the name.
+func toolCallNames(messages []ChatMessage) map[string]string {
+	names := map[string]string{}
 
 	for _, m := range messages {
-		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
-			var calls []struct {
-				ID       string `json:"id"`
-				Function struct {
-					Name string `json:"name"`
-				} `json:"function"`
-			}
-
-			if json.Unmarshal(m.ToolCalls, &calls) == nil {
-				for _, c := range calls {
-					byID[c.ID] = c.Function.Name
-				}
-			}
+		if m.Role != "assistant" || len(m.ToolCalls) == 0 {
+			continue
 		}
 
-		if m.Role == "tool" && m.ToolCallID != "" {
-			if name := byID[m.ToolCallID]; name != "" {
-				byName[name] = messageText(m.Content)
+		var calls []struct {
+			ID       string `json:"id"`
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		}
+
+		if json.Unmarshal(m.ToolCalls, &calls) == nil {
+			for _, c := range calls {
+				names[c.ID] = c.Function.Name
 			}
 		}
 	}
 
-	return byName
+	return names
 }
 
 // ToolsFromOpenAI turns the chat's tool definitions into MCP tools.

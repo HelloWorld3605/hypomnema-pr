@@ -237,6 +237,18 @@ func prompt(mode, id, sid, text string, n int, bridge string, cancelled chan str
 		case <-time.After(20 * time.Second):
 			end(id, "end_turn")
 		}
+	case "native":
+		// A built-in tool of agy's own: a command run on the node.
+		write(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":%q,"update":{"sessionUpdate":`+
+			`"tool_call","toolCallId":"t1","title":"Run command: ls","kind":"execute","status":"in_progress"}}}`, sid)
+
+		select {
+		case <-cancelled:
+			end(id, "cancelled")
+		case <-time.After(5 * time.Second):
+			chunk(sid, "agent_message_chunk", "ran it")
+			end(id, "end_turn")
+		}
 	case "tool":
 		body, _ := json.Marshal(map[string]any{
 			"jsonrpc": "2.0", "id": 7, "method": "tools/call",

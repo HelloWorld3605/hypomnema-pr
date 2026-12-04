@@ -102,7 +102,7 @@ func (s *Service) turn(ctx context.Context, req nodeproto.AgyRequest, emit func(
 
 	opts := TurnOptions{
 		AccountRoot: root, Credentials: req.Credentials,
-		MCPTools: ToolsFromOpenAI(chat.Tools), MCPSeeded: SeedToolResults(chat.Messages),
+		MCPTools: ToolsFromOpenAI(chat.Tools),
 	}
 
 	var sendErr error

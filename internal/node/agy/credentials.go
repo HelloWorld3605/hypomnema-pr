@@ -153,3 +153,29 @@ func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
 
 	return os.Rename(tmp, path)
 }
+
+// relayAgentName is the custom agent every worker runs as.
+const relayAgentName = "hypomnema-relay"
+
+// relayAgent drops agy's default prompt sections and built-in tools, so only the client's tools (through the MCP
+// bridge) can act; mainAgent is required for --agent to find it (Hermes plugin design.md 3.1, measured on agy
+// 1.2.10; the same fields are read by agy 1.5.24's `agents` listing).
+const relayAgent = `---
+name: hypomnema-relay
+description: Model relay; the client runs every tool.
+excludeDefaultComponents: true
+inheritMcp: false
+mainAgent: true
+---
+You are a model behind a gateway. Use only the tools you are offered; the client runs them.
+`
+
+// WriteRelayAgent writes the custom agent into the account's home, where agy reads agents.
+func (d *AccountDir) WriteRelayAgent() error {
+	dir := filepath.Join(d.Root, ".gemini", "config", "agents", relayAgentName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create relay agent dir: %w", err)
+	}
+
+	return writeFileAtomic(filepath.Join(dir, "agent.md"), []byte(relayAgent), 0o600)
+}
