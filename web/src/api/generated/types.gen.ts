@@ -1655,7 +1655,7 @@ export type AgentClis = {
 };
 
 export type AgentCli = {
-  name: 'claude' | 'codex' | 'omp' | 'opencode' | 'agy';
+  name: 'claude' | 'codex' | 'omp' | 'opencode' | 'agy' | 'pi';
   /**
    * The version the owner fixed; absent for Automatic, the latest release.
    */
@@ -4699,6 +4699,94 @@ export type BotOwn = {
   updated_at: string;
 };
 
+export type LookAround = {
+  bot_id: string;
+  on: boolean;
+  /**
+   * Every 4 hours (8, 12, 16 and 20 o'clock) or every 2 hours (8 to 20), in its zone.
+   */
+  every: '4h' | '2h';
+  /**
+   * What to look for, in the owner's words; empty is anything waiting on him.
+   */
+  focus: string;
+  /**
+   * The IANA zone of its hours; empty is the control plane's, which zone_used names.
+   */
+  zone: string;
+  /**
+   * The zone its hours are read in now.
+   */
+  zone_used?: string;
+  /**
+   * When it was last turned on; a slot before it is never caught up. Absent for the default.
+   */
+  since?: string;
+  /**
+   * Why the control plane turned it off after failures in a row; absent when it did not.
+   */
+  stopped_reason?: string;
+  /**
+   * False while the setting was never changed, and so is the default.
+   */
+  stored: boolean;
+  /**
+   * When the next look starts; absent while it is off.
+   */
+  next_look_at?: string;
+  /**
+   * Its last looks, the newest first, at most 10.
+   */
+  looks: Array<LookRun>;
+};
+
+export type LookAroundChange = {
+  on?: boolean;
+  every?: '4h' | '2h';
+  /**
+   * What to look for; at most 500 characters.
+   */
+  focus?: string;
+  /**
+   * An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.
+   */
+  zone?: string;
+};
+
+export type LookRun = {
+  id: string;
+  bot_id: string;
+  /**
+   * The slot it is the look of; absent for a look started by hand.
+   */
+  slot?: string;
+  started_by: 'schedule' | 'manual';
+  /**
+   * held: every model of the explorer's chain had used up its limit; no scheduled look starts before held_until.
+   */
+  state: 'running' | 'succeeded' | 'failed' | 'held';
+  /**
+   * How many things it found waiting.
+   */
+  facts: number;
+  /**
+   * How many suggestions it added or kept in the Inbox.
+   */
+  suggested: number;
+  /**
+   * The model that answered.
+   */
+  model?: string;
+  error?: string;
+  held_until?: string;
+  /**
+   * The control plane stopped while it ran.
+   */
+  interrupted?: boolean;
+  started_at: string;
+  ended_at?: string;
+};
+
 export type BotRepos = {
   /**
    * The repositories, each as NewRun.repo takes it; empty for none.
@@ -6463,9 +6551,9 @@ export type TodoLink = {
 };
 
 /**
- * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
+ * owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's Look around suggests (issue #1811), id the look, only the control plane makes one.
  */
-export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github' | 'account';
+export type TodoSourceKind = 'owner' | 'chat' | 'routine' | 'lark' | 'zalo' | 'whatsapp' | 'telegram' | 'gmail' | 'meeting' | 'github' | 'account' | 'look';
 
 export type TodoSource = {
   kind: TodoSourceKind;
@@ -13014,6 +13102,96 @@ export type SetBotReposResponses = {
 };
 
 export type SetBotReposResponse = SetBotReposResponses[keyof SetBotReposResponses];
+
+export type GetBotLookAroundData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/look-around';
+};
+
+export type GetBotLookAroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetBotLookAroundError = GetBotLookAroundErrors[keyof GetBotLookAroundErrors];
+
+export type GetBotLookAroundResponses = {
+  /**
+   * The setting, when the next look starts, and the last looks, the newest first.
+   */
+  200: LookAround;
+};
+
+export type GetBotLookAroundResponse = GetBotLookAroundResponses[keyof GetBotLookAroundResponses];
+
+export type SetBotLookAroundData = {
+  body: LookAroundChange;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/look-around';
+};
+
+export type SetBotLookAroundErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type SetBotLookAroundError = SetBotLookAroundErrors[keyof SetBotLookAroundErrors];
+
+export type SetBotLookAroundResponses = {
+  /**
+   * The setting as kept.
+   */
+  200: LookAround;
+};
+
+export type SetBotLookAroundResponse = SetBotLookAroundResponses[keyof SetBotLookAroundResponses];
+
+export type StartBotLookData = {
+  body?: never;
+  path: {
+    /**
+     * The Bot's id, which never changes (issue
+     */
+    bot_id: string;
+  };
+  query?: never;
+  url: '/bots/{bot_id}/look-around/looks';
+};
+
+export type StartBotLookErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type StartBotLookError = StartBotLookErrors[keyof StartBotLookErrors];
+
+export type StartBotLookResponses = {
+  /**
+   * The look, running.
+   */
+  202: LookRun;
+};
+
+export type StartBotLookResponse = StartBotLookResponses[keyof StartBotLookResponses];
 
 export type GetBotMemoryData = {
   body?: never;

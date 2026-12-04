@@ -10,6 +10,8 @@ export const cliNames: Record<AgentCli["name"], string> = {
   opencode: "opencode",
   // The official Antigravity CLI: it serves the model gateway's Antigravity turns, not workers (issue #1867).
   agy: "Antigravity CLI (agy)",
+  // pi runs every Bot on the control plane's host rather than on worker nodes (issue #1813).
+  pi: "pi",
 }
 
 const agentCLIs = new Set<string>(Object.keys(cliNames))

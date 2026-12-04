@@ -225,6 +225,32 @@ func TestModelVendorKnowsTencentsHyModels(t *testing.T) {
 	}
 }
 
+// Scenario (issue #997): a reviewer on a Gemini model was refused because no Google model had a vendor. Each family
+// the gateway serves today (hypomnema models list, 2026-12-04) gets its maker; a name that tells nothing stays "".
+func TestModelVendorKnowsTheFamiliesTheGatewayServes(t *testing.T) {
+	t.Parallel()
+	for model, vendor := range map[string]string{
+		"antigravity-subscription/gemini-4-neon-high":   "google",
+		"gemini-3.8-flash-tiered":                       "google",
+		"antigravity-subscription/claude-opus-5-5-high": "anthropic",
+		"gpt-oss-120b":     "openai",
+		"qwen3-coder":      "alibaba",
+		"Qwen/Qwen3-235B":  "alibaba",
+		"qwen4-max":        "alibaba",
+		"kimi-k3":          "moonshot",
+		"minimax-m3":       "minimax",
+		"mimo-v3":          "xiaomi",
+		"nemotron-4-ultra": "nvidia",
+		"grok-5":           "xai",
+		"longcat-flash":    "meituan",
+	} {
+		assert.Equal(t, vendor, profilestore.ModelVendor("omp", model), model)
+	}
+	for _, model := range []string{"iceman", "seaglass", "qmodel_latest", "muse-spark"} {
+		assert.Empty(t, profilestore.ModelVendor("omp", model), model)
+	}
+}
+
 func TestReviewFallsToHy4WhenTheOtherVendorsCannotRun(t *testing.T) {
 	t.Parallel()
 	w := roleWorld(t)

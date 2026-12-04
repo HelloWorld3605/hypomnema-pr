@@ -512,6 +512,10 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 				}
 			}
 
+			if err := s.queueFollowedGitHubHead(ctx, f, st); err != nil {
+				errs = append(errs, err)
+			}
+
 			outcome, err := s.SettlePullRequest(ctx, f, st)
 			if err != nil {
 				errs = append(errs, err)

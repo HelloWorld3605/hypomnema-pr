@@ -285,40 +285,55 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 
 	if spec == nil {
 		var reason string
-		spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
-		if err != nil {
-			return err
-		}
-
-		// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
-		// (issue #1336).
-		triedChain := spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount)
-		if triedChain {
-			spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason, &tried)
+		// When the current entry exhausted its rate_limited retries (issue
+		// #1827), advance down the chain before retrying it again, unless a new
+		// account for its runtime was freed since (#1424).
+		exhausted := r.rateLimitExhausted && !(r.gateway && p.freedSince(r.accounts, r.gatewayObserved))
+		triedBackup := false
+		if exhausted && len(r.chain) > 0 {
+			triedBackup = true
+			spec, r, _, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, "", &tried)
 			if err != nil {
 				return err
 			}
 		}
 
 		if spec == nil {
-			cooling := p.gatewayCoolingUntil(r) != 0
-			shown := or(reason, ReasonAccountsCooling)
-			if cooling {
-				shown = ReasonAccountsCooling
-				if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
-					shown = gatewayCoolingReason(r.model, wait.until)
-				}
+			spec, reason, err = placeTask(ctx, q, p, task, r, host.asking(r), recentExpiries)
+			if err != nil {
+				return err
 			}
-			if triedChain || len(tried) > 0 {
-				lines := p.withOwnLine(task, r, held && !stale, shown, tried, earlier)
-				if shown, err = chainWait(ctx, q, task, shown, lines); err != nil {
+
+			// A Task that waits only for a limit to reset goes down its chain: its role's, or its profile's fallbacks
+			// (issue #1336).
+			triedChain := !triedBackup && spec == nil && len(r.chain) > 0 && (reason == "" || reason == ReasonNoAccount)
+			if triedChain {
+				spec, r, reason, err = placeRoleBackup(ctx, q, p, task, r, host, recentExpiries, reason, &tried)
+				if err != nil {
 					return err
 				}
 			}
-			if cooling {
-				return recordTaskWait(ctx, q, task, shown)
+
+			if spec == nil {
+				cooling := p.gatewayCoolingUntil(r) != 0
+				shown := or(reason, ReasonAccountsCooling)
+				if cooling {
+					shown = ReasonAccountsCooling
+					if wait := p.gatewayCooling[[2]string{r.gatewayRoute, r.model}]; wait.until > now {
+						shown = gatewayCoolingReason(r.model, wait.until)
+					}
+				}
+				if triedChain || triedBackup || len(tried) > 0 {
+					lines := p.withOwnLine(task, r, held && !stale, shown, tried, earlier)
+					if shown, err = chainWait(ctx, q, task, shown, lines); err != nil {
+						return err
+					}
+				}
+				if cooling {
+					return recordTaskWait(ctx, q, task, shown)
+				}
+				return s.waitShowing(ctx, q, now, task, reason, shown, out)
 			}
-			return s.waitShowing(ctx, q, now, task, reason, shown, out)
 		}
 	}
 
@@ -849,6 +864,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 	if err != nil {
 		return nil, r, err
 	}
+	exhausted, err := exhaustedRateLimitEntries(ctx, q, last, len(r.chain))
+	if err != nil {
+		return nil, r, err
+	}
 	for index := range r.chainIndex {
 		name := entryName(r.chain[index])
 		if vendor := profilestore.ModelVendor(r.chain[index].Runtime, r.chain[index].Model); vendor != "" && refused[vendor] {
@@ -862,6 +881,10 @@ func placeEarlierEntry(ctx context.Context, q *store.Queries, p *placement, task
 		}
 		if err != nil {
 			return nil, r, err
+		}
+		if settledAt, ok := exhausted[r.chain[index]]; ok && !(earlier.gateway && p.freedSince(earlier.accounts, settledAt)) {
+			*tried = append(*tried, name+": skipped, rate limit kept moving")
+			continue
 		}
 		earlier.stored, earlier.fresh = r.stored, len(r.stored) > 0 && entryIndex(r.stored, r.chain[index]) < 0
 		if rests := p.roleCoolingUntil(earlier); rests != 0 {

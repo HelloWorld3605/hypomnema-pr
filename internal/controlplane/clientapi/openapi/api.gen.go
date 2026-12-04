@@ -196,6 +196,7 @@ const (
 	AgentCLINameCodex    AgentCLIName = "codex"
 	AgentCLINameOmp      AgentCLIName = "omp"
 	AgentCLINameOpencode AgentCLIName = "opencode"
+	AgentCLINamePi       AgentCLIName = "pi"
 )
 
 // Valid indicates whether the value is a known member of the AgentCLIName enum.
@@ -210,6 +211,8 @@ func (e AgentCLIName) Valid() bool {
 	case AgentCLINameOmp:
 		return true
 	case AgentCLINameOpencode:
+		return true
+	case AgentCLINamePi:
 		return true
 	default:
 		return false
@@ -1524,6 +1527,84 @@ func (e ListeningGroup) Valid() bool {
 	case Unverified:
 		return true
 	case Working:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookAroundEvery.
+const (
+	LookEvery2h LookAroundEvery = "2h"
+	LookEvery4h LookAroundEvery = "4h"
+)
+
+// Valid indicates whether the value is a known member of the LookAroundEvery enum.
+func (e LookAroundEvery) Valid() bool {
+	switch e {
+	case LookEvery2h:
+		return true
+	case LookEvery4h:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookAroundChangeEvery.
+const (
+	LookChangeEvery2h LookAroundChangeEvery = "2h"
+	LookChangeEvery4h LookAroundChangeEvery = "4h"
+)
+
+// Valid indicates whether the value is a known member of the LookAroundChangeEvery enum.
+func (e LookAroundChangeEvery) Valid() bool {
+	switch e {
+	case LookChangeEvery2h:
+		return true
+	case LookChangeEvery4h:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookRunStartedBy.
+const (
+	LookByHand     LookRunStartedBy = "manual"
+	LookBySchedule LookRunStartedBy = "schedule"
+)
+
+// Valid indicates whether the value is a known member of the LookRunStartedBy enum.
+func (e LookRunStartedBy) Valid() bool {
+	switch e {
+	case LookByHand:
+		return true
+	case LookBySchedule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LookRunState.
+const (
+	LookFailed    LookRunState = "failed"
+	LookHeld      LookRunState = "held"
+	LookRunning   LookRunState = "running"
+	LookSucceeded LookRunState = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the LookRunState enum.
+func (e LookRunState) Valid() bool {
+	switch e {
+	case LookFailed:
+		return true
+	case LookHeld:
+		return true
+	case LookRunning:
+		return true
+	case LookSucceeded:
 		return true
 	default:
 		return false
@@ -2893,6 +2974,7 @@ const (
 	TodoSourceKindGithub   TodoSourceKind = "github"
 	TodoSourceKindGmail    TodoSourceKind = "gmail"
 	TodoSourceKindLark     TodoSourceKind = "lark"
+	TodoSourceKindLook     TodoSourceKind = "look"
 	TodoSourceKindMeeting  TodoSourceKind = "meeting"
 	TodoSourceKindOwner    TodoSourceKind = "owner"
 	TodoSourceKindRoutine  TodoSourceKind = "routine"
@@ -2913,6 +2995,8 @@ func (e TodoSourceKind) Valid() bool {
 	case TodoSourceKindGmail:
 		return true
 	case TodoSourceKindLark:
+		return true
+	case TodoSourceKindLook:
 		return true
 	case TodoSourceKindMeeting:
 		return true
@@ -6693,6 +6777,92 @@ type ListeningSwitch struct {
 	On bool `json:"on"`
 }
 
+// LookAround defines model for LookAround.
+type LookAround struct {
+	BotId string `json:"bot_id"`
+
+	// Every Every 4 hours (8, 12, 16 and 20 o'clock) or every 2 hours (8 to 20), in its zone.
+	Every LookAroundEvery `json:"every"`
+
+	// Focus What to look for, in the owner's words; empty is anything waiting on him.
+	Focus string `json:"focus"`
+
+	// Looks Its last looks, the newest first, at most 10.
+	Looks []LookRun `json:"looks"`
+
+	// NextLookAt When the next look starts; absent while it is off.
+	NextLookAt *time.Time `json:"next_look_at,omitempty"`
+	On         bool       `json:"on"`
+
+	// Since When it was last turned on; a slot before it is never caught up. Absent for the default.
+	Since *time.Time `json:"since,omitempty"`
+
+	// StoppedReason Why the control plane turned it off after failures in a row; absent when it did not.
+	StoppedReason *string `json:"stopped_reason,omitempty"`
+
+	// Stored False while the setting was never changed, and so is the default.
+	Stored bool `json:"stored"`
+
+	// Zone The IANA zone of its hours; empty is the control plane's, which zone_used names.
+	Zone string `json:"zone"`
+
+	// ZoneUsed The zone its hours are read in now.
+	ZoneUsed *string `json:"zone_used,omitempty"`
+}
+
+// LookAroundEvery Every 4 hours (8, 12, 16 and 20 o'clock) or every 2 hours (8 to 20), in its zone.
+type LookAroundEvery string
+
+// LookAroundChange defines model for LookAroundChange.
+type LookAroundChange struct {
+	Every *LookAroundChangeEvery `json:"every,omitempty"`
+
+	// Focus What to look for; at most 500 characters.
+	Focus *string `json:"focus,omitempty"`
+	On    *bool   `json:"on,omitempty"`
+
+	// Zone An IANA zone, such as Asia/Ho_Chi_Minh; empty for the control plane's.
+	Zone *string `json:"zone,omitempty"`
+}
+
+// LookAroundChangeEvery defines model for LookAroundChange.Every.
+type LookAroundChangeEvery string
+
+// LookRun defines model for LookRun.
+type LookRun struct {
+	BotId   string     `json:"bot_id"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	Error   *string    `json:"error,omitempty"`
+
+	// Facts How many things it found waiting.
+	Facts     int        `json:"facts"`
+	HeldUntil *time.Time `json:"held_until,omitempty"`
+	Id        string     `json:"id"`
+
+	// Interrupted The control plane stopped while it ran.
+	Interrupted *bool `json:"interrupted,omitempty"`
+
+	// Model The model that answered.
+	Model *string `json:"model,omitempty"`
+
+	// Slot The slot it is the look of; absent for a look started by hand.
+	Slot      *time.Time       `json:"slot,omitempty"`
+	StartedAt time.Time        `json:"started_at"`
+	StartedBy LookRunStartedBy `json:"started_by"`
+
+	// State held: every model of the explorer's chain had used up its limit; no scheduled look starts before held_until.
+	State LookRunState `json:"state"`
+
+	// Suggested How many suggestions it added or kept in the Inbox.
+	Suggested int `json:"suggested"`
+}
+
+// LookRunStartedBy defines model for LookRun.StartedBy.
+type LookRunStartedBy string
+
+// LookRunState held: every model of the explorer's chain had used up its limit; no scheduled look starts before held_until.
+type LookRunState string
+
 // MachineProvider defines model for MachineProvider.
 type MachineProvider struct {
 	Id   string              `json:"id"`
@@ -7627,7 +7797,7 @@ type NewTodoSource struct {
 	// Id The chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, or the meeting's; those only.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's Look around suggests (issue #1811), id the look, only the control plane makes one.
 	Kind  *TodoSourceKind `json:"kind,omitempty"`
 	Quote *string         `json:"quote,omitempty"`
 
@@ -9506,7 +9676,7 @@ type TodoSource struct {
 	// Id The chat, the Routine's run, the chat's id at Lark, Zalo, WhatsApp or Telegram, the Gmail thread's id, the meeting, or a GitHub issue's or pull request's owner/name#number.
 	Id *string `json:"id,omitempty"`
 
-	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
+	// Kind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's Look around suggests (issue #1811), id the look, only the control plane makes one.
 	Kind TodoSourceKind `json:"kind"`
 
 	// Quote The words it came from.
@@ -9516,7 +9686,7 @@ type TodoSource struct {
 	Ref *TodoLink `json:"ref,omitempty"`
 }
 
-// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one.
+// TodoSourceKind owner, written by hand; chat, a Bot in a chat with the owner; routine, a Bot in a Routine's run; lark, zalo, whatsapp and telegram, a Bot reading a chat of the owner's own account there; gmail, a Bot reading a thread of his Gmail; meeting, a Bot reading a meeting he recorded; github, a call of the owner's GitHub App on an issue or pull request by someone who may write to its repository, only the control plane makes one; account, a problem the control plane found with the owner's subscription accounts, such as a ChatGPT workspace deactivated (issue #1414), id what it is about, only the control plane makes one; look, a next step a Bot's Look around suggests (issue #1811), id the look, only the control plane makes one.
 type TodoSourceKind string
 
 // TodoState proposed waits for the owner; open is to be done; doing, a Bot is on it; review, the Bot's action waits for an Approval; done, dropped and duplicate are closed.
@@ -11225,6 +11395,9 @@ type RenameBotJSONRequestBody = BotChange
 // PutBotJSONRequestBody defines body for PutBot for application/json ContentType.
 type PutBotJSONRequestBody = BotSettings
 
+// SetBotLookAroundJSONRequestBody defines body for SetBotLookAround for application/json ContentType.
+type SetBotLookAroundJSONRequestBody = LookAroundChange
+
 // ChangeBotMemoryJSONRequestBody defines body for ChangeBotMemory for application/json ContentType.
 type ChangeBotMemoryJSONRequestBody = MemoryChange
 
@@ -12324,6 +12497,38 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /bots/{bot_id} (the `PutBot` operationId).
 	PutBot(ctx context.Context, botId BotID, body PutBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetBotLookAround A Bot's Look around, its next look and its last looks
+	//
+	// Look around (issue #1811): a few times a day, from 8 AM to 8 PM in its zone, the Bot reads what waits on the owner and suggests up to five next steps as proposed items of his Inbox. A Bot whose setting was never changed has the default: on for the main Bot, off for the others.
+	//
+	// Corresponds with GET /bots/{bot_id}/look-around (the `GetBotLookAround` operationId).
+	GetBotLookAround(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBotLookAroundWithBody Change a Bot's Look around; only the owner
+	//
+	// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+	SetBotLookAroundWithBody(ctx context.Context, botId BotID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetBotLookAround Change a Bot's Look around; only the owner
+	//
+	// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+	SetBotLookAround(ctx context.Context, botId BotID, body SetBotLookAroundJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StartBotLook Look around now; only the owner
+	//
+	// Starts a look of the Bot at once, on or off, and answers while it runs; a look within an hour before a slot stands in for it. A look of the Bot that runs is a conflict.
+	//
+	// Corresponds with POST /bots/{bot_id}/look-around/looks (the `StartBotLook` operationId).
+	StartBotLook(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetBotMemory A Bot's memory, the same in every chat with it
 	//
@@ -16553,6 +16758,78 @@ func (c *Client) PutBotWithBody(ctx context.Context, botId BotID, contentType st
 // Corresponds with PUT /bots/{bot_id} (the `PutBot` operationId).
 func (c *Client) PutBot(ctx context.Context, botId BotID, body PutBotJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutBotRequest(c.Server, botId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetBotLookAround A Bot's Look around, its next look and its last looks
+//
+// Look around (issue #1811): a few times a day, from 8 AM to 8 PM in its zone, the Bot reads what waits on the owner and suggests up to five next steps as proposed items of his Inbox. A Bot whose setting was never changed has the default: on for the main Bot, off for the others.
+//
+// Corresponds with GET /bots/{bot_id}/look-around (the `GetBotLookAround` operationId).
+func (c *Client) GetBotLookAround(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBotLookAroundRequest(c.Server, botId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBotLookAroundWithBody Change a Bot's Look around; only the owner
+//
+// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+func (c *Client) SetBotLookAroundWithBody(ctx context.Context, botId BotID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBotLookAroundRequestWithBody(c.Server, botId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetBotLookAround Change a Bot's Look around; only the owner
+//
+// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+func (c *Client) SetBotLookAround(ctx context.Context, botId BotID, body SetBotLookAroundJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetBotLookAroundRequest(c.Server, botId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StartBotLook Look around now; only the owner
+//
+// Starts a look of the Bot at once, on or off, and answers while it runs; a look within an hour before a slot stands in for it. A look of the Bot that runs is a conflict.
+//
+// Corresponds with POST /bots/{bot_id}/look-around/looks (the `StartBotLook` operationId).
+func (c *Client) StartBotLook(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStartBotLookRequest(c.Server, botId)
 	if err != nil {
 		return nil, err
 	}
@@ -25919,6 +26196,121 @@ func NewPutBotRequestWithBody(server string, botId BotID, contentType string, bo
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetBotLookAroundRequest constructs an http.Request for the GetBotLookAround method
+func NewGetBotLookAroundRequest(server string, botId BotID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/bots/%s/look-around", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetBotLookAroundRequest calls the generic SetBotLookAround builder with application/json body
+func NewSetBotLookAroundRequest(server string, botId BotID, body SetBotLookAroundJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetBotLookAroundRequestWithBody(server, botId, "application/json", bodyReader)
+}
+
+// NewSetBotLookAroundRequestWithBody constructs an http.Request for the SetBotLookAround method, with any body, and a specified content type
+func NewSetBotLookAroundRequestWithBody(server string, botId BotID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/bots/%s/look-around", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewStartBotLookRequest constructs an http.Request for the StartBotLook method
+func NewStartBotLookRequest(server string, botId BotID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "bot_id", botId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/bots/%s/look-around/looks", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -40835,6 +41227,42 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /bots/{bot_id} (the `PutBot` operationId).
 	PutBotWithResponse(ctx context.Context, botId BotID, body PutBotJSONRequestBody, reqEditors ...RequestEditorFn) (*PutBotResponse, error)
 
+	// GetBotLookAroundWithResponse A Bot's Look around, its next look and its last looks
+	//
+	// Look around (issue #1811): a few times a day, from 8 AM to 8 PM in its zone, the Bot reads what waits on the owner and suggests up to five next steps as proposed items of his Inbox. A Bot whose setting was never changed has the default: on for the main Bot, off for the others.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /bots/{bot_id}/look-around (the `GetBotLookAround` operationId).
+	GetBotLookAroundWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*GetBotLookAroundResponse, error)
+
+	// SetBotLookAroundWithBodyWithResponse Change a Bot's Look around; only the owner
+	//
+	// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+	SetBotLookAroundWithBodyWithResponse(ctx context.Context, botId BotID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBotLookAroundResponse, error)
+
+	// SetBotLookAroundWithResponse Change a Bot's Look around; only the owner
+	//
+	// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+	SetBotLookAroundWithResponse(ctx context.Context, botId BotID, body SetBotLookAroundJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBotLookAroundResponse, error)
+
+	// StartBotLookWithResponse Look around now; only the owner
+	//
+	// Starts a look of the Bot at once, on or off, and answers while it runs; a look within an hour before a slot stands in for it. A look of the Bot that runs is a conflict.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /bots/{bot_id}/look-around/looks (the `StartBotLook` operationId).
+	StartBotLookWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*StartBotLookResponse, error)
+
 	// GetBotMemoryWithResponse A Bot's memory, the same in every chat with it
 	//
 	// The same Memory as a profile's (issue #1336): the Bot's entries, one per line. Its notes are read through /memory-notes. A Bot's token reads its own Bot's.
@@ -46386,6 +46814,150 @@ func (r PutBotResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PutBotResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetBotLookAroundResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LookAround
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetBotLookAroundResponse) GetJSON200() *LookAround {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetBotLookAroundResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetBotLookAroundResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetBotLookAroundResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetBotLookAroundResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetBotLookAroundResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetBotLookAroundResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *LookAround
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetBotLookAroundResponse) GetJSON200() *LookAround {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetBotLookAroundResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetBotLookAroundResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetBotLookAroundResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetBotLookAroundResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetBotLookAroundResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StartBotLookResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *LookRun
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r StartBotLookResponse) GetJSON202() *LookRun {
+	return r.JSON202
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r StartBotLookResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StartBotLookResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StartBotLookResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StartBotLookResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StartBotLookResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -61917,6 +62489,66 @@ func (c *ClientWithResponses) PutBotWithResponse(ctx context.Context, botId BotI
 	return ParsePutBotResponse(rsp)
 }
 
+// GetBotLookAroundWithResponse A Bot's Look around, its next look and its last looks
+//
+// Look around (issue #1811): a few times a day, from 8 AM to 8 PM in its zone, the Bot reads what waits on the owner and suggests up to five next steps as proposed items of his Inbox. A Bot whose setting was never changed has the default: on for the main Bot, off for the others.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /bots/{bot_id}/look-around (the `GetBotLookAround` operationId).
+func (c *ClientWithResponses) GetBotLookAroundWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*GetBotLookAroundResponse, error) {
+	rsp, err := c.GetBotLookAround(ctx, botId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetBotLookAroundResponse(rsp)
+}
+
+// SetBotLookAroundWithBodyWithResponse Change a Bot's Look around; only the owner
+//
+// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+func (c *ClientWithResponses) SetBotLookAroundWithBodyWithResponse(ctx context.Context, botId BotID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetBotLookAroundResponse, error) {
+	rsp, err := c.SetBotLookAroundWithBody(ctx, botId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBotLookAroundResponse(rsp)
+}
+
+// SetBotLookAroundWithResponse Change a Bot's Look around; only the owner
+//
+// Only what the body names changes. Turning it on clears why the control plane turned it off and catches up no slot from before.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PATCH /bots/{bot_id}/look-around (the `SetBotLookAround` operationId).
+func (c *ClientWithResponses) SetBotLookAroundWithResponse(ctx context.Context, botId BotID, body SetBotLookAroundJSONRequestBody, reqEditors ...RequestEditorFn) (*SetBotLookAroundResponse, error) {
+	rsp, err := c.SetBotLookAround(ctx, botId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetBotLookAroundResponse(rsp)
+}
+
+// StartBotLookWithResponse Look around now; only the owner
+//
+// Starts a look of the Bot at once, on or off, and answers while it runs; a look within an hour before a slot stands in for it. A look of the Bot that runs is a conflict.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /bots/{bot_id}/look-around/looks (the `StartBotLook` operationId).
+func (c *ClientWithResponses) StartBotLookWithResponse(ctx context.Context, botId BotID, reqEditors ...RequestEditorFn) (*StartBotLookResponse, error) {
+	rsp, err := c.StartBotLook(ctx, botId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStartBotLookResponse(rsp)
+}
+
 // GetBotMemoryWithResponse A Bot's memory, the same in every chat with it
 //
 // The same Memory as a profile's (issue #1336): the Bot's entries, one per line. Its notes are read through /memory-notes. A Bot's token reads its own Bot's.
@@ -69431,6 +70063,105 @@ func ParsePutBotResponse(rsp *http.Response) (*PutBotResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetBotLookAroundResponse parses an HTTP response from a GetBotLookAroundWithResponse call
+func ParseGetBotLookAroundResponse(rsp *http.Response) (*GetBotLookAroundResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetBotLookAroundResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LookAround
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetBotLookAroundResponse parses an HTTP response from a SetBotLookAroundWithResponse call
+func ParseSetBotLookAroundResponse(rsp *http.Response) (*SetBotLookAroundResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetBotLookAroundResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest LookAround
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStartBotLookResponse parses an HTTP response from a StartBotLookWithResponse call
+func ParseStartBotLookResponse(rsp *http.Response) (*StartBotLookResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StartBotLookResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest LookRun
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -79707,6 +80438,15 @@ type ServerInterface interface {
 	// PutBot Change a Bot's settings; the owner, or the main Bot from its chat
 	// (PUT /bots/{bot_id})
 	PutBot(w http.ResponseWriter, r *http.Request, botId BotID)
+	// GetBotLookAround A Bot's Look around, its next look and its last looks
+	// (GET /bots/{bot_id}/look-around)
+	GetBotLookAround(w http.ResponseWriter, r *http.Request, botId BotID)
+	// SetBotLookAround Change a Bot's Look around; only the owner
+	// (PATCH /bots/{bot_id}/look-around)
+	SetBotLookAround(w http.ResponseWriter, r *http.Request, botId BotID)
+	// StartBotLook Look around now; only the owner
+	// (POST /bots/{bot_id}/look-around/looks)
+	StartBotLook(w http.ResponseWriter, r *http.Request, botId BotID)
 	// GetBotMemory A Bot's memory, the same in every chat with it
 	// (GET /bots/{bot_id}/memory)
 	GetBotMemory(w http.ResponseWriter, r *http.Request, botId BotID)
@@ -81784,6 +82524,84 @@ func (siw *ServerInterfaceWrapper) PutBot(w http.ResponseWriter, r *http.Request
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutBot(w, r, botId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBotLookAround operation middleware
+func (siw *ServerInterfaceWrapper) GetBotLookAround(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bot_id" -------------
+	var botId BotID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBotLookAround(w, r, botId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetBotLookAround operation middleware
+func (siw *ServerInterfaceWrapper) SetBotLookAround(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bot_id" -------------
+	var botId BotID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetBotLookAround(w, r, botId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartBotLook operation middleware
+func (siw *ServerInterfaceWrapper) StartBotLook(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bot_id" -------------
+	var botId BotID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bot_id", r.PathValue("bot_id"), &botId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bot_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartBotLook(w, r, botId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -91854,6 +92672,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/skills", wrapper.ListBotSkills)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/tools", wrapper.ListBotTools)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/bots/{bot_id}/repos", wrapper.SetBotRepos)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/look-around", wrapper.GetBotLookAround)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/bots/{bot_id}/look-around", wrapper.SetBotLookAround)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots/{bot_id}/look-around/looks", wrapper.StartBotLook)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.GetBotMemory)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.ChangeBotMemory)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/bots/{bot_id}/memory", wrapper.SetBotMemory)
@@ -93657,6 +94478,124 @@ type PutBotdefaultJSONResponse struct {
 }
 
 func (response PutBotdefaultJSONResponse) VisitPutBotResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBotLookAroundRequestObject struct {
+	BotId BotID `json:"bot_id"`
+}
+
+type GetBotLookAroundResponseObject interface {
+	VisitGetBotLookAroundResponse(w http.ResponseWriter) error
+}
+
+type GetBotLookAround200JSONResponse LookAround
+
+func (response GetBotLookAround200JSONResponse) VisitGetBotLookAroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBotLookArounddefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetBotLookArounddefaultJSONResponse) VisitGetBotLookAroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBotLookAroundRequestObject struct {
+	BotId BotID `json:"bot_id"`
+	Body  *SetBotLookAroundJSONRequestBody
+}
+
+type SetBotLookAroundResponseObject interface {
+	VisitSetBotLookAroundResponse(w http.ResponseWriter) error
+}
+
+type SetBotLookAround200JSONResponse LookAround
+
+func (response SetBotLookAround200JSONResponse) VisitSetBotLookAroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBotLookArounddefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SetBotLookArounddefaultJSONResponse) VisitSetBotLookAroundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBotLookRequestObject struct {
+	BotId BotID `json:"bot_id"`
+}
+
+type StartBotLookResponseObject interface {
+	VisitStartBotLookResponse(w http.ResponseWriter) error
+}
+
+type StartBotLook202JSONResponse LookRun
+
+func (response StartBotLook202JSONResponse) VisitStartBotLookResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBotLookdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response StartBotLookdefaultJSONResponse) VisitStartBotLookResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -106141,6 +107080,15 @@ type StrictServerInterface interface {
 	// PutBot Change a Bot's settings; the owner, or the main Bot from its chat
 	// (PUT /bots/{bot_id})
 	PutBot(ctx context.Context, request PutBotRequestObject) (PutBotResponseObject, error)
+	// GetBotLookAround A Bot's Look around, its next look and its last looks
+	// (GET /bots/{bot_id}/look-around)
+	GetBotLookAround(ctx context.Context, request GetBotLookAroundRequestObject) (GetBotLookAroundResponseObject, error)
+	// SetBotLookAround Change a Bot's Look around; only the owner
+	// (PATCH /bots/{bot_id}/look-around)
+	SetBotLookAround(ctx context.Context, request SetBotLookAroundRequestObject) (SetBotLookAroundResponseObject, error)
+	// StartBotLook Look around now; only the owner
+	// (POST /bots/{bot_id}/look-around/looks)
+	StartBotLook(ctx context.Context, request StartBotLookRequestObject) (StartBotLookResponseObject, error)
 	// GetBotMemory A Bot's memory, the same in every chat with it
 	// (GET /bots/{bot_id}/memory)
 	GetBotMemory(ctx context.Context, request GetBotMemoryRequestObject) (GetBotMemoryResponseObject, error)
@@ -108303,6 +109251,91 @@ func (sh *strictHandler) PutBot(w http.ResponseWriter, r *http.Request, botId Bo
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutBotResponseObject); ok {
 		if err := validResponse.VisitPutBotResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBotLookAround operation middleware
+func (sh *strictHandler) GetBotLookAround(w http.ResponseWriter, r *http.Request, botId BotID) {
+	var request GetBotLookAroundRequestObject
+
+	request.BotId = botId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetBotLookAround(ctx, request.(GetBotLookAroundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBotLookAround")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBotLookAroundResponseObject); ok {
+		if err := validResponse.VisitGetBotLookAroundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetBotLookAround operation middleware
+func (sh *strictHandler) SetBotLookAround(w http.ResponseWriter, r *http.Request, botId BotID) {
+	var request SetBotLookAroundRequestObject
+
+	request.BotId = botId
+
+	var body SetBotLookAroundJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetBotLookAround(ctx, request.(SetBotLookAroundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetBotLookAround")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetBotLookAroundResponseObject); ok {
+		if err := validResponse.VisitSetBotLookAroundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartBotLook operation middleware
+func (sh *strictHandler) StartBotLook(w http.ResponseWriter, r *http.Request, botId BotID) {
+	var request StartBotLookRequestObject
+
+	request.BotId = botId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartBotLook(ctx, request.(StartBotLookRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartBotLook")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartBotLookResponseObject); ok {
+		if err := validResponse.VisitStartBotLookResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

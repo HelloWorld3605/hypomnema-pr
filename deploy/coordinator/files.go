@@ -4,7 +4,11 @@
 // binary in one package, OpenClaw checks its launcher against the release).
 package coordinator
 
-import "embed"
+import (
+	"embed"
+	"encoding/json"
+	"strings"
+)
 
 // Files are this folder's files, at their names.
 //
@@ -12,3 +16,23 @@ import "embed"
 //go:embed package.json package-lock.json pi-background.mts pi-image-eviction.mts pi-read-run.mts
 //go:embed setup-box.sh setup-coordinator.sh
 var Files embed.FS
+
+// PiPackage is the npm package name of pi, the coordinator's coding agent.
+const PiPackage = "@earendil-works/pi-coding-agent"
+
+// PiPinVersion is the version of pi pinned in this release's embedded package.json.
+func PiPinVersion() string {
+	raw, err := Files.ReadFile("package.json")
+	if err != nil {
+		return ""
+	}
+
+	var pkg struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := json.Unmarshal(raw, &pkg); err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(pkg.Dependencies[PiPackage])
+}

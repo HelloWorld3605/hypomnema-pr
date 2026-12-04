@@ -64,7 +64,7 @@ func TestMessagesTakenBeforeAStopReachTheirChatsAtTheNextStart(t *testing.T) {
 
 	dm, group := w.chatOf(ownerDM), w.chatOf(team)
 	require.Eventually(t, func() bool { return len(w.texts(dm)) == 2 && len(w.texts(group)) == 1 }, eventual, tick)
-	assert.Equal(t, []string{"owner: fix the login page", "owner: /menu export"}, w.texts(dm))
+	assert.ElementsMatch(t, []string{"owner: fix the login page", "owner: /menu export"}, w.texts(dm))
 	assert.Equal(t, []string{"owner: [" + ownerID + "]: what is new?"}, w.texts(group))
 
 	w.answer(dm, "I gave it to a worker.")

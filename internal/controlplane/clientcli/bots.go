@@ -273,7 +273,14 @@ func botsShow(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		return err
 	}
 
-	return e.print(fs, b, func() { printBot(e, b) })
+	return e.print(fs, b, func() {
+		printBot(e, b)
+
+		// Its Look around (issue #1811), when the control plane can say it.
+		if resp, err := e.api.GetBotLookAroundWithResponse(ctx, b.Id); err == nil && resp.JSON200 != nil {
+			e.printf("%s\n", lookAroundLine(*resp.JSON200))
+		}
+	})
 }
 
 // supersetScopes is a Bot's scopes with those of one Superset Connection as
@@ -446,7 +453,9 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 
 	// Only --repos given changes no setting: the Bot is not saved again.
 	settings := false
-	fs.Visit(func(f *flag.Flag) { settings = settings || (f.Name != "repos" && f.Name != "json") })
+	fs.Visit(func(f *flag.Flag) {
+		settings = settings || (f.Name != "repos" && f.Name != "json" && !strings.HasPrefix(f.Name, "look-around"))
+	})
 
 	saved := had
 	if had == nil || settings {
@@ -471,7 +480,145 @@ func botsSet(ctx context.Context, e *env, fs *flag.FlagSet) error {
 		saved = resp.JSON200
 	}
 
-	return e.print(fs, saved, func() { printBot(e, saved) })
+	// Look around (issue #1811) is set apart from its settings too, by the owner only.
+	look, looked, err := setLookAround(ctx, e, fs, saved.Id)
+	if err != nil {
+		return err
+	}
+
+	return e.print(fs, saved, func() {
+		printBot(e, saved)
+
+		if looked {
+			e.printf("%s\n", lookAroundLine(look))
+		}
+	})
+}
+
+// setLookAround changes what the --look-around flags name of the Bot's Look around; given is false when none is.
+func setLookAround(ctx context.Context, e *env, fs *flag.FlagSet, bot string,
+) (look openapi.LookAround, given bool, err error) {
+	var c openapi.LookAroundChange
+
+	fs.Visit(func(f *flag.Flag) {
+		v := f.Value.String()
+
+		switch f.Name {
+		case "look-around":
+			given = true
+			c.On = new(v == "on")
+		case "look-around-every":
+			given = true
+			c.Every = new(openapi.LookAroundChangeEvery(v))
+		case "look-around-focus":
+			given = true
+			c.Focus = &v
+		case "look-around-zone":
+			given = true
+			c.Zone = &v
+		}
+	})
+
+	if !given {
+		return look, false, nil
+	}
+
+	if v := str(fs, "look-around"); isSet(fs, "look-around") && v != "on" && v != "off" {
+		return look, true, fmt.Errorf("--look-around is on or off, not %q", v)
+	}
+
+	if c.Every != nil && !c.Every.Valid() {
+		return look, true, fmt.Errorf("--look-around-every is 4h or 2h, not %q", *c.Every)
+	}
+
+	resp, err := e.api.SetBotLookAroundWithResponse(ctx, bot, c)
+	if err != nil {
+		return look, true, fmt.Errorf("setting the look around of bot %s: %w", bot, err)
+	}
+
+	if resp.JSON200 == nil {
+		return look, true, apiError("setting the look around of bot "+bot, resp.StatusCode(), resp.JSONDefault)
+	}
+
+	return *resp.JSON200, true, nil
+}
+
+// lookAroundLine says a Bot's Look around in one line, as bots show and bots set print it.
+func lookAroundLine(l openapi.LookAround) string {
+	if !l.On {
+		line := "look around: off"
+		if r := val(l.StoppedReason); r != "" {
+			line += " (stopped: " + r + ")"
+		}
+
+		return line
+	}
+
+	line := fmt.Sprintf("look around: on, every %s, 8 AM to 8 PM %s", l.Every, cmp.Or(val(l.ZoneUsed), l.Zone, "UTC"))
+	if l.NextLookAt != nil {
+		line += ", next " + l.NextLookAt.Local().Format("2006-01-02 15:04")
+	}
+
+	if l.Focus != "" {
+		line += ", looking for: " + l.Focus
+	}
+
+	return line
+}
+
+// botsLook shows a Bot's Look around and its last looks, or with --now starts a look.
+func botsLook(ctx context.Context, e *env, fs *flag.FlagSet) error {
+	b, err := findBot(ctx, e, fs.Arg(0))
+	if err != nil {
+		return err
+	}
+
+	if boolean(fs, "now") {
+		resp, err := e.api.StartBotLookWithResponse(ctx, b.Id)
+		if err != nil {
+			return fmt.Errorf("looking around as bot %s: %w", fs.Arg(0), err)
+		}
+
+		if resp.JSON202 == nil {
+			return apiError("looking around as bot "+fs.Arg(0), resp.StatusCode(), resp.JSONDefault)
+		}
+
+		run := resp.JSON202
+
+		return e.print(fs, run, func() {
+			e.printf("%s\tlooking around; its suggestions come to your Inbox. Read it with `hypomnema bots look %s`.\n",
+				run.Id, fs.Arg(0))
+		})
+	}
+
+	resp, err := e.api.GetBotLookAroundWithResponse(ctx, b.Id)
+	if err != nil {
+		return fmt.Errorf("reading the look around of bot %s: %w", fs.Arg(0), err)
+	}
+
+	if resp.JSON200 == nil {
+		return apiError("reading the look around of bot "+fs.Arg(0), resp.StatusCode(), resp.JSONDefault)
+	}
+
+	l := resp.JSON200
+
+	return e.print(fs, l, func() {
+		e.printf("%s\n", lookAroundLine(*l))
+
+		for _, r := range l.Looks {
+			line := fmt.Sprintf("%s\t%s\t%s\t%s\tfound %d, suggested %d", r.Id, r.StartedAt.Local().Format("2006-01-02 15:04"),
+				r.StartedBy, r.State, r.Facts, r.Suggested)
+			if m := val(r.Model); m != "" {
+				line += "\t" + m
+			}
+
+			if msg := val(r.Error); msg != "" {
+				line += "\t" + msg
+			}
+
+			e.printf("%s\n", line)
+		}
+	})
 }
 
 // saveBot makes the Bot named when had is nil, else saves set as its settings.

@@ -90,6 +90,7 @@ import {
   lifetime,
   limitsWhy,
   needsFix,
+  resetLabel,
   subscriptionState,
   subscriptionsOf,
   freeProvidersOf,
@@ -1009,30 +1010,35 @@ function LimitBars({ account }: { account: Account }) {
 
   return (
     <div className="flex flex-col gap-1 pt-0.5 text-xs" data-testid="limits">
-      {data.windows.map((window) => (
-        <div
-          key={window.name}
-          className="grid max-w-md grid-cols-1 items-center gap-x-2 gap-y-1 sm:grid-cols-[10.5rem_minmax(0,1fr)] sm:gap-y-0"
-        >
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            {window.name.startsWith("week") ? (
-              <CalendarDays className="size-3 shrink-0" aria-hidden />
-            ) : (
-              <Timer className="size-3 shrink-0" aria-hidden />
+      {data.windows.map((window) => {
+        const reset = resetLabel(window.resets_at)
+        return (
+          <div
+            key={window.name}
+            className="grid max-w-md grid-cols-1 items-center gap-x-2 gap-y-1 sm:grid-cols-[10.5rem_minmax(0,1fr)] sm:gap-y-0"
+          >
+            <span className="inline-flex items-center gap-1 text-muted-foreground">
+              {window.name.startsWith("week") ? (
+                <CalendarDays className="size-3 shrink-0" aria-hidden />
+              ) : (
+                <Timer className="size-3 shrink-0" aria-hidden />
+              )}
+              <span className="truncate">{windowName(window.name)}</span>
+            </span>
+            <Meter
+              label={`${windowName(window.name)} used by ${account.label}`}
+              value={window.used_percent}
+              connected={account.status === "active"}
+              title={`${Math.round(100 - window.used_percent)}% left`}
+            />
+            {reset && (
+              <span className="whitespace-nowrap text-muted-foreground sm:col-start-2">
+                {reset}
+              </span>
             )}
-            <span className="truncate">{windowName(window.name)}</span>
-          </span>
-          <Meter
-            label={`${windowName(window.name)} used by ${account.label}`}
-            value={window.used_percent}
-            connected={account.status === "active"}
-            title={`${Math.round(100 - window.used_percent)}% left`}
-          />
-          <span className="whitespace-nowrap text-muted-foreground sm:col-start-2">
-            {window.resets_at ? `resets ${until(window.resets_at)}` : ""}
-          </span>
-        </div>
-      ))}
+          </div>
+        )
+      })}
       {data.resets && !off && <LimitResets account={account} resets={data.resets} />}
       {usageLimitRest(account) && <UseAgain account={account} />}
       <p className="flex items-center gap-1 text-2xs text-muted-foreground">

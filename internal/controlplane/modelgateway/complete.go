@@ -218,13 +218,30 @@ func (s *Service) MeetingsKey(ctx context.Context) (string, error) {
 	return s.ownerKey(ctx, meetingsKeyName, EndpointAudio)
 }
 
+// LookAroundKey returns the id of the key a Bot's Look around asks its model on (issue #1811), made the first time
+// as the meetings' is: the looks' cost is read apart from every chat's.
+func (s *Service) LookAroundKey(ctx context.Context) (string, error) {
+	return s.ownerKey(ctx, "look-around")
+}
+
 func (s *Service) VideosKey(ctx context.Context) (string, error) {
 	return s.ownerKey(ctx, "videos", EndpointAudio)
 }
 
+// reachesAll says the key reaches every one of the endpoints.
+func reachesAll(k Key, endpoints []Endpoint) bool {
+	for _, e := range endpoints {
+		if !k.Reaches(e) {
+			return false
+		}
+	}
+
+	return true
+}
+
 // ownerKey is the id of the key the control plane's own calls of a kind are recorded on: the one named prefix (or
-// prefix-N) that still works, made the first time, reaching endpoint, with no secret kept.
-func (s *Service) ownerKey(ctx context.Context, prefix string, endpoint Endpoint) (string, error) {
+// prefix-N) that still works, made the first time, reaching chat and the endpoints named, with no secret kept.
+func (s *Service) ownerKey(ctx context.Context, prefix string, endpoints ...Endpoint) (string, error) {
 	keys, err := s.ListKeys(ctx)
 	if err != nil {
 		return "", err
@@ -235,7 +252,7 @@ func (s *Service) ownerKey(ctx context.Context, prefix string, endpoint Endpoint
 	for _, k := range keys {
 		taken[k.Name] = true
 
-		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" && k.Reaches(endpoint) &&
+		if k.RevokedAt == nil && k.DispatchID == "" && k.ChatID == "" && reachesAll(k, endpoints) &&
 			(k.Name == prefix || strings.HasPrefix(k.Name, prefix+"-")) {
 			return k.ID, nil
 		}
@@ -246,7 +263,7 @@ func (s *Service) ownerKey(ctx context.Context, prefix string, endpoint Endpoint
 		name = prefix + "-" + strconv.Itoa(n)
 	}
 
-	k, _, err := s.addKey(ctx, name, []string{AllModels}, keyOwner{endpoints: []Endpoint{endpoint}})
+	k, _, err := s.addKey(ctx, name, []string{AllModels}, keyOwner{endpoints: endpoints})
 	if err != nil {
 		return "", err
 	}

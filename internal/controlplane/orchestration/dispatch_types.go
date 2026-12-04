@@ -376,5 +376,6 @@ type Reaped struct {
 	Expired     []string
 	Unknown     []string
 	StopUnknown []string
+	Lost        []string
 	Escalations []Escalation
 }

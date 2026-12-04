@@ -29,7 +29,7 @@ import (
 //     reviewer Task of another head was made after it, and no push of another head was reported after it (a stale
 //     read changes nothing);
 //   - its CI is green at that head, as a wait for it judges (githost.ciOf; `gh pr checks --watch`), CodeRabbit's
-//     check left aside;
+//     check and the review status left aside;
 //   - no verdict covers that head, and no reviewer Task of an open Run reviews it: one reviewer Task per head,
 //     across the open Runs (a Task may continue a branch from another Run). Orca reports one CI result per head,
 //     deduplicated by each check's run id (src/main/github/pr-watch/pr-check-occurrence.ts:72-117,
@@ -42,7 +42,7 @@ import (
 //
 // Whenever an open head is read, green or not, and the read is the newest, a reviewer Task of an open Run for an
 // older head that has not ended and has recorded no verdict is canceled, and its id kept with the newer head in
-// review_superseded: the newer head supersedes it, as a head's `review` status is of that commit only
+// review_superseded: the newer head supersedes it, as a head's review status is of that commit only
 // (reviewstatus.go). That happens whether or not the new head's review can start yet (its CI may still run, or a
 // continuation may still push). One with a verdict was reopened by a follow-up (the review reference's step 6) and
 // is left to it. Each read of a head is kept in review_heads with when it was made, so a read overtaken by a later
@@ -113,7 +113,7 @@ func (s *Service) startReview(ctx context.Context, f FollowedRequest, st githost
 	due := reviewDue(st, s.clock.Now())
 
 	plan, err := s.reviewPlan(ctx, s.read(), f, head, due)
-	if err != nil || (len(plan.supersede) == 0 && !plan.create && !plan.observe) {
+	if err != nil || (len(plan.supersede) == 0 && !plan.create && !plan.observe && plan.outcome != reviewHeld) {
 		return plan.outcome, err
 	}
 
@@ -375,6 +375,11 @@ func (s *Service) applyReviewPlan(ctx context.Context, q *store.Queries, now int
 		}
 	}
 
+	if plan.outcome == reviewHeld {
+		return reviewRefused(ctx, q, now, f.RunID, f.TaskID, f.DispatchID, f.URL, head, reviewHeld,
+			"review round limit reached")
+	}
+
 	if !plan.create {
 		return nil
 	}
@@ -527,16 +532,21 @@ func reviewWaits(ctx context.Context, q *store.Queries, now int64, task store.Ta
 func reviewRefusedWakeText(e store.Event, p map[string]any) string {
 	str := func(k string) string { v, _ := p[k].(string); return v }
 
-	if reviewStart(str("state")) == reviewWaiting {
+	switch reviewStart(str("state")) {
+	case reviewHeld:
+		return fmt.Sprintf("Pull request %s at head %s reached the review round limit. Keep the Run open and "+
+			"wait for the owner's decision: hypomnema tasks show %s --json",
+			str("pull_request"), short(str("head")), e.TaskID.String)
+	case reviewWaiting:
 		return fmt.Sprintf("The review Task %s of pull request %s at head %s waits: %s. It runs once a reviewer of "+
 			"another vendor can; tell the owner what stops it, and keep the Run open: hypomnema tasks show %s --json",
 			e.TaskID.String, str("pull_request"), short(str("head")), str("reason"), e.TaskID.String)
+	default:
+		return fmt.Sprintf("The control plane could not create the review of pull request %s at head %s, of task %s "+
+			"(run %s): %s. Create it as the review reference says, or tell the owner what stops it, and keep the Run "+
+			"open: hypomnema tasks show %s --json", str("pull_request"), short(str("head")), e.TaskID.String,
+			e.RunID.String, str("reason"), e.TaskID.String)
 	}
-
-	return fmt.Sprintf("The control plane could not create the review of pull request %s at head %s, of task %s "+
-		"(run %s): %s. Create it as the review reference says, or tell the owner what stops it, and keep the Run "+
-		"open: hypomnema tasks show %s --json", str("pull_request"), short(str("head")), e.TaskID.String,
-		e.RunID.String, str("reason"), e.TaskID.String)
 }
 
 // StartReviewOf acts on the review of a pull request a check suite or a workflow run of the GitHub App said ended
