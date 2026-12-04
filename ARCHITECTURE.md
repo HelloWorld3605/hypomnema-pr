@@ -382,12 +382,32 @@ sequenceDiagram
     N->>CP: final report
     Note over CP: the Dispatch settles and its gateway key is revoked,<br/>the Task succeeds, fails, or is blocked by a Gate
     CP-->>C: a wake-up in the chat whose pi made the Run
-    C->>CP: finish the Run
+    Note over CP: the Run finishes by itself once its Tasks and pull requests ended
 ```
 
 - Runs and Tasks: create a Run, create Tasks with dependencies, cancel or reopen a Task, follow one up, finish or
   cancel a Run. A Task becomes ready when all its dependencies succeeded; a failed or canceled Task blocks every
   Task downstream of it; reopening a failed Task resets its failure count and unblocks them.
+- A Run finishes by itself (issue #1802, `orchestration/autofinish.go`; Linear moves an issue to Done when its pull
+  request merges; Orca waits a grace period before it cleans up and re-drives pending reports when a coordinator
+  binds, `6c6a59a5a43`). `FinishSettledRuns` finishes an open Run with at least one Task, in one transaction that
+  reads every condition again: all Tasks ended; no owner question and no review stall; every pull request of the
+  Run (`pull_request_lookups` of any Dispatch of any Task, and the evidence of any non-review report) has a last
+  `pull_request` escalation that says merged or closed (a `reopened` one, written on the App's `reopened` event by
+  `ReopenPullRequest`, makes it open and followed again; a reopened lookup is found whatever the case of the
+  repository's name, which the App lower-cases and a report keeps as the owner writes it); a pull request found for
+  a Dispatch of a Task that ended other than succeeded (failed or canceled) is still read and settled on that
+  Dispatch, by the minute's pass
+  (`ListEndedTaskPullRequests`, `settleEndedTaskPullRequests`) and by the App's merged or closed delivery, so a
+  canceled follow-up cannot leave the Run open; no succeeded Task whose branch was not looked up yet
+  (no lookup row and no settled report, or a lookup window still running); no merge recorded in the last hour
+  whose CI on the base told no wake-up yet (a bound of 1 h, Orca's grace; `mergedci.go` has none, so a base that
+  runs no CI would hold the Run for ever); and the Run is quiet for 5 minutes (no event, no wake-up written or
+  given to its coordinator) with no wake-up still waiting in its chat. So a coordinator that is busy, or woken by a
+  Task's end or a merge, can still add a follow-up or a review Task. The pass is made once at startup and after
+  each of the minute's pull-request passes (`pullrequests.go`); it runs the same transition as `runs finish`
+  (`transitionRun`, one `run.finished` event), and a Run finished or canceled by hand is not touched. A pull
+  request that is not followed (no token) keeps its Run open for the coordinator or the owner.
 - A follow-up (issue #666, `orchestration/followups.go`, migration 00101) asks more of a succeeded Task, or of one
   blocked at a Gate (issue #714), of an open Run whose worker's Conversation is still open: the note is kept in `task_follow_ups` (every one, in order, with
   who asked: the owner or the coordinator, by the token), the failure count is reset, and the Task goes from
@@ -2989,7 +3009,9 @@ flowchart LR
       time never loses to one with a time), but a read that found the pull request merged or
       closed never wins so, and a reopen's pending stands;
       `pull_request` `closed` marks it merged or closed and settles a followed pull request (#1053) without reading
-      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest.
+      GitHub (`orchestration.SettleClosedPullRequest`); the minute's read still follows the rest. `check_suite` or
+      `workflow_run` `completed` on a pull request the follower follows also reads it once and may start its
+      review (issue #1801, below).
     - **CI on the base after a merge** (issue #1780, `githubapp/mergedci.go`, `orchestration/mergedci.go`): a
       followed pull request's `pull_request` escalation that says it merged keeps the branch it merged into
       (`base`) and the commit its merge made there (`merge_commit`), from the delivery's `base.ref` and
@@ -4580,6 +4602,25 @@ The model gateway (`internal/controlplane/modelgateway`, issue #20,
 OpenAI-compatible providers the owner declares and from six built-in providers, the owner's Codex, Antigravity and
 Claude subscriptions, OpenCode Go, OpenCode Free and Qoder, searches the web and reads pages, makes images, and asks
 OpenRouter's decision models (below). Other provider formats and other capabilities do not exist yet.
+- Nodes are an egress pool for the gateway (issue #1825; from 9router-go's proxy pools, `internal/db/settings.go:112-124`,
+  `internal/db/proxyPools.go:18-28`, `internal/handlers/chat/connections.go:117-230`,
+  `internal/handlers/chat/proxy_cooldown.go`). One switch per provider (`gateway_egress_providers`), off by default:
+  on, every subscription account of that provider is bound to a node from the pool (`accounts.egress_node_id`), the
+  active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
+  account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
+  pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
+  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
+  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
+  `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
+  rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node
+  parked in `gateway_egress_cooldowns` for that provider only after a free-tier refusal (OpenCode Free: up to 6 h,
+  from 9router-go's `openCodeProxyMaxCooldown`) or a transport failure (5 min); with every node excluded the request
+  goes direct, as 9router-go's `errNoUsablePool`. The Bun-only OpenCode Free relay reaches a node through a
+  loopback-only CONNECT proxy (`internal/controlplane/egress/proxy.go`) that names the node in its URL. Token
+  refreshes and post-login checks leave through the account's node too (subscription's `WithEgress`). The accounts
+  page shows each account's node and tests it through `POST /gateway/egress/accounts/{id}/test`, which returns the
+  address the provider would see; `hypomnema gateway egress` sets the switch, a node's place and an account's binding.
 - The gateway waits up to five minutes for response headers from an upstream generation that returns a whole
   answer, and two minutes when it streams upstream, including translated chat calls that collect the stream.
 - A model is a YAML document: a public `name`, a `capability` (`chat`, the only one), and `targets` (a provider and
@@ -4812,13 +4853,18 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   serves on Messages is passed the body as sent but for the model's name, under the provider's keys (issue #854),
   and its answer comes back as Anthropic's does below. A `claude_subscription` target is passed the request:
   - The body is passed on as sent but for the model's name (`modelgateway/claude`, `PassThrough`). A client that is
-    Claude Code (`X-App: cli`, a `claude-cli/` User-Agent, a `claude-code-` beta, a `metadata.user_id`) keeps its
-    `anthropic-*`, `x-stainless-*`, `x-claude-code-*`, User-Agent and Accept headers, with `oauth-2025-04-20` added
-    to its betas; any other gets the chat route's disguise (billing block, identity, its system in the first user
-    turn with its cache breakpoints kept, a user id), the chat route's cache breakpoints (its system, last tool and
-    last message, a top-level `cache_control` moved onto that message; issue #524, as CLIProxyAPI places its own on
-    a request it disguises) and Claude Code's headers with the betas it asked for. Tools are never renamed. Breakpoints past Anthropic's four, a top-level `cache_control` counted, are removed as on the
-    chat route (issue #504).
+    Claude Code is detected by CLIProxyAPI's strong signals (`X-App: cli`, a plausible `claude-cli/` User-Agent, a
+    `claude-code-` beta and a valid `metadata.user_id`; count_tokens omits the last, and the measured Haiku helpers
+    that omit the beta are recognized too). It keeps its body and headers, and the gateway completes what a client
+    pointed at a gateway omits: `oauth-2025-04-20` and the first-party betas, the billing turn fields, `cch`,
+    `diagnostics.previous_message_id`, and `X-Claude-Code-Request-Class`/`-Prompt-Id`/`-Sandy-Plover`. Any other
+    client gets the chat route's disguise (billing block, identity, its system in the first user turn with its
+    cache breakpoints kept, a user id), the chat route's cache breakpoints (its system, last tool and last message, a
+    top-level `cache_control` moved onto that message; issue #524, as CLIProxyAPI places its own on a request it
+    disguises) and the conditional beta list; its unknown betas are forwarded. Tools are never renamed. Breakpoints
+    past Anthropic's four, a top-level `cache_control` counted, are removed as on the chat route (issue #504).
+    count_tokens sends the fixed four-beta profile, no `X-Stainless-Timeout`, no turn headers, and drops `metadata`,
+    `context_management` and `diagnostics`; the caller's system is not relocated into messages yet.
   - `stream` stays as the client sent it; a stream goes back line for line, a whole answer as it came. The usage is
     read from `message_start` and `message_delta`, or the answer's `usage`; `count_tokens` records none.
   - The session is `X-Claude-Code-Session-Id`, else one per gateway key. The account, a refused token, a usage
@@ -5386,9 +5432,20 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     Anthropic's official CLI for Claude." — and the client's own system text is moved under the first user turn as a
     `<system-reminder>`, so Anthropic's classifier reads a Claude Code prefix; a `metadata.user_id` stable per token;
     the client's tools renamed with an `_ide` suffix among the twenty Claude Code decoy tools, undone in the answer.
+  - The wire is CLIProxyAPI's request builder ported in full (issue #1840, `claude/signing.go`, `beta.go`,
+    `billing.go`, `device.go`, `detect.go`, `wire.go`): the billing block's `cch` is signed per request (xxHash64
+    over the final body with the model string emptied and `max_tokens`/`fallbacks`/`fallback_credit_token` left out,
+    seed `0x4D659218E32A3268`), as a real Claude OAuth credential always signs; `Anthropic-Beta` is the ordered,
+    conditional 2.1.321 table (each capability only for the model or body that sends it); the first-party turn
+    fields (`cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`) carry continuity
+    across turns (a tool continuation keeps the prompt id and advances the turn index; a new user prompt advances
+    the prompt index); `diagnostics.previous_message_id` follows it; and one device profile per account is learned
+    only from a confirmed Claude Code client, its platform pinned to MacOS/arm64, so User-Agent and `cc_version`
+    agree. The rest of the disguise and cache placement below is Hypomnema's earlier port.
   - Prompt caching, as the Codex adapter has it: the billing block's fingerprint is deterministic (CLIProxyAPI
-    `computeFingerprint`, not 9router-go's random build and body hash) so the prompt's top is byte-identical between
-    turns, and the cache breakpoints Claude Code sets go on — the system prefix, the last tool, the last message
+    `computeFingerprint`, not 9router-go's random build and body hash); only its five `cch` digits change per
+    request, and api.anthropic.com strips the block, so the cached prefix is unaffected. The cache breakpoints Claude
+    Code sets go on — the system prefix, the last tool, the last message
     (pi/omp `applyAnthropicCacheControl`); the system's is on the last block of the client's own system (its last
     reminder), not on Claude Code's identity line, so a new conversation reads that prompt from the cache, and a
     client that marked its system keeps its own instead (issue #520, omp `applyHeadCaching`), each kept an hour (`ttl: 1h`, with `extended-cache-ttl-2025-04-11` among
@@ -5411,8 +5468,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
     client's name again, then the finish reason and, in a stream, a last chunk with no choices and the usage (as the
     Codex stream ends; before issue #389 a stream carried none and was recorded as estimated), which counts the
     cache read and written as prompt tokens and says each.
-  - Not built: uTLS fingerprinting, a signed `cch`, header order and casing forced over the wire, model-specific
-    thinking tables, several accounts rotated.
+  - Not built: uTLS fingerprinting, header order and casing forced over the wire, the currentDate reminder and
+    CLIProxyAPI's mid-conversation system placement, its MCP tool aliasing, model-specific thinking tables, several
+    accounts rotated.
 - `opencode-go` (kind `opencode_go`, issue #854, seeded by migration 00120;
   [research](docs/research/2026-11-18-opencode-go-provider.md)) serves OpenCode Go, OpenCode's subscription for open
   models, as `opencode-go/<model>` under the Go keys the owner added as accounts (above). The owner chose no limit on
@@ -7758,9 +7816,10 @@ The owner's commands:
   and the owner told the verdict and findings, without adding a Task. Once an important GitHub pull request's
   author Task succeeds, the coordinator requests a CodeRabbit review through `gh api` at most once an hour
   across the owner's repositories (#1339). The service proxy sends this REST comment with the GitHub Connection
-  token and the owner's standing approval. The coordinator waits for a completed review on the head before
-  dispatching the reviewer, except on a CodeRabbit rate limit or its own hourly limit. A failed or cancelled
-  review gets one retry under the same limit. A fix head gets an incremental request only if a Critical or Major
+  token and the owner's standing approval. CodeRabbit never holds the review (issue #1801; owner, 2026-12-03): the
+  control plane creates the reviewer Task (below) and waits only for a CodeRabbit review in progress on the head,
+  for at most 30 minutes; the coordinator reads CodeRabbit's check on the current head before any request, and
+  when it skipped, was rate limited, failed, was canceled or is missing, CodeRabbit is not asked for that head. A fix head gets an incremental request only if a Critical or Major
   finding was fixed. The reviewer answers findings against the head. CodeRabbit is never a merge condition.
   The model is the profile's unless the owner names one, and a profile or model that cannot be served is
   reported, not replaced. The skill's files hold no source comments, since a coordinator turn reads them whole;
@@ -7811,6 +7870,51 @@ The owner's commands:
   `## Reviewed head` section appended to its spec, naming the Task, verdict and head of the latest one and asking
   for that verdict's findings and `git diff <reviewed_sha>..<head>`. A spec without `Head:` is not refused.
   Verdicts given before the migration that adds `review_verdicts` are not recorded.
+  The control plane creates the reviewer Task of a green pull request itself (issue #1801,
+  `orchestration/reviewstart.go`), where only the coordinator did before and a green pull request could wait for
+  it for hours (PR #1760); CodeRabbit reviews every pull request on open and each push without being asked, and
+  Omnigent Polly's review step is fixed in its workflow (`examples/polly/config.yaml:182-199`). Both the
+  follower's minute pass, for a followed pull request that is open and not settled, and the GitHub App's
+  `check_suite` or `workflow_run` `completed` on a followed pull request (one more read with the App's token,
+  `githubapp.reviewIfGreen`, then `orchestration.StartReviewOf`) look at its head, each noting when it asked the
+  host (`readAt`). A read of a head is kept in `review_heads` with when it was made, and only a read made before
+  a later read of another head, before a reviewer Task of another head was created, or before a node reported
+  pushing another head of the branch (`dispatch_effects` `git_push`), is stale: it changes nothing. Whenever the
+  newest read finds an open head, green or not, a reviewer Task of an open Run for that pull request at an older
+  head that has not ended and has recorded no verdict is canceled, its id kept in `review_superseded` with the
+  newer head, even when the newer head's review cannot start yet (its CI still runs, or a continuation still
+  pushes); one with a verdict was reopened by a follow-up (the review reference's step 6) and is kept. The reviewer Task is created when the followed Task is `narrow` or `broad` (a `quick` one gets none), the
+  pull request is open at a full SHA, no Task of an open Run that has not ended pushes to its branch and none
+  pushed to it after the followed Task (it is then that Task's), its CI is green as a wait judges it
+  (`githost.ciOf`: every check of the head ended, the required ones, or all when none is, passed) with CodeRabbit's
+  check left aside, no verdict of any Run covers the head, and no reviewer Task of an open Run names that pull
+  request at that head, or names it without a head and has not ended: one reviewer Task per head across the open
+  Runs, the head kept in its spec's `Head:` line, as Orca reports one CI result per head, deduplicated by each
+  check's run id (`src/main/github/pr-watch/pr-check-occurrence.ts:72-117`). A review Task of that head canceled by
+  the owner or the coordinator covers it: the control plane never starts that head again (the coordinator may, if
+  the owner asks). A canceled review the control plane made itself has a `review_superseded` row, and is not that
+  head's review: the head gets one when it is the newest read again. After `maxReviewRounds` (3) reviews of the pull
+  request ended `incorrect`, the last among them, or while the owner's Inbox holds its open review limit item, the
+  automatic path creates nothing and leaves that item alone (issue #871): only the owner's "one more round",
+  carried out by the coordinator, starts another. A CodeRabbit check still running holds it until 30 minutes after
+  the rest of the head's CI ended (`codeRabbitWait`, from CodeRabbit's docs: its reviews "may take 7 to 30+
+  minutes", `docs.coderabbit.ai/cli/cursor-integration`); any other CodeRabbit state holds nothing. The pass
+  decides on what the store holds and writes only when it has something to do, deciding again in the
+  transaction that writes, which also reads again that the Run is open, the Task succeeded with the Dispatch read
+  and its report is not settled. The new Task is added as the coordinator would: profile `reviewer`, the author's
+  kind, `review_of` the followed Task (so the scheduler excludes its vendor), in its Run, spec `Review pull
+  request: <url>`, `Head: <sha>`, a line saying the control plane started it, and the spec the change was made from
+  (of the Task it continues, if any); from the second round, with a verdict on an earlier head, also `## Earlier
+  review (Task <id>)` with that review's summary and, when the author finished after it, `## The author's answer
+  (Task <id>)` with its report, word for word, at `medium` effort, and `## Reviewed head` from the verdict rule. It
+  waits like any Task, its waiting reason saying why (#1424); when a reviewer Task naming a pull request and a
+  head waits for a reason that does not end by itself (no node, no reviewer entry of another vendor), the
+  scheduler writes one `escalation` of kind `review` (`state` `waiting`) on it for that head, which wakes the Run's
+  chat. When the Task cannot be created at all (a profile gone, an author whose vendor cannot be told), one such
+  escalation in `state` `not_started` (`pull_request`, `head`, `reason`) is written on the author Task for that
+  head. The coordinator's `Still disputed` section is not written by the control plane. Creating a reviewer-profile
+  Task whose spec names a pull request and a `Head:` that a reviewer Task of an open Run, not ended, already reviews
+  is refused (409) naming that Task, whoever made either.
   The control plane posts a commit status `review` on the head a verdict covers (issue #1279,
   `orchestration/reviewstatus.go`, after claude-code-action's `agent-approval-check`, a commit status on the head
   made a required check): `success` for `correct` ("correct: reviewed by Task <id>"), `failure` for `incorrect` or

@@ -442,10 +442,20 @@ type rig struct {
 	worktree string
 }
 
+func socketTestHome(t *testing.T) string {
+	t.Helper()
+
+	home, err := os.MkdirTemp("", "hy-") //nolint:usetesting // The test name in t.TempDir can exceed the socket limit.
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(home)) })
+
+	return home
+}
+
 func newRig(t *testing.T, mode string) *rig {
 	t.Helper()
 
-	home := t.TempDir()
+	home := socketTestHome(t)
 
 	exe, err := os.Executable()
 	require.NoError(t, err)

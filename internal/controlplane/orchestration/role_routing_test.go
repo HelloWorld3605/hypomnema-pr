@@ -251,3 +251,116 @@ func TestReviewFallsToHy4WhenTheOtherVendorsCannotRun(t *testing.T) {
 	require.NotNil(t, last.ChainEntry)
 	assert.Equal(t, 3, *last.ChainEntry, "counted in the chain without the author's vendor")
 }
+
+// Scenario (issue #1844): a Task with a model and no runtime takes the runtime its role routing pairs with that
+// provider and model, falling back to the chain's first runtime CheckModelTx accepts only when no entry has it.
+func TestTaskModelWithoutRuntimeTakesPairedRoutingRuntime(t *testing.T) {
+	t.Parallel()
+	w := roleWorld(t)
+	ctx := t.Context()
+	_, err := w.s.Profiles().AddProviderModels(ctx, "claude-subscription", []string{"claude-haiku-5-5"})
+	require.NoError(t, err)
+	_, err = w.s.Profiles().AddProviderModels(ctx, "opencode-go", []string{"deepseek-v4.2-unrouted"})
+	require.NoError(t, err)
+
+	cases := []struct {
+		name        string
+		task        NewTask
+		wantRuntime string
+		wantModel   string
+	}{
+		{
+			name: "implementer broad pairs opencode-go/deepseek-v4.1-flash with omp",
+			task: NewTask{
+				Ref: "broad-omp", Profile: "implementer", Kind: "broad",
+				Model: "opencode-go/deepseek-v4.1-flash", Spec: "work",
+			},
+			wantRuntime: "omp",
+			wantModel:   "opencode-go/deepseek-v4.1-flash",
+		},
+		{
+			name: "implementer broad pairs codex-subscription/gpt-6.2-sol with codex",
+			task: NewTask{
+				Ref: "broad-codex", Profile: "implementer", Kind: "broad",
+				Model: "codex-subscription/gpt-6.2-sol", Spec: "work",
+			},
+			wantRuntime: "codex",
+			wantModel:   "codex-subscription/gpt-6.2-sol",
+		},
+		{
+			name: "implementer narrow pairs claude-subscription/claude-opus-5-5 with claude",
+			task: NewTask{
+				Ref: "narrow-claude", Profile: "implementer", Kind: "narrow",
+				Model: "claude-subscription/claude-opus-5-5", Spec: "work",
+			},
+			wantRuntime: "claude",
+			wantModel:   "claude-subscription/claude-opus-5-5",
+		},
+		{
+			name: "planner broad pairs opencode-go/deepseek-v4.1-flash from other role with omp",
+			task: NewTask{
+				Ref: "planner-omp", Profile: "planner", Kind: "broad",
+				Model: "opencode-go/deepseek-v4.1-flash", Spec: "plan",
+			},
+			wantRuntime: "omp",
+			wantModel:   "opencode-go/deepseek-v4.1-flash",
+		},
+		{
+			name: "unrouted model skips incompatible first runtime and picks next accepted runtime",
+			task: NewTask{
+				Ref: "fallback-claude", Profile: "implementer", Kind: "narrow",
+				Model: "claude-subscription/claude-haiku-5-5", Spec: "work",
+			},
+			wantRuntime: "claude",
+			wantModel:   "claude-subscription/claude-haiku-5-5",
+		},
+		{
+			name: "unrouted gateway model falls back to chain first accepted runtime",
+			task: NewTask{
+				Ref: "fallback-first", Profile: "implementer", Kind: "broad",
+				Model: "opencode-go/deepseek-v4.2-unrouted", Spec: "work",
+			},
+			wantRuntime: "claude",
+			wantModel:   "opencode-go/deepseek-v4.2-unrouted",
+		},
+		{
+			name: "explicit runtime overrides routing pairing",
+			task: NewTask{
+				Ref: "explicit-claude", Profile: "implementer", Kind: "broad",
+				Runtime: "claude", Model: "opencode-go/deepseek-v4.1-flash", Spec: "work",
+			},
+			wantRuntime: "claude",
+			wantModel:   "opencode-go/deepseek-v4.1-flash",
+		},
+	}
+
+	inputs := make([]NewTask, len(cases))
+	for i, tc := range cases {
+		inputs[i] = tc.task
+	}
+	tasks := w.tasks(inputs...)
+	require.Len(t, w.schedule().Created, len(tasks))
+	for i, tc := range cases {
+		dispatch, err := w.s.LatestDispatch(ctx, tasks[i].ID)
+		require.NoError(t, err, tc.name)
+		assert.Equal(t, tc.wantRuntime, dispatch.Runtime, tc.name)
+		assert.Equal(t, tc.wantModel, dispatch.Model, tc.name)
+		assert.Equal(t, tc.wantRuntime, w.conversation(dispatch.ConversationID).Runtime, tc.name)
+	}
+
+	// Bare model without provider is still rejected.
+	_, err = w.s.CreateTasks(ctx, w.run.ID, []NewTask{{
+		Ref: "bare", Profile: "implementer", Kind: "broad", Model: "deepseek-v4.1-flash", Spec: "work",
+	}})
+	require.ErrorIs(t, err, ErrInvalid)
+
+	// Reviewer with a model from the author's vendor is still rejected.
+	authorDispatch, err := w.s.LatestDispatch(ctx, tasks[1].ID)
+	require.NoError(t, err)
+	require.NoError(t, w.finish(w.begin(authorDispatch.ID), success("done")))
+	_, err = w.s.CreateTasks(ctx, w.run.ID, []NewTask{{
+		Ref: "same-vendor", Profile: "reviewer", Kind: "broad", ReviewOf: tasks[1].ID,
+		Model: "codex-subscription/gpt-6.2-sol", Spec: "review",
+	}})
+	require.ErrorIs(t, err, ErrInvalid)
+}

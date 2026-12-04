@@ -86,6 +86,8 @@ func (e *CoolingError) Error() string {
 // that sends it to the vendor. The caller keeps it out of logs and errors.
 type Token struct {
 	AccountID string
+	// Runtime is the built-in provider the account belongs to (issue #1825): its egress binding is keyed by it.
+	Runtime string
 	// ExternalID is the vendor's id of the account.
 	ExternalID  string
 	AccessToken string
@@ -150,7 +152,7 @@ type Vendor interface {
 	// vault.RefreshFunc, with that type's rules for errors.
 	Refresh(ctx context.Context, current vault.Payload) (vault.Refreshed, error)
 	// Identify reads who a token set belongs to.
-	Identify(tokens vault.Payload) (Identity, error)
+	Identify(ctx context.Context, tokens vault.Payload) (Identity, error)
 	// RefreshLead is how long before its end an access token is replaced.
 	RefreshLead() time.Duration
 	// RefreshSpacing is the pause between the refreshes of two accounts in
@@ -564,6 +566,8 @@ func (a Account) HoldsKey() bool {
 // Refresh replaces an account's tokens now, whatever their age. An account that holds a key is refused with
 // ErrNothingToRefresh, as each key's vendor refuses it (opencode_go.go, openrouter.go, qoder.go Refresh).
 func (s *Service) Refresh(ctx context.Context, id string) (Account, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Account{}, err
@@ -1060,6 +1064,8 @@ var ErrNoModelList = errors.New("this kind of account does not list its models")
 
 // Models asks the vendor which models it serves an account, by name.
 func (s *Service) Models(ctx context.Context, id string) ([]ServedModel, error) {
+	ctx = WithAccount(ctx, id)
+
 	lister, token, err := vendorToken[ModelLister](ctx, s, id)
 	if err != nil {
 		return nil, err
@@ -1089,6 +1095,8 @@ type RosterLister interface {
 // Roster asks the vendor for every row of its list of an account's models, those Models leaves out with them, so the
 // owner can see why a model is not served (issue #814).
 func (s *Service) Roster(ctx context.Context, id string) ([]RosterRow, error) {
+	ctx = WithAccount(ctx, id)
+
 	lister, token, err := vendorToken[RosterLister](ctx, s, id)
 	if err != nil {
 		return nil, err
@@ -1139,6 +1147,8 @@ func cmpState(state State) string {
 // Quota is what is left of an account's quota for each model, from 0 to 1,
 // as far as its vendor says.
 func (s *Service) Quota(ctx context.Context, id string) (map[string]float64, error) {
+	ctx = WithAccount(ctx, id)
+
 	models, err := s.Models(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1244,7 +1254,7 @@ func (s *Service) tokenOf(ctx context.Context, a orchestration.Account, retry *a
 	}
 
 	token := Token{
-		AccountID: a.ID, ExternalID: a.ExternalID, AccessToken: access,
+		AccountID: a.ID, Runtime: a.Runtime, ExternalID: a.ExternalID, AccessToken: access,
 		Project: a.Project, Plan: a.Plan, Version: opened.Version,
 	}
 	if a.Runtime == antigravityRuntime {
@@ -1340,6 +1350,8 @@ func (s *Service) Loop(ctx context.Context) {
 // records how it went. stale is the version of the tokens found too old; zero
 // means the ones in the vault now.
 func (s *Service) refresh(ctx context.Context, a Account, stale int, retry *atomic.Int64) error {
+	ctx = WithAccount(ctx, a.ID)
+
 	if a.claudeSetupToken() {
 		return ErrSetupToken
 	}
@@ -1415,7 +1427,7 @@ func (s *Service) refresh(ctx context.Context, a Account, stale int, retry *atom
 	}
 
 	// The plan can change between two refreshes; the id cannot.
-	who, err := vendor.Identify(refreshed.Payload)
+	who, err := vendor.Identify(ctx, refreshed.Payload)
 	if err != nil || (who.Plan == a.Plan && who.Email == a.Email) {
 		return nil //nolint:nilerr // A token set that names nobody keeps what the login recorded.
 	}

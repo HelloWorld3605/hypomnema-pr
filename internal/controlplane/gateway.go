@@ -33,6 +33,8 @@ const gatewayUsage = "gateway models apply FILE | gateway models list | gateway 
 	"[--accounts a,b|*] [--search-order codex,claude,exa|settings] | " +
 	"gateway keys show-value <key id> | " +
 	"gateway antigravity-rewrites list | gateway antigravity-rewrites set FILE | " +
+	"gateway egress list | gateway egress on|off <provider> | gateway egress node on|off <node> | " +
+	"gateway egress bind <account> <node|auto> | " +
 	"gateway usage [--limit N] | gateway usage --by provider|account [--period 24h|7d|30d|90d|12m]"
 
 // gatewaySecrets gives the gateway a provider's key from the vault. A
@@ -273,7 +275,7 @@ func accountToken(t subscription.Token, err error) (modelgateway.AccountToken, e
 	}
 
 	return modelgateway.AccountToken{
-		AccountID: t.AccountID, ExternalID: t.ExternalID, AccessToken: t.AccessToken, Project: t.Project,
+		AccountID: t.AccountID, Runtime: t.Runtime, ExternalID: t.ExternalID, AccessToken: t.AccessToken, Project: t.Project,
 		Plan: t.Plan, Version: t.Version, Verifying: t.Verifying,
 		VerificationRetry: t.VerificationRetry,
 	}, nil
@@ -436,6 +438,10 @@ func (o *owner) gatewayCommand(ctx context.Context, args []string) error {
 
 	if len(args) >= 1 && args[0] == "antigravity-rewrites" {
 		return o.gatewayRewrites(ctx, args[1:])
+	}
+
+	if len(args) >= 2 && args[0] == "egress" {
+		return o.gatewayEgressCommand(ctx, args[1:], usage)
 	}
 
 	if len(args) < 2 {
@@ -903,4 +909,79 @@ func millis(d *time.Duration) string {
 	}
 
 	return d.Round(time.Millisecond).String()
+}
+
+// gatewayEgressCommand is `gateway egress …` (issue #1825): the per-provider switch, a node's place in the pool, and
+// an account's binding.
+func (o *owner) gatewayEgressCommand(ctx context.Context, args []string, usage error) error {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		providers, err := o.svc.Profiles().ListProviders(ctx)
+		if err != nil {
+			return err
+		}
+
+		switches, err := o.svc.EgressProviders(ctx)
+		if err != nil {
+			return err
+		}
+
+		on := map[string]bool{}
+		for _, sw := range switches {
+			on[sw.Provider] = sw.Enabled
+		}
+
+		for _, p := range providers {
+			o.printf("%s\t%s\n", p.Name, map[bool]string{true: "pool", false: "direct"}[on[p.Name]])
+		}
+
+		nodes, err := o.svc.EgressNodes(ctx)
+		if err != nil {
+			return err
+		}
+
+		for _, n := range nodes {
+			o.printf("node %s (%s) %s, in_pool=%t active=%t connected=%t bound=%d\n",
+				n.ID, n.Name, n.ID, n.InPool, n.Active, n.Connected, n.Bound)
+		}
+
+		return nil
+	case len(args) == 2 && (args[0] == "on" || args[0] == "off"):
+		p, err := o.svc.Profiles().GetProvider(ctx, args[1])
+		if err != nil {
+			return err
+		}
+
+		if err := o.svc.SetEgressEnabled(ctx, p.Name, egressRuntimeForKind(p.Kind), args[0] == "on"); err != nil {
+			return err
+		}
+
+		o.printf("egress pool of %s is %s\n", p.Name, args[0])
+
+		return nil
+	case len(args) == 3 && args[0] == "node" && (args[1] == "on" || args[1] == "off"):
+		if err := o.svc.SetNodeEgress(ctx, args[2], args[1] == "on"); err != nil {
+			return err
+		}
+
+		o.printf("node %s is %s the egress pool\n", args[2], map[bool]string{true: "in", false: "out"}[args[1] == "on"])
+
+		return nil
+	case len(args) == 3 && args[0] == "bind":
+		node := args[2]
+		if node == "auto" {
+			node = ""
+		}
+
+		if err := o.svc.BindAccountEgress(ctx, args[1], node, node != ""); err != nil {
+			return err
+		}
+
+		word := map[bool]string{true: node, false: "automatic assignment"}[node != ""]
+		o.printf("account %s leaves through %s\n", args[1], word)
+
+		return nil
+	default:
+		return usage
+	}
 }

@@ -3638,9 +3638,15 @@ type Account struct {
 
 	// CreatedAt When the account was added (issue
 	CreatedAt time.Time `json:"created_at"`
-	Email     *string   `json:"email,omitempty"`
-	Id        string    `json:"id"`
-	Label     string    `json:"label"`
+
+	// EgressNodeId The node its requests leave through (issue
+	EgressNodeId *string `json:"egress_node_id,omitempty"`
+
+	// EgressPinned Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+	EgressPinned *bool   `json:"egress_pinned,omitempty"`
+	Email        *string `json:"email,omitempty"`
+	Id           string  `json:"id"`
+	Label        string  `json:"label"`
 
 	// OffAt When it was taken out of use, with off_code; a later refusal keeps it. With created_at, how long the account served.
 	OffAt *time.Time `json:"off_at,omitempty"`
@@ -5340,6 +5346,60 @@ type FollowUp struct {
 	CreatedAt time.Time `json:"created_at"`
 	Id        string    `json:"id"`
 	Note      string    `json:"note"`
+}
+
+// GatewayEgress defines model for GatewayEgress.
+type GatewayEgress struct {
+	// Nodes Every node that still exists.
+	Nodes []GatewayEgressNode `json:"nodes"`
+
+	// Providers One switch per provider, off until the owner turns it on.
+	Providers []GatewayEgressProvider `json:"providers"`
+}
+
+// GatewayEgressBinding defines model for GatewayEgressBinding.
+type GatewayEgressBinding struct {
+	// NodeId The node to fix the account to; empty returns it to automatic assignment.
+	NodeId string `json:"node_id"`
+}
+
+// GatewayEgressNode defines model for GatewayEgressNode.
+type GatewayEgressNode struct {
+	// Active Whether the node takes work (status active).
+	Active bool `json:"active"`
+
+	// Bound How many accounts are bound to it.
+	Bound int `json:"bound"`
+
+	// Connected Whether the node was heard from recently.
+	Connected bool   `json:"connected"`
+	Id        string `json:"id"`
+
+	// InPool Whether the owner left the node in the pool; every node is in it by default.
+	InPool bool   `json:"in_pool"`
+	Name   string `json:"name"`
+}
+
+// GatewayEgressProvider defines model for GatewayEgressProvider.
+type GatewayEgressProvider struct {
+	// Enabled Whether the provider's subscription accounts leave through the pool.
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+}
+
+// GatewayEgressSwitch defines model for GatewayEgressSwitch.
+type GatewayEgressSwitch struct {
+	Enabled bool `json:"enabled"`
+}
+
+// GatewayEgressTest defines model for GatewayEgressTest.
+type GatewayEgressTest struct {
+	ElapsedMs int `json:"elapsed_ms"`
+
+	// Ip The public address the provider would see.
+	Ip     string  `json:"ip"`
+	Node   *string `json:"node,omitempty"`
+	NodeId *string `json:"node_id,omitempty"`
 }
 
 // GatewayEndpoint A kind of request besides chat: search is /v1/search and /v1/alpha/search, fetch is /v1/web/fetch, images is /v1/images/generations and /v1/images/edits, audio is /v1/audio/transcriptions, /v1/audio/speech and /v1/audio/voices, decisions is /v1/systemone.
@@ -11091,6 +11151,15 @@ type SetDecisionOrderJSONRequestBody = DecisionOrder
 // TryDecisionJSONRequestBody defines body for TryDecision for application/json ContentType.
 type TryDecisionJSONRequestBody = DecisionAsk
 
+// BindAccountEgressJSONRequestBody defines body for BindAccountEgress for application/json ContentType.
+type BindAccountEgressJSONRequestBody = GatewayEgressBinding
+
+// SetGatewayEgressNodeJSONRequestBody defines body for SetGatewayEgressNode for application/json ContentType.
+type SetGatewayEgressNodeJSONRequestBody = GatewayEgressSwitch
+
+// SetGatewayEgressProviderJSONRequestBody defines body for SetGatewayEgressProvider for application/json ContentType.
+type SetGatewayEgressProviderJSONRequestBody = GatewayEgressSwitch
+
 // SetImageOrderJSONRequestBody defines body for SetImageOrder for application/json ContentType.
 type SetImageOrderJSONRequestBody = ImageOrder
 
@@ -12843,6 +12912,58 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
 	TryDecision(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+	//
+	// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+	GetGatewayEgress(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAccountEgressWithBody Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgressWithBody(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgress(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+	//
+	// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+	TestAccountEgress(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressNodeWithBody Leave one node in or out of the egress pool (issue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNode(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressProviderWithBody Turn one provider's egress pool on or off (issue
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProviderWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProvider(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
@@ -17979,6 +18100,138 @@ func (c *Client) TryDecisionWithBody(ctx context.Context, contentType string, bo
 // Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
 func (c *Client) TryDecision(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewTryDecisionRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+//
+// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+func (c *Client) GetGatewayEgress(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetGatewayEgressRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAccountEgressWithBody Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *Client) BindAccountEgressWithBody(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAccountEgressRequestWithBody(c.Server, accountId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *Client) BindAccountEgress(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewBindAccountEgressRequest(c.Server, accountId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+//
+// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+func (c *Client) TestAccountEgress(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestAccountEgressRequest(c.Server, accountId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressNodeWithBody Leave one node in or out of the egress pool (issue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *Client) SetGatewayEgressNodeWithBody(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressNodeRequestWithBody(c.Server, nodeId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *Client) SetGatewayEgressNode(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressNodeRequest(c.Server, nodeId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressProviderWithBody Turn one provider's egress pool on or off (issue
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *Client) SetGatewayEgressProviderWithBody(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressProviderRequestWithBody(c.Server, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *Client) SetGatewayEgressProvider(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetGatewayEgressProviderRequest(c.Server, provider, body)
 	if err != nil {
 		return nil, err
 	}
@@ -28897,6 +29150,208 @@ func NewTryDecisionRequestWithBody(server string, contentType string, body io.Re
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetGatewayEgressRequest constructs an http.Request for the GetGatewayEgress method
+func NewGetGatewayEgressRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewBindAccountEgressRequest calls the generic BindAccountEgress builder with application/json body
+func NewBindAccountEgressRequest(server string, accountId AccountID, body BindAccountEgressJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewBindAccountEgressRequestWithBody(server, accountId, "application/json", bodyReader)
+}
+
+// NewBindAccountEgressRequestWithBody constructs an http.Request for the BindAccountEgress method, with any body, and a specified content type
+func NewBindAccountEgressRequestWithBody(server string, accountId AccountID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/accounts/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewTestAccountEgressRequest constructs an http.Request for the TestAccountEgress method
+func NewTestAccountEgressRequest(server string, accountId AccountID) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "account_id", accountId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/accounts/%s/test", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetGatewayEgressNodeRequest calls the generic SetGatewayEgressNode builder with application/json body
+func NewSetGatewayEgressNodeRequest(server string, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetGatewayEgressNodeRequestWithBody(server, nodeId, "application/json", bodyReader)
+}
+
+// NewSetGatewayEgressNodeRequestWithBody constructs an http.Request for the SetGatewayEgressNode method, with any body, and a specified content type
+func NewSetGatewayEgressNodeRequestWithBody(server string, nodeId NodeID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "node_id", nodeId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/nodes/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetGatewayEgressProviderRequest calls the generic SetGatewayEgressProvider builder with application/json body
+func NewSetGatewayEgressProviderRequest(server string, provider string, body SetGatewayEgressProviderJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetGatewayEgressProviderRequestWithBody(server, provider, "application/json", bodyReader)
+}
+
+// NewSetGatewayEgressProviderRequestWithBody constructs an http.Request for the SetGatewayEgressProvider method, with any body, and a specified content type
+func NewSetGatewayEgressProviderRequestWithBody(server string, provider string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/gateway/egress/providers/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -40710,6 +41165,62 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /gateway/decisions/try (the `TryDecision` operationId).
 	TryDecisionWithResponse(ctx context.Context, body TryDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*TryDecisionResponse, error)
 
+	// GetGatewayEgressWithResponse The node egress pool's switches, nodes and account bindings (issue
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+	GetGatewayEgressWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetGatewayEgressResponse, error)
+
+	// BindAccountEgressWithBodyWithResponse Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgressWithBodyWithResponse(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error)
+
+	// BindAccountEgressWithResponse Fix the node one account leaves through, or return it to automatic (issue
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+	BindAccountEgressWithResponse(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error)
+
+	// TestAccountEgressWithResponse The address a provider would see for this account, asked through its node (issue
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+	TestAccountEgressWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*TestAccountEgressResponse, error)
+
+	// SetGatewayEgressNodeWithBodyWithResponse Leave one node in or out of the egress pool (issue
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error)
+
+	// SetGatewayEgressNodeWithResponse Leave one node in or out of the egress pool (issue
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+	SetGatewayEgressNodeWithResponse(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error)
+
+	// SetGatewayEgressProviderWithBodyWithResponse Turn one provider's egress pool on or off (issue
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProviderWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error)
+
+	// SetGatewayEgressProviderWithResponse Turn one provider's egress pool on or off (issue
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+	SetGatewayEgressProviderWithResponse(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error)
+
 	// GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 	//
 	// Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -48744,6 +49255,211 @@ func (r TryDecisionResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r TryDecisionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetGatewayEgressResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetGatewayEgressResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r GetGatewayEgressResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetGatewayEgressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetGatewayEgressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetGatewayEgressResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type BindAccountEgressResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Account
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r BindAccountEgressResponse) GetJSON200() *Account {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r BindAccountEgressResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r BindAccountEgressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r BindAccountEgressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r BindAccountEgressResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestAccountEgressResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgressTest
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r TestAccountEgressResponse) GetJSON200() *GatewayEgressTest {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r TestAccountEgressResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r TestAccountEgressResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestAccountEgressResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestAccountEgressResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetGatewayEgressNodeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetGatewayEgressNodeResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetGatewayEgressNodeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetGatewayEgressNodeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetGatewayEgressNodeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetGatewayEgressNodeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetGatewayEgressProviderResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *GatewayEgress
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetGatewayEgressProviderResponse) GetJSON200() *GatewayEgress {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r SetGatewayEgressProviderResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetGatewayEgressProviderResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetGatewayEgressProviderResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetGatewayEgressProviderResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -61895,6 +62611,110 @@ func (c *ClientWithResponses) TryDecisionWithResponse(ctx context.Context, body 
 	return ParseTryDecisionResponse(rsp)
 }
 
+// GetGatewayEgressWithResponse The node egress pool's switches, nodes and account bindings (issue
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /gateway/egress (the `GetGatewayEgress` operationId).
+func (c *ClientWithResponses) GetGatewayEgressWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetGatewayEgressResponse, error) {
+	rsp, err := c.GetGatewayEgress(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetGatewayEgressResponse(rsp)
+}
+
+// BindAccountEgressWithBodyWithResponse Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *ClientWithResponses) BindAccountEgressWithBodyWithResponse(ctx context.Context, accountId AccountID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error) {
+	rsp, err := c.BindAccountEgressWithBody(ctx, accountId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAccountEgressResponse(rsp)
+}
+
+// BindAccountEgressWithResponse Fix the node one account leaves through, or return it to automatic (issue
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/accounts/{account_id} (the `BindAccountEgress` operationId).
+func (c *ClientWithResponses) BindAccountEgressWithResponse(ctx context.Context, accountId AccountID, body BindAccountEgressJSONRequestBody, reqEditors ...RequestEditorFn) (*BindAccountEgressResponse, error) {
+	rsp, err := c.BindAccountEgress(ctx, accountId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseBindAccountEgressResponse(rsp)
+}
+
+// TestAccountEgressWithResponse The address a provider would see for this account, asked through its node (issue
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /gateway/egress/accounts/{account_id}/test (the `TestAccountEgress` operationId).
+func (c *ClientWithResponses) TestAccountEgressWithResponse(ctx context.Context, accountId AccountID, reqEditors ...RequestEditorFn) (*TestAccountEgressResponse, error) {
+	rsp, err := c.TestAccountEgress(ctx, accountId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestAccountEgressResponse(rsp)
+}
+
+// SetGatewayEgressNodeWithBodyWithResponse Leave one node in or out of the egress pool (issue
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *ClientWithResponses) SetGatewayEgressNodeWithBodyWithResponse(ctx context.Context, nodeId NodeID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error) {
+	rsp, err := c.SetGatewayEgressNodeWithBody(ctx, nodeId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressNodeResponse(rsp)
+}
+
+// SetGatewayEgressNodeWithResponse Leave one node in or out of the egress pool (issue
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/nodes/{node_id} (the `SetGatewayEgressNode` operationId).
+func (c *ClientWithResponses) SetGatewayEgressNodeWithResponse(ctx context.Context, nodeId NodeID, body SetGatewayEgressNodeJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressNodeResponse, error) {
+	rsp, err := c.SetGatewayEgressNode(ctx, nodeId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressNodeResponse(rsp)
+}
+
+// SetGatewayEgressProviderWithBodyWithResponse Turn one provider's egress pool on or off (issue
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *ClientWithResponses) SetGatewayEgressProviderWithBodyWithResponse(ctx context.Context, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error) {
+	rsp, err := c.SetGatewayEgressProviderWithBody(ctx, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressProviderResponse(rsp)
+}
+
+// SetGatewayEgressProviderWithResponse Turn one provider's egress pool on or off (issue
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /gateway/egress/providers/{provider} (the `SetGatewayEgressProvider` operationId).
+func (c *ClientWithResponses) SetGatewayEgressProviderWithResponse(ctx context.Context, provider string, body SetGatewayEgressProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*SetGatewayEgressProviderResponse, error) {
+	rsp, err := c.SetGatewayEgressProvider(ctx, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetGatewayEgressProviderResponse(rsp)
+}
+
 // GetImagesWithResponse The image providers in the order a request asks them, each with its switch, state, model and usage
 //
 // Codex (gpt-image-2) and Antigravity (gemini-3.1-flash-image), each with its one model, in the owner's order, by default Codex first. A provider can make images while an account of it is logged in on the control plane and in use, a Codex account on a paid ChatGPT plan; its account is added on the Models page. It rests while each such account rests after a limit, until the vendor's reset.
@@ -70138,6 +70958,136 @@ func ParseTryDecisionResponse(rsp *http.Response) (*TryDecisionResponse, error) 
 	return response, nil
 }
 
+// ParseGetGatewayEgressResponse parses an HTTP response from a GetGatewayEgressWithResponse call
+func ParseGetGatewayEgressResponse(rsp *http.Response) (*GetGatewayEgressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetGatewayEgressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseBindAccountEgressResponse parses an HTTP response from a BindAccountEgressWithResponse call
+func ParseBindAccountEgressResponse(rsp *http.Response) (*BindAccountEgressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &BindAccountEgressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Account
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseTestAccountEgressResponse parses an HTTP response from a TestAccountEgressWithResponse call
+func ParseTestAccountEgressResponse(rsp *http.Response) (*TestAccountEgressResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestAccountEgressResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgressTest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetGatewayEgressNodeResponse parses an HTTP response from a SetGatewayEgressNodeWithResponse call
+func ParseSetGatewayEgressNodeResponse(rsp *http.Response) (*SetGatewayEgressNodeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetGatewayEgressNodeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetGatewayEgressProviderResponse parses an HTTP response from a SetGatewayEgressProviderWithResponse call
+func ParseSetGatewayEgressProviderResponse(rsp *http.Response) (*SetGatewayEgressProviderResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetGatewayEgressProviderResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest GatewayEgress
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetImagesResponse parses an HTTP response from a GetImagesWithResponse call
 func ParseGetImagesResponse(rsp *http.Response) (*GetImagesResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -77982,6 +78932,21 @@ type ServerInterface interface {
 	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
 	// (POST /gateway/decisions/try)
 	TryDecision(w http.ResponseWriter, r *http.Request)
+	// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+	// (GET /gateway/egress)
+	GetGatewayEgress(w http.ResponseWriter, r *http.Request)
+	// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+	// (PUT /gateway/egress/accounts/{account_id})
+	BindAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+	// (POST /gateway/egress/accounts/{account_id}/test)
+	TestAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID)
+	// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+	// (PUT /gateway/egress/nodes/{node_id})
+	SetGatewayEgressNode(w http.ResponseWriter, r *http.Request, nodeId NodeID)
+	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+	// (PUT /gateway/egress/providers/{provider})
+	SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request, provider string)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(w http.ResponseWriter, r *http.Request)
@@ -82236,6 +83201,124 @@ func (siw *ServerInterfaceWrapper) TryDecision(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TryDecision(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetGatewayEgress operation middleware
+func (siw *ServerInterfaceWrapper) GetGatewayEgress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetGatewayEgress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BindAccountEgress operation middleware
+func (siw *ServerInterfaceWrapper) BindAccountEgress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BindAccountEgress(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestAccountEgress operation middleware
+func (siw *ServerInterfaceWrapper) TestAccountEgress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account_id" -------------
+	var accountId AccountID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account_id", r.PathValue("account_id"), &accountId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "account_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestAccountEgress(w, r, accountId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetGatewayEgressNode operation middleware
+func (siw *ServerInterfaceWrapper) SetGatewayEgressNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "node_id" -------------
+	var nodeId NodeID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "node_id", r.PathValue("node_id"), &nodeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetGatewayEgressNode(w, r, nodeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetGatewayEgressProvider operation middleware
+func (siw *ServerInterfaceWrapper) SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", r.PathValue("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "provider", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetGatewayEgressProvider(w, r, provider)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -89631,6 +90714,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/accounts/{account_id}/limits/back", wrapper.EndAccountUsageLimit)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/models", wrapper.ListGatewayModels)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/models/{model}/attributes", wrapper.SetGatewayModelAttributes)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/egress", wrapper.GetGatewayEgress)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/providers/{provider}", wrapper.SetGatewayEgressProvider)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/nodes/{node_id}", wrapper.SetGatewayEgressNode)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/gateway/egress/accounts/{account_id}", wrapper.BindAccountEgress)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/egress/accounts/{account_id}/test", wrapper.TestAccountEgress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/gateway/keys", wrapper.ListGatewayKeys)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/gateway/keys", wrapper.CreateGatewayKey)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/gateway/keys/{key_id}", wrapper.RevokeGatewayKey)
@@ -94447,6 +95535,118 @@ func (response TryDecisiondefaultJSONResponse) VisitTryDecisionResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetGatewayEgressRequestObject struct {
+}
+
+type GetGatewayEgressResponseObject interface {
+	VisitGetGatewayEgressResponse(w http.ResponseWriter) error
+}
+
+type GetGatewayEgress200JSONResponse GatewayEgress
+
+func (response GetGatewayEgress200JSONResponse) VisitGetGatewayEgressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BindAccountEgressRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+	Body      *BindAccountEgressJSONRequestBody
+}
+
+type BindAccountEgressResponseObject interface {
+	VisitBindAccountEgressResponse(w http.ResponseWriter) error
+}
+
+type BindAccountEgress200JSONResponse Account
+
+func (response BindAccountEgress200JSONResponse) VisitBindAccountEgressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestAccountEgressRequestObject struct {
+	AccountId AccountID `json:"account_id"`
+}
+
+type TestAccountEgressResponseObject interface {
+	VisitTestAccountEgressResponse(w http.ResponseWriter) error
+}
+
+type TestAccountEgress200JSONResponse GatewayEgressTest
+
+func (response TestAccountEgress200JSONResponse) VisitTestAccountEgressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetGatewayEgressNodeRequestObject struct {
+	NodeId NodeID `json:"node_id"`
+	Body   *SetGatewayEgressNodeJSONRequestBody
+}
+
+type SetGatewayEgressNodeResponseObject interface {
+	VisitSetGatewayEgressNodeResponse(w http.ResponseWriter) error
+}
+
+type SetGatewayEgressNode200JSONResponse GatewayEgress
+
+func (response SetGatewayEgressNode200JSONResponse) VisitSetGatewayEgressNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetGatewayEgressProviderRequestObject struct {
+	Provider string `json:"provider"`
+	Body     *SetGatewayEgressProviderJSONRequestBody
+}
+
+type SetGatewayEgressProviderResponseObject interface {
+	VisitSetGatewayEgressProviderResponse(w http.ResponseWriter) error
+}
+
+type SetGatewayEgressProvider200JSONResponse GatewayEgress
+
+func (response SetGatewayEgressProvider200JSONResponse) VisitSetGatewayEgressProviderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -103943,6 +105143,21 @@ type StrictServerInterface interface {
 	// TryDecision Ask a decision as POST /v1/systemone asks it, from the Decisions page's example; only the owner
 	// (POST /gateway/decisions/try)
 	TryDecision(ctx context.Context, request TryDecisionRequestObject) (TryDecisionResponseObject, error)
+	// GetGatewayEgress The node egress pool's switches, nodes and account bindings (issue
+	// (GET /gateway/egress)
+	GetGatewayEgress(ctx context.Context, request GetGatewayEgressRequestObject) (GetGatewayEgressResponseObject, error)
+	// BindAccountEgress Fix the node one account leaves through, or return it to automatic (issue
+	// (PUT /gateway/egress/accounts/{account_id})
+	BindAccountEgress(ctx context.Context, request BindAccountEgressRequestObject) (BindAccountEgressResponseObject, error)
+	// TestAccountEgress The address a provider would see for this account, asked through its node (issue
+	// (POST /gateway/egress/accounts/{account_id}/test)
+	TestAccountEgress(ctx context.Context, request TestAccountEgressRequestObject) (TestAccountEgressResponseObject, error)
+	// SetGatewayEgressNode Leave one node in or out of the egress pool (issue
+	// (PUT /gateway/egress/nodes/{node_id})
+	SetGatewayEgressNode(ctx context.Context, request SetGatewayEgressNodeRequestObject) (SetGatewayEgressNodeResponseObject, error)
+	// SetGatewayEgressProvider Turn one provider's egress pool on or off (issue
+	// (PUT /gateway/egress/providers/{provider})
+	SetGatewayEgressProvider(ctx context.Context, request SetGatewayEgressProviderRequestObject) (SetGatewayEgressProviderResponseObject, error)
 	// GetImages The image providers in the order a request asks them, each with its switch, state, model and usage
 	// (GET /gateway/images)
 	GetImages(ctx context.Context, request GetImagesRequestObject) (GetImagesResponseObject, error)
@@ -107963,6 +109178,155 @@ func (sh *strictHandler) TryDecision(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(TryDecisionResponseObject); ok {
 		if err := validResponse.VisitTryDecisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetGatewayEgress operation middleware
+func (sh *strictHandler) GetGatewayEgress(w http.ResponseWriter, r *http.Request) {
+	var request GetGatewayEgressRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetGatewayEgress(ctx, request.(GetGatewayEgressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetGatewayEgress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetGatewayEgressResponseObject); ok {
+		if err := validResponse.VisitGetGatewayEgressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BindAccountEgress operation middleware
+func (sh *strictHandler) BindAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request BindAccountEgressRequestObject
+
+	request.AccountId = accountId
+
+	var body BindAccountEgressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BindAccountEgress(ctx, request.(BindAccountEgressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BindAccountEgress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BindAccountEgressResponseObject); ok {
+		if err := validResponse.VisitBindAccountEgressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestAccountEgress operation middleware
+func (sh *strictHandler) TestAccountEgress(w http.ResponseWriter, r *http.Request, accountId AccountID) {
+	var request TestAccountEgressRequestObject
+
+	request.AccountId = accountId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestAccountEgress(ctx, request.(TestAccountEgressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestAccountEgress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestAccountEgressResponseObject); ok {
+		if err := validResponse.VisitTestAccountEgressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetGatewayEgressNode operation middleware
+func (sh *strictHandler) SetGatewayEgressNode(w http.ResponseWriter, r *http.Request, nodeId NodeID) {
+	var request SetGatewayEgressNodeRequestObject
+
+	request.NodeId = nodeId
+
+	var body SetGatewayEgressNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetGatewayEgressNode(ctx, request.(SetGatewayEgressNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetGatewayEgressNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetGatewayEgressNodeResponseObject); ok {
+		if err := validResponse.VisitSetGatewayEgressNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetGatewayEgressProvider operation middleware
+func (sh *strictHandler) SetGatewayEgressProvider(w http.ResponseWriter, r *http.Request, provider string) {
+	var request SetGatewayEgressProviderRequestObject
+
+	request.Provider = provider
+
+	var body SetGatewayEgressProviderJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetGatewayEgressProvider(ctx, request.(SetGatewayEgressProviderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetGatewayEgressProvider")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetGatewayEgressProviderResponseObject); ok {
+		if err := validResponse.VisitSetGatewayEgressProviderResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
-	"unicode/utf16"
 )
 
 // The disguise that makes a request from the gateway pass for one from Claude
@@ -19,7 +18,7 @@ import (
 const (
 	// CLIVersion is the Claude Code version the gateway presents (9router-go's
 	// default; the backend may refuse one too old).
-	CLIVersion = "2.1.280"
+	CLIVersion = "2.1.321"
 	// toolSuffix is added to a client tool's name so the tool list reads as
 	// Claude Code's, whose tools end in it.
 	toolSuffix = "_ide"
@@ -143,22 +142,14 @@ func renameToolUses(body item, names Names) {
 // at the top because its clients are already Claude Code; the gateway's are not.
 const claudeIdentity = "You are Claude Code, Anthropic's official CLI for Claude."
 
-// cloak makes the body read as Claude Code's to Anthropic: a billing block and
-// the Claude Code identity as the whole top-level system, the client's own
+// cloak makes the body read as Claude Code's to Anthropic: the billing block
+// (planned from the final body, with the turn fields and the CCH placeholder)
+// and the Claude Code identity as the whole top-level system, the client's own
 // system text moved under the first user turn as a system-reminder, and a
 // metadata.user_id. It returns the blocks that now carry the client's system,
 // where the gateway's system breakpoint goes (issue #520).
-func cloak(body item, token, session string) []item {
-	// The billing fingerprint is deterministic so the top of the prompt does
-	// not change between two requests of the same conversation, which is what
-	// lets Anthropic's prompt cache hit (CLIProxyAPI generateBillingHeader /
-	// computeFingerprint). 9router-go's cc_version carries a random build and a
-	// cch hashed over the whole body, which change every turn and defeat the
-	// cache; neither is kept.
-	billing := item{"type": "text", "text": fmt.Sprintf(
-		"x-anthropic-billing-header: cc_version=%s.%s; cc_entrypoint=sdk-cli;",
-		CLIVersion, billingFingerprint(firstUserText(body)),
-	)}
+func cloak(body item, token, session, billing string) []item {
+	billingBlock := item{"type": "text", "text": billing}
 	identity := item{"type": "text", "text": claudeIdentity}
 
 	// The client's own system instructions come off the top level and go under
@@ -166,11 +157,11 @@ func cloak(body item, token, session string) []item {
 	// the top so they are not lost.
 	caller := callerSystem(body["system"])
 
-	body["system"] = []any{billing, identity}
+	body["system"] = []any{billingBlock, identity}
 
 	placed := relocateCallerSystem(body, caller)
 	if len(caller) > 0 && placed == nil {
-		system := []any{billing, identity}
+		system := []any{billingBlock, identity}
 		for _, b := range caller {
 			block := b.block(b.text)
 			placed = append(placed, block)
@@ -192,64 +183,6 @@ func cloak(body item, token, session string) []item {
 	body["metadata"] = meta
 
 	return placed
-}
-
-// fingerprintSalt is the constant Claude Code's billing fingerprint is salted
-// with (CLIProxyAPI, recovered from the 2.1.x binaries).
-const fingerprintSalt = "59cf53e54c78"
-
-// billingFingerprint is the three hex of cc_version=<version>.<fingerprint>:
-// a hash over three fixed characters of the first user message and the version
-// (CLIProxyAPI computeFingerprint). It depends on almost nothing, so it holds
-// steady across a conversation and keeps the billing block byte-for-byte the
-// same, which the prompt cache needs.
-func billingFingerprint(messageText string) string {
-	units := utf16.Encode([]rune(messageText))
-
-	sampled := make([]uint16, 3)
-	for i, idx := range []int{4, 7, 20} {
-		sampled[i] = '0'
-		if idx < len(units) {
-			sampled[i] = units[idx]
-		}
-	}
-
-	sum := sha256.Sum256([]byte(fingerprintSalt + string(utf16.Decode(sampled)) + CLIVersion))
-
-	return hex.EncodeToString(sum[:])[:3]
-}
-
-// firstUserText is the text of the first user message, which the fingerprint
-// samples. It reads a string content or the first text block.
-func firstUserText(body item) string {
-	messages, ok := body["messages"].([]any)
-	if !ok {
-		return ""
-	}
-
-	for _, m := range messages {
-		msg, ok := m.(item)
-		if !ok || msg["role"] != "user" {
-			continue
-		}
-
-		switch content := msg["content"].(type) {
-		case string:
-			return content
-		case []any:
-			for _, b := range content {
-				if block, ok := b.(item); ok && block["type"] == "text" {
-					if text, ok := block["text"].(string); ok {
-						return text
-					}
-				}
-			}
-		}
-
-		return ""
-	}
-
-	return ""
 }
 
 // systemBlock is one block of the client's own system instructions, with the

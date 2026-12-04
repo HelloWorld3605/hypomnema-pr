@@ -43,6 +43,9 @@ const (
 	// PathTakes + "{take}/files/{name}", the file's length in Content-Length
 	// and its SHA-256 in TakeSumHeader.
 	PathTakes = "/node/v1/takes/"
+	// PathEgress is the WebSocket a node opens for one egress tunnel (issue #1825), with the stream it was given as
+	// ?stream=: the control plane's model requests leave through it to the address the message names.
+	PathEgress = "/node/v1/egress"
 )
 
 // TakeSumHeader carries an uploaded file's SHA-256, in hex.
@@ -170,6 +173,9 @@ const (
 	// one it runs in the background (issue #543); the node answers on
 	// PathExec, as it answers a device_call.
 	TypeExec Type = "exec"
+	// TypeEgressOpen asks the node to open an egress tunnel to an address (issue #1825); the node opens a
+	// connection to PathEgress, as it does to PathTerminal for a terminal, and forwards bytes both ways.
+	TypeEgressOpen Type = "egress_open"
 )
 
 // Message is one envelope.
@@ -463,6 +469,14 @@ type TerminalOpen struct {
 	SessionID string `json:"session_id"`
 	Rows      int    `json:"rows"`
 	Cols      int    `json:"cols"`
+}
+
+// EgressOpen asks a node to dial one address and forward bytes between it and the tunnel (issue #1825). Addr is a
+// host:port, as net.Dial takes it; the node never opens a listener and never reads the bytes (TLS is end to end at
+// the control plane).
+type EgressOpen struct {
+	StreamID string `json:"stream_id"`
+	Addr     string `json:"addr"`
 }
 
 // FilesRequest asks a node about a file or folder of one of its worktrees

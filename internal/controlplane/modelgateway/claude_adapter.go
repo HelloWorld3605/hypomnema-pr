@@ -29,19 +29,6 @@ const (
 	claudeBaseURL = "https://api.anthropic.com"
 	// claudeAccountRuntime is the kind of account the provider runs under.
 	claudeAccountRuntime = "claude"
-	// claudeAnthropicVersion is the API version Claude Code pins.
-	claudeAnthropicVersion = "2023-06-01"
-	// claudeUserAgent and claudeApp are how Claude Code names itself.
-	claudeUserAgent = "claude-cli/" + claude.CLIVersion + " (external, sdk-cli)"
-	claudeApp       = "cli"
-	// claudeBeta is the beta set Claude Code sends; oauth-2025-04-20 is what
-	// lets a subscription OAuth token stand in a Bearer header (9router-go
-	// providers.go, the "claude" StaticHeaders); extended-cache-ttl-2025-04-11
-	// goes with the one-hour breakpoints (CLIProxyAPI, issue #397).
-	claudeBeta = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14," +
-		"context-management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20," +
-		"effort-2025-11-24,structured-outputs-2025-12-15,fast-mode-2026-02-01,redact-thinking-2026-02-12," +
-		"token-efficient-tools-2026-03-28,extended-cache-ttl-2025-04-11"
 )
 
 // claudeSubscription serves chat from the Anthropic Messages backend.
@@ -54,10 +41,13 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 		return nil, fmt.Errorf("%w: provider %q has no accounts to run under", ErrNoAccount, call.upstream.Provider)
 	}
 
-	built, err := claude.BuildRequest(call.req.raw, claude.Options{
-		Model: call.upstream.Model, Session: claudeSession(call.keyID),
-	})
-	if err != nil {
+	session := claudeSession(call.keyID)
+
+	// Translate once before an account is chosen, so a request that cannot be
+	// translated is the client's 400 rather than a failover (issue #520).
+	if _, err := claude.BuildRequest(call.req.raw, claude.Options{
+		Model: call.upstream.Model, Session: session, Plain: true,
+	}); err != nil {
 		//nolint:nilerr // A request that cannot be translated is the client's to fix: a 400, not a failover.
 		return claudeRefusal(&claude.Failure{
 			Status: http.StatusBadRequest, Type: typeInvalidRequest, Code: "invalid_request", Message: err.Error(),
@@ -65,9 +55,19 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 	}
 
 	resp, err := s.underModelAccounts(
-		ctx, claudeAccountRuntime, unlistedModel(call.upstream.Model), built.Session, nil, nil,
+		ctx, claudeAccountRuntime, unlistedModel(call.upstream.Model), session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
-			resp, stood, err := s.claudeCall(ctx, &token, built)
+			built, err := claude.BuildRequest(call.req.raw, claude.Options{
+				Model: call.upstream.Model, Token: token.AccessToken, AccountID: token.AccountID, Session: session,
+			})
+			if err != nil {
+				//nolint:nilerr // The same body that failed translation above; the client's 400.
+				return claudeRefusal(&claude.Failure{
+					Status: http.StatusBadRequest, Type: typeInvalidRequest, Code: "invalid_request", Message: err.Error(),
+				}, s.svc.clock.Now()), nil
+			}
+
+			resp, stood, err := s.claudeCall(ctx, call.upstream.Provider, &token, built)
 			if err != nil {
 				return nil, err
 			}
@@ -99,22 +99,24 @@ func claudeSession(keyID string) string {
 // is refreshed once and the request sent again; token is then the new one.
 // stood says a 401 stood after the refresh (retryRefused).
 func (s *Server) claudeCall(
-	ctx context.Context, token *AccountToken, built claude.Request,
+	ctx context.Context, provider string, token *AccountToken, built claude.Request,
 ) (resp *http.Response, stood bool, err error) {
-	resp, err = s.claudePost(ctx, *token, built)
+	resp, err = s.claudePost(ctx, provider, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, false, err
 	}
 
 	return s.retryRefused(ctx, resp, token, forModel{}, true, func(fresh AccountToken) (*http.Response, error) {
-		return s.claudePost(ctx, fresh, built)
+		return s.claudePost(ctx, provider, fresh, built)
 	})
 }
 
 // claudePost sends a built request under an account, as Claude Code would. The
 // subscription token stands in the Bearer header; the body already carries the
 // billing block and the fake user id (package claude).
-func (s *Server) claudePost(ctx context.Context, token AccountToken, built claude.Request) (*http.Response, error) {
+func (s *Server) claudePost(
+	ctx context.Context, provider string, token AccountToken, built claude.Request,
+) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, s.claudeURL+"/v1/messages?beta=true", bytes.NewReader(built.Body))
 	if err != nil {
@@ -123,24 +125,34 @@ func (s *Server) claudePost(ctx context.Context, token AccountToken, built claud
 
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("User-Agent", claudeUserAgent)
-	req.Header.Set("Anthropic-Version", claudeAnthropicVersion)
-	req.Header.Set("Anthropic-Beta", claudeBeta)
-	req.Header.Set("Anthropic-Dangerous-Direct-Browser-Access", "true")
-	req.Header.Set("X-App", claudeApp)
-	req.Header.Set("X-Stainless-Helper-Method", "stream")
-	req.Header.Set("X-Stainless-Retry-Count", "0")
 
-	return s.claudeDo(token, req, s.client)
+	// The wire is the ported Claude Code request: identity headers, the
+	// per-request beta list, the first-party completion headers and transport
+	// negotiation (package claude, wire.go).
+	for name, value := range built.Wire.Headers {
+		req.Header.Set(name, value)
+	}
+
+	return s.claudeDo(ctx, provider, token, req, s.client)
 }
 
 // claudeDo sends a request to the backend under an account and notes what the
 // answer's headers say of the account's limits.
-func (s *Server) claudeDo(token AccountToken, req *http.Request, client *http.Client) (*http.Response, error) {
-	resp, err := doChatHTTP(client, req)
+func (s *Server) claudeDo(
+	ctx context.Context, provider string, token AccountToken, req *http.Request, client *http.Client,
+) (*http.Response, error) {
+	resp, err := s.doAccount(ctx, provider, claudeAccountRuntime, token, client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Claude: %w", err)
+	}
+
+	// Claude requests advertise the full compression set Claude Code sends; Go
+	// only decompresses a header it added itself.
+	decodeClaudeResponse(resp)
+
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Content-Type") == "application/json" {
+		// The gateway's own "no node" answer: not the account's, no note of its limits.
+		return resp, nil
 	}
 
 	s.noteQuota(token, resp.Header, claudeQuotaLeft)
@@ -249,6 +261,11 @@ func (s *Server) claudeAnswer(
 		event: stream.Event, finished: stream.Finished, completion: stream.Completion,
 		failed: func() bool { return stream.Failed() != nil },
 		opened: func() { s.accountState.served(token.AccountID) },
+		// Continuity advances only once the answer completed: the next turn's
+		// cc_prev_req is this answer's request id.
+		succeeded: func() {
+			built.Wire.Commit(stream.MessageID(), resp.Header.Get("Request-Id"))
+		},
 		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {

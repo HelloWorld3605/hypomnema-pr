@@ -117,6 +117,9 @@ func NewAntigravity(opt AntigravityOptions, clock platform.Clock) *Antigravity {
 	}
 }
 
+// setTransport puts the vendor's calls behind the egress transport (issue #1825).
+func (a *Antigravity) setTransport(rt http.RoundTripper) { a.client.Transport = rt }
+
 // Runtime implements Vendor.
 func (a *Antigravity) Runtime() string { return antigravityRuntime }
 
@@ -129,7 +132,7 @@ func (a *Antigravity) RefreshSpacing() time.Duration { return 12 * time.Second }
 
 // Identify implements Vendor. A Google token set does not say whose it is:
 // the account keeps what its login found.
-func (a *Antigravity) Identify(vault.Payload) (Identity, error) {
+func (a *Antigravity) Identify(context.Context, vault.Payload) (Identity, error) {
 	return Identity{}, errors.New("an Antigravity token set names nobody")
 }
 

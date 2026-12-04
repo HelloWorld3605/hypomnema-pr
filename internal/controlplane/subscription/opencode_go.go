@@ -96,7 +96,9 @@ func (k *openCodeKey) Refresh(context.Context, vault.Payload) (vault.Refreshed, 
 }
 
 // Identify implements Vendor: a key names nobody.
-func (*openCodeKey) Identify(vault.Payload) (Identity, error) { return Identity{}, nil }
+func (*openCodeKey) Identify(context.Context, vault.Payload) (Identity, error) {
+	return Identity{}, nil
+}
 
 // header is what every call to OpenCode carries: the key and the gateway's name, as Go asks of a client (go.mdx
 // "Where can I use it?"), with no OpenCode identity (owner, 2026-11-20).

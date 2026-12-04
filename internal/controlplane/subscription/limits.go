@@ -187,6 +187,8 @@ type limitsEntry struct {
 // reading of the call, what the vendor said on the account's last answer is
 // given (NoteAnswer), as omp reads the limits from an answer's headers.
 func (s *Service) Limits(ctx context.Context, id string, fresh bool) (Limits, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Limits{}, err
@@ -839,6 +841,8 @@ func resetTime(raw json.RawMessage) time.Time {
 // accounts serve again is the owner's choice (EnableAccount), since the workspace may come back on terms that rule
 // out its earlier use (inferred, the issue's row 4). A reading is kept as any other.
 func (s *Service) CheckWorkspace(ctx context.Context, id string) (Limits, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Limits{}, err

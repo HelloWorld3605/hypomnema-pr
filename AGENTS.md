@@ -49,7 +49,10 @@
 - Before a spike or prototype, search the cloned references for the same mechanism. If a reference already does it,
   read its code as the specification and test only what is specific to this environment (accounts, versions,
   servers).
-- Documents are leads, not proof: `ARCHITECTURE.md`, research notes, an issue's text, memory, pasted output.
+- Documents are leads, not proof: `ARCHITECTURE.md`, research notes, an issue's text, memory, pasted output, and
+  comments in code or config ("same as X", "like Y does"). A comment that names another component is checked
+  against that component's current code before it is copied or relied on (owner, 2026-12-04: a backup target
+  copied on the word of a stale comment took a database down).
   Before designing, fixing or filing on what one says, check it against the code on `main` or the running system
   and cite what you saw (a path and line, a command and its output). A fix that cannot point to the line where the
   problem shows rests on an unverified premise; when unsure, say so instead of guessing (OpenClaw and Hermes
@@ -145,7 +148,8 @@ check in the same change, and a rule whose mistake can no longer happen is dropp
 
 ## Skills
 
-Vendored skills (Go, shadcn, prompts) live in `.claude/skills/` with their sources in `SOURCES.md`; never install two
+Vendored skills (Go, shadcn, prompts) live in `.agents/skills/`, read by Codex and OpenCode; `.claude/skills` is a
+symlink to it for Claude Code (dify, companion, MemoryOS). Their sources are in `SOURCES.md`; never install two
 skills for one topic ([conventions](docs/conventions.md#agent-skills)). The owner's own skills are installed for the
 owner's user, not in the repository, and may be missing on a node. Use the matching skill when its trigger appears:
 `research-then-decide` (how others do it, design choices), `ship-branch` (commit, PR, CI, merge), `test-audit`

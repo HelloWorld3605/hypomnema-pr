@@ -31,17 +31,6 @@ import (
 // 9router-go and 9router translate it. Left out: renaming a client's tools,
 // which 9router-go and 9router do always.
 
-// claudeCodeHeaders are the headers of a Claude Code client passed on to
-// Anthropic: by prefix, then by name (CLIProxyAPI claude_executor_request.go).
-var (
-	claudeCodeHeaderPrefixes = []string{"Anthropic-", "X-Stainless-", "X-Claude-Code-"}
-	claudeCodeHeaderNames    = []string{"User-Agent", "X-App", "X-Client-Request-Id", "Accept"}
-)
-
-// claudeOAuthBeta is the beta that lets a subscription token stand in a Bearer
-// header; a client that did not send it gets it added.
-const claudeOAuthBeta = "oauth-2025-04-20"
-
 type messagesRequest struct {
 	Model    string `json:"model"`
 	Stream   bool   `json:"stream"`
@@ -57,8 +46,10 @@ type messagesCall struct {
 	raw        []byte
 	req        messagesRequest
 	claudeCode bool
+	detection  claude.Detection
 	session    string
 	header     http.Header
+	wire       claude.Wire
 	// generates says the call makes an answer: it is disguised for a client
 	// that is not Claude Code, and its usage is recorded. count_tokens does not.
 	generates bool
@@ -139,7 +130,8 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		return
 	}
 
-	call.claudeCode = isClaudeCode(r.Header, call.req.Metadata.UserID)
+	call.detection = claude.DetectBytes(r.Header, call.raw, !generates)
+	call.claudeCode = call.detection.Confirmed
 
 	call.session = r.Header.Get("X-Claude-Code-Session-Id")
 	if call.session == "" {
@@ -168,17 +160,6 @@ func (s *Server) serveMessages(w http.ResponseWriter, r *http.Request, path stri
 		s.logger.ErrorContext(r.Context(), "recording gateway usage",
 			slog.String("event", "modelgateway.usage_failed"), slog.String("error", err.Error()))
 	}
-}
-
-// isClaudeCode reports whether a client is Claude Code itself, as CLIProxyAPI
-// recognizes it (claude_client_detection.go): it names itself the CLI app with
-// a claude-cli User-Agent, asks for the Claude Code beta and sends the
-// metadata user id Claude Code sends.
-func isClaudeCode(h http.Header, userID string) bool {
-	return h.Get("X-App") == "cli" &&
-		strings.HasPrefix(h.Get("User-Agent"), "claude-cli/") &&
-		strings.Contains(h.Get("Anthropic-Beta"), "claude-code-") &&
-		userID != ""
 }
 
 // passMessages tries the model's targets in order, as serveChat does, and
@@ -243,7 +224,7 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		case a.openCode != nil:
 			resp, err = s.openCodeMessages(ctx, *a.openCode, call, a.upstream.Model)
 		case a.claude:
-			resp, err = s.claudeMessages(ctx, call, a.upstream.Model)
+			resp, err = s.claudeMessages(ctx, &call, a.upstream.Model)
 		default:
 			if chat == nil {
 				translated, terr := chatFromMessages(call.raw)
@@ -317,9 +298,9 @@ func (s *Server) passMessages(w http.ResponseWriter, r *http.Request, call messa
 		case !a.claude:
 			s.relayFromChat(w, r, call, model.Name, resp, record)
 		case call.req.Stream && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"):
-			s.relayMessages(w, r, len(call.raw), resp, record)
+			s.relayMessages(w, r, len(call.raw), resp, record, &call.wire)
 		default:
-			passMessagesAnswer(w, len(call.raw), resp, record)
+			passMessagesAnswer(w, len(call.raw), resp, record, &call.wire)
 		}
 
 		_ = resp.Body.Close()
@@ -454,10 +435,10 @@ func chatFromMessages(raw []byte) (chatRequest, error) {
 }
 
 // claudeMessages passes a request to a Claude subscription under its accounts.
-func (s *Server) claudeMessages(ctx context.Context, call messagesCall, upstreamModel string) (*http.Response, error) {
+func (s *Server) claudeMessages(ctx context.Context, call *messagesCall, upstreamModel string) (*http.Response, error) {
 	return s.underModelAccounts(ctx, claudeAccountRuntime, unlistedModel(upstreamModel), call.session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
-			resp, stood, err := s.messagesCall(ctx, &token, call, upstreamModel)
+			resp, stood, err := s.messagesCall(ctx, "", &token, call, upstreamModel)
 			if err != nil {
 				return nil, err
 			}
@@ -602,28 +583,36 @@ func (e *badMessagesError) Error() string { return e.err.Error() }
 // refreshed once and the request sent again; token is then the new one. stood
 // says a 401 stood after the refresh (retryRefused).
 func (s *Server) messagesCall(
-	ctx context.Context, token *AccountToken, call messagesCall, upstreamModel string,
+	ctx context.Context, provider string, token *AccountToken, call *messagesCall, upstreamModel string,
 ) (*http.Response, bool, error) {
 	send := func(token AccountToken) (*http.Response, error) {
-		body, err := claude.PassThrough(call.raw, claude.PassOptions{
-			Model: upstreamModel, Token: token.AccessToken, Session: call.session,
-			Disguise: call.generates && !call.claudeCode,
+		result, err := claude.PassThrough(call.raw, claude.PassOptions{
+			Model: upstreamModel, Token: token.AccessToken, AccountID: token.AccountID, Session: call.session,
+			Entrypoint: call.detection.Entrypoint, Incoming: call.header,
+			Disguise: call.generates && !call.claudeCode, CountTokens: !call.generates,
 		})
 		if err != nil {
 			return nil, &badMessagesError{err: err}
 		}
 
+		call.wire = result.Wire
+
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.claudeURL+call.path+"?beta=true",
-			bytes.NewReader(body))
+			bytes.NewReader(result.Body))
 		if err != nil {
 			return nil, fmt.Errorf("building the request to Claude: %w", err)
 		}
 
-		s.messagesHeaders(req.Header, call)
+		// The wire is the ported request: identity, the per-request beta list,
+		// the first-party completion headers and transport negotiation.
+		for name, value := range result.Wire.Headers {
+			req.Header.Set(name, value)
+		}
+
 		req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 		req.Header.Set("Content-Type", "application/json")
 
-		return s.claudeDo(token, req, s.chatClient(call.req.Stream || !call.generates))
+		return s.claudeDo(ctx, provider, token, req, s.chatClient(call.req.Stream || !call.generates))
 	}
 
 	resp, err := send(*token)
@@ -632,62 +621,6 @@ func (s *Server) messagesCall(
 	}
 
 	return s.retryRefused(ctx, resp, token, forModel{}, false, send)
-}
-
-// messagesHeaders sets what Anthropic is told of the client. Claude Code's own
-// headers go as it sent them; any other client is presented as Claude Code,
-// with the betas it asked for kept (9router-go fallback.go, 9router
-// default.js). The subscription's beta is always there.
-func (s *Server) messagesHeaders(h http.Header, call messagesCall) {
-	asked := call.header.Get("Anthropic-Beta")
-
-	if call.claudeCode {
-		for name, values := range call.header {
-			if passesOn(name) {
-				h[name] = append([]string(nil), values...)
-			}
-		}
-
-		if h.Get("Anthropic-Version") == "" {
-			h.Set("Anthropic-Version", claudeAnthropicVersion)
-		}
-
-		h.Set("Anthropic-Beta", mergeBetas(asked, claudeOAuthBeta))
-
-		return
-	}
-
-	h.Set("User-Agent", claudeUserAgent)
-	h.Set("Anthropic-Version", claudeAnthropicVersion)
-	h.Set("Anthropic-Beta", mergeBetas(claudeBeta, asked))
-	h.Set("Anthropic-Dangerous-Direct-Browser-Access", "true")
-	h.Set("X-App", claudeApp)
-	h.Set("X-Stainless-Retry-Count", "0")
-
-	if call.req.Stream {
-		h.Set("Accept", "text/event-stream")
-		h.Set("X-Stainless-Helper-Method", "stream")
-	} else {
-		h.Set("Accept", "application/json")
-	}
-}
-
-func passesOn(name string) bool {
-	name = http.CanonicalHeaderKey(name)
-
-	for _, prefix := range claudeCodeHeaderPrefixes {
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
-	}
-
-	for _, n := range claudeCodeHeaderNames {
-		if name == n {
-			return true
-		}
-	}
-
-	return false
 }
 
 // mergeBetas joins comma-separated beta lists, each beta once, in order.
@@ -711,7 +644,9 @@ func mergeBetas(lists ...string) string {
 
 // relayMessages copies Anthropic's event stream to the client line for line,
 // and reads the usage on the way.
-func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int, resp *http.Response, record *Usage) {
+func (s *Server) relayMessages(
+	w http.ResponseWriter, r *http.Request, asked int, resp *http.Response, record *Usage, wire *claude.Wire,
+) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
@@ -739,6 +674,8 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 		completed, clientGone bool
 		// stopped says the event passed on is message_stop, by its type.
 		stopped bool
+		// messageID is the upstream message id from message_start.
+		messageID string
 		// answered is when the event that completes the answer was passed on (issue #635).
 		answered bool
 		sent     int
@@ -757,6 +694,9 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 			switch {
 			case bytes.Contains(payload, []byte(`"message_start"`)), bytes.Contains(payload, []byte(`"message_delta"`)):
 				usage.Note(payload)
+				if id := messageIDOf(payload); id != "" {
+					messageID = id
+				}
 			case bytes.Contains(payload, []byte(`"message_stop"`)):
 				completed = true
 				// The end is known by the event's type, not by words a text may hold (issue #1621).
@@ -781,6 +721,7 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 			if stopped && failure == "" && delivered(w) {
 				// The frame of message_stop reached the client whole (issue #1621).
 				answerEnded(resp.Body)
+				wire.Commit(messageID, resp.Header.Get("Request-Id"))
 			}
 		}
 	}
@@ -806,8 +747,12 @@ func (s *Server) relayMessages(w http.ResponseWriter, r *http.Request, asked int
 }
 
 // passMessagesAnswer copies an answer that is not a stream, and reads its usage.
-func passMessagesAnswer(w http.ResponseWriter, asked int, resp *http.Response, record *Usage) {
+func passMessagesAnswer(w http.ResponseWriter, asked int, resp *http.Response, record *Usage, wire *claude.Wire) {
 	body := copyBody(w, resp, resp.Header.Get("Content-Type"), maxResponseBytes)
+
+	if wire != nil {
+		wire.Commit(messageIDOf(body), resp.Header.Get("Request-Id"))
+	}
 
 	var usage claude.PassUsage
 	usage.Note(body)
@@ -816,6 +761,26 @@ func passMessagesAnswer(w http.ResponseWriter, asked int, resp *http.Response, r
 	record.Tokens = messagesTokens(usage)
 	record.Tokens.estimate(asked, len(body))
 	record.WebSearches = usage.WebSearches
+}
+
+// messageIDOf reads a Messages answer's id.
+func messageIDOf(data []byte) string {
+	var answer struct {
+		ID      string `json:"id"`
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+	}
+
+	if json.Unmarshal(data, &answer) != nil {
+		return ""
+	}
+
+	if answer.Message.ID != "" {
+		return answer.Message.ID
+	}
+
+	return answer.ID
 }
 
 // messagesTokens counts as the chat route counts a Claude answer: the prompt

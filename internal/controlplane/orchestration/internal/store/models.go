@@ -45,6 +45,16 @@ type AccountCooldown struct {
 	Revision   int64
 }
 
+type AccountEgressEvent struct {
+	ID             string
+	AccountID      string
+	Runtime        string
+	NodeID         sql.NullString
+	PreviousNodeID sql.NullString
+	Kind           string
+	At             int64
+}
+
 type ActionPolicy struct {
 	Integration string
 	Label       string
@@ -557,6 +567,33 @@ type GatewayAudioProvider struct {
 type GatewayDecisionModel struct {
 	Model     string
 	Position  int64
+	UpdatedAt int64
+}
+
+type GatewayEgressBinding struct {
+	AccountID string
+	NodeID    string
+	Pinned    int64
+	UpdatedAt int64
+}
+
+type GatewayEgressCooldown struct {
+	Provider string
+	NodeID   string
+	Until    int64
+	Code     string
+	Reason   string
+}
+
+type GatewayEgressNode struct {
+	NodeID    string
+	InPool    int64
+	UpdatedAt int64
+}
+
+type GatewayEgressProvider struct {
+	Provider  string
+	Enabled   int64
 	UpdatedAt int64
 }
 
@@ -1115,6 +1152,12 @@ type RestartBoot struct {
 	At int64
 }
 
+type ReviewHead struct {
+	PullRequest string
+	Head        string
+	ObservedAt  int64
+}
+
 type ReviewStallTodo struct {
 	RunID       string
 	HeadSha     sql.NullString
@@ -1131,6 +1174,12 @@ type ReviewStatus struct {
 	QueuedAt    int64
 	DoneAt      sql.NullInt64
 	Outcome     sql.NullString
+}
+
+type ReviewSuperseded struct {
+	TaskID       string
+	SupersededBy string
+	At           int64
 }
 
 type ReviewVerdict struct {
