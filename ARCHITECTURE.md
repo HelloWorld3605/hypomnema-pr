@@ -4696,8 +4696,9 @@ OpenRouter's decision models (below). Other provider formats and other capabilit
   active node in the pool with the fewest accounts of its runtime, and keeps it (sticky); the owner may fix one
   account to a node, and leaves a node in or out with `nodes.egress`. A node that is removed, drained or out of the
   pool, or silent past two offline windows, is rebound and the account's `account_egress_events` says so. A bound
-  account whose node is briefly unreachable cools as a refused account does and the next account is tried; it never
-  goes direct. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
+  account whose node is unreachable is not cooled (the node failed, not the account; issue #1950, from 9router-go's
+  `failoverWithoutPark`) and the next account is tried; it never goes direct, and when none can carry the request the
+  answer is the gateway's own 429 with a 30 s rest. The node holds no port: the control plane asks it on its socket (`egress_open`), the node dials the
   address and presents `/node/v1/egress?stream=`, and the gateway's HTTP transport treats that WebSocket as a
   `net.Conn`; TLS stays at the control plane, so the node forwards ciphertext. A no-account provider's requests
   rotate instead: one atomic round-robin cursor per provider, the nodes this turn already tried excluded, and a node

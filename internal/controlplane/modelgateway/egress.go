@@ -114,12 +114,12 @@ func (s *Server) doAccount(
 		return resp, err
 	}
 
-	// The account's node is unreachable. Cool it like a refused account (two minutes, as 9router's refused
-	// cooldown) and let the next account be tried: tryAccounts knows egressDownError and does not stop the turn.
+	// The account's node is unreachable. Do not cool the account: the node failed, not it
+	// (issue #1950); let the next account be tried: tryAccounts knows egressDownError and does not stop the turn.
 	return nil, &egressDownError{accountID: token.AccountID, err: err}
 }
 
-// egressDownError says an account's node could not carry the request. tryAccounts cools and moves on, never direct.
+// egressDownError says an account's node could not carry the request. tryAccounts moves on without cooling, never direct.
 type egressDownError struct {
 	accountID string
 	err       error
