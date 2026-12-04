@@ -239,8 +239,19 @@ export function useSetBotRepos() {
 export function useBotLookAround(id: string) {
   return useQuery({
     ...getBotLookAroundOptions({ path: { bot_id: id } }),
-    refetchInterval: (query) =>
-      query.state.data?.looks.some((look) => look.state === "running") ? 5_000 : 60_000,
+    // An answer short of its fields (an older server's, a fake's) shows the section empty rather than breaking the
+    // whole Bot page.
+    select: (look) => ({
+      ...look,
+      focus: typeof look.focus === "string" ? look.focus : "",
+      zone: typeof look.zone === "string" ? look.zone : "",
+      looks: Array.isArray(look.looks) ? look.looks : [],
+    }),
+    refetchInterval: (query) => {
+      const looks = query.state.data?.looks
+
+      return Array.isArray(looks) && looks.some((look) => look.state === "running") ? 5_000 : 60_000
+    },
   })
 }
 
