@@ -2515,7 +2515,7 @@ flowchart LR
     `docs/automation/cron-jobs/delivery.md`, `src/cron/delivery-defaults.ts`; Hermes's cron delivery to a platform,
     `cron/delivery_outcome.py`). The owner may give a script Routine a destination outside Hypomnema,
     `deliver` = `whatsapp:<label>:<chat id>` (`hypomnema routines set … --deliver whatsapp:main:<group id>`, kept in
-    `routines.deliver`); `--deliver none` takes it away, and a change that names none keeps it. Only the owner's
+    `routines.deliver`). `--deliver none` clears the destination. Omitting the flag keeps the stored destination. Only the owner's
     token sets or changes it: a Bot's pi, a coordinator's and a worker's are refused (403), and the store refuses a
     Bot's change that names one; the Connection must exist. Only a script Routine has one, so no model writes what
     is sent. Setting it is the owner's standing approval of that Routine's sends there, for the Routine as it is
