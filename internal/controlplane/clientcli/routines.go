@@ -659,7 +659,7 @@ func runAttachment(dir string) (openapi.RoutineAttachment, bool, error) {
 	if err != nil {
 		return out, false, fmt.Errorf("opening the run's output directory: %w", err)
 	}
-	defer root.Close()
+	defer root.Close() //nolint:errcheck // read only
 
 	top, err := root.Open(".")
 	if err != nil {
@@ -711,7 +711,7 @@ func runAttachment(dir string) (openapi.RoutineAttachment, bool, error) {
 	if err != nil {
 		return refuse(fmt.Sprintf("the file %s cannot be read: %v", name, err))
 	}
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // read only
 
 	data, err := io.ReadAll(io.LimitReader(f, routinestore.MaxAttachmentBytes+1))
 	switch {

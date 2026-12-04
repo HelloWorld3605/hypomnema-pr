@@ -83,11 +83,11 @@ func TestARunsFileIsReadOnlyFromItsOutputDirectory(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "client.json")
 	require.NoError(t, os.WriteFile(secret, []byte(`{"token":"hyp_coordinator_v1_shared"}`), 0o600))
 
-	dir := func(t *testing.T, make func(dir string)) string {
+	dir := func(t *testing.T, fill func(dir string)) string {
 		t.Helper()
 
 		d := t.TempDir()
-		make(d)
+		fill(d)
 
 		return d
 	}

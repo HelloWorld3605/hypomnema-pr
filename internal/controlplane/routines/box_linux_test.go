@@ -394,7 +394,7 @@ exit ${FAIL:-0}
 	assert.Contains(t, out.String(), "out="+dir)
 	assert.NotContains(t, out.String(), "said nothing", "the attach command's words are not the run's output")
 
-	attached, err := os.ReadFile(filepath.Join(w.root, "attached")) //nolint:gosec // A path of the test's own.
+	attached, err := os.ReadFile(filepath.Join(w.root, "attached"))
 	require.NoError(t, err)
 	assert.Equal(t, "routine="+boxRoutine+"\nkey=key-of-"+boxRoutine+"-for-"+orchestration.DefaultBotID+
 		"\nfrom="+dir+"\nfile=report.csv:Hôm qua: 12 đơn\n", string(attached))
