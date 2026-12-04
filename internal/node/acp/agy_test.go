@@ -23,6 +23,11 @@ import (
 	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
+// agyPermissionWait bounds every wait on the fake agy in the permission tests (the question reaching the
+// reporter and the runtime's own answer deadline). Starting the process under -race on a loaded host can take
+// seconds; a pass never waits this long, only a real hang does.
+const agyPermissionWait = 60 * time.Second
+
 // The native agy worker (issue #1956), driven with the scripted agy of internal/node/agy (testdata/fakeagy), which
 // FAKE_AGY_MODE scripts and which writes what it was asked to FAKE_AGY_LOG.
 
@@ -406,7 +411,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 			`"kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow",` +
 			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
-		g.rt.permissionDeadline = 10 * time.Second
+		g.rt.permissionDeadline = agyPermissionWait
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -416,7 +421,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		case asked = <-r.asked:
 		case <-r.done:
 			t.Fatalf("runtime ended without asking a question; agy log:\n%s", g.said())
-		case <-time.After(10 * time.Second):
+		case <-time.After(agyPermissionWait):
 			g.sup.Release("dsp_1")
 			t.Fatal("timed out waiting for permission question")
 		}
@@ -429,13 +434,12 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 
 		// Answer with Deny (option index 1); agy must receive "deny", never auto-"allow".
 		denyIdx := 1
-		g.sup.Asked("dsp_1", asked.reportID, "q_perm_1")
-		g.sup.Answer("dsp_1", nodeproto.Question{
+		answerAgy(g, r, asked.reportID, "q_perm_1", nodeproto.Question{
 			ID: "q_perm_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
 			Answer: &nodeproto.Answer{Option: &denyIdx},
 		})
 
-		r.wait(t)
+		waitForAgy(t, r)
 		assert.Contains(t, g.said(), "permission selected deny")
 		assert.NotContains(t, g.said(), "permission selected allow")
 	})
@@ -448,7 +452,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 			`{"optionId":"opt_sqlite","name":"SQLite","kind":"allow_once"},` +
 			`{"optionId":"opt_pg","name":"PostgreSQL","kind":"allow_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
-		g.rt.permissionDeadline = 10 * time.Second
+		g.rt.permissionDeadline = agyPermissionWait
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -458,7 +462,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		case asked = <-r.asked:
 		case <-r.done:
 			t.Fatalf("runtime ended without asking interaction question; agy log:\n%s", g.said())
-		case <-time.After(10 * time.Second):
+		case <-time.After(agyPermissionWait):
 			g.sup.Release("dsp_1")
 			t.Fatal("timed out waiting for interaction question")
 		}
@@ -469,13 +473,12 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		assert.Equal(t, "PostgreSQL", asked.ask.Options[1].Label)
 
 		pgIdx := 1
-		g.sup.Asked("dsp_1", asked.reportID, "q_int_1")
-		g.sup.Answer("dsp_1", nodeproto.Question{
+		answerAgy(g, r, asked.reportID, "q_int_1", nodeproto.Question{
 			ID: "q_int_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
 			Answer: &nodeproto.Answer{Option: &pgIdx},
 		})
 
-		r.wait(t)
+		waitForAgy(t, r)
 		assert.Contains(t, g.said(), "permission selected opt_pg")
 	})
 
@@ -489,7 +492,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
 			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
-		g.rt.permissionDeadline = 10 * time.Second
+		g.rt.permissionDeadline = agyPermissionWait
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -499,19 +502,18 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		case asked = <-r.asked:
 		case <-r.done:
 			t.Fatalf("network read was auto-approved instead of asking; agy log:\n%s", g.said())
-		case <-time.After(10 * time.Second):
+		case <-time.After(agyPermissionWait):
 			g.sup.Release("dsp_1")
 			t.Fatal("timed out waiting for network read permission question")
 		}
 
 		denyIdx := 1
-		g.sup.Asked("dsp_1", asked.reportID, "q_url_1")
-		g.sup.Answer("dsp_1", nodeproto.Question{
+		answerAgy(g, r, asked.reportID, "q_url_1", nodeproto.Question{
 			ID: "q_url_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
 			Answer: &nodeproto.Answer{Option: &denyIdx},
 		})
 
-		r.wait(t)
+		waitForAgy(t, r)
 		assert.Contains(t, g.said(), "permission selected deny")
 	})
 
@@ -524,7 +526,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 			`{"message":"Broad access outside workspace"}}},{"optionId":"allow","name":"Allow",` +
 			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
-		g.rt.permissionDeadline = 10 * time.Second
+		g.rt.permissionDeadline = agyPermissionWait
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -534,7 +536,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		case asked = <-r.asked:
 		case <-r.done:
 			t.Fatalf("warned read was auto-approved instead of asking; agy log:\n%s", g.said())
-		case <-time.After(10 * time.Second):
+		case <-time.After(agyPermissionWait):
 			g.sup.Release("dsp_1")
 			t.Fatal("timed out waiting for warned read permission question")
 		}
@@ -542,13 +544,12 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		assert.Contains(t, asked.ask.Text, "Broad access outside workspace")
 
 		denyIdx := 2
-		g.sup.Asked("dsp_1", asked.reportID, "q_warn_1")
-		g.sup.Answer("dsp_1", nodeproto.Question{
+		answerAgy(g, r, asked.reportID, "q_warn_1", nodeproto.Question{
 			ID: "q_warn_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
 			Answer: &nodeproto.Answer{Option: &denyIdx},
 		})
 
-		r.wait(t)
+		waitForAgy(t, r)
 		assert.Contains(t, g.said(), "permission selected deny")
 	})
 
@@ -605,13 +606,13 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		case asked = <-r.asked:
 		case <-r.done:
 			t.Fatalf("runtime ended without asking before timeout; agy log:\n%s", g.said())
-		case <-time.After(10 * time.Second):
+		case <-time.After(agyPermissionWait):
 			g.sup.Release("dsp_1")
 			t.Fatal("timed out waiting for permission question")
 		}
 
 		// Deliberately do not answer the question.
-		r.wait(t)
+		waitForAgy(t, r)
 
 		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
 		assert.NotContains(t, g.said(), "permission selected allow")
@@ -633,7 +634,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
 			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
-		g.rt.permissionDeadline = 10 * time.Second
+		g.rt.permissionDeadline = agyPermissionWait
 
 		r := newReporter()
 		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
@@ -643,20 +644,61 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		case asked = <-r.asked:
 		case <-r.done:
 			t.Fatalf("runtime ended without asking; agy log:\n%s", g.said())
-		case <-time.After(10 * time.Second):
+		case <-time.After(agyPermissionWait):
 			g.sup.Release("dsp_1")
 			t.Fatal("timed out waiting for permission question")
 		}
 
 		g.sup.Refused("dsp_1", asked.reportID, "dispatch already waits for an answer")
 
-		r.wait(t)
+		waitForAgy(t, r)
 		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
 		require.Len(t, r.finished, 1)
 		f := r.finished[0]
 		assert.Equal(t, "worker_error", f.Class, f.Summary)
 		assert.Contains(t, f.Summary, "dispatch already waits for an answer")
 	})
+}
+
+// waitForAgy waits for the worker to end within agyPermissionWait; reporter.wait's 20 s is too tight for a fake agy
+// started under -race beside other tests.
+func waitForAgy(t *testing.T, r *reporter) {
+	t.Helper()
+
+	select {
+	case <-r.done:
+	case <-time.After(agyPermissionWait):
+		t.Fatal("the worker did not end")
+	}
+}
+
+// answerAgy delivers the answer to a permission question. The runner marks a question with its report id only after
+// the reporter's Ask returns, so an Asked that arrives first finds nothing to mark and the Answer would be lost;
+// both are repeated (each is idempotent) until the worker ends. One deadline, started once, bounds the whole loop:
+// when the worker has not ended by then the answer was not accepted for some other reason, and the test fails here
+// saying so instead of looping or waiting on.
+func answerAgy(g *agyRig, r *reporter, reportID, questionID string, q nodeproto.Question) {
+	g.t.Helper()
+
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+
+	deadline := time.NewTimer(agyPermissionWait)
+	defer deadline.Stop()
+
+	for {
+		g.sup.Asked("dsp_1", reportID, questionID)
+		g.sup.Answer("dsp_1", q)
+
+		select {
+		case <-r.done:
+			return
+		case <-tick.C:
+		case <-deadline.C:
+			g.t.Fatalf("the worker did not end within %s of the answer to %s being delivered; agy log:\n%s",
+				agyPermissionWait, questionID, g.said())
+		}
+	}
 }
 
 // Scenario (issue #2023, gap 9): when a native agy worker finishes a turn emitting only a "checking … in the
