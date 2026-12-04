@@ -631,8 +631,13 @@ test("a Routine that delivers outside shows where it sends and each run's delive
       delivery_to: group,
       delivery_error: "timed out waiting for message send response",
     }),
+    run("rrn_0", {
+      started_at: minutes(-4340),
+      delivery: "empty",
+      delivery_to: group,
+    }),
   ]
-  const messages: Message[] = runs.slice(1).map((result, index) => ({
+  const messages: Message[] = runs.slice(1, 3).map((result, index) => ({
     seq: index + 1,
     chat_id: "cht_1",
     role: "coordinator",
@@ -663,10 +668,11 @@ test("a Routine that delivers outside shows where it sends and each run's delive
     "Not delivered: whatsapp: the session",
   )
   await expect(panel.getByTestId("run").nth(2)).toContainText("Maybe delivered")
+  await expect(panel.getByTestId("run").nth(3)).toContainText("Nothing to send")
   expect(await fits(page)).toBe(true)
   await shot(page, "routine-deliver")
 
-  await panel.getByText("3 of 3 shown").scrollIntoViewIfNeeded()
+  await panel.getByText("4 of 4 shown").scrollIntoViewIfNeeded()
   await shot(page, "routine-deliver-runs")
 
   await page.goto("/bots/coordinator")
