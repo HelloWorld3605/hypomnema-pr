@@ -273,15 +273,17 @@ const held = {
   created_at: ago(60),
 }
 
-// What the fake server was sent: the answers to questions and the decisions on held requests.
-type Sent = { answers: unknown[]; decisions: unknown[] }
+// What the fake server was sent: the answers to questions, decisions on held requests, and live messages.
+type Sent = { answers: unknown[]; decisions: unknown[]; messages: unknown[] }
 
 async function fakeServer(
   page: Page,
   start: { bots?: object[]; held?: boolean; waiting?: boolean } = {},
 ): Promise<Sent> {
-  const sent: Sent = { answers: [], decisions: [] }
+  const sent: Sent = { answers: [], decisions: [], messages: [] }
   let pending = start.held ? [held] : []
+  const liveNotices: object[] = []
+  let nextSeq = transcript.length + 1
 
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url())
@@ -322,11 +324,42 @@ async function fakeServer(
         return json({ data: nodes })
       case "/profiles":
         return json({ data: [] })
+      case "/tasks/tsk_1/messages": {
+        const body = route.request().postDataJSON() as {
+          body: string
+          mode?: string
+          client_msg_id?: string
+        }
+        sent.messages.push(body)
+        liveNotices.push(item(nextSeq++, { kind: "notice", text: body.body }))
+
+        return json(
+          {
+            seq: sent.messages.length,
+            id: `msg_${sent.messages.length}`,
+            task_id: "tsk_1",
+            dispatch_id: "dsp_1",
+            sender_kind: "owner",
+            body: body.body,
+            mode: body.mode ?? "auto",
+            status: "pending",
+            client_msg_id: body.client_msg_id,
+            created_at: new Date().toISOString(),
+          },
+          201,
+        )
+      }
       case "/runs":
         return json({ data: runs })
       case "/dispatches/dsp_1/items":
         if (url.searchParams.has("before")) return json({ data: transcript, has_more: false })
-        await new Promise((resolve) => setTimeout(resolve, 2000))
+        if (liveNotices.length > 0) {
+          return json({ data: liveNotices.splice(0), has_more: false })
+        }
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        if (liveNotices.length > 0) {
+          return json({ data: liveNotices.splice(0), has_more: false })
+        }
         return json({ data: [], has_more: false })
       case "/events/stream":
         return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": hello\n\n" })
@@ -575,4 +608,29 @@ test("the Team page with no Bots", async ({ page }) => {
   await page.goto("/team")
 
   await expect(page.getByText("No Bots yet")).toBeVisible()
+})
+
+// Scenario (issue #688): the owner opens a running Task panel, sends a live message to the worker, sees
+// inline delivery feedback, and sees the steered message echoed as a notice in the live transcript.
+test("the owner sends a live message to a running worker and sees it in the transcript", async ({
+  page,
+}) => {
+  const sent = await fakeServer(page)
+  await page.goto("/team?task=tsk_1")
+
+  const panel = page.getByRole("dialog")
+  const input = panel.getByRole("textbox", { name: "Message the worker" })
+  await expect(input).toBeVisible()
+
+  await input.fill("Focus on the /health handler tests first")
+  await input.press("Enter")
+
+  await expect.poll(() => sent.messages.length).toBe(1)
+  expect(sent.messages[0]).toMatchObject({
+    body: "Focus on the /health handler tests first",
+    mode: "auto",
+  })
+  await expect(input).toHaveValue("")
+  await expect(panel.getByText("Queued for worker")).toBeVisible()
+  await expect(panel.getByRole("note")).toContainText("Focus on the /health handler tests first")
 })

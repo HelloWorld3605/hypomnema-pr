@@ -9261,6 +9261,10 @@ Node (`internal/node`):
       failed or stopped one stays open.
     - The panel opens at a running worker's newest step and follows it until the reader scrolls away
       (`use-stick-to-bottom`); with a question, or for a finished Task, it opens at the top.
+    - While a Task in an open Run has an active running worker and has not been asked to stop, a composer docked at
+      the bottom of its panel (`live-message-composer.tsx`, issue #688) sends live messages via
+      `POST /tasks/{task_id}/messages` with a client idempotency key and delivery mode (`auto`, `steer`, `follow_up`,
+      `restart`), showing inline delivery status while steered messages echo into the transcript as notices.
   - Questions are answered as in t3code's pending-input panel: options as radios that 1 to 9 pick, text where the
     option takes it, Enter sends. A question to pi is shown, and the owner can take it over (forward).
   - Several panes on one screen (issue #235; `web/src/features/workbench`, after Omnigent's grid of sessions,
