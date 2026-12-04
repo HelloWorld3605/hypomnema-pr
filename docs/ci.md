@@ -17,10 +17,13 @@ A failed or cancelled job makes the gate fail.
 | Web e2e | Eight Playwright shards share the desktop, phone and server projects at test-level granularity. Each starts Vite preview and the Go control plane using the shared web build. |
 
 Race shards restore their own Go build caches and populate them on main. The
-Playwright jobs restore the pnpm store and the headless Chromium cache. The
-setup-web action first checks that `pnpm --version` matches web/package.json's
-`packageManager` and fails with that cause when it does not (#1773). When a
-failed shard outlives the web artifact, rerun all jobs to rebuild the artifact.
+Playwright jobs restore the pnpm store, the headless Chromium cache, and the Go
+module/build cache (keyed on `go.mod` and `go.sum`), and run `go mod download`
+before Playwright so shards never download Go modules inside Playwright's web
+server (#1459). The setup-web action first checks that `pnpm --version` matches
+web/package.json's `packageManager` and fails with that cause when it does not
+(#1773). When a failed shard outlives the web artifact, rerun all jobs to
+rebuild the artifact.
 
 To rehearse the main checks against a CI branch, use
 `gh workflow run ci.yml --ref <branch>`. A manual dispatch runs the full

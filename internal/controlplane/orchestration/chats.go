@@ -808,7 +808,7 @@ type ChannelMessageRef struct {
 }
 
 // ErrChannelMessageDone is a Channel's message written into a chat once already, or no longer kept.
-var ErrChannelMessageDone = fmt.Errorf("%w: the channel's message was handled already", ErrConflict)
+var ErrChannelMessageDone = channelstore.ErrChannelMessageDone
 
 // finishFrom marks the Channel's message a chat message is written from done, in the write that writes it.
 func finishFrom(ctx context.Context, q *store.Queries, from *ChannelMessageRef) error {

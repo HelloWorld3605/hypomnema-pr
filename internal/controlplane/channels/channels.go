@@ -54,6 +54,7 @@ type Store interface {
 	ChannelChats(ctx context.Context, channel string) ([]channelstore.ChannelChat, error)
 	ChannelGroup(ctx context.Context, channel, chatID string) (channelstore.ChannelGroup, error)
 	JoinChannelGroup(ctx context.Context, channel, chatID, name string) error
+	JoinChannelGroupFrom(ctx context.Context, channel, chatID, name, messageID string) error
 	LeaveChannelGroup(ctx context.Context, channel, chatID string) error
 	ListedChannelGroups(ctx context.Context, channel string, listed []channelstore.ChannelGroup,
 		readAt time.Time) ([]string, error)
@@ -999,8 +1000,20 @@ func (cn *conn) inGroup(ctx context.Context, out *said, ch channelstore.Channel,
 	g, err := store.ChannelGroup(ctx, cn.name, m.ChatID)
 	if errors.Is(err, orchestration.ErrNotFound) {
 		// A group the roster does not hold yet, as the bot was added since the last listing: it is put on the
-		// owner's list, off, as MemoryOS lists a group that is not allowed when it is asked there.
-		return store.JoinChannelGroup(ctx, cn.name, m.ChatID, "")
+		// owner's list, off, as MemoryOS lists a group that is not allowed when it is asked there. The message
+		// is marked done in the same write (issue #1745), so a restart or resync right after cannot replay it
+		// and re-add a group the bot has left.
+		if err := store.JoinChannelGroupFrom(ctx, cn.name, m.ChatID, "", m.ID); err != nil {
+			if errors.Is(err, orchestration.ErrChannelMessageDone) {
+				return errHandled
+			}
+
+			return err
+		}
+
+		out.done = true
+
+		return nil
 	}
 
 	if err != nil || !g.Enabled {

@@ -98,17 +98,17 @@ func (s *Service) RestoreLimitReadings(readings []LimitReading) {
 func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write LimitReadingWriter) {
 	var nextFailureLog, nextDropLog time.Time
 
-	// A write is not canceled when the recorder stops, only bounded by its own deadline: the reading being written
-	// then is finished like the ones still queued (issue #1826).
-	final := context.WithoutCancel(ctx)
+	// A reading already dequeued or still queued when the recorder stops finishes writing under its own per-window
+	// deadline, instead of failing with context.Canceled mid-shutdown (issues #1826, #1838).
+	writeBase := context.WithoutCancel(ctx)
 	store := func(reading limitReading) {
 		for _, w := range reading.windows {
 			// Each window has its own deadline, so a slow write does not skip the others.
-			writeCtx, cancel := context.WithTimeout(final, limitHistoryTimeout)
+			writeCtx, cancel := context.WithTimeout(writeBase, limitHistoryTimeout)
 			err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
 			cancel()
-			if now := time.Now(); err != nil && ctx.Err() == nil && !now.Before(nextFailureLog) {
-				logger.WarnContext(ctx, "subscription limit history write failed",
+			if now := time.Now(); err != nil && !now.Before(nextFailureLog) {
+				logger.WarnContext(writeBase, "subscription limit history write failed",
 					slog.String("event", "subscription.limit_history_write_failed"),
 					slog.String("account", reading.accountID), slog.String("error", err.Error()))
 				nextFailureLog = now.Add(limitHistoryLogGap)

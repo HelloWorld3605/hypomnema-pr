@@ -113,3 +113,93 @@ func TestAMemoryKeepsItsLimitsAndSaysSo(t *testing.T) {
 	_, err = s.WriteNote(ctx, dir, "/memories/USER.md", "x")
 	require.ErrorContains(t, err, "is not a note", "the owner edits USER.md as the memory about him")
 }
+
+// Scenario: issue #1797: insert preserves a note's trailing newline so a note ending with "\n" keeps "\n", a note
+// ending with "\n\n" keeps "\n\n", and a note without a trailing newline stays without one.
+func TestInsertPreservesTrailingNewline(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	dir := memorystore.AgentDir("implementer")
+
+	for _, tc := range []struct {
+		name       string
+		path       string
+		initial    string
+		insertLine int
+		insertText string
+		want       string
+	}{
+		{
+			name:       "single trailing newline",
+			path:       "/memories/context/owner.md",
+			initial:    "a\nb\n",
+			insertLine: 1,
+			insertText: "x",
+			want:       "a\nx\nb\n",
+		},
+		{
+			name:       "double trailing newline on topic note",
+			path:       "/memories/context/northwind.md",
+			initial:    "---\ntitle: Northwind\n---\n\na\n\n",
+			insertLine: 4,
+			insertText: "b",
+			want:       "---\ntitle: Northwind\n---\n\nb\na\n\n",
+		},
+		{
+			name:       "append at end with single trailing newline",
+			path:       "/memories/context/append.md",
+			initial:    "a\nb\n",
+			insertLine: 2,
+			insertText: "c\n",
+			want:       "a\nb\nc\n",
+		},
+		{
+			name:       "no trailing newline stays without one",
+			path:       "/memories/context/nonl.md",
+			initial:    "a\nb",
+			insertLine: 1,
+			insertText: "x",
+			want:       "a\nx\nb",
+		},
+		{
+			name:       "single newline note keeps trailing newline",
+			path:       "/memories/context/blank.md",
+			initial:    "\n",
+			insertLine: 0,
+			insertText: "a",
+			want:       "a\n\n",
+		},
+		{
+			name:       "empty note gets inserted text without extra newline",
+			path:       "/memories/context/empty.md",
+			initial:    "",
+			insertLine: 0,
+			insertText: "a",
+			want:       "a",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+
+			_, err := s.WriteNote(ctx, dir, tc.path, tc.initial)
+			require.NoError(t, err)
+
+			line := tc.insertLine
+			text := tc.insertText
+			_, err = s.Run(ctx, dir, memorystore.Command{
+				Command:    memorystore.Insert,
+				Path:       tc.path,
+				InsertLine: &line,
+				InsertText: &text,
+			})
+			require.NoError(t, err)
+
+			got, err := s.ReadNote(ctx, dir, tc.path)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.Text)
+		})
+	}
+}

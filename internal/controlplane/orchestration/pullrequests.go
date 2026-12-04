@@ -64,6 +64,10 @@ type FollowedRequest struct {
 	// readAt is when the host was asked, in Unix milliseconds: what the store learned after it makes the read stale
 	// (issue #1801).
 	readAt int64
+	// prEventsRead and prEvents record how many pull_request escalations the Dispatch had when the host was asked:
+	// a new one written meanwhile (such as closed then reopened by the App) makes the read stale (issue #1843).
+	prEventsRead bool
+	prEvents     int
 }
 
 // PullRequestOutcome is what settling a followed pull request did.
@@ -341,6 +345,19 @@ func stillFollowed(ctx context.Context, q *store.Queries, f FollowedRequest) (bo
 		return false, nil
 	}
 
+	if f.prEventsRead {
+		states, err := q.PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+			TaskID: nullString(f.TaskID), DispatchID: nullString(f.DispatchID),
+		})
+		if err != nil {
+			return false, fmt.Errorf("reading what task %s's pull request did: %w", f.TaskID, err)
+		}
+
+		if len(states) != f.prEvents {
+			return false, nil
+		}
+	}
+
 	settled, err := q.PullRequestEscalationOf(ctx, store.PullRequestEscalationOfParams{
 		TaskID: nullString(f.TaskID), DispatchID: nullString(f.DispatchID),
 	})
@@ -454,6 +471,16 @@ func (s *Service) FollowPullRequests(ctx context.Context, read ReadPullRequest, 
 	seen := map[string]bool{}
 
 	for _, f := range follow {
+		beforeStates, err := s.read().PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+			TaskID: nullString(f.TaskID), DispatchID: nullString(f.DispatchID),
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading what task %s's pull request did: %w", f.TaskID, err))
+
+			continue
+		}
+
+		f.prEventsRead, f.prEvents = true, len(beforeStates)
 		f.readAt = s.clock.Now().UnixMilli()
 		r, st, err := read(ctx, f)
 
@@ -625,6 +652,14 @@ func (s *Service) endedTaskPullRequests(ctx context.Context) ([]endedTaskPullReq
 	return out, nil
 }
 
+// endedPRRead holds the pull request event state observed before asking the host, so settleEndedTaskPullRequest
+// can reject a stale poll result if an event (such as a close followed by a reopen) arrived meanwhile (issue #1843).
+type endedPRRead struct {
+	checked     bool
+	latestState string
+	eventCount  int
+}
+
 // settleEndedTaskPullRequests reads the pull requests of ended Dispatches once and settles the ones that merged or
 // closed. The App's merged or closed delivery takes the other path, settleEndedClosedPullRequest, without a read.
 func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPullRequest) (int, error) {
@@ -658,6 +693,30 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 			continue
 		}
 
+		beforeLatest, err := s.read().PullRequestLatestState(ctx, store.PullRequestLatestStateParams{
+			RunID: nullString(row.RunID), Url: row.URL,
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading what run %s's pull request %s did: %w", row.RunID, row.URL, err))
+
+			continue
+		}
+
+		if beforeLatest == string(PullRequestMerged) || beforeLatest == string(PullRequestClosed) {
+			seen[key] = true
+
+			continue
+		}
+
+		beforeStates, err := s.read().PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+			TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID),
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err))
+
+			continue
+		}
+
 		_, st, err := read(ctx, FollowedRequest{
 			TaskID: row.TaskID, RunID: row.RunID, DispatchID: row.DispatchID, Kind: kind, Repo: repo,
 			Hint: hint, Found: true, URL: row.URL,
@@ -682,7 +741,9 @@ func (s *Service) settleEndedTaskPullRequests(ctx context.Context, read ReadPull
 			continue
 		}
 
-		written, err := s.settleEndedTaskPullRequest(ctx, row, st)
+		written, err := s.settleEndedTaskPullRequest(ctx, row, st, endedPRRead{
+			checked: true, latestState: beforeLatest, eventCount: len(beforeStates),
+		})
 		if err != nil {
 			errs = append(errs, err)
 
@@ -727,7 +788,7 @@ func (s *Service) settleEndedClosedPullRequest(ctx context.Context, url string, 
 			continue
 		}
 
-		written, err := s.settleEndedTaskPullRequest(ctx, row, st)
+		written, err := s.settleEndedTaskPullRequest(ctx, row, st, endedPRRead{})
 		if err != nil {
 			errs = append(errs, err)
 
@@ -745,8 +806,10 @@ func (s *Service) settleEndedClosedPullRequest(ctx context.Context, url string, 
 
 // settleEndedTaskPullRequest writes the merged or closed escalation of a pull request found for an ended Dispatch,
 // on that Dispatch, so the Run stops waiting for it. It writes nothing while its Run ended, while the Dispatch no
-// longer names that pull request, or while the Run's last word about it is already merged or closed.
+// longer names that pull request, while the Run's last word about it is already merged or closed, or when a poll
+// read became stale because a pull request event arrived meanwhile (issue #1843).
 func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskPullRequest, st githost.RequestState,
+	before endedPRRead,
 ) (bool, error) {
 	written := false
 
@@ -774,6 +837,23 @@ func (s *Service) settleEndedTaskPullRequest(ctx context.Context, row endedTaskP
 
 		if state == string(PullRequestMerged) || state == string(PullRequestClosed) {
 			return nil
+		}
+
+		if before.checked {
+			if state != before.latestState {
+				return nil
+			}
+
+			states, err := q.PullRequestStatesOf(ctx, store.PullRequestStatesOfParams{
+				TaskID: nullString(row.TaskID), DispatchID: nullString(row.DispatchID),
+			})
+			if err != nil {
+				return fmt.Errorf("reading what task %s's pull request did: %w", row.TaskID, err)
+			}
+
+			if len(states) != before.eventCount {
+				return nil
+			}
 		}
 
 		lookup, err := q.PullRequestLookupOf(ctx, row.DispatchID)
