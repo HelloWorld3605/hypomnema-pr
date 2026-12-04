@@ -285,3 +285,124 @@ func TestLimitHistoryWritesQueuedReadingsWhenItStops(t *testing.T) {
 	assert.Equal(t, []string{"5 hours:10", "week:10", "5 hours:55", "week:10"}, written,
 		"both the in-flight reading and the reading queued before the stop are written")
 }
+
+// Scenario (issue #1835): a 50%, 51%, 50% reading sequence where the final reset
+// is 750ms later than the first must NOT mutate the first 50% row; only the
+// newest row is checked for utilization and tolerance before updating.
+func TestLimitHistoryUpdateOnlyChecksNewestRow(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := newClaudeWorld(t)
+	gateway := modelgateway.New(db, w.clock, platform.NewID, nil, nil)
+
+	reset := t0.Add(time.Hour)
+	require.NoError(t, gateway.RecordLimitReading(t.Context(), "acc_1", subscription.WindowFiveHours, 50, reset, t0))
+	require.NoError(t, gateway.RecordLimitReading(t.Context(), "acc_1", subscription.WindowFiveHours, 51, reset,
+		t0.Add(time.Second)))
+	require.NoError(t, gateway.RecordLimitReading(t.Context(), "acc_1", subscription.WindowFiveHours, 50,
+		reset.Add(750*time.Millisecond), t0.Add(2*time.Second)))
+
+	type row struct {
+		percent float64
+		reset   int64
+		read    int64
+	}
+
+	rows, err := db.QueryContext(t.Context(),
+		`SELECT used_percent, resets_at, read_at FROM subscription_limit_readings ORDER BY rowid`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+
+	var got []row
+	for rows.Next() {
+		var r row
+		require.NoError(t, rows.Scan(&r.percent, &r.reset, &r.read))
+		got = append(got, r)
+	}
+	require.NoError(t, rows.Err())
+
+	assert.Equal(t, []row{
+		{50, reset.UnixMilli(), t0.UnixMilli()},
+		{51, reset.UnixMilli(), t0.Add(time.Second).UnixMilli()},
+		{50, reset.Add(750 * time.Millisecond).UnixMilli(), t0.Add(2 * time.Second).UnixMilli()},
+	}, got, "the earlier 50% row must keep its original reset when a 51% row sits between them")
+}
+
+// Scenario (issue #1835): when the latest provider read omits the weekly window,
+// restarting must not restore a stale exhausted weekly window from an older read.
+// By contrast, when the weekly window stays present and unchanged at 100%,
+// restarting still restores it even if the 5-hour window changed more recently.
+func TestRestoreDoesNotResurrectOmittedExhaustedWeeklyWindow(t *testing.T) {
+	t.Parallel()
+
+	db, err := sqlitetest.Open(t.Context(), sqlite.Config{Path: sqlitetest.Migrated(t, orchestration.Migrate)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := newClaudeWorld(t)
+	ids := w.loginN(2)
+	omittedID, keptID := ids[0], ids[1]
+	gateway := modelgateway.New(db, w.clock, platform.NewID, nil, nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := w.subs.StartLimitHistory(ctx, gateway.RecordLimitReading)
+
+	now := w.clock.Now()
+	weekReset := now.Add(4 * 24 * time.Hour)
+
+	// Both accounts start with an exhausted weekly window.
+	w.subs.NoteAnswer("claude", omittedID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+	w.subs.NoteAnswer("claude", keptID, claudeWindows(now, 0.2, 2*time.Hour, 1, 4*24*time.Hour))
+
+	w.clock.advance(time.Minute)
+	later := w.clock.Now()
+
+	// omittedID's latest provider read omits the weekly window.
+	only5h := http.Header{}
+	only5h.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.3")
+	only5h.Set("Anthropic-Ratelimit-Unified-5h-Reset", strconv.FormatInt(later.Add(2*time.Hour).Unix(), 10))
+	w.subs.NoteAnswer("claude", omittedID, only5h)
+
+	// keptID's latest provider read changes 5h but keeps week exhausted with the same reset.
+	w.subs.NoteAnswer("claude", keptID, claudeWindows(later, 0.0, 5*time.Hour, 1, weekReset.Sub(later)))
+
+	cancel()
+	<-done
+
+	stored, err := gateway.StoredLimitReadings(t.Context())
+	require.NoError(t, err)
+
+	restored := make([]subscription.LimitReading, 0, len(stored))
+	for _, r := range stored {
+		restored = append(restored, subscription.LimitReading{
+			AccountID: r.AccountID, WindowName: r.WindowName, UsedPercent: r.UsedPercent,
+			ResetsAt: r.ResetsAt, ReadAt: r.ReadAt,
+		})
+	}
+
+	fresh := newClaudeWorld(t)
+	fresh.clock.advance(time.Minute)
+	freshIDs := fresh.loginN(2)
+	// Map stored IDs to fresh world IDs.
+	for i := range restored {
+		if restored[i].AccountID == omittedID {
+			restored[i].AccountID = freshIDs[0]
+		} else if restored[i].AccountID == keptID {
+			restored[i].AccountID = freshIDs[1]
+		}
+	}
+	fresh.subs.RestoreLimitReadings(restored)
+
+	gotOmitted, err := fresh.subs.Get(t.Context(), freshIDs[0])
+	require.NoError(t, err)
+	assert.Nil(t, gotOmitted.CoolingUntil, "omitted weekly window must not be restored as exhausted")
+
+	gotKept, err := fresh.subs.Get(t.Context(), freshIDs[1])
+	require.NoError(t, err)
+	require.NotNil(t, gotKept.CoolingUntil, "unchanged exhausted weekly window must still be restored")
+	assert.Equal(t, weekReset, *gotKept.CoolingUntil)
+}

@@ -281,3 +281,18 @@ func (s *Service) CoolAccount(ctx context.Context, runtime, id string, until tim
 		return nil
 	})
 }
+
+// ReplaceUsageCooldown replaces an active usage_limit cooldown with the vendor's exact window reset, even when that
+// reset is earlier than a stored fallback wait (issue #1835). Cooldowns of other kinds (rate_limit, auth, billing,
+// overloaded, unknown) stay untouched.
+func (s *Service) ReplaceUsageCooldown(ctx context.Context, runtime, id string, until time.Time, reason string) error {
+	return s.write(ctx, func(q *store.Queries, now int64) error {
+		if _, err := q.ReplaceUsageCooldown(ctx, store.ReplaceUsageCooldownParams{
+			Until: until.UnixMilli(), Reason: reason, Runtime: runtime, AccountRef: id, Now: now,
+		}); err != nil {
+			return fmt.Errorf("replacing usage cooldown for account %s: %w", id, err)
+		}
+
+		return nil
+	})
+}

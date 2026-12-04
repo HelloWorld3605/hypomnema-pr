@@ -16,6 +16,7 @@ const (
 type limitReading struct {
 	accountID string
 	windows   []Window
+	omitted   []string
 	readAt    time.Time
 }
 
@@ -46,14 +47,16 @@ func (s *Service) StartLimitHistory(ctx context.Context, write LimitReadingWrite
 	return done
 }
 
-func (s *Service) noteLimitReading(accountID string, windows []Window, readAt time.Time) {
+func (s *Service) noteLimitReading(accountID string, windows []Window, omitted []string, readAt time.Time) {
 	history := s.limitHistory
-	if history == nil || len(windows) == 0 {
+	if history == nil || (len(windows) == 0 && len(omitted) == 0) {
 		return
 	}
 
 	// The limits response can still be used by callers after this returns.
-	reading := limitReading{accountID: accountID, windows: slices.Clone(windows), readAt: readAt}
+	reading := limitReading{
+		accountID: accountID, windows: slices.Clone(windows), omitted: slices.Clone(omitted), readAt: readAt,
+	}
 	select {
 	case history.readings <- reading:
 	default:
@@ -81,6 +84,10 @@ func (s *Service) RestoreLimitReadings(readings []LimitReading) {
 	windows := make(map[string][]Window, len(readings))
 
 	for _, r := range readings {
+		if r.UsedPercent < 0 {
+			continue
+		}
+
 		resetsAt := r.ResetsAt
 		if !resetsAt.After(time.Unix(0, 0)) {
 			resetsAt = time.Time{}
@@ -111,6 +118,18 @@ func (h *limitHistory) run(ctx context.Context, logger *slog.Logger, write Limit
 			// Each window has its own deadline, so a slow write does not skip the others.
 			writeCtx, cancel := context.WithTimeout(writeBase, limitHistoryTimeout)
 			err := write(writeCtx, reading.accountID, w.Name, w.UsedPercent, w.ResetsAt, reading.readAt)
+			cancel()
+			if now := time.Now(); err != nil && !now.Before(nextFailureLog) {
+				logger.WarnContext(writeBase, "subscription limit history write failed",
+					slog.String("event", "subscription.limit_history_write_failed"),
+					slog.String("account", reading.accountID), slog.String("error", err.Error()))
+				nextFailureLog = now.Add(limitHistoryLogGap)
+			}
+		}
+
+		for _, name := range reading.omitted {
+			writeCtx, cancel := context.WithTimeout(writeBase, limitHistoryTimeout)
+			err := write(writeCtx, reading.accountID, name, -1, time.Time{}, reading.readAt)
 			cancel()
 			if now := time.Now(); err != nil && !now.Before(nextFailureLog) {
 				logger.WarnContext(writeBase, "subscription limit history write failed",
