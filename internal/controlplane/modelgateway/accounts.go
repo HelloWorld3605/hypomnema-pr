@@ -69,7 +69,8 @@ const (
 const statusOverloaded = 529
 
 // movesOn reports whether an answer of one account sends the request to the
-// next: the statuses 9router-go retries on another account.
+// next: the statuses 9router-go retries on another account, plus Anthropic's
+// 529 (statusOverloaded), which classifyFailure reads as overloaded.
 func movesOn(status int) bool {
 	switch status {
 	case http.StatusUnauthorized, http.StatusPaymentRequired, http.StatusForbidden, http.StatusTooManyRequests,
