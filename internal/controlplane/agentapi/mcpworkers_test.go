@@ -120,3 +120,32 @@ func TestTheContext7LineIsShownOnlyToAnAgentWithItsTools(t *testing.T) {
 	assert.NotContains(t, block, "Context7", "one of its tools is excluded")
 	assert.NotContains(t, block, "docs__query-docs")
 }
+
+// Scenario (review of PR #2024): the owner sets Context7's query-docs to never. The Bot still has both tools, but
+// one is refused at every call, so its "Tools" block has no Context7 line telling it to call that tool; the line
+// comes back once the owner lets the tool ask again.
+func TestReviewPR2024GuideOmitsNeverAction(t *testing.T) {
+	t.Parallel()
+
+	mw := newMCPWorld(t, context7Tools)
+	ctx := t.Context()
+
+	bot, err := mw.svc.PutBot(ctx, orchestration.Bot{
+		Name: "Docs", Connections: orchestration.AllowList{Limited: true, Names: []string{"mcp:docs"}},
+	})
+	require.NoError(t, err)
+
+	pi, _ := mw.botPi(bot)
+
+	mw.set("query-docs", orchestration.PolicyNever)
+
+	status, text, isError := mw.use(pi, "docs__query-docs", `{}`)
+	require.Equal(t, http.StatusOK, status, text)
+	require.True(t, isError)
+	require.Contains(t, text, "Refused: the owner set")
+
+	assert.NotContains(t, agenttool.ToolGuide(mw.api.BotTools(ctx, bot)), "Context7", "query-docs is set to never")
+
+	mw.set("query-docs", orchestration.PolicyAsk)
+	assert.Contains(t, agenttool.ToolGuide(mw.api.BotTools(ctx, bot)), "Context7", "ask still lets it run")
+}
