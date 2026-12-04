@@ -107,6 +107,13 @@ test("the owner turns notifications on here, tests and removes the device", asyn
   await page.getByRole("button", { name: "Turn on notifications" }).click()
   await expect(card(page)).toContainText("This device is told when something waits on you.")
   expect(await page.evaluate("window.pushCalls")).toEqual(["requestPermission", "subscribe"])
+  // Dismiss confirmation toasts so the fixed bottom-right toast stack never covers the bottom Remove button (#1992).
+  const enabledToast = page.locator("[data-slot=toast]", {
+    hasText: "Notifications turned on on this device",
+  })
+  await expect(enabledToast).toBeVisible()
+  await enabledToast.locator("[data-slot=toast-close]").click()
+  await expect(enabledToast).toHaveCount(0)
 
   // The page names this device from its user agent: Pixel 7's says Android, Desktop Chrome's Windows.
   const label = await page.evaluate(
@@ -118,7 +125,12 @@ test("the owner turns notifications on here, tests and removes the device", asyn
   await shot(page, "notifications-on")
 
   await card(page).getByRole("button", { name: "Send a test" }).click()
-  await expect(page.getByText(`Test notification sent to ${label}`)).toBeVisible()
+  const sentToast = page.locator("[data-slot=toast]", {
+    hasText: `Test notification sent to ${label}`,
+  })
+  await expect(sentToast).toBeVisible()
+  await sentToast.locator("[data-slot=toast-close]").click()
+  await expect(page.locator("[data-slot=toast]")).toHaveCount(0)
 
   await here.getByRole("button", { name: `Remove ${label}` }).click()
   await expect(here).toHaveCount(0)
