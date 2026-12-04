@@ -84,6 +84,13 @@ const (
 	// (agent/auxiliary_rate_limit_backoff.py:24-26, e93b3da9a8); 10 minutes
 	// matches BackoffMax (inferred).
 	RateLimitEntryMaxWait = 10 * time.Minute
+	// WorkerErrorFallbacks: how many times a Task whose Dispatch ended worker_error moves to the next entry of its
+	// chain before it fails (issue #1997). From: oh-my-opencode runtime_fallback max_fallback_attempts: 3
+	// (docs/reference/configuration.md:1130-1166); applying it to a run that stops without finishing is inference.
+	WorkerErrorFallbacks = 3
+	// WorkerErrorEntryCooldown: how long a chain entry whose Dispatch ended worker_error is skipped by the other
+	// Tasks of its role and kind (issue #1997). From: oh-my-opencode runtime_fallback cooldown_seconds: 60.
+	WorkerErrorEntryCooldown = time.Minute
 	// TaskExpiryPenaltyWindow ranks down nodes where this Task went unclaimed (Nomad's rescheduling penalty).
 	TaskExpiryPenaltyWindow = time.Hour
 	// ExpiriesBeforeUnavailable within NodeExpiryWindow escalate node_unavailable (Nezha's windowed offline rule).

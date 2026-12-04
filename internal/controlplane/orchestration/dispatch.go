@@ -149,12 +149,18 @@ func (s *Service) createDispatch(ctx context.Context, q *store.Queries, now int6
 		}
 	}
 
+	created := map[string]any{
+		"conversation_id": conv, "recovery": recovery, "gate_question_id": gate, "fallback_for": r.fallbackFor,
+		"handoff": r.handoff, "follow_up_id": followUp,
+	}
+	if r.handoffReason != "" && len(r.chain) > 0 {
+		created["chain_handoff"] = map[string]any{
+			"from": r.handoffFrom, "to": entryName(r.chain[r.chainIndex]), "reason": r.handoffReason,
+		}
+	}
 	if err := emit(ctx, q, now, event{
 		kind: EventDispatchCreated, run: task.RunID, task: task.ID, dispatch: id, node: node,
-		payload: map[string]any{
-			"conversation_id": conv, "recovery": recovery, "gate_question_id": gate, "fallback_for": r.fallbackFor,
-			"handoff": r.handoff, "follow_up_id": followUp,
-		},
+		payload: created,
 	}); err != nil {
 		return err
 	}
@@ -1068,19 +1074,42 @@ func (s *Service) afterSettle(ctx context.Context, q *store.Queries, now int64, 
 		}
 
 		return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
-	default:
-		stalled, err := stalledAttempts(ctx, q, d.TaskID)
+	case FailureWorkerError:
+		// The process ended without finish, or the model's run failed: the Task goes on to the next entry of its
+		// chain without counting a failure, at most WorkerErrorFallbacks times, then fails (issue #1997).
+		d.FailureClass = nullString(string(FailureWorkerError))
+		next, exhausted, err := workerErrorFallbackAtSettle(ctx, q, d)
 		if err != nil {
 			return err
 		}
-
-		if stalled {
-			return failTask(ctx, q, now, d.TaskID,
-				fmt.Sprintf("Stopped after %d attempts without a successful tool call", StalledAttempts))
+		if next {
+			return transitionTask(ctx, q, now, d.TaskID, TaskReady, BlockedNone, "")
 		}
-
-		return s.countFailure(ctx, q, now, d.TaskID, class)
+		if exhausted {
+			return failTask(ctx, q, now, d.TaskID,
+				fmt.Sprintf("%d fallbacks to another model failed; the last: %s", WorkerErrorFallbacks, class))
+		}
+		return s.countStalledFailure(ctx, q, now, d.TaskID, class)
+	default:
+		return s.countStalledFailure(ctx, q, now, d.TaskID, class)
 	}
+}
+
+// countStalledFailure counts a failure of the Task, or fails it when its last attempts made no successful tool call.
+func (s *Service) countStalledFailure(ctx context.Context, q *store.Queries, now int64, taskID string,
+	class FailureClass,
+) error {
+	stalled, err := stalledAttempts(ctx, q, taskID)
+	if err != nil {
+		return err
+	}
+
+	if stalled {
+		return failTask(ctx, q, now, taskID,
+			fmt.Sprintf("Stopped after %d attempts without a successful tool call", StalledAttempts))
+	}
+
+	return s.countFailure(ctx, q, now, taskID, class)
 }
 
 // stalledAttempts reports whether the Task's last StalledAttempts Dispatches

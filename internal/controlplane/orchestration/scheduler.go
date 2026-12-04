@@ -289,6 +289,8 @@ func (s *Service) scheduleTask(ctx context.Context, q *store.Queries, now int64,
 		// #1827), advance down the chain before retrying it again, unless a new
 		// account for its runtime was freed since (#1424).
 		exhausted := r.rateLimitExhausted && !(r.gateway && p.freedSince(r.accounts, r.gatewayObserved))
+		// An entry whose Dispatch ended worker_error lately is skipped by the Tasks of its role and kind (issue #1997).
+		exhausted = exhausted || p.failedEntryUntil(r) != 0
 		triedBackup := false
 		if exhausted && len(r.chain) > 0 {
 			triedBackup = true

@@ -888,6 +888,53 @@ func (q *Queries) ListQueuedSince(ctx context.Context, createdBefore int64) ([]s
 	return items, nil
 }
 
+const listRecentWorkerErrorEntries = `-- name: ListRecentWorkerErrorEntries :many
+SELECT t.profile, t.kind, d.role_chain, d.chain_entry, CAST(max(d.settled_at) AS INTEGER) AS settled_at
+FROM dispatches d JOIN tasks t ON t.id = d.task_id
+WHERE d.status = 'failed' AND d.failure_class = 'worker_error' AND d.role_chain <> '' AND d.chain_entry IS NOT NULL
+  AND d.settled_at >= ?1
+GROUP BY t.profile, t.kind, d.role_chain, d.chain_entry
+`
+
+type ListRecentWorkerErrorEntriesRow struct {
+	Profile    string
+	Kind       string
+	RoleChain  string
+	ChainEntry sql.NullInt64
+	SettledAt  int64
+}
+
+// The chain entries of role-routed Dispatches that ended worker_error since a moment, with the role and kind of their
+// Task: the entries the other Tasks skip for a while (issue #1997).
+func (q *Queries) ListRecentWorkerErrorEntries(ctx context.Context, since sql.NullInt64) ([]ListRecentWorkerErrorEntriesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRecentWorkerErrorEntries, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRecentWorkerErrorEntriesRow{}
+	for rows.Next() {
+		var i ListRecentWorkerErrorEntriesRow
+		if err := rows.Scan(
+			&i.Profile,
+			&i.Kind,
+			&i.RoleChain,
+			&i.ChainEntry,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStopTimedOut = `-- name: ListStopTimedOut :many
 SELECT id FROM dispatches WHERE status = 'stopping' AND stop_acked_at <= CAST(?1 AS INTEGER) ORDER BY stop_acked_at
 `

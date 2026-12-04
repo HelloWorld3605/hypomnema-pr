@@ -13,6 +13,14 @@ import (
 )
 
 func (p *placement) roleCoolingUntil(r resolved) int64 {
+	until := p.accountsCoolingUntil(r)
+	if failed := p.failedEntryUntil(r); failed != 0 {
+		return max(until, failed)
+	}
+	return until
+}
+
+func (p *placement) accountsCoolingUntil(r resolved) int64 {
 	if r.gateway {
 		return p.gatewayCoolingUntil(r)
 	}

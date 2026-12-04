@@ -511,7 +511,13 @@ sequenceDiagram
   (`internal/shared/policyrefusal`), and the coordinator's wake-up says to tell the owner and not to reopen, replace
   or reword the work. Only the owner's token or session reopens it (`ReopenTask` answers a coordinator 409). The
   Codex CLI prints a typed refusal as the provider's message alone, so a `worker_error` whose Dispatch's gateway keys
-  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). Every
+  have a usage row recorded as a refusal settles as `policy_refusal` too (`refusedThroughGateway`). A Dispatch of a
+  role-routed Task that ends `worker_error` (not a failed resume, not a pinned Task, its entry still in the routing)
+  is not counted: the Task runs again on the next entry of its chain with the same spec, at most three times
+  (`WorkerErrorFallbacks`); the fourth failure fails the Task. The entry that failed is skipped for 60 s by the Tasks of
+  its role and kind (`WorkerErrorEntryCooldown`, `placement.failed`). The new Dispatch's `dispatch.created` event
+  carries `chain_handoff` (from, to, reason `worker_error`) (issue #1997; oh-my-opencode `runtime_fallback`). A
+  Dispatch with no progress 300 s after its prompt is not yet treated as failed for this rule. Every
   node call carries a request id and is answered once (receipts).
 - `Reap` applies the timers in `limits.go`: queued Dispatches expire after 5 min, lost leases and unconfirmed stops
   are marked, and stalls (15 min without progress), Dispatches past 4 h and open questions to the owner after 1 h,
