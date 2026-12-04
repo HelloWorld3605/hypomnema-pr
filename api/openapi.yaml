@@ -339,6 +339,41 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TaskMessage" }
         default: { $ref: "#/components/responses/Error" }
+  /tasks/{task_id}/diff:
+    parameters:
+      - $ref: "#/components/parameters/TaskID"
+    get:
+      operationId: GetTaskDiff
+      summary: Changed file summary and bounded unified patch for a Task's worktree
+      description: >-
+        Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default,
+        including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD
+        (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path`
+        to load a single file's patch on demand (issue #1981).
+      parameters:
+        - name: scope
+          in: query
+          description: Baseline to diff against (`branch` or `working_tree`). Defaults to `branch`.
+          schema: { $ref: "#/components/schemas/TaskWorktreeDiffScope" }
+        - name: path
+          in: query
+          description: Optional worktree-relative file path to scope the diff to a single file.
+          schema: { type: string, minLength: 1 }
+        - name: metadata_only
+          in: query
+          description: When true, return changed file metadata without unified patch content.
+          schema: { type: boolean }
+        - name: max_bytes
+          in: query
+          description: Maximum unified patch bytes to return before truncating.
+          schema: { type: integer, minimum: 1, maximum: 2097152 }
+      responses:
+        "200":
+          description: The worktree diff.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TaskWorktreeDiff" }
+        default: { $ref: "#/components/responses/Error" }
   /tasks/{task_id}/checkpoints:
     parameters:
       - $ref: "#/components/parameters/TaskID"
@@ -7600,6 +7635,35 @@ components:
         target_checkpoint: { $ref: "#/components/schemas/TaskCheckpoint" }
         undo_checkpoint: { $ref: "#/components/schemas/TaskCheckpoint" }
         already_pushed: { type: boolean }
+    TaskWorktreeDiffScope:
+      type: string
+      enum: [branch, working_tree]
+    TaskWorktreeDiffChangeType:
+      type: string
+      enum: [change, new, deleted, rename-pure, rename-changed]
+    TaskWorktreeDiffFile:
+      type: object
+      required: [path, change_type, additions, deletions, binary]
+      properties:
+        path: { type: string }
+        previous_path: { type: string }
+        change_type: { $ref: "#/components/schemas/TaskWorktreeDiffChangeType" }
+        additions: { type: integer }
+        deletions: { type: integer }
+        binary: { type: boolean }
+    TaskWorktreeDiff:
+      type: object
+      required: [base_ref, head_ref, patch, truncated, incomplete, files]
+      properties:
+        base_ref: { type: string }
+        head_ref: { type: string }
+        merge_base: { type: string }
+        patch: { type: string }
+        truncated: { type: boolean }
+        incomplete: { type: boolean }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/TaskWorktreeDiffFile" }
     TaskList:
       type: object
       required: [data]
