@@ -3,6 +3,7 @@ package inbox_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -291,4 +292,90 @@ func TestMigrateFiltersJSON(t *testing.T) {
 	assert.Equal(t, 10, got.PerRun)
 	assert.False(t, got.DropLarkApps)
 	assert.False(t, got.TriageDecisions)
+}
+
+func TestTriageCheckGmailDecisionSortsByInternalDate(t *testing.T) {
+	t.Parallel()
+
+	t0 := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	mark := t0.Add(-1 * time.Hour).Format(time.RFC3339Nano)
+	baseMs := t0.Add(-10 * time.Minute).UnixMilli()
+
+	// Build 55 messages returned out of chronological order by Gmail threads.get (newest first).
+	// The oldest 5 (seq 0..4) must be dropped, and the newest 50 (seq 5..54) must reach Decide oldest-first.
+	type msgJSON struct {
+		ID           string   `json:"id"`
+		ThreadID     string   `json:"threadId"`
+		LabelIDs     []string `json:"labelIds"`
+		Snippet      string   `json:"snippet"`
+		InternalDate string   `json:"internalDate"`
+		Payload      struct {
+			Headers []struct {
+				Name  string `json:"name"`
+				Value string `json:"value"`
+			} `json:"headers"`
+		} `json:"payload"`
+	}
+
+	threadMsgs := make([]msgJSON, 0, 55)
+	for i := 54; i >= 0; i-- {
+		var m msgJSON
+		m.ID = fmt.Sprintf("m%02d", i)
+		m.ThreadID = "th_sort"
+		m.LabelIDs = []string{"INBOX"}
+		m.Snippet = fmt.Sprintf("seq-%02d", i)
+		m.InternalDate = fmt.Sprintf("%d", baseMs+int64(i)*1000)
+		m.Payload.Headers = []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		}{
+			{Name: "From", Value: "Alice <alice@example.com>"},
+			{Name: "Subject", Value: "Long thread"},
+		}
+		threadMsgs = append(threadMsgs, m)
+	}
+
+	gmailSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gmail/v1/users/me/messages":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"messages": []map[string]string{{"id": "m54", "threadId": "th_sort"}},
+			})
+		case "/gmail/v1/users/me/messages/m54":
+			_ = json.NewEncoder(w).Encode(threadMsgs[0])
+		case "/gmail/v1/users/me/threads/th_sort":
+			_ = json.NewEncoder(w).Encode(map[string]any{"messages": threadMsgs})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(gmailSrv.Close)
+
+	var captured inbox.TriageDecisionRequest
+	chk := inbox.NewTriageCheck(inbox.TriageCheckConfig{
+		Sources: func(context.Context, string) ([]inbox.TriageSource, error) {
+			return []inbox.TriageSource{{Kind: "gmail", Account: "google:me", Label: "me"}}, nil
+		},
+		ChatReads:   func(context.Context, string, string) ([]inboxstore.ChatRead, error) { return nil, nil },
+		GoogleToken: func(context.Context, string) (string, error) { return "gtok", nil },
+		GmailURL:    gmailSrv.URL,
+		Decide: func(_ context.Context, body []byte) ([]byte, error) {
+			require.NoError(t, json.Unmarshal(body, &captured))
+
+			return []byte(`{"answers":{"triage":{"choice":"reply",` +
+				`"probabilities":{"reply":0.9,"important":0.05,"done":0.02,"skip":0.03}}}}`), nil
+		},
+	})
+
+	st := inboxstore.TriageState{
+		Sources: map[string]inboxstore.TriageSourceState{"google:me": {Mark: mark}},
+	}
+	settings := inboxstore.DefaultTriageSettings()
+	settings.TriageDecisions = true
+
+	_, err := chk.Check(t.Context(), "bot_main", st, settings, t0)
+	require.NoError(t, err)
+	require.Len(t, captured.State.Messages, 50)
+	assert.Equal(t, "seq-05", captured.State.Messages[0].Text)
+	assert.Equal(t, "seq-54", captured.State.Messages[49].Text)
 }

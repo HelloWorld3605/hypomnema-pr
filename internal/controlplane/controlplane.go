@@ -901,6 +901,18 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 			return out, nil
 		},
 		LarkURL: "https://" + serviceproxy.LarkHost, GmailURL: "https://gmail.googleapis.com",
+		Decide: func(ctx context.Context, body []byte) ([]byte, error) {
+			ans, err := gatewayServer.Decide(ctx, body)
+			if err != nil {
+				return nil, err
+			}
+
+			if ans.Status >= http.StatusBadRequest {
+				return nil, fmt.Errorf("decision gateway HTTP %d", ans.Status)
+			}
+
+			return ans.Body, nil
+		},
 		Client: &http.Client{Timeout: 30 * time.Second},
 	})
 
