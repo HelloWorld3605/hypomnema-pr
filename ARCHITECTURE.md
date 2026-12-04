@@ -7245,15 +7245,13 @@ its client API, its CLI and the Bots' tools.
   item (another message, a reply, a meeting's line, another place it was seen) is an `inbox_comment` on it, dated,
   with its source and any contradiction with an earlier one said, never a line added to its notes; an id is written
   once, in parentheses after the words it shows (issue #1186); a file, an Artifact or a report the work made is
-  posted on the item with `inbox_comment`'s `files` and `artifacts` (issue #1207). `deploy/thu-ky/triage.test.mjs` runs the prompt with
-  a real Claude Code against `triage-world.mjs`, the Bot's tools as an MCP server, only when
-  `HYPOMNEMA_TEST_CLAUDE` names it; `triage.eval.mjs` runs the cases of `triage-cases.json` so, only with
-  `THU_KY_EVAL=1` (issue #1182). The MCP server serves the server's own tools and the Bot's Tools block from
-  `triage-tools.json`, which `agentapi`'s `TestTheTriageEvalHasTheBotsTools` writes with `-update` and checks, over
-  `triage-fake.mjs`, a world of Zalo, WhatsApp, Telegram, Lark (`account_read`), meetings and an Inbox the calls
-  change, with
-  the store's rules of who closes what; a case checks the Inbox the run left (issue #1206). The repository's cases
-  are made up; the real ones stay in the main Bot's folder on zm (`thu-ky/triage-cases.real.json`, `THU_KY_CASES`). The Routine's
+  posted on the item with `inbox_comment`'s `files` and `artifacts` (issue #1207). `internal/controlplane/secretary/eval`
+  runs the triage eval harness directly against an in-process control plane (`orchestration.Service`, `inboxstore`,
+  `memorystore`, `agentapi.Server`, `serviceproxy`, and `inbox.TriageCheck`; issue #1814): CI runs
+  `TestTriageCasesContract` and `TestTriageServerToolContracts` without a model, while `TestTriageEval`
+  (`THU_KY_EVAL=1`) and `TestTriageDecisionEval` (`THU_KY_DECIDE_EVAL=1`) run manual model replays via a self-invoked
+  Go stdio MCP bridge (`HYPOMNEMA_EVAL_MCP_BRIDGE=1`) against `testdata/triage-cases.json` (or private real cases in
+  `thu-ky/triage-cases.real.json` on `zm` via `THU_KY_CASES`). The Routine's
   `--timeout` bounds only the check; the Bot's turn has `PromptTimeout`, 60 minutes.
   - **Which chats the secretary reads** ([issue #1270](https://github.com/kl3inIT/hypomnema/issues/1270),
     [research](docs/research/2026-11-27-chats-the-secretary-reads.md)): a flag per chat of each of the owner's

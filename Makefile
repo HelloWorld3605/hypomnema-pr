@@ -207,12 +207,11 @@ zalo-bridge-build: ## Bundle the Zalo bridge into bridges/zalo/dist, which hypom
 	$(ZALO) build
 
 # pi loads the extension as TypeScript (jiti); Node 24 runs its tests without a build, as the Zalo bridge's run.
-pi-extension-check: ## Tests of pi's extensions, the Thư ký Bot's check and OpenCode Free's relay (needs Node 24)
+pi-extension-check: ## Tests of pi's extensions and OpenCode Free's relay (needs Node 24)
 	mkdir -p .tmp/pi-extension-check
 	cp deploy/coordinator/package*.json deploy/coordinator/pi-*.mts .tmp/pi-extension-check/
 	npm ci --prefix .tmp/pi-extension-check
 	node --test .tmp/pi-extension-check/pi-*.test.mts
-	node --test deploy/thu-ky/*.test.mjs
 	node --test deploy/controlplane/*.test.mts
 
 # Not a gate: its findings are read, then fixed or ignored in web/doctor.config.json. It runs local checks only
