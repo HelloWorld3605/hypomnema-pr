@@ -39,7 +39,7 @@ func (s *Service) ledgerUsage(ctx context.Context, p UsagePeriod) (UsageReport, 
 
 	origin := starts[0]
 
-	rows, err := store.New(s.db).ListGatewayUsageDaily(ctx, origin.UnixMilli())
+	rows, err := s.read().ListGatewayUsageDaily(ctx, origin.UnixMilli())
 	if err != nil {
 		return UsageReport{}, fmt.Errorf("reading the daily ledger: %w", err)
 	}

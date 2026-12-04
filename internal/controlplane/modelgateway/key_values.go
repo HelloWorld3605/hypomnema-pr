@@ -130,7 +130,7 @@ func (s *Service) UpdateKey(ctx context.Context, id string, change KeyUpdate) (K
 
 // KeyValue opens the stored value of an active owner-made key, if it has one.
 func (s *Service) KeyValue(ctx context.Context, id string) (string, error) {
-	row, err := liveOwnerKey(ctx, store.New(s.db), id)
+	row, err := liveOwnerKey(ctx, s.read(), id)
 	if err != nil {
 		return "", err
 	}

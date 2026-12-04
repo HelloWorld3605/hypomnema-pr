@@ -40,6 +40,131 @@ var pragmas = map[string]int{
 	"temp_store":   2,
 }
 
+// readOnlyPragmas are verified on the concurrent read-only pool.
+var readOnlyPragmas = map[string]int{
+	"busy_timeout": 5000,
+	"foreign_keys": 1,
+	"query_only":   1,
+	"temp_store":   2,
+}
+
+// memoryPragmas are verified on an in-memory database, which cannot use WAL.
+var memoryPragmas = map[string]int{
+	"busy_timeout": 5000,
+	"foreign_keys": 1,
+	"temp_store":   2,
+}
+
+// DB holds a single-connection writer pool and a concurrent read-only pool
+// over the same WAL-mode SQLite database (issue #1895). For in-memory
+// databases, ReadDB falls back to WriteDB so every query sees the same state.
+type DB struct {
+	write *sql.DB
+	read  *sql.DB
+}
+
+// OpenDB opens a SQLite database with a single-connection writer pool and, for
+// file-backed WAL databases, a separate concurrent read-only pool (mode=ro,
+// query_only=ON). For in-memory databases (:memory:), ReadDB falls back to the
+// writer pool.
+func OpenDB(ctx context.Context, cfg Config) (*DB, error) {
+	if isMemoryPath(cfg.Path) {
+		db, err := openMemory(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		return &DB{write: db, read: db}, nil
+	}
+
+	write, err := Open(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	read, err := openReadOnly(ctx, cfg.Path)
+	if err != nil {
+		return nil, errors.Join(err, write.Close())
+	}
+
+	return &DB{write: write, read: read}, nil
+}
+
+// WriteDB returns the single-connection writer pool.
+func (d *DB) WriteDB() *sql.DB { return d.write }
+
+// ReadDB returns the concurrent read-only pool for file-backed WAL databases,
+// or falls back to WriteDB for in-memory databases.
+func (d *DB) ReadDB() *sql.DB {
+	if d.read != nil {
+		return d.read
+	}
+
+	return d.write
+}
+
+// Close closes both the read-only pool (when distinct) and the writer pool.
+func (d *DB) Close() error {
+	if d == nil {
+		return nil
+	}
+
+	var readErr error
+	if d.read != nil && d.read != d.write {
+		readErr = d.read.Close()
+	}
+
+	var writeErr error
+	if d.write != nil {
+		writeErr = d.write.Close()
+	}
+
+	return errors.Join(readErr, writeErr)
+}
+
+func isMemoryPath(path string) bool {
+	return path == ":memory:" ||
+		strings.HasPrefix(path, "file::memory:") ||
+		strings.Contains(path, "mode=memory")
+}
+
+func maxReadConns() int {
+	return max(4, min(runtime.GOMAXPROCS(0), 8))
+}
+
+func openMemory(ctx context.Context) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", memoryDSN())
+	if err != nil {
+		return nil, fmt.Errorf("opening the in-memory database: %w", err)
+	}
+
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+
+	if err := verifyPragmas(ctx, db, memoryPragmas); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+
+	return db, nil
+}
+
+func openReadOnly(ctx context.Context, path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", readOnlyDSN(path))
+	if err != nil {
+		return nil, fmt.Errorf("opening the read-only database pool: %w", err)
+	}
+
+	conns := maxReadConns()
+	db.SetMaxOpenConns(conns)
+	db.SetMaxIdleConns(conns)
+
+	if err := verifyPragmas(ctx, db, readOnlyPragmas); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+
+	return db, nil
+}
+
 // Open opens the database at cfg.Path, creating it, and its directory, as
 // private to the current user when it does not exist. An existing file that
 // another user could read is refused: it may hold secrets.
@@ -109,12 +234,16 @@ func prepare(path string) (existed bool, err error) {
 	return true, validatePrivateFile(path)
 }
 
-func dsn(path string) string {
+func uriPath(path string) string {
 	slashPath := filepath.ToSlash(path)
 	if runtime.GOOS == "windows" && len(slashPath) >= 2 && slashPath[1] == ':' {
 		slashPath = "/" + slashPath
 	}
 
+	return slashPath
+}
+
+func dsn(path string) string {
 	query := url.Values{}
 	query.Set("_txlock", "immediate")
 
@@ -129,19 +258,45 @@ func dsn(path string) string {
 		query.Add("_pragma", p)
 	}
 
-	return (&url.URL{Scheme: "file", Path: slashPath, RawQuery: query.Encode()}).String()
+	return (&url.URL{Scheme: "file", Path: uriPath(path), RawQuery: query.Encode()}).String()
+}
+
+func readOnlyDSN(path string) string {
+	query := url.Values{}
+	query.Set("mode", "ro")
+
+	for _, p := range []string{
+		"busy_timeout=5000",
+		"foreign_keys=ON",
+		"trusted_schema=OFF",
+		"query_only=ON",
+		"temp_store=MEMORY",
+	} {
+		query.Add("_pragma", p)
+	}
+
+	return (&url.URL{Scheme: "file", Path: uriPath(path), RawQuery: query.Encode()}).String()
+}
+
+func memoryDSN() string {
+	query := url.Values{}
+	query.Set("_txlock", "immediate")
+
+	for _, p := range []string{
+		"busy_timeout=5000",
+		"foreign_keys=ON",
+		"trusted_schema=OFF",
+		"temp_store=MEMORY",
+	} {
+		query.Add("_pragma", p)
+	}
+
+	return ":memory:?" + query.Encode()
 }
 
 func verify(ctx context.Context, db *sql.DB) error {
-	for name, want := range pragmas {
-		var got int
-		if err := db.QueryRowContext(ctx, "PRAGMA "+name).Scan(&got); err != nil {
-			return fmt.Errorf("reading pragma %s: %w", name, err)
-		}
-
-		if got != want {
-			return fmt.Errorf("pragma %s is %d, want %d", name, got, want)
-		}
+	if err := verifyPragmas(ctx, db, pragmas); err != nil {
+		return err
 	}
 
 	var journal string
@@ -151,6 +306,21 @@ func verify(ctx context.Context, db *sql.DB) error {
 
 	if !strings.EqualFold(journal, "wal") {
 		return fmt.Errorf("pragma journal_mode is %q, want wal", journal)
+	}
+
+	return nil
+}
+
+func verifyPragmas(ctx context.Context, db *sql.DB, wantPragmas map[string]int) error {
+	for name, want := range wantPragmas {
+		var got int
+		if err := db.QueryRowContext(ctx, "PRAGMA "+name).Scan(&got); err != nil {
+			return fmt.Errorf("reading pragma %s: %w", name, err)
+		}
+
+		if got != want {
+			return fmt.Errorf("pragma %s is %d, want %d", name, got, want)
+		}
 	}
 
 	return nil

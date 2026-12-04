@@ -200,7 +200,7 @@ func (s *Store) AddChatRead(ctx context.Context, integration, label, chat string
 
 // ChatReads lists the owner's choices: of one Connection when integration is set, else every one.
 func (s *Store) ChatReads(ctx context.Context, integration, label string) ([]ChatRead, error) {
-	rows, err := store.New(s.db).ListInboxChatReads(ctx, store.ListInboxChatReadsParams{
+	rows, err := s.read().ListInboxChatReads(ctx, store.ListInboxChatReadsParams{
 		Integration: integration, Label: label,
 	})
 	if err != nil {

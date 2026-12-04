@@ -330,11 +330,13 @@ func Migrate(ctx context.Context, cfg Config, stdout io.Writer) error {
 func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	logger := platform.NewLogger(stdout, cfg.Log, binary)
 
-	db, err := sqlite.Open(ctx, cfg.Database)
+	pool, err := sqlite.OpenDB(ctx, cfg.Database)
 	if err != nil {
 		return err
 	}
-	defer db.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+	defer pool.Close() //nolint:errcheck // Closing at shutdown; nothing is left to report it to.
+
+	db, readDB := pool.WriteDB(), pool.ReadDB()
 
 	if err := orchestration.CheckSchema(ctx, db); err != nil {
 		return err
@@ -343,6 +345,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// The gateway keys of a deleted chat or Bot, a revoked coordinator token and a removed node end in its
 	// transaction, written by the gateway (issues #405, #996).
 	svc := orchestration.New(db, platform.SystemClock{}, platform.NewID,
+		orchestration.WithReadDB(readDB),
 		orchestration.WithGatewayKeys(modelgateway.Revocations{}))
 	publishBuiltinSkills(ctx, svc, logger)
 
@@ -351,9 +354,9 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	defer cancel(nil)
 
 	mux := http.NewServeMux()
-	platform.RegisterHealth(mux, sqlite.Ready(db), logger)
+	platform.RegisterHealth(mux, sqlite.Ready(readDB), logger)
 	referrers := secretReferrers(svc)
-	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers)
+	secrets := vault.New(db, platform.SystemClock{}, platform.NewID, cfg.VaultKeys, referrers).WithReadDB(readDB)
 	svc.WithShareVault(secrets.Copies())
 
 	// The account each git host token belongs to is read at its host once, so workers commit as it (issue #991).
@@ -444,7 +447,7 @@ func Serve(ctx context.Context, cfg Config, stdout io.Writer) error {
 	// list at once (issue #1752); its loop starts below.
 	vendor, servedLimits := gatewayVendorModels(subscriptions, svc, logger, "")
 	gateway := modelgateway.New(db, platform.SystemClock{}, platform.NewID, gatewayProviders(svc),
-		gatewaySecrets(secrets)).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
+		gatewaySecrets(secrets)).WithReadDB(readDB).WithKeyVault(secrets).WithProviderList(gatewayProviderList(svc)).
 		WithServedLimits(servedLimits).WithServedWire(gatewayServedWire(subscriptions)).
 		WithServedName(gatewayServedName(subscriptions)).
 		WithServedFree(gatewayServedFree(subscriptions))

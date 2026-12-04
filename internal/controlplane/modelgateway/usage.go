@@ -337,7 +337,7 @@ func (s *Service) ListUsage(ctx context.Context, limit int) ([]Usage, error) {
 		limit = 50
 	}
 
-	rows, err := store.New(s.db).ListGatewayUsage(ctx, int64(limit))
+	rows, err := s.read().ListGatewayUsage(ctx, int64(limit))
 	if err != nil {
 		return nil, fmt.Errorf("listing usage: %w", err)
 	}
