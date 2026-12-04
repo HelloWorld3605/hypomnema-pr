@@ -8129,7 +8129,9 @@ The owner's commands:
   For a head with no Task branch or recorded worker push in that repository, the delivery queues
   `success` with “no review needed.” A quick Task gets the same exemption if its Dispatch reported
   publishing that exact head on its branch (`dispatch_effects` `git_push`), including quick docs
-  changes. On success, a quick Task is kept in `no_review_requests` so the follower can still find
+  changes, unless an earlier non-quick, non-reviewer Task also reported a push to that branch: a
+  quick Task waives nothing it continues, so the head stays pending and the control plane starts its
+  reviewer from the quick Task (`BranchHasReviewableWork`; PR #1979). On success, a quick Task is kept in `no_review_requests` so the follower can still find
   the PR after the Run finishes. A new head pushed by another Task follows that Task's review
   requirements.
   Each status is queued in `review_statuses` by PR URL and full SHA, with any deciding Task and the

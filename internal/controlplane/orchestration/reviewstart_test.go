@@ -1041,3 +1041,44 @@ func TestAGreenGitLabMergeRequestGetsOneReviewerTask(t *testing.T) {
 	assert.True(t, strings.HasPrefix(reviews[0].Spec, "Review pull request: "+glMR+"\nHead: "+firstHead+"\n"),
 		reviews[0].Spec)
 }
+
+// Scenario (PR #1979 review, P1): a narrow Task pushes a head and opens the pull request, then a quick Task continues
+// it to fix CI and pushes another head. The status gate makes that head pending, so the control plane must start the
+// reviewer too, or the pull request waits for a review nobody makes.
+func TestAQuickTaskContinuingANarrowTaskGetsItsPullRequestReviewed(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	narrow := w.tasks(NewTask{Ref: "narrow", Profile: "implementer", Kind: "narrow", Spec: "fix the retry"})[0]
+	c := pushes(t, w.world, narrow, firstHead)
+	require.NoError(t, w.finish(c, withPR(success("Opened the pull request."), startedPR)))
+
+	quick := w.tasks(NewTask{Ref: "quick", Profile: "implementer", Kind: "quick", Spec: "fix CI",
+		Continues: narrow.ID})[0]
+	c = pushes(t, w.world, quick, secondHead)
+	require.NoError(t, w.finish(c, withPR(success("Fixed CI."), startedPR)))
+
+	w.advance(time.Minute)
+	w.pr = green(secondHead, "")
+	w.follow()
+	w.follow()
+
+	require.Len(t, w.reviews(), 1, "the narrow Task's work needs a review the quick Task does not waive")
+}
+
+// A quick Task alone on its branch still gets no reviewer.
+func TestAQuickTaskAloneGetsNoReviewer(t *testing.T) {
+	t.Parallel()
+
+	w := newReviewWorld(t)
+	w.branchHello(w.node.ID, true)
+	quick := w.tasks(NewTask{Ref: "quick", Profile: "implementer", Kind: "quick", Spec: "tiny"})[0]
+	c := pushes(t, w.world, quick, firstHead)
+	require.NoError(t, w.finish(c, withPR(success("Opened."), startedPR)))
+
+	w.advance(time.Minute)
+	w.pr = green(firstHead, "")
+	w.follow()
+	assert.Empty(t, w.reviews())
+}

@@ -522,8 +522,8 @@ func TestALatePullRequestOfAQuickTaskStillGetsItsStatus(t *testing.T) {
 }
 
 // Scenario (issue #1279, review round 3): a narrow Task fails, a quick Task continues its pull request and
-// succeeds, and the narrow Task is reopened and pushes a new head. The quick Task's head needed no review; the head
-// the reopened narrow Task pushed does, though the quick Task was made later.
+// succeeds, and the narrow Task is reopened and pushes a new head. Since issue #1977 the quick Task waives nothing
+// of the narrow Task's pushed work, so neither head gets "no review needed".
 func TestAReopenedNarrowTasksHeadOnAQuickPullRequestNeedsItsReview(t *testing.T) {
 	t.Parallel()
 
@@ -555,15 +555,14 @@ func TestAReopenedNarrowTasksHeadOnAQuickPullRequestNeedsItsReview(t *testing.T)
 	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead},
 		find: pullRequestOne(&head)}
 	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
-	require.Len(t, h.posted, 1, "the head the quick Task pushed needs no review")
-	assert.Equal(t, quick.ID, h.posted[0].TaskID)
+	require.Empty(t, h.posted, "the narrow Task had pushed: the quick Task's head is not waived")
 
 	require.NoError(t, w.s.ReopenTask(ctx, narrow.ID, false))
 	pushes(t, w, narrow, statusNewHead)
 
 	head, h.state.Head = statusNewHead, statusNewHead
 	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
-	assert.Len(t, h.posted, 1, "the head the reopened narrow Task pushed gets no \"no review needed\"")
+	assert.Empty(t, h.posted, "the head the reopened narrow Task pushed gets no \"no review needed\"")
 }
 
 // Scenario (issue #1279, review round 3): a narrow Task continues the quick Task's pull request and is canceled
@@ -636,4 +635,46 @@ func TestAHeadWithoutTheQuickTasksPushRecordGetsNoNoReviewStatus(t *testing.T) {
 	}
 	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
 	assert.Empty(t, h.posted, "a head no quick Task reported pushing gets no automatic status")
+}
+
+// Scenario (issue #1977): a narrow Task pushes a head to its branch, then a quick Task continues the pull request
+// (to fix CI) and pushes another. The quick Task waives nothing it continues: its head gets no "no review needed",
+// neither from the follower nor from the GitHub delivery, which makes it pending until a reviewer passes.
+func TestAQuickTaskContinuingANarrowTaskDoesNotWaiveItsReview(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.branchHello(w.node.ID, true)
+	ctx := t.Context()
+
+	var err error
+
+	w.run, err = w.s.CreateRun(ctx, NewRun{Objective: "Fix it", CreatedBy: "pi", Repo: "kl3inIT/hypomnema"})
+	require.NoError(t, err)
+
+	narrow := w.tasks(NewTask{Ref: "narrow", Profile: "implementer", Kind: "narrow", Spec: "fix the retry"})[0]
+	c := pushes(t, w, narrow, "1111111111111111111111111111111111111111")
+	require.NoError(t, w.finish(c, success("Opened the pull request.")))
+
+	quick := w.tasks(NewTask{Ref: "quick", Profile: "implementer", Kind: "quick", Spec: "fix CI",
+		Continues: narrow.ID})[0]
+	c = pushes(t, w, quick, statusHead)
+	done := success("Fixed CI.")
+	done.Result.Evidence = nil
+	require.NoError(t, w.finish(c, done))
+	require.NoError(t, w.s.FinishRun(ctx, w.run.ID))
+
+	head := statusHead
+	h := &statusHost{state: githost.RequestState{Status: githost.RequestOpen, Head: statusHead},
+		find: pullRequestOne(&head)}
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	assert.Empty(t, h.posted, "the quick Task's head is not waived: the narrow Task's work is unreviewed")
+
+	branch := TaskPushBranch(narrow.ID, w.task(narrow.ID).PushBranch)
+	pr := githost.Request{Repo: githost.Repo{Host: "github.com", Path: "kl3inIT/hypomnema"}, Number: 1}
+	require.NoError(t, w.s.ObserveGitHubReviewHead(ctx, pr, branch, statusHead))
+	require.NoError(t, w.s.PostReviewStatuses(ctx, h.host()))
+	require.Len(t, h.posted, 1)
+	assert.Equal(t, githost.StatusPending, h.posted[0].State)
+	assert.Equal(t, "waiting for review", h.posted[0].Description)
 }

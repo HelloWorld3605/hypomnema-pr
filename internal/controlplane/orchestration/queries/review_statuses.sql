@@ -130,3 +130,14 @@ SELECT t.* FROM tasks t
 WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(@branch AS TEXT) AND e.payload = CAST(@sha AS TEXT)
 ORDER BY e.updated_at DESC, e.dispatch_id DESC
 LIMIT 1;
+
+-- name: BranchHasReviewableWork :one
+-- Whether a Task that is not quick, and not a reviewer, reported publishing a head to branch: its work needs a
+-- review, which a quick Task that continued it does not waive (issue #1977).
+SELECT EXISTS (
+    SELECT 1 FROM dispatch_effects e
+    JOIN dispatches d ON d.id = e.dispatch_id
+    JOIN tasks t ON t.id = d.task_id
+    WHERE e.kind = 'git_push' AND e.phase = 'done' AND e.ref = CAST(@branch AS TEXT)
+      AND t.kind <> 'quick' AND t.profile <> 'reviewer' AND t.profile NOT LIKE 'reviewer-%'
+) AS reviewable;
