@@ -33,6 +33,9 @@ type placement struct {
 	// reasons says why each cooling account cools, and codes in which of the closed set (issue #1305).
 	reasons map[[2]string]string
 	codes   map[[2]string]string
+	// held are the accounts an unsettled worker that signs in itself runs under (issue #1956): an Antigravity account
+	// runs one agy worker at a time, on any node.
+	held map[string]bool
 }
 
 type nodeLoad struct {
@@ -114,7 +117,18 @@ func loadPlacement(ctx context.Context, q *store.Queries, now int64) (*placement
 		now: now, nodes: map[string]*nodeLoad{}, groups: map[string]int{}, accounts: accounts,
 		cooling: map[[2]string]int64{}, reasons: map[[2]string]string{}, codes: map[[2]string]string{},
 		gatewayCooling: map[[2]string]storedWait{}, unanswered: map[string]int64{},
-		answered: map[string]int64{},
+		answered: map[string]int64{}, held: map[string]bool{},
+	}
+	for _, runtime := range profilestore.SigningIn() {
+		held, err := q.ListAccountsInWorkers(ctx, store.ListAccountsInWorkersParams{
+			Runtime: runtime, Statuses: activeDispatchStatuses(),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("listing the accounts %s workers run under: %w", runtime, err)
+		}
+		for _, id := range held {
+			p.held[id] = true
+		}
 	}
 	for _, fact := range gatewayCooldowns {
 		p.gatewayCooling[[2]string{fact.Route, fact.Model}] = storedWait{until: fact.ResetsAt, observed: fact.ObservedAt}
@@ -367,24 +381,60 @@ func (p *placement) checkAccount(runtime, id string) error {
 	}
 
 	a := p.accounts[i]
+	accounts, kept := accountsOf(runtime)
 
 	switch {
-	case a.Runtime != runtime:
+	case a.Runtime != accounts:
 		return fmt.Errorf("%w: account %s is for %s, not %s", ErrInvalid, id, a.Runtime, runtime)
 	case AccountStatus(a.Status) != AccountActive:
 		return fmt.Errorf("%w: account %s is disabled", ErrUnavailable, id)
 	case profilestore.GatewayOnly(runtime):
 		return fmt.Errorf("%w: a %s worker runs through the model gateway, not under account %s", ErrInvalid,
 			runtime, id)
-	case !runsOnNode(a):
+	case !kept && !runsOnNode(a):
 		return fmt.Errorf("%w: account %s was logged in on the control plane; no node has it", ErrInvalid, id)
+	case kept && runsOnNode(a):
+		return fmt.Errorf("%w: a %s worker runs under an account the control plane keeps, not %s", ErrInvalid,
+			runtime, id)
 	}
 
-	if until, ok := p.cooling[[2]string{runtime, id}]; ok {
-		return fmt.Errorf("%w: %s/%s until %s", ErrCoolingDown, runtime, id, millis(until))
+	if until, ok := p.cooling[[2]string{accounts, id}]; ok {
+		return fmt.Errorf("%w: %s/%s until %s", ErrCoolingDown, accounts, id, millis(until))
+	}
+
+	// It waits for the other worker as it would for a cooldown, which ends by itself (issue #1956).
+	if kept && p.held[id] {
+		return fmt.Errorf("%w: account %s runs another %s worker", ErrCoolingDown, id, runtime)
 	}
 
 	return nil
+}
+
+// accountsOf is the runtime of the accounts a worker of the runtime runs under, and whether the control plane keeps
+// them, for a worker that signs in with one itself (agy under an Antigravity account, issue #1956), rather than a
+// node.
+func accountsOf(runtime string) (accounts string, kept bool) {
+	if accounts, ok := profilestore.SignsInWith(runtime); ok {
+		return accounts, true
+	}
+
+	return runtime, false
+}
+
+// workerAccount reports whether a worker of the runtime may run under an account, whatever its cooldown: one of its
+// accounts' runtime, active, kept where the worker reaches it.
+func workerAccount(runtime string, a store.Account) bool {
+	accounts, kept := accountsOf(runtime)
+
+	return a.Runtime == accounts && AccountStatus(a.Status) == AccountActive && runsOnNode(a) != kept
+}
+
+// hold counts an account as running a new worker of the runtime, for one that signs in itself, so that the same pass
+// gives it no other (issue #1956).
+func (p *placement) hold(runtime, id string) {
+	if _, kept := accountsOf(runtime); kept {
+		p.held[id] = true
+	}
 }
 
 // serves says why a node runs no worker of the runtime, whatever its load
@@ -443,10 +493,16 @@ func (p *placement) availability(runtime string, gateway bool, accounts string) 
 
 	var first int64
 
+	kind, _ := accountsOf(runtime)
 	for k, until := range p.cooling {
-		if k[0] == runtime && p.checkAccountKnown(runtime, k[1]) && (first == 0 || until < first) {
+		if k[0] == kind && p.checkAccountKnown(runtime, k[1]) && (first == 0 || until < first) {
 			first = until
 		}
+	}
+
+	// Accounts that only run other workers free up when those end, at no time known (issue #1956).
+	if first == 0 {
+		return profilestore.Availability{Reason: ReasonAccountsCooling}
 	}
 
 	at := millis(first)
@@ -457,9 +513,7 @@ func (p *placement) availability(runtime string, gateway bool, accounts string) 
 // checkAccountKnown reports whether an id is an active account of the
 // runtime that a node holds: the ones pickAccount looks at.
 func (p *placement) checkAccountKnown(runtime, id string) bool {
-	return slices.ContainsFunc(p.accounts, func(a store.Account) bool {
-		return a.ID == id && a.Runtime == runtime && AccountStatus(a.Status) == AccountActive && runsOnNode(a)
-	})
+	return slices.ContainsFunc(p.accounts, func(a store.Account) bool { return a.ID == id && workerAccount(runtime, a) })
 }
 
 // could reports whether a node runs workers of the runtime and suits the
@@ -747,17 +801,28 @@ func (p *placement) gatewayHasAccount(runtime string) bool {
 
 // pickAccount is the first active account of the runtime a node holds, by
 // position, that is not cooling down. cooling reports whether one exists but cools.
+// A worker that signs in itself takes the first of the control plane's accounts
+// it runs under, by position, that cools not and runs no other such worker (agy,
+// issue #1956): one that does waits as a cooling one does.
 func (p *placement) pickAccount(runtime string) (id string, cooling bool) {
 	if profilestore.GatewayOnly(runtime) {
 		return "", false
 	}
 
+	accounts, kept := accountsOf(runtime)
+
 	for _, a := range p.accounts {
-		if a.Runtime != runtime || AccountStatus(a.Status) != AccountActive || !runsOnNode(a) {
+		if !workerAccount(runtime, a) {
 			continue
 		}
 
-		if _, ok := p.cooling[[2]string{runtime, a.ID}]; ok {
+		if _, ok := p.cooling[[2]string{accounts, a.ID}]; ok {
+			cooling = true
+
+			continue
+		}
+
+		if kept && p.held[a.ID] {
 			cooling = true
 
 			continue

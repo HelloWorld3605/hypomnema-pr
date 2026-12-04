@@ -173,6 +173,9 @@ type Result struct {
 	Evidence []Evidence `json:"evidence,omitempty"`
 	Exit     Exit       `json:"exit"`
 	Usage    *Usage     `json:"usage,omitempty"`
+	// CoolingCode is why a rate_limited worker's account cools, when its worker said (issue #1956): usage_limit for
+	// an agy worker whose quota is used up, auth for one Google suspended. Empty is rate_limit.
+	CoolingCode string `json:"cooling_code,omitempty"`
 }
 
 // Evidence points at something the work produced (a pull request, a commit, a CI run).
@@ -237,6 +240,9 @@ type Outcome struct {
 	// Conversation is closed so the next Dispatch starts a new session (issue #1052). Left out of the JSON when
 	// false, so a report hashes as before it (payloadHash) and a node's repeat across the upgrade matches its receipt.
 	ContextOverflow bool `json:",omitempty"`
+	// ResumeFailed: a resumed Dispatch failed before completing a turn, so the Conversation is closed and the next
+	// Dispatch falls back to the hand-off path without tripping the breaker (issue #688).
+	ResumeFailed bool `json:",omitempty"`
 }
 
 // Accepted is the reply to AcceptDispatch and ReattachDispatch.
@@ -257,6 +263,8 @@ type Beat struct {
 	StopRequested  bool      `json:"stop_requested"`
 	// Answers are answered questions the node has not acknowledged yet.
 	Answers []Question `json:"answers"`
+	// Messages are live steer messages the node has not acknowledged yet (issue #688).
+	Messages []DispatchMessage `json:"messages,omitempty"`
 }
 
 // EffectPhase is whether an outside effect is about to happen or has happened.

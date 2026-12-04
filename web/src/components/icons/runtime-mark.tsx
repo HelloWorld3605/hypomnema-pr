@@ -2,6 +2,8 @@ import { Bot } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+import antigravityUrl from "./antigravity.png"
+
 // The marks of the CLIs a worker runs, from OpenMausBot's src/components/ProviderIcons.tsx (Apache License 2.0, Copyright 2026 Milind Soni
 // and OpenMausBot contributors, https://github.com/milind-soni/OpenMausBot; see web/THIRD_PARTY_NOTICES.md). A card leads with the runtime, as
 // OpenMausBot's team map shows a bot's provider: the worker lives for one Task, so what runs it is its face.
@@ -73,6 +75,12 @@ function OmpMark({ className }: { className?: string }) {
   )
 }
 
+// agy's mark is the Antigravity icon Orca shows for it (src/shared/agent-icons/antigravity.png of
+// https://github.com/stablyai/orca, MIT; see web/THIRD_PARTY_NOTICES.md), Google's own colours, drawn as it is.
+function AgyMark({ className }: { className?: string }) {
+  return <img src={antigravityUrl} alt="" className={className} aria-hidden />
+}
+
 const names: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -94,6 +102,8 @@ export function RuntimeMark({ runtime, className }: { runtime: string; className
       <OmpMark className="size-3.5" />
     ) : runtime === "opencode" ? (
       <OpenCodeMark className="size-3.5" />
+    ) : runtime === "agy" ? (
+      <AgyMark className="size-3.5" />
     ) : (
       <Bot className="size-3.5 text-icon-muted" aria-hidden />
     )

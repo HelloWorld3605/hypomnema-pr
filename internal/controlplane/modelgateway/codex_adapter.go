@@ -114,6 +114,9 @@ type CoolingError struct {
 	// ListUnknown says no account is known to have the model asked for while an account's list of models is not
 	// known yet (issue #814).
 	ListUnknown bool
+	// liveOverload says this error came from a live upstream overload failure across accounts rather than
+	// pre-existing account rests (issue #1984).
+	liveOverload bool
 }
 
 func (e *CoolingError) Error() string {

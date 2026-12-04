@@ -730,6 +730,55 @@ func (q *Queries) ListAccounts(ctx context.Context) ([]Account, error) {
 	return items, nil
 }
 
+const listAccountsInWorkers = `-- name: ListAccountsInWorkers :many
+SELECT DISTINCT c.account_ref
+FROM dispatches d
+JOIN conversations c ON c.id = d.conversation_id
+WHERE c.runtime = ?1 AND d.status IN (/*SLICE:statuses*/?)
+ORDER BY c.account_ref
+`
+
+type ListAccountsInWorkersParams struct {
+	Runtime  string
+	Statuses []string
+}
+
+// The accounts the unsettled Dispatches of a runtime's Conversations run under (issue #1956): an Antigravity account
+// runs one agy worker at a time, on any node, and the model gateway counts it busy meanwhile.
+func (q *Queries) ListAccountsInWorkers(ctx context.Context, arg ListAccountsInWorkersParams) ([]string, error) {
+	query := listAccountsInWorkers
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Runtime)
+	if len(arg.Statuses) > 0 {
+		for _, v := range arg.Statuses {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:statuses*/?", strings.Repeat(",?", len(arg.Statuses))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:statuses*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_ref string
+		if err := rows.Scan(&account_ref); err != nil {
+			return nil, err
+		}
+		items = append(items, account_ref)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAccountsOff = `-- name: ListAccountsOff :many
 SELECT id, label, off_at FROM accounts
 WHERE runtime = ?1 AND off_code IS NOT NULL

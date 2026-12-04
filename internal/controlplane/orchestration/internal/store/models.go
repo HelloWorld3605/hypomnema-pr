@@ -518,6 +518,8 @@ type Dispatch struct {
 	RoleChain        string
 	ChainEntry       sql.NullInt64
 	DeclinedLowDisk  int64
+	StopReason       sql.NullString
+	ResumeFailed     int64
 }
 
 type DispatchEffect struct {
@@ -537,6 +539,22 @@ type DispatchItem struct {
 	Kind       string
 	Data       string
 	CreatedAt  int64
+}
+
+type DispatchMessage struct {
+	ID          int64
+	MsgID       string
+	TaskID      string
+	DispatchID  sql.NullString
+	SenderKind  string
+	SenderID    string
+	Body        string
+	Mode        string
+	Status      string
+	ClientMsgID sql.NullString
+	FollowUpID  sql.NullString
+	CreatedAt   int64
+	AckedAt     sql.NullInt64
 }
 
 type DispatchSkill struct {

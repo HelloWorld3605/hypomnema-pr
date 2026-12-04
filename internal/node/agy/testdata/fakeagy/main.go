@@ -1,6 +1,7 @@
 // Command fakeagy stands in for the official agy in the package's tests: a scripted ACP server on stdin and stdout,
 // and `-p /usage`, as 9router-go's tests script theirs (internal/acp/agy/client_test.go, pool_test.go,
-// turn_banner_test.go). FAKE_AGY_MODE picks the script.
+// turn_banner_test.go). FAKE_AGY_MODE picks the script. internal/node/acp's tests run it as a native worker (issue
+// #1956): mode worker calls the tools server's finish, as a worker that did its task does.
 package main
 
 import (
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kl3inIT/hypomnema/internal/node/bridge"
+	"github.com/kl3inIT/hypomnema/internal/shared/nodeproto"
 )
 
 var (
@@ -64,10 +68,11 @@ func main() {
 
 	logLine("start " + strings.Join(os.Args[1:], " ") + " HOME=" + os.Getenv("HOME") + " GEMINI_API_KEY=" +
 		os.Getenv("GEMINI_API_KEY") + " SSH_CONNECTION=" + os.Getenv("SSH_CONNECTION") + " UPDATE=" +
-		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE"))
+		os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") + " GATEWAY_KEY=" + os.Getenv("HYPOMNEMA_MODEL_KEY"))
 
 	sessions := 0
 	bridges := map[string]string{}
+	tools := map[string]string{}
 	in := bufio.NewReaderSize(os.Stdin, 1<<20)
 
 	for {
@@ -96,11 +101,13 @@ func main() {
 			}
 
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server",`+
-				`"version":%q}}}`, id, version)
+				`"version":%q},"agentCapabilities":{"loadSession":true}}}`, id, version)
 		case "session/new":
 			var p struct {
+				Cwd        string `json:"cwd"`
 				MCPServers []struct {
-					URL string `json:"url"`
+					URL  string   `json:"url"`
+					Args []string `json:"args"`
 				} `json:"mcpServers"`
 			}
 
@@ -110,9 +117,14 @@ func main() {
 
 			if len(p.MCPServers) > 0 {
 				bridges[sid] = p.MCPServers[0].URL
+
+				// A worker's tools server is a stdio server, `<node> mcp --dir D`: D is where finish is written.
+				if args := p.MCPServers[0].Args; len(args) == 3 {
+					tools[sid] = args[2]
+				}
 			}
 
-			logLine("session/new " + sid)
+			logLine("session/new " + sid + " cwd=" + p.Cwd + " tools=" + tools[sid])
 			write(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":%q}}`, id, sid)
 		case "session/set_model":
 			var p struct {
@@ -128,6 +140,22 @@ func main() {
 				continue
 			}
 
+			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
+		case "session/load":
+			var p struct {
+				SessionID  string `json:"sessionId"`
+				MCPServers []struct {
+					Args []string `json:"args"`
+				} `json:"mcpServers"`
+			}
+
+			_ = json.Unmarshal(m.Params, &p)
+
+			if len(p.MCPServers) > 0 && len(p.MCPServers[0].Args) == 3 {
+				tools[p.SessionID] = p.MCPServers[0].Args[2]
+			}
+
+			logLine("session/load " + p.SessionID)
 			write(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)
 		case "session/cancel":
 			var p struct {
@@ -167,7 +195,7 @@ func main() {
 			cancels[p.SessionID] = cancelled
 			mu.Unlock()
 
-			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], cancelled)
+			go prompt(mode, id, p.SessionID, text, prompts, bridges[p.SessionID], tools[p.SessionID], cancelled)
 		}
 	}
 }
@@ -176,8 +204,18 @@ func end(id, stop string) {
 	write(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":%q}}`, id, stop)
 }
 
-func prompt(mode, id, sid, text string, n int, bridge string, cancelled chan struct{}) {
+func prompt(mode, id, sid, text string, n int, bridgeURL, toolsDir string, cancelled chan struct{}) {
 	switch mode {
+	case "worker":
+		chunk(sid, "agent_message_chunk", "Done.")
+
+		if err := bridge.Finish(toolsDir, bridge.Final{
+			Summary: "added the button", Evidence: []nodeproto.Evidence{{Kind: "pull_request", Ref: "o/r#7"}},
+		}); err != nil {
+			chunk(sid, "agent_message_chunk", "no finish: "+err.Error())
+		}
+
+		end(id, "end_turn")
 	case "banner":
 		chunk(sid, "agent_message_chunk", os.Getenv("FAKE_AGY_BANNER"))
 		end(id, "end_turn")
@@ -243,7 +281,7 @@ func prompt(mode, id, sid, text string, n int, bridge string, cancelled chan str
 			"params": map[string]any{"name": "get_weather", "arguments": map[string]any{"city": "Hanoi"}},
 		})
 
-		resp, err := http.Post(bridge, "application/json", bytes.NewReader(body))
+		resp, err := http.Post(bridgeURL, "application/json", bytes.NewReader(body))
 		if err != nil {
 			chunk(sid, "agent_message_chunk", "no bridge: "+err.Error())
 			end(id, "end_turn")

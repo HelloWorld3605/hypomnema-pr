@@ -2829,6 +2829,78 @@ func (e TaskKind) Valid() bool {
 	}
 }
 
+// Defines values for TaskMessageMode.
+const (
+	TaskMessageModeAuto     TaskMessageMode = "auto"
+	TaskMessageModeFollowUp TaskMessageMode = "follow_up"
+	TaskMessageModeRestart  TaskMessageMode = "restart"
+	TaskMessageModeSteer    TaskMessageMode = "steer"
+)
+
+// Valid indicates whether the value is a known member of the TaskMessageMode enum.
+func (e TaskMessageMode) Valid() bool {
+	switch e {
+	case TaskMessageModeAuto:
+		return true
+	case TaskMessageModeFollowUp:
+		return true
+	case TaskMessageModeRestart:
+		return true
+	case TaskMessageModeSteer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskMessageSenderKind.
+const (
+	TaskMessageSenderCoordinator TaskMessageSenderKind = "coordinator"
+	TaskMessageSenderOwner       TaskMessageSenderKind = "owner"
+	TaskMessageSenderTask        TaskMessageSenderKind = "task"
+)
+
+// Valid indicates whether the value is a known member of the TaskMessageSenderKind enum.
+func (e TaskMessageSenderKind) Valid() bool {
+	switch e {
+	case TaskMessageSenderCoordinator:
+		return true
+	case TaskMessageSenderOwner:
+		return true
+	case TaskMessageSenderTask:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskMessageStatus.
+const (
+	TaskMessageAcked            TaskMessageStatus = "acked"
+	TaskMessagePending          TaskMessageStatus = "pending"
+	TaskMessagePromotedFollowUp TaskMessageStatus = "promoted_followup"
+	TaskMessageSent             TaskMessageStatus = "sent"
+	TaskMessageSuperseded       TaskMessageStatus = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the TaskMessageStatus enum.
+func (e TaskMessageStatus) Valid() bool {
+	switch e {
+	case TaskMessageAcked:
+		return true
+	case TaskMessagePending:
+		return true
+	case TaskMessagePromotedFollowUp:
+		return true
+	case TaskMessageSent:
+		return true
+	case TaskMessageSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TaskStatus.
 const (
 	TaskStatusBlocked   TaskStatus = "blocked"
@@ -8799,6 +8871,13 @@ type SecretValue struct {
 	Values map[string]string `json:"values"`
 }
 
+// SendTaskMessageRequest defines model for SendTaskMessageRequest.
+type SendTaskMessageRequest struct {
+	Body        string           `json:"body"`
+	ClientMsgId *string          `json:"client_msg_id,omitempty"`
+	Mode        *TaskMessageMode `json:"mode,omitempty"`
+}
+
 // SetupChange A change of a Bot or a profile the main Bot made from a chat.
 type SetupChange struct {
 	Action SetupChangeAction `json:"action"`
@@ -9468,6 +9547,32 @@ type TaskKind string
 type TaskList struct {
 	Data []Task `json:"data"`
 }
+
+// TaskMessage defines model for TaskMessage.
+type TaskMessage struct {
+	AckedAt     *time.Time            `json:"acked_at,omitempty"`
+	Body        string                `json:"body"`
+	ClientMsgId *string               `json:"client_msg_id,omitempty"`
+	CreatedAt   time.Time             `json:"created_at"`
+	DispatchId  *string               `json:"dispatch_id,omitempty"`
+	FollowUpId  *string               `json:"follow_up_id,omitempty"`
+	Id          string                `json:"id"`
+	Mode        TaskMessageMode       `json:"mode"`
+	SenderId    *string               `json:"sender_id,omitempty"`
+	SenderKind  TaskMessageSenderKind `json:"sender_kind"`
+	Seq         int64                 `json:"seq"`
+	Status      TaskMessageStatus     `json:"status"`
+	TaskId      string                `json:"task_id"`
+}
+
+// TaskMessageMode defines model for TaskMessageMode.
+type TaskMessageMode string
+
+// TaskMessageSenderKind defines model for TaskMessageSenderKind.
+type TaskMessageSenderKind string
+
+// TaskMessageStatus defines model for TaskMessageStatus.
+type TaskMessageStatus string
 
 // TaskStatus defines model for TaskStatus.
 type TaskStatus string
@@ -11822,6 +11927,9 @@ type SetSkillEveryoneJSONRequestBody = SkillEveryone
 
 // FollowUpTaskJSONRequestBody defines body for FollowUpTask for application/json ContentType.
 type FollowUpTaskJSONRequestBody = NewFollowUp
+
+// SendTaskMessageJSONRequestBody defines body for SendTaskMessage for application/json ContentType.
+type SendTaskMessageJSONRequestBody = SendTaskMessageRequest
 
 // MakeVideoJSONRequestBody defines body for MakeVideo for application/json ContentType.
 type MakeVideoJSONRequestBody = VideoMake
@@ -15603,6 +15711,24 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/follow-ups (the `FollowUpTask` operationId).
 	FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SendTaskMessageWithBody Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessageWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessage(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	//
@@ -23964,6 +24090,44 @@ func (c *Client) FollowUpTaskWithBody(ctx context.Context, taskId TaskID, conten
 // Corresponds with POST /tasks/{task_id}/follow-ups (the `FollowUpTask` operationId).
 func (c *Client) FollowUpTask(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewFollowUpTaskRequest(c.Server, taskId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SendTaskMessageWithBody Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *Client) SendTaskMessageWithBody(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSendTaskMessageRequestWithBody(c.Server, taskId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *Client) SendTaskMessage(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSendTaskMessageRequest(c.Server, taskId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -39937,6 +40101,53 @@ func NewFollowUpTaskRequestWithBody(server string, taskId TaskID, contentType st
 	return req, nil
 }
 
+// NewSendTaskMessageRequest calls the generic SendTaskMessage builder with application/json body
+func NewSendTaskMessageRequest(server string, taskId TaskID, body SendTaskMessageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSendTaskMessageRequestWithBody(server, taskId, "application/json", bodyReader)
+}
+
+// NewSendTaskMessageRequestWithBody constructs an http.Request for the SendTaskMessage method, with any body, and a specified content type
+func NewSendTaskMessageRequestWithBody(server string, taskId TaskID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/messages", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewReopenTaskRequest constructs an http.Request for the ReopenTask method
 func NewReopenTaskRequest(server string, taskId TaskID) (*http.Request, error) {
 	var err error
@@ -44684,6 +44895,24 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /tasks/{task_id}/follow-ups (the `FollowUpTask` operationId).
 	FollowUpTaskWithResponse(ctx context.Context, taskId TaskID, body FollowUpTaskJSONRequestBody, reqEditors ...RequestEditorFn) (*FollowUpTaskResponse, error)
+
+	// SendTaskMessageWithBodyWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessageWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error)
+
+	// SendTaskMessageWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	//
+	// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+	SendTaskMessageWithResponse(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error)
 
 	// ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
 	//
@@ -60794,6 +61023,54 @@ func (r FollowUpTaskResponse) ContentType() string {
 	return ""
 }
 
+type SendTaskMessageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *TaskMessage
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r SendTaskMessageResponse) GetJSON201() *TaskMessage {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SendTaskMessageResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SendTaskMessageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SendTaskMessageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SendTaskMessageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SendTaskMessageResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ReopenTaskResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -68405,6 +68682,36 @@ func (c *ClientWithResponses) FollowUpTaskWithResponse(ctx context.Context, task
 		return nil, err
 	}
 	return ParseFollowUpTaskResponse(rsp)
+}
+
+// SendTaskMessageWithBodyWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *ClientWithResponses) SendTaskMessageWithBodyWithResponse(ctx context.Context, taskId TaskID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error) {
+	rsp, err := c.SendTaskMessageWithBody(ctx, taskId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSendTaskMessageResponse(rsp)
+}
+
+// SendTaskMessageWithResponse Send a message to a Task's worker, steering it live while running or queuing a follow-up
+//
+// Durably records a message for a Task's worker and schedules delivery according to the mode and Task state: running Tasks on active-steering runtimes receive the message over live stdin; interrupt-restart runtimes or mode=restart perform a steered restart without counting as a failure; mode=follow_up queues until the current Dispatch ends; succeeded or gate-blocked Tasks promote immediately to a follow-up. Repeating a request with the same client_msg_id on the same Task returns the existing message.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /tasks/{task_id}/messages (the `SendTaskMessage` operationId).
+func (c *ClientWithResponses) SendTaskMessageWithResponse(ctx context.Context, taskId TaskID, body SendTaskMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*SendTaskMessageResponse, error) {
+	rsp, err := c.SendTaskMessage(ctx, taskId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSendTaskMessageResponse(rsp)
 }
 
 // ReopenTaskWithResponse Give a failed Task, or one waiting for a login, a new start
@@ -79766,6 +80073,39 @@ func ParseFollowUpTaskResponse(rsp *http.Response) (*FollowUpTaskResponse, error
 	return response, nil
 }
 
+// ParseSendTaskMessageResponse parses an HTTP response from a SendTaskMessageWithResponse call
+func ParseSendTaskMessageResponse(rsp *http.Response) (*SendTaskMessageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SendTaskMessageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest TaskMessage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseReopenTaskResponse parses an HTTP response from a ReopenTaskWithResponse call
 func ParseReopenTaskResponse(rsp *http.Response) (*ReopenTaskResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -81400,6 +81740,9 @@ type ServerInterface interface {
 	// FollowUpTask Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	// (POST /tasks/{task_id}/follow-ups)
 	FollowUpTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
+	// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	// (POST /tasks/{task_id}/messages)
+	SendTaskMessage(w http.ResponseWriter, r *http.Request, taskId TaskID)
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(w http.ResponseWriter, r *http.Request, taskId TaskID)
@@ -91807,6 +92150,32 @@ func (siw *ServerInterfaceWrapper) FollowUpTask(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// SendTaskMessage operation middleware
+func (siw *ServerInterfaceWrapper) SendTaskMessage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SendTaskMessage(w, r, taskId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReopenTask operation middleware
 func (siw *ServerInterfaceWrapper) ReopenTask(w http.ResponseWriter, r *http.Request) {
 
@@ -92566,6 +92935,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/end-stop", wrapper.EndUnconfirmedStop)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/reopen", wrapper.ReopenTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/follow-ups", wrapper.FollowUpTask)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/messages", wrapper.SendTaskMessage)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/dispatches/{dispatch_id}/items", wrapper.ListDispatchItems)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions", wrapper.ListQuestions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/questions/{question_id}", wrapper.GetQuestion)
@@ -106189,6 +106559,46 @@ func (response FollowUpTaskdefaultJSONResponse) VisitFollowUpTaskResponse(w http
 	return err
 }
 
+type SendTaskMessageRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+	Body   *SendTaskMessageJSONRequestBody
+}
+
+type SendTaskMessageResponseObject interface {
+	VisitSendTaskMessageResponse(w http.ResponseWriter) error
+}
+
+type SendTaskMessage201JSONResponse TaskMessage
+
+func (response SendTaskMessage201JSONResponse) VisitSendTaskMessageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SendTaskMessagedefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response SendTaskMessagedefaultJSONResponse) VisitSendTaskMessageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ReopenTaskRequestObject struct {
 	TaskId TaskID `json:"task_id"`
 }
@@ -108042,6 +108452,9 @@ type StrictServerInterface interface {
 	// FollowUpTask Ask more of a Task's worker that finished or waits at a gate, which continues its own conversation
 	// (POST /tasks/{task_id}/follow-ups)
 	FollowUpTask(ctx context.Context, request FollowUpTaskRequestObject) (FollowUpTaskResponseObject, error)
+	// SendTaskMessage Send a message to a Task's worker, steering it live while running or queuing a follow-up
+	// (POST /tasks/{task_id}/messages)
+	SendTaskMessage(ctx context.Context, request SendTaskMessageRequestObject) (SendTaskMessageResponseObject, error)
 	// ReopenTask Give a failed Task, or one waiting for a login, a new start
 	// (POST /tasks/{task_id}/reopen)
 	ReopenTask(ctx context.Context, request ReopenTaskRequestObject) (ReopenTaskResponseObject, error)
@@ -117746,6 +118159,39 @@ func (sh *strictHandler) FollowUpTask(w http.ResponseWriter, r *http.Request, ta
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(FollowUpTaskResponseObject); ok {
 		if err := validResponse.VisitFollowUpTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SendTaskMessage operation middleware
+func (sh *strictHandler) SendTaskMessage(w http.ResponseWriter, r *http.Request, taskId TaskID) {
+	var request SendTaskMessageRequestObject
+
+	request.TaskId = taskId
+
+	var body SendTaskMessageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SendTaskMessage(ctx, request.(SendTaskMessageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SendTaskMessage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SendTaskMessageResponseObject); ok {
+		if err := validResponse.VisitSendTaskMessageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

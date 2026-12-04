@@ -25,6 +25,7 @@ const (
 	EventRunCanceled        EventKind = "run.canceled"
 	EventTaskCreated        EventKind = "task.created"
 	EventTaskStatus         EventKind = "task.status"
+	EventTaskMessage        EventKind = "task.message"
 	EventDispatchCreated    EventKind = "dispatch.created"
 	EventDispatchStatus     EventKind = "dispatch.status"
 	EventConversationClosed EventKind = "conversation.closed"
