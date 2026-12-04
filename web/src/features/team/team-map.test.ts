@@ -6,6 +6,7 @@ import { boardCards } from "@/features/work/work-state"
 
 import {
   buildTeamMapEdges,
+  failedTasks,
   ownerQuestions,
   teamBots,
   teamLinks,
@@ -338,5 +339,39 @@ describe("who hands work to whom", () => {
       ["q1", "implementer", "Public or behind a login?", "c1"],
       ["q2", "reviewer", "Merge it?", "c1"],
     ])
+  })
+
+  it("lists every open-Run failed Task newest first and omits them from Done edges (#2027)", () => {
+    const r = run("run_1", { bot: "pilot", chat_id: "c1" })
+    const closed = run("run_2", { bot: "pilot", status: "canceled" })
+    const tasks = [
+      task("f1", r.id, {
+        profile: "implementer",
+        spec: "First failing job",
+        status: "failed",
+        result: "3 failed attempts",
+        finished_at: "2026-11-13T11:50:00Z",
+      }),
+      task("f2", r.id, {
+        profile: "implementer",
+        spec: "Second failing job",
+        status: "failed",
+        result: "Stopped after 2 attempts",
+        finished_at: "2026-11-13T11:55:00Z",
+      }),
+      task("f3", closed.id, {
+        profile: "implementer",
+        spec: "Canceled run failure",
+        status: "failed",
+        finished_at: "2026-11-13T11:59:00Z",
+      }),
+    ]
+    const cards = boardCards(board(tasks, [r, closed]))
+
+    expect(failedTasks(cards).map((f) => [f.id, f.title, f.reason])).toEqual([
+      ["f2", "Second failing job", "Stopped after 2 attempts"],
+      ["f1", "First failing job", "3 failed attempts"],
+    ])
+    expect(teamMapSnapshot(cards, [], now).collaborations.map((h) => h.taskId)).toEqual(["f3"])
   })
 })

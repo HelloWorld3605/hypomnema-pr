@@ -124,7 +124,10 @@ test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits an
     ),
   )
   expect(needsYou(failedOnly)).toBe(0)
-  expect(failedOnly.filter((c) => c.column === "failed").map((c) => c.task.id)).toEqual(["f1", "f2"])
+  expect(failedOnly.filter((c) => c.column === "failed").map((c) => c.task.id)).toEqual([
+    "f1",
+    "f2",
+  ])
 
   const asking = task("ask", "run_1")
   expect(needsYou(boardCards(board([asking], [open]), [question("q1", asking)]))).toBe(1)
@@ -145,7 +148,9 @@ test("needsYou excludes failed Tasks and keeps owner-only waits, usage limits an
 
   expect(
     needsYou(
-      boardCards(board([task("g", "run_1", { status: "blocked", blocked_reason: "gate" })], [open])),
+      boardCards(
+        board([task("g", "run_1", { status: "blocked", blocked_reason: "gate" })], [open]),
+      ),
     ),
   ).toBe(1)
   expect(

@@ -21,12 +21,14 @@ import { TeamCanvas } from "./team-canvas"
 import {
   botOf,
   buildTeamMapEdges,
+  failedTasks,
   listRows,
   ownerQuestions,
   teamBots,
   teamLinks,
   teamMachines,
   teamMapSnapshot,
+  type FailedTask,
   type OwnerQuestion,
   type TeamBot,
 } from "./team-map"
@@ -66,6 +68,7 @@ export function TeamScreen({
   const names = useMemo(() => list.map((b) => b.id), [list])
   const links = useMemo(() => teamLinks(work, names), [work, names])
   const questions = useMemo(() => ownerQuestions(cards), [cards])
+  const failed = useMemo(() => failedTasks(cards), [cards])
   const reviews = useMemo(
     () =>
       cards.filter(
@@ -146,8 +149,9 @@ export function TeamScreen({
             chats={chatList}
             questions={questions}
             reviews={reviews}
+            failed={failed}
             onOpen={openWork}
-            onOpenReview={onOpenTask}
+            onOpenTask={onOpenTask}
           />
         </>
       )}
@@ -157,23 +161,26 @@ export function TeamScreen({
 
 const edgeRefreshMs = 30_000
 
-// Handoffs is OpenMausBot's "Who hands work to whom": the questions to the owner, then a row a Bot and agent pair.
+// Handoffs is OpenMausBot's "Who hands work to whom": what waits on the owner first, then failed Tasks in red
+// (Orca agent-list-status.ts:21-33; t3code Sidebar.logic.ts:1341-1345), then a row per Bot and agent pair.
 function Handoffs({
   names,
   cards,
   chats,
   questions,
   reviews,
+  failed,
   onOpen,
-  onOpenReview,
+  onOpenTask,
 }: {
   names: string[]
   cards: Card[]
   chats: Chat[]
   questions: OwnerQuestion[]
   reviews: Card[]
+  failed: FailedTask[]
   onOpen: (chatId: string | undefined, taskId: string) => void
-  onOpenReview: (taskId: string) => void
+  onOpenTask: (taskId: string) => void
 }) {
   // Completed handoffs expire after 24 h; a coarse tick keeps the cutoff fresh without re-rendering TeamScreen.
   const snapshotNow = useNow(cards.length > 0, edgeRefreshMs)
@@ -181,12 +188,16 @@ function Handoffs({
     () => buildTeamMapEdges(names, teamMapSnapshot(cards, chats, snapshotNow)),
     [names, cards, chats, snapshotNow],
   )
-  const count = questions.length + reviews.length + edges.length
+  const count = questions.length + reviews.length + failed.length + edges.length
   if (count === 0) return null
 
   const shownQuestions = questions.slice(0, listRows)
   const shownReviews = reviews.slice(0, listRows - shownQuestions.length)
-  const shownEdges = edges.slice(0, listRows - shownQuestions.length - shownReviews.length)
+  const shownFailed = failed.slice(0, listRows - shownQuestions.length - shownReviews.length)
+  const shownEdges = edges.slice(
+    0,
+    listRows - shownQuestions.length - shownReviews.length - shownFailed.length,
+  )
 
   return (
     // OpenMausBot's own <details>, closed at first so the map has the height: it opens and closes with no state
@@ -198,6 +209,7 @@ function Handoffs({
           aria-hidden
         />
         Who hands work to whom · {count}
+        {failed.length > 0 && <Badge variant="destructive">{failed.length} failed</Badge>}
       </summary>
       <ul aria-label="Who hands work to whom" className="mt-1.5 max-h-56 overflow-y-auto">
         {shownQuestions.map((q) => (
@@ -221,12 +233,27 @@ function Handoffs({
           <Row
             key={task.id}
             state={<Badge variant="warning">Waiting for you</Badge>}
-            onOpen={() => onOpenReview(task.id)}
+            onOpen={() => onOpenTask(task.id)}
             trailing="Review findings"
           >
             <RuntimeMark runtime={runtime} className="size-4.5" />
             <span className="truncate text-muted-foreground" title={task.result}>
               {run.objective} · Review: {run.review_stall?.verdict}
+            </span>
+          </Row>
+        ))}
+        {shownFailed.map((f) => (
+          <Row
+            key={f.id}
+            state={<Badge variant="destructive">Failed</Badge>}
+            onOpen={() => onOpenTask(f.id)}
+            trailing={f.at ? <EdgeSince at={f.at} /> : "–"}
+          >
+            <RuntimeMark runtime={f.runtime} className="size-4.5" />
+            <span className="shrink-0 font-medium">{f.agent}</span>
+            <span className="truncate text-muted-foreground" title={f.reason}>
+              · {f.title}
+              {f.reason ? ` — ${f.reason}` : ""}
             </span>
           </Row>
         ))}

@@ -35,11 +35,13 @@ export type Task = {
   spec: string
   status: string
   blocked_reason?: string
+  waiting_reason?: string
+  latest_dispatch?: { failure_class?: string }
 }
 
 export type Board = { after: number; data: Task[]; runs: Run[] }
 
-export type Kind = 'question' | 'review' | 'failed' | 'blocked'
+export type Kind = 'question' | 'review' | 'limited' | 'blocked'
 
 export type Item = {
   // Notified once: the question's id, else the Task's id and status (issue #1061).
@@ -56,8 +58,9 @@ export type Item = {
 }
 
 // waitingFor lists what waits for the owner, in the board's order: a Task with an open question to the owner, the
-// review a Run stalled at, a failure in an open Run and a block only the owner can lift. A block on a failed
-// dependency waits on that Task instead, and a question to the coordinator is the coordinator's.
+// review a Run stalled at, a usage limit or signed-out account, and a block only the owner can lift. A failed Task
+// goes to its coordinator, a block on a failed dependency waits on that Task instead, and a question to the
+// coordinator is the coordinator's.
 export function waitingFor(board: Board, questions: Question[] = []): Item[] {
   const runs = new Map(board.runs.map((r) => [r.id, r]))
   const asked = new Map<string, Question>()
@@ -107,7 +110,32 @@ function itemOf(task: Task, run: Run, question?: Question): Item | undefined {
   }
 
   if (task.status === 'failed' && run.status === 'open') {
-    return { ...base, key: `${task.id}:${task.status}`, kind: 'failed', text: 'The Task failed' }
+    const failureClass = task.latest_dispatch?.failure_class
+    if (failureClass === 'needs_auth') {
+      return {
+        ...base,
+        key: `${task.id}:${task.status}`,
+        kind: 'blocked',
+        text: `The Task is blocked: ${blockedText('needs_auth')}`
+      }
+    }
+    if (failureClass === 'rate_limited' || failureClass === 'usage_limit') {
+      return {
+        ...base,
+        key: `${task.id}:${task.status}`,
+        kind: 'limited',
+        text: 'The Task hit a usage limit'
+      }
+    }
+  }
+
+  if (task.status === 'ready' && run.status === 'open' && waitingOnUsageLimit(task)) {
+    return {
+      ...base,
+      key: `${task.id}:limited`,
+      kind: 'limited',
+      text: 'The Task waits for a usage limit to reset'
+    }
   }
 
   if (task.status === 'blocked' && task.blocked_reason !== 'dependency_failed') {
@@ -120,6 +148,13 @@ function itemOf(task: Task, run: Run, question?: Question): Item | undefined {
   }
 
   return undefined
+}
+
+function waitingOnUsageLimit(task: Task): boolean {
+  const first = task.waiting_reason?.split('\n', 1)[0]
+  if (!first) return false
+
+  return first === 'accounts_cooling' || first.startsWith('no account free for ')
 }
 
 // The words for a blocked Task's reason, the web's own (web/src/features/chat/wake.ts, blocked).
