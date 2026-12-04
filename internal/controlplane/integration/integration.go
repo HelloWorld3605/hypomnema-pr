@@ -126,6 +126,10 @@ type Service struct {
 	// mcpLive is the session and the tools of each server agents use, by label (mcptools.go), guarded by mcpLiveMu.
 	mcpLiveMu sync.Mutex
 	mcpLive   map[string]*mcpLive
+	// mcpPublic is the control plane's public URL, which MCP sign-ins come back to (mcpoauth.go); mcpRefreshed is
+	// the version of each issuer's tokens a refresh after a 401 gave, guarded by mcpMu.
+	mcpPublic    string
+	mcpRefreshed map[string]int
 }
 
 // signIn is one sign-in the owner started and has not completed.
@@ -144,6 +148,8 @@ type signIn struct {
 	device *deviceSignIn
 	// link is set for the linking of a messaging account (device.go); the same fields are then unused.
 	link *deviceLink
+	// mcp is set for a sign-in to a remote MCP server (mcpoauth.go); the same fields are then unused.
+	mcp *mcpSignIn
 }
 
 // New returns a Service for the given Integrations.
@@ -155,6 +161,7 @@ func New(store Store, secrets *vault.Service, clock platform.Clock, newID func(s
 		accounts: map[string]accountSession{}, accountWays: newAccountWays(), roles: map[string]awsRole{},
 		after: time.After, devices: map[string]messaging.Service{}, held: map[string]messaging.Account{},
 		mcpStatus: map[string]MCPStatus{}, mcpGen: map[string]uint64{}, mcpLive: map[string]*mcpLive{},
+		mcpRefreshed: map[string]int{},
 	}
 }
 
@@ -335,7 +342,8 @@ func (s *Service) view(ctx context.Context, d Definition, c orchestration.Connec
 	secret, err := s.vault.Get(ctx, c.Secret)
 	// An account's password does not expire: it needs a sign-in when the service refused it the last time.
 	out.SignInRequired = err != nil || secret.LoginRequired || secret.KeyMissing || c.SignInFailed ||
-		(d.IsApp() && c.User() && !s.appStillSignsIn(ctx, d, c)) || (out.Session != nil && out.Session.NeedsLink())
+		(d.IsApp() && c.User() && !s.appStillSignsIn(ctx, d, c)) || (out.Session != nil && out.Session.NeedsLink()) ||
+		(out.MCP != nil && out.MCP.State == mcpclient.StateNeedsSignIn)
 
 	return out
 }
@@ -429,8 +437,7 @@ func (s *Service) Begin(ctx context.Context, integration, label string, services
 	}
 
 	if d.IsMCP() {
-		return SignIn{}, fmt.Errorf("%w: an MCP server is added with its address: `hypomnema integrations mcp add`",
-			ErrInvalid)
+		return s.BeginMCP(ctx, label, MCPClient{})
 	}
 
 	if !orchestration.ValidConnectionLabel(label) {
@@ -503,6 +510,10 @@ func (s *Service) Complete(ctx context.Context, integration, id, pasted string) 
 
 	if pending.link != nil {
 		return s.completeLink(ctx, id, pending, strings.TrimSpace(pasted))
+	}
+
+	if pending.mcp != nil {
+		return s.completeMCP(ctx, id, pending)
 	}
 
 	d := pending.def

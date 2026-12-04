@@ -1230,6 +1230,27 @@ func (q *Queries) ProtectedWorktrees(ctx context.Context, nodeID string) ([]stri
 	return items, nil
 }
 
+const pushedOtherHeadSince = `-- name: PushedOtherHeadSince :one
+SELECT CAST(count(*) AS INTEGER) AS n FROM dispatch_effects
+WHERE kind = 'git_push' AND phase = 'done' AND ref = CAST(?1 AS TEXT)
+  AND payload IS NOT NULL AND lower(CAST(payload AS TEXT)) <> CAST(?2 AS TEXT) AND created_at > ?3
+`
+
+type PushedOtherHeadSinceParams struct {
+	Branch string
+	Sha    string
+	Since  int64
+}
+
+// Whether a node reported pushing branch to a commit other than sha after since: what a read of its pull request
+// found before then is no longer its head (issue #1801).
+func (q *Queries) PushedOtherHeadSince(ctx context.Context, arg PushedOtherHeadSinceParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, pushedOtherHeadSince, arg.Branch, arg.Sha, arg.Since)
+	var n int64
+	err := row.Scan(&n)
+	return n, err
+}
+
 const reattach = `-- name: Reattach :execrows
 UPDATE dispatches
 SET updated_at = ?1, status = 'running', epoch = epoch + 1, unknown_cause = NULL,

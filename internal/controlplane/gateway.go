@@ -57,11 +57,39 @@ func gatewaySecrets(v *vault.Service) modelgateway.Secrets {
 	}
 }
 
+// restoreLimitHistory keeps what the gateway's history last stored of the accounts' windows, before the service
+// serves its first request: a restarted control plane then still keeps a used-up window's account out until its
+// reset, as the running one does (issue #1826).
+func restoreLimitHistory(
+	ctx context.Context, subs *subscription.Service, gateway *modelgateway.Service, logger *slog.Logger,
+) {
+	readings, err := gateway.StoredLimitReadings(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "the subscription limit history was not read back",
+			slog.String("error", err.Error()))
+
+		return
+	}
+
+	restored := make([]subscription.LimitReading, 0, len(readings))
+	for _, r := range readings {
+		restored = append(restored, subscription.LimitReading{
+			AccountID: r.AccountID, WindowName: r.WindowName, UsedPercent: r.UsedPercent,
+			ResetsAt: r.ResetsAt, ReadAt: r.ReadAt,
+		})
+	}
+
+	subs.RestoreLimitReadings(restored)
+}
+
 // gatewayAccounts gives the gateway's built-in providers the accounts logged
 // in on the control plane.
 type gatewayAccounts struct{ subs *subscription.Service }
 
-var _ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+var (
+	_ modelgateway.WorkspaceAccounts = gatewayAccounts{}
+	_ modelgateway.LimitRefresher    = gatewayAccounts{}
+)
 
 func (g gatewayAccounts) Token(
 	ctx context.Context, runtime, session string, skip ...string,
@@ -133,6 +161,12 @@ func (g gatewayAccounts) NoteQuota(accountID string, left float64) {
 
 func (g gatewayAccounts) NoteAnswer(runtime, accountID string, h http.Header) {
 	g.subs.NoteAnswer(runtime, accountID, h)
+}
+
+// RefreshLimits reads an account's limits now, throttled, after a used-up
+// window named no reset (issue #1826).
+func (g gatewayAccounts) RefreshLimits(ctx context.Context, accountID string) error {
+	return g.subs.RefreshLimits(ctx, accountID)
 }
 
 // Serves says an account can still be sent a request for a model (issue #814).

@@ -135,6 +135,15 @@ type Subscriptions interface {
 	NoteAnswer(runtime, accountID string, h http.Header)
 }
 
+// LimitRefresher is Subscriptions that can read an account's subscription
+// limits now, throttled by its own rules (issue #1826): 9router-go's
+// RefreshCodexQuota, called when a refusal names no reset so a used-up window
+// is known before the next request (internal/handlers/chat/codex_quota.go:
+// 191-230, MinCodexQuotaRefreshInterval at :77-82).
+type LimitRefresher interface {
+	RefreshLimits(ctx context.Context, accountID string) error
+}
+
 // ModelTokens is Subscriptions that can give, for a request for a model, a
 // token of only the accounts whose own list of models has it (issue #814), as
 // CLIProxyAPI routes a model only to the auths that registered it
@@ -307,6 +316,14 @@ func (s *Server) codexRefused(
 	failure := codex.ParseFailure(resp.StatusCode, body)
 	s.codexCool(ctx, token, model, failure)
 
+	// A used-up window that names no reset is read now, throttled, so the next
+	// request is not spent on an account still out (issue #1826): 9router-go
+	// refreshes the Codex quota from wham/usage when the 429 carries no reset
+	// (internal/handlers/chat/fallback.go:1624-1626, codex_quota.go:191-230).
+	if failure.UsageLimit() && !failure.WindowReset {
+		s.refreshLimits(ctx, token.AccountID)
+	}
+
 	out := &http.Response{
 		StatusCode: failure.Status, Header: http.Header{"Content-Type": {"application/json"}},
 		Body: io.NopCloser(bytes.NewReader(body)),
@@ -364,6 +381,16 @@ func (s *Server) codexCool(ctx context.Context, token AccountToken, model string
 			// code or the words say so, as OpenAI's 402 also covers a payment or a workspace problem (issue #1414,
 			// row 7).
 			reason = failure.Code + ": " + reason
+		}
+
+		// A used-up 5-hour or weekly window rests until the reset the backend
+		// itself named, past the two hours other named waits are held to
+		// (issue #1826), as 9router-go keeps a named quota end
+		// (internal/handlers/chat/codex_quota.go:88-95; retry_after.go:50-67).
+		if failure.UsageLimit() && failure.WindowReset && failure.ResetsAt.After(s.svc.clock.Now()) {
+			s.park(ctx, codexRuntime, token, failure.ResetsAt, code, reason)
+
+			return
 		}
 
 		s.cool(ctx, codexRuntime, token, failure.Status, failure.UsageLimit(), failure.ResetsAt, code, reason)

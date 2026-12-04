@@ -176,7 +176,21 @@ func (s *Server) mcpCall(w http.ResponseWriter, r *http.Request, a agent, asked 
 		slog.String("agent", a.name), slog.String("connection", orchestration.Use(integration.MCPID, label)),
 		slog.String("tool", tool.Tool))
 
-	call := mcpclient.Call{Tool: tool.Tool, Arguments: canonical}
+	call := mcpclient.Call{Tool: tool.Tool, Operation: tool.Operation, Arguments: canonical}
+	if tool.Operation != "" {
+		// The approval may have waited while the owner took back this Connection.
+		may, err := s.May(ctx, r, integration.MCPID, label)
+		if err != nil {
+			s.fail(w, r, err)
+
+			return
+		}
+		if !may {
+			answerTool(w, "Refused: this agent may no longer use "+orchestration.Use(integration.MCPID, label), true)
+
+			return
+		}
+	}
 
 	for round := 0; ; round++ {
 		res, err := s.remote.CallMCP(ctx, label, call)

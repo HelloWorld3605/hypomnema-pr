@@ -1152,6 +1152,12 @@ type RestartBoot struct {
 	At int64
 }
 
+type ReviewHead struct {
+	PullRequest string
+	Head        string
+	ObservedAt  int64
+}
+
 type ReviewStallTodo struct {
 	RunID       string
 	HeadSha     sql.NullString
@@ -1168,6 +1174,12 @@ type ReviewStatus struct {
 	QueuedAt    int64
 	DoneAt      sql.NullInt64
 	Outcome     sql.NullString
+}
+
+type ReviewSuperseded struct {
+	TaskID       string
+	SupersededBy string
+	At           int64
 }
 
 type ReviewVerdict struct {
