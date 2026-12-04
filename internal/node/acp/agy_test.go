@@ -401,7 +401,9 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 	t.Run("command asks and forwards decision", func(t *testing.T) {
 		t.Parallel()
 
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_cmd","title":"Run command: git push","kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_cmd","title":"Run command: git push",` +
+			`"kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow",` +
+			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		g.rt.permissionDeadline = 10 * time.Second
 
@@ -440,7 +442,10 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 	t.Run("interaction question asks and forwards chosen option", func(t *testing.T) {
 		t.Parallel()
 
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"interaction_1","title":"Which database should I use?","status":"pending"},"options":[{"optionId":"opt_sqlite","name":"SQLite","kind":"allow_once"},{"optionId":"opt_pg","name":"PostgreSQL","kind":"allow_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"interaction_1",` +
+			`"title":"Which database should I use?","status":"pending"},"options":[` +
+			`{"optionId":"opt_sqlite","name":"SQLite","kind":"allow_once"},` +
+			`{"optionId":"opt_pg","name":"PostgreSQL","kind":"allow_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		g.rt.permissionDeadline = 10 * time.Second
 
@@ -477,7 +482,11 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		t.Parallel()
 
 		// agy 1.5.24 maps read_url_content to toolCall.kind "read"; a URL target reaches the network and must ask.
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_url","title":"https://example.com/secret","kind":"read","status":"pending","rawInput":{"url":"https://example.com/secret"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_url",` +
+			`"title":"https://example.com/secret","kind":"read","status":"pending",` +
+			`"rawInput":{"url":"https://example.com/secret"}},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		g.rt.permissionDeadline = 10 * time.Second
 
@@ -505,11 +514,52 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		assert.Contains(t, g.said(), "permission selected deny")
 	})
 
+	t.Run("warned read is not auto-approved", func(t *testing.T) {
+		t.Parallel()
+
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_warn","title":"Read /etc/hosts",` +
+			`"kind":"read","status":"pending"},"options":[{"optionId":"always","name":"Allow always",` +
+			`"kind":"allow_always","_meta":{"agy.security.warning":` +
+			`{"message":"Broad access outside workspace"}}},{"optionId":"allow","name":"Allow",` +
+			`"kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
+		g.rt.permissionDeadline = 10 * time.Second
+
+		r := newReporter()
+		require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(""), r))
+
+		var asked recordedAsk
+		select {
+		case asked = <-r.asked:
+		case <-r.done:
+			t.Fatalf("warned read was auto-approved instead of asking; agy log:\n%s", g.said())
+		case <-time.After(10 * time.Second):
+			g.sup.Release("dsp_1")
+			t.Fatal("timed out waiting for warned read permission question")
+		}
+
+		assert.Contains(t, asked.ask.Text, "Broad access outside workspace")
+
+		denyIdx := 2
+		g.sup.Asked("dsp_1", asked.reportID, "q_warn_1")
+		g.sup.Answer("dsp_1", nodeproto.Question{
+			ID: "q_warn_1", Header: asked.ask.Header, Text: asked.ask.Text, Options: asked.ask.Options,
+			Answer: &nodeproto.Answer{Option: &denyIdx},
+		})
+
+		r.wait(t)
+		assert.Contains(t, g.said(), "permission selected deny")
+	})
+
 	t.Run("safe local read is auto-answered with allow_once only", func(t *testing.T) {
 		t.Parallel()
 
 		// Offers both allow_always and allow_once: safe local read picks allow_once and never widens to allow_always.
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_read","title":"Read SKILL.md","kind":"read","status":"pending","locations":[{"path":"/worktree/SKILL.md"}]},"options":[{"optionId":"always","name":"Allow always","kind":"allow_always"},{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_read","title":"Read SKILL.md",` +
+			`"kind":"read","status":"pending","locations":[{"path":"/worktree/SKILL.md"}]},"options":[` +
+			`{"optionId":"always","name":"Allow always","kind":"allow_always"},` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		r := g.run(g.dispatch(""))
 
@@ -523,7 +573,10 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 	t.Run("safe think is auto-answered with allow_once", func(t *testing.T) {
 		t.Parallel()
 
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_think","title":"Waiting...","kind":"think","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_think","title":"Waiting...",` +
+			`"kind":"think","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		r := g.run(g.dispatch(""))
 
@@ -536,7 +589,10 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 	t.Run("no answer in time cancels and fails turn", func(t *testing.T) {
 		t.Parallel()
 
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_timeout","title":"Run command: rm -rf dist","kind":"execute","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_timeout",` +
+			`"title":"Run command: rm -rf dist","kind":"execute","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		g.rt.permissionDeadline = 500 * time.Millisecond
 
@@ -556,7 +612,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		// Deliberately do not answer the question.
 		r.wait(t)
 
-		assert.Contains(t, g.said(), "permission cancelled")
+		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
 		assert.NotContains(t, g.said(), "permission selected allow")
 		assert.True(t, bridge.Withdrawn(bridge.Dir(filepath.Join(g.rt.Home, "run", "dsp_1")), asked.seq),
 			"timed-out permission question must be withdrawn")
@@ -571,7 +627,10 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 	t.Run("refused question cancels and fails turn", func(t *testing.T) {
 		t.Parallel()
 
-		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_refused","title":"Edit config.yaml","kind":"edit","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
+		req := `{"sessionId":"s-1","toolCall":{"toolCallId":"call_refused",` +
+			`"title":"Edit config.yaml","kind":"edit","status":"pending"},"options":[` +
+			`{"optionId":"allow","name":"Allow","kind":"allow_once"},` +
+			`{"optionId":"deny","name":"Deny","kind":"reject_once"}]}`
 		g := newAgyRig(t, "permission", "FAKE_AGY_PERMISSION_REQ="+req)
 		g.rt.permissionDeadline = 10 * time.Second
 
@@ -591,7 +650,7 @@ func TestAnAgyPermissionRequestAsksInsteadOfAutoApproving(t *testing.T) {
 		g.sup.Refused("dsp_1", asked.reportID, "dispatch already waits for an answer")
 
 		r.wait(t)
-		assert.Contains(t, g.said(), "permission cancelled")
+		assert.Contains(t, g.said(), "permission cancelled") //nolint:misspell // ACP's own spelling
 		require.Len(t, r.finished, 1)
 		f := r.finished[0]
 		assert.Equal(t, "worker_error", f.Class, f.Summary)
