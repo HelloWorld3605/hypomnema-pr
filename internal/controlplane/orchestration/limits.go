@@ -46,6 +46,24 @@ const (
 	// RateLimitCooldown: how long an account cools down when a rate limit gives
 	// no reset time (inferred).
 	RateLimitCooldown = time.Minute
+	// RateLimitEntryRetries: consecutive rate_limited Dispatches on the same
+	// chain entry before the scheduler advances to the next entry instead of
+	// retrying it again when its reset passes (issue #1827). From:
+	// hermes-agent's RATE_LIMIT_RETRIES = 1 (one initial attempt plus one
+	// retry on the same credential before falling back,
+	// agent/auxiliary_rate_limit_backoff.py:19-20, e93b3da9a8), 9router-go's
+	// ComboMemberAttemptCap (internal/db/combo_attempt_cap.go:3-26, 5659531),
+	// and CLIProxyAPI's requestRetry cap (sdk/cliproxy/auth/conductor_lifecycle.go:19-34,
+	// c5e4a6d6).
+	RateLimitEntryRetries = 2
+	// RateLimitEntryMaxWait: accumulated rate_limited wait on one chain entry
+	// across consecutive retries before advancing to the next entry (issue
+	// #1827). From: CLIProxyAPI's maxRetryInterval
+	// (sdk/cliproxy/auth/conductor_lifecycle.go:19-34, c5e4a6d6) and
+	// hermes-agent's RATE_LIMIT_RETRY_AFTER_CAP
+	// (agent/auxiliary_rate_limit_backoff.py:24-26, e93b3da9a8); 10 minutes
+	// matches BackoffMax (inferred).
+	RateLimitEntryMaxWait = 10 * time.Minute
 	// TaskExpiryPenaltyWindow ranks down nodes where this Task went unclaimed (Nomad's rescheduling penalty).
 	TaskExpiryPenaltyWindow = time.Hour
 	// ExpiriesBeforeUnavailable within NodeExpiryWindow escalate node_unavailable (Nezha's windowed offline rule).

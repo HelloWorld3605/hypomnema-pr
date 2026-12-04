@@ -55,7 +55,7 @@ func placeRoleBackup(ctx context.Context, q *store.Queries, p *placement, task s
 	if until == 0 && task.NotBefore.Int64 > p.now {
 		until = task.NotBefore.Int64 // a rate limit's not_before holds it on its entry (issue #1446)
 	}
-	if until == 0 && !(open && reason == ReasonNoAccount) {
+	if until == 0 && !(open && reason == ReasonNoAccount) && !current.rateLimitExhausted {
 		return nil, current, reason, nil
 	}
 	if started {
