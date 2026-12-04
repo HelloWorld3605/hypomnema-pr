@@ -66,6 +66,44 @@ type accounts struct {
 	// onAnswer, when given, is called once the gateway has an answer's headers (NoteAnswer), such as for its caller
 	// to leave then (issue #1620).
 	onAnswer func()
+	// appeals are the appeal links the gateway kept per account (issue #1841), and appealClears the accounts whose
+	// link it cleared once a call worked.
+	appeals      map[string]string
+	appealClears []string
+}
+
+// Appeal records the link Google gave to appeal a suspended account (issue #1841).
+func (a *accounts) Appeal(_ context.Context, token modelgateway.AccountToken, url string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.appeals == nil {
+		a.appeals = map[string]string{}
+	}
+
+	a.appeals[token.AccountID] = url
+
+	return nil
+}
+
+// AppealCleared records an account whose appeal link was forgotten (issue #1841).
+func (a *accounts) AppealCleared(_ context.Context, token modelgateway.AccountToken) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.appealClears = append(a.appealClears, token.AccountID)
+
+	return nil
+}
+
+// appeal is the link kept for an account, and whether one was.
+func (a *accounts) appeal(id string) (string, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	url, ok := a.appeals[id]
+
+	return url, ok
 }
 
 // TakeWorkspaceOff records an account whose workspace the vendor deactivated (issue #1414).

@@ -1075,6 +1075,44 @@ test("the owner sees an Antigravity account Google wants verified", async ({ pag
   }
 })
 
+// Scenario (issue #1841): Google suspended an Antigravity account for its terms and gave a link to appeal it. The
+// row says so and offers an Appeal button that opens Google's page; the link is kept on the account, not in the
+// cooling reason.
+test("the owner sees an Antigravity account's appeal link", async ({ page }) => {
+  await fakeServer(page, [
+    {
+      id: "acc_appeal",
+      runtime: "antigravity",
+      label: "suspended@gmail.example",
+      status: "active",
+      position: 1,
+      created_at: added,
+      plan: "pro",
+      sign_in: "active",
+      cooling_until: iso(now + 24 * 3600_000),
+      cooling_code: "auth",
+      cooling_reason: "suspended by Google for its terms of service",
+      appeal_url: "https://forms.gle/appeal",
+    },
+  ])
+  await page.goto("/settings/models")
+
+  const google = await card(page, "Antigravity")
+  const row = google.getByLabel("Antigravity account suspended@gmail.example")
+  const note = row.getByTestId("appeal")
+  await expect(note).toContainText("Google suspended it for its terms")
+
+  const appeal = row.getByRole("button", {
+    name: "Appeal suspended@gmail.example to Google",
+  })
+  await expect(appeal).toHaveAttribute("href", "https://forms.gle/appeal")
+  await expect(appeal).toHaveAttribute("target", "_blank")
+
+  expect(await fits(page)).toBe(true)
+  await row.scrollIntoViewIfNeeded()
+  await shot(page, "models-account-appeal")
+})
+
 test("an earlier manual limits read cannot restore a Verify link after sign-in", async ({
   page,
 }) => {

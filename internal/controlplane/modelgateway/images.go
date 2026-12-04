@@ -891,12 +891,17 @@ func (s *Server) antigravityImage(
 		}
 
 		s.imageRests.served(key)
-		s.antigravityVerified(ctx, token)
+		s.antigravitySucceeded(ctx, token)
 
 		return got, nil, nil
 	}
 
 	f := antigravity.ParseFailure(status, raw)
+
+	// A legacy reason-only denial stops the request and changes nothing of the account (issue #1841).
+	if f.UntypedDenial && f.Reason == "" {
+		return antigravity.ImageAnswer{}, imageRefusal(f.Status, f.Code, f.Message, 0), nil
+	}
 
 	switch f.Reason {
 	case antigravity.ReasonTermsViolation:

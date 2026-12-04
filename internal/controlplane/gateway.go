@@ -208,6 +208,16 @@ func (g gatewayAccounts) Verified(ctx context.Context, token modelgateway.Accoun
 	return g.subs.Verified(ctx, subsToken(token))
 }
 
+// Appeal keeps the link Google gave to appeal an account it suspended for its terms (issue #1841).
+func (g gatewayAccounts) Appeal(ctx context.Context, token modelgateway.AccountToken, url string) error {
+	return g.subs.Appeal(ctx, subsToken(token), url)
+}
+
+// AppealCleared forgets that link once a call works under the account (issue #1841).
+func (g gatewayAccounts) AppealCleared(ctx context.Context, token modelgateway.AccountToken) error {
+	return g.subs.AppealCleared(ctx, subsToken(token))
+}
+
 func subsToken(token modelgateway.AccountToken) subscription.Token {
 	return subscription.Token{
 		AccountID: token.AccountID, ExternalID: token.ExternalID, Version: token.Version,
@@ -243,7 +253,7 @@ func accountToken(t subscription.Token, err error) (modelgateway.AccountToken, e
 	return modelgateway.AccountToken{
 		AccountID: t.AccountID, Runtime: t.Runtime, ExternalID: t.ExternalID, AccessToken: t.AccessToken, Project: t.Project,
 		Plan: t.Plan, Version: t.Version, Verifying: t.Verifying,
-		VerificationRetry: t.VerificationRetry,
+		VerificationRetry: t.VerificationRetry, AppealURL: t.AppealURL,
 	}, nil
 }
 

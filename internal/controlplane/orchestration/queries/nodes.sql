@@ -161,6 +161,18 @@ SET updated_at = @now, verify_login_version = @version,
     verify_url = NULL, verify_message = NULL, verify_asked_at = NULL, verify_failures = 0, verify_retry_at = NULL
 WHERE id = @id AND verify_login_version < @version;
 
+-- name: SetAccountAppeal :execrows
+-- Google suspended the account for its terms and named a link to appeal it (issue #1841). The link shares the
+-- account's one "link Google gave" column; a verification mark (verify_asked_at set) owns it while it is active,
+-- so an appeal never overwrites one.
+UPDATE accounts SET updated_at = @now, verify_url = @appeal_url
+WHERE id = @id AND verify_asked_at IS NULL;
+
+-- name: ClearAccountAppeal :execrows
+-- A call under the account worked again: the appeal link it was shown with is forgotten (issue #1841).
+UPDATE accounts SET updated_at = @now, verify_url = NULL
+WHERE id = @id AND verify_asked_at IS NULL AND verify_url IS NOT NULL;
+
 -- name: ClaimAccountVerificationRetry :execrows
 UPDATE accounts SET updated_at = @now, verify_failures = verify_failures + 1, verify_retry_at = @next_retry_at
 WHERE id = @id AND verify_login_version <= @version AND verify_asked_at IS NOT NULL

@@ -480,6 +480,11 @@ func toAccount(a subscription.Account) openapi.Account {
 		out.CoolingReason = &a.CoolingReason
 	}
 
+	// Google's link to appeal an account it suspended for its terms (issue #1841), never a log line.
+	if a.AppealURL != "" {
+		out.AppealUrl = &a.AppealURL
+	}
+
 	// Taken out of use for a cause only the owner ends (issues #1414, #1763).
 	if code := openapi.AccountOffCode(a.OffCode); code.Valid() {
 		out.OffCode, out.OffAt = &code, a.OffAt

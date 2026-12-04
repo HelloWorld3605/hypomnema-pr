@@ -4469,6 +4469,28 @@ plane, which keeps their tokens fresh. The gateway's Codex provider runs under t
   with `verification_url`, and `accounts list` prints it. Settings, Models shows the account "Needs verification"
   with when Google asked, the next try and a Verify button that opens the link; the owner can still sign it in
   again, turn it off or remove it.
+- An Antigravity account Google suspended for its terms (issue #1841; OmniRoute's `antigravityVerification.ts`
+  and CLIProxyAPI's `antigravity_executor_credits.go`, commit `5cbb1255`): a 403 whose `TOS_VIOLATION` detail is a
+  typed `google.rpc.ErrorInfo` is read from `error.details`, `response.error.details` or top-level `details`, and
+  parked for a day. Only an official Google page (`accounts.google.com`, `forms.gle`, `docs.google.com/forms`) is
+  taken as the appeal link; it is kept on the account and shown on Settings, Models with an Appeal button, never
+  written to a log or the cooling reason. An untyped legacy detail naming `TOS_VIOLATION` stops the request and
+  changes nothing of the account, as CLIProxyAPI reads one; a plain 403 with the "disabled in this account for
+  violation" sentence is that legacy refusal too.
+- The gateway bounds Antigravity's retry layers (issue #1841; OmniRoute's `antigravity429Guard.ts`): one request
+  spends two upstream 429s across its accounts, then the refusal goes back to the caller instead of a third
+  account being tried. The body that spent the budget is answered locally with a 429 saying so, and an identical
+  re-send reaches Google zero times until the block ends: Google's retry hint capped at 30 minutes, else two
+  minutes doubling on each repeat, up to 30 minutes. That local answer is a verdict on the request, so no further
+  account is tried and nothing cools for it.
+- Every request the control plane builds for Google is scrubbed of what a native Antigravity client never sends
+  (issue #1841; OmniRoute's `antigravityHeaderScrub.ts`): proxy tracing headers, the Stainless SDK's, Chromium's
+  `Sec-*` and the caller's `Accept-Encoding`, which Go's transport sets itself.
+- An Antigravity account whose group window has two percent or less remaining rests until that window resets,
+  read when Google refuses with a 429 (issue #1841; OmniRoute's `quotaPreflight.ts`,
+  `DEFAULT_MIN_REMAINING_PERCENT`). The reading is the account's limits; a stale or failed reading blocks nothing.
+  OmniRoute's opt-in preflight before the request is not ported: Hypomnema has no per-connection setting, and the
+  live usage read it makes would add its latency to every Antigravity request.
 
 What the model gateway serves and from where (`modelgateway/http.go`, `chat.go`, `accounts.go`, `images.go`;
 `subscription/rank.go`; `websearch/chain.go`).

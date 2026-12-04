@@ -68,11 +68,15 @@ type antigravityState struct {
 	mu       sync.Mutex
 	waiting  map[string]Rest // account and model to when it is free, and why it waits
 	inFlight map[string]int  // account to requests running
+	// refusals are request bodies Antigravity refused with 429, by fingerprint, until when they are answered
+	// locally instead of sent again (issue #1841).
+	refusals map[string]antigravityRefusal
 }
 
 func newAntigravityState(manifestURL string, now func() time.Time) *antigravityState {
 	return &antigravityState{
 		identity: cloudcode.NewIdentity(manifestURL, now), waiting: map[string]Rest{}, inFlight: map[string]int{},
+		refusals: map[string]antigravityRefusal{},
 	}
 }
 
@@ -134,11 +138,15 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 	nearQuota := func(token AccountToken) bool { return s.accountState.nearQuota(token.AccountID, model, now) }
 	modelReset := func(account string) Rest { return s.antigravity.modelReset(account, model) }
 
+	// One request spends a budget of upstream 429s before the refusal goes back
+	// to the caller (issue #1841, OmniRoute's antigravity429Guard.ts).
+	budget := &antigravity429Spent{max: antigravity429Budget}
+
 	// Antigravity carries no per-account prompt cache through the gateway, so it
 	// round-robins (session empty) and leans on nearQuota ranking instead.
 	resp, err := s.underModelAccounts(ctx, antigravityRuntime, listedModel(model), "", nearQuota, modelReset,
 		func(token AccountToken) (*http.Response, error) {
-			return s.antigravityAttempt(ctx, call, token)
+			return s.antigravityAttempt(ctx, call, token, budget)
 		})
 	if err != nil {
 		return nil, fmt.Errorf("provider %q: %w", call.upstream.Provider, err)
@@ -148,10 +156,19 @@ func (antigravitySubscription) do(ctx context.Context, s *Server, call chatCall)
 }
 
 // antigravityAttempt serves a request under one account.
-func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token AccountToken) (*http.Response, error) {
+func (s *Server) antigravityAttempt(
+	ctx context.Context, call chatCall, token AccountToken, budget *antigravity429Spent,
+) (*http.Response, error) {
 	now := s.svc.clock.Now()
 	model := call.upstream.Model
 	accountID := token.AccountID
+	fingerprint := antigravity429Fingerprint(accountID, model, call.req.raw)
+
+	// A body Google already refused with 429 is answered locally until its
+	// block ends (issue #1841).
+	if remaining, strikes, blocked := s.antigravity.blocked(fingerprint, now); blocked {
+		return antigravityRefusalAnswer(remaining, strikes), nil
+	}
 
 	until, entered := s.antigravity.enter(accountID, model, now)
 	if !entered {
@@ -202,7 +219,20 @@ func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token Ac
 
 		release()
 
-		return s.antigravityRefused(ctx, token, model, antigravity.ParseFailure(resp.StatusCode, body)), nil
+		failure := antigravity.ParseFailure(resp.StatusCode, body)
+
+		// After two upstream 429s the refusal goes back to the caller, and the
+		// body is blocked until its next try, so an identical re-send reaches
+		// Google zero times (issue #1841, OmniRoute's antigravity429Guard.ts).
+		if failure.Status == http.StatusTooManyRequests && budget.spend() {
+			drain(s.antigravityRefused(ctx, token, model, failure))
+
+			block, strikes := s.antigravity.rememberRefusal(fingerprint, failure.RetryAfter, s.svc.clock.Now())
+
+			return antigravityRefusalAnswer(block, strikes), nil
+		}
+
+		return s.antigravityRefused(ctx, token, model, failure), nil
 	}
 
 	// The account's quota orders the accounts: it is read at the 200, apart from its failures in a row, which are
@@ -217,8 +247,9 @@ func (s *Server) antigravityAttempt(ctx context.Context, call chatCall, token Ac
 		release: release,
 		opened:  func() { s.accountState.served(token.AccountID) },
 		// A 200 is not yet a success: the mark of an account to verify is
-		// cleared only once its answer has ended well (issue #822).
-		succeeded: func() { s.antigravityVerified(ctx, token) },
+		// cleared only once its answer has ended well (issue #822), and so is
+		// the appeal link of one Google suspended (issue #1841).
+		succeeded: func() { s.antigravitySucceeded(ctx, token) },
 		refusal: func(rest bool) *http.Response {
 			failure := stream.Failed()
 			if failure == nil {
@@ -253,6 +284,7 @@ func (s *Server) antigravityPost(
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("User-Agent", s.antigravity.identity.UserAgent(ctx))
+	cloudcode.ScrubHeaders(req.Header)
 
 	if err := s.checkAntigravityVerification(ctx, token); err != nil {
 		return nil, err
@@ -287,11 +319,26 @@ func (s *Server) antigravityRefused(
 	wait := f.RetryAfter
 
 	var usedUp time.Time
-	if q, ok := s.accounts.(groupQuota); ok && f.Status == http.StatusTooManyRequests {
-		usedUp = q.UsedUpUntil(ctx, token.AccountID, model)
+	if f.Status == http.StatusTooManyRequests {
+		// A window at or below two percent remaining is a cutoff until its reset (issue #1841, OmniRoute's
+		// quotaPreflight.ts); a fully used-up window does the same (issue #576).
+		if q, ok := s.accounts.(quotaCutoff); ok {
+			usedUp = q.QuotaCutoffUntil(ctx, token.AccountID, model)
+		}
+
+		if usedUp.IsZero() {
+			if q, ok := s.accounts.(groupQuota); ok {
+				usedUp = q.UsedUpUntil(ctx, token.AccountID, model)
+			}
+		}
 	}
 
 	switch {
+	case f.UntypedDenial && f.Reason == "":
+		// A legacy reason-only denial proves the refusal only: the request
+		// stops here and nothing of the account changes (issue #1841,
+		// CLIProxyAPI's parseAntigravityTOSViolationForStatus).
+		return openAIRequestScopedError(f.Status, f.Code, f.Message)
 	case f.Reason == antigravity.ReasonTermsViolation:
 		s.antigravityPark(ctx, token, now.Add(antigravitySuspended), "suspended by Google for its terms of service", f)
 
@@ -399,6 +446,22 @@ type verifications interface {
 	Verified(ctx context.Context, token AccountToken) error
 }
 
+// appeals is what the accounts keep of an account Google suspended for its
+// terms (issue #1841): the link to appeal it, shown on the accounts page, and
+// its clearing once a call works. It is never written to a log.
+type appeals interface {
+	Appeal(ctx context.Context, token AccountToken, url string) error
+	AppealCleared(ctx context.Context, token AccountToken) error
+}
+
+// quotaCutoff is what the accounts say of a window of a model's quota that is
+// nearly used up (issue #1841): until its reset, when the model of that
+// account rests. Zero when no window is at or below the cutoff, or nothing is
+// known.
+type quotaCutoff interface {
+	QuotaCutoffUntil(ctx context.Context, accountID, model string) time.Time
+}
+
 type verificationChecker interface {
 	CheckVerification(ctx context.Context, token AccountToken) error
 }
@@ -430,6 +493,47 @@ func (s *Server) antigravityNeedsVerification(ctx context.Context, token Account
 	}
 }
 
+// antigravitySucceeded clears what a call that works says is no longer true of
+// an account: the mark of one Google wanted verified (issue #822) and the
+// appeal link of one it suspended (issue #1841).
+func (s *Server) antigravitySucceeded(ctx context.Context, token AccountToken) {
+	s.antigravityVerified(ctx, token)
+
+	if token.AppealURL == "" {
+		return
+	}
+
+	a, ok := s.accounts.(appeals)
+	if !ok {
+		return
+	}
+
+	if err := a.AppealCleared(context.WithoutCancel(ctx), token); err != nil {
+		s.logger.ErrorContext(ctx, "clearing an Antigravity account's appeal link",
+			slog.String("event", "modelgateway.antigravity_appeal_clear_failed"),
+			slog.String("account_id", token.AccountID), slog.String("error", err.Error()))
+	}
+}
+
+// antigravityAppeal keeps Google's link to appeal an account it suspended, for
+// the accounts page. It is never logged.
+func (s *Server) antigravityAppeal(ctx context.Context, token AccountToken, url string) {
+	if url == "" {
+		return
+	}
+
+	a, ok := s.accounts.(appeals)
+	if !ok {
+		return
+	}
+
+	if err := a.Appeal(context.WithoutCancel(ctx), token, url); err != nil {
+		s.logger.ErrorContext(ctx, "keeping an Antigravity account's appeal link",
+			slog.String("event", "modelgateway.antigravity_appeal_failed"),
+			slog.String("account_id", token.AccountID), slog.String("error", err.Error()))
+	}
+}
+
 // antigravityVerified clears the mark of an account Google wanted verified,
 // on the first call that works under it.
 func (s *Server) antigravityVerified(ctx context.Context, token AccountToken) {
@@ -457,9 +561,9 @@ func antigravityResting() *http.Response {
 func (s *Server) antigravityPark(
 	ctx context.Context, token AccountToken, until time.Time, reason string, f *antigravity.Failure,
 ) {
-	if f.URL != "" {
-		reason += ": " + f.URL
-	}
+	// The link is kept on the account and shown there, never in the reason or
+	// a log (issue #1841, OmniRoute's antigravityVerification.ts).
+	s.antigravityAppeal(ctx, token, f.URL)
 
 	// Suspended, or to be verified: Google refuses the account itself (403), a refused sign-in as classifyFailure
 	// reads a 403.
@@ -474,6 +578,62 @@ func (s *Server) antigravityPark(
 		s.logger.ErrorContext(ctx, "parking an Antigravity account",
 			slog.String("event", "modelgateway.antigravity_park_failed"), slog.String("account_id", token.AccountID),
 			slog.String("error", err.Error()))
+	}
+}
+
+// antigravityRefusalAnswer is the local 429 for a body Antigravity refused
+// with 429, until its block ends (issue #1841, OmniRoute's
+// buildAntigravityRefusalReplayResponse). cooling_code unknown tells the
+// gateway this is a verdict on the request, not on the account: the next
+// account is not tried and nothing cools.
+func antigravityRefusalAnswer(block time.Duration, strikes int) *http.Response {
+	seconds := max(1, int((block+time.Second-1)/time.Second))
+
+	var body errorBody
+
+	body.Error.Code, body.Error.Type = antigravityRequestRefusedCode, "rate_limit_error"
+	body.Error.CoolingCode = CoolingUnknown
+	body.Error.Message = fmt.Sprintf(
+		"Antigravity refused this exact request with 429 RESOURCE_EXHAUSTED and the gateway is not resending it "+
+			"to Antigravity for another %ds (repeat %d), to avoid hammering the upstream. If the account still has "+
+			"quota, the upstream is refusing the request content itself; change the request or use another provider.",
+		seconds, strikes)
+
+	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
+
+	return &http.Response{
+		StatusCode: http.StatusTooManyRequests,
+		Header: http.Header{
+			"Content-Type": {"application/json"}, "Retry-After": {strconv.Itoa(seconds)},
+		},
+		Body: io.NopCloser(bytes.NewReader(encoded)),
+	}
+}
+
+// openAIRequestScopedError is a refusal of the request itself: it is given to
+// the caller with cooling_code unknown, so no other account is tried and
+// nothing of the account changes (issue #1841).
+func openAIRequestScopedError(status int, code, message string) *http.Response {
+	if status < http.StatusBadRequest || status > 599 {
+		status = http.StatusForbidden
+	}
+
+	kind := typeInvalidRequest
+	if status >= http.StatusInternalServerError {
+		kind = typeServer
+	}
+
+	var body errorBody
+
+	body.Error.Message, body.Error.Type, body.Error.Code = message, kind, code
+	body.Error.CoolingCode = CoolingUnknown
+
+	encoded, _ := json.Marshal(body) //nolint:errchkjson // A struct of strings always encodes.
+
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(encoded)),
 	}
 }
 
