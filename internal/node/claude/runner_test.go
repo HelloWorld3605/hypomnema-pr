@@ -246,8 +246,14 @@ func emitNotice(out *json.Encoder, mode string) bool {
 		// No real turn follows: the CLI goes idle and waits for input.
 		emit(out, map[string]any{"type": "system", "subtype": "session_state_changed", "state": "idle"})
 	}
+	if mode == "notice" {
+		// Give the supervisor time to read the notice and close stdin if it failed to skip it, so the close cannot
+		// race behind the permission request that follows (issue #1642).
+		time.Sleep(500 * time.Millisecond)
+		return false
+	}
 
-	return mode != "notice"
+	return true
 }
 
 func emitInterimResult(out *json.Encoder, mode string) {
@@ -735,6 +741,7 @@ func TestEmptyTaskNotificationResultKeepsInputOpen(t *testing.T) {
 	g := newRig(t, "notice")
 	r := newReporter("dsp_1")
 	require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+	t.Cleanup(func() { g.sup.Release(r.ID()) })
 	r.wait(t)
 
 	require.Len(t, r.finished, 1)
@@ -755,6 +762,7 @@ func TestOtherNotificationResultsCloseInput(t *testing.T) {
 			g := newRig(t, mode)
 			r := newReporter("dsp_1")
 			require.NoError(t, g.sup.Start(t.Context(), g.rt, g.dispatch(r.ID()), r))
+			t.Cleanup(func() { g.sup.Release(r.ID()) })
 			r.wait(t)
 
 			require.Len(t, r.finished, 1)
