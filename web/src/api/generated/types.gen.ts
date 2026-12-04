@@ -3659,6 +3659,75 @@ export type Account = {
    */
   token_expires_at?: string;
   verification?: AccountVerification;
+  /**
+   * The node its requests leave through (issue
+   */
+  egress_node_id?: string;
+  /**
+   * Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+   */
+  egress_pinned?: boolean;
+};
+
+export type GatewayEgress = {
+  /**
+   * One switch per provider, off until the owner turns it on.
+   */
+  providers: Array<GatewayEgressProvider>;
+  /**
+   * Every node that still exists.
+   */
+  nodes: Array<GatewayEgressNode>;
+};
+
+export type GatewayEgressProvider = {
+  provider: string;
+  /**
+   * Whether the provider's subscription accounts leave through the pool.
+   */
+  enabled: boolean;
+};
+
+export type GatewayEgressNode = {
+  id: string;
+  name: string;
+  /**
+   * Whether the owner left the node in the pool; every node is in it by default.
+   */
+  in_pool: boolean;
+  /**
+   * Whether the node takes work (status active).
+   */
+  active: boolean;
+  /**
+   * Whether the node was heard from recently.
+   */
+  connected: boolean;
+  /**
+   * How many accounts are bound to it.
+   */
+  bound: number;
+};
+
+export type GatewayEgressSwitch = {
+  enabled: boolean;
+};
+
+export type GatewayEgressBinding = {
+  /**
+   * The node to fix the account to; empty returns it to automatic assignment.
+   */
+  node_id: string;
+};
+
+export type GatewayEgressTest = {
+  /**
+   * The public address the provider would see.
+   */
+  ip: string;
+  node_id?: string;
+  node?: string;
+  elapsed_ms: number;
 };
 
 /**
@@ -11119,6 +11188,94 @@ export type SetGatewayModelAttributesResponses = {
 };
 
 export type SetGatewayModelAttributesResponse = SetGatewayModelAttributesResponses[keyof SetGatewayModelAttributesResponses];
+
+export type GetGatewayEgressData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gateway/egress';
+};
+
+export type GetGatewayEgressResponses = {
+  /**
+   * The pool.
+   */
+  200: GatewayEgress;
+};
+
+export type GetGatewayEgressResponse = GetGatewayEgressResponses[keyof GetGatewayEgressResponses];
+
+export type SetGatewayEgressProviderData = {
+  body: GatewayEgressSwitch;
+  path: {
+    provider: string;
+  };
+  query?: never;
+  url: '/gateway/egress/providers/{provider}';
+};
+
+export type SetGatewayEgressProviderResponses = {
+  /**
+   * The pool after the change.
+   */
+  200: GatewayEgress;
+};
+
+export type SetGatewayEgressProviderResponse = SetGatewayEgressProviderResponses[keyof SetGatewayEgressProviderResponses];
+
+export type SetGatewayEgressNodeData = {
+  body: GatewayEgressSwitch;
+  path: {
+    node_id: string;
+  };
+  query?: never;
+  url: '/gateway/egress/nodes/{node_id}';
+};
+
+export type SetGatewayEgressNodeResponses = {
+  /**
+   * The pool after the change.
+   */
+  200: GatewayEgress;
+};
+
+export type SetGatewayEgressNodeResponse = SetGatewayEgressNodeResponses[keyof SetGatewayEgressNodeResponses];
+
+export type BindAccountEgressData = {
+  body: GatewayEgressBinding;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/gateway/egress/accounts/{account_id}';
+};
+
+export type BindAccountEgressResponses = {
+  /**
+   * The account after the change.
+   */
+  200: Account;
+};
+
+export type BindAccountEgressResponse = BindAccountEgressResponses[keyof BindAccountEgressResponses];
+
+export type TestAccountEgressData = {
+  body?: never;
+  path: {
+    account_id: string;
+  };
+  query?: never;
+  url: '/gateway/egress/accounts/{account_id}/test';
+};
+
+export type TestAccountEgressResponses = {
+  /**
+   * The address, its node, and how long it took.
+   */
+  200: GatewayEgressTest;
+};
+
+export type TestAccountEgressResponse = TestAccountEgressResponses[keyof TestAccountEgressResponses];
 
 export type ListGatewayKeysData = {
   body?: never;

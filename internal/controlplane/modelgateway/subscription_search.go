@@ -197,7 +197,7 @@ func readSearch(resp *http.Response) ([]byte, error) {
 func (s *Server) codexSearch(
 	ctx context.Context, token AccountToken, query string, limit int,
 ) ([]websearch.Result, *http.Response, error) {
-	resp, err := s.codexCall(ctx, &token, unlistedModel(codex.SearchModel),
+	resp, err := s.codexCall(ctx, "", &token, unlistedModel(codex.SearchModel),
 		codex.Request{Body: codex.SearchBody(query, limit)})
 	if err != nil {
 		return nil, nil, err
@@ -261,7 +261,7 @@ func (s *Server) claudeSearch(
 		req.Header.Set("X-App", claudeApp)
 		req.Header.Set("X-Stainless-Retry-Count", "0")
 
-		return s.claudeDo(token, req, s.client)
+		return s.claudeDo(ctx, "", token, req, s.client)
 	}
 
 	resp, err := send(token)

@@ -335,6 +335,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+nodeproto.PathDevice, s.deviceAnswer)
 	mux.HandleFunc("GET "+nodeproto.PathDevice, s.deviceView)
 	mux.HandleFunc("POST "+nodeproto.PathExec, s.execAnswer)
+	mux.HandleFunc("GET "+nodeproto.PathEgress, s.egressPresent)
 	mux.HandleFunc("PUT "+nodeproto.PathTakes+"{take}/files/{name}", s.takeUpload)
 	mux.HandleFunc("GET "+nodeproto.PathSkills+"{digest}", s.skill)
 }

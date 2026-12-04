@@ -54,7 +54,7 @@ func (l *lockedLog) String() string {
 	return l.buf.String()
 }
 
-func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
+func newFreeGateway(t *testing.T, relay http.HandlerFunc, tune ...func(*modelgateway.Config)) freeGateway {
 	t.Helper()
 
 	ctx := t.Context()
@@ -97,13 +97,18 @@ func newFreeGateway(t *testing.T, relay http.HandlerFunc) freeGateway {
 
 	logs := &lockedLog{}
 	mux := http.NewServeMux()
+	cfg := modelgateway.Config{
+		OpenCodeFreeRelayURL: backend.URL,
+		ChatFallbacks: func(context.Context, string, string) ([]string, error) {
+			return []string{"backup"}, nil
+		},
+	}
+	for _, f := range tune {
+		f(&cfg)
+	}
+
 	modelgateway.NewServer(svc, platform.NewLogger(io.MultiWriter(t.Output(), logs), platform.LogConfig{}, "test"),
-		modelgateway.Config{
-			OpenCodeFreeRelayURL: backend.URL,
-			ChatFallbacks: func(context.Context, string, string) ([]string, error) {
-				return []string{"backup"}, nil
-			},
-		}).Register(mux)
+		cfg).Register(mux)
 
 	g := freeGateway{
 		chatGateway: chatGateway{db: db, svc: svc, mux: mux, key: key}, relay: backend, backup: backup, orch: orch,

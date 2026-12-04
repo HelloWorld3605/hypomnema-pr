@@ -136,6 +136,8 @@ func readResets(ctx context.Context, vendor Vendor, token Token) Resets {
 // consumes). grantID names the reset to use; empty, chooseReset picks one.
 // requestID is the caller's: the same id sent again uses no second reset.
 func (s *Service) UseReset(ctx context.Context, id, requestID, grantID string) (Limits, error) {
+	ctx = WithAccount(ctx, id)
+
 	if !resetRequestIDPat.MatchString(requestID) || (grantID != "" && !resetIDPattern.MatchString(grantID)) {
 		return Limits{}, ErrBadResetRequest
 	}
@@ -241,6 +243,8 @@ var (
 // No reset is used. The cooldown is the one read before that reading: a limit met meanwhile stays
 // (orchestration.ErrCooldownChanged).
 func (s *Service) EndUsageLimit(ctx context.Context, id string) (Account, error) {
+	ctx = WithAccount(ctx, id)
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return Account{}, err

@@ -25,9 +25,16 @@ func (s *Server) ListAccounts(ctx context.Context, _ openapi.ListAccountsRequest
 		return nil, err
 	}
 
+	bindings, err := s.svc.AllAccountEgress(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	out := openapi.ListAccounts200JSONResponse{Data: make([]openapi.Account, 0, len(accounts))}
 	for _, a := range accounts {
-		out.Data = append(out.Data, toAccount(a))
+		shown := toAccount(a)
+		applyAccountEgress(&shown, a.ID, bindings)
+		out.Data = append(out.Data, shown)
 	}
 
 	return out, nil
@@ -60,7 +67,15 @@ func (s *Server) account(ctx context.Context, id string) (openapi.Account, error
 
 	for _, a := range accounts {
 		if a.ID == id {
-			return toAccount(a), nil
+			shown := toAccount(a)
+			binding, err := s.svc.AccountEgress(ctx, id)
+			if err != nil {
+				return openapi.Account{}, err
+			}
+
+			setAccountEgress(&shown, binding)
+
+			return shown, nil
 		}
 	}
 

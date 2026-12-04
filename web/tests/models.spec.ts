@@ -239,6 +239,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       email: "owner@example.com",
       plan: "max",
       sign_in: "active",
+      egress_node_id: "nod_a",
     },
     {
       id: "acc_spare",
@@ -250,6 +251,7 @@ async function fakeServer(page: Page, start?: Account[]) {
       email: "second@example.com",
       plan: "pro",
       sign_in: "active",
+      egress_node_id: "nod_b",
       cooling_until: iso(now + 2 * 3600_000),
       cooling_reason: "rate limit",
     },
@@ -551,6 +553,34 @@ async function fakeServer(page: Page, start?: Account[]) {
     switch (call) {
       case "GET /me":
         return json({ id: "tok_1", name: "web", kind: "owner" })
+      case "GET /gateway/egress":
+        return json({
+          providers: providers.map((p) => ({
+            provider: p.name,
+            enabled: p.name === "claude-subscription" || p.name === "opencode-free",
+          })),
+          nodes: [
+            {
+              id: "nod_a",
+              name: "workstation",
+              in_pool: true,
+              active: true,
+              connected: true,
+              bound: 1,
+            },
+            { id: "nod_b", name: "laptop", in_pool: true, active: true, connected: true, bound: 1 },
+            {
+              id: "nod_c",
+              name: "old-vm",
+              in_pool: false,
+              active: true,
+              connected: false,
+              bound: 0,
+            },
+          ],
+        })
+      case "POST /gateway/egress/accounts/acc_work/test":
+        return json({ ip: "203.0.113.7", node_id: "nod_a", node: "workstation", elapsed_ms: 42 })
       case "GET /accounts":
         return json({ data: accounts })
       case "GET /providers":
@@ -633,6 +663,28 @@ for (const theme of ["light", "dark"] as const) {
     expect(await fits(page)).toBe(true)
     await go.scrollIntoViewIfNeeded()
     await shot(page, `models-opencode-go-${theme}`)
+  })
+}
+
+// Scenario (issue #1825): a subscription's card carries the egress-pool switch, and each account says the node its
+// requests leave through, with a test that answers the address a provider would see.
+for (const theme of ["light", "dark"] as const) {
+  test(`the egress pool is on the provider card and each account in ${theme}`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem("theme", t), theme)
+    await fakeServer(page)
+    await page.goto("/settings/models")
+
+    const claude = await card(page, "Claude")
+    await expect(claude.getByTestId("egress-control")).toBeVisible()
+    const work = claude.getByLabel("Claude account work")
+    await expect(work.getByTestId("account-egress")).toContainText("workstation")
+
+    await work.getByRole("button", { name: "Test egress" }).click()
+    await expect(work.getByText("IP 203.0.113.7")).toBeVisible()
+
+    expect(await fits(page)).toBe(true)
+    await work.scrollIntoViewIfNeeded()
+    await shot(page, `models-egress-${theme}`)
   })
 }
 

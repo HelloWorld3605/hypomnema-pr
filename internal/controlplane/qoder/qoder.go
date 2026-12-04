@@ -121,3 +121,12 @@ func (c *Client) inference(token string) string {
 func (c *Client) ChatURL(token string) string {
 	return c.inference(token) + "/algo" + ChatSigPath + chatQuery
 }
+
+// SetTransport puts every call of the client behind rt (issue #1825): the subscription's account egress.
+func (c *Client) SetTransport(rt http.RoundTripper) {
+	if c.http == nil {
+		c.http = &http.Client{Timeout: callTimeout}
+	}
+
+	c.http.Transport = rt
+}

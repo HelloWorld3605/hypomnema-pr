@@ -44,4 +44,4 @@ func (*OpenRouter) Refresh(context.Context, vault.Payload) (vault.Refreshed, err
 }
 
 // Identify implements Vendor: a key names nobody.
-func (*OpenRouter) Identify(vault.Payload) (Identity, error) { return Identity{}, nil }
+func (*OpenRouter) Identify(context.Context, vault.Payload) (Identity, error) { return Identity{}, nil }

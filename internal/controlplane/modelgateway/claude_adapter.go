@@ -3,6 +3,7 @@ package modelgateway
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,9 +32,19 @@ const (
 	claudeAccountRuntime = "claude"
 	// claudeAnthropicVersion is the API version Claude Code pins.
 	claudeAnthropicVersion = "2023-06-01"
-	// claudeUserAgent and claudeApp are how Claude Code names itself.
-	claudeUserAgent = "claude-cli/" + claude.CLIVersion + " (external, sdk-cli)"
+	// claudeUserAgent and claudeApp are how Claude Code names itself. The whole set below is what Claude Code
+	// 2.1.321 (with @anthropic-ai/sdk 0.128.0 on Node 26.12.1, macOS arm64) sends, as CLIProxyAPI's
+	// helps/claude_device_profile.go:23-27,630-725 and claude_executor_request.go:1840-1955 read it; a bump is one
+	// edit here, and TestClaudeSendsTheFullClaudeCodeHeaderSet pins every value.
+	claudeUserAgent = "claude-cli/" + claude.CLIVersion + " (external, cli)"
 	claudeApp       = "cli"
+	// claudePackageVersion is the SDK shipped with that Claude Code, claudeRuntimeVersion the Node it runs on, and
+	// claudeStainlessTimeout the seconds the stream is given.
+	claudePackageVersion   = "0.128.0"
+	claudeRuntimeVersion   = "v26.12.1"
+	claudeStainlessTimeout = "600"
+	claudeStainlessOS      = "MacOS"
+	claudeStainlessArch    = "arm64"
 	// claudeBeta is the beta set Claude Code sends; oauth-2025-04-20 is what
 	// lets a subscription OAuth token stand in a Bearer header (9router-go
 	// providers.go, the "claude" StaticHeaders); extended-cache-ttl-2025-04-11
@@ -67,7 +78,7 @@ func (claudeSubscription) do(ctx context.Context, s *Server, call chatCall) (*ht
 	resp, err := s.underModelAccounts(
 		ctx, claudeAccountRuntime, unlistedModel(call.upstream.Model), built.Session, nil, nil,
 		func(token AccountToken) (*http.Response, error) {
-			resp, stood, err := s.claudeCall(ctx, &token, built)
+			resp, stood, err := s.claudeCall(ctx, call.upstream.Provider, &token, built)
 			if err != nil {
 				return nil, err
 			}
@@ -99,22 +110,24 @@ func claudeSession(keyID string) string {
 // is refreshed once and the request sent again; token is then the new one.
 // stood says a 401 stood after the refresh (retryRefused).
 func (s *Server) claudeCall(
-	ctx context.Context, token *AccountToken, built claude.Request,
+	ctx context.Context, provider string, token *AccountToken, built claude.Request,
 ) (resp *http.Response, stood bool, err error) {
-	resp, err = s.claudePost(ctx, *token, built)
+	resp, err = s.claudePost(ctx, provider, *token, built)
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {
 		return resp, false, err
 	}
 
 	return s.retryRefused(ctx, resp, token, forModel{}, true, func(fresh AccountToken) (*http.Response, error) {
-		return s.claudePost(ctx, fresh, built)
+		return s.claudePost(ctx, provider, fresh, built)
 	})
 }
 
 // claudePost sends a built request under an account, as Claude Code would. The
 // subscription token stands in the Bearer header; the body already carries the
 // billing block and the fake user id (package claude).
-func (s *Server) claudePost(ctx context.Context, token AccountToken, built claude.Request) (*http.Response, error) {
+func (s *Server) claudePost(
+	ctx context.Context, provider string, token AccountToken, built claude.Request,
+) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodPost, s.claudeURL+"/v1/messages?beta=true", bytes.NewReader(built.Body))
 	if err != nil {
@@ -131,16 +144,48 @@ func (s *Server) claudePost(ctx context.Context, token AccountToken, built claud
 	req.Header.Set("X-App", claudeApp)
 	req.Header.Set("X-Stainless-Helper-Method", "stream")
 	req.Header.Set("X-Stainless-Retry-Count", "0")
+	req.Header.Set("X-Stainless-Lang", "js")
+	req.Header.Set("X-Stainless-Runtime", "node")
+	req.Header.Set("X-Stainless-Runtime-Version", claudeRuntimeVersion)
+	req.Header.Set("X-Stainless-Package-Version", claudePackageVersion)
+	req.Header.Set("X-Stainless-Os", claudeStainlessOS)
+	req.Header.Set("X-Stainless-Arch", claudeStainlessArch)
+	req.Header.Set("X-Stainless-Timeout", claudeStainlessTimeout)
+	req.Header.Set("X-Client-Request-Id", claudeRequestID())
 
-	return s.claudeDo(token, req, s.client)
+	return s.claudeDo(ctx, provider, token, req, s.client)
 }
+
+// claudeRequestID is a fresh UUIDv4 per request, as Claude Code's x-client-request-id.
+func claudeRequestID() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		// A request id is not a secret; a time-derived one still names the request.
+		return fmt.Sprintf("00000000-0000-4000-8000-%012x", timeNowUnixNano()&0xffffffffffff)
+	}
+
+	raw[6] = raw[6]&0x0f | 0x40
+	raw[8] = raw[8]&0x3f | 0x80
+
+	return fmt.Sprintf("%x-%x-%x-%x-%x", raw[0:4], raw[4:6], raw[6:8], raw[8:10], raw[10:16])
+}
+
+// timeNowUnixNano is the clock, only for the request id's fallback.
+func timeNowUnixNano() int64 { return time.Now().UnixNano() }
 
 // claudeDo sends a request to the backend under an account and notes what the
 // answer's headers say of the account's limits.
-func (s *Server) claudeDo(token AccountToken, req *http.Request, client *http.Client) (*http.Response, error) {
-	resp, err := doChatHTTP(client, req)
+func (s *Server) claudeDo(
+	ctx context.Context, provider string, token AccountToken, req *http.Request, client *http.Client,
+) (*http.Response, error) {
+	resp, err := s.doAccount(ctx, provider, claudeAccountRuntime, token, client, req)
 	if err != nil {
 		return nil, fmt.Errorf("calling Claude: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get("Content-Type") == "application/json" {
+		// The gateway's own "no node" answer: not the account's, no note of its limits.
+		return resp, nil
 	}
 
 	s.noteQuota(token, resp.Header, claudeQuotaLeft)

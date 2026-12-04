@@ -2669,6 +2669,82 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GatewayModel" }
         default: { $ref: "#/components/responses/Error" }
+  /gateway/egress:
+    get:
+      operationId: GetGatewayEgress
+      summary: The node egress pool's switches, nodes and account bindings (issue #1825); only the owner
+      responses:
+        '200':
+          description: The pool.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/providers/{provider}:
+    put:
+      operationId: SetGatewayEgressProvider
+      summary: Turn one provider's egress pool on or off (issue #1825); only the owner
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressSwitch' }
+      responses:
+        '200':
+          description: The pool after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/nodes/{node_id}:
+    put:
+      operationId: SetGatewayEgressNode
+      summary: Leave one node in or out of the egress pool (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/NodeID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressSwitch' }
+      responses:
+        '200':
+          description: The pool after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgress' }
+  /gateway/egress/accounts/{account_id}:
+    put:
+      operationId: BindAccountEgress
+      summary: Fix the node one account leaves through, or return it to automatic (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GatewayEgressBinding' }
+      responses:
+        '200':
+          description: The account after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+  /gateway/egress/accounts/{account_id}/test:
+    post:
+      operationId: TestAccountEgress
+      summary: The address a provider would see for this account, asked through its node (issue #1825); only the owner
+      parameters:
+        - $ref: '#/components/parameters/AccountID'
+      responses:
+        '200':
+          description: The address, its node, and how long it took.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GatewayEgressTest' }
   /gateway/keys:
     get:
       operationId: ListGatewayKeys
@@ -10724,6 +10800,72 @@ components:
           format: date-time
           description: When the access token ends, when that is known; it is renewed before then.
         verification: { $ref: "#/components/schemas/AccountVerification" }
+        egress_node_id:
+          type: string
+          description: The node its requests leave through (issue #1825); absent when it leaves directly.
+        egress_pinned:
+          type: boolean
+          description: Whether the owner fixed that node by hand; automatic assignment never moves a pinned account.
+    GatewayEgress:
+      type: object
+      required: [providers, nodes]
+      properties:
+        providers:
+          type: array
+          description: One switch per provider, off until the owner turns it on.
+          items: { $ref: '#/components/schemas/GatewayEgressProvider' }
+        nodes:
+          type: array
+          description: Every node that still exists.
+          items: { $ref: '#/components/schemas/GatewayEgressNode' }
+    GatewayEgressProvider:
+      type: object
+      required: [provider, enabled]
+      properties:
+        provider: { type: string }
+        enabled:
+          type: boolean
+          description: Whether the provider's subscription accounts leave through the pool.
+    GatewayEgressNode:
+      type: object
+      required: [id, name, in_pool, active, connected, bound]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        in_pool:
+          type: boolean
+          description: Whether the owner left the node in the pool; every node is in it by default.
+        active:
+          type: boolean
+          description: Whether the node takes work (status active).
+        connected:
+          type: boolean
+          description: Whether the node was heard from recently.
+        bound:
+          type: integer
+          description: How many accounts are bound to it.
+    GatewayEgressSwitch:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    GatewayEgressBinding:
+      type: object
+      required: [node_id]
+      properties:
+        node_id:
+          type: string
+          description: The node to fix the account to; empty returns it to automatic assignment.
+    GatewayEgressTest:
+      type: object
+      required: [ip, elapsed_ms]
+      properties:
+        ip:
+          type: string
+          description: The public address the provider would see.
+        node_id: { type: string }
+        node: { type: string }
+        elapsed_ms: { type: integer }
     CoolingCode:
       type: string
       enum: [usage_limit, rate_limit, billing, auth, overloaded, unknown]

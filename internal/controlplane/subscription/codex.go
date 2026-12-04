@@ -90,6 +90,9 @@ func NewCodex(issuer string, clock platform.Clock) *Codex {
 	}
 }
 
+// setTransport puts the vendor's calls behind the egress transport (issue #1825).
+func (c *Codex) setTransport(rt http.RoundTripper) { c.client.Transport = rt }
+
 // Runtime implements Vendor.
 func (c *Codex) Runtime() string { return codexRuntime }
 
@@ -295,7 +298,7 @@ func (c *Codex) exchange(ctx context.Context, code, verifier, redirect string) (
 		tokens[vault.KeyIDToken] = answer.IDToken
 	}
 
-	who, err := c.Identify(tokens)
+	who, err := c.Identify(ctx, tokens)
 	if err != nil {
 		return Login{}, err
 	}
@@ -347,7 +350,7 @@ func (c *Codex) Refresh(ctx context.Context, current vault.Payload) (vault.Refre
 // Identify implements Vendor: the ChatGPT account, email and plan the id
 // token claims. The token came from the authorization server over TLS, so
 // its signature is not checked, as neither reference checks it.
-func (c *Codex) Identify(tokens vault.Payload) (Identity, error) {
+func (c *Codex) Identify(ctx context.Context, tokens vault.Payload) (Identity, error) {
 	var claims struct {
 		Email string `json:"email"`
 		Auth  struct {
