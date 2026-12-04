@@ -2518,8 +2518,11 @@ flowchart LR
     `whatsapp_send`'s act is (`serviceproxy.Act` with `Preapproved`: `ask` passes without an approval card,
     `never` and the owner-read-only rule still refuse) and then sends it with the owner's WhatsApp. The run records
     `delivery` (`delivered`, `not_delivered` with `delivery_error`, `unknown` when WhatsApp's answer was lost,
-    `messaging.ErrMaybeSent`, or `empty`) and `delivery_to`. A delivered output goes only there, not to the Routine's
-    chat too (OpenClaw, `delivery.md` L44); one not delivered, or unknown, is told in that chat with why and the
+    `messaging.ErrMaybeSent`, or `empty`) and `delivery_to`. The store records the approved destination and the
+    script result before sending. If the control plane restarts before the outcome is recorded, the run keeps its
+    script result, records delivery as unknown, and gets no catch-up (Hermes, `cron/delivery_queue.py`).
+    A delivered output goes only to the destination (OpenClaw, `delivery.md` L44). A failed or unknown delivery
+    is told in the Routine's chat with why and the
     output (through the Bot's Lark Channels when it has no chat), whether or not the Routine announces. Not
     delivered counts as a failed run of the Routine (alert after 2, pause after 10, below); unknown is neither a
     failure nor a recovery (OpenClaw). A Bot's own `whatsapp_send` off the owner's turn keeps #748's rule: the

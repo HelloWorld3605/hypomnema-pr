@@ -47,6 +47,40 @@ func (q *Queries) AdoptBuiltinRoutine(ctx context.Context, arg AdoptBuiltinRouti
 	return err
 }
 
+const beginRoutineDelivery = `-- name: BeginRoutineDelivery :execrows
+UPDATE routine_runs
+SET delivery_to = ?1, output = ?2, exit_code = ?3
+WHERE routine_runs.id = ?4 AND routine_runs.state = 'running' AND routine_runs.delivery_to = ''
+  AND EXISTS (
+    SELECT 1 FROM routines AS r
+    WHERE r.id = routine_runs.routine_id AND r.revision = ?5
+      AND r.deliver_revision = r.revision AND r.deliver = ?1
+  )
+`
+
+type BeginRoutineDeliveryParams struct {
+	DeliveryTo       string
+	Output           string
+	ExitCode         sql.NullInt64
+	ID               string
+	ApprovedRevision int64
+}
+
+// Keep the completed script's result and the authorized route before the send can reach the provider.
+func (q *Queries) BeginRoutineDelivery(ctx context.Context, arg BeginRoutineDeliveryParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, beginRoutineDelivery,
+		arg.DeliveryTo,
+		arg.Output,
+		arg.ExitCode,
+		arg.ID,
+		arg.ApprovedRevision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const claimRoutineRunKey = `-- name: ClaimRoutineRunKey :execrows
 UPDATE routine_runs SET key_hash = ?1 WHERE id = ?2 AND state = 'running' AND key_hash IS NULL
 `

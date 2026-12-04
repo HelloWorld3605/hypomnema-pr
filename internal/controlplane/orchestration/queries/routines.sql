@@ -156,6 +156,17 @@ SELECT * FROM routine_runs WHERE key_hash = @key_hash AND state IN ('running', '
 -- A run's key is given once, to the launcher that starts its script.
 UPDATE routine_runs SET key_hash = @key_hash WHERE id = @id AND state = 'running' AND key_hash IS NULL;
 
+-- name: BeginRoutineDelivery :execrows
+-- Keep the completed script's result and the authorized route before the send can reach the provider.
+UPDATE routine_runs
+SET delivery_to = @delivery_to, output = @output, exit_code = @exit_code
+WHERE routine_runs.id = @id AND routine_runs.state = 'running' AND routine_runs.delivery_to = ''
+  AND EXISTS (
+    SELECT 1 FROM routines AS r
+    WHERE r.id = routine_runs.routine_id AND r.revision = @approved_revision
+      AND r.deliver_revision = r.revision AND r.deliver = @delivery_to
+  );
+
 -- name: FinishRoutineRun :execrows
 -- A run ends once: only one that is still going or waiting.
 UPDATE routine_runs SET state = @state, ended_at = @now, exit_code = @exit_code, output = @output, error = @error,

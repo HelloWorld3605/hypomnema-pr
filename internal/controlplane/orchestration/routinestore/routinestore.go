@@ -337,7 +337,8 @@ type RoutineRun struct {
 	// #1170); empty for any other run.
 	ResumesRunID string
 	// Delivery is how the run's output went to its Routine's destination (DeliveryDelivered and the others), to
-	// DeliveryTo, with the error of one not delivered or unknown; empty when the Routine delivers nowhere.
+	// DeliveryTo, with the error of one not delivered or unknown. A live run's DeliveryTo is set before the
+	// send starts so that restart recovery can recognize an unconfirmed send.
 	Delivery      string
 	DeliveryTo    string
 	DeliveryError string
@@ -1549,6 +1550,27 @@ func CheckRunResult(r RunResult) error {
 	}
 
 	return nil
+}
+
+// BeginDelivery records the script's result before sending and checks that the approved route still matches.
+// Recovery settles a send with no recorded receipt as unknown, as Hermes does for a claimed send
+// (cron/delivery_queue.py).
+func (s *Store) BeginDelivery(ctx context.Context, runID string, approvedRevision int, result RunResult) error {
+	return s.write(ctx, func(q *store.Queries, _ int64) error {
+		n, err := q.BeginRoutineDelivery(ctx, store.BeginRoutineDeliveryParams{
+			ID: runID, ApprovedRevision: int64(approvedRevision),
+			DeliveryTo: result.DeliveryTo, Output: KeptOutput(result.Output), ExitCode: nullCode(result.ExitCode),
+		})
+		if err != nil {
+			return fmt.Errorf("recording the delivery attempt: %w", err)
+		}
+
+		if n != 1 {
+			return fmt.Errorf("%w: the run or approved destination changed before delivery", storeerr.ErrConflict)
+		}
+
+		return nil
+	})
 }
 
 // EndRunTx ends a run with the caller's queries. A run ends once: ending it

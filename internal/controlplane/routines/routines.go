@@ -75,6 +75,7 @@ type Store interface {
 // Routines is what the runner keeps of the Routines alone
 // (orchestration.Service.Routines(), issue #404).
 type Routines interface {
+	BeginDelivery(ctx context.Context, runID string, approvedRevision int, result routinestore.RunResult) error
 	GetRoutine(ctx context.Context, id string) (routinestore.Routine, error)
 	DeleteRoutine(ctx context.Context, id string) (*routinestore.RoutineRun, error)
 	UndoRoutine(ctx context.Context, id string) (routinestore.Routine, bool, *routinestore.RoutineRun, error)
@@ -309,7 +310,8 @@ func (r *Runner) Run(ctx context.Context) error {
 // of its Routine (OpenClaw, service/startup-run-repair.ts L43-55). Its time
 // counts as missed: CatchUp, next, begins one catch-up run of the Routine
 // within the start-up's spread, which is told what was cut; a catch-up cut
-// in turn gets none (routinestore.SettleRunTx, issue #1170).
+// in turn gets none (routinestore.SettleRunTx, issue #1170). A script that already reached the delivery
+// step finished executing. Its delivery outcome is unknown, and there is no catch-up for that occurrence.
 func (r *Runner) Interrupted(ctx context.Context) {
 	live, err := r.routines.LiveRoutineRuns(ctx)
 	if err != nil {
@@ -319,6 +321,16 @@ func (r *Runner) Interrupted(ctx context.Context) {
 	}
 
 	for _, l := range live {
+		if l.Run.DeliveryTo != "" {
+			r.finish(ctx, l.Run.ID, routinestore.RunResult{
+				State: routinestore.RunSucceeded, ExitCode: l.Run.ExitCode, Output: l.Run.Output,
+				Delivery: routinestore.DeliveryUnknown, DeliveryTo: l.Run.DeliveryTo,
+				DeliveryError: "the control plane restarted before the delivery outcome was recorded",
+			})
+
+			continue
+		}
+
 		r.finish(ctx, l.Run.ID, routinestore.RunResult{
 			State: routinestore.RunFailed, Interrupted: true, ExitCode: l.Run.ExitCode, Output: l.Run.Output,
 			Error: "the control plane restarted while it ran",
@@ -633,12 +645,18 @@ func (r *Runner) deliver(ctx context.Context, s routinestore.StartedRun, result 
 		return result
 	}
 
+	if err := r.routines.BeginDelivery(ctx, s.Run.ID, now.Revision, result); err != nil {
+		result.Delivery, result.DeliveryError = routinestore.DeliveryNotDelivered, err.Error()
+
+		return result
+	}
+
 	sending, cancel := context.WithTimeout(ctx, deliverTimeout)
 	defer cancel()
 
 	result.Delivery, result.DeliveryError = deliveryOf(r.cfg.Deliver.Deliver(sending, now, s.Run.ID, text))
 
-	r.cfg.Logger.InfoContext(ctx, "a routine's output was delivered", slog.String("event", "routines.delivered"),
+	r.cfg.Logger.InfoContext(ctx, "a routine's delivery ended", slog.String("event", "routines.delivery_ended"),
 		slog.String("routine", now.ID), slog.String("run", s.Run.ID), slog.String("to", result.DeliveryTo),
 		slog.String("delivery", result.Delivery), slog.String("error", result.DeliveryError))
 
