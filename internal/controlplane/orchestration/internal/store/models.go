@@ -1187,7 +1187,7 @@ type ReviewStallTodo struct {
 type ReviewStatus struct {
 	PullRequest string
 	HeadSha     string
-	TaskID      string
+	TaskID      sql.NullString
 	Reason      string
 	QueuedAt    int64
 	DoneAt      sql.NullInt64

@@ -271,6 +271,22 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	t.Parallel()
 
 	w := newReviewWorld(t)
+	ctx := t.Context()
+	_, err := w.s.Profiles().AddProviderModels(ctx, "codex-subscription", []string{"gpt-6.2-sol"})
+	require.NoError(t, err)
+	w.gatewayAccount("codex")
+	reviewerNode := w.addNode("node_review", 4, "codex")
+	finishVerdict := func(review Task, summary string) {
+		t.Helper()
+
+		w.alive(reviewerNode)
+		dispatches := w.schedule().Created
+		require.Len(t, dispatches, 1)
+		require.Equal(t, review.ID, w.dispatchOf(dispatches[0]).TaskID)
+		outcome := success(summary)
+		outcome.Result.Evidence = nil
+		require.NoError(t, w.finish(w.begin(dispatches[0]), outcome))
+	}
 	author := w.author("narrow", "Fix it.")
 	// GitHub requires green CI and the review status on the current head before honoring auto-merge.
 	github := (&statusHost{}).host()
@@ -293,7 +309,7 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	w.pr.Pending = []string{"Required"}
 	w.follow()
 	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
-	require.Equal(t, githost.StatusState("pending"), statuses[firstHead], "a followed head is gated while CI runs")
+	require.Equal(t, githost.StatusPending, statuses[firstHead], "a followed head is gated while CI runs")
 	assert.Empty(t, w.reviews())
 
 	w.pr.Pending = nil
@@ -305,13 +321,13 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 
 	first := reviews[0]
 	verdict := "Verdict: incorrect\nHead: " + firstHead + "\n[P1] the retry still doubles the request."
-	finishReview(w.world, first.ID, verdict, nil)
+	finishVerdict(first, verdict)
 	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
 	require.Equal(t, githost.StatusFailure, statuses[firstHead])
 	require.Equal(t, githost.RequestOpen, w.pr.Status)
 
 	w.advance(time.Minute)
-	_, err := w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, verdict)
+	_, err = w.s.FollowUpTask(t.Context(), author.ID, AddressCoordinator, verdict)
 	require.NoError(t, err)
 	next, err := w.create(author.ID, DispatchSpec{Continue: true})
 	require.NoError(t, err)
@@ -326,7 +342,7 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	w.follow()
 	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
 	assert.Equal(t, githost.StatusFailure, statuses[firstHead])
-	require.Equal(t, githost.StatusState("pending"), statuses[secondHead], "the follow-up push needs its own review")
+	require.Equal(t, githost.StatusPending, statuses[secondHead], "the follow-up push needs its own review")
 	require.Equal(t, githost.RequestOpen, w.pr.Status)
 
 	reviews = w.reviews()
@@ -338,7 +354,7 @@ func TestAutoMergeWaitsForEachHeadsReview(t *testing.T) {
 	assert.Contains(t, spec, "## Reviewed head\nTask "+first.ID+" gave the verdict incorrect at head "+firstHead)
 	assert.Equal(t, "medium", reviews[1].Effort)
 
-	finishReview(w.world, reviews[1].ID, "Verdict: correct\nHead: "+secondHead+"\nEvidence: test-verified", nil)
+	finishVerdict(reviews[1], "Verdict: correct\nHead: "+secondHead+"\nEvidence: test-verified")
 	require.NoError(t, w.s.PostReviewStatuses(t.Context(), github))
 	require.Equal(t, githost.StatusSuccess, statuses[secondHead])
 	assert.Equal(t, githost.RequestMerged, w.pr.Status, "green CI and a correct verdict at the current head allow merge")
@@ -533,6 +549,12 @@ func TestTheThirdIncorrectRoundHoldsTheAutomaticReview(t *testing.T) {
 	w.advance(time.Minute)
 	w.pr = green(fourthHead, "")
 	w.follow()
+	h := &statusHost{state: w.pr}
+	require.NoError(t, w.s.PostReviewStatuses(t.Context(), h.host()))
+	require.Len(t, h.posted, 1)
+	assert.Equal(t, githost.StatusPending, h.posted[0].State)
+	assert.Equal(t, fourthHead, h.posted[0].Head)
+	assert.Equal(t, 1, w.reviewEscalations(), "the coordinator is told about the held head")
 
 	assert.Len(t, w.reviews(), 3, "no fourth round from the control plane")
 	items, err = w.s.read().OpenReviewStallTodosOfRun(t.Context(), w.run.ID)
