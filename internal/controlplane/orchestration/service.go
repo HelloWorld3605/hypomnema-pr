@@ -72,6 +72,8 @@ type Service struct {
 	destroyUnusedMaskVersions func(context.Context, *sql.Tx, int64) error
 	// checkpointRPC asks connected nodes to diff or restore hidden worktree checkpoints (issue #1980).
 	checkpointRPC CheckpointRPC
+	// worktreeDiffRPC asks connected nodes for Task worktree diffs against base branch or HEAD (issue #1981).
+	worktreeDiffRPC WorktreeDiffRPC
 }
 
 // GatewayKeys revokes the model gateway's keys of what orchestration ends, in the transaction tx that ends it,

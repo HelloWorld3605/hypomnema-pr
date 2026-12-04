@@ -35,6 +35,9 @@ const (
 	// PathCheckpoint is where a node posts the answer to a checkpoint_request, with
 	// the request's id as ?request= (issue #1980).
 	PathCheckpoint = "/node/v1/checkpoint"
+	// PathWorktreeDiff is where a node posts the answer to a worktree_diff_request, with
+	// the request's id as ?request= (issue #1981).
+	PathWorktreeDiff = "/node/v1/worktree-diff"
 	// PathDevice is where a node posts the answer to a device_call, with the
 	// call's id as ?request= (issue #417), and the WebSocket it opens for a view
 	// of its phone, with the stream it was given as ?stream= (step 3).
@@ -101,6 +104,13 @@ const CheckpointAnswerWithin = 35 * time.Second
 
 // MaxCheckpointAnswerBytes bounds a node's answer to a checkpoint RPC: a capped diff patch as JSON.
 const MaxCheckpointAnswerBytes = 2 << 20
+
+// WorktreeDiffAnswerWithin is how long the control plane waits for a node's answer
+// to a worktree diff RPC (issue #1981).
+const WorktreeDiffAnswerWithin = 35 * time.Second
+
+// MaxWorktreeDiffAnswerBytes bounds a node's answer to a worktree diff RPC: a capped diff patch and file list as JSON.
+const MaxWorktreeDiffAnswerBytes = 2 << 20
 
 // An agent's command on a node (issue #543): how long one may run, and how
 // long a background process's output is waited for at most (Nezha's
@@ -172,6 +182,9 @@ const (
 	// TypeCheckpointRequest asks the node to diff or restore hidden Git checkpoints in a worktree (issue #1980);
 	// it answers on PathCheckpoint, as it answers a files_request.
 	TypeCheckpointRequest Type = "checkpoint_request"
+	// TypeWorktreeDiffRequest asks the node for the changed file list and bounded unified patch of a worktree
+	// (issue #1981); it answers on PathWorktreeDiff, as it answers a checkpoint_request.
+	TypeWorktreeDiffRequest Type = "worktree_diff_request"
 	// TypeDeviceStart and TypeDeviceStop ask the node to start or stop the
 	// phone it holds (issue #417). They carry nothing and are not answered:
 	// the node says the phone's state at hello and in its heartbeats, at once
@@ -661,6 +674,59 @@ type CheckpointResult struct {
 	PreRewindRef    string           `json:"pre_rewind_ref,omitempty"`
 	PreRewindOID    string           `json:"pre_rewind_oid,omitempty"`
 	Error           *CheckpointError `json:"error,omitempty"`
+}
+
+// Scopes for WorktreeDiffRequest (issue #1981).
+const (
+	WorktreeDiffScopeBranch      = "branch"
+	WorktreeDiffScopeWorkingTree = "working_tree"
+)
+
+// Error codes returned in WorktreeDiffResult.Error.
+const (
+	WorktreeDiffErrInvalidPath = "invalid_path"
+	WorktreeDiffErrGone        = "gone"
+	WorktreeDiffErrFailed      = "failed"
+)
+
+// WorktreeDiffFile summarizes one changed path in a worktree diff.
+type WorktreeDiffFile struct {
+	Path         string `json:"path"`
+	PreviousPath string `json:"previous_path,omitempty"`
+	ChangeType   string `json:"change_type"`
+	Additions    int    `json:"additions"`
+	Deletions    int    `json:"deletions"`
+	Binary       bool   `json:"binary,omitempty"`
+}
+
+// WorktreeDiffRequest asks a node to diff a worktree against its base branch or HEAD (issue #1981).
+// The answer is a WorktreeDiffResult, posted to PathWorktreeDiff.
+type WorktreeDiffRequest struct {
+	RequestID    string `json:"request_id"`
+	Worktree     string `json:"worktree"`
+	BaseRef      string `json:"base_ref,omitempty"`
+	Scope        string `json:"scope,omitempty"`
+	Path         string `json:"path,omitempty"`
+	MetadataOnly bool   `json:"metadata_only,omitempty"`
+	MaxBytes     int    `json:"max_bytes,omitempty"`
+}
+
+// WorktreeDiffError describes why a WorktreeDiffRequest failed on the node.
+type WorktreeDiffError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// WorktreeDiffResult is the node's answer to a WorktreeDiffRequest, posted to PathWorktreeDiff.
+type WorktreeDiffResult struct {
+	BaseRef    string             `json:"base_ref,omitempty"`
+	HeadRef    string             `json:"head_ref,omitempty"`
+	MergeBase  string             `json:"merge_base,omitempty"`
+	Patch      string             `json:"patch,omitempty"`
+	Truncated  bool               `json:"truncated,omitempty"`
+	Incomplete bool               `json:"incomplete,omitempty"`
+	Files      []WorktreeDiffFile `json:"files,omitempty"`
+	Error      *WorktreeDiffError `json:"error,omitempty"`
 }
 
 // DeviceCall is one call of a phone tool (internal/shared/devicetool) for an

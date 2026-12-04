@@ -172,6 +172,39 @@ func toRewindTaskResponse(r orchestration.RewindResult) openapi.TaskRewindResult
 	}
 }
 
+func toTaskWorktreeDiff(d orchestration.WorktreeDiff) openapi.TaskWorktreeDiff {
+	files := make([]openapi.TaskWorktreeDiffFile, 0, len(d.Files))
+	for _, f := range d.Files {
+		item := openapi.TaskWorktreeDiffFile{
+			Path:       f.Path,
+			ChangeType: openapi.TaskWorktreeDiffChangeType(f.ChangeType),
+			Additions:  f.Additions,
+			Deletions:  f.Deletions,
+			Binary:     f.Binary,
+		}
+		if f.PreviousPath != "" {
+			prev := f.PreviousPath
+			item.PreviousPath = &prev
+		}
+		files = append(files, item)
+	}
+
+	out := openapi.TaskWorktreeDiff{
+		BaseRef:    d.BaseRef,
+		HeadRef:    d.HeadRef,
+		Patch:      d.Patch,
+		Truncated:  d.Truncated,
+		Incomplete: d.Incomplete,
+		Files:      files,
+	}
+	if d.MergeBase != "" {
+		mb := d.MergeBase
+		out.MergeBase = &mb
+	}
+
+	return out
+}
+
 func toPullRequestState(pr *orchestration.PullRequestState) *openapi.PullRequestState {
 	out := &openapi.PullRequestState{
 		Url:    pr.URL,
