@@ -116,6 +116,24 @@ func TestRoutinesFromTheCLI(t *testing.T) {
 	assert.Equal(t, "Every hour, coordinator runs the script sync.sh: the usage figures go to the Lark Base.",
 		sync.Sentence)
 
+	_, err = w.svc.SaveServiceConnection(t.Context(), orchestration.Connection{
+		Integration: "whatsapp", Label: "main", Account: "test account", Secret: "test-secret",
+	}, nil)
+	require.NoError(t, err)
+
+	const destination = "whatsapp:main:120363000000000001@g.us"
+	_, err = w.cmd(t, "routines", "set", "sync", "--deliver", destination)
+	require.NoError(t, err)
+	out, err = w.cmd(t, "routines", "list")
+	require.NoError(t, err)
+	assert.Contains(t, out, destination)
+
+	_, err = w.cmd(t, "routines", "set", "sync", "--deliver", "none")
+	require.NoError(t, err)
+	out, err = w.cmd(t, "routines", "list")
+	require.NoError(t, err)
+	assert.NotContains(t, out, destination)
+
 	var moved openapi.Routine
 	w.jsonCmd(t, &moved, "", "routines", "set", "sync", "--cron", "0 7 * * *", "--tz", "Asia/Ho_Chi_Minh",
 		"--timeout", "7200", "--quiet")

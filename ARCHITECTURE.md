@@ -2526,8 +2526,8 @@ flowchart LR
     output (through the Bot's Lark Channels when it has no chat), whether or not the Routine announces. Not
     delivered counts as a failed run of the Routine (alert after 2, pause after 10, below); unknown is neither a
     failure nor a recovery (OpenClaw). A Bot's own `whatsapp_send` off the owner's turn keeps #748's rule: the
-    destination approves nothing else. `hypomnema routines show`, the Bot's `routines` tool and the web's panel
-    show the destination and each run's delivery.
+    destination approves nothing else. The CLI, the Bot's `routines` tool and the web show the destination.
+    The Routine's history shows each delivery outcome, and the chat card shows why a delivery failed or is unknown.
   - **Who makes one.** The owner and a Bot use the same operation, `PUT /bots/{name}/routines/{routine}`
     (`hypomnema routines set`), and the Routine is on at once (OpenMausBot, `routine-requests.ts` `submit`). A
     Bot's pi does it with its `routines` tool (issue #536, see "An agent's tools"), which calls the same store

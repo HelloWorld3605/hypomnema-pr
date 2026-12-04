@@ -606,7 +606,7 @@ test("a Routine that delivers outside shows where it sends and each run's delive
       "Every day at 8:00 Ho Chi Minh time, coordinator runs the script daily-stats.sh: the SecondBite numbers for the group.",
     schedule: "every day at 8:00 Ho Chi Minh time",
     announce: true,
-    created_by: "owner",
+    created_by: "bot",
     grants: [],
     deliver: group,
     deliver_approved: true,
@@ -632,8 +632,27 @@ test("a Routine that delivers outside shows where it sends and each run's delive
       delivery_error: "timed out waiting for message send response",
     }),
   ]
-  await fakeServer(page, [{ ...stats, last_run: runs[0] }], { runs })
-  await page.goto("/routines?open=rtn_sync")
+  const messages: Message[] = runs.slice(1).map((result, index) => ({
+    seq: index + 1,
+    chat_id: "cht_1",
+    role: "coordinator",
+    text: result.output,
+    parts: [
+      {
+        type: "routine_run",
+        id: result.id,
+        routine_id: stats.id,
+        text: result.output,
+      },
+    ],
+    created_at: minutes(index - 2),
+  }))
+  await fakeServer(page, [{ ...stats, last_run: runs[0] }], { runs, messages })
+  const destination = "Destination: WhatsApp main · 120363430613150037@g.us"
+  await page.goto("/routines")
+  await expect(page.getByRole("list", { name: "Routines" })).toContainText(destination)
+  await shot(page, "routine-deliver-list")
+  await page.getByRole("button", { name: stats.name }).click()
 
   const panel = page.getByRole("complementary", { name: "Routine" })
   await expect(panel.getByTestId("routine-deliver")).toContainText(
@@ -649,6 +668,25 @@ test("a Routine that delivers outside shows where it sends and each run's delive
 
   await panel.getByText("3 of 3 shown").scrollIntoViewIfNeeded()
   await shot(page, "routine-deliver-runs")
+
+  await page.goto("/bots/coordinator")
+  const botRoutines = page.getByRole("region", { name: "Routines" })
+  await botRoutines.scrollIntoViewIfNeeded()
+  await expect(botRoutines).toContainText(destination)
+  await shot(page, "routine-deliver-bot")
+
+  await page.goto("/chats/cht_1")
+  const setup = page.getByRole("region", { name: /^Set up: Every day at 8:00/ })
+  await expect(setup).toContainText(destination)
+  await setup.scrollIntoViewIfNeeded()
+  await shot(page, "routine-deliver-setup")
+  const failed = page.getByRole("region", { name: `${stats.name}: Not delivered` })
+  await expect(failed).toContainText("the session is not connected now")
+  const unknown = page.getByRole("region", { name: `${stats.name}: Maybe delivered` })
+  await expect(unknown).toContainText("Look in that chat before sending it again")
+  await failed.scrollIntoViewIfNeeded()
+  expect(await fits(page)).toBe(true)
+  await shot(page, "routine-deliver-chat")
 
   await page.unrouteAll()
   await fakeServer(page, [{ ...stats, deliver_approved: false, last_run: runs[0] }], { runs })

@@ -184,8 +184,16 @@ func printRoutineLine(e *env, bots map[string]string, r openapi.Routine) {
 		last = fmt.Sprintf("last %s %s", r.LastRun.State, when(&r.LastRun.StartedAt))
 	}
 
-	e.printf("%s\t%s/%s\t%s\t%s\t%s\tnext %s\t%s\n", r.Id, nameOf(bots, r.Bot), r.Name, r.Kind, r.Schedule, r.State,
-		when(r.NextRunAt), last)
+	delivery := ""
+	if to := val(r.Deliver); to != "" {
+		delivery = "\tdestination " + to
+		if !val(r.DeliverApproved) {
+			delivery += " (approval needed)"
+		}
+	}
+
+	e.printf("%s\t%s/%s\t%s\t%s\t%s\tnext %s\t%s%s\n", r.Id, nameOf(bots, r.Bot), r.Name, r.Kind, r.Schedule,
+		r.State, when(r.NextRunAt), last, delivery)
 }
 
 func printRun(e *env, r openapi.RoutineRun) {
