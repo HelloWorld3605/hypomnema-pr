@@ -347,6 +347,29 @@ export type TaskRewindResult = {
   already_pushed: boolean;
 };
 
+export type TaskWorktreeDiffScope = 'branch' | 'working_tree';
+
+export type TaskWorktreeDiffChangeType = 'change' | 'new' | 'deleted' | 'rename-pure' | 'rename-changed';
+
+export type TaskWorktreeDiffFile = {
+  path: string;
+  previous_path?: string;
+  change_type: TaskWorktreeDiffChangeType;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+};
+
+export type TaskWorktreeDiff = {
+  base_ref: string;
+  head_ref: string;
+  merge_base?: string;
+  patch: string;
+  truncated: boolean;
+  incomplete: boolean;
+  files: Array<TaskWorktreeDiffFile>;
+};
+
 export type TaskList = {
   data: Array<Task>;
 };
@@ -8222,6 +8245,50 @@ export type SendTaskMessageResponses = {
 };
 
 export type SendTaskMessageResponse = SendTaskMessageResponses[keyof SendTaskMessageResponses];
+
+export type GetTaskDiffData = {
+  body?: never;
+  path: {
+    task_id: string;
+  };
+  query?: {
+    /**
+     * Baseline to diff against (`branch` or `working_tree`). Defaults to `branch`.
+     */
+    scope?: TaskWorktreeDiffScope;
+    /**
+     * Optional worktree-relative file path to scope the diff to a single file.
+     */
+    path?: string;
+    /**
+     * When true, return changed file metadata without unified patch content.
+     */
+    metadata_only?: boolean;
+    /**
+     * Maximum unified patch bytes to return before truncating.
+     */
+    max_bytes?: number;
+  };
+  url: '/tasks/{task_id}/diff';
+};
+
+export type GetTaskDiffErrors = {
+  /**
+   * An error.
+   */
+  default: Error;
+};
+
+export type GetTaskDiffError = GetTaskDiffErrors[keyof GetTaskDiffErrors];
+
+export type GetTaskDiffResponses = {
+  /**
+   * The worktree diff.
+   */
+  200: TaskWorktreeDiff;
+};
+
+export type GetTaskDiffResponse = GetTaskDiffResponses[keyof GetTaskDiffResponses];
 
 export type ListTaskCheckpointsData = {
   body?: never;

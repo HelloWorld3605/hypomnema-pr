@@ -3033,6 +3033,51 @@ func (e TaskStatus) Valid() bool {
 	}
 }
 
+// Defines values for TaskWorktreeDiffChangeType.
+const (
+	TaskWorktreeDiffChangeTypeChange        TaskWorktreeDiffChangeType = "change"
+	TaskWorktreeDiffChangeTypeDeleted       TaskWorktreeDiffChangeType = "deleted"
+	TaskWorktreeDiffChangeTypeNew           TaskWorktreeDiffChangeType = "new"
+	TaskWorktreeDiffChangeTypeRenameChanged TaskWorktreeDiffChangeType = "rename-changed"
+	TaskWorktreeDiffChangeTypeRenamePure    TaskWorktreeDiffChangeType = "rename-pure"
+)
+
+// Valid indicates whether the value is a known member of the TaskWorktreeDiffChangeType enum.
+func (e TaskWorktreeDiffChangeType) Valid() bool {
+	switch e {
+	case TaskWorktreeDiffChangeTypeChange:
+		return true
+	case TaskWorktreeDiffChangeTypeDeleted:
+		return true
+	case TaskWorktreeDiffChangeTypeNew:
+		return true
+	case TaskWorktreeDiffChangeTypeRenameChanged:
+		return true
+	case TaskWorktreeDiffChangeTypeRenamePure:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TaskWorktreeDiffScope.
+const (
+	Branch      TaskWorktreeDiffScope = "branch"
+	WorkingTree TaskWorktreeDiffScope = "working_tree"
+)
+
+// Valid indicates whether the value is a known member of the TaskWorktreeDiffScope enum.
+func (e TaskWorktreeDiffScope) Valid() bool {
+	switch e {
+	case Branch:
+		return true
+	case WorkingTree:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TodoClosedHow.
 const (
 	TodoClosedHowAi   TodoClosedHow = "ai"
@@ -3776,19 +3821,19 @@ func (e WorkspaceKind) Valid() bool {
 
 // Defines values for WorkspaceChangeStatus.
 const (
-	Created  WorkspaceChangeStatus = "created"
-	Deleted  WorkspaceChangeStatus = "deleted"
-	Modified WorkspaceChangeStatus = "modified"
+	WorkspaceChangeStatusCreated  WorkspaceChangeStatus = "created"
+	WorkspaceChangeStatusDeleted  WorkspaceChangeStatus = "deleted"
+	WorkspaceChangeStatusModified WorkspaceChangeStatus = "modified"
 )
 
 // Valid indicates whether the value is a known member of the WorkspaceChangeStatus enum.
 func (e WorkspaceChangeStatus) Valid() bool {
 	switch e {
-	case Created:
+	case WorkspaceChangeStatusCreated:
 		return true
-	case Deleted:
+	case WorkspaceChangeStatusDeleted:
 		return true
-	case Modified:
+	case WorkspaceChangeStatusModified:
 		return true
 	default:
 		return false
@@ -9879,6 +9924,33 @@ type TaskRewindResult struct {
 // TaskStatus defines model for TaskStatus.
 type TaskStatus string
 
+// TaskWorktreeDiff defines model for TaskWorktreeDiff.
+type TaskWorktreeDiff struct {
+	BaseRef    string                 `json:"base_ref"`
+	Files      []TaskWorktreeDiffFile `json:"files"`
+	HeadRef    string                 `json:"head_ref"`
+	Incomplete bool                   `json:"incomplete"`
+	MergeBase  *string                `json:"merge_base,omitempty"`
+	Patch      string                 `json:"patch"`
+	Truncated  bool                   `json:"truncated"`
+}
+
+// TaskWorktreeDiffChangeType defines model for TaskWorktreeDiffChangeType.
+type TaskWorktreeDiffChangeType string
+
+// TaskWorktreeDiffFile defines model for TaskWorktreeDiffFile.
+type TaskWorktreeDiffFile struct {
+	Additions    int                        `json:"additions"`
+	Binary       bool                       `json:"binary"`
+	ChangeType   TaskWorktreeDiffChangeType `json:"change_type"`
+	Deletions    int                        `json:"deletions"`
+	Path         string                     `json:"path"`
+	PreviousPath *string                    `json:"previous_path,omitempty"`
+}
+
+// TaskWorktreeDiffScope defines model for TaskWorktreeDiffScope.
+type TaskWorktreeDiffScope string
+
 // TerminalTicket defines model for TerminalTicket.
 type TerminalTicket struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -11811,6 +11883,21 @@ type ListTasksParams struct {
 type DiffTaskCheckpointParams struct {
 	// From Optional base checkpoint ID to diff from.
 	From *int64 `form:"from,omitempty" json:"from,omitempty"`
+
+	// MaxBytes Maximum unified patch bytes to return before truncating.
+	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
+}
+
+// GetTaskDiffParams defines parameters for GetTaskDiff.
+type GetTaskDiffParams struct {
+	// Scope Baseline to diff against (`branch` or `working_tree`). Defaults to `branch`.
+	Scope *TaskWorktreeDiffScope `form:"scope,omitempty" json:"scope,omitempty"`
+
+	// Path Optional worktree-relative file path to scope the diff to a single file.
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+
+	// MetadataOnly When true, return changed file metadata without unified patch content.
+	MetadataOnly *bool `form:"metadata_only,omitempty" json:"metadata_only,omitempty"`
 
 	// MaxBytes Maximum unified patch bytes to return before truncating.
 	MaxBytes *int `form:"max_bytes,omitempty" json:"max_bytes,omitempty"`
@@ -16059,6 +16146,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
 	DiffTaskCheckpoint(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+	//
+	// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+	//
+	// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+	GetTaskDiff(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	//
@@ -24532,6 +24626,23 @@ func (c *Client) ListTaskCheckpoints(ctx context.Context, taskId TaskID, reqEdit
 // Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
 func (c *Client) DiffTaskCheckpoint(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDiffTaskCheckpointRequest(c.Server, taskId, checkpointId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+//
+// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+//
+// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+func (c *Client) GetTaskDiff(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTaskDiffRequest(c.Server, taskId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -40830,6 +40941,103 @@ func NewDiffTaskCheckpointRequest(server string, taskId TaskID, checkpointId int
 	return req, nil
 }
 
+// NewGetTaskDiffRequest constructs an http.Request for the GetTaskDiff method
+func NewGetTaskDiffRequest(server string, taskId TaskID, params *GetTaskDiffParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "task_id", taskId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/tasks/%s/diff", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Scope != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "scope", *params.Scope, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Path != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", *params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.MetadataOnly != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "metadata_only", *params.MetadataOnly, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.MaxBytes != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "max_bytes", *params.MaxBytes, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewEndUnconfirmedStopRequest constructs an http.Request for the EndUnconfirmedStop method
 func NewEndUnconfirmedStopRequest(server string, taskId TaskID) (*http.Request, error) {
 	var err error
@@ -45779,6 +45987,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff (the `DiffTaskCheckpoint` operationId).
 	DiffTaskCheckpointWithResponse(ctx context.Context, taskId TaskID, checkpointId int64, params *DiffTaskCheckpointParams, reqEditors ...RequestEditorFn) (*DiffTaskCheckpointResponse, error)
+
+	// GetTaskDiffWithResponse Changed file summary and bounded unified patch for a Task's worktree
+	//
+	// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+	GetTaskDiffWithResponse(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*GetTaskDiffResponse, error)
 
 	// EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	//
@@ -62096,6 +62313,54 @@ func (r DiffTaskCheckpointResponse) ContentType() string {
 	return ""
 }
 
+type GetTaskDiffResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TaskWorktreeDiff
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTaskDiffResponse) GetJSON200() *TaskWorktreeDiff {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTaskDiffResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTaskDiffResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTaskDiffResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTaskDiffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTaskDiffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type EndUnconfirmedStopResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -69944,6 +70209,21 @@ func (c *ClientWithResponses) DiffTaskCheckpointWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseDiffTaskCheckpointResponse(rsp)
+}
+
+// GetTaskDiffWithResponse Changed file summary and bounded unified patch for a Task's worktree
+//
+// Asks the Task's node to diff its managed worktree against the Task's base branch (`scope=branch`, default, including committed branch commits, staged, unstaged, and non-ignored untracked files) or against HEAD (`scope=working_tree`). Pass `metadata_only=true` to list changed files without patch bodies, or `path` to load a single file's patch on demand (issue #1981).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /tasks/{task_id}/diff (the `GetTaskDiff` operationId).
+func (c *ClientWithResponses) GetTaskDiffWithResponse(ctx context.Context, taskId TaskID, params *GetTaskDiffParams, reqEditors ...RequestEditorFn) (*GetTaskDiffResponse, error) {
+	rsp, err := c.GetTaskDiff(ctx, taskId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTaskDiffResponse(rsp)
 }
 
 // EndUnconfirmedStopWithResponse End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
@@ -81509,6 +81789,39 @@ func ParseDiffTaskCheckpointResponse(rsp *http.Response) (*DiffTaskCheckpointRes
 	return response, nil
 }
 
+// ParseGetTaskDiffResponse parses an HTTP response from a GetTaskDiffWithResponse call
+func ParseGetTaskDiffResponse(rsp *http.Response) (*GetTaskDiffResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTaskDiffResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TaskWorktreeDiff
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseEndUnconfirmedStopResponse parses an HTTP response from a EndUnconfirmedStopWithResponse call
 func ParseEndUnconfirmedStopResponse(rsp *http.Response) (*EndUnconfirmedStopResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -83284,6 +83597,9 @@ type ServerInterface interface {
 	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
 	// (GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff)
 	DiffTaskCheckpoint(w http.ResponseWriter, r *http.Request, taskId TaskID, checkpointId int64, params DiffTaskCheckpointParams)
+	// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+	// (GET /tasks/{task_id}/diff)
+	GetTaskDiff(w http.ResponseWriter, r *http.Request, taskId TaskID, params GetTaskDiffParams)
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	// (POST /tasks/{task_id}/end-stop)
 	EndUnconfirmedStop(w http.ResponseWriter, r *http.Request, taskId TaskID)
@@ -93857,6 +94173,87 @@ func (siw *ServerInterfaceWrapper) DiffTaskCheckpoint(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetTaskDiff operation middleware
+func (siw *ServerInterfaceWrapper) GetTaskDiff(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId TaskID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTaskDiffParams
+
+	// ------------- Optional query parameter "scope" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "scope", r.URL.Query(), &params.Scope, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "scope"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "scope", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "path" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "path", r.URL.Query(), &params.Path, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "path"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "path", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "metadata_only" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "metadata_only", r.URL.Query(), &params.MetadataOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "metadata_only"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "metadata_only", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "max_bytes" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "max_bytes", r.URL.Query(), &params.MaxBytes, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "max_bytes"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "max_bytes", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTaskDiff(w, r, taskId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EndUnconfirmedStop operation middleware
 func (siw *ServerInterfaceWrapper) EndUnconfirmedStop(w http.ResponseWriter, r *http.Request) {
 
@@ -94721,6 +95118,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/reopen", wrapper.ReopenTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/follow-ups", wrapper.FollowUpTask)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/messages", wrapper.SendTaskMessage)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/diff", wrapper.GetTaskDiff)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/checkpoints", wrapper.ListTaskCheckpoints)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{task_id}/checkpoints/{checkpoint_id}/diff", wrapper.DiffTaskCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks/{task_id}/rewind", wrapper.RewindTask)
@@ -108471,6 +108869,46 @@ func (response DiffTaskCheckpointdefaultJSONResponse) VisitDiffTaskCheckpointRes
 	return err
 }
 
+type GetTaskDiffRequestObject struct {
+	TaskId TaskID `json:"task_id"`
+	Params GetTaskDiffParams
+}
+
+type GetTaskDiffResponseObject interface {
+	VisitGetTaskDiffResponse(w http.ResponseWriter) error
+}
+
+type GetTaskDiff200JSONResponse TaskWorktreeDiff
+
+func (response GetTaskDiff200JSONResponse) VisitGetTaskDiffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTaskDiffdefaultJSONResponse struct {
+	Body       Error
+	StatusCode int
+}
+
+func (response GetTaskDiffdefaultJSONResponse) VisitGetTaskDiffResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EndUnconfirmedStopRequestObject struct {
 	TaskId TaskID `json:"task_id"`
 }
@@ -110492,6 +110930,9 @@ type StrictServerInterface interface {
 	// DiffTaskCheckpoint File summary and unified patch for a Task checkpoint
 	// (GET /tasks/{task_id}/checkpoints/{checkpoint_id}/diff)
 	DiffTaskCheckpoint(ctx context.Context, request DiffTaskCheckpointRequestObject) (DiffTaskCheckpointResponseObject, error)
+	// GetTaskDiff Changed file summary and bounded unified patch for a Task's worktree
+	// (GET /tasks/{task_id}/diff)
+	GetTaskDiff(ctx context.Context, request GetTaskDiffRequestObject) (GetTaskDiffResponseObject, error)
 	// EndUnconfirmedStop End, as canceled, a Task whose worker's stop could not be confirmed (owner only)
 	// (POST /tasks/{task_id}/end-stop)
 	EndUnconfirmedStop(ctx context.Context, request EndUnconfirmedStopRequestObject) (EndUnconfirmedStopResponseObject, error)
@@ -120290,6 +120731,33 @@ func (sh *strictHandler) DiffTaskCheckpoint(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DiffTaskCheckpointResponseObject); ok {
 		if err := validResponse.VisitDiffTaskCheckpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTaskDiff operation middleware
+func (sh *strictHandler) GetTaskDiff(w http.ResponseWriter, r *http.Request, taskId TaskID, params GetTaskDiffParams) {
+	var request GetTaskDiffRequestObject
+
+	request.TaskId = taskId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTaskDiff(ctx, request.(GetTaskDiffRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTaskDiff")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTaskDiffResponseObject); ok {
+		if err := validResponse.VisitGetTaskDiffResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
