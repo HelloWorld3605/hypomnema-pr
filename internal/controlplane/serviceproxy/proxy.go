@@ -155,6 +155,9 @@ type Proxy struct {
 	// again.
 	asking int
 	asked  *sync.Cond
+	// taken are the Approvals a held request found answered by itself, before an answer reached it: the answer was
+	// used, so nobody is told of it again.
+	taken map[string]bool
 	// rechecked is when each Connection's access was last read again after a 403, by "integration:label".
 	rechecked map[string]time.Time
 	// repositories are the owner/name of GitHub repositories' ids, by Connection (issue #802).
@@ -186,6 +189,7 @@ func New(cfg Config) (*Proxy, error) {
 
 	p := &Proxy{
 		cfg: cfg, ca: ca, waiting: map[string][]chan orchestration.Approval{}, rechecked: map[string]time.Time{},
+		taken: map[string]bool{},
 		ways: &connproxy.Transports{
 			Direct: cfg.Upstream, New: func() *http.Transport { return connproxy.NewTransport(handshakeTimeout) },
 		},
@@ -867,19 +871,28 @@ func (p *Proxy) wait(ctx context.Context, id string, hold time.Duration, settled
 	p.mu.Lock()
 	p.waiting[id] = append(p.waiting[id], notified)
 	p.mu.Unlock()
-	settled()
 
 	defer p.forget(id, notified)
 
-	// It may have been answered between the asking and the waiting.
+	// It may have been answered between the asking and the waiting. The request counts as asking until this is
+	// known, so that an answer given meanwhile sees either the request waiting or the answer taken.
 	now, err := p.cfg.Store.GetApproval(ctx, id)
 	if err != nil {
+		settled()
+
 		return orchestration.Approval{}, false, err
 	}
 
 	if now.Status != orchestration.ApprovalPending {
+		p.mu.Lock()
+		p.taken[id] = true
+		p.mu.Unlock()
+		settled()
+
 		return now, true, nil
 	}
+
+	settled()
 
 	timer := time.NewTimer(hold)
 	defer timer.Stop()
@@ -931,6 +944,8 @@ func (p *Proxy) Decide(ctx context.Context, id string, approve bool, scope orche
 		p.asked.Wait()
 	}
 	held := append([]chan orchestration.Approval(nil), p.waiting[id]...)
+	taken := p.taken[id]
+	delete(p.taken, id)
 	p.mu.Unlock()
 
 	for _, c := range held {
@@ -940,7 +955,7 @@ func (p *Proxy) Decide(ctx context.Context, id string, approve bool, scope orche
 		}
 	}
 
-	if len(held) > 0 {
+	if len(held) > 0 || taken {
 		return decided, nil
 	}
 
